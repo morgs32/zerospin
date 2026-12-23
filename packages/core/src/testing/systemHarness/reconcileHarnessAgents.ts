@@ -6,11 +6,9 @@ import * as Exit from 'effect/Exit';
 import * as Scope from 'effect/Scope';
 
 import type { IAgentRelease } from '../../agent/AgentReleaseSchema.ts';
-import {
-  AgentWakeDeadlineError,
-  makeAgentViewMaterialization,
-} from '../../agent/materializeAgentView.ts';
-import { pendingAgentWakesDbConfig } from '../../agent/pendingAgentWakesDbConfig.ts';
+import { agentScheduleDbConfig } from '../../agent/agentScheduleDbConfig.ts';
+import { AgentDeadlineError } from '../../agent/compileCommandSchedules.ts';
+import { makeAgentViewMaterialization } from '../../agent/materializeAgentView.ts';
 import { readAgentResources } from '../../agent/readAgentResources.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { IDb } from '../../drizzle/types.ts';
@@ -33,7 +31,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
   const instances = new Map<
     string,
     {
-      db: IDb<typeof pendingAgentWakesDbConfig>;
+      db: IDb<typeof agentScheduleDbConfig>;
       resources: readonly IEncodedResourceShape[];
       paused: boolean;
       view: ReturnType<typeof makeAgentViewMaterialization>;
@@ -62,7 +60,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
     ]);
     const existing = instances.get(key);
     if (existing !== undefined) return existing;
-    const db = yield* openHarnessDb(pendingAgentWakesDbConfig).pipe(
+    const db = yield* openHarnessDb(agentScheduleDbConfig).pipe(
       Effect.provideService(Scope.Scope, scope),
     );
     const current = {
@@ -73,7 +71,9 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
     };
     const installation = yield* Effect.exit(
       makeTx('HarnessAgent.install')(function* (tx) {
-        yield* Effect.sync(() => current.view.install(tx, current.resources));
+        yield* Effect.sync(() =>
+          current.view.install(tx, current.resources, null),
+        );
       })(db),
     );
     if (Exit.isFailure(installation)) {
@@ -81,7 +81,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
         !installation.cause.reasons.some(
           reason =>
             Cause.isDieReason(reason) &&
-            reason.defect instanceof AgentWakeDeadlineError,
+            reason.defect instanceof AgentDeadlineError,
         )
       ) {
         return yield* Effect.failCause(installation.cause);
@@ -106,7 +106,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
             after: next,
           });
           yield* makeTx('HarnessAgent.applySelectedDelta')(function* (tx) {
-            yield* Effect.sync(() => current.view.applyDelta(tx, delta));
+            yield* Effect.sync(() => current.view.applyDelta(tx, delta, null));
           })(current.db);
           current.resources = next;
         }

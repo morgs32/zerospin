@@ -1,3 +1,4 @@
+import { serviceAgentScheduleDbConfig } from '@zerospin/core/agent/agentScheduleDbConfig';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 
@@ -18,14 +19,6 @@ export const serviceAgentNodeRepoDbConfig = makeDbConfig({
         serviceVersion: primitives.integer(),
       },
     }),
-    materializationHead: makeTable({
-      name: 'materializationHead',
-      shape: {
-        agentVersion: primitives.integer(),
-        serviceVersion: primitives.integer(),
-        serviceIndex: primitives.integer(),
-        dispositionChainHash: primitives.text(),
-      },
-    }),
+    ...serviceAgentScheduleDbConfig.tables,
   },
 });

@@ -11,6 +11,19 @@ import {
 import type { IContractRelease } from '../contracts/types.ts';
 import type { IModel } from '../models/types.ts';
 
+export class AgentDeadlineError extends Error {
+  constructor(
+    readonly commandName: string,
+    readonly resourceId: string,
+    cause: unknown,
+  ) {
+    super(
+      `Invalid deadline for ${commandName} on ${resourceId}: ${String(cause)}`,
+      { cause },
+    );
+  }
+}
+
 type IDueAt = (props: { row: Readonly<Record<string, unknown>> }) => unknown;
 
 export function commandSchedulesSchema<CONTRACT extends IContractRelease>(
@@ -91,18 +104,23 @@ export function compileCommandSchedules<CONTRACT extends IContractRelease>(
         fields: Object.freeze([...fields]),
         contract,
         dueAt(encodedRow: Readonly<Record<string, unknown>>) {
+          // A storage or decoding fault must not halt a live installation as an authored failure.
           const row = decode(pick(encodedRow, keys));
-          const timestamp = dueAt({ row });
-          if (timestamp === null) return null;
-          if (
-            typeof timestamp !== 'number' ||
-            !Number.isSafeInteger(timestamp)
-          ) {
-            throw new Error(
-              `Agent schedule ${name} must return an integer timestamp or null`,
-            );
+          try {
+            const timestamp = dueAt({ row });
+            if (timestamp === null) return null;
+            if (
+              typeof timestamp !== 'number' ||
+              !Number.isSafeInteger(timestamp)
+            ) {
+              throw new Error(
+                `Agent schedule ${name} must return an integer timestamp or null`,
+              );
+            }
+            return timestamp;
+          } catch (cause) {
+            throw new AgentDeadlineError(name, String(row.id), cause);
           }
-          return timestamp;
         },
       });
     },

@@ -81,16 +81,6 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
             dispositionChainHash: row.dispositionChainHash,
           };
     },
-    writeHead: (tx, head) => {
-      tx.delete(schema.materializationHead).run();
-      tx.insert(schema.materializationHead)
-        .values({
-          ...head.source,
-          aggregateIndex: head.index,
-          dispositionChainHash: head.dispositionChainHash,
-        })
-        .run();
-    },
     discardInstallation(tx) {
       tx.delete(schema.materializationHead).run();
       tx.delete(schema.commandDeliveryOutbox).run();

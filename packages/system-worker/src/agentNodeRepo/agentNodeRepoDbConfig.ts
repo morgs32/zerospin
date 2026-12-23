@@ -1,14 +1,12 @@
-import { pendingAgentWakesDbConfig } from '@zerospin/core/agent/pendingAgentWakesDbConfig';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { AgentMaterializedTablesSchema } from './agentMaterializedTables.js';
 
-/** Fixed pending-wake, initialization and producer bookkeeping shared by both Agent execution Repos. */
+/** Fixed initialization and producer bookkeeping shared by both Agent execution Repos. */
 export const agentNodeRepoDbConfig = makeDbConfig({
   tables: {
-    ...pendingAgentWakesDbConfig.tables,
     initializationState: makeTable({
       name: 'initializationState',
       shape: {

@@ -5,10 +5,13 @@ import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSes
 import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession';
 import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
+import {
+  aggregateAgentScheduleDbConfig,
+  serviceAgentScheduleDbConfig,
+} from '@zerospin/core/agent/agentScheduleDbConfig';
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
-import { pendingAgentWakesDbConfig } from '@zerospin/core/agent/pendingAgentWakesDbConfig';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
@@ -73,6 +76,7 @@ import { SystemSpecBodySchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { CuidFactory, primitives } from '@zerospin/shapes';
+import { serviceAgentNodeRepoDbConfig } from '@zerospin/system-worker/ServiceAgentNodeRepo/serviceAgentNodeRepoDbConfig';
 import { getColumns, noopEncoder, sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -677,7 +681,10 @@ const observer = {
 } as const;
 const openAgentDb = Effect.gen(function* () {
   const { db } = yield* openTestDb({});
-  yield* provisionDb({ db, definition: pendingAgentWakesDbConfig.definition });
+  yield* provisionDb({
+    db,
+    definition: serviceAgentScheduleDbConfig.definition,
+  });
   return db;
 });
 const provideIds = Effect.provideService(CuidFactory, () =>
@@ -734,40 +741,597 @@ describe('Scheduled Agent commands', () => {
       program: () => Effect.void,
     },
   );
-  it.effect('projects a reference ID without requiring the related table', () =>
+  const reservation = defineModel({ name: 'reservation', abbreviation: 'res' });
+  const reservationV1 = makeModelVersion(reservation, {
+    version: 1,
+    attributes: {
+      status: primitives.text(),
+      purchaseId: modelRef({
+        model: defineModel({ name: 'purchase', abbreviation: 'pur' }),
+        nullable: true,
+        relation: 'purchase',
+        inverse: 'reservations',
+      }),
+      expiresAt: primitives.integer({ nullable: true }),
+      reminder: primitives.text(),
+      privateNote: primitives.text(),
+    },
+    indexes: [],
+  });
+  const release = makeServiceAgentContractRelease(
+    defineServiceContract('release'),
+    {
+      version: 1,
+      resource: reservation,
+      program: () => Effect.void,
+    },
+  );
+  const remind = makeServiceAgentContractRelease(
+    defineServiceContract('remind'),
+    {
+      version: 1,
+      resource: reservation,
+      program: () => Effect.void,
+    },
+  );
+  const reserved = {
+    id: 'res_one',
+    modelName: 'reservation',
+    version: 1,
+    createdAt,
+    updatedAt,
+    status: 'reserved',
+    purchaseId: null,
+    expiresAt: null,
+    reminder: 'later',
+    privateNote: 'hidden',
+  };
+  const expirationAgent = makeServiceAgentRelease({
+    serviceName: 'files',
+    serviceVersion: 1,
+    agentName: 'observer',
+    agentVersion: 1,
+    commandSchedules: {
+      release: {
+        contract: release,
+        model: reservationV1,
+        fields: ['expiresAt'],
+        dueAt: ({ row }) => row.expiresAt,
+      },
+    },
+  });
+  const outcome = {
+    result: { _tag: 'Success', success: null },
+    finalizedAt: updatedAt,
+  } as const;
+  const position = (index: number) => ({
+    index,
+    dispositionChainHash: String(index).padStart(64, '0'),
+  });
+  function updateReservation(expiresAt: number | null, operationIndex = 0) {
+    return {
+      operationName: 'update',
+      modelName: 'reservation',
+      modelVersion: 1,
+      resourceId: reserved.id,
+      operationIndex,
+      body: JSON.stringify({ attributes: { expiresAt } }),
+    } as const;
+  }
+
+  it.effect(
+    'updates one shared projection after a null deadline and isolates each schedule',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openAgentDb;
+        const releases: unknown[] = [];
+        const reminders: unknown[] = [];
+        const agent = makeServiceAgentRelease({
+          serviceName: 'files',
+          serviceVersion: 1,
+          agentName: 'observer',
+          agentVersion: 1,
+          commandSchedules: {
+            release: {
+              contract: release,
+              model: reservationV1,
+              fields: ['status', 'purchaseId', 'expiresAt'],
+              dueAt: ({ row }) => {
+                releases.push(row);
+                return row.status === 'reserved' && row.purchaseId === null
+                  ? row.expiresAt
+                  : null;
+              },
+            },
+            remind: {
+              contract: remind,
+              model: reservationV1,
+              fields: ['reminder'],
+              dueAt: ({ row }) => {
+                reminders.push(row);
+                return null;
+              },
+            },
+          },
+        });
+        const view = makeAgentViewMaterialization(agent);
+        yield* makeTx('installReservations')(function* (tx) {
+          yield* Effect.sync(() =>
+            view.install(
+              tx,
+              [
+                reserved,
+                { ...reserved, id: 'res_two', purchaseId: 'pur_absent' },
+                { ...folderResource, modelName: 'toString' },
+              ],
+              position(0),
+            ),
+          );
+        })(db);
+        const first = {
+          id: 'res_one',
+          status: 'reserved',
+          purchaseId: null,
+          expiresAt: null,
+        };
+        const second = { ...first, id: 'res_two', purchaseId: 'pur_absent' };
+        const rows = () =>
+          db.all(sql`SELECT * FROM __agent_view_reservation ORDER BY id`);
+        expect(rows()).toEqual([
+          { ...first, reminder: 'later' },
+          { ...second, reminder: 'later' },
+        ]);
+        expect(releases).toEqual([first, second]);
+        expect(reminders).toEqual([
+          { id: 'res_one', reminder: 'later' },
+          { id: 'res_two', reminder: 'later' },
+        ]);
+        expect(view.dueCommands(db, 50)).toEqual([]);
+        releases.length = reminders.length = 0;
+        yield* makeTx('extendReservation')(function* (tx) {
+          yield* view.applyEvaluatedCommand({
+            tx,
+            command: {
+              ...position(1),
+              outcome,
+              operations: [updateReservation(50)],
+            },
+          });
+        })(db);
+        expect(releases).toEqual([{ ...first, expiresAt: 50 }]);
+        expect(reminders).toEqual([{ id: 'res_one', reminder: 'later' }]);
+        expect(rows()[0]).toEqual({
+          ...first,
+          expiresAt: 50,
+          reminder: 'later',
+        });
+        expect(view.dueCommands(db, 50)).toEqual([
+          { commandName: 'release', resourceId: 'res_one', dueAt: 50 },
+        ]);
+      }),
+  );
+
+  it.effect(
+    'commits the owner checkpoint with each evaluation, including empty and unrelated ones',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openAgentDb;
+        const { materializationHead } = serviceAgentScheduleDbConfig.schema;
+        const calls: (number | null)[] = [];
+        const view = makeAgentViewMaterialization(
+          makeServiceAgentRelease({
+            serviceName: 'files',
+            serviceVersion: 1,
+            agentName: 'observer',
+            agentVersion: 1,
+            commandSchedules: {
+              release: {
+                contract: release,
+                model: reservationV1,
+                fields: ['status', 'purchaseId', 'expiresAt'],
+                dueAt: ({ row }) => {
+                  calls.push(row.expiresAt);
+                  return row.expiresAt;
+                },
+              },
+            },
+          }),
+        );
+        const stored = () => ({
+          rows: db.all(sql`SELECT * FROM __agent_view_reservation`),
+          due: view.dueCommands(db, 100),
+          head: db.select().from(materializationHead).get(),
+        });
+        yield* makeTx('importAgent')(function* (tx) {
+          yield* Effect.sync(() =>
+            view.install(tx, [{ ...reserved, expiresAt: 10 }], position(41)),
+          );
+        })(db);
+        const initial = stored();
+        expect(initial.head).toEqual({
+          agentVersion: 1,
+          serviceVersion: 1,
+          serviceIndex: 41,
+          dispositionChainHash: position(41).dispositionChainHash,
+        });
+        const change = {
+          ...position(42),
+          outcome,
+          operations: [updateReservation(20)],
+        };
+        const failure = yield* Effect.exit(
+          makeTx('interruptAgent')(function* (tx) {
+            yield* view.applyEvaluatedCommand({ tx, command: change });
+            expect(
+              tx.select().from(materializationHead).get()?.serviceIndex,
+            ).toBe(42);
+            return yield* Effect.fail('before commit');
+          })(db),
+        );
+        expect(Exit.isFailure(failure) && Cause.squash(failure.cause)).toBe(
+          'before commit',
+        );
+        expect(stored()).toEqual(initial);
+        yield* makeTx('retryAgent')(function* (tx) {
+          yield* view.applyEvaluatedCommand({ tx, command: change });
+        })(db);
+        const committed = stored();
+        expect(committed).toMatchObject({
+          rows: [{ expiresAt: 20 }],
+          due: [{ dueAt: 20 }],
+          head: { serviceIndex: 42 },
+        });
+        calls.length = 0;
+        for (const command of [
+          { ...position(43), outcome, operations: [] },
+          {
+            ...position(44),
+            outcome,
+            operations: [
+              {
+                ...updateReservation(30),
+                modelName: 'toString',
+                resourceId: folderRow.id,
+              },
+              { operationIndex: 1, operationName: 'external' as const },
+              { operationIndex: 2, operationName: 'command' as const },
+              {
+                ...updateReservation(30, 3),
+                body: JSON.stringify({
+                  attributes: { privateNote: 'changed' },
+                }),
+              },
+            ],
+          },
+        ]) {
+          yield* makeTx('advanceAgent')(function* (tx) {
+            yield* view.applyEvaluatedCommand({ tx, command });
+          })(db);
+          expect(stored()).toEqual({
+            ...committed,
+            head: {
+              ...committed.head,
+              serviceIndex: command.index,
+              dispositionChainHash: command.dispositionChainHash,
+            },
+          });
+        }
+        expect(calls).toEqual([]);
+      }),
+  );
+
+  const failed = {
+    _tag: 'Failure',
+    failure: RowNotFound.make().toJson(),
+  } as const;
+  const missing = { ...updateReservation(20), resourceId: 'res_missing' };
+  it.effect.each([
+    {
+      problem: 'operations on failure',
+      operations: [updateReservation(25)],
+      result: failed,
+      code: 'projection-operation-invalid',
+    },
+    {
+      problem: 'duplicate operation index',
+      operations: [updateReservation(10), updateReservation(25)],
+      result: outcome.result,
+      code: 'projection-operation-invalid',
+    },
+    {
+      problem: 'missing update row',
+      operations: [missing],
+      result: outcome.result,
+      code: 'operation-row-not-found',
+    },
+    {
+      problem: 'missing deletion row',
+      operations: [{ ...missing, operationName: 'delete', body: '{}' }],
+      result: outcome.result,
+      code: 'operation-row-not-found',
+    },
+    {
+      problem: 'wrong model version',
+      operations: [{ ...updateReservation(25), modelVersion: 2 }],
+      result: outcome.result,
+      code: 'replay-current-applied-operation-invalid',
+    },
+  ] as const)(
+    'preserves the projection and checkpoint on $problem',
+    ({ operations, result, code }) =>
+      Effect.gen(function* () {
+        const db = yield* openAgentDb;
+        const view = makeAgentViewMaterialization(expirationAgent);
+        yield* makeTx('installAgent')(function* (tx) {
+          yield* Effect.sync(() => view.install(tx, [reserved], position(0)));
+        })(db);
+        const stored = () => ({
+          rows: db.all(sql`SELECT * FROM __agent_view_reservation`),
+          deadlines: db
+            .select()
+            .from(serviceAgentScheduleDbConfig.schema.agentDeadlines)
+            .all(),
+          head: db
+            .select()
+            .from(serviceAgentScheduleDbConfig.schema.materializationHead)
+            .get(),
+        });
+        const before = stored();
+        const command = {
+          ...position(1),
+          outcome: { ...outcome, result },
+          operations,
+        };
+        const exit = yield* Effect.exit(
+          makeTx('applyInvalid')(function* (tx) {
+            yield* view.applyEvaluatedCommand({ tx, command });
+          })(db),
+        );
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+          code,
+        });
+        expect(stored()).toEqual(before);
+      }),
+  );
+
+  it.effect.each([
+    {
+      problem: 'wrong imported model version',
+      row: { ...reserved, id: 'res_two', version: 2 },
+      error: {
+        message: 'Agent projection requires the registered model version',
+      },
+    },
+    {
+      problem: 'bad projected ID',
+      row: { ...reserved, id: 'res_two', purchaseId: 'fld_wrong' },
+      error: { _tag: 'SchemaError' },
+    },
+    {
+      problem: 'throwing dueAt',
+      row: { ...reserved, id: 'res_two' },
+      error: {
+        commandName: 'release',
+        resourceId: 'res_two',
+        cause: new Error('invalid schedule'),
+      },
+    },
+  ])('rolls back the entire import on $problem', ({ row, error }) =>
     Effect.gen(function* () {
       const db = yield* openAgentDb;
-      const seen: unknown[] = [];
       const agent = makeServiceAgentRelease({
-        ...observer,
+        serviceName: 'files',
+        serviceVersion: 1,
+        agentName: 'observer',
+        agentVersion: 1,
         commandSchedules: {
-          expire: {
-            contract: expire,
-            model: entryV1,
-            fields: ['slug', 'folderId'],
+          release: {
+            contract: release,
+            model: reservationV1,
+            fields: ['expiresAt', 'purchaseId'],
             dueAt: ({ row }) => {
-              seen.push(row);
-              return null;
+              if (row.id === 'res_two') throw new Error('invalid schedule');
+              return row.expiresAt;
             },
           },
         },
       });
       const view = makeAgentViewMaterialization(agent);
-      yield* makeTx('installEntryOnly')(function* (tx) {
-        yield* Effect.sync(() => view.install(tx, [entryResource]));
-      })(db);
-      expect(seen).toEqual([
-        {
-          id: entryResource.id,
-          slug: entryResource.slug,
-          folderId: entryResource.folderId,
-        },
-      ]);
-      expect(agent.commandSchedules.expire.fields).toEqual([
-        'slug',
-        'folderId',
-      ]);
+      const { agentDeadlines, materializationHead } =
+        serviceAgentScheduleDbConfig.schema;
+      const rows = [{ ...reserved, expiresAt: 5 }, row];
+      const result = yield* Effect.exit(
+        makeTx('abortImport')(function* (tx) {
+          yield* Effect.sync(() => view.install(tx, rows, position(41)));
+        })(db),
+      );
+      expect(
+        Exit.isFailure(result) && Cause.squash(result.cause),
+      ).toMatchObject(error);
+      expect(db.select().from(agentDeadlines).all()).toEqual([]);
+      expect(db.select().from(materializationHead).all()).toEqual([]);
+      expect(
+        db.all(
+          sql`SELECT name FROM sqlite_master WHERE name = '__agent_view_reservation'`,
+        ),
+      ).toEqual([]);
     }),
+  );
+
+  it.effect(
+    'compares final deadlines once per command while frozen delivery remains pending',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb({});
+        yield* provisionDb({
+          db,
+          definition: serviceAgentNodeRepoDbConfig.definition,
+        });
+        const { commandDeliveryOutbox } = serviceAgentNodeRepoDbConfig.schema;
+        const view = makeAgentViewMaterialization(expirationAgent);
+        const first = {
+          commandName: 'release',
+          resourceId: reserved.id,
+          dueAt: 10,
+        };
+        yield* makeTx('importReservations')(function* (tx) {
+          yield* Effect.sync(() =>
+            view.install(tx, [{ ...reserved, expiresAt: 10 }], position(0)),
+          );
+        })(db);
+        const unchanged = {
+          ...position(1),
+          outcome,
+          operations: [updateReservation(10)],
+        };
+        yield* makeTx('keepPending')(function* (tx) {
+          yield* view.applyEvaluatedCommand({ tx, command: unchanged });
+        })(db);
+        expect(view.dueCommands(db, 100)).toEqual([first]);
+        yield* makeTx('consumeReservation')(function* (tx) {
+          const command = view.consumeScheduledCommand(tx, first)!;
+          const delivery =
+            yield* serviceAgentNodeRepoDbConfig.tables.commandDeliveryOutbox.encodeRow(
+              {
+                ...command,
+                payload: JSON.stringify(command.payload),
+                agentVersion: 1,
+                serviceVersion: 1,
+                pushIndex: 1,
+              },
+            );
+          tx.insert(commandDeliveryOutbox).values(delivery).run();
+        })(db);
+        const deliveries = () => db.select().from(commandDeliveryOutbox).all();
+        const frozen = deliveries();
+        expect(frozen).toMatchObject([
+          { pushIndex: 1, payload: '{"resourceId":"res_one","dueAt":10}' },
+        ]);
+        const remove = {
+          ...updateReservation(20),
+          operationName: 'delete',
+          body: '{}',
+        } as const;
+        const changes = [
+          {
+            operations: [updateReservation(null), updateReservation(10, 1)],
+            due: [],
+          },
+          { operations: [updateReservation(null)], due: [] },
+          { operations: [updateReservation(10)], due: [first] },
+          {
+            operations: [updateReservation(15)],
+            due: [{ ...first, dueAt: 15 }],
+          },
+          { operations: [updateReservation(null)], due: [] },
+          {
+            operations: [updateReservation(20)],
+            due: [{ ...first, dueAt: 20 }],
+          },
+          { operations: [remove], due: [] },
+        ];
+        for (const [offset, { operations, due }] of changes.entries()) {
+          const command = { ...position(offset + 2), operations, outcome };
+          yield* makeTx('applyReservation')(function* (tx) {
+            yield* view.applyEvaluatedCommand({ tx, command });
+          })(db);
+          expect(view.dueCommands(db, 100)).toEqual(due);
+        }
+        expect(db.all(sql`SELECT * FROM __agent_view_reservation`)).toEqual([]);
+        expect(deliveries()).toEqual(frozen);
+      }),
+  );
+
+  it.effect(
+    'projects only the final Aggregate row after a create and a move to an absent folder',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb({});
+        yield* provisionDb({
+          db,
+          definition: aggregateAgentScheduleDbConfig.definition,
+        });
+        const seen: unknown[] = [];
+        const agent = makeAggregateAgentRelease({
+          aggregateName: 'files',
+          aggregateVersion: 2,
+          agentName: 'observer',
+          agentVersion: 3,
+          commandSchedules: {
+            expire: {
+              contract: makeAggregateAgentContractRelease(
+                defineAggregateContract('expire'),
+                {
+                  version: 1,
+                  resource: entryModel,
+                },
+              ),
+              model: entryV1,
+              fields: ['folderId', 'details', 'updatedAt'],
+              dueAt: ({ row }) => {
+                seen.push(row);
+                return null;
+              },
+            },
+          },
+        });
+        const view = makeAgentViewMaterialization(agent);
+        const head = () =>
+          db
+            .select()
+            .from(aggregateAgentScheduleDbConfig.schema.materializationHead)
+            .get();
+        yield* makeTx('installEmpty')(function* (tx) {
+          yield* Effect.sync(() => view.install(tx, [], position(0)));
+        })(db);
+        expect(head()).toEqual({
+          agentVersion: 3,
+          aggregateVersion: 2,
+          aggregateIndex: 0,
+          dispositionChainHash: position(0).dispositionChainHash,
+        });
+        const entry = {
+          modelName: 'entry',
+          modelVersion: 1,
+          resourceId: entryRow.id,
+        };
+        const create = {
+          ...entry,
+          operationIndex: 0,
+          operationName: 'create',
+          body: JSON.stringify({
+            attributes: {
+              folderId: folderRow.id,
+              slug: 'first',
+              note: null,
+              details: entryResource.details,
+            },
+          }),
+        } as const;
+        const move = {
+          ...entry,
+          operationIndex: 1,
+          operationName: 'move',
+          body: JSON.stringify({
+            property: 'folderId',
+            prevId: folderRow.id,
+            nextId: 'fld_absent',
+          }),
+        } as const;
+        const command = { ...position(1), outcome, operations: [create, move] };
+        yield* makeTx('createAndMove')(function* (tx) {
+          yield* view.applyEvaluatedCommand({ tx, command });
+        })(db);
+        expect(head()?.aggregateIndex).toBe(1);
+        expect(seen).toEqual([
+          {
+            id: entryRow.id,
+            folderId: 'fld_absent',
+            details: entryRow.details,
+            updatedAt,
+          },
+        ]);
+      }),
   );
 
   it.effect(
@@ -777,7 +1341,10 @@ describe('Scheduled Agent commands', () => {
         const db = yield* openAgentDb;
         const rows: unknown[] = [];
         const agent = makeServiceAgentRelease({
-          ...observer,
+          serviceName: 'files',
+          serviceVersion: 1,
+          agentName: 'observer',
+          agentVersion: 1,
           commandSchedules: {
             expire: {
               contract: expire,
@@ -803,12 +1370,12 @@ describe('Scheduled Agent commands', () => {
         const at = updatedAt.getTime();
         yield* makeTx('installAndConsumeFirst')(function* (tx) {
           yield* Effect.sync(() =>
-            view.install(tx, [entryResource, secondEntry]),
+            view.install(tx, [entryResource, secondEntry], position(0)),
           );
           const first = {
-            ruleName: 'expire',
+            commandName: 'expire',
             resourceId: entryResource.id,
-            at,
+            dueAt: at,
           };
           expect(view.consumeScheduledCommand(tx, first)).toEqual({
             commandName: 'expire',
@@ -822,11 +1389,11 @@ describe('Scheduled Agent commands', () => {
         });
         yield* makeTx('swapSelectedSlugs')(function* (tx) {
           yield* Effect.sync(() =>
-            view.applyDelta(tx, { upserted: swap, deleted: [] }),
+            view.applyDelta(tx, { upserted: swap, deleted: [] }, position(1)),
           );
         })(db);
         expect(view.dueCommands(db, at)).toEqual([
-          { ruleName: 'expire', resourceId: secondEntry.id, at },
+          { commandName: 'expire', resourceId: secondEntry.id, dueAt: at },
         ]);
       }),
   );
@@ -1029,7 +1596,7 @@ describe('Scheduled Agent commands', () => {
         const exit = yield* Effect.exit(harness.push(input));
         expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
           message:
-            'Invalid wake deadline for record on fld_one: Error: simulated deadline failure',
+            'Invalid deadline for record on fld_one: Error: simulated deadline failure',
         });
       }
       expect(ownerExecutions).toEqual(['first']);

@@ -33,6 +33,7 @@ import {
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
+import { readPendingAgentOccurrences } from '../readPendingAgentOccurrences.ts';
 import { testIn } from '../workerdProject.ts';
 
 import {
@@ -361,11 +362,7 @@ async function initialize(index: number) {
 }
 async function state() {
   return runInDurableObject(node(), ({ db, schema }) => ({
-    wakes: db
-      .select()
-      .from(schema.pendingAgentWakes)
-      .all()
-      .sort((a, b) => a.resourceId.localeCompare(b.resourceId)),
+    occurrences: readPendingAgentOccurrences(db),
     pending: db.select().from(schema.commandDeliveryOutbox).all(),
     head: db.select().from(schema.materializationHead).get(),
     initialization: db.select().from(schema.initializationState).get(),
@@ -402,9 +399,7 @@ it('rearms a paused hosted wake on a warm Node, then checks the reservation and 
       };
       await expect(instance.onAlarm()).rejects.toThrow();
       expect(await ctx.storage.getAlarm()).toBeGreaterThan(Number(before));
-      expect(
-        instance.db.select().from(instance.schema.pendingAgentWakes).all(),
-      ).toHaveLength(1);
+      expect(readPendingAgentOccurrences(instance.db)).toHaveLength(1);
     } finally {
       if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
       else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
@@ -414,7 +409,7 @@ it('rearms a paused hosted wake on a warm Node, then checks the reservation and 
   });
   expect((await rootInputRecords('admission')).objects).toHaveLength(0);
   await node().onAlarm();
-  expect((await state()).wakes).toEqual([]);
+  expect((await state()).occurrences).toEqual([]);
   expect((await rootInputRecords('admission')).objects).toHaveLength(1);
 });
 
@@ -447,7 +442,7 @@ it('wakes the last selected hosted Node after eviction solely to stop', async ()
       agentVersion: 1,
       status: 'stopped',
     });
-    expect(stopped.wakes).toEqual([]);
+    expect(stopped.occurrences).toEqual([]);
     expect(stopped.pending).toEqual([]);
     expect((await rootInputRecords('admission')).objects).toHaveLength(0);
   } finally {
@@ -477,14 +472,14 @@ it('keeps projected rows when a null deadline cancels a scheduled command', asyn
     await initialize(index + 1);
     const installed = await state();
     expect(installed.modelRows).toEqual([{ id: 'arv_1', expiresAt }]);
-    expect(installed.wakes).toEqual(
+    expect(installed.occurrences).toEqual(
       expiresAt === 0
         ? []
         : [
             {
-              ruleName: expiry.commandName,
+              commandName: expiry.commandName,
               resourceId: 'arv_1',
-              at: expiresAt,
+              dueAt: expiresAt,
             },
           ],
     );
@@ -606,8 +601,12 @@ it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service A
       command: { ...change, payload },
     });
     await initialize(index + 1);
-    expect((await state()).wakes).toMatchObject([
-      { ruleName: expiry.commandName, resourceId: 'arv_1', at: expiresAt },
+    expect((await state()).occurrences).toMatchObject([
+      {
+        commandName: expiry.commandName,
+        resourceId: 'arv_1',
+        dueAt: expiresAt,
+      },
     ]);
   }
   await runInDurableObject(node(), async (repo, { storage }) => {
@@ -618,7 +617,7 @@ it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service A
   });
   vi.mocked(Date.now).mockReturnValue(ten);
   await runInDurableObject(node(), repo => repo.alarm());
-  expect((await state()).wakes).toEqual([]);
+  expect((await state()).occurrences).toEqual([]);
   expect((await state()).producer).toBe(1);
   const admitted = await firstAdmission();
   expect(await commandAt(3)).toMatchObject({
@@ -770,7 +769,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   expect(await state()).toMatchObject({
     head: { serviceIndex: 1 },
     pending: [],
-    wakes: [],
+    occurrences: [],
     producer: 1,
   });
   publication.mockRestore();
@@ -781,7 +780,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   expect(await state()).toMatchObject({
     head: { serviceIndex: 2 },
     pending: [],
-    wakes: [],
+    occurrences: [],
     producer: 1,
   });
   const key = agentKey();
@@ -927,7 +926,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
     expect(await state()).toMatchObject({
       head: { serviceIndex, dispositionChainHash },
       producer: frozen.producer,
-      wakes: [],
+      occurrences: [],
       pending: frozen.pending,
     });
   }
@@ -1047,7 +1046,7 @@ it('cancels an overdue snapshot wake when the deletion arrives before the alarm'
     _tag: 'Success',
     success: null,
   });
-  expect((await state()).wakes).toMatchObject([{ at: now - 1 }]);
+  expect((await state()).occurrences).toMatchObject([{ dueAt: now - 1 }]);
   // 2. The committed deletion cancels the scheduled command.
   await source().executeDirectSystemCommand({
     command: {
@@ -1068,7 +1067,7 @@ it('cancels an overdue snapshot wake when the deletion arrives before the alarm'
   expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
   expect(await state()).toMatchObject({
     head: { serviceIndex: 2 },
-    wakes: [],
+    occurrences: [],
     producer: 0,
   });
 }, 20000);
@@ -1098,7 +1097,7 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await node().onAlarm();
   expect(await state()).toMatchObject({
-    wakes: [],
+    occurrences: [],
     producer: 1,
     pending: [],
     head: { serviceIndex: 1 },
@@ -1187,7 +1186,7 @@ it.each(['empty page', 'skipped position'])(
     await node().onAlarm();
     expect(await state()).toMatchObject({
       head: { serviceIndex: 1 },
-      wakes: [],
+      occurrences: [],
       producer: 1,
       pending: [],
     });
@@ -1200,7 +1199,7 @@ it.each(['empty page', 'skipped position'])(
     expect(await state()).toMatchObject({
       head: { serviceIndex: 4 },
       pending: [],
-      wakes: [{ resourceId: 'arv_2' }, { resourceId: 'arv_3' }],
+      occurrences: [{ resourceId: 'arv_2' }, { resourceId: 'arv_3' }],
     });
   },
   20000,
@@ -1225,8 +1224,12 @@ it('keeps a consumed deadline consumed through other edits, and rearms when it c
     });
   }
   await initialize(4);
-  expect((await state()).wakes).toEqual([
-    { ruleName: expiry.commandName, resourceId: 'arv_2', at: now + 10000 },
+  expect((await state()).occurrences).toEqual([
+    {
+      commandName: expiry.commandName,
+      resourceId: 'arv_2',
+      dueAt: now + 10000,
+    },
   ]);
   expect((await state()).producer).toBe(1);
   const payload = JSON.stringify({
@@ -1238,20 +1241,20 @@ it('keeps a consumed deadline consumed through other edits, and rearms when it c
     command: { ...change, payload },
   });
   await initialize(5);
-  expect((await state()).wakes.map(wake => [wake.resourceId, wake.at])).toEqual(
-    [
-      ['arv_1', now + 5000],
-      ['arv_2', now + 10000],
-    ],
-  );
+  expect(
+    (await state()).occurrences.map(item => [item.resourceId, item.dueAt]),
+  ).toEqual([
+    ['arv_1', now + 5000],
+    ['arv_2', now + 10000],
+  ]);
 }, 20000);
 
 it('retains a wake and rolls back its command when consumption cannot commit', async () => {
   await initialize(0);
   expect((await state()).head?.serviceIndex).toBe(0);
   const deadline = now + 1000;
-  const wakes = [
-    { ruleName: expiry.commandName, resourceId: 'arv_1', at: deadline },
+  const occurrences = [
+    { commandName: expiry.commandName, resourceId: 'arv_1', dueAt: deadline },
   ];
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
@@ -1263,7 +1266,7 @@ it('retains a wake and rolls back its command when consumption cannot commit', a
   await expect.poll(acknowledgedIndex).toBe(1);
   expect(await state()).toMatchObject({
     head: { serviceIndex: 1 },
-    wakes,
+    occurrences,
   });
   await runInDurableObject(node(), ({ db }) =>
     db.run(
@@ -1274,7 +1277,7 @@ it('retains a wake and rolls back its command when consumption cannot commit', a
     vi.mocked(Date.now).mockReturnValue(deadline);
     await expect(Promise.resolve(node().onAlarm())).rejects.toThrow();
     expect(await state()).toMatchObject({
-      wakes,
+      occurrences,
       producer: 0,
       pending: [],
     });
@@ -1286,7 +1289,11 @@ it('retains a wake and rolls back its command when consumption cannot commit', a
   }
   vi.mocked(Date.now).mockReturnValue(deadline + 5000);
   await node().onAlarm();
-  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 1 });
+  expect(await state()).toMatchObject({
+    occurrences: [],
+    pending: [],
+    producer: 1,
+  });
   expect(await readRootInputs<IAdmission>('admission')).toMatchObject([
     { pushIndex: 1, command: expiry },
   ]);
@@ -1304,7 +1311,9 @@ it('persists initialization failure, pauses alarms, and retries through System i
   expect((await state()).initialization?.status).toBe('initializationFailed');
   expect((await systemRepo().initialize()).result).toMatchObject(success);
   expect((await state()).initialization?.status).toBe('ready');
-  expect((await state()).wakes.map(wake => wake.resourceId)).toEqual(['arv_1']);
+  expect((await state()).occurrences.map(wake => wake.resourceId)).toEqual([
+    'arv_1',
+  ]);
 }, 20000);
 
 it('resumes a Service Agent with a frozen delivery and a future wake', async () => {
@@ -1327,7 +1336,7 @@ it('resumes a Service Agent with a frozen delivery and a future wake', async () 
   await expect(Promise.resolve(node().onAlarm())).rejects.toThrow();
   const installed = await state();
   const offered = await firstAdmission();
-  expect(installed.wakes).toMatchObject([{ resourceId: 'arv_2' }]);
+  expect(installed.occurrences).toMatchObject([{ resourceId: 'arv_2' }]);
   expect(installed.pending[0]).not.toHaveProperty('id');
   expect(installed.pending).toMatchObject([{ pushIndex: offered.pushIndex }]);
 
@@ -1345,7 +1354,7 @@ it('resumes a Service Agent with a frozen delivery and a future wake', async () 
   expect(await readRootInputs<IAdmission>('admission')).toEqual([offered]);
   expect(await state()).toMatchObject({
     initialization: installed.initialization,
-    wakes: installed.wakes,
+    occurrences: installed.occurrences,
     pending: [],
   });
 }, 20000);
@@ -1399,7 +1408,7 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   await expect(Promise.resolve(node().onAlarm())).rejects.toThrow();
   const frozen = await state();
   const offered = await firstAdmission();
-  expect(frozen.wakes).toEqual([]);
+  expect(frozen.occurrences).toEqual([]);
   expect(frozen.pending).toMatchObject([
     {
       pushIndex: 1,
@@ -1423,7 +1432,7 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   await expect(Promise.resolve(node().onAlarm())).rejects.toThrow();
   const published = await state();
   expect(published.head?.serviceIndex).toBe(2);
-  expect(published.wakes).toEqual([]);
+  expect(published.occurrences).toEqual([]);
   expect(published.pending).toEqual(frozen.pending);
   await env.BUCKET.delete(admissionFault);
   await clearRootInputs('admission');
@@ -1437,7 +1446,7 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   const resumed = await state();
   expect(resumed.initialization).toEqual(frozen.initialization);
   expect(resumed.producer).toBe(1);
-  expect(resumed.wakes).toEqual([]);
+  expect(resumed.occurrences).toEqual([]);
   expect(resumed.pending).toEqual([]);
   expect(await commandAt(2)).toMatchObject({
     id: expect.stringMatching(commandId),
@@ -1523,7 +1532,7 @@ it.each([
       expect(await state()).toMatchObject({
         pending: [],
         initialization: { status: 'stopped' },
-        wakes: [],
+        occurrences: [],
       });
       await evictDurableObject(node());
       await node().onAlarm();
@@ -1555,8 +1564,12 @@ it.each([
     await node().onAlarm();
     expect(await state()).toMatchObject({
       modelRows: [{ id: 'arv_1', expiresAt: now + 10000 }],
-      wakes: [
-        { ruleName: expiry.commandName, resourceId: 'arv_1', at: now + 10000 },
+      occurrences: [
+        {
+          commandName: expiry.commandName,
+          resourceId: 'arv_1',
+          dueAt: now + 10000,
+        },
       ],
     });
     for (const pushIndex of [1, 2]) {
@@ -1680,7 +1693,7 @@ it.each(['activate', 'remove'] as const)(
     await env.BUCKET.put(fault, '');
     expect(await interrupted()).toBe(true);
     expect((await state()).initialization?.status).toBe('initializing');
-    expect((await state()).wakes).toEqual([]);
+    expect((await state()).occurrences).toEqual([]);
     const first = {
       ...old,
       command: { ...old.command, agentVersion: 2 },

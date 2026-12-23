@@ -1,8 +1,7 @@
 import type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
-import {
-  AgentWakeDeadlineError,
-  makeAgentViewMaterialization,
-} from '@zerospin/core/agent/materializeAgentView';
+import { agentScheduleDbConfig } from '@zerospin/core/agent/agentScheduleDbConfig';
+import { AgentDeadlineError } from '@zerospin/core/agent/compileCommandSchedules';
+import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
@@ -16,7 +15,7 @@ import type {
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
-import { asc } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -34,7 +33,6 @@ export type IAgentNodeStorage<SOURCE, R> = {
   readHead(
     connection?: Pick<IDb, 'select'>,
   ): IAgentNodeHead<SOURCE> | undefined;
-  writeHead(tx: ITx, head: IAgentNodeHead<SOURCE>): void;
   hasPending(connection?: Pick<IDb, 'select'>): boolean;
   discardInstallation(tx: ITx): void;
   drain(agentVersion: number): Effect.Effect<void, unknown, R>;
@@ -54,6 +52,7 @@ export type IAgentNodeStorage<SOURCE, R> = {
   >;
 };
 const { schema, tables } = agentNodeRepoDbConfig;
+const { agentDeadlines } = agentScheduleDbConfig.schema;
 
 /** Project committed resources and enqueue due commands in producer order. */
 export function makeAgentNodeRuntime<
@@ -135,7 +134,7 @@ export function makeAgentNodeRuntime<
         return yield* makeZerospinError('agent-node-producer-version-conflict');
       }
 
-      // 2 — An unchanged deployment keeps pending wakes and frozen deliveries.
+      // 2 — An unchanged deployment keeps pending occurrences and frozen deliveries.
       if (state !== undefined) {
         if (
           agentVersion === state.agentVersion &&
@@ -164,7 +163,7 @@ export function makeAgentNodeRuntime<
       });
       dropAgentMaterializedTables(tx);
       storage.discardInstallation(tx);
-      tx.delete(schema.pendingAgentWakes).run();
+      tx.delete(agentDeadlines).run();
       tx.delete(schema.producerPosition).run();
       tx.delete(schema.initializationState).run();
       tx.insert(schema.initializationState).values(row).run();
@@ -196,7 +195,7 @@ export function makeAgentNodeRuntime<
    * A bad authored deadline pauses this installation until an explicit retry.
    *
    * 1. Capture a snapshot from the bound Agent release.
-   * 2. Recheck the installation and derive initial wakes.
+   * 2. Recheck the installation and derive initial deadlines.
    * 3. Commit a paused failure or a resumable checkpoint.
    */
   const installSnapshot = Effect.fn('AgentNodeRepo.installSnapshot')(function* (
@@ -226,16 +225,18 @@ export function makeAgentNodeRuntime<
         withSavepoint({
           tx,
           program: ({ tx }) =>
-            Effect.sync(() => materialization.install(tx, snapshot.resources)),
+            Effect.sync(() =>
+              materialization.install(tx, snapshot.resources, snapshot),
+            ),
         }),
       );
 
-      // 3 — The savepoint rolls back partial tables and wakes before recording the error.
+      // 3 — The savepoint rolls back partial tables and deadlines before recording the error.
       if (Exit.isFailure(installation)) {
         const error = installation.cause.reasons.find(
           reason =>
             Cause.isDieReason(reason) &&
-            reason.defect instanceof AgentWakeDeadlineError,
+            reason.defect instanceof AgentDeadlineError,
         );
         if (error === undefined || !Cause.isDieReason(error)) {
           return yield* Effect.failCause(installation.cause);
@@ -248,7 +249,6 @@ export function makeAgentNodeRuntime<
           .run();
         return;
       }
-      storage.writeHead(tx, snapshot);
       const installed = yield* tables.initializationState.encodeRow({
         singletonId: 1,
         agentVersion,
@@ -344,12 +344,7 @@ export function makeAgentNodeRuntime<
         }
 
         // 3 — Advance the projected rows and deadlines with the publication checkpoint.
-        materialization.applyDelta(tx, command.delta);
-        storage.writeHead(tx, {
-          source: head.source,
-          index: command.index,
-          dispositionChainHash: command.dispositionChainHash,
-        });
+        materialization.applyDelta(tx, command.delta, command);
       })(db).pipe(wakeRegistry.commitWithRecovery);
     }
   });
@@ -409,10 +404,11 @@ export function makeAgentNodeRuntime<
       const ready = getReadyAgentVersion() !== undefined;
       const deadline = ready
         ? db
-            .select({ at: schema.pendingAgentWakes.at })
-            .from(schema.pendingAgentWakes)
-            .orderBy(asc(schema.pendingAgentWakes.at))
-            .get()?.at
+            .select({ dueAt: agentDeadlines.dueAt })
+            .from(agentDeadlines)
+            .where(eq(agentDeadlines.consumed, false))
+            .orderBy(asc(agentDeadlines.dueAt))
+            .get()?.dueAt
         : undefined;
       const retry =
         pendingInstallation() || (ready && storage.hasPending())

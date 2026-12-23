@@ -26,6 +26,7 @@ import { EvaluatedAggregateCommandSchema } from '../../src/AggregateVersionChain
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
+import { readPendingAgentOccurrences } from '../readPendingAgentOccurrences.ts';
 
 import {
   aggregateExpiryScheduleState,
@@ -243,11 +244,7 @@ async function initialize(index: number) {
 }
 async function state() {
   return runInDurableObject(node(), ({ db, schema }) => ({
-    wakes: db
-      .select()
-      .from(schema.pendingAgentWakes)
-      .all()
-      .sort((a, b) => a.resourceId.localeCompare(b.resourceId)),
+    occurrences: readPendingAgentOccurrences(db),
     pending: db.select().from(schema.commandDeliveryOutbox).all(),
     head: db.select().from(schema.materializationHead).get(),
     initialization: db.select().from(schema.initializationState).get(),
@@ -466,8 +463,8 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
     command: { ...change, payload: createPayload },
   });
   await initialize(1);
-  expect((await state()).wakes).toMatchObject([
-    { ruleName: expiry.commandName, resourceId: 'arv_1', at: now + 1000 },
+  expect((await state()).occurrences).toMatchObject([
+    { commandName: expiry.commandName, resourceId: 'arv_1', dueAt: now + 1000 },
   ]);
   const payload = JSON.stringify({
     ...reservation,
@@ -478,8 +475,8 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
     command: { ...change, payload },
   });
   await initialize(2);
-  expect((await state()).wakes).toMatchObject([
-    { ruleName: expiry.commandName, resourceId: 'arv_1', at: now + 2000 },
+  expect((await state()).occurrences).toMatchObject([
+    { commandName: expiry.commandName, resourceId: 'arv_1', dueAt: now + 2000 },
   ]);
   using publication = pauseAgentPublication();
   vi.mocked(Date.now).mockReturnValue(now + 2000);
@@ -487,7 +484,7 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
   const [admitted] = await readChainInputs<IAdmission>('admission');
   if (!admitted) expect.fail('Expected the Agent delivery');
   expect(await state()).toMatchObject({
-    wakes: [],
+    occurrences: [],
     pending: [],
     producer: 1,
     head: { aggregateIndex: 2 },
@@ -518,7 +515,11 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
   await expect.poll(projectionIndex, { timeout: 3000 }).toBe(3);
   await agentHistory().onAlarm();
   await expect.poll(acknowledgedIndex).toBe(3);
-  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 1 });
+  expect(await state()).toMatchObject({
+    occurrences: [],
+    pending: [],
+    producer: 1,
+  });
   const producer = { agentName: expiry.agentName, agentVersion: 1 };
   expect((await source().retireAgentVersion(producer)).result._tag).toBe(
     'Success',
@@ -547,7 +548,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await runInDurableObject(node(), instance => instance.onAlarm());
   expect(await state()).toMatchObject({
-    wakes: [],
+    occurrences: [],
     pending: [],
     head: { aggregateIndex: 2 },
     producer: 2,
@@ -561,7 +562,11 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
   await agentHistory().onAlarm();
   await expect.poll(acknowledgedIndex).toBe(4);
   await node().onAlarm();
-  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 2 });
+  expect(await state()).toMatchObject({
+    occurrences: [],
+    pending: [],
+    producer: 2,
+  });
   const owner = await ownerHistory();
   expect(
     (await owner.getEvaluatedCommandPage({ afterIndex: 2 })).result,
@@ -602,7 +607,7 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
   const installed = await state();
   expect(installed.pending[0]).not.toHaveProperty('id');
   expect(installed.pending).toMatchObject([{ pushIndex: offered.pushIndex }]);
-  expect(installed.wakes).toMatchObject([{ resourceId: 'arv_2' }]);
+  expect(installed.occurrences).toMatchObject([{ resourceId: 'arv_2' }]);
   await evictDurableObject(node());
   expect(await state()).toEqual(installed);
   // The Agent advances its view while the delivery still awaits its acknowledgement.
@@ -615,7 +620,7 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 3 },
     pending: installed.pending,
-    wakes: installed.wakes,
+    occurrences: installed.occurrences,
   });
   await env.BUCKET.delete(chainControl + 'lose-admission-reply');
   const admissions = await chainInputRecords('admission');
@@ -686,7 +691,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   expect(fanout).not.toHaveBeenCalled();
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 1 },
-    wakes: [],
+    occurrences: [],
     pending: [],
     producer: 1,
   });
@@ -696,7 +701,11 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   await expect.poll(projectionIndex, { timeout: 3000 }).toBe(2);
   await agentHistory().onAlarm();
   await expect.poll(acknowledgedIndex).toBe(2);
-  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 1 });
+  expect(await state()).toMatchObject({
+    occurrences: [],
+    pending: [],
+    producer: 1,
+  });
   const key = agentKey();
   const page = await selectedPage({ afterIndex: 1 });
   expect(page.rows).toMatchObject([
@@ -849,7 +858,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
     expect(await state()).toMatchObject({
       head: { aggregateIndex, dispositionChainHash },
       producer: frozen.producer,
-      wakes: [],
+      occurrences: [],
       pending: frozen.pending,
     });
   }
@@ -988,7 +997,7 @@ it('resumes subscription at the committed snapshot and applies an overdue cancel
   expect(await state()).toMatchObject({
     initialization: { status: 'initializing' },
     head: { aggregateIndex: 1 },
-    wakes: [{ resourceId: 'arv_1', at: now + 1000 }],
+    occurrences: [{ resourceId: 'arv_1', dueAt: now + 1000 }],
     producer: 0,
   });
   expect(await aggregateChainRows('agentNodeProducers')).toMatchObject([
@@ -1027,13 +1036,17 @@ it('resumes subscription at the committed snapshot and applies an overdue cancel
   expect(await state()).toMatchObject({
     initialization: { status: 'ready' },
     head: { aggregateIndex: 2 },
-    wakes: [],
+    occurrences: [],
     producer: 0,
   });
   await evictDurableObject(node());
   await node().onAlarm();
   expect(await readChainInputs<IAdmission>('admission')).toEqual([]);
-  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 0 });
+  expect(await state()).toMatchObject({
+    occurrences: [],
+    pending: [],
+    producer: 0,
+  });
   expect(snapshot).not.toHaveBeenCalled();
   expect(attempts).toHaveLength(failedSubscriptions + 1);
   expect(new Set(attempts)).toEqual(new Set([1]));
@@ -1064,7 +1077,7 @@ it('admits the local expiry during publication lag and refuses it after cancella
   await node().onAlarm();
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 1 },
-    wakes: [],
+    occurrences: [],
     producer: 1,
     pending: [],
   });
@@ -1100,7 +1113,7 @@ it('admits the local expiry during publication lag and refuses it after cancella
   await expect.poll(acknowledgedIndex).toBe(3);
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 3 },
-    wakes: [],
+    occurrences: [],
     pending: [],
     producer: 1,
   });
@@ -1159,7 +1172,7 @@ it.each([
     }
     await expect.poll(state).toMatchObject({
       initialization: { status: 'ready', agentVersion: 1 },
-      wakes: [{ resourceId: 'arv_1', at: now + 1000 }],
+      occurrences: [{ resourceId: 'arv_1', dueAt: now + 1000 }],
     });
   },
   20000,
@@ -1330,7 +1343,7 @@ it('waits for each covered Aggregate activation and recovers a committed snapsho
   expect((await source().admitFromAggregateAgentNode(old)).result._tag).toBe(
     'Success',
   );
-  expect((await state()).wakes).toEqual([]);
+  expect((await state()).occurrences).toEqual([]);
   expect(
     await runInDurableObject(node(), (_, ctx) => ctx.storage.getAlarm()),
   ).not.toBeNull();

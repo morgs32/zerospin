@@ -49,32 +49,41 @@ An interrupted subscription or activation keeps deployment pending. The Node ret
 
 ## Keep deadlines in sync
 
-The Agent VersionChain pushes a page of projected changes to
-`AgentNodeRepo.receive`. Each fresh position must immediately follow the
+Each schedule calculates `dueAt({ row })` from one committed resource.
+Schedules for the same model version share one projected row per ID.
+The Agent stores the union of their fields. Each callback receives only
+its own fields and `id`. A projected reference such as `purchaseId` keeps
+its value even when the Agent has no corresponding purchase row.
+
+The initial import keeps rows whose deadline is `null`. For example,
+when only `expiresAt` changes, the reservation schedule can still read
+the earlier `status` and `purchaseId`. If changes to another model affect
+eligibility, an owner command must update the scheduled row.
+
+The Agent VersionChain sends a page of projected changes to
+`AgentNodeRepo.receive`. Each new position must immediately follow the
 local head. A duplicate at the head must match its `dispositionChainHash`.
-The Node commits each delta, schedule changes and checkpoint together. A
-failed reply leaves the Chain's acknowledgement behind, so a repeated page
-can safely include already committed positions.
+If an acknowledgement is lost, the Chain can resend the committed prefix.
 
-Each schedule calculates `dueAt({ row })` from one resource. Schedules for
-the same model share a projection containing the union of their fields.
-Each calculation receives only its own fields and `id`. A row with a
-`null` deadline remains available for later changes. If a purchase item
-changes a purchase’s deadline, update the purchase through an owner command
-so its schedule has the information it needs.
+For each evaluated command, `AgentNodeRepo` receives the final row changes
+and commits them with the deadlines and checkpoint (`aggregateIndex` or
+`serviceIndex` and `dispositionChainHash`) in one transaction. A command
+with no relevant changes advances only the checkpoint. A failed commit
+leaves all three at the preceding position.
 
-The Agent compares each deadline before and after all the changes from
-one evaluated command.
+The Agent compares the final timestamp with the stored deadline for
+each command name and resource ID.
 
-| Change | Effect |
-| --- | --- |
-| A different timestamp or a new deadline | Schedule a new occurrence. |
-| Removal or `null` | Cancel any unconsumed occurrence. |
-| Same timestamp | Preserve its pending or consumed state. |
+| Change                                  | Effect                                  |
+| --------------------------------------- | --------------------------------------- |
+| A different timestamp or a new deadline | Schedule a new occurrence.              |
+| Removal or `null`                       | Cancel any unconsumed occurrence.       |
+| Same timestamp                          | Preserve its pending or consumed state. |
 
 A return from `null` to a previously consumed timestamp in a later command
 schedules a new occurrence. A temporary change within a single command
-cannot rearm a deadline if the final value stays the same.
+cannot rearm a deadline if the final value stays the same. A frozen
+delivery keeps its original payload and position through either change.
 
 ## From a deadline to a command
 
