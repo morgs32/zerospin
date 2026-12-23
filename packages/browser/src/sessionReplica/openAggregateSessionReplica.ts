@@ -139,15 +139,6 @@ export const openAggregateSessionReplica = Effect.fn(
             current() &&
             session.store.getState().nodeState?.blockedWork === false &&
             session.store.getState().nodeState?.authentication !== 'signed-out',
-          originating: command => {
-            // A standalone tab can deliver a peer's journal entry. Only its
-            // own live submissions may notify this Session of a refusal.
-            if (standalone) return;
-            originatingCommands.set(
-              sessionSubmissionKey(command),
-              command.commandName,
-            );
-          },
         });
   let receiver: IAggregateReplicaReceiver<D>;
   const prepareCommand = (row: typeof dbConfig.schema.commands.$inferSelect) =>

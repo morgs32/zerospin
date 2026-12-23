@@ -618,7 +618,6 @@ describe('Service journal installation', () => {
               isCurrent: () => true,
             }),
             isActive: () => true,
-            originating: () => {},
           });
           const { receiver, lifecycle, db, readStorage, outbox } =
             yield* openFixture(recovery);

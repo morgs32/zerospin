@@ -32,7 +32,7 @@ import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage
  * Run a connected Aggregate session under Swift's directory lease.
  * 1. Bind the configuration and cancellation lifetime.
  * 2. Acquire Node and replica files for one identity.
- * 3. Reconstruct handoff and failure observation from retained submissions.
+ * 3. Restore handoff and request coverage for retained submissions.
  * 4. Subscribe and install the first view before exposing controls.
  * 5. Start synchronization or unwind a failed initialization.
  */
@@ -277,17 +277,8 @@ export async function makeNativeSession(props: {
           }),
         );
 
-        // 4 — The initial snapshot reconciles any Node commit that preceded
-        // shutdown. The same subscription owns all later allocations and finals.
-        for (const row of replica.readPending()) {
-          originatingCommands.set(
-            sessionSubmissionKey({
-              sessionId: replica.sessionId,
-              sessionIndex: row.sessionIndex,
-            }),
-            row.commandName,
-          );
-        }
+        // 4 — The initial snapshot reconciles originals saved before shutdown.
+        // Only submissions staged during this lifetime can report a failure.
         const detach = () => {
           attachment.abort(makeZerospinError('node-tab-detached'));
           subscription?.detach();

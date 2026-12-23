@@ -45,7 +45,10 @@ const recoveringScopes = new Map<
   ReturnType<typeof Deferred.makeUnsafe<void>>
 >();
 
-/** Own one replica's journal scope and old-session delivery without staging again. */
+/**
+ * Deliver other Sessions' originals and track their coverage. Recovery never
+ * transfers failure notifications from the live Session that staged a command.
+ */
 export function recoverStagedCommands<
   COMMAND extends IOriginalCommand,
   RESOLUTION extends IResolution,
@@ -57,7 +60,6 @@ export function recoverStagedCommands<
   resolutionIndex(resolution: RESOLUTION): number;
   attachment(nodeId: string): IStagedCommandAttachment<COMMAND> | null;
   isActive(): boolean;
-  originating(command: COMMAND): void;
 }) {
   const {
     prefix,
@@ -67,7 +69,6 @@ export function recoverStagedCommands<
     resolutionIndex,
     attachment,
     isActive,
-    originating,
   } = props;
   const makeScope = (key: string, nodeId: string) => ({
     nodeId,
@@ -229,7 +230,6 @@ export function recoverStagedCommands<
                   if (!selected.interests.has(key)) {
                     selected.interests.set(key, structuredClone(command));
                   }
-                  originating(command);
                 }
                 return rows;
               }),
@@ -337,7 +337,6 @@ export function recoverStagedCommands<
           if (!scope.interests.has(position)) {
             scope.interests.set(position, command);
           }
-          originating(command);
         }
       }
       return scope === undefined ? [] : [...scope.interests.values()];

@@ -183,6 +183,9 @@ One delivery can span several originals and finals. An empty delta can
 still advance progress, allocate a command or deliver its resolution.
 Other Sessions see the shared rows. Private command evidence goes only
 to the originating Session or an attachment recovering an exact original.
+A recovering attachment uses that evidence to reconcile the command. Only
+the live Session that staged it reports a refusal, once. If that Session
+has closed, the refusal stays in command history without a new notification.
 
 If a subscriber falls behind, the Node can capture another local snapshot
 from its current projection and retained command evidence. It needs no
