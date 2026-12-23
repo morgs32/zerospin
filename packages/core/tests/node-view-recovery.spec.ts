@@ -77,7 +77,7 @@ import type * as Scope from 'effect/Scope';
 import * as TestClock from 'effect/testing/TestClock';
 import { vi } from 'vitest';
 
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import {
   assignedA,
@@ -87,7 +87,7 @@ import {
   models,
 } from './fixtures/recovery/counter.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
-import { nodeDb, openMemory, openReplica } from './nodeDb.ts';
+import { nodeDb, openReplica } from './nodeDb.ts';
 const rejectedIncrement = {
   _tag: 'ZerospinError',
   code: 'increment-rejected',

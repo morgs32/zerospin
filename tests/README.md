@@ -9,9 +9,9 @@ pnpm nx run zerospin:test
 ```
 
 Nx builds the required libraries and typechecks the tests in `tsconfig.tests.json`.
-The full command runs the Node and workerd Vitest projects, List System's
-tagged Storybook stories, the Aggregate host check and the two-tab standalone
-sync check. Bun.WebView drives headless Chromium. A failed check fails the full run.
+The full command runs Vitest in Node, jsdom and Workerd, then List System’s
+tagged Storybook stories, the SharedWorker host checks and two-tab Standalone
+sync. Bun.WebView drives headless Chromium. A failed check fails the full run.
 
 CI also runs `pnpm nx run zerospin:test-storybooks --parallel=2`. Nx builds every
 project with a `build-storybook` task. The [interaction suite](storybooks.spec.mjs)
@@ -20,25 +20,25 @@ GitHub serves the static files on the runner’s loopback interface. Locally,
 stop the Devtools development server first so its Portless address is free.
 List System runs its tagged stories separately in the full test command.
 
-| Owner                                                              | Runtime coverage                                                                                                                                                                                   |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Shopping](../examples/shopping/tests/)                            | Fourteen harness scenarios: cart/Product behavior, checkout/redemption, expiry, cancellation before delivery, capacity, payment uncertainty/decline, exact decision binding and reservation reuse. |
-| [Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) | Computer move success and chooser failure.                                                                                                                                                         |
-| [List System](../examples/list-system/src/ListSystem.stories.tsx)  | The `Add and reopen` story verifies that a list item is visible after reopening a standalone session.                                                                                              |
-| [Core](../packages/core/tests/receipt-delivery.spec.ts)            | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                                                                     |
-| [Browser](../packages/browser/tests/browser/)                      | Bun.WebView exercises Aggregate command retention and two-tab sync with a real SharedWorker, IndexedDB and wa-sqlite.                                                                              |
-| [System Worker](../packages/system-worker/tests/)                  | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle.                                         |
+| Owner                                                              | Runtime coverage                                                                                                                                           |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Shopping](../examples/shopping/tests/)                            | Cart and Product behavior, reservation ownership, capacity, expiry, cancellation, checkout, payment evidence and redemption.                               |
+| [Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) | Guest credentials, game ownership, legal moves, replay and computer move success or failure.                                                               |
+| [List System](../examples/list-system/src/ListSystem.stories.tsx)  | The `Add and reopen` story verifies that a list item is visible after reopening a standalone session.                                                      |
+| [Core](../packages/core/tests/receipt-delivery.spec.ts)            | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                             |
+| [Browser](../packages/browser/tests/browser/)                      | Aggregate and Service handoffs, journal recovery, offline access and two-tab Standalone sync with real SharedWorkers and SQLite.                           |
+| [System Worker](../packages/system-worker/tests/)                  | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle. |
 
 Keep Node tests for an example's authored contracts in `examples/<name>/tests/`.
 Use [the System harness](../docs/content/guides/test-authored-behavior.md)
 when the assertion depends on resulting rows or follow-up work.
 [Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) reads the board
 after X plays and again after the computer plays O.
-[Shopping](../examples/shopping/tests/system.spec.ts) advances `TestClock` past a
-reservation's expiry and checks that checkout refuses payment without calling
-the payment provider. When the behavior is reopening a standalone session and
-seeing the same item, the [List System story](../examples/list-system/src/ListSystem.stories.tsx)
-covers it in the browser.
+[Shopping](../examples/shopping/tests/system.spec.ts) uses `TestClock` to verify
+that a reservation is held one millisecond before expiry and released exactly
+at expiry. Checkout then refuses payment without calling the provider.
+The [List System story](../examples/list-system/src/ListSystem.stories.tsx)
+checks that the same item is visible after reopening a standalone session.
 
 Shopping's [compiler example](../examples/shopping/tests/system.typecheck.ts)
 checks public harness command-result and query-row inference, including exact
@@ -47,13 +47,11 @@ command-result equality. Core's
 contract calls and intentional misuse with explained `@ts-expect-error` assertions.
 These compiler-only checks are included in the test command and never execute.
 
-[Initial staging and inverse scenarios](../packages/core/tests/session-staging-inverses.spec.ts)
-verify Aggregate and Service post-insert lifetime rejection, complete replica
-rollback, allocation reuse and stored delete/move inverse restoration. Direct
-inverse-helper checks establish codec/resource restoration, not browser rebase
-integration or inverse-lifecycle cleanup.
-
-These headless scenarios do not establish browser or Native host behavior.
+[Session staging](../packages/core/tests/session-staging-inverses.spec.ts)
+checks Aggregate rollback and decodes the stored move and delete inverses.
+For Service, `installServiceNodeView` restores both inverses when a delta
+removes the destination folder. Replay leaves the entry in its original folder.
+The next delivery covers the command and clears the stored inverses.
 
 ## Choosing recovery cases
 
@@ -87,15 +85,16 @@ Team Chatroom's `sendMessage` appears in two suites:
 
 1. **Local staging (Node).**
    [sendMessage.spec.ts](../examples/team-chatroom/tests/sendMessage.spec.ts)
-   stages `sendMessage` against `makeMockAggregateSession` with every fetch
-   guarded to fail: the command writes its model rows and inverse data without
-   any network, proving what a disconnected client can do.
+   calls `stageAggregateSessionCommand` on a mock Aggregate Session. Only the
+   local SQLite WASM file can load. The sender comes from claims. Retrying
+   leaves one message and two pending attachments. Conflicting retries leave
+   the message, attachments and command rows unchanged.
 2. **Connected execution (workerd).**
    [team-chatroom-http.workerd.spec.ts](../packages/system-worker/tests/team-chatroom-http/team-chatroom-http.workerd.spec.ts)
-   runs the same contract through real Durable Objects:
-   `executeSystemAggregateCommand(teamV1, { contractName: 'sendMessage', ... })`
-   covers admission, execution commit and retained `outcome`, after which a
-   server client reads the resulting attachment rows.
+   calls `executeSystemAggregateCommand` with `sendMessage` and checks the
+   returned `outcome`. The Team’s `welcomeAttachments` query reports one ready
+   copy and one failed copy. The member can download the ready copy. A failed
+   copy or the wrong Team or member gets a 404 with no body.
 
 ## Browser tests
 
@@ -118,9 +117,10 @@ closed, Portless serves Vitest at the same URL for the duration of the run.
 pnpm nx run @zerospin/list-system-example:test:stories
 ```
 
-The [Aggregate host spec](../packages/browser/tests/browser/aggregate-host.spec.mjs)
-retains a command through a SharedWorker client, closes the client to release
-the storage lease, and inspects the command and resource state in SQLite.
+The [SharedWorker host spec](../packages/browser/tests/browser/aggregate-host.spec.mjs)
+checks that Aggregate and Service Sessions keep journal originals until
+installation, even across a SharedWorker restart. A separate two-tab check
+verifies that only the delayed tab recaptures after overflow and a later gap.
 Bun.WebView opens the built fixture in a fresh Chromium profile at
 [`https://tic-tac-toe.zerospin.localhost`](https://tic-tac-toe.zerospin.localhost).
 It reuses Tic-Tac-Toe's Vite service when it can serve the current checkout.
