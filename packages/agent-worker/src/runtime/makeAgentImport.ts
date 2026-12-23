@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer';
+
 import type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
@@ -44,10 +46,11 @@ function follows(cursor: IResourceBranchCursor, row: IResourceBranchCursor) {
   if (cursor.lastIndex !== row.lastIndex) {
     return cursor.lastIndex < row.lastIndex;
   }
-  if (cursor.modelName !== row.modelName) {
-    return cursor.modelName < row.modelName;
-  }
-  return cursor.resourceId < row.resourceId;
+  // Match readResourceChangePage's SQLite BINARY order, including across pages.
+  const field = cursor.modelName === row.modelName ? 'resourceId' : 'modelName';
+  return (
+    Buffer.compare(Buffer.from(cursor[field]), Buffer.from(row[field])) < 0
+  );
 }
 
 export function readImportCursor(db: Pick<ITx, 'select'>) {
