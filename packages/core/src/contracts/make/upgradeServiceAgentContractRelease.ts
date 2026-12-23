@@ -52,7 +52,8 @@ export function upgradeServiceAgentContractRelease<
     GUARD_REQUIREMENTS,
     Omit<PREVIOUS['operations'], keyof OPERATIONS> & OPERATIONS,
     PROGRAM,
-    { aggregateId?: never }
+    { aggregateId?: never },
+    Effect.Success<NonNullable<PREVIOUS['__program']>>
   >,
 ) {
   assertSameCoreInstance({

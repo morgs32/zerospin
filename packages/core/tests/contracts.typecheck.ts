@@ -937,6 +937,65 @@ export function queryInputMustMatchDecoder() {
   });
 }
 
+export function agentContractProgramExamples(useBoolean: boolean) {
+  const aggregate = defineAggregateContract('expire');
+  const service = defineServiceContract('release');
+  const resource = defineModel({ name: 'reservation', abbreviation: 'rsv' });
+  const initial = { version: 1, resource };
+  const withResult = { ...initial, result: Schema.Boolean };
+  // @ts-expect-error The default Aggregate program returns void.
+  makeAggregateAgentContractRelease(aggregate, withResult);
+  // @ts-expect-error The default Service program returns void.
+  makeServiceAgentContractRelease(service, withResult);
+
+  const bookings = makeAggregateRelease(defineAggregate({ name: 'bookings' }), {
+    version: 1,
+    actors: {},
+    contracts: {
+      expire: makeAggregateAgentContractRelease(aggregate, initial),
+    },
+  });
+  const promotion = makeServiceRelease(defineService({ name: 'promotion' }), {
+    version: 1,
+    models: {},
+    contracts: { release: makeServiceAgentContractRelease(service, initial) },
+  });
+  const { expire } = bookings.contracts;
+  const { release } = promotion.contracts;
+  upgradeAggregateAgentContractRelease(expire, { version: 2 });
+  upgradeServiceAgentContractRelease(release, { version: 2 });
+  const changeResult = { version: 2, result: Schema.Boolean };
+  // @ts-expect-error An inherited void Aggregate program cannot return a boolean.
+  upgradeAggregateAgentContractRelease(expire, changeResult);
+  // @ts-expect-error An inherited void Service program cannot return a boolean.
+  upgradeServiceAgentContractRelease(release, changeResult);
+
+  const report = makeServiceAgentContractRelease(service, {
+    ...initial,
+    result: Schema.Union([Schema.Boolean, Schema.String]),
+    program: () => Effect.succeed(false),
+  });
+  // The inherited program only returns booleans, even under the wider codec.
+  upgradeServiceAgentContractRelease(report, changeResult);
+  const ResultSchema = useBoolean ? Schema.Boolean : Schema.String;
+  // @ts-expect-error The inherited program would fail when the string codec is selected.
+  upgradeServiceAgentContractRelease(report, {
+    version: 2,
+    result: ResultSchema,
+  });
+  makeAggregateAgentContractRelease(aggregate, {
+    ...initial,
+    result: ResultSchema,
+    // @ts-expect-error The program must work with either selected codec.
+    program: () => Effect.succeed(false),
+  });
+  // @ts-expect-error A string result requires a replacement program.
+  upgradeServiceAgentContractRelease(report, {
+    version: 2,
+    result: Schema.String,
+  });
+}
+
 export function agentContractExamples() {
   const resource = defineModel({ name: 'reservation', abbreviation: 'rsv' });
   const release = makeServiceAgentContractRelease(

@@ -1,15 +1,12 @@
 import type { IFrameworkError } from '@zerospin/error';
-import { primitives } from '@zerospin/shapes';
+import { primitives, type ITypeError } from '@zerospin/shapes';
 import type { Effect, Schema } from 'effect';
 
 import type { ModelIdentitySchema } from '../models/defineModel.ts';
 import { modelId } from '../models/modelId.ts';
 
 import type { IFailures, IFailureType } from './failures.ts';
-import type {
-  IResultSchemaType,
-  IValidProgramOutput,
-} from './make/constructContractRelease.ts';
+import type { IResultSchemaType } from './make/constructContractRelease.ts';
 import type { IOperationDefinitions } from './operationDefinition.ts';
 import type {
   IProjectedReadModels,
@@ -41,6 +38,18 @@ type IAgentFailure<FAILURE extends IFailures> =
   | IFrameworkError
   | Extract<IFailureType<FAILURE>, { readonly scope: 'contract' }>;
 
+// Check each possible codec separately. A single union codec accepts either value.
+type IAcceptsAgentResult<RESULT_SCHEMA, SUCCESS> = RESULT_SCHEMA extends unknown
+  ? [SUCCESS] extends [IResultSchemaType<RESULT_SCHEMA>]
+    ? true
+    : false
+  : never;
+
+type IAgentProgramRequirement<DEFAULT_SUCCESS, RESULT_SCHEMA, CALLBACK> =
+  IAcceptsAgentResult<RESULT_SCHEMA, DEFAULT_SUCCESS> extends true
+    ? { program?: CALLBACK }
+    : { program: CALLBACK };
+
 export type IAgentContractBehavior<
   RESOURCE extends IAgentResource,
   MODELS extends IReadProjections,
@@ -50,6 +59,7 @@ export type IAgentContractBehavior<
   OPERATIONS extends IOperationDefinitions,
   PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown>,
   SCOPE,
+  DEFAULT_SUCCESS = void,
   INPUT = IContractInput<
     IAgentPayload<RESOURCE>,
     IProjectedReadModels<MODELS>,
@@ -67,14 +77,19 @@ export type IAgentContractBehavior<
   guard?: (
     input: NoInfer<INPUT>,
   ) => Effect.Effect<void, NoInfer<IAgentFailure<FAILURE>>, GUARD_REQUIREMENTS>;
-  program?: (
+} & IAgentProgramRequirement<
+  DEFAULT_SUCCESS,
+  RESULT_SCHEMA,
+  (
     input: IContractProgramInput<NoInfer<INPUT>, NoInfer<OPERATIONS>>,
   ) => PROGRAM &
     NoInfer<
-      IValidProgramOutput<PROGRAM, RESULT_SCHEMA> &
+      (IAcceptsAgentResult<RESULT_SCHEMA, Effect.Success<PROGRAM>> extends true
+        ? unknown
+        : ITypeError<'Agent program result must match its declared result codec'>) &
         Effect.Effect<unknown, IAgentFailure<FAILURE>, unknown>
-    >;
-};
+    >
+>;
 
 export type IAgentContractRelease<
   NAME extends string,
@@ -98,7 +113,8 @@ export type IAgentContractRelease<
       ? NonNullable<PREVIOUS['__payloads']>
       : {}),
   MODELS,
-  PROGRAM,
+  // A surrounding owner inventory must not widen the default void program.
+  NoInfer<PROGRAM>,
   | Effect.Services<PROGRAM>
   | GUARD_REQUIREMENTS
   | (PREVIOUS extends IContractRelease

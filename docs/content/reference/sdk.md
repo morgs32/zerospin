@@ -139,7 +139,10 @@ Programs yield the injected recording-method Effects and return only their domai
 Agent-only programs receive exactly `{ resourceId, dueAt }` as their payload.
 `dueAt` is the original scheduled timestamp in milliseconds. Omit `result` for
 a `void` program, encoded as `null`, or declare a codec to retain success data.
-Upgrades inherit omitted fields. The factories reject authored `claims`,
+A new Agent-only contract can omit `program` when its result accepts `void`.
+Upgrades inherit omitted fields. When changing `result`, supply a new `program`
+unless the inherited program already returns a value the new codec accepts.
+The factories reject authored `claims`,
 `payload`, `up` and `down`. See [Agent-only contracts](/handbook/contracts-and-operations#agent-only-contracts).
 
 An external request can read a Service release's declared API methods. Bind
