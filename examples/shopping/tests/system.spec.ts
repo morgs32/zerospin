@@ -624,22 +624,24 @@ describe('Purchase quote binding', () => {
   const quoted = { ...first, name: 'T-shirt', price: 2 };
   const other = { ...second, name: 'Hat', price: 2 };
   const quote = { ...snapshot, items: [quoted, other], subtotal: 4 };
-  const preparing = Effect.gen(function* () {
-    const { db, config, readDb } = yield* openCheckout();
-    db.insert(config.schema.purchaseItem)
-      .values(
-        snapshot.items.map(line => ({
-          ...line,
-          purchaseId: snapshot.purchaseId,
-          name: null,
-          price: null,
-          createdAt: new Date(0),
-          updatedAt: new Date(0),
-        })),
-      )
-      .run();
-    return readDb;
-  });
+  function openQuotedCheckout(change?: Parameters<typeof openCheckout>[0]) {
+    return Effect.gen(function* () {
+      const { db, config, readDb } = yield* openCheckout(change);
+      db.insert(config.schema.purchaseItem)
+        .values(
+          snapshot.items.map(line => ({
+            ...line,
+            purchaseId: snapshot.purchaseId,
+            name: null,
+            price: null,
+            createdAt: new Date(0),
+            updatedAt: new Date(0),
+          })),
+        )
+        .run();
+      return readDb;
+    });
+  }
   const contract = userAggregateReleaseV1.contracts.applyPurchaseQuote;
 
   const address = {
@@ -648,9 +650,12 @@ describe('Purchase quote binding', () => {
     commandName: 'applyPurchaseQuote',
     contractVersion: 1,
   } as const;
-  for (const [field, change] of [
+  for (const [field, change, stored] of [
     ['cart', { cartId: 'crt_other' }],
     ['purchase', { purchaseId: 'pur_other' }],
+    ['checkout purchase', {}, { checkoutPurchaseId: null }],
+    ['purchase cart', {}, { purchaseCartId: 'crt_other' }],
+    ['payment state', {}, { paymentState: 'paid' }],
     ['line count', { items: [first] }],
     ['line ID', { items: [{ ...first, id: 'pit_other' }, second] }],
     ['Product', { items: [{ ...first, productId: 'prd_other' }, second] }],
@@ -658,7 +663,7 @@ describe('Purchase quote binding', () => {
   ] as const) {
     it.effect(`rejects a stale frozen ${field} before applying the quote`, () =>
       Effect.gen(function* () {
-        const db = yield* preparing;
+        const db = yield* openQuotedCheckout(stored);
         const payload = { snapshot: { ...snapshot, ...change }, quote };
         const command = { ...address, id: 'cmd_stale', payload } as const;
         const refused = yield* Effect.exit(
@@ -685,7 +690,7 @@ describe('Purchase quote binding', () => {
       `refuses mismatched quote ${field} without committing or paying`,
       () =>
         Effect.gen(function* () {
-          const db = yield* preparing;
+          const db = yield* openQuotedCheckout();
           const payload = { snapshot, quote: { ...quote, ...change } };
           const command = { ...address, id: 'cmd_quote', payload } as const;
           const { operations } = yield* contract.evaluate({

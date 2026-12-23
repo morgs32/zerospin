@@ -105,23 +105,26 @@ export function payLayer(pay: typeof ShoppingProviders.Service.pay) {
   ).pipe(Layer.provide(ShoppingProvidersLive));
 }
 
-export function openCheckout({
-  purchaseCartId = selection.cartId,
-  subtotal = null,
-  total = null,
-  paymentState = 'preparing',
-  checkoutPurchaseId = 'pur_one',
-  action = 'apply',
-  reservationId = 'prv_one',
-}: {
-  purchaseCartId?: `crt_${string}`;
-  subtotal?: number | null;
-  total?: number | null;
-  paymentState?: 'preparing' | 'pending' | 'paid';
-  checkoutPurchaseId?: 'pur_one' | null;
-  action?: 'apply' | 'remove';
-  reservationId?: `prv_${string}`;
-} = {}) {
+export function openCheckout(
+  props: {
+    purchaseCartId?: `crt_${string}`;
+    subtotal?: number | null;
+    total?: number | null;
+    paymentState?: 'preparing' | 'pending' | 'paid';
+    checkoutPurchaseId?: 'pur_one' | null;
+    action?: 'apply' | 'remove';
+    reservationId?: `prv_${string}`;
+  } = {},
+) {
+  const {
+    purchaseCartId = selection.cartId,
+    subtotal = null,
+    total = null,
+    paymentState = 'preparing',
+    checkoutPurchaseId = 'pur_one',
+    action = 'apply',
+    reservationId = 'prv_one',
+  } = props;
   return Effect.gen(function* () {
     const store = yield* openTestDb(userAggregateReleaseV1.models);
     const { db, config } = store;
