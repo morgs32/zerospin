@@ -1,216 +1,244 @@
 import { it } from '@effect/vitest';
-import { publishedAggregateNodeTables } from '@zerospin/core/AggregateNode/storage/publishedAggregateNodeTables';
-import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
-import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
-import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
-import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import { expect, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
-import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
-import { makeNativeNodeDb } from '../src/makeNativeNodeDb.ts';
+import { makeNativeSession } from '../src/makeNativeSession.ts';
 import { openAggregateNativeNodeOwner } from '../src/openAggregateNativeNodeOwner.ts';
 import { openPersistentAggregateReplica } from '../src/openPersistentAggregateReplica.ts';
 import { connectedNativeReplicaVersion } from '../src/preflightConnectedNativeStorage.ts';
 
 import {
-  configuration,
+  connectedSession,
+  game,
   inputs,
   nativeFiles,
-  openSession,
 } from './connectedNative.ts';
 
 const props = {
   ...inputs,
   getCredentials: null,
   onSynchronizationBlocked: vi.fn(),
-  sessionDefinition: gameSessionDefinition,
+  sessionDefinition: game.sessionDefinition,
   signal: new AbortController().signal,
-};
+  storageVersion: connectedNativeReplicaVersion,
+} as const;
 const context = Context.makeUnsafe<unknown>(new Map());
+const local = {
+  ...inputs.request,
+  apiUrl: 'https://tic-tac-toe.zerospin.localhost',
+};
+const incompatibleReplica = 'native-session-storage-reset-required';
 
-it('refuses old Native Node and Session originals before a writable open or handoff', async () => {
-  const { files, present, opened, key } = await nativeFiles();
-  const node = files.get(`node_${key}`)!;
-  const replica = files.get(`session_${key}`)!;
-  const command = {
-    commandName: 'createGame',
-    payload: JSON.stringify({ id: 'gam_one' }),
-    stagingOutcome: { result: null, completedAt: '2026-12-05T00:00:00.000Z' },
-    sessionIndex: 1,
-  };
-  const nodeCommands = publishedAggregateNodeTables.commands;
-  node.sqlite3.exec(
-    node.db,
-    compileSqliteTableDefinition(nodeCommands).createTable,
-  );
-  await makeNativeNodeDb(node)
-    .insert(nodeCommands)
-    .values({
-      ...command,
-      nodeIndex: 1,
-      sessionId: 'sesn_old',
-      pushIndex: 1,
-      claims: configuration.claims,
-    });
-  node.sqlite3.exec(node.db, 'PRAGMA user_version = 22');
-  const sessionCommands = aggregateSessionRepoDbConfig.schema.commands;
-  replica.sqlite3.exec(
-    replica.db,
-    compileSqliteTableDefinition(sessionCommands).createTable,
-  );
-  await makeNativeNodeDb(replica)
-    .insert(sessionCommands)
-    .values({
-      ...command,
-      stagingOutcome: JSON.stringify(command.stagingOutcome),
-    });
-  replica.sqlite3.exec(replica.db, 'PRAGMA user_version = 11');
-  for (const [name, code] of [
-    [`node_${key}`, 'node-storage-upgrade-ledger-missing'],
-    [`session_${key}`, 'native-session-storage-reset-required'],
-  ] as const) {
-    present.clear();
-    present.add(name);
-    opened.mockClear();
-    const result = await Effect.runPromiseExitWith(context)(
-      openAggregateNativeNodeOwner(props).pipe(Effect.scoped),
-    );
-    if (!Exit.isFailure(result)) {
-      throw new Error('Expected Native storage refusal');
+describe('connected Native storage', () => {
+  it('refuses a configured Aggregate outside the claims before file or network access', async () => {
+    const { opened, openSession } = await nativeFiles();
+    const configuration = { ...game.configuration, aggregateId: 'gam_other' };
+    await expect(
+      makeNativeSession({ ...game, configuration, changed: vi.fn() }),
+    ).rejects.toMatchObject({ code: 'session-aggregate-selection-mismatch' });
+    expect(opened).not.toHaveBeenCalled();
+    expect(openSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: 'missing Node ledger',
+      file: 'node',
+      inspected: ['nodeName'],
+      fault: sql`DROP TABLE applied_migrations`,
+      failure: { code: 'node-storage-upgrade-ledger-missing' },
+    },
+    {
+      name: 'old Session without a Node file',
+      replicaOnly: true,
+      inspected: ['replicaName'],
+      file: 'replica',
+      fault: sql`PRAGMA user_version = 11`,
+      failure: { code: incompatibleReplica },
+    },
+    {
+      name: 'missing savedPosition.gameId lookup',
+      inspected: ['nodeName', 'replicaName'],
+      file: 'replica',
+      fault: sql`DROP INDEX node_reference_savedPosition_gameId`,
+      failure: {
+        code: incompatibleReplica,
+        message: expect.stringContaining('savedPosition'),
+      },
+    },
+    {
+      name: 'missing Session metadata',
+      file: 'replica',
+      fault: sql`DELETE FROM sessionMetadata`,
+      failure: { code: incompatibleReplica },
+    },
+    {
+      name: 'ambiguous Session metadata',
+      file: 'replica',
+      fault: sql`INSERT INTO sessionMetadata
+        SELECT 'sesn_other', lastSessionIndex, afterNodeIndex, aggregateIndex, dispositionChainHash
+        FROM sessionMetadata`,
+      failure: { code: 'session-metadata-ambiguous' },
+    },
+  ] as const)('preserves both originals on $name', async row => {
+    const native = await connectedSession();
+    const { session, opened, openSession, nodeName } = native;
+    session.stage('createGame', { id: 'gam_one' });
+    await native.allocation;
+    await session.dispose();
+    await native.deliver();
+    await native.freshView();
+    if ('replicaOnly' in row) {
+      native.present.delete(nodeName);
     }
-    expect(Cause.squash(result.cause)).toMatchObject({ code });
-    expect(opened.mock.calls).toEqual([[name, { readOnly: true }]]);
-  }
-  expect(openSession).not.toHaveBeenCalled();
-});
+    await native[row.file].run(row.fault);
+    const read = () =>
+      Promise.all([
+        native.node.all(sql`SELECT * FROM commands`),
+        native.replica.all(sql`SELECT * FROM commands`),
+        native.replica.all(sql`SELECT * FROM sessionMetadata`),
+      ]);
+    const retained = await read();
+    expect(retained[0]).toHaveLength(1);
+    expect(retained[1]).toHaveLength(1);
+    opened.mockClear();
+    openSession.mockClear();
+    await expect(
+      makeNativeSession({ ...game, changed: vi.fn() }),
+    ).rejects.toMatchObject(row.failure);
+    if ('inspected' in row) {
+      expect(opened.mock.calls).toEqual(
+        row.inspected.map(file => [native[file], { readOnly: true }]),
+      );
+    }
+    expect(openSession).not.toHaveBeenCalled();
+    expect(await read()).toEqual(retained);
+  });
 
-it.effect(
-  'refuses a current Native replica missing the savedPosition.gameId lookup before either writable open',
-  () =>
+  it.each([
+    { name: 'production', request: inputs.request, registrations: 0 },
+    { name: 'local', request: local, registrations: 1 },
+  ])(
+    'binds one producer through $name startup',
+    async ({ request, registrations }) => {
+      const native = await connectedSession(request);
+      const { node, replica, openSession, registerNode, getSnapshot } = native;
+      const { nodeId, aggregateIndex } = native.snapshots[0]!.metadata;
+      expect(aggregateIndex).toBe(0);
+      expect(openSession).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ expectedClaims: inputs.claims }),
+      );
+      expect(registerNode).toHaveBeenCalledTimes(registrations);
+      for (const call of registerNode.mock.calls) {
+        expect(call).toMatchObject([{ args: [{ nodeId, create: true }] }]);
+      }
+      expect(getSnapshot).toHaveBeenCalledTimes(1 + registrations);
+      for (const call of getSnapshot.mock.calls) {
+        expect(call).toMatchObject([{ args: [{ nodeId }] }]);
+      }
+      expect(await node.values(sql`PRAGMA user_version`)).toEqual([[25]]);
+      expect(await replica.values(sql`PRAGMA user_version`)).toEqual([[12]]);
+
+      const staged = native.session.stage('createGame', { id: 'gam_one' });
+      const { commandCoverage, producer } = await native.allocation;
+      const { sessionId } = commandCoverage[0]!;
+      expect(sessionId).toMatch(/^sesn_/);
+      expect(staged).toMatchObject({ success: { sessionId, sessionIndex: 1 } });
+      expect(await producer.nextPush()).toMatchObject({
+        id: null,
+        nodeId,
+        pushIndex: 1,
+        sessionId,
+      });
+      await native.deliver();
+    },
+  );
+
+  it('refuses a changed local history between registration and baseline installation', async () => {
+    const { node, getSnapshot, snapshot, registerNode } =
+      await nativeFiles(local);
+    const developmentHistory = {
+      id: crypto.randomUUID(),
+      systemId: 'game',
+      replaced: [],
+    };
+    const success = { ...snapshot, developmentHistory };
+    getSnapshot.mockResolvedValueOnce({
+      link: null,
+      result: { _tag: 'Success', success },
+    });
+    const configuration = { ...game.configuration, apiUrl: local.apiUrl };
+    await expect(
+      makeNativeSession({ ...game, configuration, changed: vi.fn() }),
+    ).rejects.toMatchObject({ code: 'node-development-history-mismatch' });
+    expect(registerNode).toHaveBeenCalledOnce();
+    expect(
+      await node.values(
+        sql`SELECT aggregateIndex, dispositionChainHash FROM nodeMetadata`,
+      ),
+    ).toEqual([[null, null]]);
+  });
+
+  it.effect.each([
+    { field: 'aggregateIndex', metadata: { aggregateIndex: null } },
+    { field: 'dispositionChainHash', metadata: { dispositionChainHash: null } },
+    { field: 'stored aggregateId', metadata: { aggregateId: 'gam_other' } },
+    { field: 'owner identity', bound: { publishableKey: 'pub_other' } },
+    { field: 'lock', lock: { ...inputs.request.lock, contracts: {} } },
+    { field: 'systemName', changed: { systemName: 'other' } },
+    { field: 'aggregateName', changed: { aggregateName: 'other' } },
+    { field: 'aggregateVersion', changed: { aggregateVersion: 4 } },
+    { field: 'sessionName', changed: { sessionName: 'other' } },
+    { field: 'actorName', changed: { actorName: 'other' } },
+    { field: 'actorVersion', changed: { actorVersion: 4 } },
+    { field: 'claimed aggregateId', claims: { aggregateId: 'gam_other' } },
+    { field: 'storage key', key: 'other' },
+    {
+      field: 'claimed user',
+      claims: { userId: 'user_other' },
+      code: 'session-claims-mismatch',
+    },
+  ])('refuses mismatched $field before opening the replica', row =>
     Effect.gen(function* () {
-      const { files, present, opened, key } = yield* Effect.promise(() =>
+      const { opened, openSession } = yield* Effect.promise(() =>
         nativeFiles(),
       );
-      const name = `session_${key}`;
-      const config = makeResourceDbConfig({
-        models: gameSessionDefinition.models,
-        otherTables: aggregateSessionRepoDbConfig.tables,
+      const owner = yield* openAggregateNativeNodeOwner(props);
+      const snapshot = yield* Effect.promise(() => owner.node.snapshot());
+      const identity = { ...snapshot.identity, ...row.changed };
+      const key =
+        row.key ?? (yield* Effect.promise(() => sessionKey(identity)));
+      vi.spyOn(owner.node, 'snapshot').mockResolvedValueOnce({
+        ...snapshot,
+        identity,
+        metadata: { ...snapshot.metadata, ...row.metadata },
       });
-      const db = makeSqliteDrizzle(files.get(name)!, config);
-      yield* provisionDb({ db, definition: config.definition });
-      db.run(sql.raw(`PRAGMA user_version = ${connectedNativeReplicaVersion}`));
-      present.add(name);
+      opened.mockClear();
+      openSession.mockClear();
+      const definition = {
+        identity: { ...identity, ...row.bound },
+        lock: row.lock ?? owner.definition.lock,
+      };
       const result = yield* Effect.exit(
-        openAggregateNativeNodeOwner(props).pipe(Effect.provide(context)),
+        openPersistentAggregateReplica({
+          ...props,
+          claims: { ...inputs.claims, ...row.claims },
+          owner: { ...owner, key, definition },
+        }),
       );
-      if (!Exit.isFailure(result)) {
-        throw new Error('Expected Native storage refusal');
-      }
+      if (!Exit.isFailure(result)) throw new Error('Expected replica refusal');
       expect(Cause.squash(result.cause)).toMatchObject({
-        code: 'native-session-storage-reset-required',
-        message: expect.stringContaining('savedPosition'),
+        code: row.code ?? 'native-session-identity-mismatch',
       });
-      expect(opened.mock.calls).toEqual([[name, { readOnly: true }]]);
+      expect(opened).not.toHaveBeenCalled();
       expect(openSession).not.toHaveBeenCalled();
-    }),
-);
-
-it.each(['registered', 'not-local'] as const)(
-  'opens a fresh Native Node with one producer identity (%s)',
-  async registration => {
-    const local = registration === 'registered';
-    const request = local
-      ? { ...inputs.request, apiUrl: 'https://tic-tac-toe.zerospin.localhost' }
-      : inputs.request;
-    const { key, files, getSnapshot } = await nativeFiles(request);
-    const registerNode = vi.fn(async () => ({
-      link: null,
-      result: { _tag: 'Success', success: 'registered' },
-    }));
-    openSession.mockReturnValue({ getSnapshot, registerNode });
-    await Effect.runPromiseWith(context)(
-      Effect.gen(function* () {
-        const owner = yield* openAggregateNativeNodeOwner({
-          ...props,
-          request,
-        });
-        const replica = yield* openPersistentAggregateReplica({
-          ...props,
-          owner,
-          storageVersion: connectedNativeReplicaVersion,
-        });
-        expect(replica.sessionId).toMatch(/^sesn_/);
-        const current = yield* Effect.promise(() => owner.node.snapshot());
-        expect(current.metadata.aggregateIndex).toBe(0);
-        expect(openSession).toHaveBeenNthCalledWith(
-          1,
-          expect.objectContaining({ expectedClaims: inputs.claims }),
-        );
-        const { nodeId } = current.metadata;
-        expect(getSnapshot).toHaveBeenCalledTimes(local ? 2 : 1);
-        expect(getSnapshot).toHaveBeenNthCalledWith(
-          1,
-          expect.objectContaining({ args: [{ nodeId }] }),
-        );
-        if (local) {
-          expect(registerNode).toHaveBeenCalledWith(
-            expect.objectContaining({ args: [{ nodeId, create: true }] }),
-          );
-          expect(getSnapshot).toHaveBeenNthCalledWith(
-            2,
-            expect.objectContaining({ args: [{ nodeId }] }),
-          );
-        } else {
-          expect(registerNode).not.toHaveBeenCalled();
-        }
-        const nodeDb = makeNativeNodeDb(files.get(`node_${key}`)!);
-        expect(
-          yield* Effect.promise(() => nodeDb.values(sql`PRAGMA user_version`)),
-        ).toEqual([[25]]);
-        expect(replica.db.values(sql`PRAGMA user_version`)).toEqual([[12]]);
-        yield* Effect.promise(() =>
-          owner.node.accept(
-            {
-              id: null,
-              nodeId: null,
-              nodeIndex: null,
-              pushIndex: null,
-              sessionId: replica.sessionId,
-              sessionIndex: 1,
-              kind: 'actor',
-              aggregateId: configuration.aggregateId,
-              aggregateName: gameSessionDefinition.aggregateName,
-              aggregateVersion: gameSessionDefinition.aggregateVersion,
-              actorName: gameSessionDefinition.actorName,
-              actorVersion: gameSessionDefinition.actorVersion,
-              sessionName: gameSessionDefinition.sessionName,
-              claims: inputs.claims,
-              commandName: 'createGame',
-              contractVersion: 1,
-              payload: JSON.stringify({ id: 'gam_one' }),
-              stagingOutcome: {
-                result: null,
-                completedAt: '2026-12-05T00:00:00.000Z',
-              },
-            },
-            current.metadata.nodeId,
-          ),
-        );
-        expect(
-          yield* Effect.promise(() => owner.node.nextPush()),
-        ).toMatchObject({
-          id: null,
-          pushIndex: 1,
-          sessionId: replica.sessionId,
-        });
-      }).pipe(Effect.scoped, Effect.provide(NanoIdFactory)),
-    );
-  },
-);
+    }).pipe(Effect.provide(NanoIdFactory), Effect.provide(context)),
+  );
+});
