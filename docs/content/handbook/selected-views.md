@@ -14,8 +14,8 @@ the selected rows before and after the command to discover that difference.
 An Actor projection belongs to a System, owner release, Actor release and
 verified `userId`. An Aggregate also includes the `aggregateId`. Two sessions
 for that user can share the same projection while retaining different
-contract selections and private command results. An Agent projection
-uses the bound Agent name and version in place of the Actor and user.
+contract selections and private command results. [Agent projections](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
+derive their fields from command schedules on committed rows.
 
 | Responsibility                            | Aggregate                    | Service                    |
 | ----------------------------------------- | ---------------------------- | -------------------------- |
@@ -27,8 +27,7 @@ The owner release Worker hosts the Actor projection so it can run authored
 queries and codecs in the same transaction as the row changes. The Repo
 keeps the owner resources needed for selection, including rows hidden from
 the user. Only selected resources and exposed fields cross the session
-boundary. AgentWorker hosts separate Agent projection Repos and VersionChains
-that deliver to [backend Agent Nodes](/handbook/checkpointed-agent-initialization).
+boundary.
 
 ## References in a partial view
 

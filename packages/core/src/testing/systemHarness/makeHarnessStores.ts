@@ -25,7 +25,12 @@ export const makeHarnessStores = Effect.fn('makeHarnessStores')(function* (
         const db = yield* openHarnessDb(
           makeResourceDbConfig({ models: owner.release.models }),
         );
-        const store = { ...owner, db, execution: Semaphore.makeUnsafe(1) };
+        const store: IHarnessOwnerStore = {
+          ...owner,
+          db,
+          execution: Semaphore.makeUnsafe(1),
+          agentProgress: new Map(),
+        };
         stores.set(key, store);
         return store;
       }),

@@ -43,7 +43,11 @@ import {
   executeHarnessCommand,
   resolveHarnessPrincipal,
 } from './executeHarnessCommand.ts';
-import type { IHarnessStore, IQueuedHarnessWork } from './executionTypes.ts';
+import type {
+  IHarnessOwnerStore,
+  IHarnessStore,
+  IQueuedHarnessWork,
+} from './executionTypes.ts';
 import type { makeHarnessStores } from './makeHarnessStores.ts';
 import type { makeHarnessAgents } from './reconcileHarnessAgents.ts';
 import type { ISystemHarnessCommand } from './types.ts';
@@ -108,21 +112,14 @@ export function makeHarnessExecutor(props: {
   };
 
   const executeAtStore = Effect.fn('systemHarness.execute')(function* (props: {
-    store: IHarnessStore;
+    store: IHarnessOwnerStore;
     inputCommand: ISystemHarnessCommand;
+    scheduled: boolean;
     principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
     access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
   }) {
     const { store, inputCommand, principal, access } = props;
     const { contract } = principal;
-    yield* agents
-      .initialize([store])
-      .pipe(
-        Effect.mapError(() =>
-          makeZerospinError('system-harness-agent-initialization-failed'),
-        ),
-      );
-    yield* agents.catchUp(store);
     const encoded = {
       ...inputCommand,
       payload: yield* encodePayload(contract, {
@@ -144,12 +141,37 @@ export function makeHarnessExecutor(props: {
     };
     const key = commandKey(store, command.id);
     const previous = cache.get(key);
-    if (previous !== undefined) {
-      if (!isEqual(previous.command, encoded)) {
+    if (previous !== undefined && !isEqual(previous.command, encoded)) {
+      return yield* makeZerospinError(
+        'system-harness-command-identity-conflict',
+      );
+    }
+
+    // The store pins one owner instance and release. Each Agent name has
+    // one installed version there, verified by resolveHarnessPrincipal.
+    if (previous === undefined && command.kind === 'agent') {
+      const progress = store.agentProgress.get(command.agentName);
+      // An interrupted flush still owns each position it enqueued.
+      const reserved = command.pushIndex <= (progress?.enqueued ?? 0);
+      if (
+        command.pushIndex !== (progress?.admitted ?? 0) + 1 ||
+        reserved !== props.scheduled
+      ) {
         return yield* makeZerospinError(
-          'system-harness-command-identity-conflict',
+          'system-harness-agent-producer-index-invalid',
         );
       }
+    }
+
+    yield* agents
+      .initialize([store])
+      .pipe(
+        Effect.mapError(() =>
+          makeZerospinError('system-harness-agent-initialization-failed'),
+        ),
+      );
+    yield* agents.catchUp(store);
+    if (previous !== undefined) {
       if (previous.outcome.result._tag === 'Success') {
         const value =
           contract.result === undefined
@@ -218,14 +240,22 @@ export function makeHarnessExecutor(props: {
       outcome: structuredClone(outcome),
     };
     cache.set(key, execution);
-    agents.retainConfirmation(store, command);
+    // A business refusal also consumes the position. A later projection
+    // failure must not allow another command to reuse that position.
+    if (command.kind === 'agent') {
+      store.agentProgress.set(command.agentName, {
+        admitted: command.pushIndex,
+        enqueued: store.agentProgress.get(command.agentName)?.enqueued ?? 0,
+      });
+    }
+    agents.retainConfirmation(store);
     yield* agents.catchUp(store);
     return execution;
   });
 
   const execute = (
     command: ISystemHarnessCommand,
-    source: 'original' | 'push' | 'continuation' = 'original',
+    source: 'original' | 'push' | 'continuation' | 'scheduled' = 'original',
   ) =>
     Effect.gen(function* () {
       const store = yield* stores.forCommand(command);
@@ -273,6 +303,7 @@ export function makeHarnessExecutor(props: {
           executeAtStore({
             store,
             inputCommand: command,
+            scheduled: source === 'scheduled',
             principal,
             access: access && restore(access),
           }),
@@ -338,6 +369,8 @@ export function makeHarnessExecutor(props: {
         );
       }
 
+      // Failed payload mappers skip execute(), but the continuation
+      // still needs a valid System invocation before retaining its failure.
       const retained = { ...command, payload };
       const key = commandKey(store, id);
       const previous = cache.get(key);
@@ -349,6 +382,12 @@ export function makeHarnessExecutor(props: {
         }
         return previous;
       }
+      yield* resolveHarnessPrincipal({
+        store,
+        command: retained,
+        framework: true,
+        system,
+      });
       yield* countExecution(commandName);
       const execution: IHarnessExecution = {
         command: structuredClone(retained),

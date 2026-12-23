@@ -420,65 +420,6 @@ function projectionTable(
   return table;
 }
 
-/** Prepare an Agent selection using the structured options that will actually execute. */
-export function prepareStructuredSelection(
-  description: IProjectionDescription<IModel, true>,
-  db: IAnyQueryDbVersion,
-  key: string,
-) {
-  const model = description.model;
-  const table = projectionTable(description, db, key);
-  const read = prepareReadQuery(description);
-  const { config } = read.request;
-  const orderBy = config.orderBy;
-  const definition = captureSelectionDefinition({
-    // Sort priority matters even though selection facts sort record keys.
-    config:
-      typeof orderBy === 'object' && orderBy !== null
-        ? { ...config, orderBy: Object.entries(orderBy) }
-        : config,
-    table,
-    relations: db.config.relations,
-    schema: db.config.schema,
-    identityEncoders: queryDbEncoders.get(db)!,
-    identityFields: [],
-  });
-  return {
-    request: read.request,
-    relatedModels: read.relatedModels,
-    definition,
-    buildSelection(statement: Query): ISelection {
-      const bindings = describeSelectionBindings(statement.params);
-      const bind = (): Query => ({
-        ...statement,
-        params: statement.params.map(value =>
-          value instanceof Uint8Array ? new Uint8Array(value) : value,
-        ),
-      });
-      return {
-        model,
-        models: db.models,
-        definition,
-        query: { sql: statement.sql, bindings },
-        bind,
-        all(connection) {
-          const rows = connection._.session
-            .prepareQuery(bind(), 'arrays', false, 'all')
-            .all();
-          const mapped = read.mapRows(
-            Schema.decodeUnknownSync(
-              Schema.Array(Schema.Array(Schema.Unknown)),
-            )(rows).map(row => [...row]),
-          );
-          return Schema.decodeUnknownSync(
-            Schema.Array(Schema.toType(model.table.codec)),
-          )(mapped).map(row => Effect.runSync(encodeRowAsResource(model, row)));
-        },
-      };
-    },
-  };
-}
-
 /** Identity placeholders are bound only within their declaring Actor. */
 export function captureProjectionSource(
   description: IProjectionDescription,

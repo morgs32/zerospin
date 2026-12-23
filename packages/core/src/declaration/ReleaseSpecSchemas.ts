@@ -50,18 +50,22 @@ export type IActorSpec = typeof ActorSpecSchema.Type;
 export const AgentReleaseSpecFields = {
   name: AuthoredNameSchema,
   agentVersion: VersionSchema,
-  selectionSemantics: Schema.Literal('selected-rows'),
-  contracts: Schema.Record(Schema.String, VersionSchema),
   ownerReleaseVersion: VersionSchema,
-  wakeRules: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
-  selections: Schema.Record(
-    Schema.String,
+  commandSchedules: Schema.Record(
+    Schema.NonEmptyString,
     Schema.Struct({
-      modelName: Schema.String,
-      definition: SelectionDefinitionSchema,
+      contractVersion: VersionSchema,
+      modelName: Schema.NonEmptyString,
+      modelVersion: VersionSchema,
+      fields: Schema.Array(Schema.NonEmptyString),
     }),
+  ).check(
+    Schema.makeFilter(
+      schedules =>
+        Object.keys(schedules).length > 0 ||
+        'Agent commandSchedules must not be empty',
+    ),
   ),
-  models: Schema.Record(Schema.String, ModelSpecSchema),
 };
 
 const commandBindings = Schema.Record(

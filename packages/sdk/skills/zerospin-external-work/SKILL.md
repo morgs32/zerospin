@@ -31,7 +31,9 @@ trigger it. Use session selections to observe domain facts and backend Agent
 behaviors only when their separate lifetime and coordination fit the requirement.
 
 Separate provider effects, private material and observable domain results.
-External implementations are registered only in the originating release's `external` map. Ordinary Actor, Agent and System grants may reuse the same exact release; command operations require an explicit destination `system` grant.
+External implementations are registered only in the originating release's `external` map. Actor and System grants may reuse the same ordinary contract release.
+Agent schedules reference Agent-only contracts. Command operations require an
+explicit destination `system` grant.
 
 External responses become retained continuation input; keep private credentials
 out of responses that must not retain them, returning an opaque private reference

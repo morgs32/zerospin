@@ -3,7 +3,6 @@ import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperatio
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
-import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -45,8 +44,10 @@ export const applyEvaluatedCommandsTx = makeTx(
   },
 ) {
   const { rows, aggregateRelease, key } = props;
-  const view = yield* resolveAggregateProjectionView({ key, aggregateRelease });
-  const { selectionBindings } = view;
+  const readResources = yield* resolveAggregateProjectionView({
+    key,
+    aggregateRelease,
+  });
   tx.run(sql.raw('PRAGMA defer_foreign_keys = ON;'));
   const { schema, tables } = aggregateProjectionDbConfig;
   const head = tx
@@ -77,15 +78,7 @@ export const applyEvaluatedCommandsTx = makeTx(
   }
 
   // 2 — A relation can change visibility even for a row the command never touched.
-  const selection = {
-    db: tx,
-    models:
-      view.kind === 'agent' ? view.exposedModels : aggregateRelease.models,
-    exposedModels: view.exposedModels,
-    selections: view.selections,
-    identity: selectionBindings,
-  };
-  let previousSelectedResources = yield* readSelectedResources(selection);
+  let previousSelectedResources = yield* readResources(tx);
 
   // 3 — Validate before skipping duplicates. Repeating outgoing operations here
   // would dispatch work already owned by the original execution.
@@ -114,8 +107,8 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
 
-    // 4 — Even an empty delta can resolve an Actor push or an Agent prediction.
-    const nextSelectedResources = yield* readSelectedResources(selection);
+    // 4 — An empty delta can resolve an Actor push and advance the projection checkpoint.
+    const nextSelectedResources = yield* readResources(tx);
     const delta = makeSelectedResourceDelta({
       before: previousSelectedResources,
       after: nextSelectedResources,

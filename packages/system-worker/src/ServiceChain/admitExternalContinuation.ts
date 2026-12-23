@@ -128,6 +128,8 @@ export const admitExternalContinuation = Effect.fn(
       pending.externalContractName
     ] !== pending.externalContractVersion ||
     contract === undefined ||
+    owner.contractVersions[command.commandName]?.[command.contractVersion]
+      ?.agentResource !== undefined ||
     ![contract.onSuccess, contract.onFailure].some(
       branch =>
         branch.commandName === command.commandName &&

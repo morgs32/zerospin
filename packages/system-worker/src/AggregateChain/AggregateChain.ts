@@ -1002,16 +1002,15 @@ export class AggregateChain
               aggregateId: Schema.NonEmptyString,
               agentName: Schema.NonEmptyString,
             }),
-            pushIndex: Schema.Number.check(
-              Schema.isInt(),
-              Schema.isBetween({
-                minimum: 1,
-                maximum: Number.MAX_SAFE_INTEGER,
-              }),
-            ),
+            pushIndex: VersionSchema,
             command: AgentAggregateSubmissionSchema,
           }),
-        )(props, { onExcessProperty: 'error' });
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-producer-binding-invalid',
+            prefix: 'Invalid Aggregate Agent push',
+          }),
+        );
         const { source, command } = decoded;
         if (!matchesAggregateAgentProducer(this.key, source, command)) {
           return yield* makeZerospinError('aggregate-producer-binding-invalid');

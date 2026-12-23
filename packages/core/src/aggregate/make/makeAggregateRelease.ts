@@ -18,6 +18,7 @@ import {
 import type {
   IAggregateContracts,
   IGrantedContracts,
+  IUnscheduledGrants,
 } from '../../contracts/types.ts';
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
@@ -126,8 +127,8 @@ export function makeAggregateRelease<
     api?: IReleaseApiDefinition<MODELS, API>;
     contracts?: CONTRACTS;
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
-    system?: SYSTEM;
-    external?: EXTERNAL;
+    system?: SYSTEM & IUnscheduledGrants<NoInfer<SYSTEM>>;
+    external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
     };

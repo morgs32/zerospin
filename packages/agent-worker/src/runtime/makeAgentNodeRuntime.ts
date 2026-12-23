@@ -3,12 +3,9 @@ import {
   AgentWakeDeadlineError,
   makeAgentViewMaterialization,
 } from '@zerospin/core/agent/materializeAgentView';
-import type { IAnyContracts } from '@zerospin/core/contracts/types';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
-import type { IOwnerReleaseLayer } from '@zerospin/core/execution/ownerReleaseLayer';
-import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { makeZerospinError } from '@zerospin/error';
 import { dropAgentMaterializedTables } from '@zerospin/system-worker/agentNodeRepo/agentMaterializedTables';
@@ -19,7 +16,7 @@ import type {
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
-import { asc, eq } from 'drizzle-orm';
+import { asc } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -58,18 +55,14 @@ export type IAgentNodeStorage<SOURCE, R> = {
 };
 const { schema, tables } = agentNodeRepoDbConfig;
 
-/** Selected resources, callback progress, wakes and complete emitted commands commit together. */
+/** Project committed resources and enqueue due commands in producer order. */
 export function makeAgentNodeRuntime<
   SOURCE extends { agentVersion: number },
   E,
   R,
 >(props: {
   db: IDb;
-  aggregateId?: string;
   agentRelease: IAgentRelease | undefined;
-  ownerRelease:
-    | { contracts: IAnyContracts; layer?: IOwnerReleaseLayer }
-    | undefined;
   installation: IExpectedAgentInstallation;
   source: SOURCE | undefined;
   storage: IAgentNodeStorage<SOURCE, R>;
@@ -91,18 +84,14 @@ export function makeAgentNodeRuntime<
   const activateAgentVersion = props.activateAgentVersion.bind(props);
   const {
     db,
-    aggregateId,
     installation: binding,
     agentRelease: agent,
-    ownerRelease,
     source,
     storage,
     wakeRegistry,
   } = props;
   const materialization =
-    agent === undefined || ownerRelease === undefined
-      ? undefined
-      : makeAgentViewMaterialization(agent, ownerRelease.contracts);
+    agent === undefined ? undefined : makeAgentViewMaterialization(agent);
   const advanceGate = Semaphore.makeUnsafe(1);
   const matches = (other: SOURCE) => isEqual(source, other);
   const readState = (connection: Pick<IDb, 'select'> = db) =>
@@ -164,7 +153,7 @@ export function makeAgentNodeRuntime<
         }
       }
 
-      // 3 — A successor starts a fresh push sequence. No old prediction can follow it.
+      // 3 — A successor starts a fresh push sequence and discards pending deliveries.
       const row = yield* tables.initializationState.encodeRow({
         singletonId: 1,
         agentVersion,
@@ -176,7 +165,6 @@ export function makeAgentNodeRuntime<
       dropAgentMaterializedTables(tx);
       storage.discardInstallation(tx);
       tx.delete(schema.pendingAgentWakes).run();
-      tx.delete(schema.pendingAgentCommands).run();
       tx.delete(schema.producerPosition).run();
       tx.delete(schema.initializationState).run();
       tx.insert(schema.initializationState).values(row).run();
@@ -309,7 +297,7 @@ export function makeAgentNodeRuntime<
    *
    * 1. Require a ready installation and a nonempty page.
    * 2. Verify continuity inside each command transaction.
-   * 3. Advance the view, schedule and prediction state with the head.
+   * 3. Advance projected rows and deadlines with the head.
    */
   const receive = Effect.fn('AgentNodeRepo.receive')(function* (input: {
     agentVersion: number | undefined;
@@ -355,14 +343,8 @@ export function makeAgentNodeRuntime<
           return yield* makeZerospinError('session-replay-gap');
         }
 
-        // 3 — Selected history retires predictions. Admission clears the outbox.
+        // 3 — Advance the projected rows and deadlines with the publication checkpoint.
         materialization.applyDelta(tx, command.delta);
-        // Even a refusal or successful no-op confirms this command's final selected state.
-        if (command.pushIndex !== undefined) {
-          tx.delete(schema.pendingAgentCommands)
-            .where(eq(schema.pendingAgentCommands.pushIndex, command.pushIndex))
-            .run();
-        }
         storage.writeHead(tx, {
           source: head.source,
           index: command.index,
@@ -371,71 +353,39 @@ export function makeAgentNodeRuntime<
       })(db).pipe(wakeRegistry.commitWithRecovery);
     }
   });
-  /*
-   * The Node runs its committed schedule while selected history can still be
-   * in transit. The owner contract must check the occurrence at execution.
-   *
-   * 1. Find due occurrences and recheck the selected installation.
-   * 2. Load prior predictions in producer order.
-   * 3. Consume one occurrence with its staged commands.
-   */
-  const runDueWakes = Effect.fn('AgentNodeRepo.runDueWakes')(function* (
-    agentVersion: number,
-  ) {
-    if (!agent || !materialization || !ownerRelease || !source) return;
-
-    // 1 — Replacement can stop this pass between occurrences.
-    for (const scheduled of materialization.dueWakes(db, Date.now())) {
+  // A later owner evaluation decides eligibility. Consume and enqueue the
+  // exact occurrence together so retries preserve its original timestamp.
+  const enqueueScheduledCommands = Effect.fn(
+    'AgentNodeRepo.enqueueScheduledCommands',
+  )(function* (agentVersion: number) {
+    if (!agent || !materialization || !source) return;
+    for (const scheduled of materialization.dueCommands(db, Date.now())) {
       if (!(yield* checkSelectionOrStop())) return;
-      yield* makeTx('AgentNodeRepo.consumeWake')(function* (tx) {
+      yield* makeTx('AgentNodeRepo.enqueueScheduledCommand')(function* (tx) {
         if (getReadyAgentVersion(tx) !== agentVersion) return;
-
-        // 2 — The callback must see earlier stages even while delivery is pending.
-        const pending = tx
-          .select()
-          .from(schema.pendingAgentCommands)
-          .orderBy(asc(schema.pendingAgentCommands.pushIndex))
-          .all();
-
-        // 3 — A changed deadline makes the occurrence stale. Otherwise each new
-        // prediction and frozen delivery share one push index in this transaction.
-        yield* materialization.consumeWake(tx, scheduled, {
-          aggregateId,
-          pending: yield* Effect.forEach(pending, row =>
-            tables.pendingAgentCommands.decodeRow(row),
-          ),
-          enqueue: Effect.fn(function* (tx, stage) {
-            const pushIndex = yield* storage.enqueue(tx, source, {
-              commandName: stage.commandName,
-              contractVersion: stage.contractVersion,
-              payload: stage.payload,
-              agentVersion: agent.agentVersion,
-            });
-            const row = yield* tables.pendingAgentCommands.encodeRow({
-              ...stage,
-              pushIndex,
-            });
-            tx.insert(schema.pendingAgentCommands).values(row).run();
-          }),
+        const command = materialization.consumeScheduledCommand(tx, scheduled);
+        if (!command) return;
+        yield* storage.enqueue(tx, source, {
+          ...command,
+          agentVersion: agent.agentVersion,
+          payload: JSON.stringify(command.payload),
         });
-      })(db).pipe(wakeRegistry.commitWithRecovery, program =>
-        provideReleaseLayer(ownerRelease, program),
-      );
+      })(db).pipe(wakeRegistry.commitWithRecovery);
     }
   });
   /*
-   * A failed wake must leave previously committed commands deliverable.
+   * An enqueue failure must leave previously committed commands deliverable.
    * The alarm reports both failures if delivery also fails.
    *
-   * 1. Attempt due wakes for the ready version.
+   * 1. Enqueue due commands for the ready version.
    * 2. Recheck selection before draining the outbox.
    * 3. Propagate any failure to alarm recovery.
    */
   const advance = Effect.fn('AgentNodeRepo.advance')(function* () {
-    // 1 — Capture the failure so an earlier successful wake can still make progress.
+    // 1 — Capture the failure so an earlier command can still be delivered.
     const agentVersion = getReadyAgentVersion();
     if (agentVersion === undefined) return;
-    const wakes = yield* Effect.exit(runDueWakes(agentVersion));
+    const enqueue = yield* Effect.exit(enqueueScheduledCommands(agentVersion));
 
     // 2 — A replacement owns a different producer sequence.
     if (getReadyAgentVersion() !== agentVersion) return;
@@ -443,11 +393,11 @@ export function makeAgentNodeRuntime<
     const delivery = yield* Effect.exit(storage.drain(agentVersion));
 
     // 3 — Preserve the original cause even when delivery succeeds.
-    if (Exit.isFailure(wakes)) {
+    if (Exit.isFailure(enqueue)) {
       return yield* Effect.failCause(
         Exit.isFailure(delivery)
-          ? Cause.combine(wakes.cause, delivery.cause)
-          : wakes.cause,
+          ? Cause.combine(enqueue.cause, delivery.cause)
+          : enqueue.cause,
       );
     }
     if (Exit.isFailure(delivery)) {

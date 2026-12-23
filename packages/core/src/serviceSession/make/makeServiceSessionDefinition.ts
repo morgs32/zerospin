@@ -8,6 +8,7 @@ import { isServiceContract } from '../../contracts/make/constructContractRelease
 import type {
   IServiceContractRelease,
   IServiceContracts,
+  IUnscheduledGrants,
 } from '../../contracts/types.ts';
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
@@ -75,7 +76,7 @@ export function makeServiceSessionDefinition<
     serviceVersion: SERVICE_VERSION;
     sessionName: DEFINITION_NAME;
     claimsSchema?: CLAIMS;
-    contracts?: CONTRACTS;
+    contracts?: CONTRACTS & IUnscheduledGrants<NoInfer<CONTRACTS>>;
     models: MODELS &
       IAssertValidModels<NoInfer<MODELS>, true> & {
         [K in keyof MODELS]: MODELS[K];

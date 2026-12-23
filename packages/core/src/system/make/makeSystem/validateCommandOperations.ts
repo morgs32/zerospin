@@ -1,7 +1,7 @@
 import { mapValues } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
-import { isOrdinaryContract } from '../../../contracts/make/constructContractRelease.ts';
+import { isClaimsFreeOrdinaryContract } from '../../../contracts/make/constructContractRelease.ts';
 import { getReleaseCommandOperations } from '../../../contracts/operationSchema.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
@@ -27,8 +27,7 @@ export function validateCommandOperations(system: ISystem): void {
         registered?.definition !== owner ||
         destinationContract === undefined ||
         destinationContract !== contract ||
-        !isOrdinaryContract(contract) ||
-        contract.claims !== undefined
+        !isClaimsFreeOrdinaryContract(contract)
       ) {
         throw new Error(
           `Command operation ${owner.name}@${destination.version}.${contract.commandName}@${contract.version} must reference its exact claims-free ordinary contract System grant in this System`,

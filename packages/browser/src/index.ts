@@ -1,7 +1,3 @@
-export {
-  makeAgentCommandRef,
-  type IAgentCommandRef,
-} from '@zerospin/core/agent/makeAgentCommandRef';
 export type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
 export { makeConnectedAggregateSession } from './makeConnectedAggregateSession.ts';
 export { makeConnectedServiceSession } from './makeConnectedServiceSession.ts';

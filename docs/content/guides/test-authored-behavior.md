@@ -1,6 +1,6 @@
 ---
 title: Test authored behavior
-description: Execute real commands, query disposable SQLite, and control providers and Agent callbacks and pending wakes with the Node-only System harness.
+description: Execute commands, query disposable SQLite and test Agent schedules with a controlled clock in the Node-only System harness.
 order: 14
 ---
 
@@ -21,8 +21,9 @@ center square. A second query sees both moves. Both tests live with the
 
 ## Execute a command and query its owner
 
-This example uses Shopping's existing `system` and Promotion Service release.
-Resolve the local imports from the Shopping source directory:
+This example assumes a Promotion Service that reserves for ten minutes
+and an [Agent schedule](/reference/sdk#agent-command-schedules) for
+`releaseUncommittedReservation`. The imports follow Shopping’s layout.
 
 ```ts
 import * as sdk from '@zerospin/sdk';
@@ -80,15 +81,24 @@ command and external operations become runnable only after the model transaction
 commits. Supply a stable `id` for the occurrence. These local executions do not
 retain Chain history or prove distributed admission and duplicate recovery.
 
-A complete System command must select an exact `release.system` grant. `push`
-also accepts Actor and Agent commands. Actor commands carry `actorName`,
-`actorVersion`, captured `claims`, `nodeId`, `sessionName` and `pushIndex`; the
-harness validates the exact Actor grant, runs owner guards with those claims and
-scopes contract reads to the Actor's selected rows and exposed columns. Agent
-commands carry the producing Agent's name, version and `pushIndex` and require its exact grant. Agent and System evaluation use
-canonical reads restricted by the contract's declared models. Direct external
-commands are refused; exercise their continuations through emitted work and
-`flush()`. Authentication and distributed admission need their runtime checks.
+A System command requires an exact `release.system` grant. Actor commands
+carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` and
+`pushIndex`. The harness validates the Actor grant, runs owner guards and
+scopes reads to the Actor’s selected rows and exposed columns. Exercise
+external continuations through emitted work and `flush()`.
+
+To test Agent admission directly, call `harness.push()` with `kind: 'agent'`,
+the owner name and version, the Aggregate ID when applicable, `agentName`,
+`agentVersion`, a stable
+command `id`, the scheduled `commandName` and `contractVersion`, and
+`payload: { resourceId, dueAt }`. Omit claims. Start `pushIndex` at 1 for
+each Agent installation. A rejected submission leaves that position available.
+An admitted business refusal consumes the position. Retrying the same command
+with its original ID returns its retained result or failure without running
+the program again. The owner uses the contract’s own read permissions.
+
+Direct pushes supply a command explicitly. To test whether a committed row
+actually schedules it, [control time and flush](#control-time-and-external-services).
 
 Pass a model read description to `harness.systemApi.executeServiceQuery` with
 the Service name and version. For an Aggregate, pass its name, version and ID
@@ -160,16 +170,22 @@ On `outcome.result._tag === 'Success'`, the addressed Aggregate's model
 changes are committed and immediately readable. An authored business rejection
 returns an `outcome` with `result._tag === 'Failure'`. Admission refusals fail
 the Effect. Call `flush()` separately when the test needs the effects of
-emitted commands, external work, or due Agent wakes.
+emitted commands, external work or scheduled Agent commands.
 
 ## Control time and external services
 
-`flush()` runs queued operations and due wakes for the Agents registered in
-each Aggregate and Service's `agents` map until nothing is runnable at the
-current time. A wake evaluates its granted contract against the Agent’s selected resources before admission. The contract must support this local evaluation without `command.id`. The harness assigns the command ID when it admits the queued Agent push. It never advances the clock. Provide the same test Clock around
-the complete program, advance it explicitly, then flush again. One flush is
-limited to 1,000 executions; nonsettling application work reports
-`system-harness-work-limit` with pending-work information.
+`harness.flush()` runs queued work and due Agent commands until nothing is
+runnable at the current time. The harness projects committed owner rows.
+For each due occurrence it queues a command for the exact Agent-only
+contract with the resource ID and original deadline. The harness assigns a command ID before
+owner execution. The Agent makes no optimistic changes and receives no
+execution callback.
+
+Provide the same test Clock around the complete program. Advance it explicitly
+and flush again. For a late alarm, advance past the deadline and check that
+the owner received the original `dueAt`. A flush never advances time. If
+work exceeds 1,000 executions, the harness reports `system-harness-work-limit`
+with pending-work information.
 
 Shopping's User releases supply `ShoppingProvidersLive` for deterministic
 payment and shipping. The harness runs the declared Marketplace read directly.
@@ -200,7 +216,7 @@ choose deterministic services deliberately.
 ## Dispose the complete scope and retain proof limits
 
 Keep construction, commands, queries and provider work inside `Effect.scoped`.
-Scope exit closes every database and application Layer. The harness assigns command IDs on admission to each Aggregate or Service. Application services supplied to a harness are available inside that harness.
+Scope exit closes every database and application Layer. Supply IDs for direct pushes. The harness assigns IDs for queued commands. Application services supplied to a harness are available inside that harness.
 
 The harness assumes framework delivery and persistence work. It does not run
 Workers, Durable Objects, Chains, browser sessions, SharedWorkers, Native hosts,

@@ -28,8 +28,8 @@ import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoN
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 
 import {
-  aggregateExpirySelectorState,
-  resetAggregateExpirySelectorState,
+  aggregateExpiryScheduleState,
+  resetAggregateExpiryScheduleState,
 } from './aggregateExpiryControls.ts';
 import { aggregateExpiryV1 } from './aggregateExpiryV1.ts';
 import { aggregateExpiryV2 } from './aggregateExpiryV2.ts';
@@ -83,9 +83,12 @@ const expiry = {
   kind: 'agent',
   agentName: 'aggregate-expiry',
   agentVersion: 1,
-  commandName: 'expireAggregateReservation',
+  commandName: 'expireScheduledReservation',
   contractVersion: 1,
-  payload: JSON.stringify({ reservationId: 'arv_1' }),
+  payload: JSON.stringify({
+    resourceId: 'arv_1',
+    dueAt: reservation.expiresAt,
+  }),
 } as const;
 const success = { _tag: 'Success' };
 const initialized = { _tag: 'Success', success: [] };
@@ -157,7 +160,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV1);
   Reflect.deleteProperty(agents, 'additional-expiry');
-  resetAggregateExpirySelectorState();
+  resetAggregateExpiryScheduleState();
   await reset();
 });
 function chainInputRecords(kind: 'admission' | 'retirement') {
@@ -246,7 +249,6 @@ async function state() {
       .all()
       .sort((a, b) => a.resourceId.localeCompare(b.resourceId)),
     pending: db.select().from(schema.commandDeliveryOutbox).all(),
-    predictions: db.select().from(schema.pendingAgentCommands).all(),
     head: db.select().from(schema.materializationHead).get(),
     initialization: db.select().from(schema.initializationState).get(),
     producer:
@@ -325,7 +327,7 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   ).toEqual([
     [1, 'system', 'changeAggregateReservation'],
     [2, 'actor', 'receiveCommand'],
-    [1, 'agent', 'expireAggregateReservation'],
+    [1, 'agent', 'expireScheduledReservation'],
     [2, 'system', 'requestProbe'],
     [2, 'system', 'recordAggregateProbe'],
   ]);
@@ -459,13 +461,13 @@ it('installs the imported owner checkpoint and delivers only its evaluated suffi
   ).toMatchObject({ success: { rows: [{ aggregateIndex: 67 }] } });
 }, 20000);
 
-it('initializes existing rows, replaces keyed deadlines, and stages under its own Agent identity', async () => {
+it('initializes existing rows, replaces keyed deadlines, and delivers under its own Agent identity', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
   await initialize(1);
   expect((await state()).wakes).toMatchObject([
-    { resourceId: 'arv_1', at: now + 1000 },
+    { ruleName: expiry.commandName, resourceId: 'arv_1', at: now + 1000 },
   ]);
   const payload = JSON.stringify({
     ...reservation,
@@ -477,7 +479,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
   });
   await initialize(2);
   expect((await state()).wakes).toMatchObject([
-    { resourceId: 'arv_1', at: now + 2000 },
+    { ruleName: expiry.commandName, resourceId: 'arv_1', at: now + 2000 },
   ]);
   using publication = pauseAgentPublication();
   vi.mocked(Date.now).mockReturnValue(now + 2000);
@@ -488,14 +490,17 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
     wakes: [],
     pending: [],
     producer: 1,
-    predictions: [{ pushIndex: admitted.pushIndex }],
+    head: { aggregateIndex: 2 },
   });
   publication.release();
   expect(
     (await source().admitFromAggregateAgentNode(admitted)).result,
   ).toMatchObject({ success: { agentVersion: 1, acknowledgedPushIndex: 1 } });
-  expect(admitted.command).not.toHaveProperty('id');
-  expect(admitted.command).toEqual(expiry);
+  expect(admitted.pushIndex).toBe(1);
+  expect(admitted.command).toEqual({
+    ...expiry,
+    payload: JSON.stringify({ resourceId: 'arv_1', dueAt: now + 2000 }),
+  });
   // The second owner release also implements this contract. This Agent belongs to version one.
   const progress = await aggregateChainRows('agentNodeProducers');
   const wrongOwner = await source().admitFromAggregateAgentNode({
@@ -513,7 +518,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
   await expect.poll(projectionIndex, { timeout: 3000 }).toBe(3);
   await agentHistory().onAlarm();
   await expect.poll(acknowledgedIndex).toBe(3);
-  expect(await state()).toMatchObject({ predictions: [], producer: 1 });
+  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 1 });
   const producer = { agentName: expiry.agentName, agentVersion: 1 };
   expect((await source().retireAgentVersion(producer)).result._tag).toBe(
     'Success',
@@ -527,7 +532,7 @@ it('initializes existing rows, replaces keyed deadlines, and stages under its ow
 }, 20000);
 
 // 1. Align the deadlines. 2. Hold history during one alarm. 3. Settle both expiries.
-it('stages both expiries in one alarm while selected history is pending', async () => {
+it('delivers both expiries in one alarm while Agent publication is pending', async () => {
   // 1. Give both reservations the same deadline.
   for (const reservationId of ['arv_1', 'arv_2']) {
     const payload = JSON.stringify({ ...reservation, reservationId });
@@ -537,18 +542,18 @@ it('stages both expiries in one alarm while selected history is pending', async 
   }
   await initialize(2);
 
-  // 2. The second wake must run with the first prediction still pending.
+  // 2. The second expiry can run before the first evaluation reaches the Agent.
   using publication = pauseAgentPublication();
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await runInDurableObject(node(), instance => instance.onAlarm());
   expect(await state()).toMatchObject({
     wakes: [],
     pending: [],
-    predictions: [{ pushIndex: 1 }, { pushIndex: 2 }],
+    head: { aggregateIndex: 2 },
     producer: 2,
   });
 
-  // 3. Each expiry executes once and selected history retires both predictions.
+  // 3. The Agent applies both evaluations without rearming either expiry.
   await expect.poll(ownerTip).toBe(4);
   publication.release();
   await (await ownerHistory()).onAlarm();
@@ -556,16 +561,16 @@ it('stages both expiries in one alarm while selected history is pending', async 
   await agentHistory().onAlarm();
   await expect.poll(acknowledgedIndex).toBe(4);
   await node().onAlarm();
-  expect(await state()).toMatchObject({ predictions: [], producer: 2 });
+  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 2 });
   const owner = await ownerHistory();
   expect(
     (await owner.getEvaluatedCommandPage({ afterIndex: 2 })).result,
   ).toMatchObject({
     _tag: 'Success',
     success: {
-      rows: ['arv_1', 'arv_2'].map((reservationId, index) => ({
-        commandName: 'expireAggregateReservation',
-        payload: JSON.stringify({ reservationId }),
+      rows: ['arv_1', 'arv_2'].map((resourceId, index) => ({
+        commandName: 'expireScheduledReservation',
+        payload: JSON.stringify({ resourceId, dueAt: reservation.expiresAt }),
         pushIndex: index + 1,
         outcome: { result: { _tag: 'Success' } },
       })),
@@ -600,15 +605,18 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
   expect(installed.wakes).toMatchObject([{ resourceId: 'arv_2' }]);
   await evictDurableObject(node());
   expect(await state()).toEqual(installed);
-  // The selected delta settles the prediction while the delivery still awaits its acknowledgement.
+  // The Agent advances its view while the delivery still awaits its acknowledgement.
   await expect.poll(ownerTip).toBe(3);
   await (await ownerHistory()).onAlarm();
   await expect.poll(projectionIndex, { timeout: 3000 }).toBe(3);
   await agentHistory().onAlarm();
   await expect.poll(acknowledgedIndex).toBe(3);
   await expect(Promise.resolve(node().onAlarm())).rejects.toThrow();
-  expect((await state()).predictions).toEqual([]);
-  expect((await state()).pending).toEqual(installed.pending);
+  expect(await state()).toMatchObject({
+    head: { aggregateIndex: 3 },
+    pending: installed.pending,
+    wakes: installed.wakes,
+  });
   await env.BUCKET.delete(chainControl + 'lose-admission-reply');
   const admissions = await chainInputRecords('admission');
   await env.BUCKET.delete(admissions.objects.map(({ key }) => key));
@@ -641,9 +649,17 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
       'command-delivery-checkpoint-invalid',
     );
     const frozen = await state();
-    expect(frozen.pending).toMatchObject([{ pushIndex: 1, agentVersion: 1 }]);
-    expect(frozen.predictions).toMatchObject([{ pushIndex: 1 }]);
-    expect(frozen.predictions[0]).not.toHaveProperty('id');
+    expect(frozen.pending).toEqual([
+      {
+        pushIndex: 1,
+        agentVersion: 1,
+        aggregateVersion: 1,
+        commandName: expiry.commandName,
+        contractVersion: 1,
+        payload: expiry.payload,
+      },
+    ]);
+    expect(frozen.producer).toBe(1);
     expect(
       await (await env.BUCKET.get('aggregate-agent-test/valid-reply'))?.json(),
     ).toEqual(expected);
@@ -672,7 +688,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     head: { aggregateIndex: 1 },
     wakes: [],
     pending: [],
-    predictions: [{ pushIndex: 1 }],
+    producer: 1,
   });
   expect(await acknowledgedIndex()).toBe(1);
   publication.release();
@@ -680,7 +696,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   await expect.poll(projectionIndex, { timeout: 3000 }).toBe(2);
   await agentHistory().onAlarm();
   await expect.poll(acknowledgedIndex).toBe(2);
-  expect((await state()).predictions).toEqual([]);
+  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 1 });
   const key = agentKey();
   const page = await selectedPage({ afterIndex: 1 });
   expect(page.rows).toMatchObject([
@@ -768,7 +784,7 @@ const outcome = {
 const decodeEvaluated = Schema.decodeUnknownSync(
   Schema.toType(EvaluatedAggregateCommandSchema),
 );
-it('preserves the replacement prediction when its predecessor’s evaluated command is delivered twice', async () => {
+it('keeps the replacement delivery frozen when the predecessor’s evaluation arrives twice', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
@@ -789,7 +805,7 @@ it('preserves the replacement prediction when its predecessor’s evaluated comm
   await expect(Promise.resolve(node().onAlarm())).rejects.toThrow();
   const frozen = await state();
   expect(frozen.pending).toMatchObject([{ agentVersion: 2, pushIndex: 1 }]);
-  expect(frozen.predictions).toMatchObject([{ pushIndex: 1 }]);
+  expect(frozen.producer).toBe(1);
   if (frozen.head === undefined) {
     expect.fail('Missing replacement materialization head');
   }
@@ -801,7 +817,7 @@ it('preserves the replacement prediction when its predecessor’s evaluated comm
     commandId: id,
     outcome,
   });
-  // A delayed V1 evaluation must not retire V2's prediction with the same pushIndex.
+  // V1 and V2 both used pushIndex 1. Only the V2 admission reply can clear this delivery.
   const command = decodeEvaluated({
     ...expiry,
     id,
@@ -832,7 +848,8 @@ it('preserves the replacement prediction when its predecessor’s evaluated comm
     expect((await receiver.receive(selected)).result).toMatchObject(success);
     expect(await state()).toMatchObject({
       head: { aggregateIndex, dispositionChainHash },
-      predictions: frozen.predictions,
+      producer: frozen.producer,
+      wakes: [],
       pending: frozen.pending,
     });
   }
@@ -861,10 +878,9 @@ it('bounds pending Agent publications and resumes the offered page after Chain r
     previousDispositionChainHash = dispositionChainHash;
     const origin = origins[offset];
     return decodeEvaluated({
-      ...change,
-      commandName: expiry.commandName,
-      payload: expiry.payload,
-      ...(origin && { ...origin, pushIndex: 1 }),
+      ...(origin
+        ? { ...origin, pushIndex: 1 }
+        : { ...change, payload: createPayload }),
       id,
       aggregateIndex,
       outcome,
@@ -953,10 +969,6 @@ it('resumes subscription at the committed snapshot and applies an overdue cancel
   );
   expect(accepted.result).toMatchObject(success);
   await evictDurableObject(node());
-  const callback = vi.spyOn(
-    aggregateExpiryV2.wakeRules.reservationExpiry!.onWake,
-    'program',
-  );
   // 1. The overdue snapshot commits while version 1 still owns admission.
   let loseReply = true;
   const attempts: number[] = [];
@@ -1021,7 +1033,7 @@ it('resumes subscription at the committed snapshot and applies an overdue cancel
   await evictDurableObject(node());
   await node().onAlarm();
   expect(await readChainInputs<IAdmission>('admission')).toEqual([]);
-  expect(callback).not.toHaveBeenCalled();
+  expect(await state()).toMatchObject({ wakes: [], pending: [], producer: 0 });
   expect(snapshot).not.toHaveBeenCalled();
   expect(attempts).toHaveLength(failedSubscriptions + 1);
   expect(new Set(attempts)).toEqual(new Set([1]));
@@ -1033,10 +1045,6 @@ it('admits the local expiry during publication lag and refuses it after cancella
     command: { ...change, payload: createPayload },
   });
   await initialize(1);
-  const callback = vi.spyOn(
-    aggregateExpiryV1.wakeRules.reservationExpiry!.onWake,
-    'program',
-  );
   // 1. The owner has published the deletion but the Agent append waits.
   using publication = pauseAgentPublication();
   const payload = JSON.stringify({ ...reservation, action: 'delete' });
@@ -1054,12 +1062,10 @@ it('admits the local expiry during publication lag and refuses it after cancella
   // 2. The local schedule still contains the expiry.
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await node().onAlarm();
-  expect(callback).toHaveBeenCalledTimes(1);
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 1 },
     wakes: [],
     producer: 1,
-    predictions: [{ pushIndex: 1 }],
     pending: [],
   });
   // 3. The contract refuses the stale attempt without a mutation.
@@ -1072,7 +1078,7 @@ it('admits the local expiry during publication lag and refuses it after cancella
     success: {
       rows: [
         {
-          commandName: 'expireAggregateReservation',
+          ...expiry,
           pushIndex: 1,
           outcome: {
             result: {
@@ -1095,7 +1101,7 @@ it('admits the local expiry during publication lag and refuses it after cancella
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 3 },
     wakes: [],
-    predictions: [],
+    pending: [],
     producer: 1,
   });
 }, 20000);
@@ -1112,12 +1118,12 @@ it.each([
       command: { ...change, payload: createPayload },
     });
     await expect.poll(ownerTip).toBe(1);
-    aggregateExpirySelectorState.fail = true;
+    aggregateExpiryScheduleState.fail = true;
     await source().onAlarm();
     await expect
       .poll(async () => (await state()).initialization?.status)
       .toBe('initializationFailed');
-    aggregateExpirySelectorState.fail = false;
+    aggregateExpiryScheduleState.fail = false;
     await evictDurableObject(node());
     await node().onAlarm();
     expect((await state()).initialization?.status).toBe('initializationFailed');

@@ -25,8 +25,7 @@ changing `system.ts`.
 
 **Start with the domain.** Describe one real action in the words of the person
 performing it. Name the models they would recognize, the command that records
-their intent, and any condition that should cause an Agent to stage a further
-command. If a proposed command only describes a storage operation, find the
+their intent, and any deadline that should cause an Agent to schedule a command. If a proposed command only describes a storage operation, find the
 domain action that should own that operation.
 
 Trace that action through existing models, commands, session selections and
@@ -106,10 +105,9 @@ pending work or continuation history in application models.
    pure command/external operation definitions stay shared. Ordinary actor commands retain
    selected-row reads; use an explicit claims-free internal ordinary command for
    canonical private derivation.
-   Each completed Aggregate, Service or Agent Release owns an eager readonly
-   `.spec`: detached, recursively frozen portable metadata. Declare all contract
-   upgrades before `makeSystem`; successful composition finalizes every reachable
-   lineage node and refuses later extension, including through a shared System.
+   Declare all contract upgrades before `makeSystem`. Successful composition
+   finalizes every reachable lineage node and refuses later extension,
+   including through a shared System.
    `makeSystemSpec` compiles exact release bindings and complete owner-scoped own
    contract-version facts, including historical codecs, then returns one immutable
    SystemSpec with its canonical hash. Authors provide no second registry.
@@ -139,59 +137,55 @@ the owner.
 
 ## Independent Agent releases
 
-An Agent runs on a backend Node. Use `makeAggregateAgentRelease` or
-`makeServiceAgentRelease` from `@zerospin/sdk`. Bind the exact owner with
-`aggregateName`/`aggregateVersion` or `serviceName`/`serviceVersion`.
+Use an Agent when a committed owner row determines when to request work.
+Define an Agent-only contract with `sdk.makeAggregateAgentContractRelease`
+or `sdk.makeServiceAgentContractRelease`. Pass the unversioned `defineModel`
+identity as `resource`. Register the exact contract in the owner release’s
+`contracts` map. Only a schedule can grant fresh invocation. Keep Actor,
+System and continuation contracts ordinary.
 
-Declare `agentName`, `agentVersion`, `db`, `selections`
-and `contracts`. For each grant, import the canonical owner contract as a type,
-create `makeAgentCommandRef<typeof contract>(name, version)`, and pass the same
-reference to `yield* stageCommand(ref, payload)` in a wake callback. System assembly validates the models, selected
-fields, wake selections and claims-free ordinary contract
-grants against the registered owner release. Owner `contracts` registers
-permission-neutral contracts; only `system`, Actor or Agent grants authorize
-invocation. External requests belong in command execution.
-
-Selections use structured query conditions only. `RAW`, SQL callbacks and hidden
-fields are rejected. Relation predicates operate on the related model's selected
-rows, so declare that model's selection too. Dependency cycles are rejected.
-
-Register each release directly under its Agent name in the Aggregate or
-Service's `agents` map, alongside the owner's `releases`.
+Bind the Agent to the exact registered Aggregate or Service release. Import
+the contract and versioned model as values. For example, schedule expiry
+only for reservations still awaiting a purchase.
 
 ```ts
-const system = sdk.makeSystem({
-  name: 'shopping',
-  aggregates: {},
-  services: {
-    promotion: {
-      releases: { 1: promotionV1 },
-      agents: { reservations: reservationsAgentV1 },
+export const reservationsAgentV1 = sdk.makeServiceAgentRelease({
+  serviceName: 'promotion',
+  serviceVersion: 1,
+  agentName: 'reservations',
+  agentVersion: 1,
+  commandSchedules: {
+    releaseUncommittedReservation: {
+      contract: releaseUncommittedReservationV1,
+      model: promotionReservationV1,
+      fields: ['status', 'purchaseId', 'expiresAt'],
+      dueAt: ({ row }) =>
+        row.status === 'reserved' && row.purchaseId === null
+          ? row.expiresAt
+          : null,
     },
   },
 });
 ```
 
-Replace the entry with a higher Agent version to change its behavior without a
-new owner release. The Node installs selected rows, checkpoint and wakes
-together, subscribes to later changes, then asks the owning Chain to activate
-that producer. Delete the entry to retire the Agent. Replacement and removal
-discard pending local work. A push already in flight can still reach the
-Chain before the switch. Persist obligations that must survive in owner models.
+Use `sdk.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`
+for an Aggregate. Put the Agent under its `agentName` in the owner’s `agents`
+map alongside `releases`. Require at least one schedule. Each key equals
+`contract.commandName`. Multiple Agents can schedule the same contract.
 
-Declare each Agent selection with `db.findMany(model, options?)` using the model registered on the query database. Each optional named entry in the sibling `wakeRules` map refers to one selection by name. Return an absolute millisecond deadline or null from `wakeAt({ row, db })`. Synchronous queries such as `db.query.purchaseItem.findMany({ where: { purchaseId: { eq: row.id } } }).sync()` read the confirmed selected view. A delta that changes a related row can change the anchor’s deadline. Equal deadlines preserve a consumed wake.
+Keep `dueAt({ row })` synchronous and deterministic. Return an absolute
+millisecond timestamp as a safe integer or `null`. Each calculation sees
+only `id` and its own declared fields. Maintain cross-row facts with owner
+commands. Declare the contract’s reads, operations and dependencies separately.
 
-The wake program receives `resourceId` and `at`. A cancellation can still be
-in transit when the alarm runs. Pass the occurrence identity and expected
-deadline to the command and check eligibility again at owner execution.
-Use `yield* stageCommand(ref, payload)` to obtain the typed local result.
-Later reads in the callback see that stage's model changes. A successful
-callback consumes the wake even if it stages nothing.
+Zerospin supplies the claims-free payload `{ resourceId, dueAt }`. Check
+eligibility at owner execution because a cancellation or extension can race
+the original deadline. Use `sdk.upgradeAggregateAgentContractRelease` or
+`sdk.upgradeServiceAgentContractRelease` for upgrades. Zerospin preserves
+both payload fields in either direction. A different resource or a change
+to ordinary invocation requires a new contract name.
 
-The Node commits consumption, optimistic inputs and frozen deliveries
-together. Admission acknowledgement clears the delivery. A selected command
-carrying this installation's `pushIndex` clears the prediction, even on
-refusal or an empty delta. These signals can arrive in either order.
-
-See Shopping's [reservation Agent](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/agents/reservationsAgentV1.ts)
-and the [Agent initialization and delivery walkthrough](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/checkpointed-agent-initialization.md).
+Increase `agentVersion` when behavior changes, including changes to `dueAt`.
+Persist obligations and any once-only completion facts in owner models.
+Test the schedule by executing an owner command, advancing the test Clock
+and calling `harness.flush()`. See the [Agent initialization and delivery walkthrough](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/checkpointed-agent-initialization.md).

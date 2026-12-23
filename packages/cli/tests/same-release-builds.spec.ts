@@ -83,29 +83,36 @@ async function packageOwners() {
   await writeModules(directory, {
     'checkout.mjs': `
       import * as sdk from '@zerospin/sdk';
-      export const checkout = sdk.makeAggregateRelease(sdk.defineAggregate({ name: 'checkout' }), { version: 1, actors: {}, models: {} });
+      const cart = sdk.defineModel({name:'cart',abbreviation:'crt'});
+      export const cartV1 = sdk.makeModelVersion(cart,{version:1,attributes:{},indexes:[]});
+      export const remind = sdk.makeAggregateAgentContractRelease(sdk.defineAggregateContract('remind'), {version:1,resource:cart});
+      export const checkout = sdk.makeAggregateRelease(sdk.defineAggregate({ name: 'checkout' }), { version: 1, actors: {}, models: {cart:cartV1}, contracts:{remind} });
     `,
     'reservations.mjs': `
       import * as sdk from '@zerospin/sdk';
-      const reservation = sdk.makeModelVersion(sdk.defineModel({ name: 'reservation', abbreviation: 'rsv' }), {
+      const resource = sdk.defineModel({ name: 'reservation', abbreviation: 'rsv' });
+      export const expire = sdk.makeServiceAgentContractRelease(sdk.defineServiceContract('expire'), {version:1,resource});
+      export const reservation = sdk.makeModelVersion(resource, {
         version: 1, attributes: {
           bookedBy: sdk.primitives.text(),
           ...(typeof WebSocketPair === 'function' ? { venue: sdk.primitives.text() } : {}),
         }, indexes: [],
       });
       export const reservations = sdk.makeServiceRelease(sdk.defineService({ name: 'reservations' }), {
-        version: 1, models: { reservation },
+        version: 1, models: { reservation }, contracts:{expire},
       });
     `,
     'agents.mjs': `
       import * as sdk from '@zerospin/sdk';
+      import { cartV1, remind } from './checkout.mjs';
+      import { reservation, expire } from './reservations.mjs';
       export const remindersV2 = sdk.makeAggregateAgentRelease({
         aggregateName: 'checkout', aggregateVersion: 1, agentName: 'reminders', agentVersion: 2,
-        db: sdk.makeQueryDbVersion({ models: {} }), selections: {}, contracts: {},
+        commandSchedules: { remind: {contract:remind,model:cartV1,fields:[],dueAt:()=>null} },
       });
       export const expiryV3 = sdk.makeServiceAgentRelease({
         serviceName: 'reservations', serviceVersion: 1, agentName: 'expiry', agentVersion: 3,
-        db: sdk.makeQueryDbVersion({ models: {} }), selections: {}, contracts: {},
+        commandSchedules: { expire: {contract:expire,model:reservation,fields:[],dueAt:()=>null} },
       });
     `,
     'system.ts': `

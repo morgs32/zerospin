@@ -1,7 +1,7 @@
 import { getAggregateAgentRelease } from '@zerospin/core/agent/getAgentRelease';
+import { readAgentResources } from '@zerospin/core/agent/readAgentResources';
 import { AggregateSessionSnapshotSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -74,7 +74,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       key: key.aggregateVersion,
       recordKind: 'listed versions',
     });
-    const view = yield* resolveAggregateProjectionView({
+    const readResources = yield* resolveAggregateProjectionView({
       key,
       aggregateRelease,
     });
@@ -101,14 +101,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
             head?.dispositionChainHash ?? genesisDispositionChainHash(),
         };
       }),
-      () =>
-        readSelectedResources({
-          db,
-          models: aggregateRelease.models,
-          exposedModels: view.exposedModels,
-          selections: view.selections,
-          identity: view.selectionBindings,
-        }),
+      () => readResources(db),
     );
 
     // 3 — History can advance while draining. Verify the captured position exactly.
@@ -175,7 +168,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
  * The Agent Node installs only selected resources and the verified head.
  * Its producer starts separately on activation.
  *
- * 1. Capture the bound Agent selection and checkpoint.
+ * 1. Capture the bound Agent projection and checkpoint.
  * 2. Verify the published position before returning the snapshot.
  */
 export const getAgentSnapshot = Effect.fn(
@@ -188,7 +181,7 @@ export const getAgentSnapshot = Effect.fn(
   const { db, key, publishExposedCommandsThrough } = props;
   const system = yield* System;
 
-  // 1 — The Agent release defines both readable models and row membership.
+  // 1 — The Agent release defines the projected fields of every scheduled model.
   const agent = getAggregateAgentRelease(system, key);
 
   const { materializationHead } = aggregateAgentProjectionDbConfig.schema;
@@ -201,13 +194,7 @@ export const getAgentSnapshot = Effect.fn(
           head?.dispositionChainHash ?? genesisDispositionChainHash(),
       };
     }),
-    () =>
-      readSelectedResources({
-        db,
-        models: agent.db.models,
-        exposedModels: agent.db.models,
-        selections: agent.selections,
-      }),
+    () => readAgentResources({ db, agent }),
   );
 
   // 2 — The Node will subscribe after this exact position.

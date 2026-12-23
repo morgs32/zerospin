@@ -12,8 +12,8 @@ export const agentReservationsV1 = makeServiceRelease(
     actors: {},
     system: {
       changeServiceReservation: changeServiceReservationV1,
-      expireServiceReservation: expireServiceReservationV1,
     },
+    contracts: { expireServiceReservation: expireServiceReservationV1 },
     external: {},
   },
 );

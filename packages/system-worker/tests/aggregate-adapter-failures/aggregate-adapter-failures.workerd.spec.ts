@@ -497,7 +497,9 @@ testPinnedOwners(
     const { chain, key } = owners;
     const original = owners.olderSystem.aggregates.checkout;
     expect(Object.keys(original.releases)).toEqual(['1']);
-    expect(original.releases[1].system.finishCheckout.next).toBeUndefined();
+    expect(
+      original.releases[1].contracts.reviewScheduledPayment.next,
+    ).toBeUndefined();
     expect(original).not.toHaveProperty('agents');
     const agentName = 'payment-reviewer';
     const agentVersion = 1;
@@ -510,9 +512,9 @@ testPinnedOwners(
       agentName,
       agentVersion,
       ...checkout,
-      commandName: 'finishCheckout',
+      commandName: 'reviewScheduledPayment',
       contractVersion: 2,
-      payload: '{"reason":"completed by Agent"}',
+      payload: '{"resourceId":"pay_review","dueAt":120}',
     } as const;
     const admitted = await chain.admitFromAggregateAgentNode({
       source: { ...key, agentName },

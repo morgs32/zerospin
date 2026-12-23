@@ -28,7 +28,24 @@ Publication and original acknowledgement can happen in either order after the ex
 
 A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. An older covered push returns `{ _tag: 'AlreadyAdmitted' }`. Only the latest ID survives in that Node’s checkpoint. For each retry, `AggregateChain` compares the command name, contract version and encoded payload with the admitted command. A conflict rejects the page. After compaction, `AggregateChain` uses the checkpoint ID to locate the latest input in published `AggregateVersionChain` history. For an older push it reads history pages by `nodeId` and `pushIndex`. A full backlog delays fresh admission while covered pushes remain recoverable. A rejected attempt creates no admitted command or durable admission audit record.
 
-The `kind` field identifies the invocation. Actor commands carry the submitting identity and claims. Agent pushes use the active installation’s version and separate producer checkpoint. Their reply carries `agentVersion` and `acknowledgedPushIndex`. A direct System invocation, recorded command or external continuation uses a claims-free System command. A continuation’s authority comes from its recorded operation and declared branch. For external continuations, `externalOrigin` preserves the parent ID and operation index.
+The `kind` field identifies the invocation. Actor commands carry the submitting identity and claims. A direct System invocation, recorded command or external continuation uses a claims-free System command. A continuation’s authority comes from its recorded operation and declared branch. For external continuations, `externalOrigin` preserves the parent ID and operation index.
+
+## Admit an Agent command
+
+`AggregateChain.admitFromAggregateAgentNode` and
+`ServiceChain.admitFromServiceAgentNode` check the producer and active
+installation. For a fresh `pushIndex`, the Chain requires the next consecutive
+position and the exact release and contract version granted by the Agent’s
+[command schedule](/reference/sdk#agent-command-schedules). The command
+must be claims-free. The Chain checks the resource ID and integer `dueAt`
+and rejects extra payload fields. A rejection leaves both the admitted
+commands and producer position unchanged.
+
+The Chain commits the admitted command and producer position together.
+Its reply contains `agentVersion` and `acknowledgedPushIndex`. A covered
+retry from that active installation can recover the acknowledgement
+without another admission. Each release replays admitted commands through
+its own contract lineage, independently of current schedules.
 
 ## Execute the oldest pending original
 

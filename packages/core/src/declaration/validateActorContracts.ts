@@ -72,7 +72,10 @@ export function validateActorContracts(props: {
         `Actor contract key ${contractName} must match ${contract.commandName}`,
       );
     }
-    if (contract.external !== undefined) {
+    if (
+      contract.agentResource !== undefined ||
+      contract.external !== undefined
+    ) {
       throw new Error(
         `Actor ${actorName} contract ${contractName} must be ordinary`,
       );

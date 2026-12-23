@@ -86,7 +86,6 @@ export class AggregateAgentNodeRepo extends makeMigratableDORepo(
     };
   }
   readonly #runtime = makeAggregateAgentNodeRuntime({
-    aggregateId: this.key.aggregateId,
     db: this.db,
     agentRelease: this.#agentRelease,
     installation: getAggregateAgentInstallation(this.key, this.#config.system),

@@ -923,7 +923,7 @@ describe('Receipt continuations', () => {
           system,
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           stores,
-          agents: yield* makeHarnessAgents(system, provideReleaseLayer),
+          agents: yield* makeHarnessAgents(system),
           queue,
           countExecution,
           provideReleaseLayer,

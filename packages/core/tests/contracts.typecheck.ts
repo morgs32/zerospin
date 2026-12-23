@@ -1,4 +1,5 @@
 /** Compile only: accepted example calls and intentional misuse never execute. */
+import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
@@ -33,7 +34,10 @@ import type {
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { upgradeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import {
+  makeModelVersion,
+  upgradeModelVersion,
+} from '@zerospin/core/models/make/makeModelVersion';
 import {
   makeQueryDbVersion,
   type ReadDescription,
@@ -468,18 +472,6 @@ export function typedReadExamples(api: ISystemApi) {
   >();
   const db = makeQueryDbVersion({ models: receiptsServiceReleaseV1.models });
   const service = { serviceName: 'receipts', serviceVersion: 1 };
-  makeServiceAgentRelease({
-    db,
-    ...service,
-    agentName: 'observer',
-    agentVersion: 1,
-    contracts: {},
-    selections: {
-      receipt: db.findMany(receiptV1),
-      // @ts-expect-error A projection name must address the same declared model.
-      typo: db.findMany(receiptV1),
-    },
-  });
   const actorFilter = db.findMany(receiptV1, {
     where: { id: { eq: 'rcp_one', ilike: '%' } },
   });
@@ -1007,6 +999,117 @@ export function agentContractExamples() {
     payload: {},
   });
 
+  const reservation = makeModelVersion(resource, {
+    version: 1,
+    attributes: { state: primitives.text(), endsAt: primitives.integer() },
+    indexes: [],
+  });
+  const agent = { agentName: 'timers', agentVersion: 1 } as const;
+  const service = {
+    ...agent,
+    serviceName: 'inventory',
+    serviceVersion: 1,
+  } as const;
+  const aggregate = {
+    ...agent,
+    aggregateName: 'bookings',
+    aggregateVersion: 1,
+  } as const;
+  makeServiceAgentRelease({
+    ...service,
+    commandSchedules: {
+      release: {
+        contract: release,
+        model: reservation,
+        fields: ['endsAt'],
+        dueAt: input => {
+          assert<Equals<typeof input.row.id, `rsv_${string}`>>();
+          // @ts-expect-error Only the scheduled projection is visible.
+          void input.row.state;
+          // @ts-expect-error No Agent database is exposed.
+          void input.db;
+          return input.row.endsAt;
+        },
+      },
+    },
+  });
+  makeAggregateAgentRelease({
+    ...aggregate,
+    commandSchedules: {
+      expire: {
+        contract: expire,
+        model: reservation,
+        fields: ['state'],
+        dueAt: ({ row }) => {
+          // @ts-expect-error Another schedule's fields are private.
+          void row.endsAt;
+          return row.state === 'active' ? 42 : null;
+        },
+      },
+    },
+  });
+  // @ts-expect-error An Agent must schedule at least one contract.
+  makeServiceAgentRelease({ ...service, commandSchedules: {} });
+  const schedule = {
+    model: reservation,
+    fields: [],
+    dueAt: () => null,
+  } as const;
+  makeAggregateAgentRelease({
+    ...aggregate,
+    // @ts-expect-error Schedule names must match the Agent contract.
+    commandSchedules: { typo: { ...schedule, contract: expire } },
+  });
+  makeServiceAgentRelease({
+    ...service,
+    // @ts-expect-error Service schedules cannot use an Aggregate contract.
+    commandSchedules: { expire: { ...schedule, contract: expire } },
+  });
+  makeServiceAgentRelease({
+    ...service,
+    commandSchedules: {
+      // @ts-expect-error Resource identity is fixed by the contract.
+      release: { ...schedule, contract: release, model: receiptV1 },
+    },
+  });
+  makeAggregateAgentRelease({
+    ...aggregate,
+    commandSchedules: {
+      // @ts-expect-error The model must declare the scheduled field.
+      expire: { ...schedule, contract: expire, fields: ['absent'] },
+    },
+  });
+  makeServiceAgentRelease({
+    ...service,
+    commandSchedules: {
+      // @ts-expect-error A deadline is a synchronous timestamp or null.
+      release: { ...schedule, contract: release, dueAt: async () => 1 },
+    },
+  });
+  const ordinarySchedule = makeServiceContractRelease(
+    defineServiceContract('normal'),
+    { version: 1, payload: {} },
+  );
+  makeServiceAgentRelease({
+    ...service,
+    // @ts-expect-error An ordinary contract is not schedulable.
+    commandSchedules: { normal: { ...schedule, contract: ordinarySchedule } },
+  });
+  makeServiceRelease(
+    { name: 'inventory' },
+    {
+      version: 1,
+      models: { receipt: receiptV1 },
+      // @ts-expect-error Agent-only contracts cannot be granted to System.
+      system: { release },
+    },
+  );
+  makeAggregateRelease(bookings, {
+    ...inventory,
+    layer: Layer.succeed(ReleasePolicy, false),
+    // @ts-expect-error Agent-only contracts cannot be granted to System.
+    system: { expire },
+  });
   const next = upgradeServiceAgentContractRelease(release, {
     version: 2,
     result: Schema.Struct({ released: Schema.Boolean }),

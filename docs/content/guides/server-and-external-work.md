@@ -35,8 +35,9 @@ failures use the Effect error channel. Authored programs must handle repeated bu
 attempts; the facade adds no implicit retry or outcome cache. Aggregate execution uses
 `api.executeSystemAggregateCommand(release, { aggregateId, contractName, payload })`.
 The [SDK reference](/reference/sdk#administrative-owner-reads) shows server-only HTTP
-acquisition; Native acquisition uses the same typed facade. An ordinary release
-may also have an explicit Actor or Agent grant, without acquiring a fixed category.
+acquisition; Native acquisition uses the same typed facade. An ordinary contract
+can also have an explicit Actor grant. [Scheduled commands](/reference/sdk#agent-command-schedules)
+require Agent-only contracts and cannot be invoked through SystemApi.
 
 ## Send an ordinary command to another release
 

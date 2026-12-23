@@ -1,7 +1,8 @@
 import type { ComponentProps } from 'react';
 
+import { agentContractPayload } from '@zerospin/core/contracts/agentContract';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { PrimitiveKind } from '@zerospin/shapes';
+import { encodeShape, PrimitiveKind } from '@zerospin/shapes';
 import type { DeclarationCard, SystemOutline } from '@zerospin/system-diagrams';
 
 export const actorCard = {
@@ -157,10 +158,15 @@ const updateRosterV2 = {
   version: 2,
   payloadShape: { message: textProperty },
 } satisfies IStoryContract;
+const digest = {
+  name: digestModel.modelName,
+  abbreviation: digestModel.abbreviation,
+};
 const sendDigestV1 = {
   ...updateRosterV1,
   commandName: 'sendDigest',
-  payloadShape: { recipient: textProperty },
+  agentResource: digest,
+  payloadShape: encodeShape(agentContractPayload(digest)),
 } satisfies IStoryContract;
 const mentorV1 = {
   name: 'mentor',
@@ -191,12 +197,15 @@ const administratorV1 = {
 const digestWorkerV1 = {
   name: 'digestWorker',
   agentVersion: 1,
-  selectionSemantics: 'selected-rows',
-  models: { digest: digestModel },
-  contracts: { sendDigest: 1 },
-  selections: {},
   ownerReleaseVersion: 1,
-  wakeRules: {},
+  commandSchedules: {
+    sendDigest: {
+      modelName: 'digest',
+      modelVersion: 1,
+      contractVersion: 1,
+      fields: ['queuedMessage'],
+    },
+  },
 } satisfies ISystemSpec['aggregates'][string]['agentVersions'][string][number];
 
 const organizationReleaseV2 = {

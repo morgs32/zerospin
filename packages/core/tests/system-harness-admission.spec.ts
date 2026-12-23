@@ -1,17 +1,22 @@
 import { describe, expect, it } from '@effect/vitest';
-import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
+import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
+import { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
+import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { executeAggregateSessionCommand } from '@zerospin/core/testing/systemHarness/harnessAggregateSession';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import type { ISystemHarnessApplicationApi } from '@zerospin/core/testing/systemHarness/types';
-import { Deferred, Effect, Fiber, Layer, Schema } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect';
 
 import { binding, makeInbox } from './fixtures/makeInbox.ts';
 
@@ -153,62 +158,6 @@ describe('Aggregate harness admission', () => {
   );
 
   it.effect.each([
-    { agentName: 'other' },
-    { agentVersion: 2 },
-    { aggregateVersion: 2 },
-    { commandName: 'archive' },
-  ])('denies an Agent push with %j', changed =>
-    Effect.gen(function* () {
-      const { system, state } = makeInbox();
-      const { mailbox, organization } = system.aggregates;
-      const first = mailbox.releases[1];
-      const { actors, system: grants } = first;
-      const second = makeAggregateRelease(
-        { name: 'mailbox' },
-        { version: 2, branchFrom: first, actors, system: grants },
-      );
-      const append = makeAgentCommandRef<typeof first.contracts.append>(
-        'append',
-        1,
-      );
-      const agent = {
-        agentName: 'writer',
-        agentVersion: 1,
-        aggregateName: 'mailbox',
-        aggregateVersion: 1,
-      } as const;
-      const writer = makeAggregateAgentRelease({
-        ...agent,
-        db: actors.web.db,
-        selections: {},
-        contracts: { append },
-      });
-      const owner = { releases: { 1: first, 2: second }, agents: { writer } };
-      const inbox = makeSystem({
-        name: 'inbox',
-        aggregates: { mailbox: owner, organization },
-      });
-      const harness = yield* makeSystemHarness({ system: inbox });
-      const command = {
-        ...agent,
-        aggregateId: 'box',
-        kind: 'agent',
-        id: 'cmd_agent',
-        pushIndex: 1,
-        commandName: 'append',
-        contractVersion: 1,
-        payload: {},
-      } as const;
-      const error = yield* Effect.flip(
-        harness.push({ ...command, ...changed }),
-      );
-      expect(error.code).toBe(forbidden);
-      expect(state.executions).toBe(0);
-      expect(yield* harness.push(command)).toBe(1);
-    }),
-  );
-
-  it.effect.each([
     { nodeId: 'node_other' },
     { pushIndex: 2 },
     { sessionName: 'other' },
@@ -280,6 +229,206 @@ describe('Aggregate harness admission', () => {
         expect(state.executions).toBe(1);
         state.access = Effect.succeed(true);
         expect(yield* harness.push(command)).toBe(2);
+      }),
+  );
+});
+
+describe('Scheduled Agent harness admission', () => {
+  const resource = defineModel({ name: 'letter', abbreviation: 'ltr' });
+  const letter = makeModelVersion(resource, {
+    version: 1,
+    attributes: {},
+    indexes: [],
+  });
+  const schedule = { model: letter, fields: [], dueAt: () => null } as const;
+  const producer = { agentName: 'expiry', agentVersion: 1 } as const;
+  const mailbox = { aggregateName: 'mailbox', aggregateVersion: 1 } as const;
+  const delivery = { serviceName: 'delivery', serviceVersion: 1 } as const;
+  const original = {
+    id: 'cmd_expire',
+    commandName: 'expire',
+    contractVersion: 1,
+    payload: { resourceId: 'ltr_one', dueAt: 42 },
+  } as const;
+  const push = {
+    ...producer,
+    ...original,
+    kind: 'agent',
+    pushIndex: 1,
+  } as const;
+  const forbidden = 'system-harness-command-forbidden';
+  const invalid = 'system-harness-command-invalid';
+  const badPayload = 'encode-command-payload-failed';
+  const badIndex = 'system-harness-agent-producer-index-invalid';
+
+  const setup = Effect.gen(function* () {
+    const calls: number[] = [];
+    const behavior = {
+      version: 1,
+      resource,
+      result: Schema.Number,
+      program: ({ payload }: { payload: { dueAt: number } }) =>
+        Effect.sync(() => calls.push(payload.dueAt)),
+    } as const;
+    const expire = makeAggregateAgentContractRelease(
+      defineAggregateContract('expire'),
+      behavior,
+    );
+    const unscheduled = makeAggregateAgentContractRelease(
+      defineAggregateContract('unscheduled'),
+      behavior,
+    );
+    const { mailbox: inbox, organization } = makeInbox().system.aggregates;
+    const { actors, system: grants } = inbox.releases[1];
+    const props = {
+      models: { letter },
+      actors,
+      contracts: { expire, unscheduled },
+      system: grants,
+    };
+    const first = makeAggregateRelease(
+      { name: 'mailbox' },
+      { ...props, version: 1 },
+    );
+    const second = makeAggregateRelease(
+      { name: 'mailbox' },
+      {
+        ...props,
+        version: 2,
+        branchFrom: first,
+      },
+    );
+    const expiry = makeAggregateAgentRelease({
+      ...producer,
+      ...mailbox,
+      commandSchedules: { expire: { ...schedule, contract: expire } },
+    });
+    const expireDelivery = makeServiceAgentContractRelease(
+      defineServiceContract('expire'),
+      behavior,
+    );
+    const service = makeServiceRelease(defineService({ name: 'delivery' }), {
+      version: 1,
+      models: { letter },
+      contracts: { expire: expireDelivery },
+    });
+    const deliveryExpiry = makeServiceAgentRelease({
+      ...producer,
+      ...delivery,
+      commandSchedules: { expire: { ...schedule, contract: expireDelivery } },
+    });
+    const system = makeSystem({
+      name: 'inbox',
+      aggregates: {
+        mailbox: { releases: { 1: first, 2: second }, agents: { expiry } },
+        organization,
+      },
+      services: {
+        delivery: {
+          releases: { 1: service },
+          agents: { expiry: deliveryExpiry },
+        },
+      },
+    });
+    const harness = yield* makeSystemHarness({ system });
+    return { harness, calls };
+  });
+
+  it.effect.each([
+    { changed: { agentName: 'other' }, code: forbidden },
+    { changed: { agentVersion: 2 }, code: forbidden },
+    { changed: { aggregateVersion: 2 }, code: forbidden },
+    { changed: { commandName: 'archive' }, code: forbidden },
+    { changed: { commandName: 'unscheduled' }, code: forbidden },
+    {
+      changed: { contractVersion: 2 },
+      code: 'contract-payload-version-unsupported',
+    },
+    { changed: { claims: {} }, code: invalid },
+    { changed: { pushIndex: 0 }, code: invalid },
+    { changed: { pushIndex: 2 }, code: badIndex },
+    {
+      changed: { payload: { resourceId: 'other_one', dueAt: 42 } },
+      code: badPayload,
+    },
+    {
+      changed: { payload: { resourceId: 'ltr_one', dueAt: 4.2 } },
+      code: badPayload,
+    },
+    {
+      changed: { payload: { ...original.payload, extra: true } },
+      code: badPayload,
+    },
+  ])(
+    'refuses %j without advancing the Aggregate producer',
+    ({ changed, code }) =>
+      Effect.gen(function* () {
+        const { harness, calls } = yield* setup;
+        const command = { ...push, ...mailbox, aggregateId: 'box' };
+        const exit = yield* Effect.exit(
+          harness.push({ ...command, ...changed }),
+        );
+        expect(Exit.findErrorOption(exit)).toMatchObject({ value: { code } });
+        expect(calls).toEqual([]);
+        expect(yield* harness.push(command)).toBe(1);
+        expect(calls).toEqual([42]);
+      }),
+  );
+
+  it.effect('rejects fresh System and Actor calls to scheduled contracts', () =>
+    Effect.gen(function* () {
+      const { harness, calls } = yield* setup;
+      const system = yield* Effect.exit(
+        harness.push({ ...original, ...delivery, kind: 'system' }),
+      );
+      const actor = yield* Effect.exit(
+        harness.push({
+          ...original,
+          ...binding,
+          kind: 'actor',
+          nodeId: 'node_first',
+          pushIndex: 1,
+          aggregateId: 'box',
+          claims: { userId: 'bob', aggregateId: 'box' },
+        }),
+      );
+      expect(Exit.findErrorOption(system)).toMatchObject({
+        value: { code: forbidden },
+      });
+      expect(Exit.findErrorOption(actor)).toMatchObject({
+        value: { code: forbidden },
+      });
+      expect(calls).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    'deduplicates Service retries and orders identical occurrences independently per installation',
+    () =>
+      Effect.gen(function* () {
+        const { harness, calls } = yield* setup;
+        const command = { ...push, ...delivery };
+        const stale = yield* Effect.exit(
+          harness.push({ ...command, agentVersion: 2 }),
+        );
+        expect(Exit.findErrorOption(stale)).toMatchObject({
+          value: { code: forbidden },
+        });
+        expect(yield* harness.push(command)).toBe(1);
+        expect(yield* harness.push(command)).toBe(1);
+        const reused = yield* Effect.exit(
+          harness.push({ ...command, id: 'cmd_next' }),
+        );
+        expect(Exit.findErrorOption(reused)).toMatchObject({
+          value: { code: badIndex },
+        });
+        expect(
+          yield* harness.push({ ...command, id: 'cmd_next', pushIndex: 2 }),
+        ).toBe(2);
+        expect(
+          yield* harness.push({ ...push, ...mailbox, aggregateId: 'box' }),
+        ).toBe(3);
+        expect(calls).toEqual([42, 42, 42]);
       }),
   );
 });

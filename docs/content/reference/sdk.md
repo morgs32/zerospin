@@ -27,8 +27,8 @@ Call each Zerospin `make*` declaration constructor directly with its configurati
 | `makeLimitedModelVersion` | Model identity; `{ version, attributes, indexes }`      | Browser-safe exposed attributes with canonical identity/version and framework fields                        |
 | `upgradeModelVersion`     | Previous model; `{ version, attributes, indexes? }`     | New model declaration; patch entries replace/add descriptors and `null` removes an existing attribute       |
 | `primitives`              | Primitive-specific options                              | Descriptors for model attributes and contract payload fields                                                |
-| `makeQueryDbVersion`      | `{ models }`                                            | Describes typed administrative reads and whole-row Actor/Agent projections                                  |
-| `db.findMany`             | Registered model declaration, options?                  | Describes a list read. Whole-row reads can also declare an Actor or Agent projection.                       |
+| `makeQueryDbVersion`      | `{ models }`                                            | Describes typed administrative reads and whole-row Actor projections                                        |
+| `db.findMany`             | Registered model declaration, options?                  | Describes a list read. Whole-row reads can also declare an Actor projection.                                |
 | `db.findFirst`            | Registered model declaration, options?                  | Describes a read of the first matching row, with `undefined` for an empty result.                           |
 | `makeId`                  | Model declaration                                       | Effect returning a prefixed resource ID; requires `CuidFactory`                                             |
 | `makeIdSchema`            | Model definition with `abbreviation`                    | Effect Schema codec validating prefixed resource IDs; preserves the literal prefix type                     |
@@ -76,6 +76,45 @@ to one canonical object coalesce. A command name must resolve to one contract
 version in that release. Actor grants validate claims. System grants require
 claims-free ordinary contracts. External implementations belong only in
 `external`. Session definitions and locks contain the selected Actor capabilities.
+
+## Agent command schedules
+
+Use `sdk.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`,
+or `sdk.makeServiceAgentRelease` with `serviceName` and `serviceVersion`.
+Both require `agentName`, `agentVersion` and a nonempty `commandSchedules` map.
+
+```ts
+export const reservationsAgentV1 = sdk.makeServiceAgentRelease({
+  serviceName: 'promotion',
+  serviceVersion: 1,
+  agentName: 'reservations',
+  agentVersion: 1,
+  commandSchedules: {
+    releaseUncommittedReservation: {
+      contract: releaseUncommittedReservationV1,
+      model: promotionReservationV1,
+      fields: ['status', 'purchaseId', 'expiresAt'],
+      dueAt: ({ row }) =>
+        row.status === 'reserved' && row.purchaseId === null
+          ? row.expiresAt
+          : null,
+    },
+  },
+});
+```
+
+Each key must equal `contract.commandName`. Import the exact
+[Agent-only contract](/handbook/contracts-and-operations#agent-only-contracts)
+and model objects registered on the bound owner release. The model must match the
+contract’s resource name and abbreviation. Each Agent can schedule a contract
+once. Other Agents can schedule the same contract independently.
+
+`dueAt({ row })` receives only `id` and that schedule’s declared fields. Return
+an absolute millisecond timestamp as a safe integer or `null` synchronously.
+Use a deterministic calculation. The callback has no database access.
+[Register the Agent](/handbook/releases-and-systems#register-agents) to grant
+that exact contract version. The owner decides whether the work still applies
+when it executes the command.
 
 ## Contract authoring
 
@@ -171,8 +210,9 @@ In synchronous tab/server evaluation, suspension is refused and the owning savep
 Acquire a typed `ISystemApi` and call
 `api.executeServiceCommand(serviceRelease, { contractName, payload })` or
 `api.executeSystemAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`.
-Names and payloads infer from the selected release's readonly `system` map; an
-Actor or Agent grant alone does not make a command eligible. The facade derives
+Names and payloads infer from the selected release’s readonly `system` map.
+Actor grants alone confer no administrative authority. Agent-only contracts
+are ineligible. The facade derives
 owner/contract coordinates and `kind: 'system'`, validates the payload and freezes
 ID-less input when the call constructs its Effect. Each execution allocates a new
 command inside AggregateChain or ServiceChain, including a retry after an ambiguous
@@ -190,11 +230,11 @@ Use the [CLI](/reference/cli) to run, seed, and deploy an authored config. The r
 Use `sdk.makeSystemSpec({ system })` in server or build code to supply metadata to [`SystemDiagrams`](/guides/system-diagrams). Projection needs the authored declaration, without starting a Zerospin runtime or fetching backend data. Pass the resulting metadata through the application's existing data-loading path; keep executable declarations out of the browser bundle.
 
 `ISystemSpec` stores complete model, Contract, Actor and Agent definitions in
-owner-local version registries. Each release binds those definitions by name and
-version; Contract and Agent read models use version bindings, and mutation metadata
-uses `{ modelName, version }`. Actor exposed-model projections remain inline. Pass
-the normalized JSON directly to `SystemDiagrams`; it resolves the bindings. This
-metadata shape does not change native declaration APIs or browser session locks.
+owner-local version registries. A portable Agent schedule is keyed by command
+name and records `contractVersion`, `modelName`, `modelVersion` and `fields`.
+Mutation metadata uses `{ modelName, version }`. Actor exposed-model projections
+remain inline. Pass the normalized JSON directly to `SystemDiagrams` to inspect
+the bindings.
 
 ## Release API reads
 

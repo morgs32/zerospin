@@ -1,3 +1,4 @@
+import { readAgentResources } from '@zerospin/core/agent/readAgentResources';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -8,7 +9,6 @@ import * as Effect from 'effect/Effect';
 import { ServiceAgentVersionChains } from '../repoServices/ServiceAgentVersionChains.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 
-import { readServiceAgentResources } from './readServiceAgentResources.js';
 import {
   resolveServiceAgentView,
   type IServiceAgentProjectionKey,
@@ -19,7 +19,7 @@ import { serviceAgentProjectionDbConfig } from './serviceAgentProjectionDbConfig
  * ServiceAgentVersionRepo provides the starting view for a backend Node.
  * The snapshot carries the selected checkpoint without Actor results.
  *
- * 1. Read the Agent selection at one committed Service position.
+ * 1. Read the Agent projection at one committed Service position.
  * 2. Publish and verify the captured checkpoint.
  */
 export const captureServiceAgentSnapshot = Effect.fn(
@@ -41,7 +41,7 @@ export const captureServiceAgentSnapshot = Effect.fn(
         .from(table)
         .where(eq(table.singletonId, 1))
         .get();
-      const resources = yield* readServiceAgentResources({
+      const resources = yield* readAgentResources({
         db: tx,
         agent,
       });

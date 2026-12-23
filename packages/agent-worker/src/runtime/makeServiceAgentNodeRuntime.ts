@@ -30,9 +30,7 @@ export function makeServiceAgentNodeRuntime<E, R>(props: {
   db: IDb;
   installation: IExpectedAgentInstallation;
   agentRelease: IServiceAgentRelease | undefined;
-  ownerRelease:
-    | Pick<IServiceRelease, 'version' | 'contracts' | 'layer'>
-    | undefined;
+  ownerRelease: Pick<IServiceRelease, 'version'> | undefined;
   checkInstallation(
     installation: IExpectedAgentInstallation,
   ): Effect.Effect<void | number, unknown>;
@@ -171,7 +169,6 @@ export function makeServiceAgentNodeRuntime<E, R>(props: {
   };
   return makeAgentNodeRuntime({
     installation,
-    ownerRelease,
     db,
     agentRelease,
     wakeRegistry,

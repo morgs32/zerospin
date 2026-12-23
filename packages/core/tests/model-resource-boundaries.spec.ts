@@ -5,11 +5,10 @@ import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSes
 import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession';
 import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
-import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
+import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { pendingAgentWakesDbConfig } from '@zerospin/core/agent/pendingAgentWakesDbConfig';
-import type { IAgentStagedCommand } from '@zerospin/core/agent/runAgentWake';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
@@ -17,8 +16,10 @@ import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/st
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActorContractReadDb';
+import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { scopeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
@@ -67,12 +68,13 @@ import { updateServiceActorRelease } from '@zerospin/core/serviceActor/updateSer
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { SystemSpecBodySchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { CuidFactory, primitives } from '@zerospin/shapes';
 import { getColumns, noopEncoder, sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
-import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -672,20 +674,12 @@ const observer = {
   ...service,
   agentName: 'observer',
   agentVersion: 1,
-  db: folderDb,
-  contracts: {},
-  selections: { folder: folderDb.findMany(folderV1) },
 } as const;
 const openAgentDb = Effect.gen(function* () {
   const { db } = yield* openTestDb({});
   yield* provisionDb({ db, definition: pendingAgentWakesDbConfig.definition });
   return db;
 });
-const noStaging = {
-  pending: [] as const,
-  enqueue: () => Effect.die('unexpected staged command'),
-};
-const failWake = ({ failure }: { failure: unknown }) => Effect.fail(failure);
 const provideIds = Effect.provideService(CuidFactory, () =>
   Effect.succeed(crypto.randomUUID()),
 );
@@ -723,387 +717,220 @@ const swap = [
   { ...secondEntry, slug: entryResource.slug },
 ];
 
-describe('Agent wakes and selected rows', () => {
-  it.effect('swaps unique keys without rearming a consumed wake', () =>
+describe('Scheduled Agent commands', () => {
+  const expire = makeServiceAgentContractRelease(
+    defineServiceContract('expire'),
+    {
+      version: 1,
+      resource: entryModel,
+      program: () => Effect.void,
+    },
+  );
+  const notify = makeServiceAgentContractRelease(
+    defineServiceContract('notify'),
+    {
+      version: 1,
+      resource: entryModel,
+      program: () => Effect.void,
+    },
+  );
+  it.effect('projects a reference ID without requiring the related table', () =>
     Effect.gen(function* () {
       const db = yield* openAgentDb;
-      const processed: string[] = [];
+      const seen: unknown[] = [];
       const agent = makeServiceAgentRelease({
         ...observer,
-        db: graphDb,
-        selections: {
-          folder: graphDb.findMany(folderV1),
-          entry: graphDb.findMany(entryV1),
-        },
-        wakeRules: {
-          expiry: {
-            selection: 'entry',
-            wakeAt: ({ row }) => row.updatedAt.getTime(),
-            onWake: {
-              program: ({ db, resourceId }) =>
-                Effect.sync(() => {
-                  const entry = db.query.entry
-                    .findFirst({ where: { id: resourceId } })
-                    .sync();
-                  processed.push(entry!.slug);
-                }),
-              onFailure: failWake,
+        commandSchedules: {
+          expire: {
+            contract: expire,
+            model: entryV1,
+            fields: ['slug', 'folderId'],
+            dueAt: ({ row }) => {
+              seen.push(row);
+              return null;
             },
           },
         },
       });
-      const view = makeAgentViewMaterialization(agent, {});
-      const at = updatedAt.getTime();
-      yield* makeTx('installAndConsumeFirst')(function* (tx) {
-        view.install(tx, [entryResource, secondEntry]);
-        const wake = { ruleName: 'expiry', resourceId: entryResource.id, at };
-        yield* view.consumeWake(tx, wake, noStaging);
+      const view = makeAgentViewMaterialization(agent);
+      yield* makeTx('installEntryOnly')(function* (tx) {
+        yield* Effect.sync(() => view.install(tx, [entryResource]));
       })(db);
-      yield* makeTx('swapSelectedSlugs')(function* (tx) {
-        view.applyDelta(tx, { upserted: swap, deleted: [] });
-      })(db);
-      const due = view.dueWakes(db, at);
-      expect(due).toEqual([
-        { ruleName: 'expiry', resourceId: secondEntry.id, at },
+      expect(seen).toEqual([
+        {
+          id: entryResource.id,
+          slug: entryResource.slug,
+          folderId: entryResource.folderId,
+        },
       ]);
-      yield* makeTx('consumeSecond')(function* (tx) {
-        yield* view.consumeWake(tx, due[0]!, noStaging);
-      })(db);
-      expect(processed).toEqual(['first', 'first']);
+      expect(agent.commandSchedules.expire.fields).toEqual([
+        'slug',
+        'folderId',
+      ]);
     }),
   );
 
   it.effect(
-    'keeps a conflicting pending create while the next Agent wake stages new work',
+    'isolates schedule inputs and preserves consumption across a unique key swap',
     () =>
       Effect.gen(function* () {
         const db = yield* openAgentDb;
-        const createFolder = makeServiceContractRelease(
-          defineServiceContract('createFolder'),
-          {
-            version: 1,
-            payload: { id: primitives.id({ abbreviation: 'fld' }) },
-            operations: { create: folderV1.operations.create },
-            program: ({ operations, payload }) =>
-              operations.create({
-                resourceId: payload.id,
-                attributes: { label: 'pending' },
-              }),
-          },
-        );
-        const ref = makeAgentCommandRef<typeof createFolder>('createFolder', 1);
+        const rows: unknown[] = [];
         const agent = makeServiceAgentRelease({
           ...observer,
-          contracts: { createFolder: ref },
-          wakeRules: {
-            next: {
-              selection: 'folder',
-              wakeAt: () => 1,
-              onWake: {
-                program: ({ stageCommand, db }) =>
-                  Effect.gen(function* () {
-                    expect(db.query.folder.findFirst().sync()?.label).toBe(
-                      folderRow.label,
-                    );
-                    const conflict = yield* Effect.flip(
-                      stageCommand(ref, { id: folderRow.id }),
-                    );
-                    expect(conflict).toMatchObject({
-                      code: 'operation-unique-conflict',
-                    });
-                    yield* stageCommand(ref, { id: 'fld_next' });
-                  }),
-                onFailure: failWake,
+          commandSchedules: {
+            expire: {
+              contract: expire,
+              model: entryV1,
+              fields: ['updatedAt'],
+              dueAt: input => {
+                rows.push(input);
+                return input.row.updatedAt.getTime();
               },
+            },
+            notify: {
+              contract: notify,
+              model: entryV1,
+              fields: ['slug'],
+              dueAt: ({ row }) => (row.slug === 'later' ? 45 : null),
             },
           },
         });
-        const view = makeAgentViewMaterialization(agent, { createFolder });
-        const pending: IAgentStagedCommand[] = [
-          {
-            commandName: 'createFolder',
+        expect(
+          Object.keys(agent.projections.entry!.table.shape).sort(),
+        ).toEqual(['id', 'slug', 'updatedAt']);
+        const view = makeAgentViewMaterialization(agent);
+        const at = updatedAt.getTime();
+        yield* makeTx('installAndConsumeFirst')(function* (tx) {
+          yield* Effect.sync(() =>
+            view.install(tx, [entryResource, secondEntry]),
+          );
+          const first = {
+            ruleName: 'expire',
+            resourceId: entryResource.id,
+            at,
+          };
+          expect(view.consumeScheduledCommand(tx, first)).toEqual({
+            commandName: 'expire',
             contractVersion: 1,
-            payload: JSON.stringify({ id: folderRow.id }),
-            appliedAt: 0,
-          },
-        ];
-        yield* makeTx('consumeAfterConfirmedCreate')(function* (tx) {
-          view.install(tx, [folderResource]);
-          yield* view.consumeWake(
-            tx,
-            { ruleName: 'next', resourceId: folderRow.id, at: 1 },
-            {
-              pending,
-              enqueue: (_tx, stage) =>
-                Effect.sync(() => {
-                  pending.push(stage);
-                }),
-            },
+            payload: { resourceId: entryResource.id, dueAt: at },
+          });
+          expect(view.consumeScheduledCommand(tx, first)).toBeUndefined();
+        })(db);
+        expect(rows).toContainEqual({
+          row: { id: entryResource.id, updatedAt },
+        });
+        yield* makeTx('swapSelectedSlugs')(function* (tx) {
+          yield* Effect.sync(() =>
+            view.applyDelta(tx, { upserted: swap, deleted: [] }),
           );
         })(db);
-        expect(pending.map(stage => JSON.parse(stage.payload))).toEqual([
-          { id: folderRow.id },
-          { id: 'fld_next' },
+        expect(view.dueCommands(db, at)).toEqual([
+          { ruleName: 'expire', resourceId: secondEntry.id, at },
         ]);
-        expect(view.dueWakes(db, 1)).toEqual([]);
       }),
   );
 
-  it.effect('rolls back failed Agent stages before recovery', () =>
-    Effect.gen(function* () {
-      const db = yield* openAgentDb;
-      const requestedEvaluations: number[] = [];
-      const renameFolder = makeServiceContractRelease(
-        defineServiceContract('renameFolder'),
-        {
+  it.effect(
+    'enqueues a late occurrence once and keeps producer order after a direct push',
+    () =>
+      Effect.gen(function* () {
+        const evaluated: unknown[] = [];
+        let available = true;
+        const remind = makeServiceAgentContractRelease(
+          defineServiceContract('remind'),
+          {
+            version: 1,
+            resource: folder,
+            program: ({ payload }) =>
+              Effect.sync(() => {
+                if (!available) throw new Error('temporarily unavailable');
+                evaluated.push(payload);
+              }),
+          },
+        );
+        const create = makeServiceContractRelease(
+          defineServiceContract('create'),
+          {
+            ...emptyContract,
+            operations: { create: folderV1.operations.create },
+            program: ({ operations }) =>
+              operations.create({
+                resourceId: 'fld_one',
+                attributes: { label: 'due' },
+              }),
+          },
+        );
+        const owner = makeServiceRelease(files, {
           version: 1,
-          result: Schema.String,
-          payload: { label: primitives.text() },
-          operations: { update: folderV1.operations.update },
-          program: ({ payload, operations }) =>
-            Effect.gen(function* () {
-              if (payload.label === 'requested') {
-                requestedEvaluations.push(yield* Clock.currentTimeMillis);
-              }
-              yield* operations.update({
-                resourceId: folderRow.id,
-                attributes: { label: payload.label },
-              });
-              return payload.label;
-            }),
-        },
-      );
-      const ref = makeAgentCommandRef<typeof renameFolder>('renameFolder', 1);
-      const other = makeAgentCommandRef<typeof renameFolder>('renameFolder', 1);
-      let recover = false;
-      let firedWhileHidden = false;
-      const agent = makeServiceAgentRelease({
-        ...observer,
-        contracts: { renameFolder: ref },
-        selections: {
-          folder: folderDb.findMany(folderV1, {
-            where: { label: { ne: 'hidden' } },
-          }),
-        },
-        wakeRules: {
-          notify: {
-            selection: 'folder',
-            wakeAt: () => 1,
-            onWake: {
-              program: ({ db, stageCommand }) =>
-                Effect.gen(function* () {
-                  const refusal = yield* Effect.flip(
-                    stageCommand(other, { label: 'ungranted' }),
-                  );
-                  expect(refusal).toMatchObject({
-                    code: 'agent-command-not-granted',
-                  });
-                  expect(db.query.folder.findFirst().sync()?.label).toBe(
-                    folderRow.label,
-                  );
-                  const result = yield* stageCommand(ref, {
-                    label: 'requested',
-                  });
-                  expect(result).toBe('requested');
-                  expect(db.query.folder.findFirst().sync()?.label).toBe(
-                    'requested',
-                  );
-                }),
-              onFailure: failWake,
-            },
-          },
-          hide: {
-            selection: 'folder',
-            wakeAt: () => 2,
-            onWake: {
-              program: ({ db, stageCommand }) =>
-                Effect.gen(function* () {
-                  expect(db.query.folder.findFirst().sync()?.label).toBe(
-                    'requested',
-                  );
-                  yield* stageCommand(ref, { label: 'hidden' });
-                  expect(db.query.folder.findFirst().sync()).toBeUndefined();
-                  const refusal = yield* Effect.flip(
-                    stageCommand(ref, { label: 'must refuse' }),
-                  );
-                  expect(refusal).toMatchObject({
-                    code: 'operation-row-not-found',
-                  });
-                  yield* Effect.fail('roll back hide');
-                }),
-              onFailure: ({ db, stageCommand, failure }) =>
-                Effect.gen(function* () {
-                  expect(Cause.isCause(failure) && Cause.squash(failure)).toBe(
-                    'roll back hide',
-                  );
-                  expect(db.query.folder.findFirst().sync()?.label).toBe(
-                    'requested',
-                  );
-                  if (!recover) return yield* Effect.fail('retry');
-                  yield* stageCommand(ref, { label: 'hidden' });
-                }),
-            },
-          },
-          observe: {
-            selection: 'folder',
-            wakeAt: () => 3,
-            onWake: {
-              program: ({ db, resourceId }) =>
-                Effect.sync(() => {
-                  expect(resourceId).toBe(folderRow.id);
-                  expect(db.query.folder.findFirst().sync()).toBeUndefined();
-                  firedWhileHidden = true;
-                }),
-              onFailure: failWake,
-            },
-          },
-        },
-      });
-      const view = makeAgentViewMaterialization(agent, { renameFolder });
-      yield* makeTx('installSelectedFolder')(function* (tx) {
-        view.install(tx, [folderResource]);
-      })(db);
-      const pending: IAgentStagedCommand[] = [];
-      const consume = makeTx('fireFolderWake')(function* (
-        tx,
-        occurrence: { ruleName: string; resourceId: string; at: number },
-      ) {
-        yield* view.consumeWake(tx, occurrence, {
-          pending,
-          enqueue: (_tx, stage) =>
-            Effect.sync(() => {
-              pending.push(stage);
-            }),
+          models: folderModels,
+          system: { create },
+          contracts: { remind },
         });
-      });
-      const [notify, hide, observe] = view.dueWakes(db, 3);
-      yield* consume(db, notify!);
-      expect(pending).toHaveLength(1);
-      yield* TestClock.adjust('1 second');
-      expect(yield* Effect.flip(consume(db, hide!))).toBe('retry');
-      expect(view.dueWakes(db, 3)).toEqual([hide, observe]);
-      expect(pending).toHaveLength(1);
-      recover = true;
-      yield* consume(db, hide!);
-      expect(pending.map(stage => JSON.parse(stage.payload).label)).toEqual([
-        'requested',
-        'hidden',
-      ]);
-      yield* consume(db, observe!);
-      expect(firedWhileHidden).toBe(true);
-      expect(new Set(requestedEvaluations)).toEqual(
-        new Set([pending[0]!.appliedAt]),
-      );
-      expect(view.dueWakes(db, 3)).toEqual([]);
-    }),
-  );
-
-  it.effect('retains a staged command across a later wake failure', () =>
-    Effect.gen(function* () {
-      const openFolder = makeServiceContractRelease(
-        defineServiceContract('openFolder'),
-        {
-          version: 1,
+        const agent = makeServiceAgentRelease({
+          ...observer,
+          commandSchedules: {
+            remind: {
+              contract: remind,
+              model: folderV1,
+              fields: ['label'],
+              dueAt: ({ row }) => (row.label === 'due' ? 20 : null),
+            },
+          },
+        });
+        const system = makeSystem({
+          name: 'reminders',
+          aggregates: {},
+          services: {
+            files: { releases: { 1: owner }, agents: { observer: agent } },
+          },
+        });
+        const harness = yield* makeSystemHarness({ system });
+        yield* harness.push({
+          ...observer,
+          kind: 'agent',
+          commandName: 'remind',
+          contractVersion: 1,
+          pushIndex: 1,
+          id: 'cmd_prior',
+          payload: { resourceId: 'fld_one', dueAt: 5 },
+        });
+        yield* harness.push({
+          ...service,
+          kind: 'system',
+          commandName: 'create',
+          contractVersion: 1,
+          id: 'cmd_create',
           payload: {},
-          operations: { create: folderV1.operations.create },
-          program: ({ operations }) =>
-            operations
-              .create({
-                resourceId: folderRow.id,
-                attributes: { label: 'open' },
-              })
-              .pipe(Effect.asVoid),
-        },
-      );
-      let evaluations = 0;
-      const recordDate = makeServiceContractRelease(
-        defineServiceContract('recordDate'),
-        {
-          version: 1,
-          payload: { at: primitives.json({ schema: Schema.DateFromString }) },
-          program: ({ kind }) =>
-            Effect.sync(() => {
-              if (kind === 'agent') evaluations++;
-            }),
-        },
-      );
-      const extendRecordDate = makeServiceContractExtension(recordDate, {
-        models: {},
-        operations: { update: folderV1.operations.update },
-        program: ({ payload, operations }) =>
-          Effect.gen(function* () {
-            yield* operations.update({
-              resourceId: folderRow.id,
-              attributes: { label: payload.at.toISOString() },
-            });
+        });
+        yield* harness.flush();
+        expect(evaluated).toEqual([{ resourceId: 'fld_one', dueAt: 5 }]);
+        yield* TestClock.adjust('100 millis');
+        available = false;
+        const interrupted = yield* Effect.exit(harness.flush());
+        expect(Exit.isFailure(interrupted)).toBe(true);
+        available = true;
+        const conflict = yield* Effect.flip(
+          harness.push({
+            ...observer,
+            kind: 'agent',
+            commandName: 'remind',
+            contractVersion: 1,
+            pushIndex: 2,
+            id: 'cmd_conflict',
+            payload: { resourceId: 'fld_one', dueAt: 99 },
           }),
-      });
-      const granted = makeAgentCommandRef<typeof recordDate>('recordDate', 1);
-      let failLaterWake = true;
-      const agent = makeServiceAgentRelease({
-        ...observer,
-        agentName: 'clock',
-        contracts: { recordDate: granted },
-        wakeRules: {
-          record: {
-            selection: 'folder',
-            wakeAt: ({ row }) => (row.label === 'open' ? 0 : null),
-            onWake: {
-              program: ({ stageCommand }) =>
-                stageCommand(granted, { at: updatedAt }).pipe(Effect.asVoid),
-              onFailure: failWake,
-            },
-          },
-          verify: {
-            selection: 'folder',
-            wakeAt: () => 0,
-            onWake: {
-              program: () =>
-                failLaterWake ? Effect.fail('verify failed') : Effect.void,
-              onFailure: failWake,
-            },
-          },
-        },
-      });
-      const owner = makeServiceRelease(files, {
-        version: 1,
-        models: folderModels,
-        extensions: { recordDate: extendRecordDate },
-        contracts: { recordDate },
-        system: { openFolder },
-      });
-      const system = makeSystem({
-        name: 'dated-agent',
-        aggregates: {},
-        services: {
-          files: { releases: { 1: owner }, agents: { clock: agent } },
-        },
-      });
-      const harness = yield* makeSystemHarness({ system });
-      yield* harness.push({
-        kind: 'system',
-        id: 'cmd_open',
-        commandName: 'openFolder',
-        contractVersion: 1,
-        ...service,
-        payload: {},
-      });
-      expect(yield* Effect.flip(harness.flush())).toMatchObject({
-        code: 'system-harness-execution-failed',
-        cause: expect.stringContaining('verify failed'),
-      });
-      const evaluationsBeforeRetry = evaluations;
-      expect(evaluationsBeforeRetry).toBeGreaterThan(0);
-      failLaterWake = false;
-      yield* harness.flush();
-      yield* harness.flush();
-      expect(evaluations).toBe(evaluationsBeforeRetry + 1);
-      const row = yield* harness.systemApi.executeServiceQuery({
-        ...service,
-        query: folderDb.findFirst(folderV1),
-      });
-      expect(row?.label).toBe(updatedAt.toISOString());
-    }).pipe(provideIds),
+        );
+        expect(conflict).toMatchObject({
+          code: 'system-harness-agent-producer-index-invalid',
+        });
+        yield* harness.flush();
+        yield* harness.flush();
+        expect(evaluated).toEqual([
+          { resourceId: 'fld_one', dueAt: 5 },
+          { resourceId: 'fld_one', dueAt: 20 },
+        ]);
+      }).pipe(provideIds),
   );
 
   it.effect('resumes Agent confirmation before admitting later commands', () =>
@@ -1132,6 +959,14 @@ describe('Agent wakes and selected rows', () => {
             }),
         },
       );
+      const record = makeServiceAgentContractRelease(
+        defineServiceContract('record'),
+        {
+          version: 1,
+          resource: folder,
+          program: () => Effect.void,
+        },
+      );
       const firstConfirmed: string[] = [];
       const secondConfirmed: string[] = [];
       let failSecond = true;
@@ -1139,19 +974,17 @@ describe('Agent wakes and selected rows', () => {
         makeServiceAgentRelease({
           ...observer,
           agentName: name,
-          wakeRules: {
+          commandSchedules: {
             record: {
-              selection: 'folder',
-              wakeAt: ({ row }) => {
+              contract: record,
+              model: folderV1,
+              fields: ['label'],
+              dueAt: ({ row }) => {
                 observed.push(row.label);
                 if (name === 'second-observer' && failSecond) {
                   throw new Error('simulated deadline failure');
                 }
                 return null;
-              },
-              onWake: {
-                program: () => Effect.void,
-                onFailure: failWake,
               },
             },
           },
@@ -1159,6 +992,7 @@ describe('Agent wakes and selected rows', () => {
       const owner = makeServiceRelease(files, {
         version: 1,
         models: folderModels,
+        contracts: { record },
         system: { writeFolder },
       });
       const system = makeSystem({
@@ -1245,113 +1079,6 @@ describe('Agent wakes and selected rows', () => {
     }),
   );
 
-  it.effect('reschedules wakes from selected relations', () =>
-    Effect.gen(function* () {
-      const { db: ownerDb } = yield* openGraph();
-      const agentDb = yield* openAgentDb;
-      const relation = {
-        where: { id: folderRow.id },
-        with: { entries: true },
-      } as const;
-      let retainedRead: (() => unknown) | undefined;
-      const agent = makeServiceAgentRelease({
-        ...observer,
-        db: graphDb,
-        selections: {
-          folder: graphDb.findMany(folderV1),
-          entry: graphDb.findMany(entryV1, {
-            where: { id: { ne: 'ent_hidden' }, folder: true },
-            orderBy: { slug: 'asc' },
-            offset: 1,
-            limit: 1,
-          }),
-        },
-        wakeRules: {
-          expiry: {
-            selection: 'folder',
-            wakeAt: ({ row, db }) => {
-              retainedRead = db.query.entry.findMany().sync;
-              expect(row.id).toBe(folderRow.id);
-              const folder = db.query.folder.findFirst(relation).sync();
-              return folder?.entries[0]?.updatedAt.getTime() ?? null;
-            },
-            onWake: {
-              program: ({ db, resourceId }) =>
-                Effect.sync(() => {
-                  expect(resourceId).toBe(folderRow.id);
-                  const folder = db.query.folder.findFirst(relation).sync();
-                  expect(folder?.entries.map(entry => entry.id)).toEqual([
-                    'ent_selected',
-                  ]);
-                }),
-              onFailure: failWake,
-            },
-          },
-        },
-      });
-      const selected = () =>
-        getGraph({
-          db: ownerDb,
-          models,
-          selections: agent.selections,
-          identity: {},
-        });
-      const view = makeAgentViewMaterialization(agent, {});
-      const initial = selected();
-      expect(initial.map(row => row.id)).toEqual(['fld_one']);
-      yield* makeTx('installSelectedRows')(function* (tx) {
-        view.install(tx, initial);
-      })(agentDb);
-      expect(retainedRead).toThrow('Agent wakeAt database is closed');
-      const hidden = yield* entryV1.table.encodeRow({
-        ...entryRow,
-        id: 'ent_hidden',
-        slug: 'hidden',
-      });
-      ownerDb.insert(entryV1.drizzleSchema).values(hidden).run();
-      expect(selected()).toEqual(initial);
-
-      const at = updatedAt.getTime();
-      expect(view.dueWakes(agentDb, at)).toEqual([]);
-      const visible = yield* entryV1.table.encodeRow({
-        ...entryRow,
-        id: 'ent_selected',
-        slug: 'selected',
-      });
-      ownerDb.insert(entryV1.drizzleSchema).values(visible).run();
-      const afterSelected = selected();
-      expect(afterSelected.map(row => row.id).sort()).toEqual([
-        'ent_selected',
-        'fld_one',
-      ]);
-      const child = afterSelected.find(row => row.modelName === 'entry')!;
-      yield* makeTx('applyAfterSelectedEntry')(function* (tx) {
-        view.applyDelta(tx, { upserted: [child], deleted: [] });
-      })(agentDb);
-      const occurrence = { ruleName: 'expiry', resourceId: 'fld_one', at };
-      expect(view.dueWakes(agentDb, at)).toEqual([occurrence]);
-      yield* makeTx('reconcileChildChanges')(function* (tx) {
-        const moved = { ...child, updatedAt: new Date(at + 123) };
-        view.applyDelta(tx, { upserted: [moved], deleted: [] });
-        expect(view.dueWakes(tx, at)).toEqual([]);
-        yield* view.consumeWake(tx, occurrence, noStaging);
-        expect(view.dueWakes(tx, at + 123)).toEqual([
-          { ...occurrence, at: at + 123 },
-        ]);
-        view.applyDelta(tx, { upserted: [child], deleted: [] });
-        yield* view.consumeWake(tx, occurrence, noStaging);
-        view.applyDelta(tx, {
-          upserted: [{ ...child, slug: 'renamed' }],
-          deleted: [],
-        });
-        expect(view.dueWakes(tx, at)).toEqual([]);
-        view.applyDelta(tx, { upserted: [], deleted: [child] });
-        view.applyDelta(tx, { upserted: [child], deleted: [] });
-        expect(view.dueWakes(tx, at)).toEqual([occurrence]);
-      })(agentDb);
-    }),
-  );
-
   it.effect(
     'keeps a visible child ID when its folder is filtered out or unexposed',
     () =>
@@ -1414,10 +1141,8 @@ describe('Agent wakes and selected rows', () => {
   );
 });
 
-describe('Actor and Agent selections', () => {
+describe('Actor selections', () => {
   const db = graphDb;
-  const folder = db.findMany(folderV1, { where: { entries: true } });
-  const observerDb = { ...observer, db };
   it('requires the exact registered model even with matching name and version', () => {
     const copy = makeModelVersion(
       { name: 'folder', abbreviation: 'fld' },
@@ -1452,156 +1177,231 @@ describe('Actor and Agent selections', () => {
     expect(() => captureSelections(db, { folder: read })).toThrow(
       'Invalid query selection folder',
     );
-    expect(() =>
-      makeServiceAgentRelease({
-        ...observerDb,
-        // @ts-expect-error Agents require complete findMany rows too.
-        selections: { folder: read },
-      }),
-    ).toThrow('Invalid query selection folder');
   });
   it('refuses a selection from another database with the same model', () => {
-    expect(() => captureSelections(db, observer.selections)).toThrow(
-      'Selection folder must query its query database model',
-    );
-  });
-  it('rejects cyclic Agent dependencies', () => {
-    const entry = db.findMany(entryV1, { where: { folder: true } });
     expect(() =>
-      makeServiceAgentRelease({ ...observerDb, selections: { folder, entry } }),
-    ).toThrow('Cyclic Agent selection dependency at folder');
-  });
-  it('requires every Agent view model', () => {
-    expect(() =>
-      makeServiceAgentRelease({ ...observerDb, selections: { folder } }),
-    ).toThrow('Agent view model entry requires a selection');
-  });
-  it('checks named wake rules against the Agent view', () => {
-    const rule = {
-      selection: 'folder' as const,
-      wakeAt: () => null,
-      onWake: { program: () => Effect.void, onFailure: failWake },
-    };
-    const props = { ...observer, wakeRules: { first: rule, second: rule } };
-    expect(Object.keys(makeServiceAgentRelease(props).wakeRules)).toEqual([
-      'first',
-      'second',
-    ]);
-    Reflect.set(rule, 'selection', 'unknown');
-    expect(() => makeServiceAgentRelease(props)).toThrow(
-      'Agent wake first references undeclared selection unknown',
-    );
-  });
-  it('rejects a nested Agent RAW predicate without evaluating its callback', () => {
-    let calls = 0;
-    const selection = db.findMany(folderV1, {
-      where: {
-        entries: {
-          RAW: (row, { eq }) => {
-            calls += 1;
-            return eq(row.slug, 'first');
-          },
-        },
-      },
-    });
-    expect(() =>
-      makeServiceAgentRelease({
-        ...observer,
-        db,
-        // @ts-expect-error Exercise Agent capture of an invalid JavaScript RAW predicate.
-        selections: {
-          folder: selection,
-          entry: db.findMany(entryV1),
-        },
-      }),
-    ).toThrow('Unknown read filter entry.RAW');
-    expect(calls).toBe(0);
-  });
-
-  it('rejects an Agent relation predicate on a field omitted from its view', () => {
-    const visibleEntry = makeLimitedModelVersion(entryModel, {
-      version: 1,
-      attributes: { folderId },
-      indexes: [],
-    });
-    const db = makeQueryDbVersion({
-      models: { folder: folderV1, entry: visibleEntry },
-    });
-    const entries = {};
-    Reflect.set(entries, 'slug', { eq: 'first' });
-    expect(() =>
-      makeServiceAgentRelease({
-        ...observer,
-        db,
-        selections: {
-          folder: db.findMany(folderV1, { where: { entries } }),
-          entry: db.findMany(visibleEntry),
-        },
-      }),
-    ).toThrow('Unknown selection filter entry.slug');
+      captureSelections(db, { folder: folderDb.findMany(folderV1) }),
+    ).toThrow('Selection folder must query its query database model');
   });
 });
 
-describe('Agent grants', () => {
-  const readFolder = makeServiceContractRelease(
-    defineServiceContract('readFolder'),
+describe('Agent command schedules', () => {
+  const archive = makeServiceAgentContractRelease(
+    defineServiceContract('archive'),
     {
-      ...emptyContract,
+      version: 1,
+      resource: entryModel,
       models: { folder: { model: folderV1, fields: ['label'] } },
-    },
-  );
-  const writeFolder = makeServiceContractRelease(
-    defineServiceContract('writeFolder'),
-    {
-      ...emptyContract,
       operations: { rename: folderV1.operations.update },
+      program: () => Effect.void,
     },
   );
-  const owner = makeServiceRelease(files, {
-    version: 1,
-    models: folderModels,
-    contracts: { readFolder, writeFolder },
-  });
-  const limited = makeLimitedModelVersion(folder, {
-    version: 1,
-    attributes: {},
-    indexes: [],
-  });
-  const db = makeQueryDbVersion({ models: { folder: limited } });
-  const read = makeAgentCommandRef<typeof readFolder>('readFolder', 1);
-  const write = makeAgentCommandRef<typeof writeFolder>('writeFolder', 1);
+  const remove = makeAggregateAgentContractRelease(
+    defineAggregateContract('remove'),
+    {
+      version: 1,
+      resource: folder,
+    },
+  );
+  const aggregate = {
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    agentName: 'cleaner',
+    agentVersion: 1,
+  } as const;
+  const binding = {
+    contract: remove,
+    model: folderV1,
+    fields: ['label'],
+    dueAt: () => null,
+  } as const;
+  const ordinary = makeAggregateContractRelease(
+    defineAggregateContract('remove'),
+    emptyContract,
+  );
   it.each([
     {
-      contracts: { readFolder: read },
-      reason: 'read field folder.label is incompatible',
+      reason: 'empty schedules',
+      commandSchedules: {},
+      error: 'Agent commandSchedules must not be empty',
     },
     {
-      contracts: { writeFolder: write },
-      reason: 'model folder@1 must belong to its database',
+      reason: 'misnamed schedule',
+      commandSchedules: { other: binding },
+      error: 'Agent schedule other must match its contract name',
     },
-  ])(
-    'rejects a grant outside the Agent view: $reason',
-    ({ contracts, reason }) => {
-      const agent = makeServiceAgentRelease({
-        ...observer,
-        db,
-        selections: { folder: db.findMany(limited) },
-        contracts,
-      });
-      const services = {
-        files: { releases: { 1: owner }, agents: { observer: agent } },
-      };
-      expect(() =>
-        makeSystem({ name: 'grant-models', aggregates: {}, services }),
-      ).toThrow(reason);
+    {
+      reason: 'ordinary contract',
+      commandSchedules: { remove: { ...binding, contract: ordinary } },
+      error: /contract/,
     },
-  );
-  it('requires the registered command key on the grant', () => {
+    {
+      reason: 'different resource',
+      commandSchedules: { remove: { ...binding, model: entryV1 } },
+      error: 'Agent schedule remove requires its contract resource',
+    },
+    {
+      reason: 'unknown field',
+      commandSchedules: { remove: { ...binding, fields: ['other'] } },
+      error: 'Read projection folder.other is not a model field',
+    },
+    {
+      reason: 'duplicate field',
+      commandSchedules: { remove: { ...binding, fields: ['label', 'label'] } },
+      error: 'Read projection folder contains duplicate fields',
+    },
+    {
+      reason: 'payload mapping',
+      commandSchedules: { remove: { ...binding, payload: () => ({}) } },
+      error: /payload/,
+    },
+  ])('rejects $reason from JavaScript', ({ commandSchedules, error }) => {
     expect(() =>
-      makeServiceAgentRelease({ ...observer, contracts: { other: read } }),
-    ).toThrow(
-      'Agent command other must reference a declared command of the same name',
+      Reflect.apply(makeAggregateAgentRelease, undefined, [
+        { ...aggregate, commandSchedules },
+      ]),
+    ).toThrow(error);
+  });
+  it('rejects fresh System and recorded operation routes to scheduled contracts', () => {
+    const account = defineAggregate({ name: 'account' });
+    expect(() =>
+      makeCommandOperation({
+        destination: { aggregate: account, version: 1 },
+        // @ts-expect-error A scheduled command is not a recorded System operation.
+        contract: remove,
+      }),
+    ).toThrow('Command operations require a claims-free ordinary contract');
+    const release = makeAggregateRelease(account, {
+      version: 1,
+      actors: {},
+      models: folderModels,
+      // @ts-expect-error Exercise the JavaScript System grant guard.
+      system: { remove },
+    });
+    expect(() =>
+      makeSystem({
+        name: 'bad-grant',
+        aggregates: { account: { releases: { 1: release } } },
+      }),
+    ).toThrow('System grant contract remove must be claims-free ordinary');
+  });
+  it('requires the actual registered declarations even at matching versions', () => {
+    const copy = makeModelVersion(folder, {
+      version: 1,
+      attributes: folderV1.attributes,
+      indexes: [],
+    });
+    const other = makeAggregateAgentContractRelease(
+      defineAggregateContract('remove'),
+      { version: 1, resource: folder },
     );
+    const owner = makeAggregateRelease(
+      { name: 'account' },
+      { version: 1, actors: {}, models: folderModels, contracts: { remove } },
+    );
+    for (const [change, reason] of [
+      [{ model: copy }, 'model'],
+      [{ contract: other }, 'contract'],
+    ] as const) {
+      const cleaner = makeAggregateAgentRelease({
+        ...aggregate,
+        commandSchedules: { remove: { ...binding, ...change } },
+      });
+      expect(() =>
+        makeSystem({
+          name: 'scheduled',
+          aggregates: {
+            account: { releases: { 1: owner }, agents: { cleaner } },
+          },
+        }),
+      ).toThrow(`must reference its exact registered ${reason}`);
+    }
+    const cleaner = makeAggregateAgentRelease({
+      ...aggregate,
+      commandSchedules: { remove: binding },
+    });
+    const system = makeSystem({
+      name: 'scheduled',
+      aggregates: { account: { releases: { 1: owner }, agents: { cleaner } } },
+    });
+    const spec = makeSystemSpec({ system });
+    const grant =
+      spec.aggregates.account!.agentVersions.cleaner![1]!.commandSchedules
+        .remove!;
+    expect(grant).toEqual({
+      contractVersion: 1,
+      modelName: 'folder',
+      modelVersion: 1,
+      fields: ['label'],
+    });
+    for (const invalid of [
+      { contractVersion: 2 },
+      { modelName: 'other' },
+      { modelVersion: 2 },
+      { fields: ['other'] },
+    ]) {
+      const changed = structuredClone(spec);
+      Object.assign(
+        changed.aggregates.account!.agentVersions.cleaner![1]!.commandSchedules
+          .remove!,
+        invalid,
+      );
+      expect(() =>
+        Schema.decodeUnknownSync(SystemSpecBodySchema)(changed),
+      ).toThrow('must match its owner contract, model and fields');
+    }
+  });
+  it('does not accept an asynchronous deadline from JavaScript', () => {
+    const cleaner = Reflect.apply(makeAggregateAgentRelease, undefined, [
+      {
+        ...aggregate,
+        commandSchedules: { remove: { ...binding, dueAt: async () => 1 } },
+      },
+    ]);
+    expect(() =>
+      cleaner.commandSchedules.remove!.dueAt(folderResource),
+    ).toThrow('must return an integer timestamp or null');
+  });
+  it('derives portable grants independently of owner reads and writes', () => {
+    const owner = makeServiceRelease(files, {
+      version: 1,
+      models,
+      contracts: { archive },
+    });
+    const observer = makeServiceAgentRelease({
+      serviceName: 'files',
+      serviceVersion: 1,
+      agentName: 'observer',
+      agentVersion: 1,
+      commandSchedules: {
+        archive: {
+          contract: archive,
+          model: entryV1,
+          fields: ['slug'],
+          dueAt: ({ row }) => (row.slug === 'old' ? 100 : null),
+        },
+      },
+    });
+    const system = makeSystem({
+      name: 'scheduled',
+      aggregates: {},
+      services: { files: { releases: { 1: owner }, agents: { observer } } },
+    });
+    expect(
+      makeSystemSpec({ system }).services.files!.agentVersions.observer![1],
+    ).toEqual({
+      name: 'observer',
+      agentVersion: 1,
+      ownerReleaseVersion: 1,
+      commandSchedules: {
+        archive: {
+          contractVersion: 1,
+          modelName: 'entry',
+          modelVersion: 1,
+          fields: ['slug'],
+        },
+      },
+    });
   });
 });
 

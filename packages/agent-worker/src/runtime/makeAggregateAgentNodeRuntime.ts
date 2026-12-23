@@ -28,12 +28,9 @@ const { schema, tables } = aggregateAgentNodeRepoDbConfig;
 /** Adapt the existing Aggregate checkpoint, page and frozen delivery formats. */
 export function makeAggregateAgentNodeRuntime<E, R>(props: {
   db: IDb;
-  aggregateId: string;
   installation: IExpectedAgentInstallation;
   agentRelease: IAggregateAgentRelease | undefined;
-  ownerRelease:
-    | Pick<IAggregateRelease, 'version' | 'contracts' | 'layer'>
-    | undefined;
+  ownerRelease: Pick<IAggregateRelease, 'version'> | undefined;
   checkInstallation(
     installation: IExpectedAgentInstallation,
   ): Effect.Effect<void | number, unknown>;
@@ -58,7 +55,6 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
     installation,
     checkInstallation,
     activateAgentVersion,
-    aggregateId,
   } = props;
   const source =
     agentRelease === undefined || ownerRelease === undefined
@@ -172,9 +168,7 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
       ),
   };
   return makeAgentNodeRuntime({
-    aggregateId,
     installation,
-    ownerRelease,
     db,
     agentRelease,
     wakeRegistry,

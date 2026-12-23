@@ -12,6 +12,7 @@ import { isAggregateContract } from '../contracts/make/constructContractRelease.
 import type {
   IAggregateContractRelease,
   IAggregateContracts,
+  IUnscheduledGrants,
 } from '../contracts/types.ts';
 import { validateContractModels } from '../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
@@ -113,7 +114,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       ICheckedSession<SYSTEM, NoInfer<P>> & {
         http?: never;
         models: IAssertValidModels<NoInfer<P['models']>, true>;
-        contracts: {
+        contracts: IUnscheduledGrants<P['contracts']> & {
           [K in keyof P['contracts'] &
             string]: K extends P['contracts'][K]['commandName']
             ? IAssertContractOperationsInModels<P['contracts'][K], P['models']>

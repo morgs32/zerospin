@@ -13,22 +13,18 @@ System instance accepts an Aggregate named `inventory`, it reserves `inventory`
 for Aggregate releases for the lifetime of that instance, including after release
 retirement.
 
-Declaration constructors retain native codecs, callbacks, and references; they do
-not build portable specs or freeze declaration metadata. `makeSystem` validates
-the nested declaration graph once. Treat composed declarations as readonly;
-`makeSystemSpec({ system })` is the explicit compilation step that generates
-JSON Schema documents for portable metadata. Native codecs continue to validate
-actual values; portable schemas do not encode arbitrary executable predicates.
+Declaration constructors capture native codecs, callbacks and references.
+`makeSystem` validates the assembled declarations. Treat them as readonly.
+`makeSystemSpec({ system })` compiles portable metadata. Native codecs
+continue to validate values because portable schemas cannot capture arbitrary
+executable predicates.
 
-An Aggregate or Service release assembles its readonly `contracts` inventory from
-Actor grants and its `contracts`, `system` and `external` maps. Register a contract
-used only by an Agent in the owner's `contracts` map, then grant it to the Agent
-with `makeAgentCommandRef`. Repeated grants of the same ordinary contract release
-coalesce. Conflicting objects or versions under one name fail validation. Fresh invocation
-authority comes from the map selected by `command.kind`. New commands use the
-exact version granted on their addressed release; replay may decode and adapt
-historical versions. Session exposure and runtime lineage do not grant an
-additional invocation path.
+An Aggregate or Service release assembles its `contracts` inventory from
+Actor grants and its `contracts`, `system` and `external` maps. Repeated uses
+of the same canonical declaration coalesce. Conflicting objects or versions
+under one name fail validation. Each fresh command requires a grant for its
+exact version on the addressed release. Replay can decode and adapt historical
+versions without a fresh grant.
 
 Use the vocabulary consistently:
 
@@ -52,12 +48,11 @@ Cloudflare deployment identities remain separate.
 
 A frontend session selects the same canonical ordinary contract exposed by its
 backend Actor. The owner derives that contract's inventory entry from the Actor
-grant. An ordinary release has no fixed invocation category: grant it separately
-in `system` when administrative or recorded commands may invoke it, or in an
-Agent's contracts for that Agent's work. Agent and System grants require
-claims-free ordinary releases. Register backend external implementations under
-`external`; they never belong in Actor, Agent or System maps. Emitting an operation
-does not register or grant its destination contract.
+grant. To allow an administrative or recorded command to invoke the same
+contract, grant its claims-free version in `system`. Register external
+implementations under `external`. For a [scheduled command](#register-agents),
+register an Agent-only contract in `contracts` and grant it through a schedule.
+Emitting an operation grants no authority to invoke its destination.
 
 ## Recommended file structure
 
@@ -138,20 +133,15 @@ selecting that exact release. See
 
 ### Register Agents
 
-Put each Agent release directly in its owner's optional `agents` map, alongside
-`releases`. For example, Shopping registers one Aggregate Agent and one Service Agent.
+Put each [Agent release](/reference/sdk#agent-command-schedules) in its
+owner’s `agents` map alongside `releases`. The key must match `agentName`.
+For example, a Promotion Service can schedule reservation expiry.
 
 ```ts
 export const system = makeSystem({
   name: 'shopping',
-  aggregates: {
-    user: {
-      releases: { 1: userAggregateReleaseV1 },
-      agents: { purchases: purchasesAgentV2 },
-    },
-  },
+  aggregates: {},
   services: {
-    marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
     promotion: {
       releases: { 1: promotionServiceReleaseV1 },
       agents: { reservations: reservationsAgentV1 },
@@ -160,10 +150,16 @@ export const system = makeSystem({
 });
 ```
 
-The key must match `agentName`. Here `purchasesAgentV2` declares `agentVersion: 2`
-and `aggregateVersion: 1`. To upgrade the Agent, replace that value with a higher
-Agent version. The owner can stay at version 1. Removing the entry retires the
-Agent. To restore its behavior later, declare a higher Agent version.
+`makeSystem` checks that each schedule points to the exact registered model
+and Agent-only contract on the named owner version. The schedule grants
+that Agent permission to submit the command. Its fields control the
+deadline calculation. They grant no writes and do not limit the owner
+contract’s independent reads or operations.
+
+Replace the entry with a higher `agentVersion` when behavior changes, even
+if the owner release stays the same. Removing an entry retires the Agent.
+Restoring the behavior later requires a higher version.
+See [initialization and activation](/handbook/checkpointed-agent-initialization).
 
 ## Contract-support refusals
 
@@ -200,13 +196,15 @@ release in `releases`. Release `models`, `contracts` and `actors` bind numeric
 versions from those registries. The `system` and `external` maps grant exact
 command versions. The compiler derives each Agent installation's owner and
 Agent versions from the single release in the owner's `agents` map.
-Contract and Agent read-model maps are numeric bindings too. Mutation operation
-metadata carries `{ modelName, version }`. Actor `exposedModels` stays inline in
-each Actor version: a limited projection may share a canonical model identity
-while intentionally exposing fewer fields.
+Each entry in `agentVersions` includes `ownerReleaseVersion` and the
+`commandSchedules` that grant specific contract versions. Each schedule
+records its model name, version and fields. The executable `dueAt` function
+stays in the Agent release. Mutation metadata carries `{ modelName, version }`.
+Each Actor version keeps its own `exposedModels` so a limited projection
+can expose fewer fields.
 
-The compiler collects canonical models from registered releases, Contract reads
-and mutations throughout reachable lineage, and Agent query databases. Historical
+The compiler collects canonical models from registered releases and
+mutation operations throughout reachable contract lineage. Historical
 source, intermediate and descendant Contract codecs are included automatically,
 without another authored registry. It rejects conflicting definitions under one
 owner-local version identity. Receiving boundaries validate registry identities,

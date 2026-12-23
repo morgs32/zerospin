@@ -3,7 +3,6 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { resolveAgentCommand } from '../../agent/makeAgentCommandRef.ts';
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import {
@@ -20,7 +19,6 @@ import { encodeContractResult } from '../../contracts/resultCodec.ts';
 import type {
   IAggregateCommand,
   IContractFailure,
-  IContractRelease,
   IServiceCommand,
 } from '../../contracts/types.ts';
 import { validateAggregateCommand } from '../../contracts/validateAggregateCommand.ts';
@@ -62,6 +60,9 @@ export const resolveHarnessPrincipal = Effect.fn(
       code: 'system-harness-command-forbidden',
       message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
     });
+  if (contract.agentResource !== undefined && command.kind !== 'agent') {
+    return yield* forbidden();
+  }
   if (command.kind === 'actor') {
     const actor = store.release.actors[command.actorName];
     if (
@@ -96,14 +97,15 @@ export const resolveHarnessPrincipal = Effect.fn(
         : system.services[store.release.name]?.agents?.[command.agentName];
     if (
       agent === undefined ||
+      agent.agentName !== command.agentName ||
       agent.agentVersion !== command.agentVersion ||
       ('aggregateVersion' in agent
         ? agent.aggregateVersion
         : agent.serviceVersion) !== store.release.version ||
-      resolveAgentCommand<IContractRelease>(
-        agent.contracts[command.commandName],
-        store.release.contracts,
-      ) !== contract
+      agent.commandSchedules[command.commandName]?.contract !== contract ||
+      contract.agentResource === undefined ||
+      contract.claims !== undefined ||
+      'claims' in command
     ) {
       return yield* forbidden();
     }

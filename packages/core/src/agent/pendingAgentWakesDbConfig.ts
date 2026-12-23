@@ -2,19 +2,9 @@ import { makeTable, primitives } from '@zerospin/shapes';
 
 import { makeDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 
-/** A pending wake belongs to exactly one release rule and selected resource. */
+/** Each pending deadline identifies a scheduled command and one resource. */
 export const pendingAgentWakesDbConfig = makeDbConfig({
   tables: {
-    pendingAgentCommands: makeTable({
-      name: 'pendingAgentCommands',
-      shape: {
-        pushIndex: primitives.integer({ primaryKey: true }),
-        commandName: primitives.text(),
-        contractVersion: primitives.integer(),
-        payload: primitives.text(),
-        appliedAt: primitives.integer(),
-      },
-    }),
     pendingAgentWakes: makeTable({
       name: 'pendingAgentWakes',
       shape: {

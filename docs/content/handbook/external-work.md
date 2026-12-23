@@ -236,8 +236,8 @@ The owner release’s `contracts` inventory includes explicitly listed versions
 and contracts declared in its Actor, System and external grants. Register each
 ordinary operation follow-up explicitly in `contracts`. Its recorded operation
 and branch grant invocation. A successor can keep a contract in its inventory
-for replay after removing the branch that produced it. Agent grants separately
-bind exact versions from their owner release.
+for replay after removing the branch that produced it. Agent-only contracts cannot act as continuations.
+Their fresh invocation requires a [command schedule](/reference/sdk#agent-command-schedules).
 Each backend external implementation is registered in `release.external`. The
 implementation retains its pure object as `contract.external.definition`. Every emitted definition must resolve to that
 same-family implementation. Actor claims checks inspect the resolved implementation.

@@ -1,30 +1,13 @@
-import { and, asc, eq, lte, sql, type Query } from 'drizzle-orm';
-import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { and, asc, eq, lte, sql } from 'drizzle-orm';
+import { mapValues, pick } from 'es-toolkit';
 
-import type { IAnyContracts } from '../contracts/types.ts';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import { makeDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IDb, ITx } from '../drizzle/types.ts';
-import {
-  prepareReadQuery,
-  type ReadDescription,
-} from '../models/make/makeQueryDbVersion.ts';
 import type { IEncodedResourceShape, IRef } from '../models/types.ts';
-import {
-  makeEncodedRowFromResource,
-  makeResourceFromEncodedRow,
-} from '../Node/resourceEnvelope.ts';
 
 import type { IAgentRelease } from './AgentReleaseSchema.ts';
-import {
-  AgentViewStorageError,
-  makeAgentStagingView,
-} from './makeAgentStagingView.ts';
-import { bindAgentQueryDb } from './makeAgentWake.ts';
 import { pendingAgentWakesDbConfig } from './pendingAgentWakesDbConfig.ts';
-import { runAgentWake, type IAgentStagedCommand } from './runAgentWake.ts';
 
 const wakes = pendingAgentWakesDbConfig.schema.pendingAgentWakes;
 type IPendingWake =
@@ -38,68 +21,51 @@ export class AgentWakeDeadlineError extends Error {
   }
 }
 
-/** Confirmed selected rows and their derived deadlines advance atomically. */
-export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
-  agent: IAgentRelease,
-  ownerContracts: CONTRACTS,
-) {
+/** The projected rows and their derived deadlines advance in one transaction. */
+export function makeAgentViewMaterialization(agent: IAgentRelease) {
   const physicalTableNames = mapValues(
-    agent.db.models,
+    agent.projections,
     model => `__agent_view_${model.modelName}`,
   );
   const config = makeDbConfig({
-    tables: mapValues(agent.db.models, model => model.table),
+    tables: mapValues(agent.projections, model => model.table),
     physicalTableNames,
   });
   const definitions = Object.values(config.schema).map(table =>
     compileSqliteTableDefinition(table, { foreignKeys: false }),
   );
-  const rules = Object.values(
-    mapValues(agent.wakeRules, (rule, ruleName) => ({ rule, ruleName })),
-  );
-
   function insertResource(tx: ITx, resource: IEncodedResourceShape) {
-    const model = agent.db.models[resource.modelName];
+    const projection = agent.projections[resource.modelName];
     const table = config.schema[resource.modelName];
-    if (model === undefined || table === undefined) {
-      throw new Error('Agent view received an undeclared model');
+    if (
+      !projection ||
+      !table ||
+      projection.model.version !== resource.version
+    ) {
+      throw new Error('Agent projection requires the registered model version');
     }
-    const encoded = makeEncodedRowFromResource(resource, model);
-    tx.insert(table).values(encoded).run();
+    tx.insert(table)
+      .values(pick(resource, Object.keys(projection.table.shape)))
+      .run();
   }
 
   function confirmedDeadlines(tx: ITx) {
-    let confirmedRead: ReturnType<typeof read> | undefined = read(tx);
-    const db = bindAgentQueryDb({
-      modelsDb: agent.db,
-      read(query) {
-        if (confirmedRead === undefined)
-          throw new Error('Agent wakeAt database is closed');
-        return confirmedRead(query);
-      },
-    });
-    try {
-      const deadlines = new Map<string, Map<string, number>>();
-      for (const { ruleName, rule } of rules) {
-        const model = agent.db.models[rule.modelName]!;
-        const table = config.schema[rule.modelName]!;
-        const byResource = new Map<string, number>();
-        for (const encoded of tx.select().from(table).all()) {
-          const resource = makeResourceFromEncodedRow(encoded, model);
-          try {
-            const at = rule.wakeAt({ resource, db });
-            if (at !== null) byResource.set(resource.id, at);
-          } catch (cause) {
-            if (cause instanceof AgentViewStorageError) throw cause;
-            throw new AgentWakeDeadlineError(ruleName, resource.id, cause);
-          }
+    const deadlines = new Map<string, Map<string, number>>();
+    mapValues(agent.commandSchedules, (schedule, name) => {
+      const table = config.schema[schedule.model.modelName]!;
+      const byResource = new Map<string, number>();
+      for (const row of tx.select().from(table).all()) {
+        const resourceId = String(row.id);
+        try {
+          const at = schedule.dueAt(row);
+          if (at !== null) byResource.set(resourceId, at);
+        } catch (cause) {
+          throw new AgentWakeDeadlineError(String(name), resourceId, cause);
         }
-        deadlines.set(ruleName, byResource);
       }
-      return deadlines;
-    } finally {
-      confirmedRead = undefined;
-    }
+      deadlines.set(String(name), byResource);
+    });
+    return deadlines;
   }
 
   /*
@@ -156,14 +122,7 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
     reconcileDeadlines(tx, new Map());
   }
 
-  /*
-   * A wake rule can read other selected rows. Reconcile deadlines against
-   * both complete confirmed views in the transaction that advances the Node.
-   *
-   * 1. Capture deadlines before the command.
-   * 2. Replace all affected rows.
-   * 3. Recompute deadlines after the whole delta.
-   */
+  // Compare complete before and after states so a swap cannot rearm a consumed occurrence.
   function applyDelta(
     tx: ITx,
     delta: {
@@ -171,11 +130,10 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
       deleted: readonly IRef[];
     },
   ) {
-    // 1 — An empty delta can advance the head without affecting the schedule.
+    // An empty delta can advance the head without affecting the schedule.
     if (delta.upserted.length === 0 && delta.deleted.length === 0) return;
     const previous = confirmedDeadlines(tx);
 
-    // 2 — Release old unique values first so a command can swap two values.
     for (const ref of [...delta.deleted, ...delta.upserted]) {
       const table = config.schema[ref.modelName];
       if (table === undefined) {
@@ -185,43 +143,10 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
     }
     for (const next of delta.upserted) insertResource(tx, next);
 
-    // 3 — Even an untouched parent can acquire a new deadline through a child.
     reconcileDeadlines(tx, previous);
   }
 
-  function read(
-    tx: ITx,
-    options?: {
-      physicalTableNames: Readonly<Record<string, string>>;
-      bind(query: Query): Query;
-    },
-  ) {
-    return <RESULT>(query: ReadDescription<RESULT>): RESULT => {
-      const prepared = prepareReadQuery(query, {
-        models: agent.db.models,
-        physicalTableNames: options?.physicalTableNames ?? physicalTableNames,
-      });
-      try {
-        const rows = tx._.session
-          .prepareQuery(
-            options?.bind(prepared.builtQuery) ?? prepared.builtQuery,
-            'arrays',
-            false,
-            'all',
-          )
-          .all();
-        return prepared.mapRows(
-          Schema.decodeUnknownSync(Schema.Array(Schema.Array(Schema.Unknown)))(
-            rows,
-          ).map(row => [...row]),
-        );
-      } catch (cause) {
-        throw new AgentViewStorageError(cause);
-      }
-    };
-  }
-
-  function dueWakes(db: IDb, now: number) {
+  function dueCommands(db: IDb, now: number) {
     return db
       .select()
       .from(wakes)
@@ -230,49 +155,36 @@ export function makeAgentViewMaterialization<CONTRACTS extends IAnyContracts>(
       .all();
   }
 
-  const stagingView = makeAgentStagingView({
-    agent,
-    ownerContracts,
-    physicalTableNames,
-    read,
-  });
-
-  const consumeWake = Effect.fn('Agent.consumeWake')(function* (
-    tx: ITx,
-    scheduled: IPendingWake,
-    staging: {
-      aggregateId?: string | undefined;
-      pending: readonly IAgentStagedCommand[];
-      enqueue(
-        tx: ITx,
-        stage: IAgentStagedCommand,
-      ): Effect.Effect<void, unknown>;
-    },
-  ) {
-    // A delivered change may have canceled or replaced this wake since dueWakes.
-    // Claim only the exact occurrence. A failed callback rolls back this deletion.
-    const exact = and(
-      eq(wakes.ruleName, scheduled.ruleName),
-      eq(wakes.resourceId, scheduled.resourceId),
-      eq(wakes.at, scheduled.at),
-    );
+  // Consumption shares the caller's transaction with the frozen delivery.
+  function consumeScheduledCommand(tx: ITx, scheduled: IPendingWake) {
+    const { ruleName, resourceId, at } = scheduled;
+    const schedule = agent.commandSchedules[ruleName];
+    if (!schedule) {
+      throw new Error('Pending occurrence has no installed schedule');
+    }
     const consumed = tx
       .delete(wakes)
-      .where(exact)
+      .where(
+        and(
+          eq(wakes.ruleName, ruleName),
+          eq(wakes.resourceId, resourceId),
+          eq(wakes.at, at),
+        ),
+      )
       .returning({ at: wakes.at })
-      .all();
-    if (consumed.length === 0) return;
-    const rule = agent.wakeRules[scheduled.ruleName];
-    if (!rule) throw new Error('Pending wake has no installed rule');
-    yield* runAgentWake({
-      tx,
-      agent,
-      ownerContracts,
-      rule,
-      scheduled,
-      ...staging,
-      view: stagingView,
-    });
-  });
-  return { definitions, install, applyDelta, dueWakes, consumeWake };
+      .get();
+    if (!consumed) return;
+    return {
+      commandName: ruleName,
+      contractVersion: schedule.contract.version,
+      payload: { resourceId, dueAt: at },
+    };
+  }
+  return {
+    definitions,
+    install,
+    applyDelta,
+    dueCommands,
+    consumeScheduledCommand,
+  };
 }

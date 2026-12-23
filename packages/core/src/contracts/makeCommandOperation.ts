@@ -23,7 +23,7 @@ import {
 } from './commandOperation.ts';
 import {
   isAggregateContract,
-  isOrdinaryContract,
+  isClaimsFreeOrdinaryContract,
   isServiceContract,
 } from './make/constructContractRelease.ts';
 import {
@@ -78,6 +78,7 @@ export function makeCommandOperation<
     contract: CONTRACT & {
       readonly external?: undefined;
       readonly claims?: undefined;
+      readonly agentResource?: never;
     };
   } & ICommandContinuationBranches<
     CONTRACT,
@@ -115,8 +116,7 @@ export function makeCommandOperation(
     !(aggregate
       ? isAggregateContract(contract)
       : isServiceContract(contract)) ||
-    !isOrdinaryContract(contract) ||
-    contract.claims !== undefined
+    !isClaimsFreeOrdinaryContract(contract)
   ) {
     throw new Error(
       'Command operations require a claims-free ordinary contract of the destination family',
@@ -135,8 +135,7 @@ export function makeCommandOperation(
         isAggregateContract(branch.contract) ||
         isServiceContract(branch.contract)
       ) ||
-        !isOrdinaryContract(branch.contract) ||
-        branch.contract.claims !== undefined ||
+        !isClaimsFreeOrdinaryContract(branch.contract) ||
         typeof branch.payload !== 'function')
     ) {
       throw new Error(

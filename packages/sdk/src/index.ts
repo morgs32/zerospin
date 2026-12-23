@@ -1,7 +1,3 @@
-export {
-  makeAgentCommandRef,
-  type IAgentCommandRef,
-} from '@zerospin/core/agent/makeAgentCommandRef';
 export type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
 export { makeLimitedModelVersion } from '@zerospin/core/models/make/makeLimitedModelVersion';
 export { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';

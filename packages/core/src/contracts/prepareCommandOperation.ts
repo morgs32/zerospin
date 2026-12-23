@@ -8,7 +8,7 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 
 import type { ICommandOperation } from './commandOperation.ts';
 import { encodePayload } from './encodePayload.ts';
-import { isOrdinaryContract } from './make/constructContractRelease.ts';
+import { isClaimsFreeOrdinaryContract } from './make/constructContractRelease.ts';
 import { getCommandOperationDeclarations } from './operationSchema.ts';
 import {
   RecordedCommandSchema,
@@ -46,11 +46,7 @@ export const prepareCommandOperation = Effect.fn('prepareCommandOperation')(
         leaf.onFailure === operation.onFailure
       );
     });
-    if (
-      operationKey === undefined ||
-      !isOrdinaryContract(contract) ||
-      contract.claims !== undefined
-    ) {
+    if (operationKey === undefined || !isClaimsFreeOrdinaryContract(contract)) {
       return yield* makeZerospinError(
         'command-operation-destination-unregistered',
       );

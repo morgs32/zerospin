@@ -29,7 +29,10 @@ export type IHarnessOwner =
 export type IHarnessStore = IHarnessOwner & Readonly<{ db: IDb }>;
 
 export type IHarnessOwnerStore = IHarnessStore &
-  Readonly<{ execution: Semaphore.Semaphore }>;
+  Readonly<{
+    execution: Semaphore.Semaphore;
+    agentProgress: Map<string, { admitted: number; enqueued: number }>;
+  }>;
 
 export type IHarnessWork =
   | {

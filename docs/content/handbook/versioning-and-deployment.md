@@ -43,9 +43,10 @@ Keep current-source examples on one workspace revision. These docs do not promis
 
 ## Add functionality through a new release
 
-Adding a new contract is the normal way to add functionality. Declare the new
-contract, grant it to the intended Actor, Agent or System entry point, and
-compose a new aggregate/service release that includes it. Recorded provider work
+Compose a new Aggregate or Service release with the new contract. Grant
+ordinary commands to the intended Actor or System entry point. For scheduled
+work, register an [Agent-only contract](/handbook/contracts-and-operations#agent-only-contracts)
+and bind the Agent to that release. Recorded provider work
 also needs its exact backend external implementation in that release's
 `external` map. Keep the existing releases registered while consumers adopt the
 new release.

@@ -1735,13 +1735,13 @@ Object.assign(
     resultJsonSchema: { type: 'string' },
   },
 );
-const formerSelection = structuredClone(catalogSpec);
+const emptySchedules = structuredClone(catalogSpec);
 Object.assign(
-  formerSelection.aggregates['agent-account']!.agentVersions[
+  emptySchedules.aggregates['agent-account']!.agentVersions[
     'aggregate-expiry'
   ]![1]!,
   {
-    selectionSemantics: 'owner-rows',
+    commandSchedules: {},
   },
 );
 const formerCanonical = structuredClone(catalogSpec);
@@ -1751,7 +1751,7 @@ it.each([
   ['declaration', changedDeclaration, 'system-spec-version-mismatch'],
   ['invalid content', {}, invalidSpec],
   ['invalid hash', catalogSpec, invalidSpec],
-  ['owner-row Agent selections', formerSelection, invalidSpec],
+  ['empty Agent schedules', emptySchedules, invalidSpec],
   ['legacy Aggregate canonical selection', formerCanonical, invalidSpec],
 ] as const)(
   'rejects a retained SystemSpec with %s before SystemRepo writes storage',
@@ -2402,7 +2402,10 @@ it('locks Agent versions while allowing replacement independently of the owner',
       'aggregate-expiry'
     ]?.[2];
   if (!agent) expect.fail('Missing replacement Agent');
-  Reflect.set(agent, 'wakeRules', {});
+  Reflect.set(agent.commandSchedules.expireScheduledReservation!, 'fields', [
+    'expiresAt',
+    'updatedAt',
+  ]);
   conflict.hash = hashSystemSpec(conflict);
   expect(
     (await systemRepo.registerSystemSpec({ spec: conflict })).result,

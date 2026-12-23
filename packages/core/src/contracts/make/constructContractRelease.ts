@@ -146,6 +146,14 @@ export function isOrdinaryContract<C extends IContractRelease>(
 ): value is C & { readonly external?: undefined } {
   return value.external === undefined;
 }
+/** System calls and continuations need a separate grant in addition to this check. */
+export function isClaimsFreeOrdinaryContract(value: IContractRelease) {
+  return (
+    isOrdinaryContract(value) &&
+    value.agentResource === undefined &&
+    value.claims === undefined
+  );
+}
 export function isExternalContract<C extends IContractRelease>(
   value: C,
 ): value is C & { readonly external: IExternalContractDefinition } {
@@ -653,8 +661,7 @@ export function constructExternalContract(
       (value: unknown): value is IContractRelease =>
         isContract(value) &&
         aggregate === isAggregateContract(value) &&
-        value.external === undefined &&
-        value.claims === undefined,
+        isClaimsFreeOrdinaryContract(value),
     ),
     payload: Schema.declare((value: unknown) => typeof value === 'function'),
   });

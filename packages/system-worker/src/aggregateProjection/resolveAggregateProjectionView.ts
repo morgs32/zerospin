@@ -1,7 +1,10 @@
 import { getAggregateAgentRelease } from '@zerospin/core/agent/getAgentRelease';
+import { readAgentResources } from '@zerospin/core/agent/readAgentResources';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import type { IDb } from '@zerospin/core/drizzle/types';
+import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
 import { System } from '@zerospin/core/system/System';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -29,7 +32,7 @@ export type IAggregateProjectionKey = Schema.Schema.Type<
   typeof AggregateProjectionKeySchema
 >;
 
-/** Resolve the selected Actor or Agent view under its exact owner release. */
+/** Resolve the Actor selection or scheduled Agent projection under its exact owner release. */
 export const resolveAggregateProjectionView = Effect.fn(
   'resolveAggregateProjectionView',
 )(function* (props: {
@@ -40,21 +43,18 @@ export const resolveAggregateProjectionView = Effect.fn(
   const system = yield* System;
   if ('agentName' in key) {
     const agent = getAggregateAgentRelease(system, key);
-    return {
-      kind: 'agent' as const,
-      exposedModels: agent.db.models,
-      selections: agent.selections,
-      selectionBindings: {},
-    };
+    return (db: IDb) => readAgentResources({ db, agent });
   }
   const actor = yield* resolveAggregateActorVersion(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
-  return {
-    kind: 'actor' as const,
-    exposedModels: actor.exposedModels,
-    selections: actor.capturedSelections,
-    selectionBindings: { userId: key.userId, aggregateId: key.aggregateId },
-  };
+  return (db: IDb) =>
+    readSelectedResources({
+      db,
+      models: aggregateRelease.models,
+      exposedModels: actor.exposedModels,
+      selections: actor.capturedSelections,
+      identity: { userId: key.userId, aggregateId: key.aggregateId },
+    });
 });

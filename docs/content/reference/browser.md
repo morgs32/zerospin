@@ -53,7 +53,7 @@ These six functions are exported by both `@zerospin/sdk/browser` and `@zerospin/
 | `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>` from a rehearsal that retains no operations                      |
 | `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                   |
 
-Standalone sessions use the Aggregate helpers. Agent projections and Nodes run on the backend. Automatic Agent commands are recorded by authored callbacks and delivered by AggregateAgentNodeRepo or ServiceAgentNodeRepo to canonical command execution.
+Standalone sessions use the Aggregate helpers. Backend Agents [schedule commands](/reference/sdk#agent-command-schedules) from committed owner rows. Browser predictions cannot trigger or cancel a schedule.
 
 Successful staging commits the original command, local changes and inverses
 in the Session replica. Read `success.sessionId`, `success.sessionIndex` and
@@ -116,14 +116,14 @@ AggregateChain or ServiceChain independently records the original execution's
 
 ## Session definitions
 
-A definition factory validates and captures executable declarations; it does not open storage or start connections. Independently versioned Agent declarations use `makeAggregateAgentRelease` or `makeServiceAgentRelease`.
+A definition factory validates and captures executable declarations; it does not open storage or start connections. The [Agent release factories](/reference/sdk#agent-command-schedules) declare backend schedules independently of browser Sessions.
 
 | Export from `@zerospin/browser`  | Configuration                                                                                            | Instance use                                                          |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker         |
 | `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `aggregates[name].agents` under the Agent name            |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `services[name].agents` under the Agent name              |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, aggregateName, aggregateVersion, commandSchedules }`                        | Register in `aggregates[name].agents` under the Agent name            |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, serviceName, serviceVersion, commandSchedules }`                            | Register in `services[name].agents` under the Agent name              |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
@@ -134,69 +134,6 @@ A connected worker verifies every attachment separately before selecting the Nod
 explains identity, database ownership and resuming a saved checkpoint.
 
 Backend API URL and publishable key come from the browser Layer; publishable keys use `Redacted.make(value)`. Secret keys belong on the server.
-
-### Agent wake rules
-
-An Agent release binds one exact owner name
-and version and declares its view, ordinary contract grants and callbacks.
-In [`makeSystem`](/handbook/releases-and-systems#register-agents), add
-`agents: { reservations: reservationsAgentV1 }` alongside `releases` on the
-`promotion` Service. The same structure applies to Aggregates. Agent grants use
-the Agent's own identity and require owner-declared claims-free ordinary contracts.
-
-Registering a SystemSpec records the selected Agent version as used. If initialization
-fails, retry the same version to resume its producer sequence. Removing the
-selection or replacing it permanently retires that version for this owner and
-Agent name. To restore its behavior later, select a higher version with that code.
-Each Chain can still admit pushes from the earlier version until initialization
-updates its local installation.
-
-Agent selections use structured conditions over fields in their declared view.
-Relation conditions see the related model’s selected rows. Agent releases reject
-`where.RAW` and cycles between selections. Each entry in `wakeRules` names an existing selection. Its deterministic `wakeAt({ row, db })` calculates a deadline from confirmed selected rows. A child-only update can change its parent’s deadline. The Agent Node runs due wakes on the backend. See [testing authored behavior](/guides/test-authored-behavior).
-
-Import an owner contract as a type and use the same reference in the Agent’s `contracts` map and in `stageCommand`. The exact owner release supplies the executable contract. Inside `onWake`, the synchronous query database includes the Agent’s pending optimistic changes.
-
-```ts
-const releaseReservation = makeAgentCommandRef<
-  typeof releaseUncommittedReservationV1
->('releaseUncommittedReservation', 1);
-
-const agent = makeServiceAgentRelease({
-  serviceName: 'promotion',
-  serviceVersion: 1,
-  agentName: 'reservations',
-  agentVersion: 1,
-  sessionName: 'reservations',
-  db,
-  contracts: { releaseUncommittedReservation: releaseReservation },
-  selections: {
-    promotionReservation: db.findMany(promotionReservationV1, {
-      where: { status: { eq: 'reserved' }, purchaseId: { isNull: true } },
-    }),
-  },
-  wakeRules: {
-    reservationExpiry: {
-      selection: 'promotionReservation',
-      wakeAt: ({ row }) => row.expiresAt,
-      onWake: {
-        program: ({ resourceId, at, stageCommand }) =>
-          Effect.gen(function* () {
-            yield* stageCommand(releaseReservation, {
-              reservationId: resourceId,
-              expectedExpiresAt: at,
-            });
-          }),
-        onFailure: ({ failure }) => Effect.fail(failure),
-      },
-    },
-  },
-});
-```
-
-The Node runs due wakes from its committed schedule. A cancellation that the Node has already applied prevents the callback. A cancellation still in transit can race the alarm. In the example, the `releaseUncommittedReservation` contract must check that the reservation is still uncommitted and that `expectedExpiresAt` matches the current deadline before releasing it.
-
-When an attempt is required, call `stageCommand` even if a local settings row suggests skipping it. A successful `onWake` consumes the occurrence even when it stages nothing. Editing a related row without changing the deadline preserves that consumed state. Removal or a `null` deadline cancels a pending wake. A different timestamp, or a return from `null`, schedules a new occurrence.
 
 ### Wire the executable SharedWorker
 

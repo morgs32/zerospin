@@ -101,6 +101,14 @@ export type IGrantedContracts<SOURCE> = {
   readonly [KEY in IGrantKeys<SOURCE>]: IGrantValue<SOURCE, KEY>;
 };
 
+export type IUnscheduledGrants<CONTRACTS extends IAnyContracts> = {
+  [K in keyof CONTRACTS]: CONTRACTS[K] extends {
+    readonly agentResource: unknown;
+  }
+    ? never
+    : CONTRACTS[K];
+};
+
 export type IAggregateContracts = Readonly<
   Record<string, IAggregateContractRelease>
 >;

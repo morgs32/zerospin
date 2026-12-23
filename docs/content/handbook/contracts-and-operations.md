@@ -84,6 +84,9 @@ Register a scheduled command in the owner's `contracts` map. Pass the unversione
 model identity to the [Agent contract factory](/reference/sdk#contract-authoring)
 as `resource`. Its abbreviation types `payload.resourceId`. The other payload
 field, `dueAt`, records the original scheduled time even if execution runs late.
+Only an Agent with a [matching schedule](/reference/sdk#agent-command-schedules)
+can submit a fresh command. Actor and System grants, recorded command
+destinations and continuation branches cannot use this contract.
 The owner declares its own reads, operations and dependencies. For example,
 the owner can recheck whether a reservation has already been purchased and
 return `{ released: false }` under its result codec or report a declared failure.

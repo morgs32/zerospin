@@ -88,8 +88,7 @@ const createProduct = Effect.fn('createProduct')(function* () {
 ```
 
 Names and payloads infer only from `release.system`. The method validates and
-encodes immutable ID-less input when the operation is constructed. Each Effect execution, including an authored retry after an ambiguous timeout, admits a new command and awaits that invocation's outcome. Reusing an ordinary release in an Actor or Agent
-map does not grant System execution. A seed module exports one named `seeds`
+encodes immutable ID-less input when the operation is constructed. Each Effect execution, including an authored retry after an ambiguous timeout, admits a new command and awaits that invocation's outcome. An Actor grant does not confer System execution. A seed module exports one named `seeds`
 program of type `ISeedProgram`; it owns sequential execution and must fail on a
 business Failure before submitting the next command.
 
@@ -107,4 +106,8 @@ verified content conflict fails the wait and preserves the parent outcome. Admis
 For failure presentation, confirmation, or uncertain delivery, read
 [completion boundaries](references/completion-boundaries.md).
 
-During `onWake`, `yield* stageCommand(commandRef, payload)` runs the granted ordinary contract locally using the Agent’s identity and its exact owner binding. The typed local result and optimistic model changes are available inside the transaction. The owner performs authoritative execution and dispatches external requests. The Agent installation retains each prediction by private push position. Its selected history retires the matching prediction even when the exposed delta is empty.
+An Agent declares `commandSchedules` for Agent-only owner contracts. Each
+`dueAt({ row })` returns an integer timestamp or `null` from committed fields.
+When a deadline arrives, Zerospin enqueues `{ resourceId, dueAt }` with the
+original timestamp. The owner contract rechecks eligibility and performs any
+writes. The Agent observes committed changes and receives no result callback.
