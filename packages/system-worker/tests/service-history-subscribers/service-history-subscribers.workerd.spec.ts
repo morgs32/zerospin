@@ -1,4 +1,3 @@
-import { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -21,6 +20,7 @@ import {
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
+import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 import { testIn } from '../workerdProject.ts';
@@ -94,6 +94,43 @@ const expectedResources = [
   },
 ];
 
+const historyFor = (version: number) =>
+  env.SERVICE_VERSION_CHAIN.getByName(
+    Effect.runSync(
+      serviceVersionChainNameUtils.makeName({
+        ...sourceKey,
+        serviceVersion: version,
+      }),
+    ),
+  );
+const actorFor = (key: typeof actorKey) =>
+  env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
+  );
+const projection = (actor: ReturnType<typeof actorFor>) =>
+  runInDurableObject(actor, ({ db, schema, key }) => ({
+    key,
+    resources: db.select().from(resources).all(),
+    head: db.select().from(schema.materializationHead).all(),
+    outbox: db.select().from(schema.exposedCommandOutbox).all(),
+  }));
+const subscribers = (history: ReturnType<typeof historyFor>) =>
+  runInDurableObject(history, ({ db, schema }) => {
+    const table = schema.actorVersionRepoFanoutSubscribers;
+    return db.select().from(table).orderBy(table.actorName, table.userId).all();
+  });
+
+async function startActor(key: typeof actorKey) {
+  const actor = actorFor(key);
+  await actor.awaitStartup();
+  await runDurableObjectAlarm(actor);
+  await vi.waitUntil(async () => {
+    const { result } = await actor.getInitializationStatus();
+    return result._tag === 'Success' && result.success.status === 'ready';
+  });
+  return actor;
+}
+
 beforeEach(async () => {
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
@@ -113,147 +150,64 @@ afterEach(async () => {
   await reset();
 });
 
-it('keeps Actor names, users and release versions in separate resource views with private resolutions only for their owner', async () => {
-  if (!Schema.is(ActorCommandSchema)(command)) {
-    expect.fail('Expected the concrete Node Actor command');
-  }
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
+it('sends the private resolution only to the issuing Actor and user', async () => {
+  const history = historyFor(1);
   expect(
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
-  const memberships = [
-    { actorName: 'operator', actorVersion: 1, userId: 'one' },
-    { actorName: 'operator', actorVersion: 1, userId: 'two' },
-    { actorName: 'auditor', actorVersion: 1, userId: 'one' },
+  if (command.kind !== 'actor') expect.fail('Expected the Actor command');
+  const resolution = {
+    nodeId: command.nodeId,
+    sessionName: command.sessionName,
+    pushIndex: command.pushIndex,
+    claims: { userId: 'one', department: 'billing' },
+    failure: null,
+  };
+  const members = [
+    { key: actorKey, expected: resolution },
+    { key: { ...actorKey, userId: 'two' }, expected: null },
+    { key: { ...actorKey, actorName: 'auditor' }, expected: null },
   ];
-  using fanout = await history.actorVersionRepoFanout;
-  for (const membership of memberships) {
-    const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-      Effect.runSync(
-        serviceActorVersionRepoNameUtils.makeName({
-          ...sourceKey,
-          ...membership,
-        }),
-      ),
-    );
-    await actor.awaitStartup();
-    await runDurableObjectAlarm(actor);
-    await expect
-      .poll(async () => (await actor.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
-  }
+  for (const { key } of members) await startActor(key);
   await runInDurableObject(history, instance =>
     requireAuthoredWorkerConfig().managedRuntime.runPromise(
       instance.actorVersionRepoFanout.drain(),
     ),
   );
-  const subscribers = await runInDurableObject(history, ({ db, schema }) =>
-    db
-      .select()
-      .from(schema.actorVersionRepoFanoutSubscribers)
-      .orderBy(
-        schema.actorVersionRepoFanoutSubscribers.actorName,
-        schema.actorVersionRepoFanoutSubscribers.userId,
-      )
-      .all(),
-  );
-  expect(subscribers).toEqual([
+  expect(await subscribers(history)).toEqual([
     { actorName: 'auditor', userId: 'one', acknowledgedServiceIndex: 1 },
     { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
     { actorName: 'operator', userId: 'two', acknowledgedServiceIndex: 1 },
   ]);
-  if (command.kind !== 'actor') expect.fail('Expected the Actor command');
-  const names = new Set<string>();
-  for (const membership of memberships) {
-    const key = { ...sourceKey, ...membership };
-    const name = Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key));
-    names.add(name);
-    const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(name);
-    const projected = await runInDurableObject(
-      actor,
-      ({ db, schema, key }) => ({
-        key,
-        resources: db.select().from(resources).all(),
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.exposedCommandOutbox).all(),
-      }),
-    );
-    expect(projected.key).toEqual(key);
-    expect(projected.resources).toEqual(expectedResources);
-    expect(projected.head).toMatchObject([{ serviceIndex: 1 }]);
-    expect(projected.outbox).toHaveLength(1);
-    expect(
-      JSON.parse(projected.outbox[0]?.commandResolution ?? 'null'),
-    ).toEqual(
-      membership.actorName === 'operator' && membership.userId === 'one'
-        ? {
-            nodeId: command.nodeId,
-            sessionName: command.sessionName,
-            pushIndex: command.pushIndex,
-            claims: { userId: 'one', department: 'billing' },
-            failure: null,
-          }
-        : null,
+  for (const { key, expected } of members) {
+    const view = await projection(actorFor(key));
+    expect(view.key).toEqual(key);
+    expect(view.resources).toEqual(expectedResources);
+    expect(view.head).toMatchObject([{ serviceIndex: 1 }]);
+    expect(view.outbox).toHaveLength(1);
+    expect(JSON.parse(view.outbox[0]?.commandResolution ?? 'null')).toEqual(
+      expected,
     );
   }
-
-  names.add(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(parallelKey)),
-  );
-  expect(names.size).toBe(4);
-  expect(
-    (await fanout.subscribe({ ...actorKey, currentIndex: 0 })).result._tag,
-  ).toBe('Success');
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db
-        .select()
-        .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(
-          schema.actorVersionRepoFanoutSubscribers.actorName,
-          schema.actorVersionRepoFanoutSubscribers.userId,
-        )
-        .all(),
-    ),
-  ).toEqual(subscribers);
+  expect(actorFor(parallelKey).id.equals(actorFor(actorKey).id)).toBe(false);
 });
 
 testV2(
   'materializes a separate release view without the prior Actor private resolution',
   async () => {
-    const parallelHistory = env.SERVICE_VERSION_CHAIN.getByName(
-      `svc_${getInstanceSystemId()}/reservations/2`,
-    );
+    const history = historyFor(2);
     expect(
-      (await parallelHistory.appendEvaluatedCommands({ commands: [command] }))
-        .result._tag,
+      (await history.appendEvaluatedCommands({ commands: [command] })).result
+        ._tag,
     ).toBe('Success');
-    const parallelName = Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName(parallelKey),
-    );
-    const parallelActor =
-      env.SERVICE_ACTOR_VERSION_REPO.getByName(parallelName);
-    expect((await parallelActor.awaitStartup()).result._tag).toBe('Success');
-    await runDurableObjectAlarm(parallelActor);
-    await expect
-      .poll(async () => (await parallelActor.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
-    await runInDurableObject(parallelHistory, instance =>
+    const actor = await startActor(parallelKey);
+    await runInDurableObject(history, instance =>
       requireAuthoredWorkerConfig().managedRuntime.runPromise(
         instance.actorVersionRepoFanout.drain(),
       ),
     );
-    expect(
-      await runInDurableObject(parallelActor, ({ db, schema, key }) => ({
-        key,
-        resources: db.select().from(resources).all(),
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.exposedCommandOutbox).all(),
-      })),
-    ).toMatchObject({
+    expect(await projection(actor)).toMatchObject({
       key: parallelKey,
       resources: expectedResources,
       head: [{ serviceIndex: 1 }],
@@ -262,238 +216,196 @@ testV2(
   },
 );
 
-it('rejects invalid enrollment and receiver keys before changing membership or materialization', async () => {
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
-  expect(
-    (await history.appendEvaluatedCommands({ commands: [command] })).result
-      ._tag,
-  ).toBe('Success');
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-  );
-  expect((await actor.awaitStartup()).result._tag).toBe('Success');
-  await runDurableObjectAlarm(actor);
-  await expect
-    .poll(async () => (await actor.getInitializationStatus()).result)
-    .toMatchObject({ success: { status: 'ready' } });
-  await runInDurableObject(history, instance =>
-    requireAuthoredWorkerConfig().managedRuntime.runPromise(
-      instance.actorVersionRepoFanout.drain(),
-    ),
-  );
-  const before = await runInDurableObject(history, ({ db, schema }) =>
-    db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
-  );
-  const projection = await runInDurableObject(actor, ({ db, schema }) => ({
-    resources: db.select().from(resources).all(),
-    head: db.select().from(schema.materializationHead).all(),
-    outbox: db.select().from(schema.exposedCommandOutbox).all(),
-  }));
-  using fanout = await history.actorVersionRepoFanout;
-  for (const { change, code } of [
-    { change: { actorVersion: 2 }, code: 'actor-version-unsupported' },
-    {
-      change: { systemId: 'sys_other' },
-      code: 'fanout-subscriber-owner-mismatch',
-    },
-    { change: { actorVersion: 0 }, code: 'repo-key-encode-failed' },
-    { change: { currentIndex: 2 }, code: 'fanout-subscriber-index-invalid' },
-  ]) {
-    expect(
-      (await fanout.subscribe({ ...actorKey, currentIndex: 1, ...change }))
-        .result,
-    ).toMatchObject({ _tag: 'Failure', failure: { code } });
-  }
-  await runInDurableObject(actor, instance => {
-    expect(() =>
-      instance.actorVersionRepoFanoutSubscriber({
-        ...sourceKey,
-        serviceVersion: 2,
-      }),
-    ).toThrow('Service source does not match the bound service projection');
-  });
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
-    ),
-  ).toEqual(before);
-  expect(
-    await runInDurableObject(actor, ({ db, schema }) => ({
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-      outbox: db.select().from(schema.exposedCommandOutbox).all(),
-    })),
-  ).toEqual(projection);
-});
-
-// 1. Fail delivery. 2. Remove definitions. 3. Restore both and verify recovery.
-it('retains the original subscriber and checkpoint while receiving code or definitions are unavailable, then retries after eviction', async () => {
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-  );
-  expect((await actor.awaitStartup()).result._tag).toBe('Success');
-  await runDurableObjectAlarm(actor);
-  await expect
-    .poll(async () => (await actor.getInitializationStatus()).result)
-    .toMatchObject({ success: { status: 'ready' } });
-  // 1. Fail delivery before the Actor commits.
-  const receive =
-    ServiceActorVersionRepo.prototype.actorVersionRepoFanoutSubscriber;
-  const unavailable = vi
-    .spyOn(
-      ServiceActorVersionRepo.prototype,
-      'actorVersionRepoFanoutSubscriber',
-    )
-    .mockImplementation(function (this: ServiceActorVersionRepo, key) {
-      if (this.key.serviceVersion === 1) {
-        throw new Error('Actor receiving code unavailable before commit');
-      }
-      return receive.call(this, key);
+testV2(
+  'starts future release projections without prior release state',
+  async () => {
+    const actor = await startActor(parallelKey);
+    expect(await projection(actor)).toMatchObject({
+      resources: [],
+      head: [{ serviceIndex: 0 }],
+      outbox: [],
     });
-  expect(
-    (await history.appendEvaluatedCommands({ commands: [command] })).result
-      ._tag,
-  ).toBe('Success');
-  await expect(
-    runInDurableObject(history, instance =>
+  },
+);
+
+const wrongOwner = [
+  { systemId: 'sys_other' },
+  { serviceName: 'other' },
+  { serviceVersion: 2 },
+];
+const badIndex = 'fanout-subscriber-index-invalid';
+it.each([
+  ...wrongOwner.map(change => ({
+    change,
+    code: 'fanout-subscriber-owner-mismatch',
+  })),
+  { change: { actorName: 'unknown' }, code: 'actor-version-unsupported' },
+  { change: { actorVersion: 2 }, code: 'actor-version-unsupported' },
+  { change: { actorVersion: 0 }, code: 'repo-key-encode-failed' },
+  { change: { serviceVersion: 0 }, code: 'repo-key-encode-failed' },
+  ...[-1, 0.5, 2, Number.MAX_SAFE_INTEGER + 1].map(currentIndex => ({
+    change: { currentIndex },
+    code: badIndex,
+  })),
+])(
+  'refuses enrollment with $change without adding a subscriber',
+  async ({ change, code }) => {
+    const history = historyFor(1);
+    expect(
+      (await history.appendEvaluatedCommands({ commands: [command] })).result
+        ._tag,
+    ).toBe('Success');
+    using fanout = await history.actorVersionRepoFanout;
+    const { result } = await fanout.subscribe({
+      ...actorKey,
+      currentIndex: 1,
+      ...change,
+    });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    expect(await subscribers(history)).toEqual([]);
+  },
+);
+
+it.each(wrongOwner)(
+  'refuses a mismatched projection source %j',
+  async change => {
+    const history = historyFor(1);
+    expect(
+      (await history.appendEvaluatedCommands({ commands: [command] })).result
+        ._tag,
+    ).toBe('Success');
+    const actor = await startActor(actorKey);
+    await runInDurableObject(history, instance =>
       requireAuthoredWorkerConfig().managedRuntime.runPromise(
         instance.actorVersionRepoFanout.drain(),
       ),
-    ),
-  ).rejects.toThrow('Actor receiving code unavailable before commit');
-  const readSubscribers = () =>
-    runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
     );
-  // The Archive can take ownership of the command independently of Actor delivery.
-  const expectRetainedCommand = async () => {
+    const before = await subscribers(history);
+    const view = await projection(actor);
+    await runInDurableObject(actor, instance => {
+      expect(() =>
+        instance.actorVersionRepoFanoutSubscriber({ ...sourceKey, ...change }),
+      ).toThrow('Service source does not match the bound service projection');
+    });
+    expect(await subscribers(history)).toEqual(before);
+    expect(await projection(actor)).toEqual(view);
+  },
+);
+
+const releases = system.services.reservations.releases;
+// 1. Interrupt delivery. 2. Remove the definition. 3. Recover by alarm.
+it.each([
+  {
+    absent: 'actor',
+    available: { ...releases, 1: { ...releases[1], actors: {} } },
+    code: 'actor-version-unsupported',
+  },
+  {
+    absent: 'release',
+    available: { 2: releases[2] },
+    code: 'service-version-unsupported',
+  },
+])(
+  'retains pending delivery across a missing $absent and resumes from its checkpoint after eviction',
+  async ({ available, code }) => {
+    const history = historyFor(1);
+    const actor = await startActor(actorKey);
+    const config = requireAuthoredWorkerConfig();
+    // 1. Stop before the Actor commits.
+    const unavailable = vi
+      .spyOn(
+        ServiceActorVersionRepo.prototype,
+        'actorVersionRepoFanoutSubscriber',
+      )
+      .mockImplementation(() => {
+        throw new Error('Actor receiving code unavailable before commit');
+      });
     expect(
-      (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
-    ).toEqual({
+      (await history.appendEvaluatedCommands({ commands: [command] })).result
+        ._tag,
+    ).toBe('Success');
+    await expect(
+      runInDurableObject(history, instance =>
+        config.managedRuntime.runPromise(
+          instance.actorVersionRepoFanout.drain(),
+        ),
+      ),
+    ).rejects.toThrow('Actor receiving code unavailable before commit');
+    const page = async () =>
+      (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result;
+    const retained = {
       _tag: 'Success',
       success: { rows: [command], lastIndex: 1 },
+    };
+    const pending = [
+      { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 0 },
+    ];
+    expect(await subscribers(history)).toEqual(pending);
+    expect(await page()).toEqual(retained);
+    const empty = await projection(actor);
+    expect(empty).toMatchObject({
+      resources: [],
+      head: [{ serviceIndex: 0 }],
+      outbox: [],
     });
-  };
-  const unacknowledged = [
-    { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 0 },
-  ];
-  expect(await readSubscribers()).toEqual(unacknowledged);
-  await expectRetainedCommand();
-  expect(
-    await runInDurableObject(actor, ({ db, schema }) => ({
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-    })),
-  ).toMatchObject({ resources: [], head: [{ serviceIndex: 0 }] });
 
-  // 2. Keep the original subscription while either definition is missing.
-  for (const absent of ['actor', 'release'] as const) {
-    const config = requireAuthoredWorkerConfig();
-    const originalSystem = config.system;
+    // 2. Keep the enrolled cursor while its definition is absent.
+    const original = config.system;
     Object.defineProperty(config, 'system', {
       value: {
         ...system,
         services: {
-          ...system.services,
-          reservations:
-            absent === 'release'
-              ? {
-                  releases: { 2: system.services.reservations.releases[2] },
-                }
-              : {
-                  ...originalSystem.services.reservations,
-                  releases: {
-                    ...originalSystem.services.reservations?.releases,
-                    1: {
-                      ...system.services.reservations.releases[1],
-                      actors: {},
-                    },
-                  },
-                },
+          reservations: {
+            ...system.services.reservations,
+            releases: available,
+          },
         },
       },
     });
     try {
       await evictDurableObject(history);
-      const code =
-        absent === 'actor'
-          ? 'actor-version-unsupported'
-          : 'service-version-unsupported';
       expect(
         await runInDurableObject(history, instance =>
-          requireAuthoredWorkerConfig().managedRuntime.runPromise(
+          config.managedRuntime.runPromise(
             instance.actorVersionRepoFanout.drain().pipe(Effect.flip),
           ),
         ),
       ).toMatchObject({ code });
-      {
-        using fanout = await history.actorVersionRepoFanout;
-        expect(
-          (await fanout.subscribe({ ...actorKey, currentIndex: 1 })).result,
-        ).toMatchObject({ _tag: 'Failure', failure: { code } });
-      }
-      expect(await readSubscribers()).toEqual(unacknowledged);
-      await expectRetainedCommand();
+      using fanout = await history.actorVersionRepoFanout;
+      expect(
+        (await fanout.subscribe({ ...actorKey, currentIndex: 1 })).result,
+      ).toMatchObject({ _tag: 'Failure', failure: { code } });
+      expect(await subscribers(history)).toEqual(pending);
+      expect(await page()).toEqual(retained);
+      expect(await projection(actor)).toEqual(empty);
       expect(
         await runInDurableObject(history, (_, { storage }) =>
           storage.getAlarm(),
         ),
       ).not.toBeNull();
     } finally {
-      Object.defineProperty(config, 'system', { value: originalSystem });
+      Object.defineProperty(config, 'system', { value: original });
     }
-  }
 
-  // 3. Let the alarm start delivery and wait for the source to record the reply.
-  await evictDurableObject(actor);
-  await evictDurableObject(history);
-  unavailable.mockRestore();
-  await runInDurableObject(history, (_, { storage }) =>
-    storage.setAlarm(Date.now() + 60_000),
-  );
-  await runDurableObjectAlarm(history);
-  await expect
-    .poll(readSubscribers)
-    .toEqual([
-      { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
-    ]);
-  await expectRetainedCommand();
-  expect(
-    await runInDurableObject(actor, ({ db, schema, key }) => ({
-      key,
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-      outbox: db.select().from(schema.exposedCommandOutbox).all(),
-    })),
-  ).toMatchObject({
-    key: actorKey,
-    resources: expectedResources,
-    head: [{ serviceIndex: 1 }],
-    outbox: [{ serviceIndex: 1 }],
-  });
-});
-
-testV2(
-  'starts future release projections without prior release state',
-  async () => {
-    const parallel = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-      Effect.runSync(serviceActorVersionRepoNameUtils.makeName(parallelKey)),
+    // 3. Only an acknowledged retry advances the cursor.
+    await evictDurableObject(actor);
+    await evictDurableObject(history);
+    unavailable.mockRestore();
+    await runInDurableObject(history, (_, { storage }) =>
+      storage.setAlarm(Date.now() + 60_000),
     );
-    expect((await parallel.awaitStartup()).result._tag).toBe('Success');
-    await runDurableObjectAlarm(parallel);
+    await runDurableObjectAlarm(history);
     await expect
-      .poll(async () => (await parallel.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
-    expect(
-      await runInDurableObject(parallel, ({ db, schema }) => ({
-        resources: db.select().from(resources).all(),
-        head: db.select().from(schema.materializationHead).all(),
-      })),
-    ).toMatchObject({ resources: [], head: [{ serviceIndex: 0 }] });
+      .poll(() => subscribers(history))
+      .toEqual([
+        { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
+      ]);
+    expect(await page()).toEqual(retained);
+    expect(await projection(actor)).toMatchObject({
+      key: actorKey,
+      resources: expectedResources,
+      head: [{ serviceIndex: 1 }],
+      outbox: [{ serviceIndex: 1 }],
+    });
   },
 );
