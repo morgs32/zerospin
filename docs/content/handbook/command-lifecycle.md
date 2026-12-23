@@ -38,6 +38,10 @@ The `kind` field identifies the invocation. Actor commands carry the submitting 
 4. The VersionRepo commits resource changes, its change index and `materializationHead` with the complete evaluated command in its publication outbox. An evaluated command preserves the admitted input and adds ordered `operations`, `outcome` and a release-local `dispositionChainHash`. A declared failure has no operations. A defect that aborts materialization leaves the original pending and blocks later originals on this Chain.
 5. The subscriber returns that evaluated command. The Chain’s `recordOriginalCommandOutcomeTx` compares the admitted input, verifies the preceding position is finalized, then saves `outcome` and the pending command and external deliveries with the new finalized position. A repeated identical outcome creates no new deliveries. Both success and failure let the next original proceed.
 
+If two commands create different rows with the same unique key, the first write can succeed and the second can fail. `applyOperationTx` reports `operation-unique-conflict` for a model uniqueness violation. `AggregateVersionRepo` and `ServiceVersionRepo` roll back the entire command, including its extension, and commit a failed `outcome` with no operations. No outgoing work survives. The checkpoint advances and the next command can run. A uniqueness error writing a framework table or a storage defect aborts the transaction and leaves the command pending.
+
+Only the addressed release supplies the originating Session’s private resolution. The live Session receives the failure once. Agent commands have no execution callback.
+
 A lost execution reply can leave the resources ahead of the finalized position. Redelivery recovers the exact result from the publication outbox or [version history](/handbook/version-history). Missing committed output stops recovery. Running the program again could duplicate its effects.
 
 ## Follow a result or a recorded command

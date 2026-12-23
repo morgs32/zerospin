@@ -1,8 +1,7 @@
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 
-import { reservationWorkV1 } from '../declarations/services/reservationWorkV1.ts';
-
+import { reservationsV1 } from './reservationsV1.ts';
 import { reservationsV2 } from './reservationsV2.ts';
 
 export const system = makeSystem({
@@ -10,7 +9,7 @@ export const system = makeSystem({
   aggregates: {},
   services: {
     reservations: {
-      releases: { 1: reservationWorkV1, 2: reservationsV2 },
+      releases: { 1: reservationsV1, 2: reservationsV2 },
     },
   },
 });

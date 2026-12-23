@@ -128,8 +128,9 @@ export function makeAgentStagingView(props: {
         read: (model, options, first) =>
           Effect.sync(() => {
             const declared = agent.db.models[model.modelName];
-            if (!declared)
+            if (!declared) {
               throw new Error(`Undeclared Agent read model ${model.modelName}`);
+            }
             return readSelected(
               describeModelRead(
                 agent.db,
@@ -194,26 +195,7 @@ export function makeAgentStagingView(props: {
           ) {
             return Effect.failCause(cause);
           }
-          const defect = reason.defect;
-          const message =
-            defect instanceof Error
-              ? [
-                  defect.message,
-                  defect.cause instanceof Error
-                    ? defect.cause.message
-                    : defect.cause,
-                ].join(' ')
-              : String(defect);
-          if (
-            /unique constraint failed|sqlite_constraint_(?:unique|primarykey)/i.test(
-              message,
-            )
-          ) {
-            return Effect.fail(
-              makeZerospinError('agent-operation-unique-conflict'),
-            );
-          }
-          return Effect.die(new AgentViewStorageError(defect));
+          return Effect.die(new AgentViewStorageError(reason.defect));
         }),
       );
     }

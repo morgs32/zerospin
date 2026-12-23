@@ -12,9 +12,12 @@ import {
   recordReservationObservation,
   recordReservationWorkV1,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
+import { reservationSlotV1 } from '../declarations/models/reservationSlotV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
-import { reservationWorkV1 } from '../declarations/services/reservationWorkV1.ts';
+
+import { operatorV1 } from './operatorV1.ts';
+import { reservationsV1 } from './reservationsV1.ts';
 
 export const extensionInputs: unknown[] = [];
 export function observeExtensionInput(
@@ -31,15 +34,16 @@ export function observeExtensionInput(
 
 export const reservationsV2 = makeServiceRelease(reservationService, {
   version: 2,
-  rebuildFrom: reservationWorkV1,
-  models: { reservation: reservationV1 },
-  actors: {},
+  rebuildFrom: reservationsV1,
+  models: { reservation: reservationV1, reservationSlot: reservationSlotV1 },
+  actors: { operator: operatorV1 },
   extensions: {
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
       {
         models: {},
         operations: {
+          claim: reservationSlotV1.operations.create,
           update: reservationV1.operations.update,
           record: recordReservationWorkDefinitionV1.externalOperation,
         },
@@ -53,6 +57,12 @@ export const reservationsV2 = makeServiceRelease(reservationService, {
             resourceId: payload.reservationId,
             attributes: { expiresAt: payload.expiresAt + 20 },
           });
+          if (payload.mode === 'externalExtension') {
+            yield* operations.claim({
+              resourceId: `slt_${payload.reservationId}`,
+              attributes: { expiresAt: payload.expiresAt },
+            });
+          }
         }),
       },
     ),

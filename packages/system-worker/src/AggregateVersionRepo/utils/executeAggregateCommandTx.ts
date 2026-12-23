@@ -212,6 +212,7 @@ export const executeAggregateCommandTx = makeFn(
       'program-must-be-synchronous',
       'contract-guard-result-invalid',
       'operation-row-not-found',
+      'operation-unique-conflict',
       'operation-referential-integrity-failed',
       'aggregate-guard-failed',
       'aggregate-contract-unsupported',

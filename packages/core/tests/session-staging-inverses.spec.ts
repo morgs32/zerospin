@@ -72,7 +72,7 @@ import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSes
 import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
-import { openReplica } from './nodeDb.ts';
+import { nodeDb, openReplica } from './nodeDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
 const folderV1 = makeModelVersion(folder, {
@@ -114,6 +114,114 @@ const originalEntry = {
   details: { labels: ['first', '雪'], enabled: true },
 };
 const genesisHash = '0'.repeat(64);
+
+describe('Model write failures', () => {
+  it.effect.each([
+    {
+      code: 'operation-unique-conflict',
+      operation: {
+        model: folderV1,
+        modelVersion: 1,
+        operationName: 'create',
+        resourceId: 'fld_duplicate',
+        body: { attributes: { label: 'Taken' } },
+      },
+    },
+    {
+      code: 'operation-row-not-found',
+      operation: {
+        model: folderV1,
+        modelVersion: 1,
+        operationName: 'update',
+        resourceId: 'fld_missing',
+        body: { attributes: { label: 'Edited' } },
+      },
+    },
+    {
+      code: 'operation-referential-integrity-failed',
+      operation: {
+        model: entryV1,
+        modelVersion: 1,
+        operationName: 'create',
+        resourceId: 'ent_orphan',
+        body: {
+          attributes: {
+            folderId: 'fld_missing',
+            note: null,
+            details: originalEntry.details,
+          },
+        },
+      },
+    },
+  ] as const)(
+    'returns $code through the asynchronous Node database',
+    ({ code, operation }) =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb(models);
+        db.insert(folderV1.drizzleSchema)
+          .values(
+            yield* folderV1.table.encodeRow({
+              id: 'fld_first',
+              label: 'Taken',
+              createdAt,
+              updatedAt,
+            }),
+          )
+          .run();
+        const failure = yield* Effect.flip(
+          applyOperationTx({
+            tx: nodeDb(db.$client),
+            operation,
+            appliedAt: updatedAt,
+          }),
+        );
+        expect(failure.code).toBe(code);
+        expect(db.select().from(folderV1.drizzleSchema).all()).toMatchObject([
+          { id: 'fld_first', label: 'Taken' },
+        ]);
+        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    'keeps a framework uniqueness failure during a model write on the defect channel',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb(models);
+        db.run(sql`CREATE TABLE audit (id TEXT PRIMARY KEY)`);
+        db.run(sql`INSERT INTO audit VALUES ('existing')`);
+        db.run(sql`CREATE TRIGGER audit_folder AFTER INSERT ON folder
+        BEGIN INSERT INTO audit VALUES ('existing'); END`);
+        const exit = yield* makeTx('insertAuditedFolder')(function* (tx) {
+          yield* applyOperationTx({
+            tx,
+            operation: {
+              model: folderV1,
+              modelVersion: 1,
+              operationName: 'create',
+              resourceId: 'fld_one',
+              body: {
+                attributes: { label: 'UNIQUE constraint failed: folder.label' },
+              },
+            },
+            appliedAt: updatedAt,
+          });
+        })(db).pipe(Effect.exit);
+        if (Exit.isSuccess(exit)) {
+          throw new Error('Expected the audit write to fail');
+        }
+        expect(exit.cause.reasons).toMatchObject([
+          {
+            _tag: 'Die',
+            defect: {
+              cause: { message: 'UNIQUE constraint failed: audit.id' },
+            },
+          },
+        ]);
+        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual([]);
+      }),
+  );
+});
 
 describe('Committed model notifications', () => {
   it.effect(
@@ -1047,6 +1155,67 @@ describe('Service Session staging', () => {
       }),
     );
   }
+  it.effect(
+    'installs the winning label and keeps a conflicting rename pending',
+    () =>
+      Effect.gen(function* () {
+        const rename = makeServiceContractRelease(
+          defineServiceContract('rename'),
+          {
+            version: 1,
+            payload: { label: primitives.text() },
+            operations: { rename: folderV1.operations.update },
+            program: ({ payload, operations }) =>
+              operations.rename({
+                resourceId: oldFolder.id,
+                attributes: payload,
+              }),
+          },
+        );
+        const definition = makeServiceSessionDefinition({
+          ...service,
+          models,
+          contracts: { rename },
+        });
+        const db = yield* openReplica(
+          models,
+          serviceSessionRepoDbConfig.tables,
+        );
+        const replica = { db, definition, sessionId } as const;
+        const installed = yield* installServiceNodeView({
+          ...replica,
+          delivery: initial,
+        });
+        yield* stageServiceSessionCommandTx({
+          ...replica,
+          contract: rename,
+          claims,
+          payload: { label: 'Claimed' },
+        }).pipe(withCuidFactory);
+        const original = db.select().from(commands).get();
+        expect(original?.inverseOperations).toEqual(expect.any(String));
+
+        yield* installServiceNodeView({
+          ...replica,
+          installed,
+          delivery: {
+            ...deletion,
+            delta: {
+              upserted: [{ ...newFolder, label: 'Claimed' }],
+              deleted: [],
+            },
+          },
+        });
+        expect(readGraph(db).folders).toMatchObject([
+          { id: oldFolder.id, label: 'Old' },
+          { id: newFolder.id, label: 'Claimed' },
+        ]);
+        expect(db.select().from(commands).all()).toEqual([
+          { ...original, inverseOperations: null },
+        ]);
+      }),
+  );
+
   // 1. Move to the destination. 2. Delete it. 3. Restore it and replay under deferred references.
   it.effect(
     'keeps a Service move pending across a missing destination and a deferred parent deletion',

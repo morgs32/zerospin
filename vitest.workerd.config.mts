@@ -215,7 +215,13 @@ const replayParallelRelease = serviceRelease(
   'reservationsV2.ts',
   'reservationsV2',
 );
-const replayReleases = [materializationRelease, replayParallelRelease];
+const replayOriginalRelease = serviceRelease(
+  'reservations',
+  1,
+  'reservationsV1.ts',
+  'reservationsV1',
+);
+const replayReleases = [replayOriginalRelease, replayParallelRelease];
 const lifecycleService = serviceRelease(
   'reservations',
   1,
@@ -391,7 +397,7 @@ const fixturePlacements: Readonly<
   },
   'service-replay': {
     releases: replayReleases,
-    runner: materializationRelease.release,
+    runner: replayOriginalRelease.release,
   },
   'service-replay-historical': {
     releases: replayReleases,
@@ -1201,8 +1207,11 @@ async function makeFixturePlacement(
       ),
     );
   }
-  if (project === 'service-queries') {
-    // The test hosts a native SystemApi on release 1 and reads both owner releases.
+  if (
+    project === 'service-queries' ||
+    project === 'service-replay-historical'
+  ) {
+    // Query and replay tests observe both releases from one Worker.
     Object.assign(options.serviceBindings, ownerBindings);
   }
   if (project === 'service-replay') {

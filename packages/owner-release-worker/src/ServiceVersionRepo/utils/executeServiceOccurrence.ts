@@ -181,6 +181,7 @@ export const executeServiceOccurrence = makeFn(
       'program-must-be-synchronous',
       'contract-guard-result-invalid',
       'operation-row-not-found',
+      'operation-unique-conflict',
       'operation-referential-integrity-failed',
       'contract-payload-version-unsupported',
       'service-contract-unsupported',

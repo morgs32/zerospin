@@ -79,6 +79,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
       [
         'pending-command-business-failure',
         'operation-row-not-found',
+        'operation-unique-conflict',
         'operation-referential-integrity-failed',
         'service-resource-deleted',
       ].includes(failure.code)

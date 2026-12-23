@@ -643,6 +643,82 @@ describe('Agent wakes and selected rows', () => {
     }),
   );
 
+  it.effect(
+    'keeps a conflicting pending create while the next Agent wake stages new work',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openAgentDb;
+        const createFolder = makeServiceContractRelease(
+          defineServiceContract('createFolder'),
+          {
+            version: 1,
+            payload: { id: primitives.id({ abbreviation: 'fld' }) },
+            operations: { create: folderV1.operations.create },
+            program: ({ operations, payload }) =>
+              operations.create({
+                resourceId: payload.id,
+                attributes: { label: 'pending' },
+              }),
+          },
+        );
+        const ref = makeAgentCommandRef<typeof createFolder>('createFolder', 1);
+        const agent = makeServiceAgentRelease({
+          ...observer,
+          contracts: { createFolder: ref },
+          wakeRules: {
+            next: {
+              selection: 'folder',
+              wakeAt: () => 1,
+              onWake: {
+                program: ({ stageCommand, db }) =>
+                  Effect.gen(function* () {
+                    expect(db.query.folder.findFirst().sync()?.label).toBe(
+                      folderRow.label,
+                    );
+                    const conflict = yield* Effect.flip(
+                      stageCommand(ref, { id: folderRow.id }),
+                    );
+                    expect(conflict).toMatchObject({
+                      code: 'operation-unique-conflict',
+                    });
+                    yield* stageCommand(ref, { id: 'fld_next' });
+                  }),
+                onFailure: failWake,
+              },
+            },
+          },
+        });
+        const view = makeAgentViewMaterialization(agent, { createFolder });
+        const pending: IAgentStagedCommand[] = [
+          {
+            commandName: 'createFolder',
+            contractVersion: 1,
+            payload: JSON.stringify({ id: folderRow.id }),
+            appliedAt: 0,
+          },
+        ];
+        yield* makeTx('consumeAfterConfirmedCreate')(function* (tx) {
+          view.install(tx, [folderResource]);
+          yield* view.consumeWake(
+            tx,
+            { ruleName: 'next', resourceId: folderRow.id, at: 1 },
+            {
+              pending,
+              enqueue: (_tx, stage) =>
+                Effect.sync(() => {
+                  pending.push(stage);
+                }),
+            },
+          );
+        })(db);
+        expect(pending.map(stage => JSON.parse(stage.payload))).toEqual([
+          { id: folderRow.id },
+          { id: 'fld_next' },
+        ]);
+        expect(view.dueWakes(db, 1)).toEqual([]);
+      }),
+  );
+
   it.effect('rolls back failed Agent stages before recovery', () =>
     Effect.gen(function* () {
       const db = yield* openAgentDb;

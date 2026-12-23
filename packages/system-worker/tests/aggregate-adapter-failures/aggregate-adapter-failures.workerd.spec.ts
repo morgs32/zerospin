@@ -1,5 +1,6 @@
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -64,11 +65,17 @@ import {
   type IEvaluatedAggregateCommand,
 } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
+import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { materializeCommandTx } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
 import { prepareAggregateExternalOperation } from '../../src/externalOperations/prepareExternalOperation.ts';
+import { getAggregateActorVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { observeSessionCommands } from '../observeSessionCommands.ts';
 import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
+import { accountV2 } from './accountV2.ts';
 import { readAggregateExternalAttempts } from './aggregateExternalProbeControls.ts';
+import { bookerV1 } from './bookerV1.ts';
 import type { GameReplayWriter } from './gameReplayWriter.ts';
 import config, {
   payment,
@@ -1093,10 +1100,373 @@ const viewer = {
   pushIndex: 1,
 } as const;
 
-function replayReleases() {
-  const repo = env.AGGREGATE_VERSION_REPO.getByName(
-    `avr_${getInstanceSystemId()}/acc_replay/account/2`,
+const accountKey = {
+  systemId: getInstanceSystemId(),
+  aggregateId: 'acc_replay',
+  aggregateName: 'account',
+};
+const accountKeyV2 = { ...accountKey, aggregateVersion: 2 };
+const accountRepoV2 = () =>
+  env.AGGREGATE_VERSION_REPO.getByName(
+    Effect.runSync(aggregateVersionRepoNameUtils.makeName(accountKeyV2)),
   );
+const booker = { ...viewer, actorName: 'booker', sessionName: 'booker' };
+const bookerKey = {
+  ...accountKeyV2,
+  actorName: booker.actorName,
+  actorVersion: booker.actorVersion,
+  userId: booker.claims.userId,
+};
+
+async function openAggregateReservations() {
+  await Effect.runPromise(
+    readRpcEnvelope(await env.SYSTEM_REPO.getByName('system').initialize()),
+  );
+  return {
+    source: Effect.runSync(AggregateChain.getRepo({ key: accountKey })),
+    repo: accountRepoV2(),
+  };
+}
+
+async function observeBooker(nodeId: string, aggregateVersion = 2) {
+  const key = { ...bookerKey, aggregateVersion };
+  const history = await Effect.runPromise(
+    getAggregateActorVersionChain({ key }),
+  );
+  const { claimsSchema, contracts, exposedModels } = bookerV1;
+  const lock = makeAggregateSessionLock({
+    ...key,
+    sessionName: booker.sessionName,
+    claimsSchema,
+    models: exposedModels,
+    modelNames: ['reservation'],
+    contracts,
+  });
+  return observeSessionCommands(
+    await history.fetch('https://actor/socket', {
+      headers: {
+        Upgrade: 'websocket',
+        'x-zerospin-aggregate-session-lock': JSON.stringify(lock),
+        'x-zerospin-claims': JSON.stringify(booker.claims),
+        'x-zerospin-producer': JSON.stringify(null),
+      },
+    }),
+    {
+      nodeId,
+      aggregateIndex: 0,
+      dispositionChainHash: genesisDispositionChainHash(),
+    },
+  );
+}
+const reserveInput = {
+  ...booker,
+  aggregateName: accountKey.aggregateName,
+  aggregateId: accountKey.aggregateId,
+  aggregateVersion: 2,
+  commandName: 'reserve',
+  contractVersion: 1,
+};
+const firstSlot = JSON.stringify({ reservationId: 'rsv_a', expiresAt: 7 });
+const sameSlot = JSON.stringify({ reservationId: 'rsv_b', expiresAt: 7 });
+
+/*
+ * 1. Race two Sessions for one unique slot.
+ * 2. Check atomic rollback at the losing position.
+ * 3. Advance the Chain and inspect both live Sessions.
+ */
+testAccountV2(
+  'finalizes one Aggregate slot conflict and resolves only the losing Session with its failure',
+  async () => {
+    const { source, repo } = await openAggregateReservations();
+    using first = await observeBooker(booker.nodeId);
+    using second = await observeBooker('node_peer');
+    // Hold dispatch so the Chain's outbox proves exactly which work survived.
+    vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'enqueueInvocation',
+    ).mockResolvedValue(
+      await Effect.runPromise(
+        makeWorkerRpcEnvelope(
+          Effect.fail(makeZerospinError('external-invocation-invalid')),
+        ),
+      ),
+    );
+    // 1 — Neither producer sees the other's result before submitting.
+    const firstRequest = { ...reserveInput, payload: firstSlot };
+    const secondRequest = {
+      ...reserveInput,
+      nodeId: 'node_peer',
+      payload: sameSlot,
+    };
+    const admissions = await Promise.all([
+      source.admitFromAggregateNode({ commands: [firstRequest] }),
+      source.admitFromAggregateNode({ commands: [secondRequest] }),
+    ]);
+    for (const reply of admissions) {
+      expect(reply.result).toMatchObject({
+        _tag: 'Success',
+        success: [{ _tag: 'Admitted' }],
+      });
+    }
+    expect((await source.executeCommandsThrough(2)).result).toMatchObject({
+      _tag: 'Success',
+    });
+    // 2 — Only the earlier admission keeps its writes and outgoing work.
+    const winner = await Effect.runPromise(
+      readRpcEnvelope(await repo.awaitEvaluatedCommand({ aggregateIndex: 1 })),
+    );
+    const loser = await Effect.runPromise(
+      readRpcEnvelope(await repo.awaitEvaluatedCommand({ aggregateIndex: 2 })),
+    );
+    expect(winner.outcome.result._tag).toBe('Success');
+    assert(winner.kind === 'actor' && loser.kind === 'actor');
+    const loserSlot =
+      loser.nodeId === booker.nodeId ? 'slt_rsv_a' : 'slt_rsv_b';
+    const conflict = {
+      code: 'operation-unique-conflict',
+      extra: {
+        modelName: 'reservationSlot',
+        operationName: 'create',
+        resourceId: loserSlot,
+      },
+    };
+    expect(loser).toMatchObject({
+      outcome: {
+        result: {
+          _tag: 'Failure',
+          failure: conflict,
+        },
+      },
+      operations: [],
+    });
+    expect(await readRows(source, 'externalOperationOutbox')).toMatchObject([
+      { parentCommandId: winner.id },
+    ]);
+    const firstWon = winner.nodeId === booker.nodeId;
+    const [winningSession, losingSession] = firstWon
+      ? [first, second]
+      : [second, first];
+    const winnerId = firstWon ? 'rsv_a' : 'rsv_b';
+
+    expect(await readRows(repo, 'reservation')).toMatchObject([
+      { id: winnerId },
+    ]);
+    expect(await readRows(repo, 'materializationHead')).toMatchObject([
+      { aggregateIndex: 2, dispositionChainHash: loser.dispositionChainHash },
+    ]);
+    expect(await readRows(repo, 'reservationSlot')).toMatchObject([
+      { id: `slt_${winnerId}` },
+    ]);
+
+    // 3 — A later command advances both Sessions past the private refusal.
+    const next = await source.admitFromAggregateNode({
+      commands: [
+        {
+          ...reserveInput,
+          pushIndex: 2,
+          payload: JSON.stringify({ reservationId: 'rsv_next', expiresAt: 8 }),
+        },
+      ],
+    });
+    expect(next.result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(3)).result._tag).toBe(
+      'Success',
+    );
+    expect(
+      (await repo.awaitEvaluatedCommand({ aggregateIndex: 3 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: { result: { _tag: 'Success' } } },
+    });
+    for (const session of [first, second]) {
+      await expect.poll(() => session.commands.length).toBe(3);
+    }
+    expect(
+      losingSession.commands.filter(row => row.id === loser.id),
+    ).toMatchObject([
+      {
+        pushIndex: 1,
+        failure: conflict,
+        delta: { upserted: [], deleted: [] },
+      },
+    ]);
+    expect(winningSession.commands[1]).toMatchObject({
+      id: loser.id,
+      failure: null,
+    });
+    expect(winningSession.commands[1]).not.toHaveProperty('pushIndex');
+  },
+  20_000,
+);
+
+/*
+ * 1. Commit both commands on V1.
+ * 2. Replay them under stricter V2 constraints.
+ * 3. Check the original outcome and private resolutions.
+ */
+testAccountV2(
+  'keeps the V1 Aggregate success private when V2 rejects its replay',
+  async () => {
+    const { source, repo } = await openAggregateReservations();
+    using origin = await observeBooker(booker.nodeId, 1);
+    using receiving = await observeBooker(booker.nodeId);
+    // 1 — V1 allows both reservations.
+    const command = { ...reserveInput, aggregateVersion: 1 };
+    const admissions = await source.admitFromAggregateNode({
+      commands: [
+        { ...command, payload: firstSlot },
+        { ...command, pushIndex: 2, payload: sameSlot },
+      ],
+    });
+    expect(admissions.result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
+    const position = { aggregateIndex: 2 };
+    const original = await Effect.runPromise(
+      readRpcEnvelope(await source.getAggregateCommand(position)),
+    );
+    expect(original?.outcome?.result._tag).toBe('Success');
+
+    // 2 — V2 applies its own unique key when catching up.
+    using replay = await repo.replayCommandsFanoutSubscriber(accountKey);
+    expect((await replay.catchup()).result._tag).toBe('Success');
+    const evaluated = await Effect.runPromise(
+      readRpcEnvelope(await repo.awaitEvaluatedCommand(position)),
+    );
+    expect(evaluated).toMatchObject({
+      id: original?.id,
+      operations: [],
+      outcome: {
+        finalizedAt: original?.outcome?.finalizedAt,
+        result: {
+          _tag: 'Failure',
+          failure: { code: 'operation-unique-conflict' },
+        },
+      },
+    });
+    expect(await readRows(repo, 'reservation')).toMatchObject([
+      { id: 'rsv_a' },
+    ]);
+    expect(await readRows(repo, 'materializationHead')).toMatchObject([
+      {
+        aggregateIndex: 2,
+        dispositionChainHash: evaluated.dispositionChainHash,
+      },
+    ]);
+
+    // 3 — Only V1 returns the two original resolutions.
+    expect((await source.getAggregateCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: original,
+    });
+    await expect.poll(() => receiving.commands.length).toBe(2);
+    await expect.poll(() => origin.commands.length).toBe(2);
+    expect(origin.commands).toMatchObject([
+      { pushIndex: 1, failure: null },
+      { id: original?.id, pushIndex: 2, failure: null },
+    ]);
+    expect(receiving.commands.map(row => [row.pushIndex, row.failure])).toEqual(
+      [
+        [undefined, null],
+        [undefined, null],
+      ],
+    );
+  },
+  20_000,
+);
+
+testAccountV2(
+  'leaves the admitted Aggregate command pending when the publication insert fails',
+  async () => {
+    const { source, repo } = await openAggregateReservations();
+    await runInDurableObject(repo, ({ db }) => {
+      db.run(sql`CREATE TRIGGER reject_publication BEFORE INSERT ON aggregateVersionChainOutbox
+      BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: aggregateVersionChainOutbox.aggregateIndex'); END`);
+    });
+    const reply = await source.admitFromAggregateNode({
+      commands: [{ ...reserveInput, payload: firstSlot }],
+    });
+    expect(reply.result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(1)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-original-execution-defect' },
+    });
+    expect(
+      (await source.getAggregateCommand({ aggregateIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: null, nodeId: booker.nodeId },
+    });
+    expect(await readRows(repo, 'materializationHead')).toEqual([]);
+    expect(await readRows(repo, 'reservation')).toEqual([]);
+    expect(await readRows(repo, 'aggregateVersionChainOutbox')).toEqual([]);
+    expect(await readRows(source, 'externalOperationOutbox')).toEqual([]);
+  },
+);
+
+testAccountV2(
+  'stops restoration on a conflicting create without replacing retained output',
+  async () => {
+    const repo = accountRepoV2();
+    await runInDurableObject(repo, async instance => {
+      const { db, key, repoAlarms } = instance;
+      const replay = {
+        key,
+        commitWithRecovery: repoAlarms.commitWithRecovery,
+        aggregateRelease: accountV2,
+        mode: 'replay',
+      } as const;
+      const firstRow = {
+        ...replayInput,
+        ...booker,
+        commandName: 'reserve',
+        payload: JSON.stringify({ reservationId: 'rsv_a', expiresAt: 7 }),
+      };
+      const first = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, {
+          ...replay,
+          row: firstRow,
+          retainedCommand: null,
+        }),
+      );
+      assert(first);
+      const row = {
+        ...firstRow,
+        id: 'cmd_restore' as const,
+        aggregateIndex: 2,
+        pushIndex: 2,
+      };
+      const retainedCommand = {
+        ...row,
+        operations: first.operations,
+        dispositionChainHash: advanceDispositionChainHash({
+          previousDispositionChainHash: first.dispositionChainHash,
+          aggregateIndex: row.aggregateIndex,
+          commandId: row.id,
+          outcome: row.outcome,
+        }),
+      };
+      const before = readMaterialization(instance);
+      const reservations = accountV2.models.reservation.drizzleSchema;
+      const resources = db.select().from(reservations).all();
+      const exit = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, { ...replay, row, retainedCommand }).pipe(
+          Effect.exit,
+        ),
+      );
+      assert(Exit.isFailure(exit));
+      expect(exit.cause.reasons).toMatchObject([
+        { _tag: 'Fail', error: { code: 'operation-unique-conflict' } },
+      ]);
+      expect(readMaterialization(instance)).toEqual(before);
+      expect(db.select().from(reservations).all()).toEqual(resources);
+    });
+  },
+);
+
+function replayReleases() {
+  const repo = accountRepoV2();
   const program = vi.fn(() => Effect.void);
   const ordinary = { version: 1, payload: {}, program } as const;
   const afterRefusal = makeAggregateContractRelease(

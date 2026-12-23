@@ -129,6 +129,7 @@ export const applyEvaluatedCommandsTx = makeTx(
     if ('actorName' in key) {
       const commandResolution =
         evaluatedCommand.kind === 'actor' &&
+        evaluatedCommand.aggregateVersion === key.aggregateVersion &&
         evaluatedCommand.actorName === key.actorName &&
         evaluatedCommand.actorVersion === key.actorVersion &&
         evaluatedCommand.claims.userId === key.userId &&

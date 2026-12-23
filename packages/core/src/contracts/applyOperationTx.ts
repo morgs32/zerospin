@@ -13,7 +13,7 @@ import {
  * that need rollback retain the returned `IAppliedOperation`.
  */
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
-import { eq } from 'drizzle-orm';
+import { DrizzleQueryError, eq } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -39,25 +39,39 @@ interface IOperationApplicationProps<CONFIG extends IDbConfig> {
 export const applyOperationTx = Effect.fn('applyOperationTx')(function* <
   CONFIG extends IDbConfig,
 >(props: IOperationApplicationProps<CONFIG>) {
-  const { operation } = props;
+  const { operation, physicalTableName } = props;
   const { model, operationName, resourceId } = operation;
   const write = <A>(work: () => A | PromiseLike<A>) =>
     sqliteEffect(work).pipe(
       Effect.catchCause(cause => {
-        const error = Cause.squash(cause);
-        const failure =
-          prettyUnknownFailure(error) +
-          (error instanceof Error && error.cause !== undefined
-            ? `\n${prettyUnknownFailure(error.cause)}`
-            : '');
-        if (!failure.toLowerCase().includes('foreign key constraint failed')) {
+        const [reason] = cause.reasons;
+        if (
+          cause.reasons.length !== 1 ||
+          !reason ||
+          !Cause.isDieReason(reason)
+        ) {
+          return Effect.failCause(cause);
+        }
+        // Drizzle's wrapper includes bound values. Only inspect the SQLite
+        // diagnostic so a submitted value cannot turn a storage fault into a refusal.
+        const error = reason.defect;
+        const sqlite = error instanceof DrizzleQueryError ? error.cause : error;
+        if (!(sqlite instanceof Error)) return Effect.failCause(cause);
+        const { message } = sqlite;
+        const table = physicalTableName ?? model.modelName;
+        const unique = message.startsWith(
+          `UNIQUE constraint failed: ${table}.`,
+        );
+        if (!unique && !/^foreign key constraint failed/i.test(message)) {
           return Effect.failCause(cause);
         }
         return Effect.fail(
           makeZerospinError({
-            code: 'operation-referential-integrity-failed',
-            message: `Cannot apply ${operationName} operation to "${model.modelName}.${resourceId}" because it violates a persisted reference`,
-            cause: failure,
+            code: unique
+              ? 'operation-unique-conflict'
+              : 'operation-referential-integrity-failed',
+            message: `Cannot apply ${operationName} operation to "${model.modelName}.${resourceId}" because it violates ${unique ? 'a unique constraint' : 'a persisted reference'}`,
+            cause: prettyUnknownFailure(sqlite),
             extra: { modelName: model.modelName, resourceId, operationName },
           }),
         );

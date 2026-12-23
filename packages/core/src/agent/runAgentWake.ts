@@ -93,7 +93,7 @@ export function runAgentWake(props: IAgentWake) {
                   isZerospinError(error) &&
                   ('scope' in error ||
                     [
-                      'agent-operation-unique-conflict',
+                      'operation-unique-conflict',
                       'operation-row-not-found',
                       'operation-referential-integrity-failed',
                       'operation-move-precondition-failed',

@@ -1,26 +1,32 @@
+import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeZerospinError } from '@zerospin/error';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import * as shapeIds from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { getTableName } from 'drizzle-orm';
+import { getTableName, sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IOwnerReleaseWorkerBinding } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
+import { getServiceActorVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
 import { decodeServiceEvaluatedCommandRow } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
+import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
 import {
   reservationWorkEvaluations,
@@ -31,12 +37,14 @@ import {
   resetRecordReservationWork,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { observeSessionCommands } from '../observeSessionCommands.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { extendedReservationsV1 } from './extendedReservationsV1.ts';
 import { extendedReservationsV2 } from './extendedReservationsV2.ts';
 import { historicalReservationsV1 } from './historicalReservationsV1.ts';
 import { historicalReservationsV2 } from './historicalReservationsV2.ts';
+import { operatorV1 } from './operatorV1.ts';
 import { extensionInputs, replayEvaluationsPath } from './reservationsV2.ts';
 import config, { system } from './system.ts';
 
@@ -270,6 +278,332 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   );
 }, 20_000);
 
+const actor = {
+  kind: 'actor',
+  actorName: 'operator',
+  actorVersion: 1,
+  claims: { userId: 'one', department: 'billing' },
+  nodeId: 'node_original',
+  sessionName: 'operator',
+  pushIndex: 1,
+} as const;
+
+const serviceKey = {
+  systemId: getInstanceSystemId(),
+  serviceName: 'reservations',
+};
+const serviceV2 = { ...serviceKey, serviceVersion: 2 };
+const operatorKey = {
+  ...serviceV2,
+  actorName: actor.actorName,
+  actorVersion: actor.actorVersion,
+  userId: actor.claims.userId,
+};
+
+async function openServiceReservations() {
+  await runtime.runPromise(
+    readRpcEnvelope(await env.SYSTEM_REPO.getByName('system').initialize()),
+  );
+  return {
+    source: Effect.runSync(getServiceChain({ key: serviceKey })),
+    repo: historicalRepo(),
+  };
+}
+
+async function observeOperator(nodeId: string, serviceVersion = 2) {
+  const key = { ...operatorKey, serviceVersion };
+  const history = await runtime.runPromise(
+    getServiceActorVersionChain({ key }),
+  );
+  const { claimsSchema, contracts, exposedModels } = operatorV1;
+  const lock = makeServiceSessionLock({
+    kind: 'service',
+    ...key,
+    sessionName: actor.sessionName,
+    claimsSchema,
+    models: exposedModels,
+    modelNames: ['reservation'],
+    contracts,
+  });
+  return observeSessionCommands(
+    await history.fetch('https://actor/socket', {
+      headers: {
+        Upgrade: 'websocket',
+        'x-zerospin-service-name': serviceKey.serviceName,
+        'x-zerospin-service-version': String(serviceVersion),
+        'x-zerospin-session-name': actor.sessionName,
+        'x-zerospin-service-session-lock': JSON.stringify(lock),
+        'x-zerospin-claims': JSON.stringify(actor.claims),
+        'x-zerospin-producer': JSON.stringify(null),
+      },
+    }),
+    {
+      nodeId,
+      serviceIndex: 0,
+      dispositionChainHash: genesisDispositionChainHash(),
+    },
+  );
+}
+
+const performReservationWorkInput = {
+  ...actor,
+  serviceName: serviceKey.serviceName,
+  serviceVersion: 2,
+  commandName: 'performReservationWork',
+  contractVersion: 1,
+};
+const firstSlot = JSON.stringify({
+  mode: 'externalExtension',
+  reservationId: 'rsv_a',
+  expiresAt: 7,
+});
+const sameSlot = JSON.stringify({
+  mode: 'externalExtension',
+  reservationId: 'rsv_b',
+  expiresAt: 7,
+});
+
+/*
+ * 1. Race two Sessions for one unique slot.
+ * 2. Check atomic rollback at the losing position.
+ * 3. Advance the Chain and inspect both live Sessions.
+ */
+historical(
+  'finalizes one Service slot conflict and resolves only the losing Session with its failure',
+  async () => {
+    const { source, repo } = await openServiceReservations();
+    using first = await observeOperator(actor.nodeId);
+    using second = await observeOperator('node_peer');
+    // Hold dispatch so the Chain's outbox proves exactly which work survived.
+    vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'enqueueInvocation',
+    ).mockResolvedValue(
+      await Effect.runPromise(
+        makeWorkerRpcEnvelope(
+          Effect.fail(makeZerospinError('external-invocation-invalid')),
+        ),
+      ),
+    );
+    // 1 — Neither producer sees the other's result before submitting.
+    const firstRequest = { ...performReservationWorkInput, payload: firstSlot };
+    const secondRequest = {
+      ...performReservationWorkInput,
+      nodeId: 'node_peer',
+      payload: sameSlot,
+    };
+    const admissions = await Promise.all([
+      source.admitFromServiceNode({ commands: [firstRequest] }),
+      source.admitFromServiceNode({ commands: [secondRequest] }),
+    ]);
+    for (const reply of admissions) {
+      expect(reply.result).toMatchObject({
+        _tag: 'Success',
+        success: [{ _tag: 'Admitted' }],
+      });
+    }
+    expect((await source.executeCommandsThrough(2)).result).toMatchObject({
+      _tag: 'Success',
+    });
+    // 2 — Only the earlier admission keeps its writes and outgoing work.
+    const winner = await runtime.runPromise(
+      readRpcEnvelope(await repo.awaitEvaluatedCommand({ serviceIndex: 1 })),
+    );
+    const loser = await runtime.runPromise(
+      readRpcEnvelope(await repo.awaitEvaluatedCommand({ serviceIndex: 2 })),
+    );
+    expect(winner.outcome.result._tag).toBe('Success');
+    assert(winner.kind === 'actor' && loser.kind === 'actor');
+    const loserSlot = loser.nodeId === actor.nodeId ? 'slt_rsv_a' : 'slt_rsv_b';
+    const conflict = {
+      code: 'operation-unique-conflict',
+      extra: {
+        modelName: 'reservationSlot',
+        operationName: 'create',
+        resourceId: loserSlot,
+      },
+    };
+    expect(loser).toMatchObject({
+      outcome: {
+        result: {
+          _tag: 'Failure',
+          failure: conflict,
+        },
+      },
+      operations: [],
+    });
+    expect(await rows(source, 'externalOperationOutbox')).toMatchObject([
+      { parentCommandId: winner.id },
+    ]);
+    const firstWon = winner.nodeId === actor.nodeId;
+    const [winningSession, losingSession] = firstWon
+      ? [first, second]
+      : [second, first];
+    const winnerId = firstWon ? 'rsv_a' : 'rsv_b';
+
+    expect(await readMaterialization(repo)).toMatchObject({
+      resources: [{ id: winnerId }],
+      head: [
+        { serviceIndex: 2, dispositionChainHash: loser.dispositionChainHash },
+      ],
+    });
+    expect(await rows(repo, 'reservationSlot')).toMatchObject([
+      { id: `slt_${winnerId}` },
+    ]);
+
+    // 3 — A later command advances both Sessions past the private refusal.
+    const next = await source.admitFromServiceNode({
+      commands: [
+        {
+          ...performReservationWorkInput,
+          pushIndex: 2,
+          payload: JSON.stringify({
+            mode: 'externalExtension',
+            reservationId: 'rsv_next',
+            expiresAt: 8,
+          }),
+        },
+      ],
+    });
+    expect(next.result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(3)).result._tag).toBe(
+      'Success',
+    );
+    expect(
+      (await repo.awaitEvaluatedCommand({ serviceIndex: 3 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: { result: { _tag: 'Success' } } },
+    });
+    for (const session of [first, second]) {
+      await expect.poll(() => session.commands.length).toBe(3);
+    }
+    expect(
+      losingSession.commands.filter(row => row.id === loser.id),
+    ).toMatchObject([
+      {
+        pushIndex: 1,
+        failure: conflict,
+        delta: { upserted: [], deleted: [] },
+      },
+    ]);
+    expect(winningSession.commands[1]).toMatchObject({
+      id: loser.id,
+      failure: null,
+    });
+    expect(winningSession.commands[1]).not.toHaveProperty('pushIndex');
+  },
+  20_000,
+);
+
+/*
+ * 1. Commit both commands on V1.
+ * 2. Replay them under stricter V2 constraints.
+ * 3. Check the original outcome and private resolutions.
+ */
+historical(
+  'keeps the V1 Service success private when V2 rejects its replay',
+  async () => {
+    const { source, repo } = await openServiceReservations();
+    using origin = await observeOperator(actor.nodeId, 1);
+    using receiving = await observeOperator(actor.nodeId);
+    // 1 — V1 allows both reservations.
+    const command = { ...performReservationWorkInput, serviceVersion: 1 };
+    const admissions = await source.admitFromServiceNode({
+      commands: [
+        { ...command, payload: firstSlot },
+        { ...command, pushIndex: 2, payload: sameSlot },
+      ],
+    });
+    expect(admissions.result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+      'Success',
+    );
+    const position = { serviceIndex: 2 };
+    const original = await runtime.runPromise(
+      readRpcEnvelope(await source.getServiceCommand(position)),
+    );
+    expect(original?.outcome?.result._tag).toBe('Success');
+
+    // 2 — V2 applies its own unique key when catching up.
+    using replay = await repo.replayCommandsFanoutSubscriber(serviceKey);
+    expect((await replay.catchup()).result._tag).toBe('Success');
+    const evaluated = await runtime.runPromise(
+      readRpcEnvelope(await repo.awaitEvaluatedCommand(position)),
+    );
+    expect(evaluated).toMatchObject({
+      id: original?.id,
+      operations: [],
+      outcome: {
+        finalizedAt: original?.outcome?.finalizedAt,
+        result: {
+          _tag: 'Failure',
+          failure: { code: 'operation-unique-conflict' },
+        },
+      },
+    });
+    expect(await readMaterialization(repo)).toMatchObject({
+      resources: [{ id: 'rsv_a' }],
+      head: [
+        {
+          serviceIndex: 2,
+          dispositionChainHash: evaluated.dispositionChainHash,
+        },
+      ],
+    });
+
+    // 3 — Only V1 returns the two original resolutions.
+    expect((await source.getServiceCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: original,
+    });
+    await expect.poll(() => receiving.commands.length).toBe(2);
+    await expect.poll(() => origin.commands.length).toBe(2);
+    expect(origin.commands).toMatchObject([
+      { pushIndex: 1, failure: null },
+      { id: original?.id, pushIndex: 2, failure: null },
+    ]);
+    expect(receiving.commands.map(row => [row.pushIndex, row.failure])).toEqual(
+      [
+        [undefined, null],
+        [undefined, null],
+      ],
+    );
+  },
+  20_000,
+);
+
+historical(
+  'leaves the admitted Service command pending when the publication insert fails',
+  async () => {
+    const { source, repo } = await openServiceReservations();
+    await runInDurableObject(repo, ({ db }) => {
+      db.run(sql`CREATE TRIGGER reject_publication BEFORE INSERT ON serviceVersionChainOutbox
+      BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: serviceVersionChainOutbox.serviceIndex'); END`);
+    });
+    const reply = await source.admitFromServiceNode({
+      commands: [{ ...performReservationWorkInput, payload: firstSlot }],
+    });
+    expect(reply.result._tag).toBe('Success');
+    expect((await source.executeCommandsThrough(1)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-original-execution-defect' },
+    });
+    expect(
+      (await source.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { outcome: null, nodeId: actor.nodeId },
+    });
+    expect(await readMaterialization(repo)).toEqual({
+      head: [],
+      resources: [],
+    });
+    expect(await rows(repo, 'serviceVersionChainOutbox')).toEqual([]);
+    expect(await rows(source, 'externalOperationOutbox')).toEqual([]);
+  },
+);
+
 const replaySystem = makeSystem({
   name: 'historical-replay-domain',
   aggregates: {},
@@ -292,7 +626,7 @@ const retained = {
 
 const historicalRepo = () =>
   env.SERVICE_VERSION_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/2`,
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(serviceV2)),
   );
 
 historical(
@@ -336,6 +670,60 @@ historical(
         operationName: 'create',
       };
       expect(output).toMatchObject({ ...retained, operations: [create] });
+    });
+  },
+);
+
+historical(
+  'stops restoration on a conflicting create without replacing retained output',
+  async () => {
+    await runInDurableObject(historicalRepo(), async repo => {
+      const { db, key, repoAlarms, schema } = repo;
+      const replay = {
+        key,
+        commitWithRecovery: repoAlarms.commitWithRecovery,
+        serviceRelease: historicalReservationsV2,
+        mode: 'replay',
+      } as const;
+      const first = await runtime.runPromise(
+        materializeCommandTx(db, {
+          ...replay,
+          row: retained,
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, replaySystem)),
+      );
+      if (!first) expect.fail('Expected a committed reservation');
+      const row = { ...retained, id: 'cmd_restore' as const, serviceIndex: 2 };
+      const retainedCommand = {
+        ...row,
+        operations: first.operations,
+        dispositionChainHash: advanceDispositionChainHash({
+          previousDispositionChainHash: first.dispositionChainHash,
+          serviceIndex: row.serviceIndex,
+          commandId: row.id,
+          outcome: row.outcome,
+        }),
+      };
+      const before = db.select().from(schema.serviceVersionChainOutbox).all();
+      const exit = await runtime.runPromise(
+        materializeCommandTx(db, { ...replay, row, retainedCommand }).pipe(
+          Effect.exit,
+        ),
+      );
+      if (exit._tag !== 'Failure') expect.fail('Restored conflicting output');
+      expect(exit.cause.reasons, Cause.pretty(exit.cause)).toMatchObject([
+        { _tag: 'Fail', error: { code: 'operation-unique-conflict' } },
+      ]);
+      expect(db.select().from(schema.materializationHead).get()).toMatchObject({
+        serviceIndex: 1,
+        dispositionChainHash: first.dispositionChainHash,
+      });
+      expect(db.select().from(schema.serviceVersionChainOutbox).all()).toEqual(
+        before,
+      );
+      expect(db.select().from(reservation.drizzleSchema).all()).toMatchObject([
+        { id: 'rsv_historical', expiresAt: 12 },
+      ]);
     });
   },
 );
@@ -473,15 +861,6 @@ historical.each([
   },
 );
 
-const actor = {
-  kind: 'actor',
-  actorName: 'operator',
-  actorVersion: 1,
-  claims: { userId: 'one', department: 'billing' },
-  nodeId: 'node_original',
-  sessionName: 'operator',
-  pushIndex: 1,
-} as const;
 historical.each([
   ['Service name', { serviceName: 'other' }, invalidSource],
   ['Service version', { serviceVersion: 2 }, invalidSource],
