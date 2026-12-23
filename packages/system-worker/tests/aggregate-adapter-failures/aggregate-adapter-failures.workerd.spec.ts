@@ -33,7 +33,15 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 // oxlint-disable-next-line eslint/no-restricted-imports -- Canonical replay observes the actual Game provider.
 import { ChooseComputerMove } from '../../../../examples/tic-tac-toe/src/chooseComputerMove.ts';
@@ -62,7 +70,6 @@ import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
 import { readAggregateExternalAttempts } from './aggregateExternalProbeControls.ts';
 import type { GameReplayWriter } from './gameReplayWriter.ts';
-import { probeAggregateReservationWorkDefinitionV1 as aggregateExternalProbeDefinition1 } from './probeAggregateReservationWorkDefinitionV1.ts';
 import config, {
   payment,
   pinnedOlderConfig,
@@ -110,322 +117,340 @@ afterEach(async () => {
   await reset();
 });
 
-testPinnedOwners(
-  'replays an ordinary payment continuation across independently pinned Aggregate owner Workers',
-  async () => {
-    const { system: pinnedSystem } = pinnedStableConfig();
-    const systemId = getInstanceSystemId();
-    const olderSystem = pinnedOlderConfig().system;
-    const systemRepo = env.PINNED_SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system: olderSystem }),
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system: pinnedSystem }),
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect((await systemRepo.initialize()).result._tag).toBe('Success');
+const recovery = { timeout: 5_000 };
+const release = { aggregateName: 'account', aggregateVersion: 1 };
+const success = { result: { _tag: 'Success' } };
 
-    const olderIdentity = Schema.decodeUnknownSync(OwnerReleaseIdentitySchema)(
+beforeEach(async () => {
+  if (!isWorkerdProject('aggregate-adapter-failures-pinned')) {
+    await Effect.runPromise(
+      readRpcEnvelope(
+        await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
+          spec: makeSystemSpec({ system }),
+        }),
+      ),
+    );
+  }
+});
+
+const checkout = {
+  aggregateName: 'checkout',
+  aggregateId: 'acc_pinned_payment',
+  aggregateVersion: 2,
+} as const;
+
+async function pinnedCheckout() {
+  const systemId = getInstanceSystemId();
+  const { aggregateId, aggregateName } = checkout;
+  const key = { systemId, aggregateName, aggregateId };
+  const path = `${systemId}/${aggregateId}/${aggregateName}`;
+  const olderSystem = pinnedOlderConfig().system;
+  const pinnedSystem = pinnedStableConfig().system;
+  const systemRepo = env.PINNED_SYSTEM_REPO.getByName('system');
+  for (const spec of [
+    makeSystemSpec({ system: olderSystem }),
+    makeSystemSpec({ system: pinnedSystem }),
+  ]) {
+    await Effect.runPromise(
+      readRpcEnvelope(await systemRepo.registerSystemSpec({ spec })),
+    );
+  }
+  await Effect.runPromise(readRpcEnvelope(await systemRepo.initialize()));
+  const chain = env.PINNED_AGGREGATE_CHAIN.getByName('ac_' + path);
+  const older = env.PINNED_OLDER_REPO.getByName('avr_' + path + '/1');
+  const newer = env.PINNED_NEWER_REPO.getByName('avr_' + path + '/2');
+  const olderHistory = env.PINNED_OLDER_AGGREGATE_VERSION_CHAIN.getByName(
+    'avc_' + path + '/1',
+  );
+  const newerHistory = env.PINNED_NEWER_AGGREGATE_VERSION_CHAIN.getByName(
+    'avc_' + path + '/2',
+  );
+  const destination = env.PINNED_SERVICE_CHAIN.getByName(
+    'sc_' + systemId + '/reservations',
+  );
+  const readChain = async (aggregateIndex: number) =>
+    Effect.runPromise(
+      readRpcEnvelope(await chain.getAggregateCommand({ aggregateIndex })),
+    );
+  const readDestination = async (serviceIndex: number) =>
+    Effect.runPromise(
+      readRpcEnvelope(await destination.getServiceCommand({ serviceIndex })),
+    );
+  return {
+    olderSystem,
+    pinnedSystem,
+    chain,
+    older,
+    newer,
+    olderHistory,
+    newerHistory,
+    readChain,
+    readDestination,
+    key,
+  };
+}
+
+async function readHistory(
+  history: ReturnType<
+    typeof env.PINNED_OLDER_AGGREGATE_VERSION_CHAIN.getByName
+  >,
+  aggregateIndex: number,
+) {
+  return Effect.runPromise(
+    readRpcEnvelope(await history.getEvaluatedCommand({ aggregateIndex })),
+  );
+}
+
+async function readRows(
+  repo:
+    | ReturnType<typeof env.PINNED_OLDER_REPO.getByName>
+    | ReturnType<typeof env.PINNED_AGGREGATE_CHAIN.getByName>,
+  tableName: string,
+) {
+  const rows = Schema.Struct({
+    _tag: Schema.Literal('Success'),
+    success: Schema.Struct({
+      rows: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+    }),
+  });
+  return Schema.decodeUnknownSync(Schema.Struct({ result: rows }))(
+    await repo.getRepoTableRows({ tableName }),
+  ).result.success.rows;
+}
+
+async function providerCalls() {
+  return (await env.PINNED_PROVIDER.list({ prefix: 'provider/' })).objects.map(
+    object => object.key,
+  );
+}
+
+testPinnedOwners(
+  'replays one payment across pinned owners without repeating the provider or reservation',
+  async () => {
+    const owners = await pinnedCheckout();
+    const { chain, older, newer } = owners;
+    const { systemId, aggregateName } = owners.key;
+    const decode = Schema.decodeUnknownSync(OwnerReleaseIdentitySchema);
+    const first = decode(
       await env.PINNED_OLDER_OWNER.getOwnerReleaseIdentity(),
     );
-    const newerIdentity = Schema.decodeUnknownSync(OwnerReleaseIdentitySchema)(
+    const second = decode(
       await env.PINNED_NEWER_OWNER.getOwnerReleaseIdentity(),
     );
-    expect(olderIdentity).toMatchObject({
+    expect(first).toMatchObject({
       systemId,
-      release: { aggregateName: 'checkout', aggregateVersion: 1 },
+      release: { aggregateName, aggregateVersion: 1 },
     });
-    expect(newerIdentity).toMatchObject({
+    expect(second).toMatchObject({
       systemId,
-      release: { aggregateName: 'checkout', aggregateVersion: 2 },
+      release: { aggregateName, aggregateVersion: 2 },
     });
-    expect(olderIdentity.versionId).not.toBe(newerIdentity.versionId);
-    expect(pinnedSystem.aggregates.checkout.releases[1].external).toEqual({});
+    expect(first.versionId).not.toBe(second.versionId);
+    expect(
+      owners.pinnedSystem.aggregates.checkout.releases[1].external,
+    ).toEqual({});
 
-    const aggregateId = 'acc_pinned_payment';
-    const aggregateName = 'checkout';
-    const path = systemId + '/' + aggregateId + '/' + aggregateName;
-    const chain = env.PINNED_AGGREGATE_CHAIN.getByName('ac_' + path);
-    const older = env.PINNED_OLDER_REPO.getByName('avr_' + path + '/1');
-    const newer = env.PINNED_NEWER_REPO.getByName('avr_' + path + '/2');
-    const olderHistory = env.PINNED_OLDER_AGGREGATE_VERSION_CHAIN.getByName(
-      'avc_' + path + '/1',
-    );
-    const newerHistory = env.PINNED_NEWER_AGGREGATE_VERSION_CHAIN.getByName(
-      'avc_' + path + '/2',
-    );
-    const destination = env.PINNED_SERVICE_CHAIN.getByName(
-      'sc_' + systemId + '/reservations',
-    );
     const paymentId = 'pay_pinned';
-    const admitNewer = (
-      commandName: string,
-      payload: object = {},
-      contractVersion = 1,
-    ) =>
-      chain.admitDirectSystemCommand({
-        command: {
-          aggregateId,
-          aggregateName,
-          aggregateVersion: 2,
-          commandName,
-          contractVersion,
-          kind: 'system',
-          payload: JSON.stringify(payload),
-        },
-      });
-    const readChain = async (aggregateIndex: number) =>
-      (await chain.getAggregateCommand({ aggregateIndex })).result;
-
-    // A recovery alarm can take a full second before any pending delivery starts.
-    const recoveryWindow = { timeout: 5_000 };
-    const parent = (await admitNewer('requestPayment', { paymentId })).result;
-    expect(parent).toMatchObject({
-      _tag: 'Success',
-      success: { aggregateIndex: 1 },
+    const parent = await chain.admitDirectSystemCommand({
+      command: {
+        ...checkout,
+        kind: 'system',
+        commandName: 'requestPayment',
+        contractVersion: 1,
+        payload: JSON.stringify({ paymentId }),
+      },
     });
+    expect(parent.result).toMatchObject({ success: { aggregateIndex: 1 } });
     expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
     await expect
-      .poll(() => readChain(2), recoveryWindow)
+      .poll(() => owners.readChain(2), recovery)
       .toMatchObject({
-        _tag: 'Success',
-        success: {
-          kind: 'system',
-          commandName: 'recordPayment',
-          contractVersion: 2,
-          aggregateVersion: 2,
-          outcome: { result: { _tag: 'Success' } },
-        },
+        kind: 'system',
+        commandName: 'recordPayment',
+        contractVersion: 2,
+        aggregateVersion: 2,
+        outcome: success,
       });
-    const child = await readChain(2);
-    if (
-      child._tag !== 'Success' ||
-      child.success === null ||
-      child.success.payload === null
-    ) {
-      expect.fail(
-        'Expected AggregateChain to retain the ordinary payment command',
-      );
-    }
-    expect(JSON.parse(child.success.payload)).toEqual({
+    const child = await owners.readChain(2);
+    assert(child?.payload);
+    expect(JSON.parse(child.payload)).toEqual({
       paymentId,
       providerDecision: 'declined',
     });
-
-    const readDestination = async (serviceIndex: number) =>
-      (await destination.getServiceCommand({ serviceIndex })).result;
     await expect
-      .poll(() => readDestination(1), recoveryWindow)
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          commandName: 'createReservation',
-          outcome: { result: { _tag: 'Success' } },
-        },
-      });
-    const firstDestination = await readDestination(1);
-    const providerCalls = () =>
-      env.PINNED_PROVIDER.list({ prefix: 'provider/' });
-    expect((await providerCalls()).objects).toHaveLength(1);
-
-    expect(
-      (await admitNewer('requestPayment', { paymentId: 'pay_review' })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { aggregateIndex: 3 },
-    });
-    expect((await chain.executeCommandsThrough(3)).result._tag).toBe('Success');
+      .poll(() => owners.readDestination(1), recovery)
+      .toMatchObject({ commandName: 'createReservation', outcome: success });
+    const reservation = await owners.readDestination(1);
     await expect
-      .poll(() => readChain(4), recoveryWindow)
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          kind: 'system',
-          commandName: 'reviewPayment',
-          contractVersion: 1,
-          aggregateVersion: 2,
-        },
-      });
-    expect(
-      (await newer.awaitEvaluatedCommand({ aggregateIndex: 4 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { outcome: { result: { _tag: 'Success' } } },
-    });
-    for (const [parentIndex, paymentId, commandName, contractVersion] of [
-      [5, 'pay_mapper_failure', 'recordPayment', 2],
-      [7, 'pay_review_mapper_failure', 'reviewPayment', 1],
-    ] as const) {
-      const aggregateIndex = parentIndex + 1;
-      expect(
-        (await admitNewer('requestPayment', { paymentId })).result,
-      ).toMatchObject({
-        _tag: 'Success',
-        success: { aggregateIndex: parentIndex },
-      });
-      const parent = (
-        await newer.awaitEvaluatedCommand({ aggregateIndex: parentIndex })
-      ).result;
-      if (parent._tag !== 'Success') {
-        expect.fail('Payment request did not finalize');
-      }
-      const request = parent.success.operations[0];
-      if (request?.operationName !== 'external') {
-        expect.fail('Payment request did not retain an external operation');
-      }
-
-      await expect
-        .poll(() => readChain(aggregateIndex), recoveryWindow)
-        .toMatchObject({
-          _tag: 'Success',
-          success: {
-            externalOrigin: {
-              parentCommandId: parent.success.id,
-              operationIndex: request.operationIndex,
-            },
-            commandName,
-            contractVersion,
-            aggregateVersion: 2,
-            payload: null,
-            outcome: {
-              result: {
-                _tag: 'Failure',
-                failure: { code: 'external-continuation-payload-failed' },
-              },
-            },
-          },
-        });
-      const failedChild = await readChain(aggregateIndex);
-      if (failedChild._tag !== 'Success' || failedChild.success === null) {
-        expect.fail('AggregateChain lost the failed child');
-      }
-      expect(
-        (await older.awaitEvaluatedCommand({ aggregateIndex })).result._tag,
-      ).toBe('Success');
-      for (const history of [olderHistory, newerHistory]) {
-        await expect
-          .poll(
-            async () =>
-              (await history.getEvaluatedCommand({ aggregateIndex })).result,
-            recoveryWindow,
-          )
-          .toMatchObject({
-            _tag: 'Success',
-            success: {
-              externalOrigin: {
-                parentCommandId: parent.success.id,
-                operationIndex: request.operationIndex,
-              },
-              commandName,
-              contractVersion,
-              payload: null,
-              outcome: failedChild.success.outcome,
-              operations: [],
-            },
-          });
-      }
-    }
-    const { objects: firstCalls } = await providerCalls();
-    expect(firstCalls).toHaveLength(4);
-    await expect
-      .poll(
-        async () =>
-          (await olderHistory.getEvaluatedCommand({ aggregateIndex: 2 }))
-            .result,
-        recoveryWindow,
-      )
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          id: child.success.id,
-          outcome: { result: { _tag: 'Success' } },
-        },
-      });
-    await expect
-      .poll(
-        async () =>
-          (await olderHistory.getEvaluatedCommand({ aggregateIndex: 4 }))
-            .result,
-        recoveryWindow,
-      )
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          commandName: 'reviewPayment',
-          outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'aggregate-contract-unsupported' },
-            },
-          },
-        },
-      });
-
-    const paymentTable = getTableName(payment.drizzleSchema);
+      .poll(() => readHistory(owners.olderHistory, 2), recovery)
+      .toMatchObject({ id: child.id, outcome: success });
     for (const [repo, decision] of [
       [older, 'adapted-declined'],
       [newer, 'declined'],
     ] as const) {
       expect(
-        await repo.getRepoTableRows({ tableName: paymentTable }),
-      ).toMatchObject({
-        result: {
-          _tag: 'Success',
-          success: {
-            rows: [expect.objectContaining({ id: paymentId, decision })],
+        await readRows(repo, getTableName(payment.drizzleSchema)),
+      ).toMatchObject([{ id: paymentId, decision }]);
+      expect(await readRows(repo, 'materializationHead')).toMatchObject([
+        { aggregateIndex: 2 },
+      ]);
+    }
+    expect(await providerCalls()).toHaveLength(1);
+    expect(await owners.readDestination(1)).toEqual(reservation);
+    expect(await owners.readDestination(2)).toBeNull();
+  },
+  30_000,
+);
+
+testPinnedOwners.each([
+  {
+    paymentId: 'pay_mapper_failure',
+    commandName: 'recordPayment',
+    contractVersion: 2,
+  },
+  {
+    paymentId: 'pay_review_mapper_failure',
+    commandName: 'reviewPayment',
+    contractVersion: 1,
+  },
+])(
+  'publishes $commandName mapper failure on both pinned owners',
+  async ({ paymentId, commandName, contractVersion }) => {
+    const owners = await pinnedCheckout();
+    const { chain, older, newer } = owners;
+    const admission = await chain.admitDirectSystemCommand({
+      command: {
+        ...checkout,
+        kind: 'system',
+        commandName: 'requestPayment',
+        contractVersion: 1,
+        payload: JSON.stringify({ paymentId }),
+      },
+    });
+    expect(admission.result).toMatchObject({ success: { aggregateIndex: 1 } });
+    const parent = await Effect.runPromise(
+      readRpcEnvelope(await newer.awaitEvaluatedCommand({ aggregateIndex: 1 })),
+    );
+    const request = parent.operations[0];
+    assert(request?.operationName === 'external');
+    const expected = {
+      externalOrigin: {
+        parentCommandId: parent.id,
+        operationIndex: request.operationIndex,
+      },
+      commandName,
+      contractVersion,
+      aggregateVersion: 2,
+      payload: null,
+    };
+    await expect
+      .poll(() => owners.readChain(2), recovery)
+      .toMatchObject({
+        ...expected,
+        outcome: {
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'external-continuation-payload-failed' },
           },
         },
       });
-      expect(
-        await repo.getRepoTableRows({ tableName: 'materializationHead' }),
-      ).toMatchObject({
-        result: {
-          _tag: 'Success',
-          success: { rows: [expect.objectContaining({ aggregateIndex: 8 })] },
+    const child = await owners.readChain(2);
+    assert(child?.outcome);
+    expect(
+      (await older.awaitEvaluatedCommand({ aggregateIndex: 2 })).result._tag,
+    ).toBe('Success');
+    for (const history of [owners.olderHistory, owners.newerHistory]) {
+      await expect
+        .poll(() => readHistory(history, 2), recovery)
+        .toMatchObject({
+          ...expected,
+          id: child.id,
+          outcome: child.outcome,
+          operations: [],
+        });
+    }
+    expect(await providerCalls()).toHaveLength(1);
+    expect(await owners.readDestination(1)).toBeNull();
+  },
+  30_000,
+);
+
+testPinnedOwners(
+  'retains the review checkpoint during an adapter outage and rejects forged replay before resuming checkout',
+  async () => {
+    const owners = await pinnedCheckout();
+    const { chain, older, newer } = owners;
+    const address = { ...checkout, kind: 'system' } as const;
+    const request = await chain.admitDirectSystemCommand({
+      command: {
+        ...address,
+        commandName: 'requestPayment',
+        contractVersion: 1,
+        payload: '{"paymentId":"pay_review"}',
+      },
+    });
+    expect(request.result).toMatchObject({ success: { aggregateIndex: 1 } });
+    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+    const parent = await Effect.runPromise(
+      readRpcEnvelope(await newer.awaitEvaluatedCommand({ aggregateIndex: 1 })),
+    );
+    const operation = parent.operations[0];
+    assert(operation?.operationName === 'external');
+    await expect
+      .poll(() => owners.readChain(2), recovery)
+      .toMatchObject({
+        ...address,
+        externalOrigin: {
+          parentCommandId: parent.id,
+          operationIndex: operation.operationIndex,
+        },
+        commandName: 'reviewPayment',
+        contractVersion: 1,
+      });
+    expect(
+      (await newer.awaitEvaluatedCommand({ aggregateIndex: 2 })).result,
+    ).toMatchObject({ success: { outcome: success } });
+    await expect
+      .poll(() => readHistory(owners.olderHistory, 2), recovery)
+      .toMatchObject({
+        commandName: 'reviewPayment',
+        outcome: {
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'aggregate-contract-unsupported' },
+          },
         },
       });
-      for (const aggregateIndex of [1, 2, 3, 4]) {
-        expect(
-          (await repo.awaitEvaluatedCommand({ aggregateIndex })).result._tag,
-        ).toBe('Success');
-      }
-    }
+    await expect
+      .poll(() => readRows(chain, 'externalOperationOutbox'), recovery)
+      .toEqual([]);
+    const before = await readRows(older, 'materializationHead');
+    expect(before).toMatchObject([{ aggregateIndex: 2 }]);
     await env.PINNED_PROVIDER.put('replay-source-unavailable', '');
-    expect(
-      (await admitNewer('finishCheckout', { reason: 'completed' }, 2)).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { aggregateIndex: 9 },
+    const admission = await chain.admitDirectSystemCommand({
+      command: {
+        ...address,
+        commandName: 'finishCheckout',
+        contractVersion: 2,
+        payload: '{"reason":"completed"}',
+      },
     });
-    const pulled = await older.awaitEvaluatedCommand({ aggregateIndex: 9 });
+    expect(admission.result).toMatchObject({ success: { aggregateIndex: 3 } });
+    const pulled = await older.awaitEvaluatedCommand({ aggregateIndex: 3 });
     expect(pulled.result).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'aggregate-replay-adapter-failed' },
     });
+    expect(await readRows(older, 'materializationHead')).toEqual(before);
     const spans = pulled.telemetry.spans.map(span => span.name);
     expect(spans).toContain('FanoutQueue.getPage');
     expect(spans).not.toContain('AggregateChain.readAggregateCommand');
-
-    using replay = await older.replayCommandsFanoutSubscriber({
-      systemId,
-      aggregateId,
-      aggregateName,
-    });
-    const finalized = await readChain(9);
-    if (finalized._tag !== 'Success' || finalized.success?.outcome == null) {
-      expect.fail('Expected AggregateChain to have finalized position 9');
-    }
+    using replay = await older.replayCommandsFanoutSubscriber(owners.key);
+    const finalized = await owners.readChain(3);
+    assert(finalized?.outcome);
     const pushed = await replay.receive({
-      rows: [{ ...finalized.success, payload: '{"reason":"changed"}' }],
-      lastIndex: 9,
+      rows: [{ ...finalized, payload: '{"reason":"changed"}' }],
+      lastIndex: 3,
     });
     expect(pushed.result).toMatchObject({
       _tag: 'Failure',
@@ -434,207 +459,74 @@ testPinnedOwners(
     expect(pushed.telemetry.spans.map(span => span.name)).toContain(
       'AggregateChain.readAggregateCommand',
     );
-    expect(
-      await older.getRepoTableRows({ tableName: 'materializationHead' }),
-    ).toMatchObject({
-      result: { _tag: 'Success', success: { rows: [{ aggregateIndex: 8 }] } },
-    });
+    expect(await readRows(older, 'materializationHead')).toEqual(before);
     await env.PINNED_PROVIDER.delete('replay-source-unavailable');
+    const finish = { commandName: 'finishCheckout', outcome: success };
     expect(
-      (await older.awaitEvaluatedCommand({ aggregateIndex: 9 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: {
-        commandName: 'finishCheckout',
-        outcome: { result: { _tag: 'Success' } },
-      },
-    });
+      (await older.awaitEvaluatedCommand({ aggregateIndex: 3 })).result,
+    ).toMatchObject({ success: finish });
     for (const [repo, history] of [
-      [older, olderHistory],
-      [newer, newerHistory],
+      [older, owners.olderHistory],
+      [newer, owners.newerHistory],
     ] as const) {
-      expect(
-        await repo.getRepoTableRows({ tableName: 'materializationHead' }),
-      ).toMatchObject({
-        result: {
-          _tag: 'Success',
-          success: { rows: [expect.objectContaining({ aggregateIndex: 9 })] },
-        },
-      });
+      expect(await readRows(repo, 'materializationHead')).toMatchObject([
+        { aggregateIndex: 3 },
+      ]);
       await expect
-        .poll(
-          async () =>
-            (await history.getEvaluatedCommand({ aggregateIndex: 9 })).result,
-          recoveryWindow,
-        )
-        .toMatchObject({
-          _tag: 'Success',
-          success: {
-            commandName: 'finishCheckout',
-            outcome: { result: { _tag: 'Success' } },
-          },
-        });
+        .poll(() => readHistory(history, 3), recovery)
+        .toMatchObject(finish);
     }
-    expect((await providerCalls()).objects.map(object => object.key)).toEqual(
-      firstCalls.map(object => object.key),
-    );
-    expect(await readDestination(1)).toEqual(firstDestination);
-    expect(await readDestination(2)).toEqual({
-      _tag: 'Success',
-      success: null,
-    });
 
-    const pendingRequests = async () => {
-      const reply = await chain.getRepoTableRows({
-        tableName: 'externalOperationOutbox',
-      });
-      return Schema.decodeUnknownSync(
-        Schema.Struct({
-          result: Schema.Struct({
-            _tag: Schema.Literal('Success'),
-            success: Schema.Struct({
-              rows: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-            }),
-          }),
-        }),
-      )(reply).result.success.rows;
-    };
-    const nextIndex = 11;
-    expect(
-      (await admitNewer('requestPayment', { paymentId: 'pay_review' })).result,
-    ).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 10 } });
-    expect((await chain.executeCommandsThrough(10)).result._tag).toBe(
-      'Success',
-    );
-    const finalizedRequest = (
-      await newer.awaitEvaluatedCommand({ aggregateIndex: 10 })
-    ).result;
-    if (finalizedRequest._tag !== 'Success') {
-      expect.fail('The recovery request did not finalize');
-    }
-    const operation = finalizedRequest.success.operations[0];
-    if (operation?.operationName !== 'external') {
-      expect.fail('The recovery request did not retain its external operation');
-    }
-    await expect
-      .poll(() => readChain(nextIndex), { timeout: 4_000 })
-      .toMatchObject({
-        _tag: 'Success',
-        success: {
-          externalOrigin: {
-            parentCommandId: finalizedRequest.success.id,
-            operationIndex: operation.operationIndex,
-          },
-          aggregateVersion: 2,
-          commandName: 'reviewPayment',
-        },
-      });
-    expect(
-      (await newer.awaitEvaluatedCommand({ aggregateIndex: nextIndex })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { outcome: { result: { _tag: 'Success' } } },
-    });
-    await expect.poll(pendingRequests, recoveryWindow).toEqual([]);
-    const { objects: recoveryProviderCalls } = await providerCalls();
-    expect(recoveryProviderCalls).toHaveLength(5);
-    expect(Object.keys(olderSystem.aggregates.checkout.releases)).toEqual([
-      '1',
-    ]);
-    expect(
-      olderSystem.aggregates.checkout.releases[1].system.finishCheckout.next,
-    ).toBeUndefined();
-    expect(olderSystem.aggregates.checkout).not.toHaveProperty('agents');
+    expect(await providerCalls()).toHaveLength(1);
+    expect(await owners.readDestination(1)).toBeNull();
+  },
+  30_000,
+);
+
+testPinnedOwners(
+  'replays an Agent command on a pinned owner with no Agent declaration',
+  async () => {
+    const owners = await pinnedCheckout();
+    const { chain, key } = owners;
+    const original = owners.olderSystem.aggregates.checkout;
+    expect(Object.keys(original.releases)).toEqual(['1']);
+    expect(original.releases[1].system.finishCheckout.next).toBeUndefined();
+    expect(original).not.toHaveProperty('agents');
     const agentName = 'payment-reviewer';
     const agentVersion = 1;
     expect(
-      (
-        await chain.activateAgentVersion({
-          agentName,
-          agentVersion,
-        })
-      ).result._tag,
+      (await chain.activateAgentVersion({ agentName, agentVersion })).result
+        ._tag,
     ).toBe('Success');
-    const agentPayload = JSON.stringify({ reason: 'completed by Agent' });
-    expect(
-      (
-        await chain.admitFromAggregateAgentNode({
-          source: { systemId, aggregateName, aggregateId, agentName },
-          pushIndex: 1,
-          command: {
-            commandName: 'finishCheckout',
-            contractVersion: 2,
-            kind: 'agent',
-            agentName,
-            agentVersion: 1,
-            aggregateName,
-            aggregateId,
-            aggregateVersion: 2,
-            payload: agentPayload,
-          },
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect(
-      (await chain.executeCommandsThrough(nextIndex + 1)).result._tag,
-    ).toBe('Success');
-    for (const history of [newerHistory, olderHistory]) {
+    const command = {
+      kind: 'agent',
+      agentName,
+      agentVersion,
+      ...checkout,
+      commandName: 'finishCheckout',
+      contractVersion: 2,
+      payload: '{"reason":"completed by Agent"}',
+    } as const;
+    const admitted = await chain.admitFromAggregateAgentNode({
+      source: { ...key, agentName },
+      pushIndex: 1,
+      command,
+    });
+    expect(admitted.result._tag).toBe('Success');
+    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+    for (const history of [owners.newerHistory, owners.olderHistory]) {
       await expect
-        .poll(
-          async () =>
-            (
-              await history.getEvaluatedCommand({
-                aggregateIndex: nextIndex + 1,
-              })
-            ).result,
-          recoveryWindow,
-        )
+        .poll(() => readHistory(history, 1), recovery)
         .toMatchObject({
-          _tag: 'Success',
-          success: {
-            id: expect.stringMatching(
-              /^cmd_checkout_[0-9a-f]{8}-[0-9a-f]{4}-7/,
-            ),
-            pushIndex: 1,
-            commandName: 'finishCheckout',
-            contractVersion: 2,
-            payload: agentPayload,
-            kind: 'agent',
-            agentName,
-            agentVersion: 1,
-            aggregateVersion: 2,
-            outcome: { result: { _tag: 'Success' } },
-          },
+          ...command,
+          id: expect.stringMatching(/^cmd_checkout_[0-9a-f]{8}-[0-9a-f]{4}-7/),
+          pushIndex: 1,
+          outcome: success,
         });
     }
-    expect(await readChain(nextIndex + 2)).toEqual({
-      _tag: 'Success',
-      success: null,
-    });
-    expect(
-      (await admitNewer('finishCheckout', { reason: 'completed' }, 2)).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { aggregateIndex: nextIndex + 2 },
-    });
-    expect(
-      (await older.awaitEvaluatedCommand({ aggregateIndex: nextIndex + 2 }))
-        .result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: {
-        commandName: 'finishCheckout',
-        outcome: { result: { _tag: 'Success' } },
-      },
-    });
-    expect((await providerCalls()).objects.map(object => object.key)).toEqual(
-      recoveryProviderCalls.map(object => object.key),
-    );
-    expect(await readDestination(1)).toEqual(firstDestination);
-    expect(await readDestination(2)).toEqual({
-      _tag: 'Success',
-      success: null,
-    });
+    expect(await owners.readChain(2)).toBeNull();
+    expect(await providerCalls()).toEqual([]);
+    expect(await owners.readDestination(1)).toBeNull();
   },
   30_000,
 );
@@ -642,13 +534,6 @@ testPinnedOwners(
 testGameReplay(
   'replays saved Game positions through the newer writer without changing history or producing more external work',
   async () => {
-    expect(
-      (
-        await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
     const original = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/player.replay/game/2`,
     );
@@ -659,15 +544,24 @@ testGameReplay(
     expect((await parallel.awaitStartup()).result._tag).toBe('Success');
     const newCommandIds = vi.spyOn(shapeIds, 'makeIdFromAbbreviation');
     const chooser = vi.fn(() => Effect.succeed(4));
+    const release = system.aggregates.game.releases[2];
     const gameRows = shapeIds.makeDrizzleSchemaFromTable(
-      system.aggregates.game.releases[2].models.game.table,
+      release.models.game.table,
+    );
+    const positions = shapeIds.makeDrizzleSchemaFromTable(
+      release.models.savedPosition.table,
     );
     const source = await runInDurableObject(original, instance =>
       config.managedRuntime.runPromise(
         Effect.gen(function* () {
           const { db, schema, key } = instance;
           const { commitWithRecovery } = instance.repoAlarms;
-          const release = system.aggregates.game.releases[2];
+          const originalInput = {
+            commitWithRecovery,
+            aggregateRelease: release,
+            key,
+            mode: 'original',
+          } as const;
           const create: IAdmittedAggregateCommand = {
             id: 'cmd_game_create',
             aggregateName: 'game',
@@ -691,13 +585,10 @@ testGameReplay(
             outcome: null,
           };
           const created = yield* materializeCommandTx(db, {
-            commitWithRecovery,
+            ...originalInput,
             row: create,
-            aggregateRelease: release,
-            key,
-            mode: 'original',
           });
-          if (created === undefined) throw new Error('Game creation skipped');
+          assert(created, 'Game creation skipped');
 
           const x: IAdmittedAggregateCommand = {
             ...create,
@@ -728,16 +619,12 @@ testGameReplay(
               Effect.flatMap(operation =>
                 prepareAggregateExternalOperation({
                   aggregateRelease: release,
-
                   operationIndex: 1,
                   operation,
                 }),
               ),
             );
-          const outcome: IEvaluatedAggregateCommand['outcome'] = {
-            result: { _tag: 'Success', success: null },
-            finalizedAt: new Date(),
-          };
+          const outcome = replayOutcome;
           const retained: IEvaluatedAggregateCommand = {
             ...x,
             outcome,
@@ -756,35 +643,55 @@ testGameReplay(
             }),
           };
           newCommandIds.mockClear();
-          const restored = yield* materializeCommandTx(db, {
-            commitWithRecovery,
+          const replay = {
+            ...originalInput,
             row: { ...x, outcome },
-            aggregateRelease: release,
-            key,
             mode: 'replay',
+          } as const;
+          const beforeReplay = () => ({
+            ...readMaterialization(instance),
+            game: db.select().from(gameRows).all(),
+          });
+          const before = beforeReplay();
+          for (const changed of [
+            { id: 'cmd_other' as const },
+            { aggregateIndex: 3 },
+            { dispositionChainHash: '0'.repeat(64) },
+          ]) {
+            const error = yield* Effect.exit(
+              materializeCommandTx(db, {
+                ...replay,
+                retainedCommand: { ...retained, ...changed },
+              }),
+            );
+            expect(Exit.findError(error)).toMatchObject({
+              success: { code: 'aggregate-replay-history-mismatch' },
+            });
+            expect(beforeReplay()).toEqual(before);
+          }
+          const restored = yield* materializeCommandTx(db, {
+            ...replay,
             retainedCommand: retained,
           });
           expect(restored).toEqual(retained);
           expect(newCommandIds).not.toHaveBeenCalled();
 
+          const save = {
+            ...x,
+            id: 'cmd_game_old_save',
+            aggregateIndex: 3,
+            pushIndex: 3,
+            commandName: 'savePosition',
+            payload: JSON.stringify({
+              gameId: 'gam_replay',
+              positionId: 'pos_retained',
+            }),
+          } as const;
           const saved = yield* materializeCommandTx(db, {
-            commitWithRecovery,
-            row: {
-              ...x,
-              id: 'cmd_game_old_save',
-              aggregateIndex: 3,
-              pushIndex: 3,
-              commandName: 'savePosition',
-              payload: JSON.stringify({
-                gameId: 'gam_replay',
-                positionId: 'pos_retained',
-              }),
-            },
-            aggregateRelease: release,
-            key,
-            mode: 'original',
+            ...originalInput,
+            row: save,
           });
-          if (saved === undefined) throw new Error('Saved position skipped');
+          assert(saved, 'Saved position skipped');
           expect(saved.outcome.result._tag).toBe('Success');
           expect(saved.operations).toMatchObject([
             {
@@ -796,19 +703,17 @@ testGameReplay(
           ]);
 
           const continuation = yield* buildExternalContinuation(release, {
-            externalContractName: frozen.externalContractName,
-            externalContractVersion: frozen.externalContractVersion,
-            payload: frozen.payload,
+            ...frozen,
             externalOutcome: {
               _tag: 'Success',
               success: 4,
-              recordedAt: new Date(),
+              recordedAt: new Date(1_000),
             },
           });
           const { payload, failure, ...contract } = continuation;
           if (payload === null) throw failure;
           const observed = yield* materializeCommandTx(db, {
-            commitWithRecovery,
+            ...originalInput,
             row: {
               ...contract,
               payload,
@@ -824,12 +729,9 @@ testGameReplay(
               kind: 'system',
               outcome: null,
             },
-            aggregateRelease: release,
-            key,
-            mode: 'original',
           });
           const moved = yield* materializeCommandTx(db, {
-            commitWithRecovery,
+            ...originalInput,
             row: {
               ...x,
               id: 'cmd_game_original_x',
@@ -841,17 +743,8 @@ testGameReplay(
                 square: 1,
               }),
             },
-            aggregateRelease: release,
-            key,
-            mode: 'original',
           });
-          if (
-            restored === undefined ||
-            observed === undefined ||
-            moved === undefined
-          ) {
-            throw new Error('Game execution skipped');
-          }
+          assert(restored && observed && moved, 'Game execution skipped');
           expect(observed.outcome.result._tag).toBe('Success');
           expect(moved.operations).toMatchObject([
             { operationName: 'update', operationIndex: 0 },
@@ -874,16 +767,10 @@ testGameReplay(
           );
           expect(publication).toEqual(commands);
           return {
+            save,
             commands,
             resources: db.select().from(gameRows).all(),
-            positions: db
-              .select()
-              .from(
-                shapeIds.makeDrizzleSchemaFromTable(
-                  release.models.savedPosition.table,
-                ),
-              )
-              .all(),
+            positions: db.select().from(positions).all(),
             head: db.select().from(schema.materializationHead).all(),
           };
         }).pipe(Effect.provideService(ChooseComputerMove, chooser)),
@@ -907,11 +794,60 @@ testGameReplay(
       },
     ]);
     newCommandIds.mockClear();
-    const newSavedCommand = await parallel.replaySavedPosition({
+    const replayed = await parallel.replaySavedPosition({
       commands: source.commands,
-      resources: source.resources,
-      head: source.head,
+      save: {
+        ...source.save,
+        id: 'cmd_game_new_save',
+        aggregateVersion: 3,
+        actorVersion: 3,
+        aggregateIndex: 6,
+        pushIndex: 5,
+        contractVersion: 2,
+        payload: JSON.stringify({
+          gameId: 'gam_replay',
+          positionId: 'pos_reverse',
+        }),
+      },
     });
+    expect(replayed.commands).toHaveLength(source.commands.length);
+    expect(replayed.duplicates).toEqual([]);
+    expect(replayed.resources).toEqual(source.resources);
+    expect(replayed.head).toEqual(source.head);
+    expect(replayed.publication).toEqual(replayed.commands);
+    expect(
+      replayed.commands.flatMap(command =>
+        command.operations.map(operation => operation.operationName),
+      ),
+    ).toEqual(['create', 'update', 'create', 'update', 'update']);
+    expect(replayed.commands[2]?.operations).toMatchObject([
+      {
+        operationName: 'create',
+        modelName: 'savedPosition',
+        modelVersion: 2,
+        resourceId: 'pos_retained',
+      },
+    ]);
+    assert(replayed.retained);
+    expect(replayed.retained.id).toBe('pos_retained');
+    expect(
+      Schema.decodeUnknownSync(Schema.fromJsonString(SavedPositionContentV2))(
+        replayed.retained.content,
+      ),
+    ).toEqual({ board: 'X........', turn: 'O' });
+    const newSavedCommand = replayed.updated;
+    assert(newSavedCommand);
+    expect(newSavedCommand.outcome.result._tag).toBe('Success');
+    expect(replayed.positions).toMatchObject([
+      {
+        id: 'pos_retained',
+        content: JSON.stringify({ board: 'X........', turn: 'O' }),
+      },
+      {
+        id: 'pos_reverse',
+        content: JSON.stringify({ board: 'XX..O....', turn: 'O' }),
+      },
+    ]);
     await runInDurableObject(original, instance =>
       config.managedRuntime.runPromise(
         Effect.gen(function* () {
@@ -922,17 +858,16 @@ testGameReplay(
             dispositionChainHash: _hash,
             ...row
           } = newSavedCommand;
-          const reversed = yield* materializeCommandTx(db, {
-            commitWithRecovery,
+          const replay = {
             row,
-            aggregateRelease: system.aggregates.game.releases[2],
+            commitWithRecovery,
             key,
+            aggregateRelease: release,
             mode: 'replay',
             retainedCommand: null,
-          });
-          if (reversed === undefined) {
-            throw new Error('Reverse save replay skipped');
-          }
+          } as const;
+          const reversed = yield* materializeCommandTx(db, replay);
+          assert(reversed, 'Reverse save replay skipped');
           expect(reversed.outcome.result._tag).toBe('Success');
           expect(reversed.operations).toMatchObject([
             {
@@ -942,30 +877,14 @@ testGameReplay(
               resourceId: 'pos_reverse',
             },
           ]);
+          expect(yield* materializeCommandTx(db, replay)).toBeUndefined();
+          const savedPositions = db.select().from(positions).all();
+          expect(savedPositions).toHaveLength(2);
           expect(
-            yield* materializeCommandTx(db, {
-              commitWithRecovery,
-              row,
-              aggregateRelease: system.aggregates.game.releases[2],
-              key,
-              mode: 'replay',
-              retainedCommand: null,
-            }),
-          ).toBeUndefined();
-          const positions = db
-            .select()
-            .from(
-              shapeIds.makeDrizzleSchemaFromTable(
-                system.aggregates.game.releases[2].models.savedPosition.table,
-              ),
-            )
-            .all();
-          expect(positions).toHaveLength(2);
-          expect(
-            positions.find(position => position.id === 'pos_retained'),
+            savedPositions.find(position => position.id === 'pos_retained'),
           ).toEqual(source.positions[0]);
           expect(
-            positions.find(position => position.id === 'pos_reverse'),
+            savedPositions.find(position => position.id === 'pos_reverse'),
           ).toMatchObject({
             content: JSON.stringify({ board: 'XX..O....' }),
           });
@@ -980,13 +899,6 @@ testGameReplay(
 testFinishedGame(
   'saves finished Games with no next turn and refuses unavailable or differently claimed Games',
   async () => {
-    expect(
-      (
-        await env.SYSTEM_REPO.getByName('system').registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/player.finished/game/3`,
     );
@@ -996,6 +908,12 @@ testFinishedGame(
           const { db, key } = instance;
           const { commitWithRecovery } = instance.repoAlarms;
           const release = system.aggregates.game.releases[3];
+          const originalInput = {
+            commitWithRecovery,
+            aggregateRelease: release,
+            key,
+            mode: 'original',
+          } as const;
           const gameRows = shapeIds.makeDrizzleSchemaFromTable(
             release.models.game.table,
           );
@@ -1027,11 +945,8 @@ testFinishedGame(
             outcome: null,
           };
           const created = yield* materializeCommandTx(db, {
-            commitWithRecovery,
+            ...originalInput,
             row: create,
-            aggregateRelease: release,
-            key,
-            mode: 'original',
           });
           expect(created?.outcome.result._tag).toBe('Success');
           for (const { square, computerSquare } of [
@@ -1040,11 +955,9 @@ testFinishedGame(
             { square: 2, computerSquare: null },
           ]) {
             const current = db.select().from(gameRows).get();
-            if (current === undefined) {
-              throw new Error('Command-created Game is missing');
-            }
+            assert(current, 'Command-created Game is missing');
             const moved = yield* materializeCommandTx(db, {
-              commitWithRecovery,
+              ...originalInput,
               row: {
                 ...create,
                 id: `cmd_finished_x_${square}`,
@@ -1057,11 +970,8 @@ testFinishedGame(
                   square,
                 }),
               },
-              aggregateRelease: release,
-              key,
-              mode: 'original',
             });
-            if (moved === undefined) throw new Error('Game move skipped');
+            assert(moved, 'Game move skipped');
             expect(moved.outcome.result._tag).toBe('Success');
             const external = moved.operations.find(
               operation => operation.operationName === 'external',
@@ -1070,23 +980,19 @@ testFinishedGame(
               expect(external).toBeUndefined();
               continue;
             }
-            if (external === undefined) {
-              throw new Error('Expected recorded O move');
-            }
+            assert(external, 'Expected recorded O move');
             const continuation = yield* buildExternalContinuation(release, {
-              externalContractName: external.externalContractName,
-              externalContractVersion: external.externalContractVersion,
-              payload: external.payload,
+              ...external,
               externalOutcome: {
                 _tag: 'Success',
                 success: computerSquare,
-                recordedAt: new Date(),
+                recordedAt: new Date(1_000),
               },
             });
             const { payload, failure, ...contract } = continuation;
             if (payload === null) throw failure;
             const observed = yield* materializeCommandTx(db, {
-              commitWithRecovery,
+              ...originalInput,
               row: {
                 ...contract,
                 payload,
@@ -1102,9 +1008,6 @@ testFinishedGame(
                 kind: 'system',
                 outcome: null,
               },
-              aggregateRelease: release,
-              key,
-              mode: 'original',
             });
             expect(observed?.outcome.result._tag).toBe('Success');
           }
@@ -1112,7 +1015,7 @@ testFinishedGame(
             board: 'XXXOO....',
           });
           const saved = yield* materializeCommandTx(db, {
-            commitWithRecovery,
+            ...originalInput,
             row: {
               ...create,
               id: 'cmd_finished_save',
@@ -1125,35 +1028,22 @@ testFinishedGame(
                 positionId: 'pos_finished',
               }),
             },
-            aggregateRelease: release,
-            key,
-            mode: 'original',
           });
           expect(saved?.outcome.result._tag).toBe('Success');
           const finished = db.select().from(positions).get();
-          if (finished === undefined) {
-            throw new Error('Finished saved position is missing');
-          }
+          assert(finished, 'Finished saved position is missing');
           expect(
             yield* Schema.decodeUnknownEffect(
               Schema.fromJsonString(SavedPositionContentV2),
             )(finished.content),
           ).toEqual({ board: 'XXXOO....', turn: null });
           const beforeRefusals = db.select().from(positions).all();
-          for (const { gameId, instanceId, positionId } of [
-            {
-              gameId: 'gam_missing',
-              instanceId: 'gam_missing',
-              positionId: 'pos_missing',
-            },
-            {
-              gameId: 'gam_finished',
-              instanceId: 'gam_other',
-              positionId: 'pos_wrong_claim',
-            },
-          ]) {
+          for (const [gameId, instanceId, positionId] of [
+            ['gam_missing', 'gam_missing', 'pos_missing'],
+            ['gam_finished', 'gam_other', 'pos_wrong_claim'],
+          ] as const) {
             const refused = yield* materializeCommandTx(db, {
-              commitWithRecovery,
+              ...originalInput,
               row: {
                 ...create,
                 id: `cmd_refuse_${positionId}`,
@@ -1161,279 +1051,263 @@ testFinishedGame(
                 pushIndex: ++pushIndex,
                 commandName: 'savePosition',
                 contractVersion: 2,
-                claims: {
-                  userId: 'player',
-                  aggregateId: key.aggregateId,
-                  instanceId,
-                },
+                claims: { ...create.claims, instanceId },
                 payload: JSON.stringify({ gameId, positionId }),
               },
-              aggregateRelease: release,
-              key,
-              mode: 'original',
             });
             expect(refused?.outcome.result).toMatchObject({
               _tag: 'Failure',
               failure: { code: 'game-unavailable' },
             });
+            expect(refused?.operations).toEqual([]);
+            expect(db.select().from(positions).all()).toEqual(beforeRefusals);
           }
-          expect(db.select().from(positions).all()).toEqual(beforeRefusals);
         }),
       ),
     );
   },
 );
 
+const replayOutcome = {
+  finalizedAt: new Date(1_000),
+  result: { _tag: 'Success', success: null },
+} as const;
+const replayInput = {
+  id: 'cmd_replay',
+  aggregateId: 'acc_replay',
+  aggregateName: 'account',
+  aggregateVersion: 1,
+  aggregateIndex: 1,
+  commandName: 'missingHere',
+  contractVersion: 1,
+  payload: '{}',
+  outcome: replayOutcome,
+} as const;
+const viewer = {
+  kind: 'actor',
+  actorName: 'viewer',
+  actorVersion: 1,
+  claims: { aggregateId: 'acc_replay', userId: 'one' },
+  nodeId: 'node_replay',
+  sessionName: 'viewer',
+  pushIndex: 1,
+} as const;
+
+function replayReleases() {
+  const repo = env.AGGREGATE_VERSION_REPO.getByName(
+    `avr_${getInstanceSystemId()}/acc_replay/account/2`,
+  );
+  const program = vi.fn(() => Effect.void);
+  const ordinary = { version: 1, payload: {}, program } as const;
+  const afterRefusal = makeAggregateContractRelease(
+    defineAggregateContract('afterRefusal'),
+    ordinary,
+  );
+  const missingHere = makeAggregateContractRelease(
+    defineAggregateContract('missingHere'),
+    ordinary,
+  );
+  const lineage = defineAggregateContract('lineage');
+  const local = makeAggregateContractRelease(lineage, ordinary);
+  const original = makeAggregateContractRelease(lineage, {
+    ...ordinary,
+    version: 2,
+  });
+  const { db, authentication } =
+    system.aggregates.account.releases[1].actors.viewer;
+  const actor = { db, authentication, exposedModels: {}, selections: {} };
+  const sourceViewer = makeAggregateActorRelease(
+    { name: 'viewer' },
+    {
+      ...actor,
+      version: 1,
+      contracts: { afterRefusal },
+    },
+  );
+  const localViewer = makeAggregateActorRelease(
+    { name: 'viewer' },
+    {
+      ...actor,
+      version: 2,
+      contracts: {},
+    },
+  );
+  const account = { name: 'account' } as const;
+  const refuseReplay = makeAggregateContractRelease(
+    defineAggregateContract('refuseReplay'),
+    {
+      version: 1,
+      payload: { phase: primitives.text() },
+      failures: { refused: ContractError.schema({ code: 'replay-refused' }) },
+      program: () => Effect.void,
+    },
+  );
+  const replayV2 = upgradeAggregateContractRelease(refuseReplay, {
+    version: 2,
+    guard: ({ payload, failures }) =>
+      payload.phase === 'guard'
+        ? failures.refused.make({ message: 'Guard refused replay' })
+        : Effect.void,
+    program: ({ failures }) =>
+      failures.refused.make({ message: 'Program refused replay' }),
+  });
+  const source = makeAggregateRelease(account, {
+    version: 1,
+    models: {},
+    actors: { viewer: sourceViewer },
+    system: { afterRefusal, missingHere, lineage: original, refuseReplay },
+  });
+  const aggregateRelease = makeAggregateRelease(account, {
+    version: 2,
+    rebuildFrom: source,
+    models: {},
+    actors: { viewer: localViewer },
+    system: { afterRefusal, lineage: local, refuseReplay: replayV2 },
+  });
+  const localSystem = makeSystem({
+    name: 'replay-resolution',
+    aggregates: { account: { releases: { 1: source, 2: aggregateRelease } } },
+  });
+  return { repo, program, aggregateRelease, localSystem };
+}
+
+function readMaterialization({ db, schema }: AggregateVersionRepo) {
+  return {
+    head: db.select().from(schema.materializationHead).all(),
+    outbox: db.select().from(schema.aggregateVersionChainOutbox).all(),
+  };
+}
+
 testAccountV2.each([
-  'missing',
-  'actor',
-  'lineage',
-  'source',
-  'payload',
-  'claims',
-  'provenance',
+  { name: 'missing local contract', source: { kind: 'system' } },
+  {
+    name: 'removed Actor contract',
+    source: { ...viewer, commandName: 'afterRefusal' },
+  },
+  {
+    name: 'unsupported lineage',
+    source: { kind: 'system', commandName: 'lineage', contractVersion: 2 },
+  },
 ] as const)(
-  'retains Aggregate support refusals and preserves unresolved replay failures: %s',
-  async scenario => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
-    const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      `avr_${getInstanceSystemId()}/acc_replay/account/2`,
-    );
-    const actorCommand =
-      scenario === 'actor' ||
-      scenario === 'claims' ||
-      scenario === 'provenance';
-    const missingCommand =
-      scenario === 'missing' || scenario === 'source' || scenario === 'payload';
-    let programExecutions = 0;
-    const ordinarySource = makeAggregateContractRelease(
-      defineAggregateContract('replayCommand'),
-      {
-        version: scenario === 'lineage' ? 2 : 1,
-        payload: {},
-        program: () =>
-          Effect.sync(() => {
-            programExecutions += 1;
-          }),
-      },
-    );
-    const afterRefusal = makeAggregateContractRelease(
-      defineAggregateContract('afterRefusal'),
-      {
-        version: 1,
-        payload: {},
-        program: () => Effect.void,
-      },
-    );
-    const localContract = actorCommand
-      ? ordinarySource
-      : makeAggregateContractRelease(defineAggregateContract('replayCommand'), {
-          version: 1,
-          payload: {},
-          program: () =>
-            Effect.sync(() => {
-              programExecutions += 1;
-            }),
-        });
-    const declaredActor = system.aggregates.account.releases[1].actors.viewer;
-    const actorProps = {
-      db: declaredActor.db,
-      authentication: declaredActor.authentication,
-      exposedModels: {},
-      selections: {},
-    };
-    const sourceActor = makeAggregateActorRelease(
-      { name: 'viewer' },
-      {
-        ...actorProps,
-        version: 1,
-        contracts: { replayCommand: ordinarySource },
-      },
-    );
-    const localActor = makeAggregateActorRelease(
-      { name: 'viewer' },
-      {
-        ...actorProps,
-        version: 2,
-        contracts: {},
-      },
-    );
-    const sourceRelease = makeAggregateRelease(
-      { name: 'account' },
-      {
-        version: 1,
-        models: {},
-        actors: actorCommand ? { viewer: sourceActor } : {},
-        system:
-          scenario === 'source'
-            ? { afterRefusal }
-            : { replayCommand: ordinarySource, afterRefusal },
-      },
-    );
-    const contracts: Readonly<
-      Record<string, typeof localContract | typeof afterRefusal>
-    > = missingCommand
-      ? { afterRefusal }
-      : { replayCommand: localContract, afterRefusal };
-    const aggregateRelease = makeAggregateRelease(
-      { name: 'account' },
-      {
-        version: 2,
-        rebuildFrom: sourceRelease,
-        models: {},
-        actors: actorCommand ? { viewer: localActor } : {},
-        system: contracts,
-      },
-    );
-    const localSystem = makeSystem({
-      name: 'replay-resolution',
-      aggregates: {
-        account: {
-          releases: { 1: sourceRelease, 2: aggregateRelease },
-        },
-      },
-    });
-    const command: IAdmittedAggregateCommand = {
-      id: 'cmd_replay',
-      commandName: 'replayCommand',
-      contractVersion: ordinarySource.version,
-      payload: scenario === 'payload' ? '{"unexpected":' : '{}',
-      aggregateName: 'account',
-      aggregateId: 'acc_replay',
-      aggregateVersion: 1,
-      aggregateIndex: 1,
-      ...(actorCommand
-        ? {
-            kind: 'actor',
-            actorName: 'viewer',
-            actorVersion: scenario === 'provenance' ? 99 : 1,
-            claims: {
-              aggregateId: 'acc_replay',
-              userId: scenario === 'claims' ? 42 : 'one',
-            },
-            nodeId: 'node_replay',
-            sessionName: 'viewer',
-            pushIndex: 1,
-          }
-        : { kind: 'system' }),
-      outcome: {
-        finalizedAt: new Date(1_000),
-        result: { _tag: 'Success', success: null },
-      },
-    };
-    const exit = await runInDurableObject(repo, instance =>
-      config.managedRuntime.runPromise(
-        materializeCommandTx(instance.db, {
-          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
-          row: command,
-          aggregateRelease,
-          key: instance.key,
-          mode: 'replay',
-          retainedCommand: null,
-        }).pipe(Effect.provideService(System, localSystem), Effect.exit),
-      ),
-    );
-    expect(programExecutions).toBe(0);
-    if (
-      scenario === 'missing' ||
-      scenario === 'actor' ||
-      scenario === 'lineage'
-    ) {
-      expect(Exit.isSuccess(exit)).toBe(true);
-      if (!Exit.isSuccess(exit) || exit.value === undefined) {
-        throw new Error('Support refusal was not retained');
-      }
-      const refused = exit.value;
-      expect(refused).toMatchObject({
-        operations: [],
-        outcome: {
-          finalizedAt: command.outcome?.finalizedAt,
-          result: {
-            _tag: 'Failure',
-            failure: {
-              code: 'aggregate-contract-unsupported',
-            },
-          },
+  'retains a replay refusal for $name and advances',
+  async ({ source }) => {
+    const { repo, program, aggregateRelease, localSystem } = replayReleases();
+    await runInDurableObject(repo, async instance => {
+      const {
+        db,
+        key,
+        repoAlarms: { commitWithRecovery },
+      } = instance;
+      const replay = {
+        key,
+        commitWithRecovery,
+        aggregateRelease,
+        mode: 'replay',
+        retainedCommand: null,
+      } as const;
+      const row = { ...replayInput, ...source };
+      const refused = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, { ...replay, row }).pipe(
+          Effect.provideService(System, localSystem),
+        ),
+      );
+      expect(program).not.toHaveBeenCalled();
+      assert(refused);
+      expect(refused.operations).toEqual([]);
+      expect(refused.outcome).toMatchObject({
+        finalizedAt: row.outcome.finalizedAt,
+        result: {
+          _tag: 'Failure',
+          failure: { code: 'aggregate-contract-unsupported' },
         },
       });
-      await runInDurableObject(repo, async instance => {
-        expect(
-          instance.db.select().from(instance.schema.materializationHead).all(),
-        ).toMatchObject([
+      expect(readMaterialization(instance)).toMatchObject({
+        head: [
           {
             aggregateIndex: 1,
             dispositionChainHash: refused.dispositionChainHash,
           },
-        ]);
-        expect(
-          instance.db
-            .select()
-            .from(instance.schema.aggregateVersionChainOutbox)
-            .all(),
-        ).toHaveLength(1);
-        const next: IAdmittedAggregateCommand = {
-          id: 'cmd_after_refusal',
-          commandName: 'afterRefusal',
-          contractVersion: 1,
-          payload: '{}',
-          aggregateName: 'account',
-          aggregateVersion: 1,
-          aggregateId: 'acc_replay',
-          aggregateIndex: 2,
-          kind: 'system',
-          outcome: {
-            result: { _tag: 'Success', success: null },
-            finalizedAt: new Date(2_000),
+        ],
+        outbox: [{ id: row.id }],
+      });
+      const next = await config.managedRuntime.runPromise(
+        materializeCommandTx(db, {
+          ...replay,
+          row: {
+            ...replayInput,
+            kind: 'system',
+            id: 'cmd_next',
+            aggregateIndex: 2,
+            commandName: 'afterRefusal',
           },
-        };
-        const evaluated = await config.managedRuntime.runPromise(
-          materializeCommandTx(instance.db, {
-            commitWithRecovery: instance.repoAlarms.commitWithRecovery,
-            row: next,
-            aggregateRelease,
-            key: instance.key,
-            mode: 'replay',
-            retainedCommand: null,
-          }).pipe(Effect.provideService(System, localSystem)),
-        );
-        expect(evaluated?.outcome.result._tag).toBe('Success');
-        expect(
-          instance.db.select().from(instance.schema.materializationHead).all(),
-        ).toMatchObject([{ aggregateIndex: 2 }]);
-      });
-      return;
-    }
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      const reason = exit.cause.reasons[0];
-      expect(
-        reason !== undefined && Cause.isFailReason(reason)
-          ? reason.error
-          : undefined,
-      ).toMatchObject({
-        code:
-          scenario === 'source'
-            ? 'actor-contract-lineage-unsupported'
-            : scenario === 'payload'
-              ? 'decode-command-payload-failed'
-              : scenario === 'claims'
-                ? 'command-claims-unsupported'
-                : 'actor-version-unsupported',
-      });
-    }
-    expect(
-      await runInDurableObject(repo, ({ db, schema }) => ({
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.aggregateVersionChainOutbox).all(),
-      })),
-    ).toEqual({ head: [], outbox: [] });
+        }).pipe(Effect.provideService(System, localSystem)),
+      );
+      expect(next?.outcome.result._tag).toBe('Success');
+      expect(program).toHaveBeenCalledOnce();
+      expect(readMaterialization(instance).head).toMatchObject([
+        { aggregateIndex: 2 },
+      ]);
+    });
+  },
+);
+
+const systemInput = { kind: 'system' } as const;
+testAccountV2.each([
+  [
+    'source contract',
+    { ...systemInput, commandName: 'unknown' },
+    'actor-contract-lineage-unsupported',
+  ],
+  [
+    'payload',
+    { ...systemInput, payload: '{"unexpected":' },
+    'decode-command-payload-failed',
+  ],
+  ['unexposed contract', viewer, 'actor-contract-lineage-unsupported'],
+  [
+    'malformed claims',
+    { ...viewer, claims: { ...viewer.claims, userId: 42 } },
+    'command-claims-unsupported',
+  ],
+  [
+    'foreign claims',
+    { ...viewer, claims: { ...viewer.claims, aggregateId: 'acc_other' } },
+    'aggregate-command-scope-mismatch',
+  ],
+  [
+    'actor version',
+    { ...viewer, actorVersion: 99 },
+    'actor-version-unsupported',
+  ],
+  [
+    'actor name',
+    { ...viewer, actorName: 'absent' },
+    'actor-version-unsupported',
+  ],
+] as const)(
+  'stops replay before publication on invalid %s',
+  async (_, change, code) => {
+    const { repo, program, aggregateRelease, localSystem } = replayReleases();
+    await runInDurableObject(repo, async instance => {
+      const row = { ...replayInput, ...change };
+      const before = readMaterialization(instance);
+      const exit = await config.managedRuntime.runPromise(
+        materializeCommandTx(instance.db, {
+          key: instance.key,
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+          row,
+          aggregateRelease,
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, localSystem), Effect.exit),
+      );
+      assert(Exit.isFailure(exit));
+      expect(exit.cause.reasons).toMatchObject([
+        { _tag: 'Fail', error: { code } },
+      ]);
+      expect(program).not.toHaveBeenCalled();
+      expect(readMaterialization(instance)).toEqual(before);
+    });
   },
 );
 
@@ -1441,12 +1315,7 @@ testAccountV1(
   'holds Aggregate release work from an undelivered assignment through the continuation outcome and its follow-on assignment',
   async () => {
     const catalog = env.SYSTEM_REPO.getByName('system');
-    await Effect.runPromise(
-      readRpcEnvelope(
-        await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }),
-      ),
-    );
-    const release = { aggregateName: 'account', aggregateVersion: 1 };
+
     const aggregateId = 'acc_follow_on';
     const repoName = `ac_${getInstanceSystemId()}/${aggregateId}/account`;
     const chain = env.AGGREGATE_CHAIN.getByName(repoName);
@@ -1497,7 +1366,7 @@ testAccountV1(
         },
       });
       expect(admitted.result).toMatchObject({ success: { aggregateIndex: 1 } });
-      const recovery = { timeout: 5_000 };
+
       await expect.poll(() => enqueues.mock.calls.length, recovery).toBe(1);
       const first = enqueues.mock.calls[0]![0];
       const decision = await retire();
@@ -1588,17 +1457,17 @@ testAccountV1(
   },
 );
 
-testAccountV1(
-  'rejects unavailable Aggregate invocation input on its pinned release and retains it for recovery',
-  async () => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
+testAccountV1.each([
+  [
+    'contract version',
+    2,
+    { reservationId: 'rsv_wrong_version' },
+    /^external-operation-definition-unavailable$/u,
+  ],
+  ['missing payload key', 1, {}, /Missing key\s+at \["reservationId"\]/u],
+] as const)(
+  'retains an unavailable pinned Aggregate invocation for retry: %s',
+  async (_, externalContractVersion, payload, expectedFailure) => {
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/acc_invalid/account/1`,
     );
@@ -1610,69 +1479,44 @@ testAccountV1(
         waitUntil.call(state, promise);
       };
       try {
-        for (const [
+        const parentCommandId = 'cmd_invalid';
+        const enqueueIndex = 1;
+        const assignment = {
           enqueueIndex,
           parentCommandId,
+          operationIndex: 0,
           externalContractVersion,
           payload,
-          expectedFailure,
-        ] of [
-          [
-            1,
-            'cmd_wrong_version',
-            2,
-            { reservationId: 'rsv_wrong_version' },
-            /^external-operation-definition-unavailable$/u,
-          ],
-          [
-            2,
-            'cmd_bad_payload',
-            1,
-            {},
-            /Missing key\s+at \["reservationId"\]/u,
-          ],
-        ] as const) {
-          const assignment = {
-            enqueueIndex,
-            parentCommandId,
-            operationIndex: 0,
-            externalContractVersion,
-            payload,
-            externalContractName: 'probeAggregateReservationWork',
-            parentAggregateIndex: 1,
-          };
-          expect((await instance.enqueueInvocation(assignment)).result).toEqual(
-            {
-              _tag: 'Success',
-              success: { acknowledgedEnqueueIndex: enqueueIndex },
-            },
-          );
-          await instance.onAlarm();
-          const work = await Promise.allSettled(pending.splice(0));
-          expect(work).toContainEqual(
-            expect.objectContaining({
-              status: 'rejected',
-              reason: expect.objectContaining({
-                message: expect.stringMatching(expectedFailure),
-              }),
+          externalContractName: 'probeAggregateReservationWork',
+          parentAggregateIndex: 1,
+        } as const;
+        expect((await instance.enqueueInvocation(assignment)).result).toEqual({
+          _tag: 'Success',
+          success: { acknowledgedEnqueueIndex: enqueueIndex },
+        });
+        await instance.onAlarm();
+        const work = await Promise.allSettled(pending);
+        expect(work).toContainEqual(
+          expect.objectContaining({
+            status: 'rejected',
+            reason: expect.objectContaining({
+              message: expect.stringMatching(expectedFailure),
             }),
-          );
-          const row = instance.db
-            .select()
-            .from(instance.schema.externalInvocations)
-            .orderBy(instance.schema.externalInvocations.enqueueIndex)
-            .all()
-            .at(-1);
-          if (!row) expect.fail('Expected the retained invocation');
-          expect(row).toMatchObject({
-            parentCommandId,
-            operationIndex: 0,
-            status: 'running',
-            externalOutcome: null,
-            submission: null,
-          });
-          expect(JSON.parse(row.assignment)).toEqual(assignment);
-        }
+          }),
+        );
+        const row = instance.db
+          .select()
+          .from(instance.schema.externalInvocations)
+          .get();
+        assert(row);
+        expect(row).toMatchObject({
+          parentCommandId,
+          operationIndex: 0,
+          status: 'running',
+          externalOutcome: null,
+          submission: null,
+        });
+        expect(JSON.parse(row.assignment)).toEqual(assignment);
         expect(await state.storage.getAlarm()).not.toBeNull();
         expect(await readAggregateExternalAttempts()).toEqual([]);
       } finally {
@@ -1685,14 +1529,6 @@ testAccountV1(
 testAccountV1.each(['accept', 'refuse'] as const)(
   'records the ordinary continuation guard and program outcome: %s',
   async admission => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/acc_external/account/1`,
     );
@@ -1738,18 +1574,13 @@ testAccountV1.each(['accept', 'refuse'] as const)(
         account: { releases: { 1: aggregateRelease } },
       },
     });
-    const command: IAdmittedAggregateCommand = {
-      id: 'cmd_claims_free',
+    const command = {
+      ...replayInput,
       commandName: 'continueWithoutActor',
-      contractVersion: 1,
-      payload: '{}',
-      aggregateName: 'account',
       aggregateId: 'acc_external',
-      aggregateVersion: 1,
-      aggregateIndex: 1,
       kind: 'system',
       outcome: null,
-    };
+    } as const;
     const result = await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
@@ -1774,9 +1605,7 @@ testAccountV1.each(['accept', 'refuse'] as const)(
       });
       expect(executions).toEqual(['guard', 'program']);
     }
-    expect(result).toMatchObject({
-      kind: 'system',
-    });
+    expect(result).toMatchObject({ kind: 'system', operations: [] });
     expect(result).not.toHaveProperty('claims');
   },
 );
@@ -1784,79 +1613,13 @@ testAccountV1.each(['accept', 'refuse'] as const)(
 testAccountV2.each(['guard', 'program'] as const)(
   'retains an evaluated Aggregate %s refusal and advances replay',
   async phase => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
-    const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      `avr_${getInstanceSystemId()}/acc_refused/account/2`,
-    );
-    const sourceContract = makeAggregateContractRelease(
-      defineAggregateContract('refuseReplay'),
-      {
-        version: 1,
-        payload: {},
-        failures: { refused: ContractError.schema({ code: 'replay-refused' }) },
-        program: () => Effect.void,
-      },
-    );
-    const localContract = upgradeAggregateContractRelease(sourceContract, {
-      version: 2,
-      guard: ({ failures }) =>
-        phase === 'guard'
-          ? failures.refused.make({ message: 'Guard refused replay' })
-          : Effect.void,
-      program: ({ failures }) =>
-        failures.refused.make({ message: 'Program refused replay' }),
-    });
-    const sourceRelease = makeAggregateRelease(
-      { name: 'account' },
-      {
-        version: 1,
-        models: {},
-        actors: {},
-        system: { refuseReplay: sourceContract },
-        external: {},
-      },
-    );
-    const aggregateRelease = makeAggregateRelease(
-      { name: 'account' },
-      {
-        version: 2,
-        rebuildFrom: sourceRelease,
-        models: {},
-        actors: {},
-        system: { refuseReplay: localContract },
-        external: {},
-      },
-    );
-    const localSystem = makeSystem({
-      name: 'replay-refusals',
-      aggregates: {
-        account: {
-          releases: { 1: sourceRelease, 2: aggregateRelease },
-        },
-      },
-    });
-    const command: IAdmittedAggregateCommand = {
-      id: 'cmd_refused',
-      commandName: 'refuseReplay',
-      contractVersion: 1,
-      payload: '{}',
-      aggregateName: 'account',
-      aggregateId: 'acc_refused',
-      aggregateVersion: 1,
-      aggregateIndex: 1,
+    const { repo, localSystem, aggregateRelease } = replayReleases();
+    const command = {
+      ...replayInput,
       kind: 'system',
-      outcome: {
-        finalizedAt: new Date(1_000),
-        result: { _tag: 'Success', success: null },
-      },
-    };
+      commandName: 'refuseReplay',
+      payload: JSON.stringify({ phase }),
+    } as const;
     const result = await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
@@ -1878,10 +1641,7 @@ testAccountV2.each(['guard', 'program'] as const)(
       },
     });
     expect(result?.operations).toEqual([]);
-    const state = await runInDurableObject(repo, ({ db, schema }) => ({
-      head: db.select().from(schema.materializationHead).all(),
-      outbox: db.select().from(schema.aggregateVersionChainOutbox).all(),
-    }));
+    const state = await runInDurableObject(repo, readMaterialization);
     expect(state.head).toMatchObject([{ aggregateIndex: 1 }]);
     expect(state.outbox.map(row => JSON.parse(row.outcome))).toEqual([
       JSON.parse(JSON.stringify(result?.outcome)),
@@ -1889,269 +1649,139 @@ testAccountV2.each(['guard', 'program'] as const)(
   },
 );
 
-for (const failure of [
-  'missing',
-  'failed',
-  'invalid',
-  'async',
-  'refused',
+for (const [name, adapter, code] of [
+  ['missing', {}, 'contract-payload-adapter-missing'],
+  [
+    'failed',
+    {
+      down: () =>
+        Effect.fail(makeZerospinError('contract-down-adapter-refused')),
+    },
+    'contract-payload-adapter-failed',
+  ],
+  [
+    'invalid',
+    { down: () => Effect.succeed({ value: 1.5 }) },
+    'contract-payload-adapter-output-invalid',
+  ],
+  [
+    'async',
+    { down: () => Effect.promise(() => Promise.resolve({ value: 0 })) },
+    null,
+  ],
+  [
+    'refused',
+    {
+      down: () => Effect.succeed<typeof DownAdapterRefused>(DownAdapterRefused),
+    },
+    'contract-down-adapter-refused',
+  ],
 ] as const) {
-  testAccountV1.each(['original', 'replay'] as const)(
-    `handles Aggregate ${failure} payload adaptation during %s execution`,
-    async mode => {
-      const systemRepo = env.SYSTEM_REPO.getByName('system');
-      expect(
-        (
-          await systemRepo.registerSystemSpec({
-            spec: makeSystemSpec({ system }),
-          })
-        ).result._tag,
-      ).toBe('Success');
+  testAccountV1.each([
+    { mode: 'original', aggregateVersion: 1, outcome: null },
+    { mode: 'replay', aggregateVersion: 2, outcome: replayOutcome },
+  ] as const)(
+    `handles ${name} Aggregate payload adaptation during $mode execution`,
+    async ({ mode, aggregateVersion, outcome }) => {
       const repo = env.AGGREGATE_VERSION_REPO.getByName(
         `avr_${getInstanceSystemId()}/acc_adapter/account/1`,
       );
-      let programExecutions = 0;
-      const contract = makeAggregateContractRelease(
+      const program = vi.fn(() => Effect.void);
+      const adaptPayload = makeAggregateContractRelease(
         defineAggregateContract('adaptPayload'),
         {
           version: 1,
           payload: { value: primitives.integer() },
-          program: () =>
-            Effect.sync(() => {
-              programExecutions += 1;
-            }),
+          program,
         },
       );
-      upgradeAggregateContractRelease(contract, {
-        version: 2,
-        ...(failure === 'missing'
-          ? {}
-          : {
-              down: () =>
-                failure === 'refused'
-                  ? Effect.succeed(DownAdapterRefused)
-                  : failure === 'failed'
-                    ? Effect.fail(
-                        makeZerospinError('contract-down-adapter-refused'),
-                      )
-                    : failure === 'invalid'
-                      ? Effect.succeed({ value: 1.5 })
-                      : Effect.promise(() => Promise.resolve({ value: 0 })),
-            }),
-      });
+      upgradeAggregateContractRelease(adaptPayload, { version: 2, ...adapter });
       const aggregateRelease = makeAggregateRelease(
         { name: 'account' },
-        {
-          version: 1,
-          models: {},
-          actors: {},
-          system: { adaptPayload: contract },
-          external: {},
-        },
+        { version: 1, models: {}, actors: {}, system: { adaptPayload } },
       );
       const localSystem = makeSystem({
         name: 'adapter-failures',
-        aggregates: {
-          account: { releases: { 1: aggregateRelease } },
-        },
+        aggregates: { account: { releases: { 1: aggregateRelease } } },
       });
-      const command: IAdmittedAggregateCommand = {
-        id: 'cmd_adapter',
+      const row = {
+        ...replayInput,
+        aggregateId: 'acc_adapter',
         commandName: 'adaptPayload',
         contractVersion: 2,
         payload: '{"value":0}',
-        aggregateName: 'account',
-        aggregateId: 'acc_adapter',
-        aggregateVersion: mode === 'replay' ? 2 : 1,
-        aggregateIndex: 1,
         kind: 'system',
-        outcome:
-          mode === 'replay'
-            ? {
-                finalizedAt: new Date(1_000),
-                result: { _tag: 'Success', success: null },
-              }
-            : null,
-      };
-      const exit = await runInDurableObject(repo, instance =>
-        config.managedRuntime.runPromise(
-          materializeCommandTx(instance.db, {
-            commitWithRecovery: instance.repoAlarms.commitWithRecovery,
-            row: command,
-            aggregateRelease,
-            key: instance.key,
-            ...(mode === 'original'
-              ? { mode }
-              : { mode, retainedCommand: null }),
-          }).pipe(Effect.provideService(System, localSystem), Effect.exit),
-        ),
-      );
-      if (failure === 'refused' && mode === 'replay') {
-        if (!Exit.isSuccess(exit) || exit.value === undefined) {
-          expect.fail('Expected a retained release-local refusal');
-        }
-        expect(exit.value.outcome.result).toMatchObject({
-          _tag: 'Failure',
-          failure: { code: 'aggregate-contract-unsupported' },
-        });
-        expect(exit.value.operations).toEqual([]);
-        expect(programExecutions).toBe(0);
-        const next = await runInDurableObject(repo, instance =>
-          config.managedRuntime.runPromise(
-            materializeCommandTx(instance.db, {
-              commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+        aggregateVersion,
+        outcome,
+      } as const;
+      await runInDurableObject(repo, async instance => {
+        const {
+          db,
+          key,
+          repoAlarms: { commitWithRecovery },
+        } = instance;
+        const input = { key, commitWithRecovery, aggregateRelease };
+        const execution =
+          mode === 'original' ? { mode } : { mode, retainedCommand: null };
+        const exit = await config.managedRuntime.runPromise(
+          materializeCommandTx(db, { ...input, row, ...execution }).pipe(
+            Effect.provideService(System, localSystem),
+            Effect.exit,
+          ),
+        );
+        expect(program).not.toHaveBeenCalled();
+        if (name === 'refused' && mode === 'replay') {
+          assert(Exit.isSuccess(exit) && exit.value);
+          expect(exit.value.outcome.result).toMatchObject({
+            _tag: 'Failure',
+            failure: { code: 'aggregate-contract-unsupported' },
+          });
+          expect(exit.value.operations).toEqual([]);
+          const next = await config.managedRuntime.runPromise(
+            materializeCommandTx(db, {
+              ...input,
+              mode,
+              retainedCommand: null,
               row: {
-                ...command,
+                ...row,
                 id: 'cmd_after_refusal',
                 contractVersion: 1,
                 aggregateIndex: 2,
               },
-              aggregateRelease,
-              key: instance.key,
-              mode: 'replay',
-              retainedCommand: null,
             }).pipe(Effect.provideService(System, localSystem)),
-          ),
-        );
-        expect(next?.outcome.result._tag).toBe('Success');
-        expect(programExecutions).toBe(1);
-        expect(
-          await runInDurableObject(repo, ({ db, schema }) =>
-            db.select().from(schema.materializationHead).all(),
-          ),
-        ).toMatchObject([{ aggregateIndex: 2 }]);
-        return;
-      }
-      expect(Exit.isFailure(exit)).toBe(true);
-      if (Exit.isFailure(exit) && failure === 'async') {
-        expect(
-          exit.cause.reasons.some(
-            reason =>
-              Cause.isDieReason(reason) &&
-              Cause.isAsyncFiberError(reason.defect),
-          ),
-        ).toBe(true);
-      }
-      if (Exit.isFailure(exit) && failure !== 'async') {
-        const reason = exit.cause.reasons[0];
-        expect(
-          reason !== undefined && Cause.isFailReason(reason)
-            ? reason.error
-            : undefined,
-        ).toMatchObject({
-          code:
-            failure === 'refused'
-              ? 'contract-down-adapter-refused'
-              : failure === 'missing'
-                ? 'contract-payload-adapter-missing'
-                : failure === 'failed'
-                  ? 'contract-payload-adapter-failed'
-                  : 'contract-payload-adapter-output-invalid',
-        });
-      }
-      expect(programExecutions).toBe(0);
-      expect(
-        await runInDurableObject(repo, ({ db, schema }) => ({
-          head: db.select().from(schema.materializationHead).all(),
-          outbox: db.select().from(schema.aggregateVersionChainOutbox).all(),
-        })),
-      ).toEqual({ head: [], outbox: [] });
+          );
+          expect(next?.outcome.result._tag).toBe('Success');
+          expect(program).toHaveBeenCalledOnce();
+          expect(readMaterialization(instance).head).toMatchObject([
+            { aggregateIndex: 2 },
+          ]);
+          return;
+        }
+        assert(Exit.isFailure(exit));
+        if (code === null) {
+          expect(
+            exit.cause.reasons.some(
+              reason =>
+                Cause.isDieReason(reason) &&
+                Cause.isAsyncFiberError(reason.defect),
+            ),
+          ).toBe(true);
+        } else {
+          expect(exit.cause.reasons).toMatchObject([
+            { _tag: 'Fail', error: { code } },
+          ]);
+        }
+        expect(readMaterialization(instance)).toEqual({ head: [], outbox: [] });
+      });
     },
   );
 }
 
 describeOutbox?.('Aggregate external operation outbox', () => {
   let source: ReturnType<typeof env.AGGREGATE_CHAIN.getByName>;
-  const original = {
-    commandName: 'dispatchWork',
-    contractVersion: 1,
-    payload: JSON.stringify({
-      reservationId: 'rsv_parent',
-      expiresAt: 60_000,
-      aggregateId: 'acc_destination',
-    }),
-    aggregateName: 'account',
-    aggregateId: 'acc_external',
-    aggregateVersion: 1,
-    kind: 'actor',
-    actorName: 'viewer',
-    actorVersion: 1,
-    claims: { aggregateId: 'acc_external', userId: 'one' },
-    nodeId: 'node_aggregate_external',
-    sessionName: 'viewer',
-    pushIndex: 1,
-  } as const;
-  const prepareParent = () =>
-    runInDurableObject(source, async ({ db, key }, { storage }) => {
-      // This trusted internal admission proves retained input, not Actor authorization.
-      const admitted = await config.managedRuntime.runPromise(
-        makeTx('fixture.appendAggregateParent')(function* (
-          tx: ITx<typeof aggregateChainDbConfig>,
-        ) {
-          return yield* appendAggregateCommand(tx, original);
-        })(db),
-      );
-      const operations: Extract<
-        IEvaluatedAggregateCommand['operations'][number],
-        { operationName: 'external' }
-      >[] = [];
-      for (const operationIndex of [2, 7]) {
-        const prepared = await config.managedRuntime.runPromise(
-          aggregateExternalProbeDefinition1.externalOperation
-            .make({
-              payload: {
-                reservationId: `rsv_aggregate_${operationIndex}`,
-              },
-            })
-            .pipe(
-              Effect.flatMap(operation =>
-                prepareAggregateExternalOperation({
-                  aggregateRelease: system.aggregates.account.releases[1],
-
-                  operationIndex,
-                  operation,
-                }),
-              ),
-            ),
-        );
-        operations.push({
-          operationName: 'external',
-          operationIndex,
-          externalContractName: prepared.externalContractName,
-          externalContractVersion: prepared.externalContractVersion,
-          payload: prepared.payload,
-        });
-      }
-      await storage.deleteAlarm();
-      const outcome: IEvaluatedAggregateCommand['outcome'] = {
-        result: { _tag: 'Success', success: null },
-        finalizedAt: new Date('2026-10-23T12:00:00Z'),
-      };
-      const evaluated: IEvaluatedAggregateCommand = {
-        ...admitted,
-        outcome,
-        operations,
-        dispositionChainHash: advanceDispositionChainHash({
-          previousDispositionChainHash: genesisDispositionChainHash(),
-          aggregateIndex: admitted.aggregateIndex,
-          commandId: admitted.id,
-          outcome,
-        }),
-      };
-      expect(key.aggregateId).toBe(original.aggregateId);
-      return evaluated;
-    });
-
+  const destination = { ...release, aggregateId: 'acc_external' };
   beforeEach(async () => {
-    await reset();
     const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
     source = env.AGGREGATE_CHAIN.getByName(
       `ac_${getInstanceSystemId()}/acc_external/account`,
@@ -2195,13 +1825,13 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       });
       const parent = (await repo.awaitEvaluatedCommand({ aggregateIndex: 1 }))
         .result;
-      if (parent._tag !== 'Success') {
-        expect.fail('Expected the evaluated Aggregate parent');
-      }
+      assert(parent._tag === 'Success');
       const operation = parent.success.operations[0];
-      if (operation?.operationName !== 'external') {
-        expect.fail('Expected the parent to emit the probe');
-      }
+      assert(operation?.operationName === 'external');
+      const position = {
+        parentCommandId: parent.success.id,
+        operationIndex: operation.operationIndex,
+      };
       expect(parent.success.outcome.result._tag).toBe('Success');
       expect(call.result).toEqual({
         _tag: 'Success',
@@ -2209,14 +1839,9 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       });
       const reply = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
         .result;
-      if (reply._tag !== 'Success' || !reply.success) {
-        throw new Error('Expected the admitted Aggregate continuation');
-      }
+      assert(reply._tag === 'Success' && reply.success);
       expect(reply.success).toMatchObject({
-        externalOrigin: {
-          parentCommandId: parent.success.id,
-          operationIndex: operation.operationIndex,
-        },
+        externalOrigin: position,
         aggregateId,
         aggregateVersion: 1,
         commandName: 'recordAggregateProbe',
@@ -2227,15 +1852,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         outcome: { result: childResult },
       });
       await expect
-        .poll(
-          async () =>
-            (
-              await repo.inspectInvocation({
-                parentCommandId: parent.success.id,
-                operationIndex: operation.operationIndex,
-              })
-            ).result,
-        )
+        .poll(async () => (await repo.inspectInvocation(position)).result)
         .toMatchObject({
           success: { acknowledgedEnqueueIndex: 1, invocation: null },
         });
@@ -2243,11 +1860,6 @@ describeOutbox?.('Aggregate external operation outbox', () => {
   });
 
   it('retains and resends the Aggregate submission when its acknowledgement names the parent index', async () => {
-    const destination = {
-      aggregateName: 'account',
-      aggregateVersion: 1,
-      aggregateId: original.aggregateId,
-    };
     const repo = await Effect.runPromise(
       getAggregateVersionRepo({
         key: { ...destination, systemId: getInstanceSystemId() },
@@ -2274,7 +1886,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         await releaseRetry.promise;
         return reply;
       });
-    const recovery = { timeout: 5_000 };
+
     let position: typeof ExternalOperationPositionSchema.Type;
     try {
       expect(
@@ -2325,8 +1937,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
     });
   });
 
-  describe('release retirement', () => {
-    const release = { aggregateName: 'account', aggregateVersion: 1 };
+  describe('mapper failure delivery', () => {
     const parent = {
       kind: 'system',
       ...release,
@@ -2335,6 +1946,104 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_mapper_failure' }),
     } as const;
+
+    function pauseNextSubmission() {
+      const deliver = Promise.withResolvers<void>();
+      const admit = AggregateChain.prototype.admitExternalContinuation;
+      const admissions = vi
+        .spyOn(AggregateChain.prototype, 'admitExternalContinuation')
+        .mockImplementationOnce(
+          async function (this: AggregateChain, submission) {
+            await deliver.promise;
+            return admit.call(this, submission);
+          },
+        );
+      return { admissions, resume: deliver.resolve };
+    }
+
+    const assignmentMismatch = 'external-continuation-assignment-mismatch';
+    it.each([
+      ['Aggregate name', { aggregateName: 'other' }, {}, assignmentMismatch],
+      ['Aggregate ID', { aggregateId: 'acc_other' }, {}, assignmentMismatch],
+      ['Aggregate version', { aggregateVersion: 2 }, {}, assignmentMismatch],
+      ['parent index', {}, { parentAggregateIndex: 7 }, assignmentMismatch],
+      ['parent ID', {}, { parentCommandId: 'cmd_other' }, assignmentMismatch],
+      [
+        'operation index',
+        {},
+        { operationIndex: 7 },
+        'external-admitted-command-unavailable',
+      ],
+      [
+        'contract name',
+        { commandName: 'requestProbe' },
+        {},
+        assignmentMismatch,
+      ],
+      ['contract version', { contractVersion: 2 }, {}, assignmentMismatch],
+      [
+        'unexpected input',
+        {},
+        { unexpected: true },
+        'external-continuation-invalid',
+      ],
+      [
+        'payload and failure',
+        { payload: '{}' },
+        {},
+        'aggregate-command-payload-failure-invalid',
+      ],
+      [
+        'neither payload nor failure',
+        {},
+        { failure: null },
+        'aggregate-command-payload-failure-invalid',
+      ],
+    ] as const)(
+      'preserves the pending assignment on invalid %s',
+      async (_, change, fields, code) => {
+        const delivery = pauseNextSubmission();
+        const waiting = source.executeDirectSystemCommand({ command: parent });
+        try {
+          await expect
+            .poll(() => delivery.admissions.mock.calls.length, recovery)
+            .toBe(1);
+          const submission = delivery.admissions.mock.calls[0]![0];
+          const read = () =>
+            runInDurableObject(source, ({ db, schema }) => ({
+              pending: db.select().from(schema.pendingExternalOperations).all(),
+              admitted: db
+                .select({
+                  index: schema.commandProgress.admittedThroughIndex,
+                  uuid: schema.commandProgress.lastUuidV7,
+                })
+                .from(schema.commandProgress)
+                .get(),
+            }));
+          const before = await read();
+          expect(before).toMatchObject({
+            pending: [operationPosition(submission)],
+            admitted: { index: 1 },
+          });
+          const rejected = await source.admitExternalContinuation({
+            ...submission,
+            ...fields,
+            command: { ...submission.command, ...change },
+          });
+          expect(rejected.result).toMatchObject({
+            _tag: 'Failure',
+            failure: { code },
+          });
+          expect(await read()).toEqual(before);
+          expect(
+            (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
+          ).toEqual({ _tag: 'Success', success: null });
+        } finally {
+          delivery.resume();
+          await waiting;
+        }
+      },
+    );
 
     it('redelivers a published mapper failure at its original Aggregate index after retirement', async () => {
       const catalog = env.SYSTEM_REPO.getByName('system');
@@ -2351,7 +2060,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
                 .get()?.compactedThroughIndex,
               commands: db.select().from(schema.commands).all(),
             })),
-          { timeout: 5_000 },
+          recovery,
         )
         .toEqual({ compactedThroughIndex: 2, commands: [] });
 
@@ -2360,11 +2069,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           await source.getAggregateCommand({ aggregateIndex: 2 }),
         ),
       );
-      if (child?.kind !== 'system' || child.payloadFailure === undefined) {
-        expect.fail(
-          'Expected the published Aggregate continuation with its original payloadFailure',
-        );
-      }
+      assert(child?.kind === 'system' && child.payloadFailure);
       const {
         id: _id,
         externalOrigin: position,
@@ -2373,9 +2078,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         payloadFailure,
         ...command
       } = child;
-      if (!position) {
-        expect.fail('Expected the published external operation position');
-      }
+      assert(position);
       expect(command).toMatchObject({
         commandName: 'recordAggregateProbe',
         payload: null,
@@ -2393,9 +2096,10 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       };
 
       await expect
-        .poll(async () => (await catalog.retireRelease(release)).result, {
-          timeout: 5_000,
-        })
+        .poll(
+          async () => (await catalog.retireRelease(release)).result,
+          recovery,
+        )
         .toEqual({
           _tag: 'Success',
           success: { status: 'retired', release },
@@ -2438,25 +2142,14 @@ describeOutbox?.('Aggregate external operation outbox', () => {
 
     it('blocks Aggregate retirement while the executor retains a conflicting submission', async () => {
       const catalog = env.SYSTEM_REPO.getByName('system');
-      const deliver = Promise.withResolvers<void>();
-      const admit = AggregateChain.prototype.admitExternalContinuation;
-      using admissions = vi
-        .spyOn(AggregateChain.prototype, 'admitExternalContinuation')
-        .mockImplementationOnce(
-          async function (this: AggregateChain, submission) {
-            await deliver.promise;
-            return admit.call(this, submission);
-          },
-        );
+      const delivery = pauseNextSubmission();
       const waiting = source.executeDirectSystemCommand({ command: parent });
       try {
         await expect
-          .poll(() => admissions.mock.calls.length, { timeout: 5_000 })
+          .poll(() => delivery.admissions.mock.calls.length, recovery)
           .toBe(1);
-        const submission = admissions.mock.calls[0]![0];
-        if (!submission.failure) {
-          expect.fail('Expected the Aggregate mapper failure');
-        }
+        const submission = delivery.admissions.mock.calls[0]![0];
+        assert(submission.failure);
         const competing = {
           ...submission,
           failure: { ...submission.failure, message: 'Changed mapper failure' },
@@ -2465,7 +2158,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           readRpcEnvelope(await source.admitExternalContinuation(competing)),
         );
         expect(aggregateIndex).toBe(2);
-        deliver.resolve();
+        delivery.resume();
         const position = operationPosition(submission);
         const conflict = {
           code: 'external-continuation-content-conflict',
@@ -2494,9 +2187,10 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         );
         expect(retained.invocation?.submission).toEqual(submission);
         await expect
-          .poll(async () => (await catalog.retireRelease(release)).result, {
-            timeout: 5_000,
-          })
+          .poll(
+            async () => (await catalog.retireRelease(release)).result,
+            recovery,
+          )
           .toMatchObject({
             _tag: 'Success',
             success: {
@@ -2521,258 +2215,250 @@ describeOutbox?.('Aggregate external operation outbox', () => {
             },
           });
       } finally {
-        deliver.resolve();
+        delivery.resume();
         await waiting;
       }
     });
-  });
 
-  it('admits an external continuation once and compares its original mapper failure after compaction', async () => {
-    await runInDurableObject(source, ({ db }) =>
-      config.managedRuntime.runPromise(
-        makeTx('fixture.appendParent')(function* (
-          tx: ITx<typeof aggregateChainDbConfig>,
-        ) {
-          yield* appendAggregateCommand(tx, {
-            kind: 'system',
-            aggregateName: 'account',
-            aggregateId: 'acc_external',
-            aggregateVersion: 1,
-            commandName: 'recordAggregateProbe',
-            contractVersion: 1,
-            payload: JSON.stringify({
-              reservationId: 'rsv_redelivery',
-              observation: 'parent',
-            }),
-          });
-        })(db),
-      ),
-    );
-    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
-      'Success',
-    );
-    const parent = await Effect.runPromise(
-      readRpcEnvelope(await source.getAggregateCommand({ aggregateIndex: 1 })),
-    );
-    if (!parent) expect.fail('Expected the parent admission');
-    const position = { parentCommandId: parent.id, operationIndex: 0 };
-    const command = {
-      kind: 'system',
-      aggregateName: 'account',
-      aggregateVersion: 1,
-      aggregateId: 'acc_external',
-      commandName: 'recordAggregateProbe',
-      contractVersion: 1,
-      payload: null,
-    } as const;
-    const failure = {
-      _tag: 'ZerospinError',
-      code: 'external-continuation-payload-failed',
-      message: 'Mapping failed',
-      status: null,
-      extra: null,
-    } as const;
-    const submission = {
-      ...position,
-      parentAggregateIndex: 1,
-      command,
-      failure,
-    };
-    await runInDurableObject(source, ({ db, schema }) => {
-      db.insert(schema.externalInvocationProgress)
-        .values({
-          aggregateVersion: 1,
-          lastEnqueueIndex: 1,
-          acknowledgedEnqueueIndex: 1,
-        })
-        .run();
-      db.insert(schema.pendingExternalOperations)
-        .values({
-          ...position,
-          parentAggregateIndex: 1,
-          aggregateVersion: 1,
-          externalContractName: 'probeAggregateReservationWork',
-          externalContractVersion: 1,
-          enqueueIndex: 1,
-        })
-        .run();
-      db.run(
-        sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.aggregateIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
-      );
-    });
-    expect(
-      (
-        await source.admitExternalContinuation({
-          ...submission,
-          parentAggregateIndex: 7,
-        })
-      ).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'external-continuation-assignment-mismatch' },
-    });
-    await runInDurableObject(source, async ({ db, key, schema }) => {
-      db.run(
-        sql`CREATE TRIGGER fail_assignment_deletion BEFORE DELETE ON pendingExternalOperations BEGIN SELECT RAISE(ABORT, 'hold-assignment-deletion'); END`,
-      );
-      const exit = await config.managedRuntime.runPromise(
-        Effect.exit(
-          admitExternalContinuation({
-            db,
-            key,
-            submission,
-            admission: () => Effect.void,
-            commitWithRecovery: effect => effect,
-            readPage: () =>
-              Effect.die('Expected the pending Aggregate assignment'),
-          }),
-        ),
-      );
-      if (!Exit.isFailure(exit)) {
-        expect.fail('Expected assignment deletion to fail');
-      }
-      expect(Cause.pretty(exit.cause)).toContain('pendingExternalOperations');
-      expect(
-        db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
-      ).toBe(1);
-      expect(
-        db.select().from(schema.pendingExternalOperations).all(),
-      ).toMatchObject([{ ...position }]);
-      db.run(sql`DROP TRIGGER fail_assignment_deletion`);
-    });
-    expect((await source.admitExternalContinuation(submission)).result).toEqual(
-      { _tag: 'Success', success: { aggregateIndex: 2 } },
-    );
-    for (const history of ['retained', 'published']) {
-      if (history === 'published') {
-        await runInDurableObject(source, ({ db }) => {
-          db.run(sql`DROP TRIGGER hold_child_outcome`);
+    it('rolls back a failed assignment deletion then deduplicates the retained child', async () => {
+      const delivery = pauseNextSubmission();
+      try {
+        const admitted = await source.admitDirectSystemCommand({
+          command: parent,
+        });
+        expect(admitted.result).toMatchObject({
+          success: { aggregateIndex: 1 },
         });
         await expect
-          .poll(
-            () =>
-              runInDurableObject(
-                source,
-                ({ db, schema }) =>
-                  db.select().from(schema.commandProgress).get()
-                    ?.compactedThroughIndex,
-              ),
-            { timeout: 5_000 },
-          )
-          .toBe(2);
-      }
-      expect(
-        (await source.admitExternalContinuation(submission)).result,
-      ).toEqual({ _tag: 'Success', success: { aggregateIndex: 2 } });
-      for (const changed of [
-        { ...submission, failure: { ...failure, message: 'Different' } },
-        { ...submission, command: { ...command, contractVersion: 2 } },
-      ]) {
+          .poll(() => delivery.admissions.mock.calls.length, recovery)
+          .toBe(1);
+        const submission = delivery.admissions.mock.calls[0]![0];
+        const { command, failure } = submission;
+        assert(failure);
+        const position = operationPosition(submission);
+        await runInDurableObject(source, async ({ db, key, schema }) => {
+          const read = () => ({
+            progress: db.select().from(schema.commandProgress).get(),
+            commands: db.select().from(schema.commands).all(),
+            pending: db.select().from(schema.pendingExternalOperations).all(),
+          });
+          const before = read();
+          expect(before).toMatchObject({
+            progress: { admittedThroughIndex: 1 },
+            pending: [position],
+          });
+          db.run(
+            sql`CREATE TRIGGER fail_assignment_deletion BEFORE DELETE ON pendingExternalOperations BEGIN SELECT RAISE(ABORT, 'hold-assignment-deletion'); END`,
+          );
+          const exit = await config.managedRuntime.runPromise(
+            Effect.exit(
+              admitExternalContinuation({
+                db,
+                key,
+                submission,
+                admission: () => Effect.void,
+                commitWithRecovery: effect => effect,
+                readPage: () =>
+                  Effect.die('Expected the pending Aggregate assignment'),
+              }),
+            ),
+          );
+          assert(Exit.isFailure(exit));
+          expect(exit.cause.reasons).toMatchObject([
+            {
+              _tag: 'Die',
+              defect: {
+                name: 'DrizzleQueryError',
+                cause: {
+                  message: expect.stringContaining('hold-assignment-deletion'),
+                },
+              },
+            },
+          ]);
+          expect(read()).toEqual(before);
+          db.run(sql`DROP TRIGGER fail_assignment_deletion`);
+          db.run(
+            sql`CREATE TRIGGER hold_child_outcome BEFORE UPDATE OF outcome ON commands WHEN OLD.aggregateIndex = 2 BEGIN SELECT RAISE(ABORT, 'hold-child-outcome'); END`,
+          );
+        });
+        const retried = await source.admitExternalContinuation(submission);
+        expect(retried.result).toEqual({
+          _tag: 'Success',
+          success: { aggregateIndex: 2 },
+        });
         expect(
-          (await source.admitExternalContinuation(changed)).result,
-        ).toMatchObject({
-          _tag: 'Failure',
-          failure: {
-            code: 'external-continuation-content-conflict',
-            extra: {
-              aggregateIndex: 2,
-              aggregateVersion: 1,
-              ...position,
+          (await source.admitExternalContinuation(submission)).result,
+        ).toEqual(retried.result);
+        for (const changed of [
+          { ...submission, failure: { ...failure, message: 'Different' } },
+          { ...submission, command: { ...command, contractVersion: 2 } },
+        ]) {
+          expect(
+            (await source.admitExternalContinuation(changed)).result,
+          ).toMatchObject({
+            _tag: 'Failure',
+            failure: {
+              code: 'external-continuation-content-conflict',
+              extra: {
+                aggregateIndex: 2,
+                aggregateVersion: 1,
+                ...position,
+              },
+            },
+          });
+        }
+        await runInDurableObject(source, ({ db }) =>
+          db.run(sql`DROP TRIGGER hold_child_outcome`),
+        );
+      } finally {
+        delivery.resume();
+      }
+      await expect
+        .poll(
+          async () =>
+            (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
+          recovery,
+        )
+        .toMatchObject({
+          success: {
+            outcome: {
+              result: {
+                _tag: 'Failure',
+                failure: { code: 'external-continuation-payload-failed' },
+              },
             },
           },
         });
-      }
-    }
+      expect(
+        (await source.getAggregateCommand({ aggregateIndex: 3 })).result,
+      ).toEqual({ _tag: 'Success', success: null });
+    });
   });
-
   it('allocates contiguous enqueue indexes for sparse Aggregate operation indexes in the outcome commit', async () => {
-    const evaluated = await prepareParent();
-    const operations = evaluated.operations.filter(
-      operation => operation.operationName === 'external',
-    );
-    const [first, second] = operations;
-    if (!first || !second) expect.fail('Expected two external operations');
-    await runInDurableObject(source, ({ db, key, schema }) => {
-      expect(() =>
-        recordOriginalCommandOutcomeTx(
-          db,
-          [1],
+    await runInDurableObject(
+      source,
+      async ({ db, key, schema }, { storage }) => {
+        // Internal admission isolates the outcome transaction from Actor authorization.
+        const admitted = await config.managedRuntime.runPromise(
+          makeTx('fixture.appendAggregateParent')(function* (
+            tx: ITx<typeof aggregateChainDbConfig>,
+          ) {
+            return yield* appendAggregateCommand(tx, {
+              ...viewer,
+              ...destination,
+              commandName: 'dispatchWork',
+              contractVersion: 1,
+              claims: {
+                ...viewer.claims,
+                aggregateId: destination.aggregateId,
+              },
+              payload: '{}',
+            });
+          })(db),
+        );
+        await storage.deleteAlarm();
+        const operations = [2, 7].map(operationIndex => ({
+          operationName: 'external' as const,
+          operationIndex,
+          externalContractName: 'probeAggregateReservationWork',
+          externalContractVersion: 1,
+          payload: { reservationId: `rsv_aggregate_${operationIndex}` },
+        }));
+        const outcome = replayOutcome;
+        const evaluated = {
+          ...admitted,
+          outcome,
+          operations,
+          dispositionChainHash: advanceDispositionChainHash({
+            previousDispositionChainHash: genesisDispositionChainHash(),
+            aggregateIndex: admitted.aggregateIndex,
+            commandId: admitted.id,
+            outcome,
+          }),
+        };
+        const readState = () => ({
+          commands: db.select().from(schema.commands).all(),
+          progress: db.select().from(schema.commandProgress).get(),
+          invocations: db
+            .select()
+            .from(schema.externalInvocationProgress)
+            .all(),
+          outbox: db
+            .select()
+            .from(schema.externalOperationOutbox)
+            .orderBy(schema.externalOperationOutbox.enqueueIndex)
+            .all(),
+          pending: db.select().from(schema.pendingExternalOperations).all(),
+        });
+        const before = readState();
+        const denied = {
+          _tag: 'ZerospinError',
+          code: 'refused',
+          message: 'refused',
+          status: null,
+          extra: null,
+        } as const;
+        const invalidOrder = 'aggregate-original-operation-index-invalid';
+        const identityMismatch = 'aggregate-original-receipt-identity-mismatch';
+        for (const [change, code] of [
+          [{ operations: [operations[0]!, operations[0]!] }, invalidOrder],
+          [{ operations: [...operations].reverse() }, invalidOrder],
+          [{ id: 'cmd_other' }, identityMismatch],
+          [{ aggregateIndex: 2 }, identityMismatch],
+          [
+            {
+              outcome: {
+                ...outcome,
+                result: { _tag: 'Failure', failure: denied },
+              },
+            },
+            'aggregate-original-output-invalid',
+          ],
+        ] as const) {
+          const changed = { ...evaluated, ...change };
+          expect(() =>
+            recordOriginalCommandOutcomeTx(db, [1], [changed], key),
+          ).toThrowError(expect.objectContaining({ code }));
+          expect(readState()).toEqual(before);
+        }
+        recordOriginalCommandOutcomeTx(db, [1], [evaluated], key);
+        const committed = readState();
+        recordOriginalCommandOutcomeTx(db, [1], [evaluated], key);
+        for (const [changed, code] of [
+          [{ ...evaluated, payload: '{"changed":true}' }, identityMismatch],
           [
             {
               ...evaluated,
-              operations: [
-                first,
-                { ...second, operationIndex: first.operationIndex },
-              ],
+              outcome: { ...outcome, finalizedAt: new Date(1001) },
             },
+            'aggregate-original-output-mismatch',
           ],
-          key,
-        ),
-      ).toThrow();
-      expect(db.select().from(schema.commands).all()).toMatchObject([
-        { outcome: null },
-      ]);
-      expect(
-        db.select().from(schema.commandProgress).get()?.finalizedThroughIndex,
-      ).toBe(0);
-      expect(db.select().from(schema.externalInvocationProgress).all()).toEqual(
-        [],
-      );
-      expect(db.select().from(schema.externalOperationOutbox).all()).toEqual(
-        [],
-      );
-
-      recordOriginalCommandOutcomeTx(db, [1], [evaluated], key);
-      recordOriginalCommandOutcomeTx(db, [1], [evaluated], key);
-      for (const [changed, code] of [
-        [
-          { ...evaluated, payload: '{}' },
-          'aggregate-original-receipt-identity-mismatch',
-        ],
-        [
+        ] as const) {
+          expect(() =>
+            recordOriginalCommandOutcomeTx(db, [1], [changed], key),
+          ).toThrowError(expect.objectContaining({ code }));
+          expect(readState()).toEqual(committed);
+        }
+        expect(committed.outbox).toEqual(
+          operations.map((operation, i) => ({
+            enqueueIndex: i + 1,
+            parentAggregateIndex: evaluated.aggregateIndex,
+            aggregateVersion: evaluated.aggregateVersion,
+            externalContractName: operation.externalContractName,
+            externalContractVersion: operation.externalContractVersion,
+            parentCommandId: evaluated.id,
+            operationIndex: operation.operationIndex,
+            payload: JSON.stringify(operation.payload),
+          })),
+        );
+        expect(committed.invocations).toMatchObject([
           {
-            ...evaluated,
-            outcome: {
-              ...evaluated.outcome,
-              finalizedAt: new Date(
-                evaluated.outcome.finalizedAt.getTime() + 1,
-              ),
-            },
+            aggregateVersion: 1,
+            lastEnqueueIndex: 2,
+            acknowledgedEnqueueIndex: 0,
           },
-          'aggregate-original-output-mismatch',
-        ],
-      ] as const) {
-        expect(() =>
-          recordOriginalCommandOutcomeTx(db, [1], [changed], key),
-        ).toThrowError(expect.objectContaining({ code }));
-      }
-      expect(
-        db
-          .select()
-          .from(schema.externalOperationOutbox)
-          .orderBy(schema.externalOperationOutbox.enqueueIndex)
-          .all(),
-      ).toEqual(
-        operations.map((operation, i) => ({
-          enqueueIndex: i + 1,
-          parentAggregateIndex: evaluated.aggregateIndex,
-          aggregateVersion: evaluated.aggregateVersion,
-          externalContractName: operation.externalContractName,
-          externalContractVersion: operation.externalContractVersion,
-          parentCommandId: evaluated.id,
-          operationIndex: operation.operationIndex,
-          payload: JSON.stringify(operation.payload),
-        })),
-      );
-      expect(
-        db.select().from(schema.externalInvocationProgress).all(),
-      ).toMatchObject([
-        {
-          aggregateVersion: 1,
-          lastEnqueueIndex: 2,
-          acknowledgedEnqueueIndex: 0,
-        },
-      ]);
-    });
+        ]);
+      },
+    );
   });
 });
