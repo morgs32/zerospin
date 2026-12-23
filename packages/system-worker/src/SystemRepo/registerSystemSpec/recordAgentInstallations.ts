@@ -92,7 +92,9 @@ export function requestAgentImportAttempt(
   kv.put(AGENT_IMPORT_ATTEMPT, readAgentImportAttempt(kv) + 1);
   // Reusing an already initialized catalog also needs an alarm after eviction.
   const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
-  const hosted = pending?.hosted ?? (attempt && { ...attempt, services: [] });
+  const hosted = attempt
+    ? { ...attempt, owners: pending?.hosted?.owners ?? null }
+    : pending?.hosted;
   kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
     hash: system.hash,
     ...(hosted && { hosted }),

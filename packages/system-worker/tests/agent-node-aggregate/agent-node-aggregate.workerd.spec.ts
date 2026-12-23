@@ -1856,6 +1856,18 @@ it.each(['returned', 'lost'])(
   20000,
 );
 
+it('skips the active Agent when its AggregateChain restarts', async () => {
+  expect((await source().awaitStartup()).result).toMatchObject(success);
+  expect((await agentRepo().initialize()).result).toEqual(ready);
+  await evictDurableObject(source());
+  await evictDurableObject(agentRepo());
+  const initialize = vi.spyOn(AggregateAgentRepo.prototype, 'initialize');
+  await source().onAlarm();
+  // Drain the cold Chain's background RPCs before checking the receiving Worker.
+  await evictDurableObject(source());
+  expect(initialize).not.toHaveBeenCalled();
+});
+
 it('leaves a covered replacement to SystemRepo on cold AggregateChain startup', async () => {
   await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
   const catalog = systemRepo();

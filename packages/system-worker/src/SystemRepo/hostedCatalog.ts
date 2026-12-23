@@ -242,7 +242,7 @@ export function commitHostedCatalog(
   // Superseding a verified attempt must also deliver omissions still owed to warm Chains.
   const previous = registration ? registration.previous : spec;
   const owed = new Map(
-    pending?.hosted?.services.map(row => [
+    pending?.hosted?.owners?.services.map(row => [
       row.serviceName,
       row.startupVersions,
     ]),
@@ -272,7 +272,12 @@ export function commitHostedCatalog(
   const { acceptanceOrder, attemptId } = attempt;
   kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
     hash: spec.hash,
-    hosted: { acceptanceOrder, attemptId, services },
+    hosted: {
+      acceptanceOrder,
+      attemptId,
+      // A new attempt can resume the same selection after only its Agents failed.
+      owners: registration || pending?.hosted?.owners ? { services } : null,
+    },
   });
   writeHostedPins(kv, catalog.spec.hash, catalog.pins);
 }

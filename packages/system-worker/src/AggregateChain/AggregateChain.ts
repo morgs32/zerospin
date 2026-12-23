@@ -252,7 +252,7 @@ export class AggregateChain
   #scheduledAgentsInitialized = false;
 
   readonly #initializeAgentRepos = Effect.gen({ self: this }, function* () {
-    yield* initializeAgentRepos(this.key);
+    yield* initializeAgentRepos({ key: this.key, db: this.db });
     this.#scheduledAgentsInitialized = true;
   });
 

@@ -29,12 +29,16 @@ const initializeAgentRepo = Effect.fn('SystemRepo.initializeAgentRepo')(
     >;
     binding: IExpectedAgentInstallation;
     importAttempt: number;
-    checkCurrentSelection: ReturnType<typeof requireCurrentSystemSpec>;
+    stillPending: Effect.Effect<
+      boolean,
+      Effect.Error<ReturnType<typeof requireCurrentSystemSpec>>
+    >;
   }) {
-    const { getRepo, binding, importAttempt, checkCurrentSelection } = props;
+    const { getRepo, binding, importAttempt, stillPending } = props;
     const attempt = Effect.gen(function* () {
+      if (!(yield* stillPending)) return null;
       const repo = yield* getRepo;
-      yield* checkCurrentSelection;
+      if (!(yield* stillPending)) return null;
       return yield* Effect.promise(() =>
         repo.initialize({ expectedBinding: binding, importAttempt }),
       ).pipe(
@@ -120,7 +124,16 @@ export const initializeAgentRepos = Effect.fn(
           getRepo: repo,
           binding,
           importAttempt,
-          checkCurrentSelection,
+          // A newer attempt with the same hash can finish while this one
+          // waits for Worker assignment or opens a fresh AgentRepo.
+          stillPending: Effect.gen(function* () {
+            yield* checkCurrentSelection;
+            if (!kv.get(key)) return false;
+            if (readAgentImportAttempt(kv) !== importAttempt) {
+              return yield* makeZerospinError('system-spec-not-accepted');
+            }
+            return true;
+          }),
         });
         if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
 

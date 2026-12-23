@@ -16,10 +16,15 @@ export const OwnerInitializationSchema = Schema.Struct({
   hosted: Schema.optionalKey(
     Schema.Struct({
       ...HostedDeploymentAttemptSchema.fields,
-      services: Schema.Array(
+      // A pending owner phase includes every registered Aggregate, even with no Services.
+      owners: Schema.NullOr(
         Schema.Struct({
-          serviceName: Schema.NonEmptyString,
-          startupVersions: Schema.Array(VersionSchema),
+          services: Schema.Array(
+            Schema.Struct({
+              serviceName: Schema.NonEmptyString,
+              startupVersions: Schema.Array(VersionSchema),
+            }),
+          ),
         }),
       ),
     }),

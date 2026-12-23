@@ -611,9 +611,11 @@ it('waits for owner materialization before confirming a hosted release without A
           hash: spec.hash,
           hosted: {
             ...attempt,
-            services: [
-              { serviceName: release.serviceName, startupVersions: [1] },
-            ],
+            owners: {
+              services: [
+                { serviceName: release.serviceName, startupVersions: [1] },
+              ],
+            },
           },
         });
         const commit = deploy(confirm);
@@ -772,6 +774,279 @@ function agentDeployment(state: DurableObjectState) {
     recoverHostedDeployment,
   };
 }
+
+function hostedAggregateAgents(state: DurableObjectState) {
+  const aggregateName = 'agent-account';
+  const owner = { aggregateName, aggregateVersion: 1 };
+  const agent = { ...owner, agentName: 'aggregate-expiry', agentVersion: 1 };
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      aggregates: { 'agent-account': system.aggregates['agent-account'] },
+    }),
+  });
+  const modules = [owner, agent].map(release => ({
+    release,
+    buildSha256: agentProgramHash,
+  }));
+  const pins = modules.map((module, i) => ({
+    ...module,
+    installationId: crypto.randomUUID(),
+    versionId: 'v' + i,
+    namespaceIds: { Repo: 'namespace-' + i },
+  }));
+  const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
+  const catalog = new SystemRepo(state, routing);
+  const deploy = catalog.hostedDeployment.bind(catalog, credential);
+  const enroll = vi.fn(async () => reply(null));
+  const startup = vi.fn<() => Promise<void>>();
+  const open = vi.fn<() => Promise<void>>();
+  const initialize = vi.fn(async (_aggregateId: string) => reply(null));
+  // The catalog runs in workerd. Record the owner and Agent RPCs at its hosted bindings.
+  Object.assign(routing, {
+    AGGREGATE_CHAIN: { getByName: () => ({ enrollAggregateReleases: enroll }) },
+    AGGREGATE_VERSION_REPO: {
+      getByName: () => ({
+        awaitStartup: async () => {
+          await startup();
+          return reply(null);
+        },
+      }),
+    },
+    ZEROSPIN_HOSTED_INSTANCE_ROUTING: {
+      openAgent: async ({ aggregateId }: { aggregateId: string }) => ({
+        openHostedAgentRepo: async () => {
+          await open();
+          return { initialize: () => initialize(aggregateId) };
+        },
+        [Symbol.dispose]: vi.fn(),
+      }),
+    },
+  });
+  return {
+    routing,
+    catalog,
+    deploy,
+    pins,
+    selected: { spec, modules },
+    agent,
+    enroll,
+    startup,
+    open,
+    initialize,
+  };
+}
+
+const readyAggregate = {
+  aggregateName: 'agent-account',
+  aggregateId: 'acc_ready',
+};
+const retryAggregate = { ...readyAggregate, aggregateId: 'acc_retry' };
+
+it.each(['failed import', 'interrupted Agent RPC'])(
+  'retries only the unfinished hosted Aggregate Agent after a %s',
+  async failure => {
+    await runInDurableObject(
+      exports.SystemRepo.getByName('system'),
+      async (_, state) => {
+        const {
+          routing,
+          catalog,
+          deploy,
+          pins,
+          selected,
+          enroll,
+          startup,
+          initialize,
+        } = hostedAggregateAgents(state);
+        const first = newAttempt(1);
+        const lost = failure === 'interrupted Agent RPC';
+        return withEnv(routing, async () => {
+          for (const aggregate of [readyAggregate, retryAggregate]) {
+            expect(
+              (await catalog.registerAggregate(aggregate)).result._tag,
+            ).toBe('Success');
+          }
+          initialize.mockImplementation(async aggregateId => {
+            if (aggregateId === readyAggregate.aggregateId) return reply(null);
+            if (lost) throw new Error('Agent RPC interrupted');
+            return reply('invalid deadline');
+          });
+          await deploy({ action: 'begin', ...first, ...selected });
+          const commit = deploy({ action: 'commit', ...first, pins });
+          if (lost) {
+            await expect(commit).rejects.toThrow('Agent RPC interrupted');
+          } else {
+            expect(await commit).toMatchObject({
+              outcome: 'failed',
+              reason: expect.stringContaining('invalid deadline'),
+            });
+          }
+          expect(initialize).toHaveBeenCalledWith(readyAggregate.aggregateId);
+          expect(enroll).toHaveBeenCalledTimes(2);
+          expect(startup).toHaveBeenCalledTimes(2);
+
+          enroll.mockRejectedValue(new Error('successful owner offline'));
+          initialize.mockClear().mockResolvedValue(reply(null));
+          const next = lost ? first : newAttempt(2);
+          if (!lost) await deploy({ action: 'begin', ...next, ...selected });
+          expect(
+            await deploy({ action: 'commit', ...next, pins }),
+          ).toMatchObject({
+            outcome: 'activated',
+            servingOrder: next.acceptanceOrder,
+          });
+          expect(initialize).toHaveBeenCalledExactlyOnceWith(
+            retryAggregate.aggregateId,
+          );
+          expect(enroll).toHaveBeenCalledTimes(2);
+          expect(startup).toHaveBeenCalledTimes(2);
+          expect(
+            state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
+          ).toBeUndefined();
+        });
+      },
+    );
+  },
+);
+
+it('retries a later Agent with an unrelated owner offline after a newer hosted attempt takes over', async () => {
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async (_, state) => {
+      const {
+        routing,
+        catalog,
+        deploy,
+        pins,
+        selected,
+        agent,
+        enroll,
+        startup,
+        initialize,
+      } = hostedAggregateAgents(state);
+      const first = newAttempt(1);
+      const retry = newAttempt(2);
+      const next = newAttempt(3);
+      return withEnv(routing, async () => {
+        expect(
+          (await catalog.registerAggregate(readyAggregate)).result._tag,
+        ).toBe('Success');
+        await deploy({ action: 'begin', ...first, ...selected });
+        expect(
+          await deploy({ action: 'commit', ...first, pins }),
+        ).toMatchObject({ outcome: 'activated' });
+        expect(initialize).toHaveBeenCalledExactlyOnceWith(
+          readyAggregate.aggregateId,
+        );
+        expect(
+          (await catalog.registerAggregate(retryAggregate)).result._tag,
+        ).toBe('Success');
+        expect(
+          (
+            await catalog.recordFailedAggregateAgentInstallation({
+              ...agent,
+              aggregateId: retryAggregate.aggregateId,
+            })
+          ).result._tag,
+        ).toBe('Success');
+        enroll.mockRejectedValue(new Error('successful owner offline'));
+        const entered = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        initialize.mockClear().mockImplementationOnce(async () => {
+          entered.resolve();
+          await resume.promise;
+          throw new Error('agent-node-deployment-pending');
+        });
+        await deploy({ action: 'begin', ...retry, ...selected });
+        const interrupted = deploy({ action: 'commit', ...retry, pins });
+        await entered.promise;
+        try {
+          await deploy({ action: 'begin', ...next, ...selected });
+          expect(
+            await deploy({ action: 'commit', ...next, pins }),
+          ).toMatchObject({ outcome: 'reused', servingOrder: 3 });
+        } finally {
+          resume.resolve();
+        }
+        expect(await interrupted).toMatchObject({
+          outcome: 'failed',
+          reason: 'A newer deployment interrupted Agent activation.',
+        });
+        expect(initialize.mock.calls).toEqual([
+          [retryAggregate.aggregateId],
+          [retryAggregate.aggregateId],
+        ]);
+        expect(enroll).toHaveBeenCalledTimes(1);
+        expect(startup).toHaveBeenCalledTimes(1);
+      });
+    },
+  );
+});
+
+it.each(['Aggregate startup', 'Agent lookup'])(
+  'preserves the newer hosted attempt when an older %s returns late',
+  async phase => {
+    await runInDurableObject(
+      exports.SystemRepo.getByName('system'),
+      async (_, state) => {
+        const {
+          routing,
+          catalog,
+          deploy,
+          pins,
+          selected,
+          startup,
+          open,
+          initialize,
+        } = hostedAggregateAgents(state);
+        const first = newAttempt(1);
+        const next = newAttempt(2);
+        const entered = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const delayed = phase === 'Aggregate startup' ? startup : open;
+        delayed
+          .mockImplementationOnce(async () => {
+            entered.resolve();
+            await resume.promise;
+          })
+          .mockRejectedValueOnce(new Error('new attempt interrupted'));
+        return withEnv(routing, async () => {
+          expect(
+            (await catalog.registerAggregate(readyAggregate)).result._tag,
+          ).toBe('Success');
+          await deploy({ action: 'begin', ...first, ...selected });
+          const old = deploy({ action: 'commit', ...first, pins });
+          await entered.promise;
+          await deploy({ action: 'begin', ...next, ...selected });
+          const current = { action: 'commit', ...next, pins };
+          try {
+            await expect(deploy(current)).rejects.toThrow(
+              'new attempt interrupted',
+            );
+            resume.resolve();
+            await expect(old).rejects.toThrow('system-spec-not-accepted');
+            expect(
+              state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
+            ).toMatchObject({
+              hosted: {
+                ...next,
+                owners: phase === 'Aggregate startup' ? { services: [] } : null,
+              },
+            });
+            expect(initialize).not.toHaveBeenCalled();
+          } finally {
+            resume.resolve();
+          }
+          expect(await deploy(current)).toMatchObject({
+            outcome: 'activated',
+            servingOrder: 2,
+          });
+        });
+      },
+    );
+  },
+);
 
 it('resumes an interrupted Agent activation by alarm after catalog persistence', async () => {
   const repo = exports.SystemRepo.getByName('system');

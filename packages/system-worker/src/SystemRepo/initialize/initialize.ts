@@ -92,7 +92,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     // 1 — Use the deployment's recorded work when present. An omitted Service can
     // still require an empty membership update.
     const services =
-      hosted?.services ??
+      hosted?.owners?.services ??
       Object.values(
         mapValues(system.services, (service, serviceName) => ({
           serviceName,
@@ -181,7 +181,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     // order before starting its work.
     const system = supplied ?? (yield* readInitializationSpec(db));
     yield* requireCurrentSystemSpec(db, system.hash);
-    const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+    let pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
     if (pending) {
       const { hosted } = pending;
       if (
@@ -195,7 +195,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
 
       // 2 — Service startup can yield to a competing deployment. Recheck the
       // pending record before visiting hosted Aggregate instances.
-      if (hosted || !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) {
+      if (hosted?.owners || (!hosted && !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY)) {
         yield* initializeServices(systemId, system, hosted);
       }
       const current = kv.get<IOwnerInitialization>(
@@ -204,7 +204,20 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       if ((hosted || current) && !isEqual(current, pending)) {
         return yield* makeZerospinError('system-spec-not-accepted');
       }
-      if (hosted) yield* initializeHostedAggregates(db, systemId, system);
+      if (hosted?.owners) {
+        yield* initializeHostedAggregates(db, systemId, system);
+        // A reply can be lost anywhere in Agent initialization. Retain the
+        // attempt for alarm recovery, but never reopen completed owners.
+        if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+          return yield* makeZerospinError('system-spec-not-accepted');
+        }
+        const { acceptanceOrder, attemptId } = hosted;
+        pending = {
+          hash: system.hash,
+          hosted: { acceptanceOrder, attemptId, owners: null },
+        };
+        kv.put(PENDING_OWNER_INITIALIZATION, pending);
+      }
       yield* requireCurrentSystemSpec(db, system.hash);
     }
     // Verified reuse can still retry an Agent that failed on a later Aggregate.
