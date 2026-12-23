@@ -12,35 +12,33 @@ import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import { assert, type Equals } from 'tsafe';
 
+// Only extensions see the admitted command ID. Only programs can record operations.
+type IGuardKeys = 'kind' | 'claims' | 'db' | 'failures' | 'payload';
+type IProgramKeys = IGuardKeys | 'operations';
+type IExtensionKeys = IProgramKeys | 'commandId';
+type IKind = 'actor' | 'agent' | 'system';
+type IAggregateId = IAggregateCommand['aggregateId'];
+
 export function contractInputTypes() {
+  const payload = { value: primitives.text() };
   const aggregate = makeAggregateContractRelease(
     defineAggregateContract('aggregateInput'),
     {
       version: 1,
-      payload: { value: primitives.text() },
+      payload,
       guard: input => {
-        assert<Equals<typeof input.kind, 'actor' | 'agent' | 'system'>>();
+        assert<Equals<keyof typeof input, IGuardKeys | 'aggregateId'>>();
+        assert<Equals<typeof input.aggregateId, IAggregateId>>();
+        assert<Equals<typeof input.kind, IKind>>();
         assert<Equals<typeof input.payload, { value: string }>>();
-        assert<
-          Equals<typeof input.aggregateId, IAggregateCommand['aggregateId']>
-        >();
-        // @ts-expect-error Ordinary inputs do not receive nested commands.
-        void input.command;
-        // @ts-expect-error Ordinary inputs do not receive admitted IDs.
-        void input.commandId;
-        // @ts-expect-error Guards cannot record operations.
-        void input.operations;
         return Effect.void;
       },
       program: input => {
+        assert<Equals<keyof typeof input, IProgramKeys | 'aggregateId'>>();
+        assert<Equals<typeof input.aggregateId, IAggregateId>>();
+        assert<Equals<typeof input.kind, IKind>>();
+        assert<Equals<typeof input.payload, { value: string }>>();
         assert<Equals<typeof input.operations, {}>>();
-        assert<
-          Equals<typeof input.aggregateId, IAggregateCommand['aggregateId']>
-        >();
-        // @ts-expect-error Ordinary inputs do not receive nested commands.
-        void input.command;
-        // @ts-expect-error Ordinary inputs do not receive admitted IDs.
-        void input.commandId;
         return Effect.void;
       },
     },
@@ -49,14 +47,12 @@ export function contractInputTypes() {
     models: {},
     operations: {},
     program: input => {
+      assert<Equals<keyof typeof input, IExtensionKeys | 'aggregateId'>>();
+      assert<Equals<typeof input.aggregateId, IAggregateId>>();
       assert<Equals<typeof input.commandId, IAggregateCommand['id']>>();
-      assert<Equals<typeof input.kind, 'actor' | 'agent' | 'system'>>();
-      assert<
-        Equals<typeof input.aggregateId, IAggregateCommand['aggregateId']>
-      >();
+      assert<Equals<typeof input.kind, IKind>>();
+      assert<Equals<typeof input.payload, { readonly value: string }>>();
       assert<Equals<typeof input.operations, {}>>();
-      // @ts-expect-error Extension inputs do not receive nested commands.
-      void input.command;
       return Effect.void;
     },
   });
@@ -65,28 +61,18 @@ export function contractInputTypes() {
     defineServiceContract('serviceInput'),
     {
       version: 1,
-      payload: { value: primitives.text() },
+      payload,
       guard: input => {
-        assert<Equals<typeof input.kind, 'actor' | 'agent' | 'system'>>();
+        assert<Equals<keyof typeof input, IGuardKeys>>();
+        assert<Equals<typeof input.kind, IKind>>();
         assert<Equals<typeof input.payload, { value: string }>>();
-        // @ts-expect-error Service inputs do not have Aggregate scope.
-        void input.aggregateId;
-        // @ts-expect-error Ordinary inputs do not receive nested commands.
-        void input.command;
-        // @ts-expect-error Ordinary inputs do not receive admitted IDs.
-        void input.commandId;
-        // @ts-expect-error Guards cannot record operations.
-        void input.operations;
         return Effect.void;
       },
       program: input => {
+        assert<Equals<keyof typeof input, IProgramKeys>>();
+        assert<Equals<typeof input.kind, IKind>>();
+        assert<Equals<typeof input.payload, { value: string }>>();
         assert<Equals<typeof input.operations, {}>>();
-        // @ts-expect-error Service inputs do not have Aggregate scope.
-        void input.aggregateId;
-        // @ts-expect-error Ordinary inputs do not receive nested commands.
-        void input.command;
-        // @ts-expect-error Ordinary inputs do not receive admitted IDs.
-        void input.commandId;
         return Effect.void;
       },
     },
@@ -95,13 +81,11 @@ export function contractInputTypes() {
     models: {},
     operations: {},
     program: input => {
+      assert<Equals<keyof typeof input, IExtensionKeys>>();
       assert<Equals<typeof input.commandId, IServiceCommand['id']>>();
-      assert<Equals<typeof input.kind, 'actor' | 'agent' | 'system'>>();
+      assert<Equals<typeof input.kind, IKind>>();
+      assert<Equals<typeof input.payload, { readonly value: string }>>();
       assert<Equals<typeof input.operations, {}>>();
-      // @ts-expect-error Service extensions do not have Aggregate scope.
-      void input.aggregateId;
-      // @ts-expect-error Extension inputs do not receive nested commands.
-      void input.command;
       return Effect.void;
     },
   });
