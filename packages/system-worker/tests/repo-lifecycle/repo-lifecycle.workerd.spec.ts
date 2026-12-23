@@ -33,6 +33,7 @@ import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
+import type { IAgentInitializationRequest } from '../../src/agentRepo/agentRuntimeTypes.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
@@ -727,7 +728,9 @@ function agentDeployment(state: DurableObjectState) {
   }));
   const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
   const hosted = new SystemRepo(state, routing);
-  const initialize = vi.fn(async () => reply(null));
+  const initialize = vi.fn(async (_request: IAgentInitializationRequest) =>
+    reply(null),
+  );
   const ownerNamespace = {
     getByName: () => ({
       awaitStartup: async () => reply(null),
@@ -813,20 +816,18 @@ it('resumes an interrupted Agent activation by alarm after catalog persistence',
         'SERVICE_AGENT_REPO',
         `sanr_${systemId}/agent-reservations/service-expiry`,
       );
-      expect(initialize).toHaveBeenCalledWith(true, {
-        serviceVersion: 1,
-        agentVersion: 1,
-      });
+      const request = {
+        expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+        importAttempt: 1,
+      };
+      expect(initialize).toHaveBeenCalledExactlyOnceWith(request);
       // The replacement can register and install its snapshot before the deployment result is visible.
       expect(await instance.hasAcceptedSystemSpec(hostedSpec.hash)).toBe(true);
       expect(isAgentWakePaused(state.storage.kv, agentRelease)).toBe(false);
       const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
       const retry = hosted.alarm();
       await installing.promise;
-      expect(initialize).toHaveBeenLastCalledWith(false, {
-        serviceVersion: 1,
-        agentVersion: 1,
-      });
+      expect(initialize).toHaveBeenNthCalledWith(2, request);
       await expect(deploy({ action: 'receipt', ...first })).rejects.toThrow(
         'hosted-deployment-incomplete',
       );
@@ -1001,10 +1002,12 @@ it('preserves reuse order when an interrupted replacement restores the previous 
           servingOrder: 8,
         },
       );
-      expect(initialize).toHaveBeenLastCalledWith(true, {
-        serviceVersion: 1,
-        agentVersion: 2,
-      });
+      const expectedBinding = { serviceVersion: 1, agentVersion: 2 };
+      expect(initialize.mock.calls.slice(1)).toEqual([
+        [{ expectedBinding, importAttempt: 2 }],
+        [{ expectedBinding, importAttempt: 3 }],
+        [{ expectedBinding, importAttempt: 4 }],
+      ]);
     });
   });
 });
