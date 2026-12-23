@@ -275,6 +275,7 @@ describe('Promotion checkout', () => {
   it.effect.each([
     { name: 'settled purchase', change: { paymentState: 'paid' } },
     { name: 'missing subtotal', change: { subtotal: null } },
+    { name: 'negative subtotal', change: { subtotal: -1 }, expected: release },
     { name: 'foreign aggregate', payload: { aggregateId: 'user_other' } },
     { name: 'foreign cart', payload: { cartId: 'crt_other' } },
     { name: 'foreign purchase', payload: { purchaseId: 'pur_other' } },
@@ -282,20 +283,20 @@ describe('Promotion checkout', () => {
     {
       name: 'superseded checkout',
       change: { checkoutPurchaseId: null },
-      ops: release,
+      expected: release,
     },
     {
       name: 'new selection',
       change: { reservationId: 'prv_other' },
-      ops: release,
+      expected: release,
     },
-    { name: 'removal', change: { action: 'remove' }, ops: release },
+    { name: 'removal', change: { action: 'remove' }, expected: release },
   ] as const)('skips payment after $name', row =>
     Effect.gen(function* () {
-      const { change, payload, ops } = {
+      const { change, payload, expected } = {
         change: {},
         payload: {},
-        ops: [],
+        expected: [],
         ...row,
       };
       const { readDb } = yield* openCheckout({ subtotal: 2001, ...change });
@@ -309,7 +310,7 @@ describe('Promotion checkout', () => {
         db: readDb,
         claims: null,
       });
-      expect(operations).toMatchObject(ops);
+      expect(operations).toMatchObject(expected);
     }),
   );
 
@@ -325,6 +326,11 @@ describe('Promotion checkout', () => {
     { name: 'settled purchase', change: { paymentState: 'paid' } },
     { name: 'request key', evidence: { key: wrongKey, providerKey: wrongKey } },
     { name: 'request total', evidence: { total: 1000, providerTotal: 1000 } },
+    {
+      name: 'negative total',
+      change: { total: -1 },
+      evidence: { total: -1, providerTotal: -1 },
+    },
     { name: 'provider key', evidence: { providerKey: wrongKey } },
     { name: 'provider total', evidence: { providerTotal: 1000 } },
     { name: 'missing cart line', hasCartLine: false },
