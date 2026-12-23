@@ -316,6 +316,10 @@ it.each([
 ])(
   'rejects an owner page with a %s without moving the import cursor',
   async (_, fault) => {
+    // Owner registration can start the import before the fault is armed.
+    const background = vi
+      .spyOn(ServiceAgentRepo.prototype, 'initialize')
+      .mockRejectedValue(new Error('hold background installation'));
     for (const reservationId of ['arv_1', 'arv_2']) {
       const payload = JSON.stringify({ ...reservation, reservationId });
       await source().executeDirectSystemCommand({
@@ -324,6 +328,7 @@ it.each([
     }
     await expect.poll(ownerTip).toBe(2);
     await env.BUCKET.put('agent-test/import', 'invalid-' + fault);
+    background.mockRestore();
     expect((await agentRepo().initialize()).result).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'branch-resource-invalid' },
