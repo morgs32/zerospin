@@ -6,6 +6,7 @@ import {
   getOwnerReleaseBindingName,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
@@ -19,6 +20,8 @@ import {
 import { activateWorkerVersion } from './activateWorkerVersion.js';
 import type { IWranglerDeploymentWorkspace } from './deploymentTypes.js';
 import {
+  planAgentWorkers,
+  readBoundAgents,
   selectedAgentRelease,
   type IDeploymentAgent,
 } from './planAgentWorkers.js';
@@ -39,14 +42,19 @@ interface IAgentPlacementPlan {
   added: boolean;
 }
 
+interface IAgentInspection {
+  workspace: IWranglerDeploymentWorkspace;
+  servingBindings: readonly IWorkerVersionBinding[];
+  plan: IAgentPlacementPlan;
+  priorOwner?: IOwnerRelease;
+}
+
 /** Read the serving AgentWorker and match both ends of its namespace bindings
  * before provision or upload, even when the selection stays unchanged. */
 const inspectAgentWorker = Effect.fn('inspectAgentWorker')(function* (
-  workspace: IWranglerDeploymentWorkspace,
-  servingBindings: readonly IWorkerVersionBinding[],
-  plan: IAgentPlacementPlan,
-  priorOwner: IOwnerRelease | undefined,
+  props: IAgentInspection,
 ) {
+  const { workspace, servingBindings, plan, priorOwner } = props;
   const { generatedConfig } = workspace.project;
   const main = path.join(workspace.directory, plan.scriptName + '.js');
   const ownerName =
@@ -124,33 +132,36 @@ const inspectAgentWorker = Effect.fn('inspectAgentWorker')(function* (
       message: `Could not match one active version of Agent Worker ${agent.name}.`,
     });
   }
-  const verifyAgentBindings = Effect.fn('verifyAgentWorkerBindings')(function* (
-    versionId: string,
-    expected: readonly INamespace[],
-    pinnedOwner?: IOwnerRelease,
-  ) {
-    const bindings = yield* readWorkerVersionBindings(
-      agentWorkspace,
-      versionId,
-    );
-    // The serving and staged versions can pin different releases. A fresh
-    // provisioning upload precedes owner publication and has no pin yet.
-    if (pinnedOwner) {
-      yield* requireOwnerReleaseBinding({
-        bindings,
-        release: pinnedOwner,
-        systemWorkerName: stableName,
-      });
-    }
-    yield* Effect.forEach(
-      dependencies,
-      binding => requireNamespace(bindings, binding, agent.name),
-      { discard: true },
-    );
-    return yield* Effect.forEach(expected, binding =>
-      requireNamespace(bindings, binding, agent.name),
-    );
-  });
+  const verifyAgentBindings = Effect.fn('verifyAgentWorkerBindings')(
+    function* (props: {
+      versionId: string;
+      expected: readonly INamespace[];
+      pinnedOwner?: IOwnerRelease;
+    }) {
+      const { versionId, expected, pinnedOwner } = props;
+      const bindings = yield* readWorkerVersionBindings(
+        agentWorkspace,
+        versionId,
+      );
+      // The serving and staged versions can pin different releases. A fresh
+      // provisioning upload precedes owner publication and has no pin yet.
+      if (pinnedOwner) {
+        yield* requireOwnerReleaseBinding({
+          bindings,
+          release: pinnedOwner,
+          systemWorkerName: stableName,
+        });
+      }
+      yield* Effect.forEach(
+        dependencies,
+        binding => requireNamespace(bindings, binding, agent.name),
+        { discard: true },
+      );
+      return yield* Effect.forEach(expected, binding =>
+        requireNamespace(bindings, binding, agent.name),
+      );
+    },
+  );
   // Stable's remote binding and AgentWorker's local binding must identify the
   // same namespace. Retain the ID on both sides of all later rollouts.
   const expected = local.map(binding => {
@@ -164,7 +175,11 @@ const inspectAgentWorker = Effect.fn('inspectAgentWorker')(function* (
   const retained =
     servingVersionId === undefined
       ? expected
-      : yield* verifyAgentBindings(servingVersionId, expected, priorOwner);
+      : yield* verifyAgentBindings({
+          versionId: servingVersionId,
+          expected,
+          pinnedOwner: priorOwner,
+        });
   return {
     original,
     agent,
@@ -177,40 +192,65 @@ const inspectAgentWorker = Effect.fn('inspectAgentWorker')(function* (
   };
 });
 
-export const retainAgentPlacement = Effect.fn('retainAgentPlacement')(
-  function* (
-    workspace: IWranglerDeploymentWorkspace,
-    servingBindings: readonly IWorkerVersionBinding[],
-    plan: IAgentPlacementPlan,
-    priorOwner: IOwnerRelease | undefined,
-  ) {
-    // An already omitted Agent still needs both ends of its namespace
-    // verified. Only a selected Agent has a current owner binding to verify.
-    const { original } = yield* inspectAgentWorker(
+/** Bound placements can outlive their selection. On recovery a staged
+ * AgentWorker can also appear unchanged after catalog acceptance, but its
+ * activation record still controls which version to verify. */
+export const retainAgentPlacements = Effect.fn('retainAgentPlacements')(
+  function* (props: {
+    workspace: IWranglerDeploymentWorkspace;
+    servingBindings: readonly IWorkerVersionBinding[];
+    incumbentSystemSpec: ISystemSpec | null;
+    staged?: readonly { scriptName: string }[];
+  }) {
+    const {
       workspace,
       servingBindings,
-      plan,
-      priorOwner,
+      incumbentSystemSpec,
+      staged = [],
+    } = props;
+    const { instanceId, systemSpec } = workspace.project;
+    const bound = yield* readBoundAgents({
+      instanceId,
+      systemName: systemSpec.systemName,
+      bindings: servingBindings,
+    });
+    const plans = planAgentWorkers(
+      instanceId,
+      incumbentSystemSpec,
+      systemSpec,
+      bound,
     );
-    return {
-      bindings: original.map(({ name, class_name, script_name }) => ({
-        name,
-        class_name,
-        script_name,
-      })),
-      namespaces: original,
-    };
+    const stagedNames = new Set(staged.map(worker => worker.scriptName));
+    const retainedAgents = yield* Effect.forEach(
+      plans.filter(plan => !plan.changed && !stagedNames.has(plan.scriptName)),
+      plan =>
+        Effect.gen(function* () {
+          const { original } = yield* inspectAgentWorker({
+            workspace,
+            servingBindings,
+            plan,
+            priorOwner: selectedAgentRelease(incumbentSystemSpec, plan.agent),
+          });
+          return {
+            bindings: original.map(({ name, class_name, script_name }) => ({
+              name,
+              class_name,
+              script_name,
+            })),
+            namespaces: original,
+          };
+        }),
+    );
+    return { retainedAgents, changedPlans: plans.filter(plan => plan.changed) };
   },
 );
 
 /** Recovery verifies the saved staged version separately. Its predecessor
  * might already have been replaced when SystemRepo accepted the new catalog. */
 export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
-  workspace: IWranglerDeploymentWorkspace,
-  servingBindings: readonly IWorkerVersionBinding[],
-  plan: IAgentPlacementPlan,
-  priorOwner?: IOwnerRelease,
+  props: IAgentInspection,
 ) {
+  const { workspace, plan } = props;
   const selected = selectedAgentRelease(
     workspace.project.systemSpec,
     plan.agent,
@@ -229,7 +269,7 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
     retained,
     verifyAgentBindings,
     stableBindingName,
-  } = yield* inspectAgentWorker(workspace, servingBindings, plan, priorOwner);
+  } = yield* inspectAgentWorker(props);
   const { configPath } = agentWorkspace;
   const { main } = agent;
   const compile = yield* Effect.cached(
@@ -268,7 +308,7 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
   const provision = fresh
     ? Effect.gen(function* () {
         const versionId = yield* upload(true);
-        yield* verifyAgentBindings(versionId, retained);
+        yield* verifyAgentBindings({ versionId, expected: retained });
         const current = (yield* readWorkerDeployment(agentWorkspace))
           .deployment;
         if (!hasServingWorkerVersion(current, versionId)) {
@@ -284,16 +324,17 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
         return current;
       })
     : Effect.succeed(deployment);
-  const stage = Effect.fn('stageAgentWorker')(function* (
-    incumbent: Effect.Success<typeof provision>,
+  const stage = Effect.fn('stageAgentWorker')(function* (props: {
+    incumbent: Effect.Success<typeof provision>;
     services: readonly {
       binding: string;
       service: string;
       environment?: string;
       entrypoint?: string;
-    }[],
-    recovery?: { versionId: string; priorDeploymentId: string },
-  ) {
+    }[];
+    recovery?: { versionId: string; priorDeploymentId: string };
+  }) {
+    const { incumbent, services, recovery } = props;
     const ownerBinding = getOwnerReleaseBindingName(selected);
     yield* Effect.tryPromise({
       try: () =>
@@ -323,11 +364,11 @@ export const prepareAgentWorker = makeFn('prepareAgentWorker')(function* (
     }
     const versionId = recovery?.versionId ?? (yield* upload(false));
     const priorDeploymentId = recovery?.priorDeploymentId ?? incumbent.id;
-    const namespaces = yield* verifyAgentBindings(
+    const namespaces = yield* verifyAgentBindings({
       versionId,
-      retained,
-      selected,
-    );
+      expected: retained,
+      pinnedOwner: selected,
+    });
     const activate = Effect.fn('activateAgentWorker')(function* () {
       const current = (yield* readWorkerDeployment(agentWorkspace)).deployment;
       if (hasServingWorkerVersion(current, versionId)) return;

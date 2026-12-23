@@ -267,6 +267,17 @@ function systemNamespaces() {
   return project.generatedConfig.durable_objects.bindings.map(namespace);
 }
 
+function servingAgentReply(
+  args: readonly string[],
+  bindings: readonly unknown[],
+) {
+  if (args[0] === 'deployments') return wranglerJson(servingVersion('active'));
+  return version('active', [
+    ...bindings,
+    ...systemNamespaces().map(root => ({ ...root, script_name: workerName })),
+  ]);
+}
+
 afterEach(async () => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
@@ -442,6 +453,19 @@ layer(noProcesses)('unchanged Agent placement', it => {
       }),
   );
 
+  const script = 'test--recovery-test--service--promotion--reservations';
+  const repo = namespace(serviceAgentBindings[0]!);
+  const stable = {
+    ...repo,
+    name: getAgentNamespaceBindingName(repo.name, 'promotion', 'reservations'),
+    script_name: script,
+  };
+  const pinned = {
+    serviceName: 'promotion',
+    serviceVersion:
+      removed.serviceAgents.promotion!.reservations!.serviceVersion,
+  };
+
   it.effect.each([
     { scenario: 'retains the matching namespace and owner', code: null },
     {
@@ -472,34 +496,14 @@ layer(noProcesses)('unchanged Agent placement', it => {
       const declaration = row.omitted ? spec : removed;
       project.systemSpec = declaration;
       const workspace = yield* openWranglerDeploymentWorkspace(project);
-      const script = 'test--recovery-test--service--promotion--reservations';
-      const repo = namespace(serviceAgentBindings[0]!);
-      const stable = {
-        ...repo,
-        name: getAgentNamespaceBindingName(
-          repo.name,
-          'promotion',
-          'reservations',
-        ),
-        script_name: script,
-      };
-      const pinned = {
-        serviceName: 'promotion',
-        serviceVersion:
-          removed.serviceAgents.promotion!.reservations!.serviceVersion,
-      };
       const roots = systemNamespaces();
       wrangler.mockImplementation((worker, args) => {
         if (worker.configPath === workspace.configPath) {
           return version('candidate', [layout, stable, ...roots]);
         }
         expect(path.basename(worker.configPath)).toBe(script + '.json');
-        if (args[0] === 'deployments') {
-          return wranglerJson(servingVersion('active'));
-        }
-        return version('active', [
+        return servingAgentReply(args, [
           { ...repo, namespace_id: row.namespaceId ?? repo.namespace_id },
-          ...roots.map(root => ({ ...root, script_name: workerName })),
           {
             type: 'service',
             name: getOwnerReleaseBindingName(pinned),
@@ -509,14 +513,17 @@ layer(noProcesses)('unchanged Agent placement', it => {
         ]);
       });
       request.mockResolvedValueOnce(attestation([]));
-      const prepare = prepareSystemWorkerCandidate(workspace, {
-        versionId: 'candidate',
-        systemId: 'sys_recovery_test',
-        bootstrap: false,
-        acceptedOwnerReleases: [],
-        deployment: promoted,
-        url: 'https://binding.example',
-        incumbentSystemSpec: declaration,
+      const prepare = prepareSystemWorkerCandidate({
+        workspace,
+        serving: {
+          versionId: 'candidate',
+          systemId: 'sys_recovery_test',
+          bootstrap: false,
+          acceptedOwnerReleases: [],
+          deployment: promoted,
+          url: 'https://binding.example',
+          incumbentSystemSpec: declaration,
+        },
       });
       if (row.code) {
         const failure = yield* Effect.exit(prepare);
@@ -546,6 +553,113 @@ layer(noProcesses)('unchanged Agent placement', it => {
         status,
         ['versions', 'view', 'active', '--json'],
       ]);
+      expect(publish).not.toHaveBeenCalled();
+    }),
+  );
+
+  // 1. Interrupt promotion. 2. Change one binding. 3. Repair it and resume.
+  it.effect.each([
+    {
+      scenario: 'the retained owner before replaying a traffic write',
+      moved: false,
+      code: 'zerospin-owner-release-binding-changed',
+    },
+    {
+      scenario: 'the retained owner after traffic moved',
+      moved: true,
+      code: 'zerospin-owner-release-binding-changed',
+    },
+    {
+      scenario: 'the local namespace of an omitted but still bound Agent',
+      moved: true,
+      omitted: true,
+      code: 'zerospin-agent-worker-namespace-changed',
+    },
+  ])('rechecks $scenario on retry', ({ moved, omitted, code }) =>
+    Effect.gen(function* () {
+      const declaration = omitted ? spec : removed;
+      project.systemSpec = declaration;
+      const traffic = yield* trafficRecord;
+      const roots = systemNamespaces();
+      const owner = {
+        type: 'service',
+        name: getOwnerReleaseBindingName(pinned),
+        service: getOwnerReleaseWorkerName(workerName, pinned),
+      };
+      const identity = { ...pin, release: pinned, specHash: removed.hash };
+      let current: IWorkerDeployment = servingVersion('incumbent');
+      let agentOwner = owner;
+      let local = repo;
+      let interrupt = true;
+      preflightDeployment.mockImplementation(() =>
+        Effect.succeed({
+          ...preflight,
+          versionId: current.versions[0]!.version_id,
+          incumbentSystemSpec: declaration,
+          acceptedOwnerReleases: [identity],
+        }),
+      );
+      systemApi.makeSystemSpec.mockReturnValue(Effect.succeed(declaration));
+      acceptSystemSpec.mockReturnValue(Effect.void);
+      initialize.mockReturnValue(Effect.void);
+      systemApi.getExecutingWorkerVersion.mockReturnValue(
+        Effect.succeed('candidate'),
+      );
+      request
+        .mockResolvedValueOnce(attestation([identity], 'incumbent'))
+        .mockResolvedValueOnce(attestation(identity, 'incumbent'))
+        .mockResolvedValueOnce(attestation([identity]))
+        .mockResolvedValueOnce(attestation(identity));
+      publish.mockReturnValue(Effect.succeed('candidate'));
+      wrangler.mockImplementation((worker, args) => {
+        if (path.basename(worker.configPath) === script + '.json') {
+          return servingAgentReply(args, [local, agentOwner]);
+        }
+        if (args[0] === 'deployments') return wranglerJson(current);
+        if (args[1] === 'view') {
+          return version(args[2]!, [layout, owner, stable, ...roots]);
+        }
+        const annotations = { 'workers/message': args.at(-1)! };
+        if (args.includes('candidate@0%')) {
+          current = { ...staged, annotations };
+          return wranglerJson({});
+        }
+        if (!interrupt || moved) current = { ...promoted, annotations };
+        if (!interrupt) return wranglerJson({});
+        return Effect.fail(
+          makeZerospinError('zerospin-wrangler-process-failed'),
+        );
+      });
+
+      // 1 — Lose the promotion reply with the candidate at 0% or 100%.
+      const interrupted = yield* Effect.exit(deployWranglerFn());
+      expect(Exit.findErrorOption(interrupted)).toMatchObject({
+        value: { code: 'zerospin-wrangler-process-failed' },
+      });
+      const saved = yield* traffic.read;
+      expect(saved?.phase).toBe('promote');
+
+      // 2 — Only the serving AgentWorker changes. Refuse before any writes.
+      interrupt = false;
+      if (omitted) local = { ...repo, namespace_id: 'other' };
+      else agentOwner = { ...owner, service: 'other' };
+      wrangler.mockClear();
+      publish.mockClear();
+      const retry = yield* Effect.exit(deployWranglerFn());
+      expect(Exit.findErrorOption(retry)).toMatchObject({ value: { code } });
+      expect(commands().some(args => args.includes('deploy'))).toBe(false);
+      expect(publish).not.toHaveBeenCalled();
+      expect(acceptSystemSpec).not.toHaveBeenCalled();
+      expect(initialize).not.toHaveBeenCalled();
+      expect(yield* traffic.read).toEqual(saved);
+
+      // 3 — Restore the binding and finish the saved promotion.
+      agentOwner = owner;
+      local = repo;
+      expect(yield* deployWranglerFn()).toMatchObject({
+        data: { versionId: 'candidate' },
+      });
+      expect(yield* traffic.read).toBeUndefined();
       expect(publish).not.toHaveBeenCalled();
     }),
   );
@@ -614,12 +728,12 @@ layer(noProcesses)('saved Agent activation', it => {
       });
       if (wrongPrior) {
         const failure = yield* Effect.exit(
-          prepareAgentWorker(
+          prepareAgentWorker({
             workspace,
-            stable,
-            { agent, scriptName, added: false },
-            pinned,
-          ),
+            servingBindings: stable,
+            plan: { agent, scriptName, added: false },
+            priorOwner: pinned,
+          }),
         );
         expect(Exit.findErrorOption(failure)).toMatchObject({
           value: { code: 'zerospin-owner-release-binding-changed' },
@@ -633,12 +747,16 @@ layer(noProcesses)('saved Agent activation', it => {
       }
       // 2. Reopening must not write traffic again.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const worker = yield* prepareAgentWorker(workspace, stable, {
-          agent,
-          scriptName,
-          added: false,
+        const worker = yield* prepareAgentWorker({
+          workspace,
+          servingBindings: stable,
+          plan: { agent, scriptName, added: false },
         });
-        const stage = worker.stage(yield* worker.provision, [], saved);
+        const stage = worker.stage({
+          incumbent: yield* worker.provision,
+          services: [],
+          recovery: saved,
+        });
         if (wrongOwner) {
           const failure = yield* Effect.exit(stage);
           expect(Exit.findErrorOption(failure)).toMatchObject({
@@ -800,6 +918,7 @@ layer(noProcesses)('interrupted promotion', it => {
   const { preparation: _preparation, ...withoutPreparation } = promoteIntent;
   const pending = 'zerospin-system-traffic-write-pending';
   const oldLayout = 'committed-agent-repos-v1';
+  const incumbentView = ['versions', 'view', 'incumbent', '--json'];
   const view = ['versions', 'view', 'candidate', '--json'];
   const previous = { ...preparation, specHash: olderSpec.hash };
   const changed = { ...promoteIntent, preparation: previous };
@@ -815,6 +934,34 @@ layer(noProcesses)('interrupted promotion', it => {
     script_name: scriptName,
     namespaceId: 'reviewed',
   };
+  const local = {
+    type: 'durable_object_namespace',
+    name: 'AGGREGATE_AGENT_REPO',
+    class_name: namespace.class_name,
+    namespace_id: namespace.namespaceId,
+  };
+  const stable = {
+    ...local,
+    name: namespace.name,
+    script_name: namespace.script_name,
+  };
+
+  function mockRetainedReminders(
+    deployment: IWorkerDeployment,
+    candidateBindings: readonly unknown[],
+  ) {
+    const roots = systemNamespaces();
+    wrangler.mockImplementation((worker, args) => {
+      if (path.basename(worker.configPath) === scriptName + '.json') {
+        return servingAgentReply(args, [local]);
+      }
+      if (args[0] === 'deployments') return wranglerJson(deployment);
+      return args[2] === 'incumbent'
+        ? version('incumbent', [layout, ownerBinding, stable, ...roots])
+        : version('candidate', [layout, ...candidateBindings, ...roots]);
+    });
+  }
+
   // 1. Resume promotion. 2. Pause retirement. 3. Lose its reply. 4. Retry in place.
   it.effect(
     'retains the removed namespace until retirement is acknowledged on retry',
@@ -827,21 +974,7 @@ layer(noProcesses)('interrupted promotion', it => {
           preparation: { ...preparation, namespaces: [namespace] },
         };
         yield* traffic.write(saved);
-        wrangler.mockImplementation((_, args) =>
-          args[0] === 'deployments'
-            ? wranglerJson(promoted)
-            : version('candidate', [
-                layout,
-                ownerBinding,
-                {
-                  type: 'durable_object_namespace',
-                  name: namespace.name,
-                  class_name: namespace.class_name,
-                  script_name: namespace.script_name,
-                  namespace_id: namespace.namespaceId,
-                },
-              ]),
-        );
+        mockRetainedReminders(promoted, [ownerBinding, stable]);
         for (let attempt = 0; attempt < 2; attempt++) {
           request
             .mockResolvedValueOnce(attestation([pin]))
@@ -927,27 +1060,22 @@ layer(noProcesses)('interrupted promotion', it => {
         preflightDeployment.mockReturnValue(
           Effect.succeed({ ...preflight, versionId: 'incumbent' }),
         );
-        wrangler.mockImplementation((_, args) =>
-          args[0] === 'deployments'
-            ? wranglerJson(staged)
-            : version('candidate', [
-                layout,
-                { ...ownerBinding, ...owner },
-                {
-                  type: 'durable_object_namespace',
-                  name: namespace.name,
-                  class_name: namespace.class_name,
-                  script_name: namespace.script_name,
-                  namespace_id: namespace.namespaceId,
-                  ...binding,
-                },
-              ]),
-        );
+        mockRetainedReminders(staged, [
+          { ...ownerBinding, ...owner },
+          { ...stable, ...binding },
+        ]);
         const failure = yield* Effect.exit(deployWranglerFn());
         expect(Exit.findErrorOption(failure)).toMatchObject({
           value: { code },
         });
-        expect(commands()).toEqual([status, status, view]);
+        expect(commands()).toEqual([
+          status,
+          status,
+          incumbentView,
+          status,
+          ['versions', 'view', 'active', '--json'],
+          view,
+        ]);
         expect(yield* traffic.read).toEqual(saved);
         expect(acceptSystemSpec).not.toHaveBeenCalled();
       }),
@@ -967,12 +1095,12 @@ layer(noProcesses)('interrupted promotion', it => {
       field: 'wrong Wrangler version',
       versionId: 'other',
       code: 'zerospin-wrangler-version-bindings-invalid',
-      reads: [status, status, view],
+      reads: [status, status, incumbentView, view],
     },
     {
       field: 'incompatible staged layout',
       code: 'system-worker-storage-layout-incompatible',
-      reads: [status, status, view],
+      reads: [status, status, incumbentView, view],
       message: `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. Staged SystemWorker version candidate reported ${oldLayout}.`,
     },
   ])('stops before retry for $field', row =>
@@ -994,9 +1122,11 @@ layer(noProcesses)('interrupted promotion', it => {
               id: row.id ?? staged.id,
               versions: row.versions ?? staged.versions,
             })
-          : version(row.versionId ?? 'candidate', [
-              { ...layout, text: oldLayout },
-            ]),
+          : args[2] === 'incumbent'
+            ? version('incumbent', [layout])
+            : version(row.versionId ?? 'candidate', [
+                { ...layout, text: oldLayout },
+              ]),
       );
 
       const failure = yield* Effect.exit(deployWranglerFn());
@@ -1240,11 +1370,16 @@ layer(noProcesses)('serving System preflight', it => {
       const workspace = yield* openWranglerDeploymentWorkspace(project);
       const serving = { ...preflight, ...checkpoints, ...facts };
       preflightDeployment.mockReturnValue(Effect.succeed(serving));
-      const result = yield* verifyServingSystem(
-        workspace,
-        promoted,
-        promoteIntent,
+      wrangler.mockImplementation((_, args) =>
+        args[0] === 'deployments'
+          ? wranglerJson(promoted)
+          : version('candidate'),
       );
+      const result = yield* verifyServingSystem({
+        workspace,
+        deployment: promoted,
+        priorTraffic: promoteIntent,
+      });
       expect(result).toMatchObject({ versionId: 'candidate', ...facts });
     }),
   );

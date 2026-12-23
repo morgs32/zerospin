@@ -1,7 +1,8 @@
 import { ServiceAgentRepo } from '@zerospin/agent-worker/AgentRepos';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
-import type { IRpcEnvelope } from '@zerospin/logger';
+import { makeZerospinError } from '@zerospin/error';
+import { emptyTelemetryBatch, type IRpcEnvelope } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   createExecutionContext,
@@ -2236,6 +2237,75 @@ it.each(['retained owner', 'schedule fields', 'removed version'])(
     ).toMatchObject(refused);
     expect((await catalog.getAcceptedSystemSpec()).result).toEqual(serving);
     expect(await state()).toEqual(installation);
+  },
+);
+
+it.each([
+  { fault: 'empty result', response: { result: {} } },
+  {
+    fault: 'unknown tag',
+    response: { result: { _tag: 'Pending' }, telemetry: emptyTelemetryBatch() },
+  },
+  {
+    fault: 'missing telemetry',
+    response: { result: { _tag: 'Success', success: undefined } },
+  },
+  {
+    fault: 'missing success value',
+    response: { result: { _tag: 'Success' }, telemetry: emptyTelemetryBatch() },
+  },
+  {
+    fault: 'non-void success',
+    response: {
+      result: { _tag: 'Success', success: null },
+      telemetry: emptyTelemetryBatch(),
+    },
+    detail: 'an invalid preflightStorage success value',
+  },
+])(
+  'refuses an invalid Agent storage reply ($fault) before catalog writes',
+  async ({
+    response,
+    detail = makeZerospinError('rpc-envelope-invalid').message,
+  }) => {
+    const repo = agentRepo();
+    expect((await repo.initialize()).result).toEqual(ready);
+    const catalog = systemRepo();
+    const serving = makeSystemSpec({ system });
+    Reflect.set(agents, 'service-expiry', serviceExpiryV2);
+    const candidate = makeSystemSpec({ system });
+    const accepted = await catalog.getRepoTableRows({
+      tableName: 'acceptedSystemSpecs',
+    });
+    expect(accepted.result).toMatchObject(success);
+
+    // Corrupt the reply in the Agent isolate so SystemRepo reads it over real RPC.
+    const rpc: { preflightStorage(): Promise<unknown> } =
+      ServiceAgentRepo.prototype;
+    const preflight = vi
+      .spyOn(rpc, 'preflightStorage')
+      .mockResolvedValue(response);
+    const refusal = {
+      _tag: 'Failure',
+      failure: {
+        code: 'system-worker-storage-layout-incompatible',
+        message: expect.stringContaining(repo.id.name + ' reported ' + detail),
+      },
+    };
+    expect((await catalog.preflightDeployment(candidate)).result).toMatchObject(
+      refusal,
+    );
+    expect(
+      (await catalog.registerSystemSpec({ spec: candidate })).result,
+    ).toMatchObject(refusal);
+    expect(preflight).toHaveBeenCalledTimes(2);
+    expect((await catalog.getAcceptedSystemSpec()).result).toMatchObject({
+      success: { hash: serving.hash },
+    });
+    expect(
+      (await catalog.getRepoTableRows({ tableName: 'acceptedSystemSpecs' }))
+        .result,
+    ).toEqual(accepted.result);
   },
 );
 

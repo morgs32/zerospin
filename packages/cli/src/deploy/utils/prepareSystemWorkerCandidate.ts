@@ -13,14 +13,10 @@ import {
   listOwnerReleasePins,
   readOwnerReleaseBinding,
 } from './openCandidateSystemApi.js';
-import {
-  planAgentWorkers,
-  readBoundAgents,
-  selectedAgentRelease,
-} from './planAgentWorkers.js';
+import { selectedAgentRelease } from './planAgentWorkers.js';
 import {
   prepareAgentWorker,
-  retainAgentPlacement,
+  retainAgentPlacements,
 } from './prepareAgentWorker.js';
 import { prepareOwnerReleaseBindings } from './prepareOwnerReleaseBindings.js';
 import { readWorkerVersionBindings } from './readWorkerVersionBindings.js';
@@ -28,10 +24,11 @@ import type { verifyServingSystem } from './verifyServingSystem.js';
 
 export const prepareSystemWorkerCandidate = Effect.fn(
   'prepareSystemWorkerCandidate',
-)(function* (
-  workspace: IWranglerDeploymentWorkspace,
-  serving: Effect.Success<ReturnType<typeof verifyServingSystem>>,
-) {
+)(function* (props: {
+  workspace: IWranglerDeploymentWorkspace;
+  serving: Effect.Success<ReturnType<typeof verifyServingSystem>>;
+}) {
+  const { workspace, serving } = props;
   const {
     url,
     versionId,
@@ -56,35 +53,18 @@ export const prepareSystemWorkerCandidate = Effect.fn(
     serving.systemId,
     acceptedPins,
   );
-  const plans = planAgentWorkers(
-    workspace.project.instanceId,
+  const { retainedAgents, changedPlans } = yield* retainAgentPlacements({
+    workspace,
+    servingBindings,
     incumbentSystemSpec,
-    systemSpec,
-    yield* readBoundAgents({
-      instanceId: workspace.project.instanceId,
-      systemName: systemSpec.systemName,
-      bindings: servingBindings,
+  });
+  const agentWorkers = yield* Effect.forEach(changedPlans, plan =>
+    prepareAgentWorker({
+      workspace,
+      servingBindings,
+      plan,
+      priorOwner: selectedAgentRelease(incumbentSystemSpec, plan.agent),
     }),
-  );
-  const retainedAgents = yield* Effect.forEach(
-    plans.filter(plan => !plan.changed),
-    plan =>
-      retainAgentPlacement(
-        workspace,
-        servingBindings,
-        plan,
-        selectedAgentRelease(incumbentSystemSpec, plan.agent),
-      ),
-  );
-  const agentWorkers = yield* Effect.forEach(
-    plans.filter(plan => plan.changed),
-    plan =>
-      prepareAgentWorker(
-        workspace,
-        servingBindings,
-        plan,
-        selectedAgentRelease(incumbentSystemSpec, plan.agent),
-      ),
   );
   const incumbentPins = bootstrap
     ? []
@@ -137,7 +117,7 @@ export const prepareSystemWorkerCandidate = Effect.fn(
   const publishedOwners = yield* owners.publishOwnerReleases();
   const ownerPins = [...incumbentPins, ...publishedOwners];
   const agents = yield* Effect.forEach(agentWorkers, (worker, index) =>
-    worker.stage(incumbents[index], owners.services),
+    worker.stage({ incumbent: incumbents[index], services: owners.services }),
   );
   yield* Effect.tryPromise({
     try: () =>

@@ -1,6 +1,7 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { systemWorkerStorageLayoutMismatch } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -146,15 +147,23 @@ export const preflightSelectedAgentStorage = Effect.fn(
           }
           repo = yield* getServiceAgentRepo({ key });
         }
-        const { result } = yield* Effect.tryPromise({
+        const envelope = yield* Effect.tryPromise({
           try: () => repo.preflightStorage(),
           catch: error =>
             systemWorkerStorageLayoutMismatch(repoName, String(error)),
         });
-        if (result._tag === 'Failure') {
+        const success = yield* readRpcEnvelope(envelope).pipe(
+          Effect.mapError(error =>
+            systemWorkerStorageLayoutMismatch(
+              repoName,
+              error.message ?? error.code,
+            ),
+          ),
+        );
+        if (success !== undefined) {
           return yield* systemWorkerStorageLayoutMismatch(
             repoName,
-            result.failure.message ?? result.failure.code,
+            'an invalid preflightStorage success value',
           );
         }
       }).pipe(
