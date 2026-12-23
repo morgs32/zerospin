@@ -1,16 +1,15 @@
-import { readFileSync } from 'node:fs';
-
 import { describe, expect, it } from '@effect/vitest';
-import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
 import { shouldResetConnectedNode } from '@zerospin/browser/Node/shouldResetConnectedNode';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
-import { StandaloneBrowserSessionApi } from '@zerospin/browser/StandaloneNode/StandaloneBrowserSessionApi';
+import {
+  StandaloneBrowserSessionApi,
+  type IStandaloneSessionAttachment,
+} from '@zerospin/browser/StandaloneNode/StandaloneBrowserSessionApi';
 import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
 import { StandaloneSharedWorkerApi } from '@zerospin/browser/StandaloneNode/StandaloneSharedWorkerApi';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
-import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import {
   aggregateNodeCommands,
   aggregateNodeMetadata,
@@ -21,21 +20,14 @@ import {
   readAggregateNodeCommand,
 } from '@zerospin/core/AggregateNode/readAggregateNodeRecord';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
-import type {
-  ISqliteClient,
-  ISqliteStatementParameter,
-} from '@zerospin/core/drizzle/types';
-import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { makeMigratableNodeDatabase } from '@zerospin/core/Node/makeMigratableNodeDatabase';
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { nodeMigrationLedger } from '@zerospin/core/Node/nodeMigrationLedger';
-import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
@@ -55,54 +47,40 @@ import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition
 import { executeStandaloneNext } from '@zerospin/core/StandaloneNode/executeStandaloneNext';
 import type { ISystem } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError } from '@zerospin/error';
+import {
+  makeNodeCommandInputConflictError,
+  makeZerospinError,
+} from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import { RpcStub } from 'capnweb';
 import { isNotNull, sql } from 'drizzle-orm';
-import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import {
   integer,
   sqliteTable,
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
-import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import type * as Scope from 'effect/Scope';
 import { vi } from 'vitest';
 
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
-const assignedB: `cmd_${string}` =
-  'cmd_account_019e0010-1234-7800-8000-000000000002';
-const assignedA: `cmd_${string}` =
-  'cmd_account_019e0010-1234-7800-8000-000000000001';
-const counterV1 = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  {
-    version: 1,
-    attributes: { amount: primitives.integer() },
-    indexes: [],
-  },
-);
-const models = { counter: counterV1 };
-const wasmBinary = readFileSync(
-  new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
-);
-const openMemory = () =>
-  makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
-const baselineResource = {
-  modelName: 'counter',
-  version: 1,
-  id: 'cnt_history',
-  createdAt: new Date('2026-10-26T00:00:00.000Z'),
-  updatedAt: new Date('2026-10-26T00:00:00.000Z'),
-  amount: 0,
-};
+import {
+  assignedA,
+  assignedB,
+  baselineResource,
+  counterV1,
+  models,
+} from './fixtures/recovery/counter.ts';
+import type { IRecoveryNode } from './fixtures/recovery/types.ts';
+import { nodeDb, openMemory } from './nodeDb.ts';
+
 const privateFailure = {
   _tag: 'ZerospinError' as const,
   code: 'history-rejected',
@@ -112,914 +90,1171 @@ const privateFailure = {
   extra: { detail: 'private B failure' },
 };
 
-/** Adapt the existing synchronous SQLite client to the Node's async Drizzle owner. */
-function nodeDb(
-  client: ISqliteClient,
-  beforeStatement?: (query: string) => void,
+const member = { actorName: 'member', actorVersion: 1, sessionName: 'history' };
+const connection = {
+  ...member,
+  apiUrl: 'https://history.example',
+  publishableKey: 'pub_history',
+  systemName: 'history',
+  definitionHash: 'history',
+};
+const record = {
+  version: 1,
+  payload: { label: primitives.text() },
+  result: Schema.String,
+  program: ({ payload }: { payload: { label: string } }) =>
+    Effect.succeed(payload.label),
+};
+const aggregateRecord = makeAggregateContractRelease(
+  defineAggregateContract('record'),
+  record,
+);
+const serviceRecord = makeServiceContractRelease(
+  defineServiceContract('record'),
+  record,
+);
+const aggregateRelease = makeAggregateRelease(
+  defineAggregate({ name: 'history' }),
+  { version: 1, models, actors: {}, system: { record: aggregateRecord } },
+);
+const serviceRelease = makeServiceRelease(defineService({ name: 'history' }), {
+  version: 1,
+  models,
+  system: { record: serviceRecord },
+});
+const aggregate = makeAggregateSessionDefinition<ISystem>()({
+  ...member,
+  systemName: 'history',
+  aggregateName: aggregateRelease.name,
+  aggregateVersion: aggregateRelease.version,
+  models,
+  claimsSchema: Schema.Struct({
+    aggregateId: Schema.String,
+    memberId: Schema.String,
+  }),
+  contracts: aggregateRelease.contracts,
+});
+const service = makeServiceSessionDefinition({
+  ...member,
+  systemName: 'history',
+  serviceName: serviceRelease.name,
+  serviceVersion: serviceRelease.version,
+  models,
+  claimsSchema: Schema.Struct({ memberId: Schema.String }),
+  contracts: serviceRelease.contracts,
+});
+const aggregateIdentity = {
+  ...connection,
+  aggregateName: aggregate.aggregateName,
+  aggregateVersion: aggregate.aggregateVersion,
+  aggregateId: 'history',
+  claims: { aggregateId: 'history', memberId: 'member' },
+};
+const serviceIdentity = {
+  ...connection,
+  serviceName: service.serviceName,
+  serviceVersion: service.serviceVersion,
+  claims: { memberId: 'member' },
+};
+const aggregateLock = makeAggregateSessionLock(aggregate);
+const serviceLock = makeServiceSessionLock(service);
+const baseline = {
+  dispositionChainHash: '0'.repeat(64),
+  resolvedThrough: 0,
+  resources: [baselineResource],
+};
+
+function openAggregate(
+  db: ReturnType<typeof nodeDb>,
+  definitionHash = aggregateIdentity.definitionHash,
 ) {
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[][]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown>[]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<(unknown[] | Record<string, unknown>)[]>;
-  async function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ) {
-    beforeStatement?.(query);
-    const rows: (unknown[] | Record<string, unknown>)[] = [];
-    for (const statement of client.sqlite3.statements(client.db, query, {
-      unscoped: true,
-    })) {
-      try {
-        client.sqlite3.bind_collection(statement, parameters);
-        while (client.sqlite3.step(statement) === 100) {
-          const row = client.sqlite3.row(statement);
-          rows.push(
-            rowMode === 'object'
-              ? Object.fromEntries(
-                  client.sqlite3
-                    .column_names(statement)
-                    .map((name, index) => [name, row[index]]),
-                )
-              : row,
-          );
-        }
-      } finally {
-        client.sqlite3.finalize(statement);
-      }
-    }
-    return rows;
-  }
-
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[] | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown> | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined>;
-  async function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined> {
-    return (await execute(query, parameters, rowMode))[0];
-  }
-
-  const executors = {
-    all: execute,
-    get,
-    run: async (query: string, parameters: ISqliteStatementParameter[]) => {
-      await execute(query, parameters);
-    },
-  };
-  return drizzle(executors, { codecs: durableSQLiteCodecs });
+  return Effect.gen(function* () {
+    const context = yield* Effect.context<never>();
+    const view = yield* Effect.promise(() =>
+      makeAggregateNodeOptimisticView({
+        sessionDefinition: aggregate,
+        openMemory,
+        runSync: Effect.runSyncWith(context),
+      }),
+    );
+    const node = new AggregateNode(
+      db,
+      {
+        identity: { ...aggregateIdentity, definitionHash },
+        lock: aggregateLock,
+      },
+      view,
+      aggregate,
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+    return node;
+  });
 }
 
-describe('Immutable Node history and gap recovery', () => {
+function openService(
+  db: ReturnType<typeof nodeDb>,
+  definitionHash = serviceIdentity.definitionHash,
+) {
+  return Effect.gen(function* () {
+    const context = yield* Effect.context<never>();
+    const view = yield* Effect.promise(() =>
+      makeServiceNodeOptimisticView({
+        sessionDefinition: service,
+        openMemory,
+        runSync: Effect.runSyncWith(context),
+      }),
+    );
+    const node = new ServiceNode(
+      db,
+      { identity: { ...serviceIdentity, definitionHash }, lock: serviceLock },
+      view,
+      service,
+    );
+    yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+    return node;
+  });
+}
+
+const aggregateHistory = Effect.gen(function* () {
+  const storage = yield* openTestDb({});
+  const db = nodeDb(storage.db.$client);
+  const node = yield* openAggregate(db);
+  yield* Effect.promise(async () => {
+    await node.initializeConnectedStorage();
+    await node.initializeBaseline({ ...baseline, aggregateIndex: 0 });
+  });
+  return { db, node, client: storage.db.$client };
+});
+
+const serviceHistory = Effect.gen(function* () {
+  const storage = yield* openTestDb({});
+  const db = nodeDb(storage.db.$client);
+  const node = yield* openService(db);
+  yield* Effect.promise(async () => {
+    await node.initializeConnectedStorage();
+    await node.initializeBaseline({ ...baseline, serviceIndex: 0 });
+  });
+  return { db, node };
+});
+
+// Raw values keep comparisons valid even while a migration renames the payload column.
+function readStorage(db: ReturnType<typeof nodeDb>) {
+  return Promise.all([
+    db.values(sql`SELECT * FROM commands ORDER BY nodeIndex`),
+    db.values(sql`SELECT * FROM nodeMetadata`),
+    db.values(sql`SELECT * FROM counter`),
+  ]);
+}
+
+async function readUpgradeState(db: ReturnType<typeof nodeDb>) {
+  const schema = await db.values<[string, string]>(
+    sql`SELECT name, sql FROM sqlite_master ORDER BY name`,
+  );
+  return {
+    storage: await readStorage(db),
+    ledger: schema.some(([name]) => name === 'applied_migrations')
+      ? await db
+          .select()
+          .from(nodeMigrationLedger)
+          .orderBy(nodeMigrationLedger.migrationId)
+      : [],
+    version: await db.values(sql`PRAGMA user_version`),
+    schema,
+  };
+}
+
+const original = {
+  ...member,
+  id: null,
+  nodeId: null,
+  nodeIndex: null,
+  pushIndex: null,
+  kind: 'actor' as const,
+  sessionId: 'sesn_history' as const,
+  commandName: 'record',
+  contractVersion: 1,
+  payload: '{"label":"A"}',
+  stagingOutcome: {
+    result: 'staged A',
+    completedAt: '2026-10-26T01:00:00.000Z',
+  },
+};
+const aggregateInput = {
+  ...original,
+  aggregateName: aggregateRelease.name,
+  aggregateVersion: aggregateRelease.version,
+  aggregateId: 'history',
+  claims: aggregateIdentity.claims,
+};
+const serviceInput = {
+  ...original,
+  serviceName: 'history',
+  claims: serviceIdentity.claims,
+};
+const secondInput = {
+  sessionIndex: 2,
+  payload: '{"label":"B"}',
+  stagingOutcome: {
+    result: 'staged B',
+    completedAt: '2026-10-26T01:00:01.000Z',
+  },
+};
+const rejection = {
+  id: assignedB,
+  commandName: 'record',
+  dispositionChainHash: '1'.repeat(64),
+  failure: privateFailure,
+  delta: { upserted: [], deleted: [] },
+};
+const success = {
+  id: assignedA,
+  commandName: 'record',
+  dispositionChainHash: '2'.repeat(64),
+  failure: null,
+  delta: { upserted: [{ ...baselineResource, amount: 1 }], deleted: [] },
+};
+const foreign = {
+  id: 'cmd_foreign' as const,
+  commandName: 'foreignOnly',
+  dispositionChainHash: '3'.repeat(64),
+  failure: null,
+  delta: { upserted: [{ ...baselineResource, amount: 2 }], deleted: [] },
+};
+
+describe('Retained command readers', () => {
+  const unsafe = Number.MAX_SAFE_INTEGER + 1;
+  const inputRow = {
+    id: null,
+    nodeIndex: 1,
+    pushIndex: 1,
+    sessionId: original.sessionId,
+    sessionIndex: 1,
+    commandName: 'record',
+    payload: original.payload,
+    stagingOutcome: original.stagingOutcome,
+    dispositionChainHash: null,
+    exposedDelta: null,
+    failure: null,
+  };
+  const finalRow = {
+    id: assignedA,
+    nodeIndex: 2,
+    pushIndex: null,
+    sessionId: null,
+    sessionIndex: null,
+    commandName: 'record',
+    payload: null,
+    stagingOutcome: null,
+    dispositionChainHash: success.dispositionChainHash,
+    exposedDelta: { upserted: [], deleted: [] },
+    failure: null,
+  };
+  const invalidInputs = [
+    { sessionId: null },
+    { sessionIndex: null },
+    { sessionIndex: 0 },
+    { sessionIndex: unsafe },
+    { nodeIndex: 0 },
+    { nodeIndex: unsafe },
+    { pushIndex: null },
+    { pushIndex: 0 },
+    { pushIndex: unsafe },
+    { payload: null },
+    { stagingOutcome: null },
+    { dispositionChainHash: 'damaged' },
+    { exposedDelta: finalRow.exposedDelta },
+    { failure: privateFailure },
+  ];
+  const invalidFinals = [
+    { id: null },
+    { sessionId: original.sessionId },
+    { sessionIndex: 1 },
+    { nodeIndex: 0 },
+    { nodeIndex: unsafe },
+    { dispositionChainHash: null },
+    { exposedDelta: null },
+    { pushIndex: 1 },
+    { payload: original.payload },
+    { stagingOutcome: original.stagingOutcome },
+  ];
+  it.each([...invalidInputs, { claims: null }, { aggregateIndex: 1 }])(
+    'Aggregate refuses an original with %j',
+    change => {
+      const row = {
+        ...inputRow,
+        aggregateIndex: null,
+        claims: aggregateIdentity.claims,
+        ...change,
+      };
+      expect(() =>
+        readAggregateNodeCommand(row, 'node_history', {
+          identity: aggregateIdentity,
+          lock: aggregateLock,
+        }),
+      ).toThrow(
+        expect.objectContaining({ code: 'node-command-input-missing' }),
+      );
+    },
+  );
+  it.each([
+    ...invalidFinals,
+    { claims: aggregateIdentity.claims },
+    { aggregateIndex: null },
+    { aggregateIndex: 0 },
+    { aggregateIndex: unsafe },
+  ])('Aggregate refuses a final with %j', change => {
+    const row = { ...finalRow, aggregateIndex: 1, claims: null, ...change };
+    expect(() => readAggregateFinalCommand(row, 'node_history')).toThrow(
+      expect.objectContaining({ code: 'node-command-final-missing' }),
+    );
+  });
+  it.each([...invalidInputs, { serviceIndex: 1 }])(
+    'Service refuses an original with %j',
+    change => {
+      const row = { ...inputRow, serviceIndex: null, ...change };
+      expect(() =>
+        readServiceNodeCommand(row, 'node_history', {
+          identity: serviceIdentity,
+          lock: serviceLock,
+        }),
+      ).toThrow(
+        expect.objectContaining({ code: 'node-command-input-missing' }),
+      );
+    },
+  );
+  it.each([
+    ...invalidFinals,
+    { serviceIndex: null },
+    { serviceIndex: 0 },
+    { serviceIndex: unsafe },
+  ])('Service refuses a final with %j', change => {
+    const row = { ...finalRow, serviceIndex: 1, ...change };
+    expect(() => readServiceFinalCommand(row, 'node_history')).toThrow(
+      expect.objectContaining({ code: 'node-command-final-missing' }),
+    );
+  });
+});
+
+describe('Aggregate history repair', () => {
   it.effect(
-    'Aggregate preserves immutable history and recovers selected and private producer gaps',
+    'refuses to repair an original with different retained claims',
     () =>
       Effect.gen(function* () {
-        const contract = makeAggregateContractRelease(
-          defineAggregateContract('record'),
-          {
-            version: 1,
-            payload: { label: primitives.text() },
-            result: Schema.String,
-            models: {
-              counter: {
-                model: models.counter,
-                fields: ['createdAt', 'updatedAt', 'amount'],
-              },
-            },
-            operations: {},
-            program: ({ payload }) => Effect.succeed(payload.label),
-          },
-        );
-        const release = makeAggregateRelease(
-          defineAggregate({ name: 'history' }),
-          { version: 1, models, system: { record: contract }, actors: {} },
-        );
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'history',
-          aggregateName: release.name,
-          aggregateVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'history',
-          claimsSchema: Schema.Struct({
-            aggregateId: Schema.String,
-            memberId: Schema.String,
-          }),
-          models: release.models,
-          contracts: release.contracts,
+        const { node, db } = yield* aggregateHistory;
+        yield* Effect.promise(async () => {
+          await node.accept({ ...aggregateInput, sessionIndex: 1 });
+          await db
+            .update(aggregateNodeCommands)
+            .set({ claims: { ...aggregateInput.claims, memberId: 'other' } });
+          const before = await readStorage(db);
+          await expect(
+            node.repairConnectedBaseline({ ...baseline, aggregateIndex: 1 }),
+          ).rejects.toMatchObject({ code: 'node-command-identity-mismatch' });
+          expect(await readStorage(db)).toEqual(before);
         });
-        const storage = yield* openTestDb({});
-        let failLedgerStamp = true;
-        const db = nodeDb(storage.db.$client, query => {
-          if (
-            failLedgerStamp &&
-            query.startsWith('insert into "applied_migrations"')
-          ) {
-            throw new Error('Interrupted baseline ledger stamp');
-          }
-        });
-        const context = yield* Effect.context<never>();
-        const nodeDefinition = {
-          identity: {
-            apiUrl: 'https://history.example',
-            publishableKey: 'pub_history',
-            systemName: definition.systemName,
-            aggregateName: definition.aggregateName,
-            aggregateVersion: definition.aggregateVersion,
-            aggregateId: 'history',
-            actorName: definition.actorName,
-            actorVersion: definition.actorVersion,
-            sessionName: definition.sessionName,
-            claims: { aggregateId: 'history', memberId: 'member' },
-            definitionHash: yield* Effect.promise(() =>
-              hashNodeValue(makeAggregateSessionLock(definition)),
-            ),
-          },
-          lock: makeAggregateSessionLock(definition),
-        };
-        // Reconstruction reuses the retained SQLite connection and opens only a fresh derived view.
-        const openNode = (
-          identity = nodeDefinition.identity,
-          Node = AggregateNode,
-          connection = db,
-        ) =>
-          Effect.gen(function* () {
-            const view = yield* Effect.promise(() =>
-              makeAggregateNodeOptimisticView({
-                sessionDefinition: definition,
-                openMemory,
-                runSync: Effect.runSyncWith(context),
-              }),
-            );
-            const opened = new Node(
-              connection,
-              { ...nodeDefinition, identity },
-              view,
-              definition,
-            );
-            yield* Effect.addFinalizer(() =>
-              Effect.promise(() => opened.close()),
-            );
-            return opened;
-          });
-        const interruptedBaseline = yield* openNode();
-        const failedBaseline = yield* Effect.tryPromise({
-          try: () => interruptedBaseline.initializeConnectedStorage(),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(failedBaseline)) {
-          throw new Error('The interrupted baseline must fail');
-        }
-        expect(Cause.squash(failedBaseline.cause)).toMatchObject({
-          code: 'node-storage-upgrade-invalid',
-        });
-        expect(
-          yield* Effect.promise(() =>
-            db.all<{ name: string }>(
-              sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
-            ),
-          ),
-        ).toEqual([]);
-        yield* Effect.promise(() => interruptedBaseline.close());
-        failLedgerStamp = false;
-        const node = yield* openNode();
-        expect(
-          yield* Effect.promise(() => node.initializeConnectedStorage()),
-        ).toEqual({ created: true });
-        yield* Effect.promise(() =>
-          node.initializeBaseline({
-            aggregateIndex: 0,
-            dispositionChainHash: '0'.repeat(64),
-            resolvedThrough: 0,
-            resources: [baselineResource],
-          }),
-        );
-        const commandA = {
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_history' as const,
-          sessionIndex: 1,
-          kind: 'actor' as const,
-          aggregateName: definition.aggregateName,
-          aggregateVersion: definition.aggregateVersion,
-          aggregateId: 'history',
-          commandName: contract.commandName,
-          contractVersion: contract.version,
-          actorName: definition.actorName,
-          actorVersion: definition.actorVersion,
-          sessionName: definition.sessionName,
-          claims: { aggregateId: 'history', memberId: 'member' },
-          payload: JSON.stringify({ label: 'A' }),
-          stagingOutcome: {
-            result: 'staged A',
-            completedAt: '2026-10-26T01:00:00.000Z',
-          },
-        };
-        const commandB = {
-          ...commandA,
-          sessionIndex: 2,
-          payload: JSON.stringify({ label: 'B' }),
-          stagingOutcome: {
-            result: 'staged B',
-            completedAt: '2026-10-26T01:00:01.000Z',
-          },
-        };
+      }),
+  );
+});
+
+const conflictingFinals = [
+  { field: 'missing push', change: { pushIndex: 3 } },
+  { field: 'already assigned id', change: { pushIndex: 1 } },
+  { field: 'commandName', change: { commandName: 'other' } },
+  { field: 'id', change: { id: assignedA } },
+  { field: 'failure', change: { failure: null } },
+  { field: 'delta', change: { delta: success.delta } },
+  {
+    field: 'dispositionChainHash',
+    change: { dispositionChainHash: success.dispositionChainHash },
+  },
+];
+const invalidRepair = [
+  { resolvedThrough: -1 },
+  { resolvedThrough: 0.5 },
+  { resolvedThrough: 2 },
+  { dispositionChainHash: 'damaged' },
+];
+const refusedOpens = [
+  {
+    name: 'missing producer',
+    sql: sql`DELETE FROM nodeMetadata`,
+    code: 'node-storage-identity-mismatch',
+  },
+  {
+    name: 'ambiguous producer',
+    sql: sql`INSERT INTO nodeMetadata SELECT * FROM nodeMetadata`,
+    code: 'node-storage-identity-mismatch',
+  },
+  {
+    name: 'unexpected index',
+    sql: sql`CREATE INDEX unexpected_connected_storage ON commands (sessionIndex)`,
+    code: 'node-storage-upgrade-schema-mismatch',
+  },
+];
+
+type IHistoryNode = IRecoveryNode &
+  Pick<
+    AggregateNode | ServiceNode,
+    | 'history'
+    | 'nextPush'
+    | 'prepareReset'
+    | 'setPushPaused'
+    | 'readConnectedRecoveryIdentity'
+    | 'setConnectedRecoveryHandler'
+  > & {
+    repairConnectedBaseline(
+      input: Parameters<
+        (AggregateNode | ServiceNode)['repairConnectedBaseline']
+      >[0],
+    ): Promise<void>;
+  };
+const histories = [
+  {
+    name: 'AggregateNode',
+    history: aggregateHistory,
+    open: openAggregate,
+    input: aggregateInput,
+    commands: aggregateNodeCommands,
+    metadata: aggregateNodeMetadata,
+    index: 'aggregateIndex',
+    expected: 'expectedAggregateIndex',
+    position1: { aggregateIndex: 1 },
+    position2: { aggregateIndex: 2 },
+    position3: { aggregateIndex: 3 },
+    refusals: [
+      {
+        name: 'pre-cutover version',
+        sql: sql`PRAGMA user_version = 24`,
+        code: 'node-storage-upgrade-history-invalid',
+      },
+      {
+        name: 'changed aggregateId',
+        sql: sql`UPDATE nodeMetadata SET aggregateId = 'other'`,
+        code: 'node-storage-identity-mismatch',
+      },
+    ],
+  },
+  {
+    name: 'ServiceNode',
+    history: serviceHistory,
+    open: openService,
+    input: serviceInput,
+    commands: serviceNodeCommands,
+    metadata: serviceNodeMetadata,
+    index: 'serviceIndex',
+    expected: 'expectedServiceIndex',
+    position1: { serviceIndex: 1 },
+    position2: { serviceIndex: 2 },
+    position3: { serviceIndex: 3 },
+    refusals: [
+      {
+        name: 'pre-cutover version',
+        sql: sql`PRAGMA user_version = 22`,
+        code: 'node-storage-upgrade-history-invalid',
+      },
+    ],
+  },
+] as const;
+
+describe.each(histories)('$name immutable history', setup => {
+  const {
+    input,
+    commands,
+    metadata,
+    index,
+    expected,
+    position1,
+    position2,
+    position3,
+  } = setup;
+  const initialized: Effect.Effect<
+    { node: IHistoryNode; db: ReturnType<typeof nodeDb> },
+    unknown,
+    Scope.Scope
+  > = setup.history;
+  const reopen: (
+    db: ReturnType<typeof nodeDb>,
+    definitionHash?: string,
+  ) => Effect.Effect<IHistoryNode, unknown, Scope.Scope> = setup.open;
+
+  const finalB = { ...rejection, pushIndex: 2, ...position1 };
+  const finalA = { ...success, pushIndex: 1, ...position2 };
+
+  /*
+   * 1. Refuse a gap in selected history, then reopen the same storage.
+   * 2. Recover B's private failure while A remains unresolved.
+   * 3. Reopen again, fill A's gap and redeliver an original and a final.
+   */
+  it.effect(
+    'reopens after a selected gap and advances outcomeIndex only through contiguous pushes',
+    () =>
+      Effect.gen(function* () {
+        const commandA = { ...input, sessionIndex: 1 };
+        const commandB = { ...input, ...secondInput };
+        const { node, db } = yield* initialized;
         const retainedA = yield* Effect.promise(() => node.accept(commandA));
         const retainedB = yield* Effect.promise(() => node.accept(commandB));
-        // A pre-cutover file can contain a push whose admission reply was lost.
-        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 24`));
-        const outstandingOriginals = yield* Effect.promise(() =>
-          db.select().from(aggregateNodeCommands),
+        const pendingCommands = [
+          { ...commandA, ...retainedA },
+          { ...commandB, ...retainedB },
+        ];
+        const originals = yield* Effect.promise(() =>
+          db.select().from(commands).orderBy(commands.nodeIndex),
         );
-        const oldLedger = yield* Effect.promise(() =>
-          db.select().from(nodeMigrationLedger),
-        );
-        const refused = yield* Effect.tryPromise({
-          try: () => node.initializeConnectedStorage(false),
-          catch: error => error,
-        }).pipe(Effect.flip);
-        expect(refused).toMatchObject({
-          code: 'node-storage-upgrade-history-invalid',
+
+        // 1 — Even the assigned id must roll back with a missing selected position.
+        yield* Effect.promise(async () => {
+          const before = await readStorage(db);
+          await expect(
+            node.receiveCommand({ ...finalB, ...position2 }),
+          ).rejects.toMatchObject({
+            code: 'node-execution-gap',
+            extra: { [expected]: 1 },
+          });
+          expect(await readStorage(db)).toEqual(before);
+          expect(node.status().blockedWork).toBe(true);
+          await node.close();
         });
-        expect(
-          yield* Effect.promise(() => db.select().from(nodeMigrationLedger)),
-        ).toEqual(oldLedger);
-        expect(
-          yield* Effect.promise(() => db.select().from(aggregateNodeCommands)),
-        ).toEqual(outstandingOriginals);
-        expect(
-          yield* Effect.promise(() => db.values(sql`PRAGMA user_version`)),
-        ).toEqual([[24]]);
-        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 25`));
-        const originalRows = yield* Effect.promise(() =>
-          db.select().from(aggregateNodeCommands),
-        );
-        const readStorage = () =>
-          Promise.all([
-            db.select().from(aggregateNodeCommands),
-            db.select().from(aggregateNodeMetadata),
-            db.select().from(counterV1.drizzleSchema),
-          ]);
-        const finalB = {
-          pushIndex: retainedB.pushIndex,
-          id: assignedB,
-          commandName: 'record',
-          aggregateIndex: 1,
-          dispositionChainHash: '1'.repeat(64),
-          failure: privateFailure,
-          delta: { upserted: [], deleted: [] },
-        };
-        const beforeGap = yield* Effect.promise(readStorage);
-        const gap = yield* Effect.tryPromise({
-          try: () => node.receiveCommand({ ...finalB, aggregateIndex: 2 }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(gap)) {
-          throw new Error('Expected a missing selected position to refuse');
-        }
-        expect(Cause.squash(gap.cause)).toMatchObject({
-          code: 'node-execution-gap',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeGap);
-        expect(node.status()).toMatchObject({ blockedWork: true });
-        yield* Effect.promise(() => node.close());
-        const resumed = yield* openNode();
-        expect(
-          yield* Effect.promise(() =>
-            resumed.initializeConnectedStorage(false),
-          ),
-        ).toEqual({ created: false });
-        expect(
-          yield* Effect.promise(() =>
-            db.all<{ name: string }>(
+        const resumed = yield* reopen(db);
+
+        // 2 — Late admission for B cannot skip the unresolved private outcome for A.
+        yield* Effect.promise(async () => {
+          expect(await resumed.initializeConnectedStorage(false)).toEqual({
+            created: false,
+          });
+          expect(
+            await db.values(
               sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('commandDependencies', 'uploadRequirements')`,
             ),
-          ),
-        ).toEqual([]);
-        yield* Effect.promise(() => resumed.receiveCommand(finalB));
-        const pendingCommands = [
-          {
-            ...commandA,
-            id: null,
-            nodeId: retainedA.nodeId,
-            nodeIndex: retainedA.nodeIndex,
-            pushIndex: retainedA.pushIndex,
-          },
-          {
-            ...commandB,
-            id: null,
-            nodeId: retainedB.nodeId,
-            nodeIndex: retainedB.nodeIndex,
-            pushIndex: retainedB.pushIndex,
-          },
-        ];
-        const firstGap = yield* Effect.promise(() =>
-          resumed.snapshot({ pendingCommands }),
-        );
-        expect(firstGap).toMatchObject({
-          nodeIndex: 3,
-          pushIndex: 2,
-          outcomeIndex: 0,
-          metadata: { aggregateIndex: 1, admittedThroughPushIndex: 2 },
-          resources: [{ amount: 0 }],
-        });
-        expect(firstGap.commandCoverage).toEqual([
-          {
-            sessionId: commandA.sessionId,
-            sessionIndex: commandA.sessionIndex,
-            pushIndex: retainedA.pushIndex,
-            commandName: 'record',
-            nodeId: retainedA.nodeId,
-            nodeIndex: 1,
-            resolution: null,
-          },
-          {
-            sessionId: commandB.sessionId,
-            sessionIndex: commandB.sessionIndex,
-            pushIndex: retainedB.pushIndex,
-            commandName: 'record',
-            nodeId: retainedB.nodeId,
-            nodeIndex: 2,
-            resolution: {
-              id: assignedB,
-              commandName: 'record',
-              aggregateIndex: 1,
-              failure: privateFailure,
-            },
-          },
-        ]);
-        // No input interest means no private resolution, even though this Node retains B's failure.
-        expect(
-          (yield* Effect.promise(() => resumed.snapshot())).commandCoverage,
-        ).toEqual([]);
-        const afterFinal = yield* Effect.promise(readStorage);
-        yield* Effect.promise(() =>
-          resumed.admitted({
-            admission: { _tag: 'Admitted', id: assignedB },
-            pushIndex: retainedB.pushIndex,
-          }),
-        );
-        expect(yield* Effect.promise(readStorage)).toEqual(afterFinal);
-        expect(yield* Effect.promise(() => resumed.nextPush())).toBeNull();
-        yield* Effect.promise(() => resumed.close());
-        const recovered = yield* openNode();
-        expect(
-          yield* Effect.promise(() =>
-            recovered.initializeConnectedStorage(false),
-          ),
-        ).toEqual({ created: false });
-        expect(
-          yield* Effect.promise(() => recovered.snapshot({ pendingCommands })),
-        ).toMatchObject({
-          outcomeIndex: 0,
-          metadata: { aggregateIndex: 1, admittedThroughPushIndex: 2 },
-        });
-        yield* Effect.promise(() =>
-          recovered.receiveCommand({
-            pushIndex: retainedA.pushIndex,
-            id: assignedA,
-            commandName: 'record',
-            aggregateIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
-            delta: {
-              upserted: [{ ...baselineResource, amount: 1 }],
-              deleted: [],
-            },
-          }),
-        );
-        const filled = yield* Effect.promise(() =>
-          recovered.snapshot({ pendingCommands }),
-        );
-        expect(filled).toMatchObject({
-          nodeIndex: 4,
-          pushIndex: 2,
-          outcomeIndex: 2,
-          metadata: { aggregateIndex: 2, admittedThroughPushIndex: 2 },
-          resources: [{ amount: 1 }],
-        });
-        const history = yield* Effect.promise(() =>
-          recovered.history({ afterNodeIndex: 0, limit: 10 }),
-        );
-        const admittedOriginals = originalRows.map((row, i) => ({
-          ...row,
-          id: i === 0 ? assignedA : assignedB,
-        }));
-        expect(history.filter(row => row.pushIndex !== null)).toEqual(
-          admittedOriginals,
-        );
-        expect(
-          history.map(row => ({
-            id: row.id,
-            nodeIndex: row.nodeIndex,
-            pushIndex: row.pushIndex,
-            aggregateIndex: row.aggregateIndex,
-          })),
-        ).toEqual([
-          { id: assignedA, nodeIndex: 1, pushIndex: 1, aggregateIndex: null },
-          { id: assignedB, nodeIndex: 2, pushIndex: 2, aggregateIndex: null },
-          {
-            id: assignedB,
+          ).toEqual([]);
+          await resumed.receiveCommand(finalB);
+          const snapshot = await resumed.snapshot({ pendingCommands });
+          expect(snapshot).toMatchObject({
             nodeIndex: 3,
-            pushIndex: null,
-            aggregateIndex: 1,
-          },
-          {
-            id: assignedA,
-            nodeIndex: 4,
-            pushIndex: null,
-            aggregateIndex: 2,
-          },
-        ]);
-        expect(
-          yield* Effect.promise(() =>
-            recovered.history({ afterNodeIndex: 2, limit: 1 }),
-          ),
-        ).toEqual([history[2]]);
-        const beforeRetry = yield* Effect.promise(readStorage);
-        yield* Effect.promise(() => recovered.receiveCommand(finalB));
-        expect(yield* Effect.promise(() => recovered.accept(commandA))).toEqual(
-          retainedA,
-        );
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeRetry);
-        const foreignFinal = {
-          id: 'cmd_foreign' as const,
-          commandName: 'foreignOnly',
-          aggregateIndex: 3,
-          dispositionChainHash: '3'.repeat(64),
-          failure: null,
-          delta: {
-            upserted: [{ ...baselineResource, amount: 2 }],
-            deleted: [],
-          },
-        };
-        yield* Effect.promise(() => recovered.receiveCommand(foreignFinal));
-        const beforeConflict = yield* Effect.promise(readStorage);
-        const forgedSubmission = {
-          ...commandA,
-          id: foreignFinal.id,
-          nodeId: retainedA.nodeId,
-          nodeIndex: retainedA.nodeIndex,
-          pushIndex: retainedA.pushIndex,
-        };
-        const finalOnly = yield* Effect.tryPromise({
-          try: () => recovered.accept(forgedSubmission),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(finalOnly)) {
-          throw new Error(
-            'Expected a forged retained command identity to refuse',
-          );
-        }
-        expect(Cause.squash(finalOnly.cause)).toMatchObject({
-          code: 'session-staged-coordinate-conflict',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
-        const retainedForeign = (yield* Effect.promise(() =>
-          db.select().from(aggregateNodeCommands),
-        )).find(row => row.id === foreignFinal.id)!;
-        expect(
-          readAggregateFinalCommand(retainedForeign, retainedA.nodeId),
-        ).toMatchObject(foreignFinal);
-        const originalA = originalRows.find(
-          row => row.sessionIndex === commandA.sessionIndex,
-        )!;
-        expect(
-          readAggregateNodeCommand(originalA, retainedA.nodeId, nodeDefinition),
-        ).toMatchObject({
-          ...commandA,
-          id: null,
-          nodeId: retainedA.nodeId,
-          nodeIndex: retainedA.nodeIndex,
-          pushIndex: retainedA.pushIndex,
-        });
-        // Readers reject incoherent durable positions without mutating the real retained rows.
-        for (const nodeIndex of [0, Number.MAX_SAFE_INTEGER + 1]) {
-          for (const invalid of [
-            {
-              read: () =>
-                readAggregateNodeCommand(
-                  { ...originalA, nodeIndex },
-                  retainedA.nodeId,
-                  nodeDefinition,
-                ),
-              code: 'node-command-input-missing',
-            },
-            {
-              read: () =>
-                readAggregateFinalCommand(
-                  { ...retainedForeign, nodeIndex },
-                  retainedA.nodeId,
-                ),
-              code: 'node-command-final-missing',
-            },
-          ]) {
-            const refused = yield* Effect.sync(() => invalid.read()).pipe(
-              Effect.exit,
-            );
-            if (Exit.isSuccess(refused)) {
-              throw new Error('Expected invalid retained position to refuse');
-            }
-            expect(Cause.squash(refused.cause)).toMatchObject({
-              code: invalid.code,
-            });
-          }
-        }
-        for (const invalid of [
-          {
-            read: () =>
-              readAggregateNodeCommand(
-                { ...originalA, failure: privateFailure },
-                retainedA.nodeId,
-                nodeDefinition,
-              ),
-            code: 'node-command-input-missing',
-          },
-          {
-            read: () =>
-              readAggregateFinalCommand(
-                { ...retainedForeign, pushIndex: 3 },
-                retainedA.nodeId,
-              ),
-            code: 'node-command-final-missing',
-          },
-        ]) {
-          const refused = yield* Effect.sync(() => invalid.read()).pipe(
-            Effect.exit,
-          );
-          if (Exit.isSuccess(refused)) {
-            throw new Error('Expected mixed retained phases to refuse');
-          }
-          expect(Cause.squash(refused.cause)).toMatchObject({
-            code: invalid.code,
+            pushIndex: 2,
+            outcomeIndex: 0,
+            metadata: { [index]: 1, admittedThroughPushIndex: 2 },
+            resources: [{ amount: 0 }],
           });
-        }
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
-        const conflict = yield* Effect.tryPromise({
-          try: () =>
-            recovered.receiveCommand({
-              ...finalB,
-              delta: {
-                upserted: [{ ...baselineResource, amount: 999 }],
-                deleted: [],
+          expect(snapshot.commandCoverage).toEqual([
+            { ...retainedA, commandName: 'record', resolution: null },
+            {
+              ...retainedB,
+              commandName: 'record',
+              resolution: {
+                id: assignedB,
+                commandName: 'record',
+                [index]: 1,
+                failure: privateFailure,
               },
-            }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(conflict)) {
-          throw new Error('Expected changed immutable final data to refuse');
-        }
-        expect(Cause.squash(conflict.cause)).toMatchObject({
-          code: 'node-outcome-conflict',
+            },
+          ]);
+          expect((await resumed.snapshot()).commandCoverage).toEqual([]);
+          const before = await readStorage(db);
+          await resumed.admitted({
+            admission: { _tag: 'Admitted', id: assignedB },
+            pushIndex: 2,
+          });
+          expect(await readStorage(db)).toEqual(before);
+          expect(await resumed.nextPush()).toBeNull();
+          await resumed.close();
         });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
 
-        // Authenticated repair keeps original allocations and reconstructs derived final evidence.
-        const repairBaseline = {
-          aggregateIndex: 3,
-          dispositionChainHash: '3'.repeat(64),
-          resolvedThrough: 2,
-          resources: [{ ...baselineResource, amount: 2 }],
-        };
-        const missingOriginal = yield* Effect.tryPromise({
-          try: () =>
-            recovered.repairConnectedBaseline({
-              ...repairBaseline,
-              resolvedThrough: 3,
+        // 3 — The selected order is B then A, but the producer order remains A then B.
+        const recovered = yield* reopen(db);
+        yield* Effect.promise(async () => {
+          expect(await recovered.initializeConnectedStorage(false)).toEqual({
+            created: false,
+          });
+          expect(await recovered.snapshot({ pendingCommands })).toMatchObject({
+            outcomeIndex: 0,
+            metadata: { [index]: 1, admittedThroughPushIndex: 2 },
+          });
+          await recovered.receiveCommand(finalA);
+          expect(await recovered.snapshot({ pendingCommands })).toMatchObject({
+            nodeIndex: 4,
+            pushIndex: 2,
+            outcomeIndex: 2,
+            metadata: { [index]: 2, admittedThroughPushIndex: 2 },
+            resources: [{ amount: 1 }],
+          });
+          const history = await recovered.history({
+            afterNodeIndex: 0,
+            limit: 10,
+          });
+          expect(history.slice(0, 2)).toEqual([
+            { ...originals[0], id: assignedA },
+            { ...originals[1], id: assignedB },
+          ]);
+          expect(history).toMatchObject([
+            { nodeIndex: 1, pushIndex: 1, [index]: null },
+            { nodeIndex: 2, pushIndex: 2, [index]: null },
+            { id: assignedB, nodeIndex: 3, pushIndex: null, [index]: 1 },
+            { id: assignedA, nodeIndex: 4, pushIndex: null, [index]: 2 },
+          ]);
+          expect(
+            await recovered.history({ afterNodeIndex: 2, limit: 1 }),
+          ).toEqual([history[2]]);
+          const before = await readStorage(db);
+          await recovered.receiveCommand(finalB);
+          expect(await recovered.accept(commandA)).toEqual(retainedA);
+          expect(await readStorage(db)).toEqual(before);
+        });
+      }),
+  );
+
+  /*
+   * 1. Leave a gap after the first valid final and verify the entire write rolls back.
+   * 2. Reopen the same file and retry both finals in order.
+   */
+  it.effect(
+    'rolls back an entire batch on a later gap and retries after reopening',
+    () =>
+      Effect.gen(function* () {
+        const { node, db } = yield* initialized;
+        const first = { ...success, pushIndex: 1, ...position1 };
+        yield* Effect.promise(async () => {
+          await node.accept({ ...input, sessionIndex: 1 });
+          await node.accept({ ...input, ...secondInput });
+          const before = await readStorage(db);
+          // 1 — A partial commit would leave A visible despite B's gap.
+          await expect(
+            node.receiveCommand(first, { ...finalB, ...position3 }),
+          ).rejects.toMatchObject({
+            code: 'node-execution-gap',
+            extra: { [expected]: 2 },
+          });
+          await expect(node.receiveCommand(first)).rejects.toMatchObject({
+            code: 'node-synchronization-blocked',
+          });
+          expect(await readStorage(db)).toEqual(before);
+          await node.close();
+        });
+        // 2 — Only a clean reopen releases the synchronization fence.
+        const reopened = yield* reopen(db);
+        yield* Effect.promise(async () => {
+          await reopened.initializeConnectedStorage(false);
+          await reopened.receiveCommand(first, { ...finalB, ...position2 });
+          expect(await reopened.snapshot()).toMatchObject({
+            nodeIndex: 4,
+            outcomeIndex: 2,
+            metadata: { [index]: 2 },
+            resources: [{ amount: 1 }],
+          });
+        });
+      }),
+  );
+
+  it.effect.each([
+    {
+      field: 'claims',
+      change: { claims: { ...input.claims, memberId: 'another' } },
+      code: 'node-command-input-conflict',
+    },
+    {
+      field: 'payload',
+      change: { payload: input.payload },
+      code: 'node-command-input-conflict',
+    },
+    {
+      field: 'nodeIndex',
+      change: { nodeIndex: 1 },
+      code: 'session-staged-coordinate-conflict',
+    },
+    {
+      field: 'id',
+      change: { id: assignedA },
+      code: 'session-staged-coordinate-conflict',
+    },
+  ])(
+    'withholds B’s private failure from a request with changed $field',
+    ({ change, code }) =>
+      Effect.gen(function* () {
+        const commandB = { ...input, ...secondInput };
+        const { node, db } = yield* initialized;
+        yield* Effect.promise(async () => {
+          await node.accept({ ...input, sessionIndex: 1 });
+          const retained = await node.accept(commandB);
+          await node.receiveCommand(finalB);
+          const before = await readStorage(db);
+          const forged = { ...commandB, ...retained, ...change };
+          await expect(
+            node.snapshot({ pendingCommands: [forged] }),
+          ).rejects.toMatchObject({
+            code,
+            extra: null,
+            cause: null,
+            message:
+              code === 'node-command-input-conflict'
+                ? makeNodeCommandInputConflictError().message
+                : makeZerospinError(code).message,
+          });
+          expect(await readStorage(db)).toEqual(before);
+          expect(
+            (await node.snapshot({ pendingCommands: [commandB] }))
+              .commandCoverage,
+          ).toMatchObject([
+            { resolution: { id: assignedB, failure: privateFailure } },
+          ]);
+        });
+      }),
+  );
+
+  it.effect('refuses to attach a foreign final id to a retained original', () =>
+    Effect.gen(function* () {
+      const commandA = { ...input, sessionIndex: 1 };
+      const { node, db } = yield* initialized;
+      yield* Effect.promise(async () => {
+        const retained = await node.accept(commandA);
+        expect(await node.nextPush()).toEqual({ ...commandA, ...retained });
+        const foreignFinal = { ...foreign, ...position2 };
+        await node.receiveCommand(
+          { ...success, pushIndex: 1, ...position1 },
+          foreignFinal,
+        );
+        const before = await readStorage(db);
+        // Redelivery compares every decoded field of the stored foreign final.
+        await node.receiveCommand(foreignFinal);
+        expect(await readStorage(db)).toEqual(before);
+        await expect(
+          node.accept({ ...commandA, ...retained, id: foreignFinal.id }),
+        ).rejects.toMatchObject({ code: 'session-staged-coordinate-conflict' });
+        expect(await readStorage(db)).toEqual(before);
+      });
+    }),
+  );
+
+  it.effect.each([...conflictingFinals, { field: index, change: position2 }])(
+    'refuses a conflicting final ($field) before changing history',
+    ({ change }) =>
+      Effect.gen(function* () {
+        const { node, db } = yield* initialized;
+        yield* Effect.promise(async () => {
+          await node.accept({ ...input, sessionIndex: 1 });
+          await node.accept({ ...input, ...secondInput });
+          await node.receiveCommand(finalB);
+          const before = await readStorage(db);
+          await expect(
+            node.receiveCommand({ ...finalB, ...change }),
+          ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
+          expect(await readStorage(db)).toEqual(before);
+        });
+      }),
+  );
+
+  it.effect.each([...invalidRepair, { [index]: -1 }, { [index]: 1.5 }])(
+    'refuses an invalid repair checkpoint %j',
+    change =>
+      Effect.gen(function* () {
+        const { node, db } = yield* initialized;
+        yield* Effect.promise(async () => {
+          await node.accept({ ...input, sessionIndex: 1 });
+          const before = await readStorage(db);
+          await expect(
+            node.repairConnectedBaseline({
+              ...baseline,
+              ...position1,
+              ...change,
             }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(missingOriginal)) {
-          throw new Error(
-            'Expected an incomplete original stream to refuse repair',
+          ).rejects.toMatchObject({ code: 'node-baseline-checkpoint-invalid' });
+          expect(await readStorage(db)).toEqual(before);
+        });
+      }),
+  );
+
+  it.effect.each([
+    {
+      damage: 'missing push 2',
+      statement: sql`UPDATE commands SET pushIndex = 3 WHERE pushIndex = 2`,
+    },
+    {
+      damage: 'reversed Node order',
+      statement: sql`UPDATE commands SET nodeIndex = 3 WHERE pushIndex = 1`,
+    },
+    {
+      damage: 'negative admission',
+      statement: sql`UPDATE nodeMetadata SET admittedThroughPushIndex = -1`,
+    },
+    {
+      damage: 'fractional admission',
+      statement: sql`UPDATE nodeMetadata SET admittedThroughPushIndex = 1.5`,
+    },
+    {
+      damage: 'admission beyond the last push',
+      statement: sql`UPDATE nodeMetadata SET admittedThroughPushIndex = 3`,
+    },
+  ])('refuses repair with $damage', ({ statement }) =>
+    Effect.gen(function* () {
+      const { node, db } = yield* initialized;
+      yield* Effect.promise(async () => {
+        await node.accept({ ...input, sessionIndex: 1 });
+        await node.accept({ ...input, ...secondInput });
+        await db.run(statement);
+        const before = await readStorage(db);
+        await expect(
+          node.repairConnectedBaseline({ ...baseline, ...position1 }),
+        ).rejects.toMatchObject({ code: 'node-command-input-missing' });
+        expect(await readStorage(db)).toEqual(before);
+      });
+    }),
+  );
+
+  it.effect('refuses repair beyond the last retained original', () =>
+    Effect.gen(function* () {
+      const { node, db } = yield* initialized;
+      yield* Effect.promise(async () => {
+        await node.accept({ ...input, sessionIndex: 1 });
+        await node.receiveCommand({ ...finalA, ...position1 });
+        const before = await readStorage(db);
+        await expect(
+          node.repairConnectedBaseline({
+            ...baseline,
+            ...position2,
+            resolvedThrough: 2,
+          }),
+        ).rejects.toMatchObject({ code: 'node-command-input-missing' });
+        expect(await readStorage(db)).toEqual(before);
+      });
+    }),
+  );
+
+  /*
+   * 1. Claim recovery when a damaged checkpoint prevents a snapshot.
+   * 2. Keep original allocations through repair and reconstruct private evidence.
+   */
+  it.effect(
+    'fences submissions and restores private outcomes without replaying covered deltas',
+    () =>
+      Effect.gen(function* () {
+        const commandA = { ...input, sessionIndex: 1 };
+        const commandB = { ...input, ...secondInput };
+        const { node, db } = yield* initialized;
+        yield* Effect.promise(async () => {
+          const retainedA = await node.accept(commandA);
+          const retainedB = await node.accept(commandB);
+          await node.receiveCommand(finalB, finalA, {
+            ...foreign,
+            ...position3,
+          });
+          const originals = await db
+            .select()
+            .from(commands)
+            .where(isNotNull(commands.pushIndex));
+          await node.setPushPaused(true);
+
+          // 1 — A claimed recovery must block even an exact retry.
+          const claim = vi.fn(() => true);
+          node.setConnectedRecoveryHandler(claim);
+          await db.update(metadata).set({ dispositionChainHash: 'damaged' });
+          const damaged = await readStorage(db);
+          await expect(node.snapshot()).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          expect(claim).toHaveBeenCalledOnce();
+          await expect(node.accept(commandA)).rejects.toMatchObject({
+            code: 'node-staging-blocked',
+          });
+          expect(await readStorage(db)).toEqual(damaged);
+
+          // 2 — The repaired resource already includes the historical successes.
+          const release = await node.prepareReset(undefined, true);
+          expect(await node.readConnectedRecoveryIdentity()).toBe(
+            retainedA.nodeId,
           );
-        }
-        expect(Cause.squash(missingOriginal.cause)).toMatchObject({
-          code: 'node-command-input-missing',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
-        yield* Effect.promise(() => recovered.setPushPaused(true));
-        let recoveryClaimed = false;
-        recovered.setConnectedRecoveryHandler(() => {
-          recoveryClaimed = true;
-          return true;
-        });
-        yield* Effect.promise(() =>
-          db
-            .update(aggregateNodeMetadata)
-            .set({ dispositionChainHash: 'damaged' }),
-        );
-        const damagedSnapshot = yield* Effect.tryPromise({
-          try: () => recovered.snapshot(),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        expect(Exit.isFailure(damagedSnapshot)).toBe(true);
-        expect(recoveryClaimed).toBe(true);
-        const pausedSubmission = yield* Effect.tryPromise({
-          try: () => recovered.accept(commandA),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(pausedSubmission)) {
-          throw new Error('Expected claimed recovery to fence submissions');
-        }
-        expect(Cause.squash(pausedSubmission.cause)).toMatchObject({
-          code: 'node-staging-blocked',
-        });
-        const releaseRepair = yield* Effect.promise(() =>
-          recovered.prepareReset(undefined, true),
-        );
-        expect(
-          yield* Effect.promise(() =>
-            recovered.readConnectedRecoveryIdentity(),
-          ),
-        ).toBe(retainedA.nodeId);
-        yield* Effect.promise(() =>
-          recovered.repairConnectedBaseline(repairBaseline),
-        );
-        expect(
-          yield* Effect.promise(() => db.select().from(aggregateNodeCommands)),
-        ).toEqual(admittedOriginals);
-        yield* Effect.promise(() => recovered.receiveCommand(finalB));
-        yield* Effect.promise(() =>
-          recovered.receiveCommand({
-            pushIndex: retainedA.pushIndex,
-            id: assignedA,
-            commandName: 'record',
-            aggregateIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
+          await node.repairConnectedBaseline({
+            ...position3,
+            dispositionChainHash: foreign.dispositionChainHash,
+            resolvedThrough: 2,
+            resources: foreign.delta.upserted,
+          });
+          expect(await db.select().from(commands)).toEqual(originals);
+          await node.receiveCommand(finalB);
+          await node.receiveCommand({
+            ...finalA,
             delta: {
               upserted: [{ ...baselineResource, amount: 999 }],
               deleted: [],
             },
-          }),
-        );
-        yield* Effect.promise(() => releaseRepair(true));
-        recovered.setConnectedRecoveryHandler(undefined);
-        expect(yield* Effect.promise(() => recovered.accept(commandA))).toEqual(
-          retainedA,
-        );
-        expect(
-          yield* Effect.promise(() => recovered.snapshot({ pendingCommands })),
-        ).toMatchObject({
-          outcomeIndex: 2,
-          metadata: {
-            nodeId: retainedA.nodeId,
-            aggregateIndex: 3,
-            admittedThroughPushIndex: 2,
-            pushPaused: true,
-          },
-          resources: [{ amount: 2 }],
+          });
+          await release(true);
+          node.setConnectedRecoveryHandler(undefined);
+          expect(await node.accept(commandA)).toEqual(retainedA);
+          expect(
+            await node.snapshot({
+              pendingCommands: [
+                { ...commandA, ...retainedA },
+                { ...commandB, ...retainedB },
+              ],
+            }),
+          ).toMatchObject({
+            outcomeIndex: 2,
+            metadata: {
+              nodeId: retainedA.nodeId,
+              [index]: 3,
+              admittedThroughPushIndex: 2,
+              pushPaused: true,
+            },
+            commandCoverage: [
+              { resolution: { id: assignedA, failure: null } },
+              { resolution: { id: assignedB, failure: privateFailure } },
+            ],
+            resources: [{ amount: 2 }],
+          });
+          expect(
+            (await node.accept({ ...commandA, sessionIndex: 3 })).pushIndex,
+          ).toBe(3);
+          expect(await node.nextPush()).toBeNull();
         });
-        // Refused connected opens preserve history, producer identity, ledger and version.
-        const mismatchedBinding = yield* openNode({
-          ...nodeDefinition.identity,
-          definitionHash: 'different-definition',
-        });
-        const readUpgradeState = () =>
-          Promise.all([
-            readStorage(),
-            db.select().from(nodeMigrationLedger),
-            db.values<[number]>(sql`PRAGMA user_version`),
-          ]);
-        const beforeRefusal = yield* Effect.promise(readUpgradeState);
-        for (const invalid of [
-          { node: mismatchedBinding, code: 'node-storage-identity-mismatch' },
-          { node: recovered, code: 'node-storage-upgrade-schema-mismatch' },
-        ]) {
-          if (invalid.node === recovered) {
-            yield* Effect.promise(() =>
-              db.run(
-                sql`CREATE INDEX unexpected_connected_storage ON commands (sessionIndex)`,
-              ),
-            );
-          }
-          const refused = yield* Effect.tryPromise({
-            try: () => invalid.node.initializeConnectedStorage(false),
-            catch: error => error,
-          }).pipe(Effect.exit);
-          if (Exit.isSuccess(refused)) {
-            throw new Error('Invalid connected storage must refuse');
-          }
-          const failure = Cause.squash(refused.cause);
-          expect(failure).toMatchObject({ code: invalid.code });
+      }),
+  );
+
+  it.effect(
+    'refuses a changed Session definition without replacing the producer',
+    () =>
+      Effect.gen(function* () {
+        const { node, db } = yield* initialized;
+        yield* Effect.promise(() => node.accept({ ...input, sessionIndex: 1 }));
+        const mismatched = yield* reopen(db, 'different');
+        yield* Effect.promise(async () => {
+          const before = await readUpgradeState(db);
+          const failure = await mismatched
+            .initializeConnectedStorage(false)
+            .catch((error: unknown) => error);
+          expect(failure).toMatchObject({
+            code: 'node-storage-identity-mismatch',
+          });
           expect(shouldResetConnectedNode({ failure, attempted: false })).toBe(
             false,
           );
-          expect(yield* Effect.promise(readUpgradeState)).toEqual(
-            beforeRefusal,
+          expect(await readUpgradeState(db)).toEqual(before);
+        });
+      }),
+  );
+
+  it.effect.each([...refusedOpens, ...setup.refusals])(
+    'preserves outstanding originals on refused open ($name)',
+    ({ sql: statement, code }) =>
+      Effect.gen(function* () {
+        const { node, db } = yield* initialized;
+        yield* Effect.promise(async () => {
+          await node.accept({ ...input, sessionIndex: 1 });
+          await db.run(statement);
+          const before = await readUpgradeState(db);
+          const failure = await node
+            .initializeConnectedStorage(false)
+            .catch((error: unknown) => error);
+          expect(failure).toMatchObject({ code });
+          expect(shouldResetConnectedNode({ failure, attempted: false })).toBe(
+            false,
           );
-        }
-        expect(
-          yield* Effect.promise(() =>
-            db.all<{ name: string }>(
-              sql`SELECT name FROM sqlite_master WHERE name = 'unexpected_connected_storage'`,
-            ),
-          ),
-        ).toEqual([{ name: 'unexpected_connected_storage' }]);
-        yield* Effect.promise(() =>
-          db.run(sql`DROP INDEX unexpected_connected_storage`),
-        );
-        yield* Effect.promise(() => mismatchedBinding.close());
-        const pending = yield* Effect.promise(() =>
-          recovered.accept({
-            ...commandA,
-            sessionIndex: 3,
-            payload: JSON.stringify({ label: 'Friday' }),
-          }),
-        );
-        expect(pending.pushIndex).toBe(3);
-        expect(yield* Effect.promise(() => recovered.nextPush())).toBeNull();
-        const readDurableBytes = () =>
-          Promise.all([
-            db.values(sql`SELECT * FROM commands ORDER BY nodeIndex`),
-            db.values(sql`SELECT * FROM nodeMetadata`),
-            db.values(sql`SELECT * FROM counter`),
-          ]);
-        const beforeMigrations = yield* Effect.promise(readDurableBytes);
-        // This release keeps the same TypeScript property and moves the bytes to a renamed SQLite column.
-        const newCommands = sqliteTable(
-          'commands',
-          {
-            nodeIndex: integer().primaryKey(),
-            id: text(),
-            sessionId: text(),
-            sessionIndex: integer(),
-            pushIndex: integer().unique(),
-            commandName: text().notNull(),
-            payload: text('encodedPayload'),
-            claims: text(),
-            stagingOutcome: text(),
-            failure: text(),
-            aggregateIndex: integer().unique(),
-            dispositionChainHash: text(),
-            exposedDelta: text(),
-          },
-          table => [
-            uniqueIndex('commands_session_submission')
-              .on(table.sessionId, table.sessionIndex)
-              .where(isNotNull(table.pushIndex)),
-            uniqueIndex('commands_original_id')
-              .on(table.id)
-              .where(isNotNull(table.pushIndex)),
-            uniqueIndex('commands_final_id')
-              .on(table.id)
-              .where(isNotNull(table.aggregateIndex)),
+          expect(await readUpgradeState(db)).toEqual(before);
+        });
+      }),
+  );
+});
+
+describe('Connected storage upgrades', () => {
+  // This release keeps the same TypeScript property and moves the bytes to a renamed SQLite column.
+  const newCommands = sqliteTable(
+    'commands',
+    {
+      nodeIndex: integer().primaryKey(),
+      id: text(),
+      sessionId: text(),
+      sessionIndex: integer(),
+      pushIndex: integer().unique(),
+      commandName: text().notNull(),
+      payload: text('encodedPayload'),
+      claims: text(),
+      stagingOutcome: text(),
+      failure: text(),
+      aggregateIndex: integer().unique(),
+      dispositionChainHash: text(),
+      exposedDelta: text(),
+    },
+    table => [
+      uniqueIndex('commands_session_submission')
+        .on(table.sessionId, table.sessionIndex)
+        .where(isNotNull(table.pushIndex)),
+      uniqueIndex('commands_original_id')
+        .on(table.id)
+        .where(isNotNull(table.pushIndex)),
+      uniqueIndex('commands_final_id')
+        .on(table.id)
+        .where(isNotNull(table.aggregateIndex)),
+    ],
+  );
+  const candidate = (destination: string) =>
+    makeMigratableNodeDatabase({
+      baselineVersion: 25,
+      tables: [aggregateNodeMetadata, newCommands],
+      publishedBaselineTables: [aggregateNodeMetadata, aggregateNodeCommands],
+      migrations: [
+        {
+          id: 1,
+          name: 'store-command-payload',
+          sql: ['ALTER TABLE commands RENAME COLUMN payload TO storedPayload'],
+        },
+        {
+          id: 2,
+          name: 'encode-command-payload',
+          sql: [
+            `ALTER TABLE commands RENAME COLUMN storedPayload TO ${destination}`,
           ],
-        );
-        const candidate = (destination: string) =>
-          makeMigratableNodeDatabase({
-            baselineVersion: 25,
-            tables: [aggregateNodeMetadata, newCommands],
-            publishedBaselineTables: [
-              aggregateNodeMetadata,
-              aggregateNodeCommands,
-            ],
-            migrations: [
-              {
-                id: 1,
-                name: 'store-command-payload',
-                sql: [
-                  'ALTER TABLE commands RENAME COLUMN payload TO storedPayload',
-                ],
-              },
-              {
-                id: 2,
-                name: 'encode-command-payload',
-                sql: [
-                  `ALTER TABLE commands RENAME COLUMN storedPayload TO ${destination}`,
-                ],
-              },
-            ],
-          });
-        const openCandidate = (destination: string, connection = db) =>
-          candidate(destination).initializeSchema(connection, {
-            transaction: makeNodeSqlGate(connection, () => {}).transaction,
-            create: false,
-            verifyBinding: async () => {
-              const metadata = await connection.get<{ nodeId: string }>(
-                sql`SELECT nodeId FROM nodeMetadata`,
-              );
-              expect(metadata?.nodeId).toBe(pending.nodeId);
-            },
-            initializeProducer: async () => {
-              throw new Error('Expected retained producer');
-            },
-          });
-        const interruptedDb = nodeDb(storage.db.$client, query => {
-          if (query.includes('PRAGMA user_version = 27')) {
-            throw new Error('Interrupted before final commit');
+        },
+      ],
+    });
+
+  const upgrade = candidate('encodedPayload');
+  const retainedProducer = (db: ReturnType<typeof nodeDb>, nodeId: string) => ({
+    transaction: makeNodeSqlGate(db, () => {}).transaction,
+    create: false,
+    verifyBinding: async () => {
+      const metadata = await db.get<{ nodeId: string }>(
+        sql`SELECT nodeId FROM nodeMetadata`,
+      );
+      if (metadata?.nodeId !== nodeId) throw new Error('Wrong producer');
+    },
+    initializeProducer: async () => {
+      throw new Error('Expected retained producer');
+    },
+  });
+
+  /*
+   * 1. Fail the ledger insert inside schema creation.
+   * 2. Remove the fault and reopen the same database.
+   */
+  it.effect(
+    'rolls back an interrupted baseline ledger stamp and creates a fresh producer on retry',
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* openTestDb({});
+        // 1 — Creation must roll back both DDL and version metadata.
+        const interrupted = nodeDb(storage.db.$client, query => {
+          if (query.startsWith('insert into "applied_migrations"')) {
+            throw new Error('Interrupted baseline ledger stamp');
           }
         });
-        const readStamp = () => db.values<[number]>(sql`PRAGMA user_version`);
-        const readLedger = () =>
-          db
-            .select()
-            .from(nodeMigrationLedger)
-            .orderBy(nodeMigrationLedger.migrationId);
-        const readColumns = () =>
-          db
-            .all<{ name: string }>(sql`PRAGMA table_info(commands)`)
-            .then(rows => rows.map(row => row.name));
-        yield* Effect.promise(() =>
+        const node = yield* openAggregate(interrupted);
+        yield* Effect.promise(async () => {
+          await expect(node.initializeConnectedStorage()).rejects.toMatchObject(
+            { code: 'node-storage-upgrade-invalid' },
+          );
           expect(
-            openCandidate('encodedPayload', interruptedDb),
-          ).rejects.toThrow(),
-        );
-        expect(yield* Effect.promise(readStamp)).toEqual([[26]]);
-        const intermediate = yield* Effect.promise(readLedger);
-        expect(intermediate.map(row => row.migrationId)).toEqual([0, 1]);
-        expect(yield* Effect.promise(readColumns)).toContain('storedPayload');
-        expect(yield* Effect.promise(readDurableBytes)).toEqual(
-          beforeMigrations,
-        );
-        yield* Effect.promise(() =>
-          expect(openCandidate('encodedPaylod')).rejects.toMatchObject({
-            code: 'node-storage-upgrade-schema-mismatch',
-          }),
-        );
-        expect(yield* Effect.promise(readStamp)).toEqual([[26]]);
-        expect(yield* Effect.promise(readLedger)).toEqual(intermediate);
-        expect(yield* Effect.promise(readColumns)).toContain('storedPayload');
-        expect(yield* Effect.promise(readDurableBytes)).toEqual(
-          beforeMigrations,
-        );
-        yield* Effect.promise(() => openCandidate('encodedPayload'));
-        expect(yield* Effect.promise(readStamp)).toEqual([[27]]);
-        expect(
-          (yield* Effect.promise(readLedger)).map(row => row.migrationId),
-        ).toEqual([0, 1, 2]);
-        expect(yield* Effect.promise(readColumns)).toContain('encodedPayload');
-        expect(yield* Effect.promise(readDurableBytes)).toEqual(
-          beforeMigrations,
-        );
-        expect(
-          yield* Effect.promise(() =>
-            db.get(
-              sql`SELECT encodedPayload FROM commands WHERE pushIndex = 3`,
+            await interrupted.values(
+              sql`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
             ),
-          ),
-        ).toEqual({
-          encodedPayload: JSON.stringify({ label: 'Friday' }),
+          ).toEqual([]);
+          expect(await interrupted.values(sql`PRAGMA user_version`)).toEqual([
+            [0],
+          ]);
+          await node.close();
         });
+        // 2 — The retry must create a producer from scratch.
+        const reopened = yield* openAggregate(nodeDb(storage.db.$client));
         expect(
-          yield* Effect.promise(() =>
-            db.get(sql`SELECT pushPaused FROM nodeMetadata`),
-          ),
-        ).toEqual({ pushPaused: 1 });
-        const freshFile = yield* openTestDb({});
-        const freshDb = nodeDb(freshFile.db.$client);
-        yield* Effect.promise(() =>
-          expect(
-            candidate('encodedPayload').initializeSchema(freshDb, {
-              transaction: makeNodeSqlGate(freshDb, () => {}).transaction,
+          yield* Effect.promise(() => reopened.initializeConnectedStorage()),
+        ).toEqual({ created: true });
+      }),
+  );
+
+  it.effect(
+    'rejects an overlapping read table before creating durable tables',
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* openTestDb({});
+        const db = nodeDb(storage.db.$client);
+        yield* Effect.promise(async () => {
+          const initializeProducer = vi.fn(async () => {});
+          await expect(
+            upgrade.initializeSchema(db, {
+              transaction: makeNodeSqlGate(db, () => {}).transaction,
               create: true,
               readTables: [{ name: 'COMMANDS' }],
               verifyBinding: async () => {},
-              initializeProducer: async () => {
-                throw new Error(
-                  'Cannot initialize overlapping durable and read tables',
-                );
-              },
+              initializeProducer,
             }),
           ).rejects.toMatchObject({
             code: 'node-storage-upgrade-schema-mismatch',
-          }),
-        );
-        expect(
-          yield* Effect.promise(() => freshDb.values(sql`PRAGMA user_version`)),
-        ).toEqual([[0]]);
-        const fresh = yield* Effect.promise(() =>
-          candidate('encodedPayload').initializeSchema(freshDb, {
+          });
+          expect(initializeProducer).not.toHaveBeenCalled();
+          expect(await db.values(sql`PRAGMA user_version`)).toEqual([[0]]);
+          expect(
+            await db.values(
+              sql`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
+            ),
+          ).toEqual([]);
+        });
+      }),
+  );
+
+  /*
+   * 1. Interrupt the second rename after its ledger write.
+   * 2. Resume from the first committed step and compare against a fresh file.
+   */
+  it.effect(
+    'resumes a paused producer with admitted and pending originals and preserves every byte',
+    () =>
+      Effect.gen(function* () {
+        const { node, db, client } = yield* aggregateHistory;
+        const freshFile = yield* openTestDb({});
+        const freshDb = nodeDb(freshFile.db.$client);
+        yield* Effect.promise(async () => {
+          await node.accept({ ...aggregateInput, sessionIndex: 1 });
+          await node.accept({ ...aggregateInput, ...secondInput });
+          await node.receiveCommand(
+            { ...rejection, pushIndex: 2, aggregateIndex: 1 },
+            { ...success, pushIndex: 1, aggregateIndex: 2 },
+          );
+          await node.setPushPaused(true);
+          const pending = await node.accept({
+            ...aggregateInput,
+            sessionIndex: 3,
+            payload: '{"label":"Friday"}',
+          });
+          expect(pending.pushIndex).toBe(3);
+          expect(await node.nextPush()).toBeNull();
+          const before = await readStorage(db);
+
+          // 1 — The ledger insert, column rename and version stamp must commit together.
+          const interruption = new Error('Interrupted before final commit');
+          const interrupted = nodeDb(client, query => {
+            if (query.includes('PRAGMA user_version = 27')) throw interruption;
+          });
+          await expect(
+            upgrade.initializeSchema(
+              interrupted,
+              retainedProducer(interrupted, pending.nodeId),
+            ),
+          ).rejects.toMatchObject({ cause: interruption });
+          const intermediate = await readUpgradeState(db);
+          expect(intermediate.version).toEqual([[26]]);
+          expect(intermediate.ledger.map(row => row.migrationId)).toEqual([
+            0, 1,
+          ]);
+          expect(intermediate.storage).toEqual(before);
+          expect(await db.all(sql`PRAGMA table_info(commands)`)).toContainEqual(
+            expect.objectContaining({ name: 'storedPayload' }),
+          );
+
+          // 2 — The same original is available under the renamed column after retry.
+          await upgrade.initializeSchema(
+            db,
+            retainedProducer(db, pending.nodeId),
+          );
+          const current = await readUpgradeState(db);
+          expect(current.version).toEqual([[27]]);
+          expect(current.ledger.map(row => row.migrationId)).toEqual([0, 1, 2]);
+          expect(current.storage).toEqual(before);
+          expect(
+            await db.get(
+              sql`SELECT encodedPayload FROM commands WHERE pushIndex = 3`,
+            ),
+          ).toEqual({ encodedPayload: '{"label":"Friday"}' });
+          expect(
+            await db.get(sql`SELECT pushPaused FROM nodeMetadata`),
+          ).toEqual({ pushPaused: 1 });
+          const fresh = await upgrade.initializeSchema(freshDb, {
             transaction: makeNodeSqlGate(freshDb, () => {}).transaction,
             create: true,
             verifyBinding: async () => {
@@ -1029,1579 +1264,871 @@ describe('Immutable Node history and gap recovery', () => {
               const [producer] = await db.select().from(aggregateNodeMetadata);
               await freshDb.insert(aggregateNodeMetadata).values(producer!);
             },
-          }),
-        );
-        expect(fresh.created).toBe(true);
-        expect(
-          yield* Effect.promise(() =>
-            freshDb.select().from(nodeMigrationLedger),
-          ),
-        ).toEqual(yield* Effect.promise(readLedger));
-        expect(
-          yield* Effect.promise(() =>
-            freshDb.values(sql`PRAGMA table_info(commands)`),
-          ),
-        ).toEqual(
-          yield* Effect.promise(() =>
-            db.values(sql`PRAGMA table_info(commands)`),
-          ),
-        );
-        const olderRuntime = yield* Effect.tryPromise({
-          try: () => recovered.initializeConnectedStorage(false),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(olderRuntime)) {
-          throw new Error('An older runtime must refuse newer storage');
-        }
-        expect(Cause.squash(olderRuntime.cause)).toMatchObject({
-          code: 'node-storage-upgrade-newer',
+          });
+          expect(fresh.created).toBe(true);
+          expect(await freshDb.select().from(nodeMigrationLedger)).toEqual(
+            current.ledger,
+          );
+          expect(
+            await freshDb.values(sql`PRAGMA table_info(commands)`),
+          ).toEqual(await db.values(sql`PRAGMA table_info(commands)`));
+          await expect(
+            node.initializeConnectedStorage(false),
+          ).rejects.toMatchObject({ code: 'node-storage-upgrade-newer' });
+          expect(await readUpgradeState(db)).toEqual(current);
         });
-        expect(yield* Effect.promise(readDurableBytes)).toEqual(
-          beforeMigrations,
-        );
-        yield* Effect.promise(() =>
-          db.run(
-            sql`UPDATE applied_migrations SET definitionChecksum = 'changed' WHERE migrationId = 1`,
-          ),
-        );
-        const rewrittenHistory = yield* Effect.tryPromise({
-          try: () => openCandidate('encodedPayload'),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(rewrittenHistory)) {
-          throw new Error('Changed migration history must refuse');
-        }
-        expect(Cause.squash(rewrittenHistory.cause)).toMatchObject({
-          code: 'node-storage-upgrade-history-invalid',
+      }),
+  );
+
+  it.effect.each([
+    { destination: 'id', code: 'node-storage-upgrade-migration-failed' },
+    {
+      destination: 'wrongPayload',
+      code: 'node-storage-upgrade-schema-mismatch',
+    },
+  ])(
+    'retains only the committed prefix after a bad rename to $destination',
+    ({ destination, code }) =>
+      Effect.gen(function* () {
+        const { db, node } = yield* aggregateHistory;
+        yield* Effect.promise(async () => {
+          const pending = await node.accept({
+            ...aggregateInput,
+            sessionIndex: 1,
+          });
+          const before = await readStorage(db);
+          const options = retainedProducer(db, pending.nodeId);
+          await expect(
+            candidate(destination).initializeSchema(db, options),
+          ).rejects.toMatchObject({ code });
+          const intermediate = await readUpgradeState(db);
+          expect(intermediate.version).toEqual([[26]]);
+          expect(intermediate.ledger.map(row => row.migrationId)).toEqual([
+            0, 1,
+          ]);
+          expect(intermediate.storage).toEqual(before);
+          expect(await db.all(sql`PRAGMA table_info(commands)`)).toContainEqual(
+            expect.objectContaining({ name: 'storedPayload' }),
+          );
+          await upgrade.initializeSchema(db, options);
+          expect(await readStorage(db)).toEqual(before);
+          expect(await db.values(sql`PRAGMA user_version`)).toEqual([[27]]);
         });
-        expect(yield* Effect.promise(readDurableBytes)).toEqual(
-          beforeMigrations,
-        );
-        yield* Effect.promise(() => db.run(sql`DROP TABLE applied_migrations`));
-        const unstamped = yield* Effect.tryPromise({
-          try: () => openCandidate('encodedPayload'),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(unstamped)) {
-          throw new Error('Nonempty unstamped storage must not be adopted');
-        }
-        expect(Cause.squash(unstamped.cause)).toMatchObject({
-          code: 'node-storage-upgrade-ledger-missing',
+      }),
+  );
+
+  it.effect.each([
+    {
+      field: 'checksum',
+      statement: sql`UPDATE applied_migrations SET definitionChecksum='changed' WHERE migrationId=1`,
+    },
+    {
+      field: 'migrationId',
+      statement: sql`UPDATE applied_migrations SET migrationId=3 WHERE migrationId=2`,
+    },
+    { field: 'stamp', statement: sql`PRAGMA user_version = 26` },
+    { field: 'empty ledger', statement: sql`DELETE FROM applied_migrations` },
+  ])(
+    'refuses a rewritten migration history ($field) without changing storage',
+    ({ statement }) =>
+      Effect.gen(function* () {
+        const { node, db } = yield* aggregateHistory;
+        yield* Effect.promise(async () => {
+          const pending = await node.accept({
+            ...aggregateInput,
+            sessionIndex: 1,
+          });
+          const options = retainedProducer(db, pending.nodeId);
+          await upgrade.initializeSchema(db, options);
+          await db.run(statement);
+          const before = await readUpgradeState(db);
+          await expect(
+            upgrade.initializeSchema(db, options),
+          ).rejects.toMatchObject({
+            code: 'node-storage-upgrade-history-invalid',
+          });
+          expect(await readUpgradeState(db)).toEqual(before);
         });
-        expect(yield* Effect.promise(readDurableBytes)).toEqual(
-          beforeMigrations,
-        );
-        yield* Effect.promise(() =>
-          recovered.resetConnectedBaseline({
-            aggregateIndex: 0,
-            dispositionChainHash: '0'.repeat(64),
-            resolvedThrough: 0,
-            resources: [baselineResource],
-          }),
-        );
       }),
   );
 
   it.effect(
-    'Service preserves immutable history and recovers selected and private producer gaps',
+    'refuses unstamped storage and rotates the producer only on explicit reset',
     () =>
       Effect.gen(function* () {
-        const contract = makeServiceContractRelease(
-          defineServiceContract('record'),
-          {
-            version: 1,
-            payload: { label: primitives.text() },
-            result: Schema.String,
-            models: {
-              counter: {
-                model: models.counter,
-                fields: ['createdAt', 'updatedAt', 'amount'],
-              },
-            },
-            operations: {},
-            program: ({ payload }) => Effect.succeed(payload.label),
-          },
-        );
-        const release = makeServiceRelease(defineService({ name: 'history' }), {
-          version: 1,
-          models,
-          system: { record: contract },
-        });
-        const definition = makeServiceSessionDefinition({
-          systemName: 'history',
-          serviceName: release.name,
-          serviceVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'history',
-          claimsSchema: Schema.Struct({ memberId: Schema.String }),
-          models: release.models,
-          contracts: release.contracts,
-        });
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const context = yield* Effect.context<never>();
-        const nodeDefinition = {
-          identity: {
-            apiUrl: 'https://history.example',
-            publishableKey: 'pub_history',
-            systemName: definition.systemName,
-            serviceName: definition.serviceName,
-            serviceVersion: definition.serviceVersion,
-            actorName: definition.actorName,
-            actorVersion: definition.actorVersion,
-            sessionName: definition.sessionName,
-            claims: { memberId: 'member' },
-            definitionHash: 'history',
-          },
-          lock: makeServiceSessionLock(definition),
-        };
-        // Reconstruction reuses the retained SQLite connection and opens only a fresh derived view.
-        const openNode = (
-          identity = nodeDefinition.identity,
-          Node = ServiceNode,
-          connection = db,
-        ) =>
-          Effect.gen(function* () {
-            const view = yield* Effect.promise(() =>
-              makeServiceNodeOptimisticView({
-                sessionDefinition: definition,
-                openMemory,
-                runSync: Effect.runSyncWith(context),
-              }),
-            );
-            const opened = new Node(
-              connection,
-              { ...nodeDefinition, identity },
-              view,
-              definition,
-            );
-            yield* Effect.addFinalizer(() =>
-              Effect.promise(() => opened.close()),
-            );
-            return opened;
+        const { node, db } = yield* aggregateHistory;
+        yield* Effect.promise(async () => {
+          const pending = await node.accept({
+            ...aggregateInput,
+            sessionIndex: 1,
           });
-        const node = yield* openNode();
-        expect(
-          yield* Effect.promise(() => node.initializeConnectedStorage()),
-        ).toEqual({ created: true });
-        yield* Effect.promise(() =>
-          node.initializeBaseline({
-            serviceIndex: 0,
-            dispositionChainHash: '0'.repeat(64),
-            resolvedThrough: 0,
-            resources: [baselineResource],
-          }),
-        );
-        const commandA = {
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_history' as const,
-          sessionIndex: 1,
-          kind: 'actor' as const,
-          serviceName: definition.serviceName,
-          commandName: contract.commandName,
-          contractVersion: contract.version,
-          actorName: definition.actorName,
-          actorVersion: definition.actorVersion,
-          sessionName: definition.sessionName,
-          claims: { memberId: 'member' },
-          payload: JSON.stringify({ label: 'A' }),
-          stagingOutcome: {
-            result: 'staged A',
-            completedAt: '2026-10-26T01:00:00.000Z',
-          },
-        };
-        const commandB = {
-          ...commandA,
-          sessionIndex: 2,
-          payload: JSON.stringify({ label: 'B' }),
-          stagingOutcome: {
-            result: 'staged B',
-            completedAt: '2026-10-26T01:00:01.000Z',
-          },
-        };
-        const retainedA = yield* Effect.promise(() => node.accept(commandA));
-        const retainedB = yield* Effect.promise(() => node.accept(commandB));
-        // A pre-cutover file can contain a push whose admission reply was lost.
-        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 22`));
-        const outstandingOriginals = yield* Effect.promise(() =>
-          db.select().from(serviceNodeCommands),
-        );
-        const oldLedger = yield* Effect.promise(() =>
-          db.select().from(nodeMigrationLedger),
-        );
-        const refused = yield* Effect.tryPromise({
-          try: () => node.initializeConnectedStorage(false),
-          catch: error => error,
-        }).pipe(Effect.flip);
-        expect(refused).toMatchObject({
-          code: 'node-storage-upgrade-history-invalid',
-        });
-        expect(
-          yield* Effect.promise(() => db.select().from(nodeMigrationLedger)),
-        ).toEqual(oldLedger);
-        expect(
-          yield* Effect.promise(() => db.select().from(serviceNodeCommands)),
-        ).toEqual(outstandingOriginals);
-        expect(
-          yield* Effect.promise(() => db.values(sql`PRAGMA user_version`)),
-        ).toEqual([[22]]);
-        yield* Effect.promise(() => db.run(sql`PRAGMA user_version = 23`));
-        const originalRows = yield* Effect.promise(() =>
-          db.select().from(serviceNodeCommands),
-        );
-        const readStorage = () =>
-          Promise.all([
-            db.select().from(serviceNodeCommands),
-            db.select().from(serviceNodeMetadata),
-            db.select().from(counterV1.drizzleSchema),
-          ]);
-        const finalB = {
-          pushIndex: retainedB.pushIndex,
-          id: assignedB,
-          commandName: 'record',
-          serviceIndex: 1,
-          dispositionChainHash: '1'.repeat(64),
-          failure: privateFailure,
-          delta: { upserted: [], deleted: [] },
-        };
-        const beforeGap = yield* Effect.promise(readStorage);
-        const gap = yield* Effect.tryPromise({
-          try: () => node.receiveCommand({ ...finalB, serviceIndex: 2 }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(gap)) {
-          throw new Error('Expected a missing selected position to refuse');
-        }
-        expect(Cause.squash(gap.cause)).toMatchObject({
-          code: 'node-execution-gap',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeGap);
-        expect(node.status()).toMatchObject({ blockedWork: true });
-        yield* Effect.promise(() => node.close());
-        const resumed = yield* openNode();
-        expect(
-          yield* Effect.promise(() =>
-            resumed.initializeConnectedStorage(false),
-          ),
-        ).toEqual({ created: false });
-        yield* Effect.promise(() => resumed.receiveCommand(finalB));
-        const pendingCommands = [
-          {
-            ...commandA,
-            id: null,
-            nodeId: retainedA.nodeId,
-            nodeIndex: retainedA.nodeIndex,
-            pushIndex: retainedA.pushIndex,
-          },
-          {
-            ...commandB,
-            id: null,
-            nodeId: retainedB.nodeId,
-            nodeIndex: retainedB.nodeIndex,
-            pushIndex: retainedB.pushIndex,
-          },
-        ];
-        const firstGap = yield* Effect.promise(() =>
-          resumed.snapshot({ pendingCommands }),
-        );
-        expect(firstGap).toMatchObject({
-          nodeIndex: 3,
-          pushIndex: 2,
-          outcomeIndex: 0,
-          metadata: { serviceIndex: 1, admittedThroughPushIndex: 2 },
-          resources: [{ amount: 0 }],
-        });
-        expect(firstGap.commandCoverage).toEqual([
-          {
-            sessionId: commandA.sessionId,
-            sessionIndex: commandA.sessionIndex,
-            pushIndex: retainedA.pushIndex,
-            commandName: 'record',
-            nodeId: retainedA.nodeId,
-            nodeIndex: 1,
-            resolution: null,
-          },
-          {
-            sessionId: commandB.sessionId,
-            sessionIndex: commandB.sessionIndex,
-            pushIndex: retainedB.pushIndex,
-            commandName: 'record',
-            nodeId: retainedB.nodeId,
-            nodeIndex: 2,
-            resolution: {
-              id: assignedB,
-              commandName: 'record',
-              serviceIndex: 1,
-              failure: privateFailure,
-            },
-          },
-        ]);
-        // No input interest means no private resolution, even though this Node retains B's failure.
-        expect(
-          (yield* Effect.promise(() => resumed.snapshot())).commandCoverage,
-        ).toEqual([]);
-        const afterFinal = yield* Effect.promise(readStorage);
-        yield* Effect.promise(() =>
-          resumed.admitted({
-            admission: { _tag: 'Admitted', id: assignedB },
-            pushIndex: retainedB.pushIndex,
-          }),
-        );
-        expect(yield* Effect.promise(readStorage)).toEqual(afterFinal);
-        expect(yield* Effect.promise(() => resumed.nextPush())).toBeNull();
-        yield* Effect.promise(() => resumed.close());
-        const recovered = yield* openNode();
-        expect(
-          yield* Effect.promise(() =>
-            recovered.initializeConnectedStorage(false),
-          ),
-        ).toEqual({ created: false });
-        expect(
-          yield* Effect.promise(() => recovered.snapshot({ pendingCommands })),
-        ).toMatchObject({
-          outcomeIndex: 0,
-          metadata: { serviceIndex: 1, admittedThroughPushIndex: 2 },
-        });
-        yield* Effect.promise(() =>
-          recovered.receiveCommand({
-            pushIndex: retainedA.pushIndex,
-            id: assignedA,
-            commandName: 'record',
-            serviceIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
-            delta: {
-              upserted: [{ ...baselineResource, amount: 1 }],
-              deleted: [],
-            },
-          }),
-        );
-        const filled = yield* Effect.promise(() =>
-          recovered.snapshot({ pendingCommands }),
-        );
-        expect(filled).toMatchObject({
-          nodeIndex: 4,
-          pushIndex: 2,
-          outcomeIndex: 2,
-          metadata: { serviceIndex: 2, admittedThroughPushIndex: 2 },
-          resources: [{ amount: 1 }],
-        });
-        const history = yield* Effect.promise(() =>
-          recovered.history({ afterNodeIndex: 0, limit: 10 }),
-        );
-        const admittedOriginals = originalRows.map((row, i) => ({
-          ...row,
-          id: i === 0 ? assignedA : assignedB,
-        }));
-        expect(history.filter(row => row.pushIndex !== null)).toEqual(
-          admittedOriginals,
-        );
-        expect(
-          history.map(row => ({
-            id: row.id,
-            nodeIndex: row.nodeIndex,
-            pushIndex: row.pushIndex,
-            serviceIndex: row.serviceIndex,
-          })),
-        ).toEqual([
-          { id: assignedA, nodeIndex: 1, pushIndex: 1, serviceIndex: null },
-          { id: assignedB, nodeIndex: 2, pushIndex: 2, serviceIndex: null },
-          {
-            id: assignedB,
-            nodeIndex: 3,
-            pushIndex: null,
-            serviceIndex: 1,
-          },
-          {
-            id: assignedA,
-            nodeIndex: 4,
-            pushIndex: null,
-            serviceIndex: 2,
-          },
-        ]);
-        expect(
-          yield* Effect.promise(() =>
-            recovered.history({ afterNodeIndex: 2, limit: 1 }),
-          ),
-        ).toEqual([history[2]]);
-        const beforeRetry = yield* Effect.promise(readStorage);
-        yield* Effect.promise(() => recovered.receiveCommand(finalB));
-        expect(yield* Effect.promise(() => recovered.accept(commandA))).toEqual(
-          retainedA,
-        );
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeRetry);
-        const foreignFinal = {
-          id: 'cmd_foreign' as const,
-          commandName: 'foreignOnly',
-          serviceIndex: 3,
-          dispositionChainHash: '3'.repeat(64),
-          failure: null,
-          delta: {
-            upserted: [{ ...baselineResource, amount: 2 }],
-            deleted: [],
-          },
-        };
-        yield* Effect.promise(() => recovered.receiveCommand(foreignFinal));
-        const beforeConflict = yield* Effect.promise(readStorage);
-        const forgedSubmission = {
-          ...commandA,
-          id: foreignFinal.id,
-          nodeId: retainedA.nodeId,
-          nodeIndex: retainedA.nodeIndex,
-          pushIndex: retainedA.pushIndex,
-        };
-        const finalOnly = yield* Effect.tryPromise({
-          try: () => recovered.accept(forgedSubmission),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(finalOnly)) {
-          throw new Error(
-            'Expected a forged retained command identity to refuse',
-          );
-        }
-        expect(Cause.squash(finalOnly.cause)).toMatchObject({
-          code: 'session-staged-coordinate-conflict',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
-        const retainedForeign = (yield* Effect.promise(() =>
-          db.select().from(serviceNodeCommands),
-        )).find(row => row.id === foreignFinal.id)!;
-        expect(
-          readServiceFinalCommand(retainedForeign, retainedA.nodeId),
-        ).toMatchObject(foreignFinal);
-        const originalA = originalRows.find(
-          row => row.sessionIndex === commandA.sessionIndex,
-        )!;
-        expect(
-          readServiceNodeCommand(originalA, retainedA.nodeId, nodeDefinition),
-        ).toMatchObject({
-          ...commandA,
-          id: null,
-          nodeId: retainedA.nodeId,
-          nodeIndex: retainedA.nodeIndex,
-          pushIndex: retainedA.pushIndex,
-        });
-        // Readers reject incoherent durable positions without mutating the real retained rows.
-        for (const nodeIndex of [0, Number.MAX_SAFE_INTEGER + 1]) {
-          for (const invalid of [
-            {
-              read: () =>
-                readServiceNodeCommand(
-                  { ...originalA, nodeIndex },
-                  retainedA.nodeId,
-                  nodeDefinition,
-                ),
-              code: 'node-command-input-missing',
-            },
-            {
-              read: () =>
-                readServiceFinalCommand(
-                  { ...retainedForeign, nodeIndex },
-                  retainedA.nodeId,
-                ),
-              code: 'node-command-final-missing',
-            },
-          ]) {
-            const refused = yield* Effect.sync(() => invalid.read()).pipe(
-              Effect.exit,
-            );
-            if (Exit.isSuccess(refused)) {
-              throw new Error('Expected invalid retained position to refuse');
-            }
-            expect(Cause.squash(refused.cause)).toMatchObject({
-              code: invalid.code,
-            });
-          }
-        }
-        for (const invalid of [
-          {
-            read: () =>
-              readServiceNodeCommand(
-                { ...originalA, failure: privateFailure },
-                retainedA.nodeId,
-                nodeDefinition,
-              ),
-            code: 'node-command-input-missing',
-          },
-          {
-            read: () =>
-              readServiceFinalCommand(
-                { ...retainedForeign, pushIndex: 3 },
-                retainedA.nodeId,
-              ),
-            code: 'node-command-final-missing',
-          },
-        ]) {
-          const refused = yield* Effect.sync(() => invalid.read()).pipe(
-            Effect.exit,
-          );
-          if (Exit.isSuccess(refused)) {
-            throw new Error('Expected mixed retained phases to refuse');
-          }
-          expect(Cause.squash(refused.cause)).toMatchObject({
-            code: invalid.code,
+          const options = retainedProducer(db, pending.nodeId);
+          await upgrade.initializeSchema(db, options);
+          await db.run(sql`DROP TABLE applied_migrations`);
+          const before = await readUpgradeState(db);
+          await expect(
+            upgrade.initializeSchema(db, options),
+          ).rejects.toMatchObject({
+            code: 'node-storage-upgrade-ledger-missing',
           });
-        }
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
-        const conflict = yield* Effect.tryPromise({
-          try: () =>
-            recovered.receiveCommand({
-              ...finalB,
-              delta: {
-                upserted: [{ ...baselineResource, amount: 999 }],
-                deleted: [],
-              },
-            }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(conflict)) {
-          throw new Error('Expected changed immutable final data to refuse');
-        }
-        expect(Cause.squash(conflict.cause)).toMatchObject({
-          code: 'node-outcome-conflict',
+          expect(await readUpgradeState(db)).toEqual(before);
+          await node.resetConnectedBaseline({ ...baseline, aggregateIndex: 0 });
+          expect(await db.values(sql`SELECT * FROM commands`)).toEqual([]);
+          const [replacement] = await db.select().from(aggregateNodeMetadata);
+          expect(replacement?.nodeId).toMatch(/^node_.+/);
+          expect(replacement?.nodeId).not.toBe(pending.nodeId);
         });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
-
-        // Authenticated repair keeps original allocations and reconstructs derived final evidence.
-        const repairBaseline = {
-          serviceIndex: 3,
-          dispositionChainHash: '3'.repeat(64),
-          resolvedThrough: 2,
-          resources: [{ ...baselineResource, amount: 2 }],
-        };
-        const missingOriginal = yield* Effect.tryPromise({
-          try: () =>
-            recovered.repairConnectedBaseline({
-              ...repairBaseline,
-              resolvedThrough: 3,
-            }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(missingOriginal)) {
-          throw new Error(
-            'Expected an incomplete original stream to refuse repair',
-          );
-        }
-        expect(Cause.squash(missingOriginal.cause)).toMatchObject({
-          code: 'node-command-input-missing',
-        });
-        expect(yield* Effect.promise(readStorage)).toEqual(beforeConflict);
-        yield* Effect.promise(() => recovered.setPushPaused(true));
-        let recoveryClaimed = false;
-        recovered.setConnectedRecoveryHandler(() => {
-          recoveryClaimed = true;
-          return true;
-        });
-        yield* Effect.promise(() =>
-          db
-            .update(serviceNodeMetadata)
-            .set({ dispositionChainHash: 'damaged' }),
-        );
-        const damagedSnapshot = yield* Effect.tryPromise({
-          try: () => recovered.snapshot(),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        expect(Exit.isFailure(damagedSnapshot)).toBe(true);
-        expect(recoveryClaimed).toBe(true);
-        const pausedSubmission = yield* Effect.tryPromise({
-          try: () => recovered.accept(commandA),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(pausedSubmission)) {
-          throw new Error('Expected claimed recovery to fence submissions');
-        }
-        expect(Cause.squash(pausedSubmission.cause)).toMatchObject({
-          code: 'node-staging-blocked',
-        });
-        const releaseRepair = yield* Effect.promise(() =>
-          recovered.prepareReset(undefined, true),
-        );
-        expect(
-          yield* Effect.promise(() =>
-            recovered.readConnectedRecoveryIdentity(),
-          ),
-        ).toBe(retainedA.nodeId);
-        yield* Effect.promise(() =>
-          recovered.repairConnectedBaseline(repairBaseline),
-        );
-        expect(
-          yield* Effect.promise(() => db.select().from(serviceNodeCommands)),
-        ).toEqual(admittedOriginals);
-        yield* Effect.promise(() => recovered.receiveCommand(finalB));
-        yield* Effect.promise(() =>
-          recovered.receiveCommand({
-            pushIndex: retainedA.pushIndex,
-            id: assignedA,
-            commandName: 'record',
-            serviceIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
-            delta: {
-              upserted: [{ ...baselineResource, amount: 999 }],
-              deleted: [],
-            },
-          }),
-        );
-        yield* Effect.promise(() => releaseRepair(true));
-        recovered.setConnectedRecoveryHandler(undefined);
-        expect(yield* Effect.promise(() => recovered.accept(commandA))).toEqual(
-          retainedA,
-        );
-        expect(
-          yield* Effect.promise(() => recovered.snapshot({ pendingCommands })),
-        ).toMatchObject({
-          outcomeIndex: 2,
-          metadata: {
-            nodeId: retainedA.nodeId,
-            serviceIndex: 3,
-            admittedThroughPushIndex: 2,
-            pushPaused: true,
-          },
-          resources: [{ amount: 2 }],
-        });
-        // Refused connected opens preserve history, producer identity, ledger and version.
-        const mismatchedBinding = yield* openNode({
-          ...nodeDefinition.identity,
-          definitionHash: 'different-definition',
-        });
-        const readUpgradeState = () =>
-          Promise.all([
-            readStorage(),
-            db.select().from(nodeMigrationLedger),
-            db.values<[number]>(sql`PRAGMA user_version`),
-          ]);
-        const beforeRefusal = yield* Effect.promise(readUpgradeState);
-        for (const invalid of [
-          { node: mismatchedBinding, code: 'node-storage-identity-mismatch' },
-          { node: recovered, code: 'node-storage-upgrade-schema-mismatch' },
-        ]) {
-          if (invalid.node === recovered) {
-            yield* Effect.promise(() =>
-              db.run(
-                sql`CREATE INDEX unexpected_connected_storage ON commands (sessionIndex)`,
-              ),
-            );
-          }
-          const refused = yield* Effect.tryPromise({
-            try: () => invalid.node.initializeConnectedStorage(false),
-            catch: error => error,
-          }).pipe(Effect.exit);
-          if (Exit.isSuccess(refused)) {
-            throw new Error('Invalid connected storage must refuse');
-          }
-          const failure = Cause.squash(refused.cause);
-          expect(failure).toMatchObject({ code: invalid.code });
-          expect(shouldResetConnectedNode({ failure, attempted: false })).toBe(
-            false,
-          );
-          expect(yield* Effect.promise(readUpgradeState)).toEqual(
-            beforeRefusal,
-          );
-        }
-        expect(
-          yield* Effect.promise(() =>
-            db.all<{ name: string }>(
-              sql`SELECT name FROM sqlite_master WHERE name = 'unexpected_connected_storage'`,
-            ),
-          ),
-        ).toEqual([{ name: 'unexpected_connected_storage' }]);
-        yield* Effect.promise(() =>
-          db.run(sql`DROP INDEX unexpected_connected_storage`),
-        );
-        yield* Effect.promise(() => mismatchedBinding.close());
       }),
   );
 });
 
-describe('Standalone authoritative execution controls', () => {
-  /*
-   * 1. Close the paused owner.
-   * 2. Reset before the new owner has attached a Session.
-   */
-  it.effect('keeps pause on a cold reset of the same storage binding', () =>
-    Effect.gen(function* () {
-      const storage = yield* openTestDb({});
-      const db = nodeDb(storage.db.$client);
-      const request = {
-        sessionName: gameSessionDefinition.sessionName,
-        pattern: '/games/:aggregateId',
-        path: '/games/standalone',
-        claims: {
-          userId: 'player',
-          aggregateId: 'standalone',
-          instanceId: 'gam_local',
-        },
-      };
-      const sessionKey = yield* Effect.promise(() =>
-        standaloneStorageKey(gameSessionDefinition, request.path),
-      );
-      const open = () =>
+const gameRequest = {
+  sessionName: gameSessionDefinition.sessionName,
+  pattern: '/games/:aggregateId',
+  path: '/games/standalone',
+  claims: {
+    userId: 'player',
+    aggregateId: 'standalone',
+    instanceId: 'gam_attachment_a',
+  },
+};
+const draftRequest = {
+  sessionName: 'draft',
+  pattern: '/draft',
+  path: '/draft',
+  claims: { aggregateId: 'draft' },
+  resources: [Schema.encodeSync(counterV1.resourceJsonCodec)(baselineResource)],
+};
+const draftInput = {
+  ...original,
+  sessionId: 'sesn_corrupt' as const,
+  aggregateName: 'draft',
+  aggregateVersion: 1,
+  aggregateId: 'draft',
+  actorName: 'guest',
+  sessionName: 'draft',
+  claims: draftRequest.claims,
+  payload: '{}',
+  stagingOutcome: { result: null, completedAt: '2026-11-02T00:00:00.000Z' },
+};
+const resetWarning = expect.objectContaining({
+  code: 'standalone-state-reset',
+  message:
+    'Your saved local document could not be restored and was reset to its initial state.',
+});
+
+function standaloneStorage(
+  sessionDefinition: IAggregateSessionDefinition,
+  path: string,
+) {
+  return Effect.gen(function* () {
+    const sessionKey = yield* Effect.promise(() =>
+      standaloneStorageKey(sessionDefinition, path),
+    );
+    const storage = yield* openTestDb({});
+    const db = nodeDb(storage.db.$client);
+    // Each owner has an independent lifetime over the same disposable SQLite file.
+    const open = Effect.acquireRelease(
+      Effect.sync(() =>
         makeStandaloneWorkerRuntime({
           sessionKey,
-          execution: { sessionDefinition: gameSessionDefinition },
+          execution: { sessionDefinition },
           ownership: Promise.resolve(),
           openMemory,
           openStorage: async () => ({ db, close: async () => {} }),
-        });
-
-      // 1 — Only durable metadata survives closing this owner.
-      const original = open();
-      const first = yield* Effect.promise(() => original.attach(request));
-      yield* Effect.promise(() => first.node.setPushPaused(true));
-      yield* Effect.promise(() => original.stop());
-      yield* Effect.promise(() => original.closeStorage());
-
-      // 2 — The first attachment replaces storage and rotates the producer.
-      const replacement = open();
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(async () => {
-          await replacement.stop();
-          await replacement.closeStorage();
         }),
-      );
-      const second = yield* Effect.promise(() =>
-        replacement.attach({ ...request, reset: true }),
-      );
-      expect(second.boundNodeId).not.toBe(first.boundNodeId);
-      const { metadata } = yield* Effect.promise(() =>
-        second.node.synchronizationProgress(),
-      );
-      expect(metadata.pushPaused).toBe(true);
+      ),
+      runtime =>
+        Effect.promise(async () => {
+          await runtime.stop();
+          await runtime.closeStorage();
+        }),
+    );
+    return { db, open };
+  });
+}
+const gameStorage = standaloneStorage(gameSessionDefinition, gameRequest.path);
+const draftStorage = Effect.gen(function* () {
+  const fault = { projection: false };
+  const contract = makeAggregateContractRelease(
+    defineAggregateContract('record'),
+    {
+      version: 1,
+      payload: {},
+      result: Schema.Null,
+      program: () =>
+        fault.projection
+          ? Effect.die(makeZerospinError('node-command-input-missing'))
+          : Effect.succeed(null),
+    },
+  );
+  const release = makeAggregateRelease(defineAggregate({ name: 'draft' }), {
+    version: 1,
+    models,
+    actors: {},
+    system: { record: contract },
+  });
+  const definition = makeAggregateSessionDefinition<ISystem>()({
+    systemName: 'standalone',
+    aggregateName: release.name,
+    aggregateVersion: release.version,
+    actorName: 'guest',
+    actorVersion: 1,
+    sessionName: 'draft',
+    claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+    models,
+    contracts: release.contracts,
+  });
+  const storage = yield* standaloneStorage(definition, draftRequest.path);
+  return { ...storage, fault };
+});
+
+const createGame = {
+  ...original,
+  sessionId: 'sesn_retained_final' as const,
+  aggregateName: gameSessionDefinition.aggregateName,
+  aggregateVersion: gameSessionDefinition.aggregateVersion,
+  aggregateId: 'standalone',
+  actorName: gameSessionDefinition.actorName,
+  actorVersion: gameSessionDefinition.actorVersion,
+  sessionName: gameSessionDefinition.sessionName,
+  commandName: 'createGame',
+  stagingOutcome: { result: null, completedAt: '2026-10-27T00:00:00.000Z' },
+};
+
+function openBrowserSession(
+  attachment: IStandaloneSessionAttachment,
+  runtime: ReturnType<typeof makeStandaloneWorkerRuntime>,
+) {
+  return Effect.gen(function* () {
+    const drain = vi.fn(runtime.drainProgram);
+    const api = new StandaloneBrowserSessionApi(
+      attachment,
+      drain,
+      runtime.pushProgram,
+      () => {},
+    );
+    const view = vi.fn(async (_delivery: IAggregateNodeDelivery) => {});
+    const reset = vi.fn(async (_options?: { preservePending?: boolean }) => {});
+    const sink = new RpcStub({ view, reset, failed: async () => {} });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        api[Symbol.dispose]();
+        sink[Symbol.dispose]();
+      }),
+    );
+    return { api, sink, view, reset, drain };
+  });
+}
+
+describe('Standalone authoritative execution controls', () => {
+  it.effect('keeps pause on a cold reset of the same storage binding', () =>
+    Effect.gen(function* () {
+      const { open } = yield* gameStorage;
+      const original = yield* open;
+      const replacement = yield* open;
+      yield* Effect.promise(async () => {
+        const first = await original.attach(gameRequest);
+        await first.node.setPushPaused(true);
+        await original.stop();
+        await original.closeStorage();
+        const second = await replacement.attach({
+          ...gameRequest,
+          reset: true,
+        });
+        expect(second.boundNodeId).not.toBe(first.boundNodeId);
+        expect(
+          (await second.node.synchronizationProgress()).metadata.pushPaused,
+        ).toBe(true);
+      });
     }),
   );
 
+  /*
+   * 1. Pause with two pending commands and advance one manually.
+   * 2. Reject a stale manual request and resume automatic execution.
+   */
   it.effect(
     'retains paused originals and executes one manual command without unpausing',
     () =>
       Effect.gen(function* () {
-        const record = makeAggregateContractRelease(
-          defineAggregateContract('record'),
-          {
-            version: 1,
-            payload: {},
-          },
-        );
-        const release = makeAggregateRelease(
-          defineAggregate({ name: 'paused' }),
-          {
-            version: 1,
-            models: {},
-            system: { record },
-            actors: {},
-          },
-        );
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'standalone',
-          aggregateName: release.name,
-          aggregateVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'paused',
-          models: release.models,
-          contracts: release.contracts,
-          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-        });
         const storage = yield* openTestDb({});
         const db = nodeDb(storage.db.$client);
-        const context = yield* Effect.context<never>();
-        const view = yield* Effect.promise(() =>
-          makeAggregateNodeOptimisticView({
-            sessionDefinition: definition,
-            openMemory,
-            runSync: Effect.runSyncWith(context),
-          }),
-        );
-        const node = new AggregateNode(
-          db,
-          {
-            identity: {
-              apiUrl: '',
-              publishableKey: '',
-              systemName: 'standalone',
-              aggregateName: release.name,
-              aggregateVersion: 1,
-              aggregateId: 'paused',
-              actorName: 'member',
-              actorVersion: 1,
-              sessionName: 'paused',
-              claims: { aggregateId: 'paused' },
-              definitionHash: 'paused',
-            },
-            lock: makeAggregateSessionLock(definition),
+        const node = yield* openAggregate(db);
+        yield* Effect.promise(async () => {
+          await node.initialize(true);
+          await node.initializeBaseline({ ...baseline, aggregateIndex: 0 });
+          await node.setPushPaused(true);
+          await node.accept({ ...aggregateInput, sessionIndex: 1 });
+          await node.accept({ ...aggregateInput, ...secondInput });
+        });
+        const execution = {
+          node,
+          execute: (command, checkpoint) => {
+            if (checkpoint.aggregateIndex === null) {
+              throw new Error('Expected initialized checkpoint');
+            }
+            const aggregateIndex = checkpoint.aggregateIndex + 1;
+            return Effect.succeed({
+              id: command.id,
+              commandName: command.commandName,
+              aggregateIndex,
+              dispositionChainHash: aggregateIndex
+                .toString(16)
+                .padStart(64, '0'),
+              delta: { upserted: [], deleted: [] },
+              failure: null,
+            });
           },
-          view,
-          definition,
-        );
-        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
-        yield* Effect.promise(() => node.initialize(true));
-        yield* Effect.promise(() =>
-          node.initializeBaseline({
-            aggregateIndex: 0,
-            dispositionChainHash: '0'.repeat(64),
-            resolvedThrough: 0,
-            resources: [],
-          }),
-        );
-        yield* Effect.promise(() => node.setPushPaused(true));
-        for (const sessionIndex of [1, 2]) {
-          yield* Effect.promise(() =>
-            node.accept({
-              id: null,
-              nodeId: null,
-              nodeIndex: null,
-              pushIndex: null,
-              sessionId: 'sesn_paused',
-              sessionIndex,
-              kind: 'actor',
-              aggregateName: release.name,
-              aggregateVersion: 1,
-              aggregateId: 'paused',
-              actorName: 'member',
-              actorVersion: 1,
-              sessionName: 'paused',
-              commandName: 'record',
-              contractVersion: 1,
-              claims: { aggregateId: 'paused' },
-              payload: '{}',
-              stagingOutcome: {
-                result: null,
-                completedAt: '2026-10-27T00:00:00.000Z',
-              },
-            }),
-          );
-        }
-        // The Node owns pause, generation fencing and final retention; this callback supplies a valid final.
-        const execute = (manual = false, expectedNodeId?: string) =>
-          executeStandaloneNext({
-            node,
-            manual,
-            ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
-            execute: (command, checkpoint) => {
-              if (checkpoint.aggregateIndex === null) {
-                throw new Error('Expected initialized checkpoint');
-              }
-              const aggregateIndex = checkpoint.aggregateIndex + 1;
-              return Effect.succeed({
-                id: command.id,
-                commandName: command.commandName,
-                aggregateIndex,
-                dispositionChainHash: aggregateIndex
-                  .toString(16)
-                  .padStart(64, '0'),
-                delta: { upserted: [], deleted: [] },
-                failure: null,
-              });
-            },
-          });
+        } satisfies Parameters<typeof executeStandaloneNext>[0];
+        // 1 — The manual push must leave the automatic drain paused.
         const before = yield* Effect.promise(() => node.snapshot());
-        expect(yield* execute()).toBe(false);
+        expect(yield* executeStandaloneNext(execution)).toBe(false);
         expect(
           (yield* Effect.promise(() => node.snapshot())).metadata
             .aggregateIndex,
         ).toBe(0);
-        expect(yield* execute(true, before.metadata.nodeId)).toBe(true);
+        expect(
+          yield* executeStandaloneNext({
+            ...execution,
+            manual: true,
+            expectedNodeId: before.metadata.nodeId,
+          }),
+        ).toBe(true);
         const manual = yield* Effect.promise(() => node.snapshot());
-        expect(manual.metadata.aggregateIndex).toBe(1);
-        expect(manual.metadata.pushPaused).toBe(true);
-        const stale = yield* execute(true, 'node_retired').pipe(Effect.exit);
-        expect(Exit.isFailure(stale)).toBe(true);
-        if (Exit.isFailure(stale)) {
-          expect(Cause.squash(stale.cause)).toMatchObject({
-            code: 'standalone-capability-stale',
-          });
-        }
+        expect(manual.metadata).toMatchObject({
+          aggregateIndex: 1,
+          pushPaused: true,
+        });
+        // 2 — The second command must still be available when the pause ends.
+        const stale = yield* executeStandaloneNext({
+          ...execution,
+          manual: true,
+          expectedNodeId: 'node_retired',
+        }).pipe(Effect.exit);
         expect(
-          (yield* Effect.promise(() => node.snapshot())).metadata
-            .aggregateIndex,
-        ).toBe(1);
+          Exit.isFailure(stale) && Cause.squash(stale.cause),
+        ).toMatchObject({ code: 'standalone-capability-stale' });
+        expect(yield* Effect.promise(() => node.snapshot())).toEqual(manual);
         yield* Effect.promise(() => node.setPushPaused(false));
-        expect(yield* execute()).toBe(true);
-        const complete = yield* Effect.promise(() => node.snapshot());
-        expect(complete.metadata.aggregateIndex).toBe(2);
-        expect(complete.nodeIndex).toBe(4);
-      }),
-  );
-
-  it.effect(
-    'discards unreadable standalone state only when opted in and only once per owner',
-    () =>
-      Effect.gen(function* () {
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'standalone',
-          aggregateName: 'draft',
-          aggregateVersion: 1,
-          actorName: 'guest',
-          actorVersion: 1,
-          sessionName: 'draft',
-          models,
-          contracts: {},
-          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+        expect(yield* executeStandaloneNext(execution)).toBe(true);
+        expect(yield* Effect.promise(() => node.snapshot())).toMatchObject({
+          nodeIndex: 4,
+          metadata: { aggregateIndex: 2 },
         });
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const request = {
-          sessionName: 'draft',
-          pattern: '/draft',
-          path: '/draft',
-          claims: { aggregateId: 'draft' },
-          resources: [
-            Schema.encodeSync(counterV1.resourceJsonCodec)(baselineResource),
-          ],
-        };
-        const sessionKey = yield* Effect.promise(() =>
-          standaloneStorageKey(definition, request.path),
-        );
-        const makeRuntime = () =>
-          makeStandaloneWorkerRuntime({
-            sessionKey,
-            execution: { sessionDefinition: definition },
-            ownership: Promise.resolve(),
-            openMemory,
-            openStorage: async () => ({
-              db,
-              close: async () => {},
-            }),
-          });
-        const original = makeRuntime();
-        const before = yield* Effect.promise(() => original.attach(request));
-        yield* Effect.promise(() => original.stop());
-        yield* Effect.promise(() => original.closeStorage());
-        yield* Effect.promise(() =>
-          db
-            .update(aggregateNodeMetadata)
-            .set({ dispositionChainHash: 'broken' }),
-        );
-        const restored = makeRuntime();
-        const notice = vi.fn(async () => {});
-        const unsubscribeNotice = restored.subscribeRecoveryNotices(notice);
-        yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => {
-            unsubscribeNotice();
-            await restored.stop();
-            await restored.closeStorage();
-          }),
-        );
-        const retained = yield* Effect.promise(() =>
-          restored.attach(request),
-        ).pipe(Effect.exit);
-        expect(Exit.isFailure(retained)).toBe(true);
-        if (Exit.isFailure(retained)) {
-          expect(Cause.squash(retained.cause)).toMatchObject({
-            code: 'node-execution-checkpoint-invalid',
-          });
-        }
-        expect(notice).not.toHaveBeenCalled();
-        const failedReplacement = makeRuntime();
-        const failedNotice = vi.fn(async () => {});
-        failedReplacement.subscribeRecoveryNotices(failedNotice);
-        const resetFailure = vi
-          .spyOn(AggregateNode.prototype, 'reset')
-          .mockRejectedValueOnce(new Error('replacement write failed'));
-        try {
-          const failed = yield* Effect.promise(() =>
-            failedReplacement.attach({ ...request, discardUnrestorable: true }),
-          ).pipe(Effect.exit);
-          expect(Exit.isFailure(failed)).toBe(true);
-          expect(failedNotice).not.toHaveBeenCalled();
-        } finally {
-          resetFailure.mockRestore();
-          yield* Effect.promise(async () => {
-            await failedReplacement.stop();
-            await failedReplacement.closeStorage();
-          });
-        }
-        const recovered = yield* Effect.promise(() =>
-          restored.attach({ ...request, discardUnrestorable: true }),
-        );
-        expect(recovered.boundNodeId).not.toBe(before.boundNodeId);
-        const snapshot = yield* Effect.promise(() => recovered.node.snapshot());
-        expect(snapshot.metadata.aggregateIndex).toBe(0);
-        expect(snapshot.resources).toEqual([baselineResource]);
-        expect(notice).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({
-            code: 'standalone-state-reset',
-            message:
-              'Your saved local document could not be restored and was reset to its initial state.',
-          }),
-        );
-        yield* Effect.promise(() =>
-          db
-            .update(aggregateNodeMetadata)
-            .set({ dispositionChainHash: 'broken-again' }),
-        );
-        const exhausted = yield* Effect.promise(() =>
-          restored.attach({ ...request, discardUnrestorable: true }),
-        ).pipe(Effect.exit);
-        expect(Exit.isFailure(exhausted)).toBe(true);
-        expect(notice).toHaveBeenCalledOnce();
-        expect(
-          (yield* Effect.promise(() =>
-            db.select().from(aggregateNodeMetadata),
-          ))[0]?.dispositionChainHash,
-        ).toBe('broken-again');
       }),
   );
 
+  /*
+   * 1. Refuse the damaged checkpoint and interrupt the first authorized reset.
+   * 2. Retry the replacement, then corrupt the new checkpoint.
+   */
   it.effect(
-    'recovers corrupt retained command inputs without discarding authored projection failures',
+    'discards an unreadable checkpoint only when opted in and only once per owner',
     () =>
       Effect.gen(function* () {
-        let failProjection = false;
-        const record = makeAggregateContractRelease(
-          defineAggregateContract('record'),
-          {
-            version: 1,
-            payload: {},
-            result: Schema.Null,
-            program: () =>
-              failProjection
-                ? Effect.die(makeZerospinError('node-command-input-missing'))
-                : Effect.succeed(null),
-          },
-        );
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'standalone',
-          aggregateName: 'draft',
-          aggregateVersion: 1,
-          actorName: 'guest',
-          actorVersion: 1,
-          sessionName: 'draft',
-          models,
-          contracts: { record },
-          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-        });
-        const request = {
-          sessionName: 'draft',
-          pattern: '/draft',
-          path: '/draft',
-          claims: { aggregateId: 'draft' },
-          resources: [
-            Schema.encodeSync(counterV1.resourceJsonCodec)(baselineResource),
-          ],
-        };
-        const sessionKey = yield* Effect.promise(() =>
-          standaloneStorageKey(definition, request.path),
-        );
-        const invalidOriginalFields = {
-          id: { id: 'cmd_stored_on_standalone_original' },
-          payload: { payload: null },
-          commandName: { commandName: 'unknown' },
-        } as const;
-        for (const corruption of [
-          'id',
-          'payload',
-          'commandName',
-          'projection',
-        ] as const) {
-          failProjection = false;
-          const storage = yield* openTestDb({});
-          const db = nodeDb(storage.db.$client);
-          const makeRuntime = () =>
-            makeStandaloneWorkerRuntime({
-              sessionKey,
-              execution: { sessionDefinition: definition },
-              ownership: Promise.resolve(),
-              openMemory,
-              openStorage: async () => ({
-                db,
-                close: async () => {},
-              }),
-            });
-          const original = makeRuntime();
-          const attachment = yield* Effect.promise(() =>
-            original.attach(request),
-          );
-          yield* Effect.promise(() => attachment.node.setPushPaused(true));
-          yield* original.drainProgram();
-          yield* Effect.promise(() =>
-            attachment.node.accept({
-              id: null,
-              nodeId: null,
-              nodeIndex: null,
-              pushIndex: null,
-              sessionId: 'sesn_corrupt',
-              sessionIndex: 1,
-              kind: 'actor',
-              aggregateName: definition.aggregateName,
-              aggregateVersion: definition.aggregateVersion,
-              aggregateId: 'draft',
-              actorName: definition.actorName,
-              actorVersion: definition.actorVersion,
-              sessionName: definition.sessionName,
-              commandName: record.commandName,
-              contractVersion: record.version,
-              claims: request.claims,
-              payload: '{}',
-              stagingOutcome: {
-                result: null,
-                completedAt: '2026-11-02T00:00:00.000Z',
-              },
-            }),
-          );
-          if (corruption === 'id') {
-            yield* Effect.promise(() =>
-              db.update(aggregateNodeCommands).set(invalidOriginalFields.id),
-            );
-            yield* Effect.promise(() =>
-              expect(
-                attachment.node.executeNext(
-                  async () => {
-                    throw new Error(
-                      'Execution received a malformed Standalone original',
-                    );
-                  },
-                  { manual: true },
-                ),
-              ).rejects.toMatchObject({ code: 'node-command-input-missing' }),
-            );
-          } else if (corruption !== 'projection') {
-            // Resolved originals remain retained and must still be audited.
-            yield* original.pushProgram(attachment.boundNodeId);
-          }
-          yield* Effect.promise(async () => {
-            await original.stop();
-            await original.closeStorage();
-            if (corruption === 'projection') {
-              failProjection = true;
-            } else if (corruption !== 'id') {
-              await db
-                .update(aggregateNodeCommands)
-                .set(invalidOriginalFields[corruption])
-                .where(isNotNull(aggregateNodeCommands.pushIndex));
-            }
-          });
-          const retained = yield* Effect.promise(() =>
-            db.select().from(aggregateNodeCommands),
-          );
-          const restored = makeRuntime();
-          const notice = vi.fn(async () => {});
-          restored.subscribeRecoveryNotices(notice);
-          yield* Effect.addFinalizer(() =>
-            Effect.promise(async () => {
-              await restored.stop();
-              await restored.closeStorage();
-            }),
-          );
-          const preserved = yield* Effect.promise(() =>
-            restored.attach(request),
-          ).pipe(Effect.exit);
-          expect(Exit.isFailure(preserved)).toBe(true);
-          if (Exit.isFailure(preserved)) {
-            expect(Cause.squash(preserved.cause)).toMatchObject({
-              code:
-                corruption === 'projection'
-                  ? 'node-optimistic-view-failed'
-                  : corruption === 'commandName'
-                    ? 'node-command-contract-mismatch'
-                    : 'node-command-input-missing',
-            });
-          }
-          expect(notice).not.toHaveBeenCalled();
-          const recovery = yield* Effect.promise(() =>
-            restored.attach({ ...request, discardUnrestorable: true }),
-          ).pipe(Effect.exit);
-          if (corruption === 'projection') {
-            expect(Exit.isFailure(recovery)).toBe(true);
-            if (Exit.isFailure(recovery)) {
-              expect(Cause.squash(recovery.cause)).toMatchObject({
-                code: 'node-optimistic-view-failed',
-              });
-            }
-            expect(notice).not.toHaveBeenCalled();
-            expect(
-              yield* Effect.promise(() =>
-                db.select().from(aggregateNodeCommands),
-              ),
-            ).toEqual(retained);
-          } else {
-            expect(Exit.isSuccess(recovery)).toBe(true);
-            if (Exit.isSuccess(recovery)) {
-              expect(recovery.value.boundNodeId).not.toBe(
-                attachment.boundNodeId,
-              );
-              const snapshot = yield* Effect.promise(() =>
-                recovery.value.node.snapshot(),
-              );
-              expect(snapshot.resources).toEqual([baselineResource]);
-            }
-            expect(notice).toHaveBeenCalledExactlyOnceWith(
-              expect.objectContaining({
-                code: 'standalone-state-reset',
-                message:
-                  'Your saved local document could not be restored and was reset to its initial state.',
-              }),
-            );
-          }
-        }
-      }),
-  );
-
-  it.effect(
-    'recovers corrupt retained finals before cold or warm attachment subscriptions',
-    () =>
-      Effect.gen(function* () {
-        for (const warm of [false, true]) {
-          const storage = yield* openTestDb({});
-          const db = nodeDb(storage.db.$client);
-          const request = {
-            sessionName: gameSessionDefinition.sessionName,
-            pattern: '/games/:aggregateId',
-            path: '/games/standalone',
-            claims: {
-              userId: 'player',
-              aggregateId: 'standalone',
-              instanceId: 'gam_retained_final',
-            },
-          };
-          const makeRuntime = () =>
-            makeStandaloneWorkerRuntime({
-              sessionKey,
-              execution: { sessionDefinition: gameSessionDefinition },
-              ownership: Promise.resolve(),
-              openMemory,
-              openStorage: async () => ({
-                db,
-                close: async () => {},
-              }),
-            });
-          const sessionKey = yield* Effect.promise(() =>
-            standaloneStorageKey(gameSessionDefinition, request.path),
-          );
-          const original = makeRuntime();
-          const notice = vi.fn(async () => {});
-          original.subscribeRecoveryNotices(notice);
-          yield* Effect.addFinalizer(() =>
-            Effect.promise(async () => {
-              await original.stop();
-              await original.closeStorage();
-            }),
-          );
-          const attachment = yield* Effect.promise(() =>
-            original.attach(request),
-          );
-          yield* Effect.promise(() => attachment.node.setPushPaused(true));
-          yield* original.drainProgram();
-          const command = Schema.decodeUnknownSync(AggregateNodeCommandSchema)({
-            id: null,
-            nodeId: null,
-            nodeIndex: null,
-            pushIndex: null,
-            sessionId: 'sesn_retained_final',
-            sessionIndex: 1,
-            kind: 'actor',
-            aggregateName: gameSessionDefinition.aggregateName,
-            aggregateVersion: gameSessionDefinition.aggregateVersion,
-            aggregateId: 'standalone',
-            actorName: gameSessionDefinition.actorName,
-            actorVersion: gameSessionDefinition.actorVersion,
-            sessionName: gameSessionDefinition.sessionName,
-            commandName: 'createGame',
-            contractVersion: 1,
-            claims: request.claims,
-            payload: '{"id":"gam_retained_final"}',
-            stagingOutcome: {
-              result: null,
-              completedAt: '2026-11-02T00:00:00.000Z',
-            },
-          });
-          const retained = yield* Effect.promise(() =>
-            attachment.node.accept(command),
-          );
-          const pending = {
-            ...command,
-            ...retained,
-            id: null,
-          };
-          expect(yield* original.pushProgram(attachment.boundNodeId)).toEqual({
-            status: 'pushed',
-          });
-          const healthy = yield* Effect.promise(() =>
-            original.attach({ ...request, discardUnrestorable: true }),
-          );
-          expect(healthy.boundNodeId).toBe(attachment.boundNodeId);
-          expect(notice).not.toHaveBeenCalled();
-          let pendingCommands = [pending];
-          if (warm) {
-            // The live browser has retained coordinates until destructive reset is acknowledged.
-            const api = new StandaloneBrowserSessionApi(
-              healthy,
-              original.drainProgram,
-              original.pushProgram,
-              () => {},
-            );
-            const sink = new RpcStub({
-              view: async () => {},
-              failed: async () => {},
-              reset: async (options?: { preservePending?: boolean }) => {
-                if (options?.preservePending !== true) pendingCommands = [];
-              },
-            });
-            yield* Effect.addFinalizer(() =>
-              Effect.sync(() => {
-                api[Symbol.dispose]();
-                sink[Symbol.dispose]();
-              }),
-            );
-            yield* Effect.promise(() =>
-              api.subscribe(
-                { sessionId: command.sessionId, pendingCommands },
-                sink,
-              ),
-            );
-          } else {
-            // A new cold facade has no in-memory pending rows from the retired page.
-            pendingCommands = [];
-            yield* Effect.promise(async () => {
-              await original.stop();
-              await original.closeStorage();
-            });
-          }
-          yield* Effect.promise(() =>
-            db
-              .update(aggregateNodeCommands)
-              .set({ exposedDelta: null })
-              .where(isNotNull(aggregateNodeCommands.aggregateIndex)),
-          );
-          const damaged = yield* Effect.promise(() =>
-            db.select().from(aggregateNodeCommands),
-          );
-          const restored = warm ? original : makeRuntime();
-          if (!warm) restored.subscribeRecoveryNotices(notice);
-          yield* Effect.addFinalizer(() =>
-            Effect.promise(async () => {
-              await restored.stop();
-              await restored.closeStorage();
-            }),
-          );
-          const preserved = yield* Effect.promise(() =>
-            restored.attach(request),
-          ).pipe(Effect.exit);
-          expect(Exit.isFailure(preserved)).toBe(true);
-          if (Exit.isFailure(preserved)) {
-            expect(Cause.squash(preserved.cause)).toMatchObject({
-              code: 'node-command-final-missing',
-            });
-          }
-          expect(
-            yield* Effect.promise(() =>
-              db.select().from(aggregateNodeCommands),
-            ),
-          ).toEqual(damaged);
-          expect(notice).not.toHaveBeenCalled();
-          const recovered = yield* Effect.promise(() =>
-            restored.attach({ ...request, discardUnrestorable: true }),
-          );
-          expect(recovered.boundNodeId).not.toBe(attachment.boundNodeId);
-          expect(notice).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({
-              code: 'standalone-state-reset',
-              message:
-                'Your saved local document could not be restored and was reset to its initial state.',
-            }),
-          );
-          expect(pendingCommands).toEqual([]);
-          const api = new StandaloneBrowserSessionApi(
-            recovered,
-            restored.drainProgram,
-            restored.pushProgram,
-            () => {},
-          );
-          const view = vi.fn(async () => {});
-          const sink = new RpcStub({
-            view,
-            failed: async () => {},
-            reset: async () => {},
-          });
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              api[Symbol.dispose]();
-              sink[Symbol.dispose]();
-            }),
-          );
-          yield* Effect.promise(() =>
-            api.subscribe(
-              { sessionId: command.sessionId, pendingCommands },
-              sink,
-            ),
-          );
-          expect(view).toHaveBeenCalledWith(
-            expect.objectContaining({
-              _tag: 'Snapshot',
-              metadata: expect.objectContaining({
-                nodeId: recovered.boundNodeId,
-              }),
-              resources: [],
-              commandCoverage: [],
-            }),
-          );
-        }
-      }),
-  );
-
-  it.effect(
-    'rechecks a shared standalone document after fencing and preserves identity or environment failures',
-    () =>
-      Effect.gen(function* () {
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const request = {
-          sessionName: gameSessionDefinition.sessionName,
-          pattern: '/games/:aggregateId',
-          path: '/games/standalone',
-          claims: {
-            userId: 'player',
-            aggregateId: 'standalone',
-            instanceId: 'gam_attachment_a',
-          },
-          discardUnrestorable: true,
-        };
-        const sessionKey = yield* Effect.promise(() =>
-          standaloneStorageKey(gameSessionDefinition, request.path),
-        );
-        const runtime = makeStandaloneWorkerRuntime({
-          sessionKey,
-          execution: { sessionDefinition: gameSessionDefinition },
-          ownership: Promise.resolve(),
-          openMemory,
-          openStorage: async () => ({
-            db,
-            close: async () => {},
-          }),
-        });
-        yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => {
-            await runtime.stop();
-            await runtime.closeStorage();
-          }),
-        );
-        const current = yield* Effect.promise(() => runtime.attach(request));
-        const notice = vi.fn(async () => {});
-        runtime.subscribeRecoveryNotices(notice);
-        const metadata = (yield* Effect.promise(() => current.node.snapshot()))
-          .metadata;
-        const repair = vi.fn(async () => {
+        const { db, open } = yield* draftStorage;
+        const original = yield* open;
+        const restored = yield* open;
+        const failedReplacement = yield* open;
+        yield* Effect.promise(async () => {
+          // 1 — Neither failure may change storage or notify the caller.
+          const before = await original.attach(draftRequest);
+          await original.stop();
+          await original.closeStorage();
           await db
             .update(aggregateNodeMetadata)
-            .set({ dispositionChainHash: metadata.dispositionChainHash });
+            .set({ dispositionChainHash: 'broken' });
+          const damaged = await readStorage(db);
+          const notice = vi.fn(async () => {});
+          restored.subscribeRecoveryNotices(notice);
+          await expect(restored.attach(draftRequest)).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          expect(notice).not.toHaveBeenCalled();
+          expect(await readStorage(db)).toEqual(damaged);
+
+          const request = { ...draftRequest, discardUnrestorable: true };
+          failedReplacement.subscribeRecoveryNotices(notice);
+          await db.run(
+            sql`CREATE TEMP TRIGGER prevent_reset BEFORE DELETE ON nodeMetadata BEGIN SELECT RAISE(ABORT, 'replacement write failed'); END`,
+          );
+          await expect(failedReplacement.attach(request)).rejects.toMatchObject(
+            { code: 'node-persistence-failed' },
+          );
+          expect(notice).not.toHaveBeenCalled();
+          expect(await readStorage(db)).toEqual(damaged);
+          await failedReplacement.stop();
+          await failedReplacement.closeStorage();
+          await db.run(sql`DROP TRIGGER prevent_reset`);
+
+          // 2 — A successful replacement consumes this owner’s one reset.
+          const recovered = await restored.attach(request);
+          expect(recovered.boundNodeId).not.toBe(before.boundNodeId);
+          expect(await recovered.node.snapshot()).toMatchObject({
+            metadata: { aggregateIndex: 0 },
+            resources: [baselineResource],
+          });
+          expect(notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
+
+          await db
+            .update(aggregateNodeMetadata)
+            .set({ dispositionChainHash: 'broken-again' });
+          await expect(restored.attach(request)).rejects.toMatchObject({
+            code: 'node-execution-checkpoint-invalid',
+          });
+          expect(notice).toHaveBeenCalledOnce();
+          expect(
+            await db.get(sql`SELECT dispositionChainHash FROM nodeMetadata`),
+          ).toEqual({ dispositionChainHash: 'broken-again' });
         });
-        const restoredView = Promise.withResolvers<void>();
-        const api = new StandaloneBrowserSessionApi(
-          current,
-          () => runtime.drainProgram(),
-          nodeId => runtime.pushProgram(nodeId),
-          () => {},
+      }),
+  );
+
+  it.effect(
+    'refuses to execute a pending Standalone original with a stored id',
+    () =>
+      Effect.gen(function* () {
+        const { db, open } = yield* draftStorage;
+        const first = yield* open;
+        const { node } = yield* Effect.promise(() =>
+          first.attach(draftRequest),
         );
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => api[Symbol.dispose]()),
+        yield* Effect.promise(() => node.setPushPaused(true));
+        yield* first.drainProgram();
+        yield* Effect.promise(async () => {
+          await node.accept({ ...draftInput, sessionIndex: 1 });
+          await db
+            .update(aggregateNodeCommands)
+            .set({ id: 'cmd_stored_on_standalone_original' });
+          const before = await readStorage(db);
+          const execute = vi.fn(async (): Promise<never> => {
+            throw new Error('Malformed original');
+          });
+          await expect(
+            node.executeNext(execute, { manual: true }),
+          ).rejects.toMatchObject({ code: 'node-command-input-missing' });
+          expect(execute).not.toHaveBeenCalled();
+          expect(await readStorage(db)).toEqual(before);
+        });
+      }),
+  );
+
+  /*
+   * 1. Damage a retained original after its final commits.
+   * 2. Refuse restoration until the caller opts into a reset.
+   */
+  it.effect.each([
+    {
+      field: 'stored id',
+      change: { id: 'cmd_stored_on_standalone_original' as const },
+      code: 'node-command-input-missing',
+    },
+    {
+      field: 'missing payload',
+      change: { payload: null },
+      code: 'node-command-input-missing',
+    },
+    {
+      field: 'unknown contract',
+      change: { commandName: 'unknown' },
+      code: 'node-command-contract-mismatch',
+    },
+  ])(
+    'permits opt-in recovery of a corrupt original ($field)',
+    ({ change, code }) =>
+      Effect.gen(function* () {
+        const { db, open } = yield* draftStorage;
+        const first = yield* open;
+        const attachment = yield* Effect.promise(() =>
+          first.attach(draftRequest),
+        );
+        yield* Effect.promise(() => attachment.node.setPushPaused(true));
+        yield* first.drainProgram();
+        yield* Effect.promise(() =>
+          attachment.node.accept({ ...draftInput, sessionIndex: 1 }),
+        );
+        // 1 — Resolved originals remain retained and must still be audited.
+        expect(yield* first.pushProgram(attachment.boundNodeId)).toEqual({
+          status: 'pushed',
+        });
+        const restored = yield* open;
+        yield* Effect.promise(async () => {
+          await first.stop();
+          await first.closeStorage();
+          await db
+            .update(aggregateNodeCommands)
+            .set(change)
+            .where(isNotNull(aggregateNodeCommands.pushIndex));
+          const damaged = await readStorage(db);
+
+          // 2 — The first open must preserve evidence and emit no warning.
+          const notice = vi.fn(async () => {});
+          restored.subscribeRecoveryNotices(notice);
+          await expect(restored.attach(draftRequest)).rejects.toMatchObject({
+            code,
+          });
+          expect(notice).not.toHaveBeenCalled();
+          expect(await readStorage(db)).toEqual(damaged);
+          const recovered = await restored.attach({
+            ...draftRequest,
+            discardUnrestorable: true,
+          });
+          expect(recovered.boundNodeId).not.toBe(attachment.boundNodeId);
+          expect((await recovered.node.snapshot()).resources).toEqual([
+            baselineResource,
+          ]);
+          expect(notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
+        });
+      }),
+  );
+
+  it.effect.each([false, true])(
+    'retains a pending original after an authored projection failure (discardUnrestorable=%s)',
+    discardUnrestorable =>
+      Effect.gen(function* () {
+        const { db, open, fault } = yield* draftStorage;
+        const first = yield* open;
+        const restored = yield* open;
+        const attachment = yield* Effect.promise(() =>
+          first.attach(draftRequest),
+        );
+        yield* Effect.promise(() => attachment.node.setPushPaused(true));
+        yield* first.drainProgram();
+        yield* Effect.promise(async () => {
+          await attachment.node.accept({ ...draftInput, sessionIndex: 1 });
+          await first.stop();
+          await first.closeStorage();
+          fault.projection = true;
+          const before = await readStorage(db);
+          const notice = vi.fn(async () => {});
+          restored.subscribeRecoveryNotices(notice);
+          await expect(
+            restored.attach({ ...draftRequest, discardUnrestorable }),
+          ).rejects.toMatchObject({ code: 'node-optimistic-view-failed' });
+          expect(notice).not.toHaveBeenCalled();
+          expect(await readStorage(db)).toEqual(before);
+        });
+      }),
+  );
+
+  /*
+   * 1. Keep a live Session subscribed with the original allocation.
+   * 2. Refuse a damaged final until the caller opts into recovery.
+   * 3. Clear pending commands on reset and subscribe to the replacement.
+   */
+  it.effect(
+    'recovers a corrupt final before a warm attachment subscribes',
+    () =>
+      Effect.gen(function* () {
+        const { db, open } = yield* gameStorage;
+        const runtime = yield* open;
+        const notice = vi.fn(async () => {});
+        runtime.subscribeRecoveryNotices(notice);
+
+        // 1 — The browser still holds coordinates after the final commits.
+        const attachment = yield* Effect.promise(() =>
+          runtime.attach(gameRequest),
+        );
+        yield* Effect.promise(() => attachment.node.setPushPaused(true));
+        yield* runtime.drainProgram();
+        const command = {
+          ...createGame,
+          sessionIndex: 1,
+          claims: gameRequest.claims,
+          payload: '{"id":"gam_attachment_a"}',
+        };
+        const retained = yield* Effect.promise(() =>
+          attachment.node.accept(command),
+        );
+        expect(yield* runtime.pushProgram(attachment.boundNodeId)).toEqual({
+          status: 'pushed',
+        });
+        const request = { ...gameRequest, discardUnrestorable: true };
+        const healthy = yield* Effect.promise(() => runtime.attach(request));
+        expect(healthy.boundNodeId).toBe(attachment.boundNodeId);
+        expect(notice).not.toHaveBeenCalled();
+        const live = yield* openBrowserSession(healthy, runtime);
+        const { sessionId } = command;
+        let pendingCommands = [{ ...command, ...retained }];
+        live.reset.mockImplementation(async options => {
+          if (options?.preservePending !== true) pendingCommands = [];
+        });
+        yield* Effect.promise(() =>
+          live.api.subscribe({ sessionId, pendingCommands }, live.sink),
+        );
+        yield* runtime.drainProgram();
+
+        // 2 — A failed attachment must leave both the journal and the live Session intact.
+        yield* Effect.promise(async () => {
+          await db
+            .update(aggregateNodeCommands)
+            .set({ exposedDelta: null })
+            .where(isNotNull(aggregateNodeCommands.aggregateIndex));
+          const damaged = await db.select().from(aggregateNodeCommands);
+          await expect(runtime.attach(gameRequest)).rejects.toMatchObject({
+            code: 'node-command-final-missing',
+          });
+          expect(await db.select().from(aggregateNodeCommands)).toEqual(
+            damaged,
+          );
+          expect(notice).not.toHaveBeenCalled();
+          expect(pendingCommands).toEqual([{ ...command, ...retained }]);
+        });
+
+        // 3 — Only a destructive reset invalidates the live Session's coordinates.
+        const recovered = yield* Effect.promise(() => runtime.attach(request));
+        expect(recovered.boundNodeId).not.toBe(attachment.boundNodeId);
+        expect(notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
+        expect(pendingCommands).toEqual([]);
+        const { api, sink, view } = yield* openBrowserSession(
+          recovered,
+          runtime,
+        );
+        yield* Effect.promise(() =>
+          api.subscribe({ sessionId, pendingCommands }, sink),
+        );
+        expect(view.mock.calls[0]?.[0]).toMatchObject({
+          _tag: 'Snapshot',
+          metadata: { nodeId: recovered.boundNodeId },
+          resources: [],
+          commandCoverage: [],
+        });
+      }),
+  );
+
+  /*
+   * 1. Commit a final and close the original storage owner.
+   * 2. Refuse the damaged final on a cold open without discarding it.
+   * 3. Opt into recovery and subscribe with a fresh Session.
+   */
+  it.effect(
+    'recovers a corrupt final before a cold attachment subscribes',
+    () =>
+      Effect.gen(function* () {
+        const { db, open } = yield* gameStorage;
+        const first = yield* open;
+        const notice = vi.fn(async () => {});
+        first.subscribeRecoveryNotices(notice);
+
+        // 1 — Opting into recovery must preserve a healthy producer.
+        const attachment = yield* Effect.promise(() =>
+          first.attach(gameRequest),
+        );
+        yield* Effect.promise(() => attachment.node.setPushPaused(true));
+        yield* first.drainProgram();
+        const command = {
+          ...createGame,
+          sessionIndex: 1,
+          claims: gameRequest.claims,
+          payload: '{"id":"gam_attachment_a"}',
+        };
+        yield* Effect.promise(() => attachment.node.accept(command));
+        expect(yield* first.pushProgram(attachment.boundNodeId)).toEqual({
+          status: 'pushed',
+        });
+        const request = { ...gameRequest, discardUnrestorable: true };
+        const healthy = yield* Effect.promise(() => first.attach(request));
+        expect(healthy.boundNodeId).toBe(attachment.boundNodeId);
+        expect(notice).not.toHaveBeenCalled();
+        yield* Effect.promise(() => first.stop());
+        yield* Effect.promise(() => first.closeStorage());
+
+        // 2 — The new owner must audit the journal before any browser subscribes.
+        const restored = yield* open;
+        restored.subscribeRecoveryNotices(notice);
+        yield* Effect.promise(async () => {
+          await db
+            .update(aggregateNodeCommands)
+            .set({ exposedDelta: null })
+            .where(isNotNull(aggregateNodeCommands.aggregateIndex));
+          const damaged = await db.select().from(aggregateNodeCommands);
+          await expect(restored.attach(gameRequest)).rejects.toMatchObject({
+            code: 'node-command-final-missing',
+          });
+          expect(await db.select().from(aggregateNodeCommands)).toEqual(
+            damaged,
+          );
+          expect(notice).not.toHaveBeenCalled();
+        });
+
+        // 3 — A new page has no in-memory pending commands from the retired owner.
+        const recovered = yield* Effect.promise(() => restored.attach(request));
+        expect(recovered.boundNodeId).not.toBe(attachment.boundNodeId);
+        expect(notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
+        const { api, sink, view } = yield* openBrowserSession(
+          recovered,
+          restored,
         );
         yield* Effect.promise(() =>
           api.subscribe(
-            { sessionId: 'sesn_repair' },
-            new RpcStub({
-              view: async () => {
-                if (repair.mock.calls.length > 0) restoredView.resolve();
-              },
-              failed: async () => {},
-              reset: repair,
-            }),
+            { sessionId: command.sessionId, pendingCommands: [] },
+            sink,
           ),
         );
-        yield* Effect.promise(() =>
-          db
+        expect(view.mock.calls[0]?.[0]).toMatchObject({
+          _tag: 'Snapshot',
+          metadata: { nodeId: recovered.boundNodeId },
+          resources: [],
+          commandCoverage: [],
+        });
+      }),
+  );
+
+  it.effect(
+    'rechecks a shared document after fencing and preserves a concurrent repair',
+    () =>
+      Effect.gen(function* () {
+        const { db, open } = yield* gameStorage;
+        const runtime = yield* open;
+        const request = { ...gameRequest, discardUnrestorable: true };
+        const current = yield* Effect.promise(() => runtime.attach(request));
+        const { api, sink, view, reset } = yield* openBrowserSession(
+          current,
+          runtime,
+        );
+        const notice = vi.fn(async () => {});
+        runtime.subscribeRecoveryNotices(notice);
+        const restoredView = Promise.withResolvers<void>();
+        yield* Effect.promise(async () => {
+          const { metadata } = await current.node.snapshot();
+          reset.mockImplementation(async () => {
+            await db
+              .update(aggregateNodeMetadata)
+              .set({ dispositionChainHash: metadata.dispositionChainHash });
+          });
+          view.mockImplementation(async () => {
+            if (reset.mock.calls.length > 0) restoredView.resolve();
+          });
+          await api.subscribe({ sessionId: 'sesn_repair' }, sink);
+          await db
             .update(aggregateNodeMetadata)
-            .set({ dispositionChainHash: 'broken' }),
-        );
-        const repaired = yield* Effect.promise(() => runtime.attach(request));
-        expect(repair).toHaveBeenCalledOnce();
-        expect(repair).toHaveBeenCalledWith(
-          expect.objectContaining({ preservePending: true }),
-        );
-        expect(repaired.boundNodeId).toBe(current.boundNodeId);
-        expect(notice).not.toHaveBeenCalled();
-        // Join real background work before injecting SQL corruption outside the Node gate.
-        yield* Effect.promise(() => restoredView.promise);
+            .set({ dispositionChainHash: 'broken' });
+          const repaired = await runtime.attach(request);
+          expect(reset).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ preservePending: true }),
+          );
+          expect(repaired.boundNodeId).toBe(current.boundNodeId);
+          expect(notice).not.toHaveBeenCalled();
+          await restoredView.promise;
+        });
         yield* runtime.drainProgram();
-        yield* Effect.promise(() => current.node.snapshot());
-        yield* Effect.promise(() =>
-          db.update(aggregateNodeMetadata).set({
-            aggregateId: 'another-account',
-            dispositionChainHash: 'broken',
-          }),
+      }),
+  );
+
+  it.effect.each([
+    { aggregateId: 'another-account' },
+    { sessionKey: 'another-session' },
+  ])(
+    'never discards a damaged document with a conflicting binding %j',
+    change =>
+      Effect.gen(function* () {
+        const { db, open } = yield* gameStorage;
+        const runtime = yield* open;
+        const request = { ...gameRequest, discardUnrestorable: true };
+        const current = yield* Effect.promise(() => runtime.attach(request));
+        const { api, sink, reset } = yield* openBrowserSession(
+          current,
+          runtime,
         );
-        expect(
-          (yield* Effect.promise(() =>
-            db.select().from(aggregateNodeMetadata),
-          ))[0]?.aggregateId,
-        ).toBe('another-account');
-        const foreign = yield* Effect.promise(() =>
-          runtime.attach(request),
-        ).pipe(Effect.exit);
-        expect(Exit.isFailure(foreign)).toBe(true);
-        if (Exit.isFailure(foreign)) {
-          expect(Cause.squash(foreign.cause)).toMatchObject({
+        const notice = vi.fn(async () => {});
+        runtime.subscribeRecoveryNotices(notice);
+        yield* Effect.promise(() =>
+          api.subscribe({ sessionId: 'sesn_repair' }, sink),
+        );
+        yield* runtime.drainProgram();
+        yield* Effect.promise(async () => {
+          await current.node.snapshot();
+          await db
+            .update(aggregateNodeMetadata)
+            .set({ ...change, dispositionChainHash: 'broken' });
+          const damaged = await db.select().from(aggregateNodeMetadata);
+          await expect(runtime.attach(request)).rejects.toMatchObject({
             code: 'standalone-storage-identity-mismatch',
           });
-        }
-        expect(repair).toHaveBeenCalledOnce();
-        expect(notice).not.toHaveBeenCalled();
-        expect(
-          (yield* Effect.promise(() =>
-            db.select().from(aggregateNodeMetadata),
-          ))[0]?.aggregateId,
-        ).toBe('another-account');
+          expect(reset).not.toHaveBeenCalled();
+          expect(notice).not.toHaveBeenCalled();
+          expect(await db.select().from(aggregateNodeMetadata)).toEqual(
+            damaged,
+          );
+        });
+      }),
+  );
+
+  it.effect.each([
+    {
+      field: 'Session name',
+      change: { sessionName: 'other' },
+      code: 'standalone-session-definition-missing',
+      opens: 0,
+    },
+    {
+      field: 'path',
+      change: { path: '/games/other' },
+      code: 'standalone-storage-identity-mismatch',
+      opens: 0,
+    },
+    {
+      field: 'storage key',
+      change: {
+        path: '/games/other',
+        claims: { ...gameRequest.claims, aggregateId: 'other' },
+      },
+      code: 'standalone-storage-identity-mismatch',
+      opens: 0,
+    },
+    {
+      field: 'unavailable storage',
+      change: {},
+      code: 'node-storage-runtime-unavailable',
+      opens: 1,
+    },
+  ])(
+    'refuses $field at the correct storage boundary',
+    ({ change, code, opens }) =>
+      Effect.gen(function* () {
         const unavailable = vi.fn(async (): Promise<never> => {
           throw makeZerospinError('node-storage-runtime-unavailable');
         });
-        const unavailableRuntime = makeStandaloneWorkerRuntime({
-          sessionKey,
+        const runtime = makeStandaloneWorkerRuntime({
+          sessionKey: yield* Effect.promise(() =>
+            standaloneStorageKey(gameSessionDefinition, gameRequest.path),
+          ),
           execution: { sessionDefinition: gameSessionDefinition },
           ownership: Promise.resolve(),
           openMemory,
           openStorage: unavailable,
         });
-        const failed = yield* Effect.promise(() =>
-          unavailableRuntime.attach(request),
-        ).pipe(Effect.exit);
-        expect(Exit.isFailure(failed)).toBe(true);
-        expect(unavailable).toHaveBeenCalledOnce();
-        yield* Effect.promise(() => unavailableRuntime.stop());
-        yield* Effect.promise(() => unavailableRuntime.closeStorage());
+        yield* Effect.promise(async () => {
+          try {
+            await expect(
+              runtime.attach({
+                ...gameRequest,
+                ...change,
+                discardUnrestorable: true,
+              }),
+            ).rejects.toMatchObject({ code });
+            expect(unavailable).toHaveBeenCalledTimes(opens);
+          } finally {
+            await runtime.stop();
+            await runtime.closeStorage();
+          }
+        });
       }),
   );
 
+  /*
+   * 1. Reattach every port and retire the first one.
+   * 2. Trigger automatic recovery with a failing and a stalled recipient.
+   * 3. Subscribe late and request an explicit reset.
+   */
   it.effect(
     'notifies each live standalone port once across reattachment without waiting for recipients',
     () =>
       Effect.gen(function* () {
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const request = {
-          sessionName: gameSessionDefinition.sessionName,
-          pattern: '/games/:aggregateId',
-          path: '/games/standalone',
-          claims: {
-            userId: 'player',
-            aggregateId: 'standalone',
-            instanceId: 'gam_attachment_a',
-          },
-          discardUnrestorable: true,
-        };
-        const runtime = makeStandaloneWorkerRuntime({
-          sessionKey: yield* Effect.promise(() =>
-            standaloneStorageKey(gameSessionDefinition, request.path),
-          ),
-          execution: { sessionDefinition: gameSessionDefinition },
-          ownership: Promise.resolve(),
-          openMemory,
-          openStorage: async () => ({
-            db,
-            close: async () => {},
-          }),
-        });
+        const { db, open } = yield* gameStorage;
+        const request = { ...gameRequest, discardUnrestorable: true };
+        const runtime = yield* open;
         const notices = [
           vi.fn(async () => {}),
           vi.fn(async () => {}),
@@ -2621,119 +2148,78 @@ describe('Standalone authoritative execution controls', () => {
             runtime.subscribeRecoveryNotices,
           ),
         }));
+
         yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => {
+          Effect.sync(() => {
             for (const client of clients) {
               client.api[Symbol.dispose]();
               client.callback[Symbol.dispose]();
             }
-            await runtime.stop();
-            await runtime.closeStorage();
           }),
         );
-        for (const client of clients) {
-          const retired = yield* Effect.promise(() =>
-            client.api.attach(request, client.callback),
-          );
-          retired.session[Symbol.dispose]();
-          yield* Effect.promise(() =>
-            client.api.attach(request, client.callback),
-          );
-        }
-        // A closed port must leave the recipient set; retired sessions do not.
-        for (const client of clients.slice(0, 1)) {
-          client.api[Symbol.dispose]();
-          client.callback[Symbol.dispose]();
-        }
+        yield* Effect.promise(async () => {
+          // 1 — A new attachment must replace the callback on that port.
+          for (const { api, callback } of clients) {
+            const retired = await api.attach(request, callback);
+            retired.session[Symbol.dispose]();
+            await api.attach(request, callback);
+          }
+          clients[0]!.api[Symbol.dispose]();
+          clients[0]!.callback[Symbol.dispose]();
+        });
         yield* runtime.drainProgram();
-        const before = yield* Effect.promise(() => runtime.attach(request));
-        yield* Effect.promise(() => before.node.snapshot());
-        yield* Effect.promise(() =>
-          db
+        yield* Effect.promise(async () => {
+          // 2 — Neither recipient may block replacement or the other callbacks.
+          const before = await runtime.attach(request);
+          await before.node.snapshot();
+          await db
             .update(aggregateNodeMetadata)
-            .set({ dispositionChainHash: 'broken' }),
-        );
-        const replaced = yield* Effect.promise(() => runtime.attach(request));
-        expect(replaced.boundNodeId).not.toBe(before.boundNodeId);
-        yield* Effect.promise(() =>
-          expect
+            .set({ dispositionChainHash: 'broken' });
+          const replaced = await runtime.attach(request);
+          expect(replaced.boundNodeId).not.toBe(before.boundNodeId);
+          await expect
             .poll(() => notices.map(notice => notice.mock.calls.length))
-            .toEqual([0, 1, 1, 1]),
-        );
-        for (const client of clients.slice(1)) {
-          expect(client.notice).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ code: 'standalone-state-reset' }),
-          );
-        }
-        const late = vi.fn(async () => {});
-        const unsubscribe = runtime.subscribeRecoveryNotices(late);
-        yield* Effect.promise(() => runtime.attach(request));
-        yield* Effect.promise(() =>
-          runtime.attach({ ...request, reset: true }),
-        );
-        unsubscribe();
-        expect(late).not.toHaveBeenCalled();
-        for (const client of clients.slice(1)) {
-          expect(client.notice).toHaveBeenCalledOnce();
-        }
+            .toEqual([0, 1, 1, 1]);
+          for (const client of clients.slice(1)) {
+            expect(client.notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
+          }
+          // 3 — Only automatic replacement publishes the warning.
+          const late = vi.fn(async () => {});
+          const unsubscribe = runtime.subscribeRecoveryNotices(late);
+          await runtime.attach(request);
+          await runtime.attach({ ...request, reset: true });
+          unsubscribe();
+          expect(late).not.toHaveBeenCalled();
+          for (const client of clients.slice(1)) {
+            expect(client.notice).toHaveBeenCalledOnce();
+          }
+        });
       }),
   );
 
   it.effect(
-    'reports a successful incompatible standalone storage replacement after validation',
+    'reports an incompatible storage replacement only after validation',
     () =>
       Effect.gen(function* () {
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const request = {
-          sessionName: gameSessionDefinition.sessionName,
-          pattern: '/games/:aggregateId',
-          path: '/games/standalone',
-          claims: {
-            userId: 'player',
-            aggregateId: 'standalone',
-            instanceId: 'gam_attachment_a',
-          },
-        };
-        const sessionKey = yield* Effect.promise(() =>
-          standaloneStorageKey(gameSessionDefinition, request.path),
-        );
-        const makeRuntime = () =>
-          makeStandaloneWorkerRuntime({
-            sessionKey,
-            execution: { sessionDefinition: gameSessionDefinition },
-            ownership: Promise.resolve(),
-            openMemory,
-            openStorage: async () => ({
-              db,
-              close: async () => {},
-            }),
-          });
-        const original = makeRuntime();
-        yield* Effect.promise(() => original.attach(request));
+        const { db, open } = yield* gameStorage;
+        const first = yield* open;
+        const restored = yield* open;
         yield* Effect.promise(async () => {
-          await original.stop();
-          await original.closeStorage();
+          const original = await first.attach(gameRequest);
+          await first.stop();
+          await first.closeStorage();
           await db.run(sql`PRAGMA user_version = 0`);
+          const notice = vi.fn(async () => {});
+          restored.subscribeRecoveryNotices(notice);
+          const attached = await restored.attach(gameRequest);
+          expect(attached.boundNodeId).not.toBe(original.boundNodeId);
+          expect((await attached.node.snapshot()).metadata.aggregateIndex).toBe(
+            0,
+          );
+          expect(notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
         });
-        const restored = makeRuntime();
-        const notice = vi.fn(async () => {});
-        restored.subscribeRecoveryNotices(notice);
-        yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => {
-            await restored.stop();
-            await restored.closeStorage();
-          }),
-        );
-        const attached = yield* Effect.promise(() => restored.attach(request));
-        const snapshot = yield* Effect.promise(() => attached.node.snapshot());
-        expect(snapshot.metadata.aggregateIndex).toBe(0);
-        expect(notice).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ code: 'standalone-state-reset' }),
-        );
       }),
   );
-
   /*
    * 1. Recover an original with claims different from the current attachment.
    * 2. Execute it, then hold delivery of a second command's refusal.
@@ -2743,47 +2229,14 @@ describe('Standalone authoritative execution controls', () => {
     'executes recovered claims and fences an outstanding refusal delivery across reset',
     () =>
       Effect.gen(function* () {
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const request = {
-          sessionName: gameSessionDefinition.sessionName,
-          pattern: '/games/:aggregateId',
-          path: '/games/standalone',
-          claims: {
-            userId: 'player',
-            aggregateId: 'standalone',
-            instanceId: 'gam_attachment_a',
-          },
-        };
-        const runtime = makeStandaloneWorkerRuntime({
-          sessionKey: yield* Effect.promise(() =>
-            standaloneStorageKey(gameSessionDefinition, request.path),
-          ),
-          execution: { sessionDefinition: gameSessionDefinition },
-          ownership: Promise.resolve(),
-          openMemory,
-          openStorage: async () => ({
-            db,
-            // The existing openTestDb Scope owns this in-memory SQLite client.
-            close: async () => {},
-          }),
-        });
-        yield* Effect.addFinalizer(() =>
-          Effect.promise(async () => {
-            await runtime.stop();
-            await runtime.closeStorage();
-          }),
+        const { db, open } = yield* gameStorage;
+        const runtime = yield* open;
+        const attachment = yield* Effect.promise(() =>
+          runtime.attach(gameRequest),
         );
-        const attachment = yield* Effect.promise(() => runtime.attach(request));
-        const drain = vi.fn(() => runtime.drainProgram());
-        const api = new StandaloneBrowserSessionApi(
+        const { api, sink, view, drain } = yield* openBrowserSession(
           attachment,
-          drain,
-          expectedNodeId => runtime.pushProgram(expectedNodeId),
-          () => {},
-        );
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => api[Symbol.dispose]()),
+          runtime,
         );
         const subscriber = api.getStagedCommandSubscriber(
           attachment.boundNodeId,
@@ -2802,33 +2255,13 @@ describe('Standalone authoritative execution controls', () => {
 
         // 1 — The original reaches AggregateNode before the recovery subscription.
         yield* Effect.promise(() => attachment.node.setPushPaused(true));
-        const original = Schema.decodeUnknownSync(AggregateNodeCommandSchema)({
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_original_b',
+        const original = {
+          ...createGame,
           sessionIndex: 1,
-          kind: 'actor',
-          aggregateName: gameSessionDefinition.aggregateName,
-          aggregateVersion: gameSessionDefinition.aggregateVersion,
-          aggregateId: 'standalone',
-          actorName: gameSessionDefinition.actorName,
-          actorVersion: gameSessionDefinition.actorVersion,
-          sessionName: gameSessionDefinition.sessionName,
-          commandName: 'createGame',
-          contractVersion: 1,
-          claims: {
-            userId: 'player',
-            aggregateId: 'standalone',
-            instanceId: 'gam_original_b',
-          },
+          sessionId: 'sesn_original_b' as const,
+          claims: { ...gameRequest.claims, instanceId: 'gam_original_b' },
           payload: '{"id":"gam_original_b"}',
-          stagingOutcome: {
-            result: null,
-            completedAt: '2026-10-27T00:00:00.000Z',
-          },
-        });
+        };
         expect(
           yield* Effect.promise(() => subscriber.receive([original])).pipe(
             Effect.flatMap(readRpcEnvelope),
@@ -2836,20 +2269,12 @@ describe('Standalone authoritative execution controls', () => {
         ).toBeUndefined();
         const refusal = Promise.withResolvers<IAggregateNodeDelivery>();
         const releaseRefusal = Promise.withResolvers<void>();
-        const view = vi.fn(async (delivery: IAggregateNodeDelivery) => {
+        view.mockImplementation(async delivery => {
           if (delivery.metadata.aggregateIndex === 2) {
             refusal.resolve(delivery);
             await releaseRefusal.promise;
           }
         });
-        const sink = new RpcStub({
-          view,
-          failed: async () => {},
-          reset: async () => {},
-        });
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => sink[Symbol.dispose]()),
-        );
         yield* Effect.promise(() =>
           api.subscribe(
             { sessionId: 'sesn_recovery', pendingCommands: [original] },
@@ -2862,7 +2287,7 @@ describe('Standalone authoritative execution controls', () => {
             commandCoverage: [
               expect.objectContaining({
                 sessionId: original.sessionId,
-                sessionIndex: original.sessionIndex,
+                sessionIndex: 1,
                 nodeId: attachment.boundNodeId,
                 nodeIndex: 1,
                 pushIndex: 1,
@@ -2871,39 +2296,31 @@ describe('Standalone authoritative execution controls', () => {
           }),
         );
         yield* runtime.drainProgram();
-        const before = yield* Effect.promise(() =>
-          db.select().from(aggregateNodeCommands),
-        );
-        expect(before).toHaveLength(1);
-        expect(
-          readAggregateNodeCommand(
-            before[0]!,
-            attachment.boundNodeId,
-            attachment.node.definition,
-          ).claims,
-        ).toEqual(original.claims);
-        expect(
-          yield* Effect.promise(() => db.select().from(game.drizzleSchema)),
-        ).toEqual([]);
-        const invalid = yield* Effect.promise(() =>
-          subscriber.receive([
+        yield* Effect.promise(async () => {
+          const before = await db.select().from(aggregateNodeCommands);
+          expect(before).toHaveLength(1);
+          expect(
+            readAggregateNodeCommand(
+              before[0]!,
+              attachment.boundNodeId,
+              attachment.node.definition,
+            ).claims,
+          ).toEqual(original.claims);
+          expect(await db.select().from(game.drizzleSchema)).toEqual([]);
+          const invalid = await subscriber.receive([
             {
               ...original,
               sessionIndex: 2,
               claims: { ...original.claims, aggregateId: 'another-owner' },
             },
-          ]),
-        );
-        expect(invalid.result).toMatchObject({
-          _tag: 'Failure',
-          failure: { code: 'node-command-identity-mismatch' },
+          ]);
+          expect(invalid.result).toMatchObject({
+            _tag: 'Failure',
+            failure: { code: 'node-command-identity-mismatch' },
+          });
+          expect(await db.select().from(aggregateNodeCommands)).toEqual(before);
+          expect(await db.select().from(game.drizzleSchema)).toEqual([]);
         });
-        expect(
-          yield* Effect.promise(() => db.select().from(aggregateNodeCommands)),
-        ).toEqual(before);
-        expect(
-          yield* Effect.promise(() => db.select().from(game.drizzleSchema)),
-        ).toEqual([]);
 
         // 2 — Using the attachment's instanceId here would fail the createGame guard.
         expect(yield* runtime.pushProgram(attachment.boundNodeId)).toEqual({
@@ -2916,52 +2333,48 @@ describe('Standalone authoritative execution controls', () => {
           attachment.node.snapshot(),
         );
         expect(executed.metadata.aggregateIndex).toBe(1);
-        expect(attachment.claims).toEqual(request.claims);
-
-        // A second createGame is refused because the first game already exists.
+        expect(attachment.claims).toEqual(gameRequest.claims);
         yield* Effect.promise(() =>
           subscriber.receive([{ ...original, sessionIndex: 2 }]),
         ).pipe(Effect.flatMap(readRpcEnvelope));
         expect(yield* runtime.pushProgram(attachment.boundNodeId)).toEqual({
           status: 'pushed',
         });
-        expect(yield* Effect.promise(() => refusal.promise)).toMatchObject({
-          _tag: 'Delta',
-          delta: { upserted: [], deleted: [] },
-          outcomeIndex: 2,
-          commandCoverage: [
-            expect.objectContaining({
-              sessionIndex: 2,
-              resolution: expect.objectContaining({
-                failure: expect.objectContaining({ code: 'invalid-move' }),
-              }),
-            }),
-          ],
-        });
-        const refused = yield* Effect.promise(() =>
-          attachment.node.snapshot({ authoritative: true }),
-        );
-        expect(refused.resources).toEqual(executed.resources);
-
-        // 3 — The old delivery can complete only after the replacement owns the partition.
-        const replacement = yield* Effect.promise(() =>
-          runtime.attach({ ...request, reset: true }),
-        );
-        releaseRefusal.resolve();
-        expect(replacement.boundNodeId).not.toBe(attachment.boundNodeId);
         yield* Effect.promise(async () => {
+          expect(await refusal.promise).toMatchObject({
+            _tag: 'Delta',
+            delta: { upserted: [], deleted: [] },
+            outcomeIndex: 2,
+            commandCoverage: [
+              {
+                sessionIndex: 2,
+                resolution: { failure: { code: 'invalid-move' } },
+              },
+            ],
+          });
+          const refused = await attachment.node.snapshot({
+            authoritative: true,
+          });
+          expect(refused.resources).toEqual(executed.resources);
+
+          // 3 — The old delivery completes only after the replacement owns the partition.
+          const replacement = await runtime.attach({
+            ...gameRequest,
+            reset: true,
+          });
+          releaseRefusal.resolve();
+          expect(replacement.boundNodeId).not.toBe(attachment.boundNodeId);
           await expect(
             api.setPushPaused({ pushPaused: false }),
           ).rejects.toMatchObject({ code: 'standalone-capability-stale' });
           await expect(api.pushNow()).rejects.toMatchObject({
             code: 'standalone-capability-stale',
           });
+          expect(
+            (await replacement.node.synchronizationProgress()).metadata
+              .pushPaused,
+          ).toBe(true);
         });
-        expect(
-          (yield* Effect.promise(() =>
-            replacement.node.synchronizationProgress(),
-          )).metadata.pushPaused,
-        ).toBe(true);
         accept.mockClear();
         drain.mockClear();
         expect(

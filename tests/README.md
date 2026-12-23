@@ -47,15 +47,6 @@ command-result equality. Core's
 contract calls and intentional misuse with explained `@ts-expect-error` assertions.
 These compiler-only checks are included in the test command and never execute.
 
-Core's [Node view recovery scenarios](../packages/core/tests/node-view-recovery.spec.ts)
-exercise Aggregate and Service Nodes with real SQLite: lost retention replies,
-exact and conflicting retries, shared optimistic views, newer local commands,
-missing-known-coverage refusal and same-row empty-final settlement. Refusal checks
-compare retained rows, checkpoints and resources before and after the invocation.
-Injected replay and projection defects also verify installer rollback after real
-model writes and Node reconstruction over retained SQLite after a selected final
-commits. The latter preserves pending-command replay without reopening storage.
-
 [Initial staging and inverse scenarios](../packages/core/tests/session-staging-inverses.spec.ts)
 verify Aggregate and Service post-insert lifetime rejection, complete replica
 rollback, allocation reuse and stored delete/move inverse restoration. Direct
@@ -63,6 +54,32 @@ inverse-helper checks establish codec/resource restoration, not browser rebase
 integration or inverse-lifecycle cleanup.
 
 These headless scenarios do not establish browser or Native host behavior.
+
+## Choosing recovery cases
+
+Compare the promise, event order, implementation and observable result before
+cutting a test. A retained integration can replace a focused case when it proves
+the same failure and side effects on that path. Keep distinct implementations,
+runtime wiring and timing windows that can fail independently. Count helpers
+and fixtures when judging whether the suite got smaller.
+
+- Use a [named input table](../packages/core/tests/node-view-recovery.spec.ts#L1143)
+  for identical actions and expectations. The fresh-command cases change one
+  bound field at a time. Each calls `node.accept(command)`, checks the exact
+  refusal and compares command rows, metadata and resources. Exercise every
+  independent identity, authorization and integrity guard, including interacting
+  inputs. Check that a denial prevents the forbidden write, disclosure or dispatch.
+- Keep a [recovery sequence](../packages/core/tests/node-history-recovery.spec.ts#L588)
+  together when a later step depends on earlier state. After a gap in
+  `node.receiveCommand`, inspect durable state, reopen the same SQLite storage
+  and retry. Check the selected position and the originating Session’s private
+  outcome separately. Give unrelated failures their own runnable cases.
+
+Use the smallest real environment that exercises the behavior. The
+[SQLite opener](support/openTestDb.ts) closes disposable storage with the test’s
+Effect Scope. Local fixtures may construct Nodes, provision storage, expose
+clocks or faults and read rows. Keep command creation, actions, fault timing
+and assertions in each test. Use explicit barriers for races.
 
 ## A tour: follow `sendMessage` through the lanes
 
@@ -184,18 +201,15 @@ owning package, outside production `src` directories. Node Effect tests use expl
 use Vitest with the Cloudflare plugin, real production classes and SQLite
 Durable Object bindings. Use `runInDurableObject` for inline Drizzle inspection,
 `runDurableObjectAlarm` for alarms and the stock eviction/reset APIs for lifecycle
-scenarios. Shared support files contain authored declarations and class exports;
-keep scenario setup, fault injection and assertions in each test. Keep SDK commands, query selections, inputs and outcomes
-visible inside each scenario; no domain arrangement DSL is needed.
+scenarios. Follow the [System Worker guide](../packages/system-worker/tests/README.md)
+for isolate ownership and shared declarations. Keep query selections, command
+inputs and expected outcomes visible at the call site.
 
 Error-package tests verify schema-backed framework error construction, public
 codecs, typed diagnostic narrowing, and scoped error preservation. Browser-package
 tests verify provider deadlines, pending-call lifetime, backend timeout and
 connection attribution, and typed worker-RPC error round trips. Run these focused
 scenarios with `pnpm nx run zerospin:test -- packages/error/tests packages/browser/tests`.
-
-The shared [SQLite opener](support/openTestDb.ts) provisions disposable storage
-and closes it with the test's Effect Scope; scenarios own their rows.
 
 The Node and Workers checks require no dev server, browser session or sign-in. Workers tests
 exercise admission, execution commit, dispatch acknowledgement, retained
