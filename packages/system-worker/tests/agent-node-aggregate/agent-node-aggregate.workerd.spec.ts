@@ -590,7 +590,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
   });
 }, 20000);
 
-it('preserves an Aggregate wake and frozen command across eviction', async () => {
+it('preserves an Aggregate deadline and frozen command across eviction', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
@@ -604,6 +604,10 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
   });
   await expect.poll(ownerTip).toBe(2);
   expect((await agentRepo().initialize()).result).toEqual(ready);
+  // Keep evaluation 3 from changing the checkpoint across the eviction.
+  const publication = vi
+    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .mockRejectedValue(new Error('hold publication'));
   await env.BUCKET.put(chainControl + 'admission-fault', 'after');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
@@ -621,6 +625,7 @@ it('preserves an Aggregate wake and frozen command across eviction', async () =>
   expect(await state()).toEqual(installed);
   // The Agent advances its view while the delivery still awaits its acknowledgement.
   await expect.poll(ownerTip).toBe(3);
+  publication.mockRestore();
   await (await ownerHistory()).onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
   await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(

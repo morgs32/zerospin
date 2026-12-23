@@ -6,6 +6,7 @@ import * as Exit from 'effect/Exit';
 import { mapValues } from 'es-toolkit';
 
 import { encodeFailure } from '../contracts/failureCodec.ts';
+import { modelOperationConflictCodes } from '../contracts/modelOperationConflictCodes.ts';
 import { encodeContractResult } from '../contracts/resultCodec.ts';
 import type { IContractOutput, IContractRelease } from '../contracts/types.ts';
 import { rowChanges, type IRowChange } from '../drizzle/rowChanges.ts';
@@ -81,9 +82,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
       isZerospinError(failure) &&
       [
         'pending-command-business-failure',
-        'operation-row-not-found',
-        'operation-unique-conflict',
-        'operation-referential-integrity-failed',
+        ...modelOperationConflictCodes,
         'service-resource-deleted',
       ].includes(failure.code)
     ) {

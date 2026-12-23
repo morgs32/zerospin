@@ -15,6 +15,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { counter } from './aggregate-host.browser.ts';
+import { archiveFileV1 } from './standalone-sync/archiveFileV1.ts';
 import { createFileV1 } from './standalone-sync/createFileV1.ts';
 import { deleteFolderV1 } from './standalone-sync/deleteFolderV1.ts';
 import { fileV1 } from './standalone-sync/fileV1.ts';
@@ -71,6 +72,7 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
     increment,
     deleteFolder: deleteFolderV1,
     createFile: createFileV1,
+    archiveFile: archiveFileV1,
   },
 });
 

@@ -92,6 +92,7 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
 
   readonly #runtime = makeAggregateAgentRuntime({
     db: this.db,
+    awaitStartup: () => this.awaitStartup(),
     agentRelease: this.#agentRelease,
     installation: getAggregateAgentInstallation(this.key, this.#config.system),
     checkInstallation: installation =>
@@ -258,13 +259,12 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     ) {
       throw makeZerospinError('fanout-source-key-mismatch');
     }
-    return new AgentProjectionReceiver(async delivery => {
-      await this.awaitStartup();
-      return this.#config.managedRuntime.runPromise(
+    return new AgentProjectionReceiver(delivery =>
+      this.#config.managedRuntime.runPromise(
         agentOperation(this.#runtime.receive({ agentVersion, delivery })).pipe(
           makeWorkerRpcEnvelope,
         ),
-      );
-    });
+      ),
+    );
   }
 }

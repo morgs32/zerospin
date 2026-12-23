@@ -75,10 +75,10 @@ same creation.
 
 ### What survives a reload
 
-The browser attempts a best-effort journal write after the replica commit
-and before staging returns. Closing the document before either journal
-persistence or Node retention can lose an edit. A supported runtime can
-recover connected originals from either store
+After the replica commits, the browser attempts a best-effort `localStorage`
+journal write before staging returns. A failed write leaves staging successful.
+Closing the tab before SharedWorker retention can then lose the edit.
+A supported runtime can recover connected originals from either store
 under the same authenticated binding and producer. Recovery requires no
 HTTP service worker, Vite plugin or shutdown hook. An unavailable connection
 preserves work for retry. [Definitive Actor denial](/handbook/actors-and-authorization#handle-revocation-and-outages)
@@ -90,10 +90,18 @@ Only an installed subscription snapshot or delta records the matching
 cleanup. Submission can return before or after installation. A gap or
 subscriber overflow causes a fresh snapshot with outstanding command coverage.
 An earlier snapshot that lacks an allocation cannot clear the original.
-A Standalone tab keeps its prediction after installing the allocation.
-A replay refusal hides the prediction and leaves the original pending for
-execution. A new tab reads committed rows and does not inherit another
-tab’s predictions.
+
+After retention, what a peer reads depends on the Session.
+
+- **Connected Aggregate or Service.** `AggregateNode` and `ServiceNode` share
+  retained offline edits. A live peer and a reopened tab on the same binding
+  see each prediction once, even before the owner executes the command.
+- **Standalone Aggregate.** Only the originating tab keeps its pending
+  prediction. The SharedWorker retains the original in shared `pushIndex`
+  order. Peers read committed changes and their own predictions. If replay
+  becomes impossible, the tab hides that prediction while the original
+  awaits execution. Only the live originating Session reports a final refusal.
+
 See [staging through execution](/handbook/sessions-and-synchronization#know-what-success-means).
 
 ### Read connected progress
@@ -122,8 +130,8 @@ A definition factory validates and captures executable declarations; it does not
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker         |
 | `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, aggregateName, aggregateVersion, commandSchedules }`                        | Register in `aggregates[name].agents` under the Agent name            |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, serviceName, serviceVersion, commandSchedules }`                            | Register in `services[name].agents` under the Agent name              |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, aggregateName, aggregateVersion, commandSchedules }`                         | Register in `aggregates[name].agents` under the Agent name            |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, serviceName, serviceVersion, commandSchedules }`                             | Register in `services[name].agents` under the Agent name              |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 

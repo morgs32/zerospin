@@ -64,7 +64,6 @@ export function makeAggregateAgentRuntime<E, R>(
         aggregateVersion: binding.aggregateVersion,
       });
       tx.insert(schema.commandDeliveryOutbox).values(encoded).run();
-      return pushIndex;
     }),
     decodePage: input =>
       Schema.decodeUnknownEffect(

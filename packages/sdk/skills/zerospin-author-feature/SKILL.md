@@ -187,5 +187,10 @@ to ordinary invocation requires a new contract name.
 
 Increase `agentVersion` when behavior changes, including changes to `dueAt`.
 Persist obligations and any once-only completion facts in owner models.
+For notifications, clear pending deadlines on disable and skip missed times
+on re-enable. Check those settings again at execution. A delayed command can
+satisfy a later occurrence with the same payload. Record durable progress
+with the requested work so another delivery observes it.
+See [the reminder example](https://github.com/morgs32/zerospin/blob/main/docs/content/guides/server-and-external-work.md#schedule-a-reminder).
 Test the schedule by executing an owner command, advancing the test Clock
 and calling `harness.flush()`. See the [Agent initialization and delivery walkthrough](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/checkpointed-agent-initialization.md).

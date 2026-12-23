@@ -63,7 +63,7 @@ export type IAgentContractBehavior<
   INPUT = IContractInput<
     IAgentPayload<RESOURCE>,
     IProjectedReadModels<MODELS>,
-    FAILURE,
+    [FAILURE] extends [never] ? Record<never, never> : FAILURE,
     null,
     SCOPE
   > & { readonly kind: 'agent' },

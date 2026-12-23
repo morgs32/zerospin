@@ -1,6 +1,7 @@
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import { modelOperationConflictCodes } from '@zerospin/core/contracts/modelOperationConflictCodes';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { System } from '@zerospin/core/system/System';
@@ -211,9 +212,7 @@ export const executeAggregateCommandTx = makeFn(
       'contract-result-encoding-invalid',
       'program-must-be-synchronous',
       'contract-guard-result-invalid',
-      'operation-row-not-found',
-      'operation-unique-conflict',
-      'operation-referential-integrity-failed',
+      ...modelOperationConflictCodes,
       'aggregate-guard-failed',
       'aggregate-contract-unsupported',
       'actor-contract-lineage-unsupported',

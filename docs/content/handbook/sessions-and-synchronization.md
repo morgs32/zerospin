@@ -29,6 +29,16 @@ identity, Standalone execution and Native lifetimes.
 
 ## Know what success means
 
+A successful staging call means the calling tab can read its prediction.
+The tab attempts a `localStorage` journal write before returning. If that write
+fails and the tab closes before the SharedWorker retains the original, the
+edit can be lost. Retention gives the Node the original to execute or deliver.
+It says nothing about whether the command will succeed.
+
+The following sequence applies to connected Sessions. In [Standalone browser
+Sessions](/handbook/session-hosts#execute-in-a-standalone-worker),
+`StandaloneAggregateNode.executeNext` commits the result locally without a Chain.
+
 | Boundary                     | Durable or local fact                                                                                                                            | What remains                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                                           |
@@ -217,7 +227,9 @@ paused counter from 7, each shows 8. After the first command commits, its tab
 still shows 8 and the other tab replays its increment to show 9. Both show 9
 after the second commit.
 
-Aggregate and Service Agents run on backend Nodes. [Inspect an Agent in Studio](/guides/studio#inspect-an-agent)
+Backend [AgentRepos](/handbook/checkpointed-agent-initialization) calculate
+deadlines from committed owner changes. A predicted deletion in a browser
+cannot suppress a reminder that the owner still needs to send.
 
 During [connected recovery](/handbook/failures-and-recovery#connected-session-recovery),
 the session withdraws readiness until it can install a usable view. A potential

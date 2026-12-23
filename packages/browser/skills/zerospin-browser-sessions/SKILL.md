@@ -190,10 +190,17 @@ optionsOrResolver)`, publish its handle through `SessionProvider`, and gate only
    behavior separately from compilation.
 
 Use `stageAggregateSessionCommand` or `stageServiceSessionCommand` for browser
-Actor actions. Each synchronously retains its local staging result in the owning
-session journal. AggregateNode and ServiceNode retain and deliver the command to
-AggregateChain and ServiceChain admission. Observe domain completion through live
-queries and report later refusals through the existing session store.
+Actor actions. Each commits the local prediction synchronously, then attempts
+a best-effort journal write before returning. If that write fails, closing the
+tab before Node retention can lose the edit. Connected `AggregateNode` and
+`ServiceNode` share retained predictions with live and reopened tabs on the
+same binding. They submit originals to `AggregateChain` and `ServiceChain`.
+
+In Standalone, `StandaloneAggregateNode.accept` retains originals in shared
+order. Each tab sees only its own predictions over committed rows. Installing
+the allocation ends handoff retries. Keep the prediction until resolution
+unless replay fails. Observe domain completion through live queries and
+report later refusals through the originating Session’s store.
 
 When choosing family inputs or adding worker assets, read
 [instance inputs and worker wiring](references/instance-inputs-and-worker.md).

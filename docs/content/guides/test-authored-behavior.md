@@ -172,6 +172,21 @@ returns an `outcome` with `result._tag === 'Failure'`. Admission refusals fail
 the Effect. Call `flush()` separately when the test needs the effects of
 emitted commands, external work or scheduled Agent commands.
 
+## Test a reminder across a settings change
+
+For the [reminder example](/guides/server-and-external-work#schedule-a-reminder),
+supply a test provider that records reminder IDs. Disable notifications
+before the deadline, advance the test clock past it, enable notifications
+and call `harness.flush()`. Query the reminder and check that `notifyAt` is
+still `null` and the provider received no request. Push the old Agent command
+directly to exercise a delivery already in flight and check the same facts.
+
+For an eligible reminder, advance past the scheduled time and flush. Check
+the provider ID, the owner’s `sentAt` and the cleared deadline. A second
+command with the same payload and a fresh producer position must leave those
+facts unchanged. Retrying the same command ID would only check duplicate
+handling.
+
 ## Control time and external services
 
 `harness.flush()` runs queued work and due Agent commands until nothing is

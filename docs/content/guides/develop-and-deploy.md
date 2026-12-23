@@ -211,6 +211,23 @@ changes fixed storage or its compatibility is unknown.
    authorization. Check browser Node compatibility separately.
    [Browser storage upgrades](/reference/browser#connected-browser-storage-upgrades)
 
+### Check the Agent storage layout
+
+The SystemWorker requires the fixed layout `committed-agent-repos-v2`.
+Each named AgentRepo stores its import attempt, projected rows, checkpoint,
+deadlines, producer progress, pending deliveries and failure state. The
+[installation walkthrough](/handbook/checkpointed-agent-initialization#when-an-agent-starts)
+lists the stable addresses. Replacing a class binding can leave existing
+objects unreachable even when the new namespace looks empty.
+
+A missing or different layout marker causes
+`system-worker-storage-layout-incompatible`. When verifying the serving
+SystemRepo, the CLI reports this as a cause of
+`zerospin-deployment-preflight-rejected`. Check the physical namespaces
+and retained declarations before changing bindings. Incompatible fixed
+storage requires empty affected storage or a separately approved upgrade.
+Keep the serving installation intact while deciding how to proceed.
+
 For each registered Agent selected by the serving or proposed SystemSpec,
 `SystemRepo.preflightDeployment` calls `preflightStorage` on its
 `AggregateAgentRepo` or `ServiceAgentRepo`. This includes a removed Agent

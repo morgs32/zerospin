@@ -25,7 +25,7 @@ Each recognized result is `{ _tag: 'Failure', failure }` or
 Staging has no canonical command ID. Preserve its Session coordinates for handoff
 recovery. Connected Node handoff retains the original with its private push
 position. On first admission, AggregateChain or ServiceChain assigns the canonical
-command ID in the transaction that appends the command. Standalone AggregateNode
+command ID in the transaction that appends the command. `StandaloneAggregateNode`
 derives its local execution ID from its own Node ID and push position.
 Staging and Node acceptance precede original execution. The addressed owner
 release retains its `outcome` as `{ result: Success | Failure, finalizedAt }`.
@@ -139,4 +139,4 @@ command's result.
 
 See the Handbook on [admission, execution and outcome retention](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/command-lifecycle.md).
 
-Session staging returns Session submission coordinates and the local result synchronously, without a canonical ID. Node handoff assigns producer coordinates once per immutable submission. Recording them ends handoff retries while the overlay remains until covered by an installed Node view. Producer admission progress proves neither payload equality, execution commit nor a retained outcome.
+Session staging returns Session submission coordinates and the local result synchronously, without a canonical ID. Node handoff assigns producer coordinates once per immutable submission. Installing those coordinates ends handoff retries. A connected Node shares its prediction with live and reopened tabs. A Standalone tab replays its own retained originals until resolution, hiding any prediction that can no longer replay. Producer admission progress proves neither payload equality, execution commit nor a retained outcome.

@@ -297,6 +297,25 @@ it('ignores an enrollment reply after selection moves to a newer Agent', async (
   });
 });
 
+it('refuses a malformed page before starting a cold AgentRepo', async () => {
+  await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+  await runInDurableObject(agentRepo(), async repo => {
+    const tables = () =>
+      repo.db.all(
+        sql`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`,
+      );
+    expect(tables()).toEqual([]);
+    const receiver = repo.agentFanoutSubscriber(ownerKey, 1);
+    expect(
+      (await receiver.receive({ rows: [], lastIndex: -1 })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'agent-node-page-invalid' },
+    });
+    expect(tables()).toEqual([]);
+  });
+});
+
 it('commits an empty import and preserves the active installation across eviction', async () => {
   expect((await agentRepo().initialize()).result).toEqual(ready);
   const installed = await state();

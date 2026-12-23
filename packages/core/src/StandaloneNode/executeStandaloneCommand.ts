@@ -30,6 +30,7 @@ import {
   isOrdinaryContract,
 } from '../contracts/make/constructContractRelease.ts';
 import type { IContractReadDb } from '../contracts/make/makeContractReadDb.ts';
+import { modelOperationConflictCodes } from '../contracts/modelOperationConflictCodes.ts';
 import { prepareAggregateInvocation } from '../contracts/prepare/prepareAggregateInvocation.ts';
 import { encodeContractResult } from '../contracts/resultCodec.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
@@ -182,9 +183,7 @@ export const executeStandaloneCommand = makeFn(
       !Cause.isFailReason(reason) ||
       !isZerospinError(reason.error) ||
       (!('scope' in reason.error) &&
-        reason.error.code !== 'operation-row-not-found' &&
-        reason.error.code !== 'operation-referential-integrity-failed' &&
-        reason.error.code !== 'operation-unique-conflict')
+        !modelOperationConflictCodes.includes(reason.error.code))
     ) {
       return yield* Effect.failCause(exit.cause);
     }

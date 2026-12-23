@@ -189,7 +189,18 @@ frozen delivery intact. The owner can already have committed a change that the
 Agent has yet to receive. For example, a reservation could have been purchased
 or extended before the expiry command executes. The owner contract must
 check that the reservation still exists, is uncommitted and is due at the
-original `payload.dueAt` before releasing it.
+original `payload.dueAt` before releasing it. Shopping’s
+[expiry contract](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/services/promotion/ExpireReservationV1.ts)
+refuses stale work with `promotion-reservation-not-releasable`. Another
+contract can succeed without changes when its obligation is already complete.
+
+For example, a reminder due at 10:00 enters the outbox at `pushIndex` 7.
+While delivery is delayed, two owner commands cancel it and then restore
+the same deadline. The Agent can enqueue position 8 with identical
+`{ resourceId, dueAt }`. Position 7 can fulfill the restored reminder.
+When position 8 executes, the owner sees the completed work and skips it.
+The producer positions order deliveries. They cannot tell the owner which
+business obligation remains open.
 
 ## Keep obligations through replacement
 
@@ -205,6 +216,8 @@ Even on the same owner release, a fresh schedule can fire a deadline the
 previous Agent consumed. Keep any lasting obligation and its
 completion state in the owner’s models so a fresh projection can calculate
 the right deadline and the contract can prevent a repeated action.
+See [how to schedule a reminder](/guides/server-and-external-work#schedule-a-reminder)
+when eligibility depends on preferences or another row.
 
 ## Remove an Agent
 

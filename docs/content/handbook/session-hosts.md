@@ -186,8 +186,9 @@ original keeps its own invocation claims.
 4. The Node commits resource changes, resolution and checkpoint together.
    A declared refusal or a model conflict rolls back every write in the command.
    The Node recognizes `operation-row-not-found`,
-   `operation-referential-integrity-failed` and `operation-unique-conflict`
-   as model conflicts.
+   `operation-referential-integrity-failed`, `operation-unique-conflict` and
+   `operation-move-precondition-failed` as model conflicts. For example, a move
+   can fail if another tab has already moved the file out of its original folder.
    The Node commits the failure with an empty delta and advances to the next
    original. A storage failure aborts the transaction and leaves the original
    pending. If updating the read copy fails after commit, the Node rebuilds it

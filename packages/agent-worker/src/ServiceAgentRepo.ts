@@ -91,6 +91,7 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
 
   readonly #runtime = makeServiceAgentRuntime({
     db: this.db,
+    awaitStartup: () => this.awaitStartup(),
     agentRelease: this.#agentRelease,
     installation: getServiceAgentInstallation(this.key, this.#config.system),
     checkInstallation: installation =>
@@ -253,13 +254,12 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
     ) {
       throw makeZerospinError('fanout-source-key-mismatch');
     }
-    return new AgentProjectionReceiver(async delivery => {
-      await this.awaitStartup();
-      return this.#config.managedRuntime.runPromise(
+    return new AgentProjectionReceiver(delivery =>
+      this.#config.managedRuntime.runPromise(
         agentOperation(this.#runtime.receive({ agentVersion, delivery })).pipe(
           makeWorkerRpcEnvelope,
         ),
-      );
-    });
+      ),
+    );
   }
 }

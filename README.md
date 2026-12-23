@@ -70,8 +70,9 @@ flowchart TD
 - `@zerospin/browser` owns synchronized and standalone SharedWorker execution.
   Applications create one unbundled ESM entrypoint per session with `makeSharedWorker`
   and register that session's definition.
-  Standalone tabs stage synchronously; the worker owns authoritative IndexedDB
-  SQLite and publishes committed command outcomes.
+  Connected tabs share retained offline edits on the same binding. Standalone
+  tabs predict their own edits. The SharedWorker retains originals in order
+  and publishes committed changes and resolutions.
 - `@zerospin/system-worker/SystemWorker` supplies a common executable for
   every self-hosted System. Its deployed version receives the exact SystemSpec
   and release bindings. It hosts the gateway, `SystemRepo`, and the Aggregate
@@ -220,8 +221,8 @@ not apply again when upgrading from `29.0.2` to `30.0.0`.
 Commands retain all business inputs,
 including named model IDs, in payload. Contracts declare readable models and
 query current rows explicitly; `resourceId` belongs to individual model operations.
-Agent wakes declare an ordinary contract and an explicit payload selector. This
-is a hard cutover with empty affected storage and no legacy command shape.
+For current scheduled commands, use [Agent-only contracts](docs/content/handbook/contracts-and-operations.md#agent-only-contracts)
+and the [fixed Agent storage layout](docs/content/guides/develop-and-deploy.md#check-the-agent-storage-layout).
 
 Generated backend Worker names are
 `${system.name}-zerospin`. Existing deployments must rename their Worker and update
@@ -243,15 +244,9 @@ canonical reads. Browser history carries nullable private `failure`; confirmed
 occurrence IDs settle optimism, while canonical finalization remains on the server.
 Async operations retain concrete aggregate/service receiving addresses.
 
-Changed fixed schemas require empty affected storage: Node schema 20 and native
-session schema 9. Persistent browser aggregate, service, and standalone Nodes
-automatically reset on the typed `node-storage-reset-required` compatibility error
-and retry current-schema initialization once. This default discards unsent commands
-and standalone-only data. Connected Nodes require authenticated server baselines
-before readiness; standalone Nodes install current captured seeds. Application
-localStorage, native files, and backend databases retain their existing policy.
-The release contains no compatibility fields, fallback decoders or storage
-translations. Earlier registry releases remain available unchanged.
+The old Node schema 20 and Native session schema 9 cutover applied to
+that release. Follow [storage recovery and rollout](#storage-recovery-and-rollout)
+for current compatibility checks and preservation of pending commands.
 
 Each retained owner release computes its own replay results. If it lacks a
 system command supported by the command's source release, replay records that

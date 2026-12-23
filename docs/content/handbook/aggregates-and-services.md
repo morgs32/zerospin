@@ -16,7 +16,7 @@ A service describes shared application state. Shopping's marketplace owns the pr
 | Typical data                    | One game or one account's private resources | Shared catalog and marketplace resources       |
 | What scopes browser visibility? | Aggregate identity plus actor selections    | Actor identity and selections over shared data |
 | Browser write helper            | `stageAggregateSessionCommand`              | `stageServiceSessionCommand`                   |
-| Success return boundary         | Local journal and optimistic transaction    | Local journal and optimistic transaction       |
+| Success return boundary         | Local prediction and journal attempt        | Local prediction and journal attempt           |
 
 A resource ID identifies a row, not its aggregate. Tic Tac Toe retains an unprefixed game token as `aggregateId` and prefixes the same token to form the game resource ID. Keep the two fields distinct even if your application derives them from the same identity.
 

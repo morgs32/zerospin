@@ -69,7 +69,7 @@ export type IAgentStorage<SOURCE, DELIVERY> = {
       IAgentDelivery,
       'commandName' | 'contractVersion' | 'payload' | 'agentVersion'
     >,
-  ): Effect.Effect<number, unknown>;
+  ): Effect.Effect<void, unknown>;
   decodePage(
     input: unknown,
   ): Effect.Effect<
@@ -82,6 +82,7 @@ const { agentDeadlines } = agentScheduleDbConfig.schema;
 
 export type IAgentRuntimeProps<E, R, DELIVERY> = {
   db: IDb;
+  awaitStartup(): Promise<unknown>;
   installation: IExpectedAgentInstallation;
   wakeRegistry: IWakeRegistry;
   recoveryRegistry: IRecoveryRegistry;
@@ -479,6 +480,8 @@ export function makeAgentRuntime<
   }) {
     // Delivery can race the activation reply. Keep it pending until ready.
     const { agentVersion, delivery } = input;
+    const { rows, lastIndex } = yield* storage.decodePage(delivery);
+    yield* Effect.promise(props.awaitStartup);
     const state = readState();
     if (
       state?.status !== 'ready' ||
@@ -490,7 +493,6 @@ export function makeAgentRuntime<
     if (state.inputFailure !== null || state.admissionFailure !== null) {
       return yield* makeZerospinError('agent-input-stopped');
     }
-    const { rows, lastIndex } = yield* storage.decodePage(delivery);
     const head = storage.readHead();
     if (!head || !matches(head.source)) {
       return yield* makeZerospinError('agent-node-checkpoint-conflict');

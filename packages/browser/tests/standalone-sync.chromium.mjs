@@ -580,6 +580,85 @@ test('automatic drain reports a duplicate path once to the losing tab', async ()
   assert.equal(committed.commands.at(-1).failure, null);
 }, 25_000);
 
+/**
+ * 1. Two tabs move the same file out of the same folder.
+ * 2. Committing A makes B's prior folder stale during replay.
+ * 3. Executing B rolls back its folder and leaves the next edit runnable.
+ */
+test('a stale move rolls back its folder and resolves once in the losing tab', async () => {
+  await using first = await open();
+  await using second = await open();
+  await evaluate(first, () =>
+    globalThis.counter.setPushPaused({ pushPaused: true }),
+  );
+  const created = await evaluate(first, () =>
+    globalThis.fixture.stageAggregateSessionCommand({
+      session: globalThis.counter.session,
+      contractName: 'createFile',
+      payload: { id: 'fil_note', amount: 7 },
+    }),
+  );
+  assert.equal(created._tag, 'Success');
+  await visible(first, 7, 0, 1);
+  await evaluate(first, () => globalThis.counter.pushNow());
+  await Promise.all([visible(first, 7, 1), visible(second, 7, 1)]);
+  for (const [page, destination, position] of [
+    [first, 'fld_a', 2],
+    [second, 'fld_b', 3],
+  ]) {
+    const staged = await evaluate(
+      page,
+      destination =>
+        globalThis.fixture.stageAggregateSessionCommand({
+          session: globalThis.counter.session,
+          contractName: 'archiveFile',
+          payload: { destination },
+        }),
+      destination,
+    );
+    assert.equal(staged._tag, 'Success');
+    const prediction = await visible(page, 7, 1, position);
+    assert.ok(prediction.folders.some(row => row.id === destination));
+  }
+
+  await evaluate(first, () => globalThis.counter.pushNow());
+  const replay = await visible(second, 7, 2, 3);
+  assert.deepEqual(replay.failures, []);
+  assert.deepEqual(replay.folders.map(row => row.id).sort(), [
+    'fld_a',
+    'fld_docs',
+  ]);
+
+  const refused = await evaluate(first, () => globalThis.counter.pushNow());
+  assert.equal(refused.success?.status, 'pushed');
+  const code = 'operation-move-precondition-failed';
+  assert.deepEqual((await visible(first, 7, 3)).failures, []);
+  assert.deepEqual((await visible(second, 7, 3)).failures, [code]);
+  const committed = await inspect(second);
+  assert.deepEqual(committed.folders.map(row => row.id).sort(), [
+    'fld_a',
+    'fld_docs',
+  ]);
+  assert.equal(committed.commands.at(-1).failure.code, code);
+  assert.deepEqual(committed.commands.at(-1).exposedDelta, {
+    upserted: [],
+    deleted: [],
+  });
+
+  const next = await evaluate(second, () =>
+    globalThis.fixture.stageAggregateSessionCommand({
+      session: globalThis.counter.session,
+      contractName: 'increment',
+      payload: {},
+    }),
+  );
+  assert.equal(next.success?.stagingOutcome.result, 8);
+  await visible(second, 8, 3, 4);
+  await evaluate(first, () => globalThis.counter.pushNow());
+  assert.deepEqual((await visible(first, 8, 4)).failures, []);
+  assert.deepEqual((await visible(second, 8, 4)).failures, [code]);
+}, 25_000);
+
 test('journal failure still allows synchronous staging and asynchronous retention', async () => {
   await using failing = await open();
   await using observer = await open();

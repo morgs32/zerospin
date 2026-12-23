@@ -229,6 +229,32 @@ describe('Persisted model references', () => {
     );
   });
 
+  it('checks references against the portable release even when the registry has Cart', () => {
+    const release = makeServiceRelease(store, {
+      version: 1,
+      models: shoppingModels,
+    });
+    const system = makeSystem({
+      name: 'shop',
+      aggregates: {},
+      services: { store: { releases: { 1: release } } },
+    });
+    const spec = structuredClone(makeSystemSpec({ system }));
+    const missingId = structuredClone(spec);
+    Reflect.deleteProperty(
+      missingId.services.store!.modelVersions.cart![1]!.propertiesShape,
+      'id',
+    );
+    expect(() =>
+      Schema.decodeUnknownSync(SystemSpecBodySchema)(missingId),
+    ).toThrow('Release store@1 must bind cart for cartItem.cartId');
+
+    Reflect.deleteProperty(spec.services.store!.releases[1]!.models, 'cart');
+    expect(() => Schema.decodeUnknownSync(SystemSpecBodySchema)(spec)).toThrow(
+      'Release store@1 must bind cart for cartItem.cartId',
+    );
+  });
+
   const cartOperations = {
     createCart: cartV1.operations.create,
     addItem: cartItemV1.operations.create,
@@ -1401,7 +1427,7 @@ describe('Scheduled Agent commands', () => {
   );
 
   it.effect(
-    'enqueues a late occurrence once and keeps producer order after a direct push',
+    'keeps producer order and lets a delayed command fulfill a rearmed reminder once',
     () =>
       Effect.gen(function* () {
         const evaluated: unknown[] = [];
@@ -1411,11 +1437,21 @@ describe('Scheduled Agent commands', () => {
           {
             version: 1,
             resource: folder,
-            program: ({ payload }) =>
-              Effect.sync(() => {
-                if (!available) throw new Error('temporarily unavailable');
-                evaluated.push(payload);
-              }),
+            models: { folder: { model: folderV1, fields: ['label'] } },
+            operations: { update: folderV1.operations.update },
+            program: Effect.fn(function* ({ payload, db, operations }) {
+              if (!available) throw new Error('temporarily unavailable');
+              evaluated.push(payload);
+              const row = yield* db.findFirst(folderV1, {
+                where: { id: { eq: payload.resourceId } },
+              });
+              if (row?.label === 'due' && payload.dueAt === 20) {
+                yield* operations.update({
+                  resourceId: row.id,
+                  attributes: { label: 'sent' },
+                });
+              }
+            }),
           },
         );
         const create = makeServiceContractRelease(
@@ -1430,10 +1466,20 @@ describe('Scheduled Agent commands', () => {
               }),
           },
         );
+        const setReminder = makeServiceContractRelease(
+          defineServiceContract('setReminder'),
+          {
+            version: 1,
+            payload: { label: primitives.text() },
+            operations: { update: folderV1.operations.update },
+            program: ({ payload, operations }) =>
+              operations.update({ resourceId: 'fld_one', attributes: payload }),
+          },
+        );
         const owner = makeServiceRelease(files, {
           version: 1,
           models: folderModels,
-          system: { create },
+          system: { create, setReminder },
           contracts: { remind },
         });
         const agent = makeServiceAgentRelease({
@@ -1477,7 +1523,9 @@ describe('Scheduled Agent commands', () => {
         yield* TestClock.adjust('100 millis');
         available = false;
         const interrupted = yield* Effect.exit(harness.flush());
-        expect(Exit.isFailure(interrupted)).toBe(true);
+        expect(
+          Exit.isFailure(interrupted) && Cause.squash(interrupted.cause),
+        ).toMatchObject({ message: 'temporarily unavailable' });
         available = true;
         const conflict = yield* Effect.flip(
           harness.push({
@@ -1493,12 +1541,46 @@ describe('Scheduled Agent commands', () => {
         expect(conflict).toMatchObject({
           code: 'system-harness-agent-producer-index-invalid',
         });
+
+        // The original is still queued when the owner rearms the same deadline.
+        for (const label of ['cancelled', 'due'] as const) {
+          yield* harness.push({
+            ...service,
+            kind: 'system',
+            commandName: 'setReminder',
+            contractVersion: 1,
+            id: `cmd_${label}`,
+            payload: { label },
+          });
+        }
         yield* harness.flush();
         yield* harness.flush();
+        const db = makeQueryDbVersion({ models: folderModels });
+        const read = harness.systemApi.executeServiceQuery({
+          ...service,
+          query: db.findFirst(folderV1, { where: { id: { eq: 'fld_one' } } }),
+        });
+        const sent = yield* read;
+        expect(sent).toMatchObject({ label: 'sent' });
+        const payload = { resourceId: 'fld_one', dueAt: 20 };
         expect(evaluated).toEqual([
           { resourceId: 'fld_one', dueAt: 5 },
-          { resourceId: 'fld_one', dueAt: 20 },
+          payload,
         ]);
+
+        // A second delivery already in flight is a distinct invocation.
+        yield* TestClock.adjust('1 milli');
+        yield* harness.push({
+          ...observer,
+          kind: 'agent',
+          commandName: 'remind',
+          contractVersion: 1,
+          pushIndex: 3,
+          id: 'cmd_repeat',
+          payload,
+        });
+        expect(evaluated).toHaveLength(3);
+        expect(yield* read).toEqual(sent);
       }).pipe(provideIds),
   );
 

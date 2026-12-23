@@ -116,6 +116,14 @@ Use a deterministic calculation. The callback has no database access.
 that exact contract version. The owner decides whether the work still applies
 when it executes the command.
 
+The payload is `{ resourceId, dueAt }`. The same payload
+can recur at a different `pushIndex`. Keep the owner contract’s reads and
+operations explicit. The schedule’s `fields` only control what the Agent
+projects and passes to this callback. If a deadline depends on another row,
+[maintain it in the owner program](/guides/server-and-external-work#schedule-a-reminder).
+See [deadline changes](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
+for cancellation and rearming.
+
 ## Contract authoring
 
 | Export                                                                        | Inputs                                                                                                                          | Result and use                                                                                                                           |

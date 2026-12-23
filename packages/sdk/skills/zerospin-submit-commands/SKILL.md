@@ -33,9 +33,10 @@ apply its model-data invariant throughout this task.
    IDs. Recognized refusals remain silent. Validation cannot reserve authority or
    predict admission or the execution outcome. Staging reevaluates.
 3. Aggregate and service staging return an `IResult` synchronously after local
-   optimistic work commits to the session's journal. The session owns background
-   delivery, Node persistence and reconciliation. Staging success does not prove
-   server execution. Branch on
+   optimistic work commits in the Session replica and the browser attempts a
+   best-effort journal write. If journaling fails and the tab closes before
+   Node retention, the edit can be lost. The Session owns background handoff
+   and reconciliation. Branch on
    `_tag`: `Failure` carries `failure`; `Success` carries the Session submission in `success`.
    Retain `(success.sessionId, success.sessionIndex)` for correlation; it has no canonical ID. `success.stagingOutcome.result` is the local
    result. The addressed release originally executes the admitted command and
@@ -46,7 +47,7 @@ apply its model-data invariant throughout this task.
    `AggregateNode.accept` and `ServiceNode.accept` retain the immutable original
    with the Node's `nodeId`, a new `nodeIndex` and a private `pushIndex`. The
    receiving AggregateChain or ServiceChain assigns the canonical `id` on first
-   admission. Standalone AggregateNode derives its local execution ID from its
+   admission. `StandaloneAggregateNode` derives its local execution ID from its
    own `nodeId` and `pushIndex`. The Node can resolve the original from the
    selected final, even when no resources changed. The Session reconciles its
    overlay when it installs the covering Node view. The addressed release’s

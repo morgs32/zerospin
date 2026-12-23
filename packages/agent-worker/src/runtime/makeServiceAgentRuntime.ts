@@ -64,7 +64,6 @@ export function makeServiceAgentRuntime<E, R>(
         serviceVersion: binding.serviceVersion,
       });
       tx.insert(schema.commandDeliveryOutbox).values(encoded).run();
-      return pushIndex;
     }),
     decodePage: input =>
       Schema.decodeUnknownEffect(

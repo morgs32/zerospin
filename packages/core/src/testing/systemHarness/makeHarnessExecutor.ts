@@ -1,5 +1,6 @@
 import {
   encodeError,
+  isZerospinError,
   makeZerospinError,
   mapParseError,
   type IAnyError,
@@ -27,8 +28,9 @@ import type {
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodePayload } from '../../contracts/encodePayload.ts';
-import { encodeBusinessFailure } from '../../contracts/failureCodec.ts';
+import { encodeFailure } from '../../contracts/failureCodec.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
+import { modelOperationConflictCodes } from '../../contracts/modelOperationConflictCodes.ts';
 import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type {
   IAggregateCommand,
@@ -226,11 +228,13 @@ export function makeHarnessExecutor(props: {
         !Cause.isFailReason(reason) ||
         typeof reason.error !== 'object' ||
         reason.error === null ||
-        !('scope' in reason.error)
+        (!('scope' in reason.error) &&
+          (!isZerospinError(reason.error) ||
+            !modelOperationConflictCodes.includes(reason.error.code)))
       ) {
         return yield* Effect.failCause(exit.cause);
       }
-      const failure = yield* encodeBusinessFailure(contract, reason.error);
+      const failure = yield* encodeFailure(contract, reason.error);
       outcome = { result: { _tag: 'Failure', failure }, finalizedAt };
       resultExit = Exit.failCause(exit.cause);
     }
@@ -240,7 +244,7 @@ export function makeHarnessExecutor(props: {
       outcome: structuredClone(outcome),
     };
     cache.set(key, execution);
-    // A business refusal also consumes the position. A later projection
+    // A refusal also consumes the position. A later projection
     // failure must not allow another command to reuse that position.
     if (command.kind === 'agent') {
       store.agentProgress.set(command.agentName, {

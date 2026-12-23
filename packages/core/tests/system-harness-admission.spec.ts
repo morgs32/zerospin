@@ -10,6 +10,7 @@ import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeSe
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -17,6 +18,7 @@ import { executeAggregateSessionCommand } from '@zerospin/core/testing/systemHar
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import type { ISystemHarnessApplicationApi } from '@zerospin/core/testing/systemHarness/types';
 import { Deferred, Effect, Exit, Fiber, Layer, Schema } from 'effect';
+import { TestClock } from 'effect/testing';
 
 import { binding, makeInbox } from './fixtures/makeInbox.ts';
 
@@ -372,6 +374,105 @@ describe('Scheduled Agent harness admission', () => {
         expect(calls).toEqual([]);
         expect(yield* harness.push(command)).toBe(1);
         expect(calls).toEqual([42]);
+      }),
+  );
+
+  it.effect(
+    'finalizes an Agent model conflict and accepts the next position',
+    () =>
+      Effect.gen(function* () {
+        const issue = makeServiceAgentContractRelease(
+          defineServiceContract('issue'),
+          {
+            version: 1,
+            resource,
+            operations: { create: letter.operations.create },
+            program: ({ payload, operations }) =>
+              operations.create({
+                resourceId: payload.resourceId,
+                attributes: {},
+              }),
+          },
+        );
+        const copy = makeServiceAgentContractRelease(
+          defineServiceContract('copy'),
+          {
+            version: 1,
+            resource,
+            operations: { create: letter.operations.create },
+            program: ({ payload, operations }) =>
+              operations.create({
+                resourceId: `${payload.resourceId}_copy`,
+                attributes: {},
+              }),
+          },
+        );
+        const owner = makeServiceRelease(defineService({ name: 'delivery' }), {
+          version: 1,
+          models: { letter },
+          contracts: { issue, copy },
+        });
+        const expiry = makeServiceAgentRelease({
+          ...producer,
+          ...delivery,
+          commandSchedules: {
+            issue: { ...schedule, contract: issue },
+            copy: {
+              contract: copy,
+              model: letter,
+              fields: [],
+              dueAt: ({ row }) => {
+                if (row.id === 'ltr_one') return 1;
+                if (row.id === 'ltr_two') return 2;
+                return null;
+              },
+            },
+          },
+        });
+        const system = makeSystem({
+          name: 'letters',
+          aggregates: {},
+          services: {
+            delivery: { releases: { 1: owner }, agents: { expiry } },
+          },
+        });
+        const harness = yield* makeSystemHarness({ system });
+        const command = { ...delivery, ...push, commandName: 'issue' } as const;
+        yield* harness.push(command);
+        const repeated = {
+          ...command,
+          id: 'cmd_repeat',
+          pushIndex: 2,
+        } as const;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const failure = yield* Effect.flip(harness.push(repeated));
+          expect(failure.code).toBe('operation-unique-conflict');
+        }
+        yield* harness.push({
+          ...command,
+          id: 'cmd_next',
+          pushIndex: 3,
+          payload: { ...command.payload, resourceId: 'ltr_two' },
+        });
+
+        // The first scheduled copy conflicts. The same flush must commit the second.
+        yield* harness.push({
+          ...command,
+          id: 'cmd_existing',
+          pushIndex: 4,
+          payload: { ...command.payload, resourceId: 'ltr_one_copy' },
+        });
+        yield* TestClock.adjust('10 millis');
+        yield* harness.flush();
+        const db = makeQueryDbVersion({ models: { letter } });
+        expect(
+          yield* harness.systemApi.executeServiceQuery({
+            ...delivery,
+            query: db.findFirst(letter, {
+              where: { id: { eq: 'ltr_two_copy' } },
+            }),
+          }),
+        ).toMatchObject({ id: 'ltr_two_copy' });
       }),
   );
 

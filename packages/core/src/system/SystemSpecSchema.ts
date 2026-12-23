@@ -390,7 +390,29 @@ function validateOwner(
       reject('Owner release identity must match its registry');
     }
     mapValues(release.models, (modelVersion, modelName) => {
-      requireModel(modelName, modelVersion, `Release ${ownerName}@${version}`);
+      const context = `Release ${ownerName}@${version}`;
+      const model = requireModel(modelName, modelVersion, context);
+      if (model === undefined) return;
+      mapValues(model.propertiesShape, (descriptor, field) => {
+        if (!('references' in descriptor) || !descriptor.references) return;
+        const { tableName, columnName } = descriptor.references;
+        const binding = release.models[tableName];
+        const referencedModel =
+          binding === undefined
+            ? undefined
+            : owner.modelVersions[tableName]?.[binding];
+        const id = referencedModel?.propertiesShape.id;
+        if (
+          columnName !== 'id' ||
+          id?.kind !== PrimitiveKind.Id ||
+          !id.primaryKey ||
+          id.abbreviation !== referencedModel?.abbreviation ||
+          descriptor.kind !== PrimitiveKind.Id ||
+          descriptor.abbreviation !== id.abbreviation
+        ) {
+          reject(`${context} must bind ${tableName} for ${modelName}.${field}`);
+        }
+      });
     });
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
