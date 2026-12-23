@@ -15,6 +15,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { counter } from './aggregate-host.browser.ts';
+import { createFileV1 } from './standalone-sync/createFileV1.ts';
+import { deleteFolderV1 } from './standalone-sync/deleteFolderV1.ts';
+import { fileV1 } from './standalone-sync/fileV1.ts';
+import { folderV1 } from './standalone-sync/folderV1.ts';
 
 export const contractReads: number[] = [];
 export const counterTable = makeDrizzleSchemaFromTable(counter.table);
@@ -51,6 +55,9 @@ const increment = makeAggregateContractRelease(
   },
 );
 
+export const folderTable = folderV1.drizzleSchema;
+export const fileTable = fileV1.drizzleSchema;
+
 export const definition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'standalone',
   aggregateName: 'draft',
@@ -59,8 +66,12 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
   actorVersion: 1,
   sessionName: 'counter',
   claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-  models: { counter },
-  contracts: { increment },
+  models: { counter, folder: folderV1, file: fileV1 },
+  contracts: {
+    increment,
+    deleteFolder: deleteFolderV1,
+    createFile: createFileV1,
+  },
 });
 
 /** Use the same run ID for two documents and their replacement owner. */
@@ -74,6 +85,16 @@ export async function openCounter(runId: string, workerUrl: string) {
     claims: { aggregateId: runId },
     backupPath: RoutePattern.parse(`/${runId}`),
     resources: {
+      folder: [
+        {
+          modelName: 'folder',
+          version: 1,
+          id: 'fld_docs',
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        },
+      ],
+      file: [],
       counter: Array.from({ length: 65 }, (_, index) => ({
         modelName: 'counter' as const,
         version: 1 as const,
@@ -86,6 +107,12 @@ export async function openCounter(runId: string, workerUrl: string) {
     },
   });
   await session.initialize();
+  const failures: string[] = [];
+  session.store.subscribe((state, previous) => {
+    if (state.failure && state.failure !== previous.failure) {
+      failures.push(state.failure.code);
+    }
+  });
   const controls = () => {
     const entry =
       session.sessionId &&
@@ -116,6 +143,9 @@ export async function openCounter(runId: string, workerUrl: string) {
       const db = state.initialized?.db;
       if (!db) return { status: state.status };
       return {
+        failures,
+        folders: db.select({ id: folderTable.id }).from(folderTable).all(),
+        files: db.select({ id: fileTable.id }).from(fileTable).all(),
         amount: db
           .select()
           .from(counterTable)

@@ -1,4 +1,8 @@
-import { makeZerospinError, type IAnyError } from '@zerospin/error';
+import {
+  isZerospinError,
+  makeZerospinError,
+  type IAnyError,
+} from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { eq, sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
@@ -20,7 +24,7 @@ import {
   encodeDispositionTuple,
   hashDispositionChain,
 } from '../contracts/dispositionChainHash.ts';
-import { encodeBusinessFailure } from '../contracts/failureCodec.ts';
+import { encodeFailure, type IFailure } from '../contracts/failureCodec.ts';
 import {
   evaluatePreparedContract,
   isOrdinaryContract,
@@ -32,17 +36,6 @@ import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
 import { nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { makeResourceFromEncodedRow } from '../Node/resourceEnvelope.ts';
-
-/** A scoped refusal is command outcome data; other single typed failures stay in the execution channel. */
-function isNonBusinessCause<E>(cause: Cause.Cause<E>): boolean {
-  return cause.reasons.every(
-    reason =>
-      !Cause.isFailReason(reason) ||
-      typeof reason.error !== 'object' ||
-      reason.error === null ||
-      !('scope' in reason.error),
-  );
-}
 
 /*
  * Evaluate the original inside StandaloneAggregateNode.executeNext's transaction.
@@ -176,25 +169,25 @@ export const executeStandaloneCommand = makeFn(
     };
   }).pipe(Effect.scoped);
 
-  // 3 — Only an encodable business refusal can close this position.
-  // Infrastructure failures must escape so the Node transaction rolls back.
+  // 3 — Only declared refusals and recognized model conflicts close this
+  // position. Storage failures must abort the outer transaction for retry.
   const exit = yield* Effect.exit(execution);
-  let failure: Effect.Success<ReturnType<typeof encodeBusinessFailure>> | null =
-    null;
+  let failure: IFailure | null = null;
   if (Exit.isFailure(exit)) {
     yield* Effect.promise(() => db.run(sql`ROLLBACK TO standalone_command`));
-    if (isNonBusinessCause(exit.cause)) {
-      return yield* Effect.failCause(exit.cause);
-    }
     const reason = exit.cause.reasons[0];
     if (
       exit.cause.reasons.length !== 1 ||
       reason === undefined ||
-      !Cause.isFailReason(reason)
+      !Cause.isFailReason(reason) ||
+      !isZerospinError(reason.error) ||
+      (!('scope' in reason.error) &&
+        reason.error.code !== 'operation-referential-integrity-failed' &&
+        reason.error.code !== 'operation-unique-conflict')
     ) {
-      return yield* Effect.die(exit.cause);
+      return yield* Effect.failCause(exit.cause);
     }
-    failure = yield* encodeBusinessFailure(contract, reason.error);
+    failure = yield* encodeFailure(contract, reason.error);
   }
   yield* Effect.promise(() => db.run(sql`RELEASE standalone_command`));
 

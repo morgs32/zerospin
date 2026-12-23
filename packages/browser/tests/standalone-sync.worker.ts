@@ -17,6 +17,8 @@ import {
   contractReads,
   counterTable,
   definition,
+  fileTable,
+  folderTable,
 } from './standalone-sync.browser.ts';
 
 const runId = new URL(globalThis.location.href).searchParams.get('run');
@@ -104,6 +106,8 @@ makeWorkerConnections(() => {
         refreshFaults,
         reads: contractReads,
         metadata,
+        folders: await db.select({ id: folderTable.id }).from(folderTable),
+        files: await db.select({ id: fileTable.id }).from(fileTable),
         amount: resource?.amount,
         commands,
       });
