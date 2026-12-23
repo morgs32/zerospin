@@ -18,12 +18,14 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
+import * as Struct from 'effect/Struct';
 import { mapValues } from 'es-toolkit';
 
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
-import { Model } from '../../models/defineModel.ts';
+import { Model, ModelIdentitySchema } from '../../models/defineModel.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
+import { agentContractPayload } from '../agentContract.ts';
 import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import {
   AgentAggregateSubmissionSchema,
@@ -287,12 +289,28 @@ const evaluationCommandSchema = Schema.Union([
     pushIndex: Schema.optionalKey(Schema.Never),
   }),
 ]);
+function agentInvocationError(
+  contract: IContractRelease,
+  command: IContractEvaluationRequest['command'],
+  claims: IContractInput['claims'] = null,
+) {
+  if (contract.agentResource === undefined) return;
+  if (command.kind === 'agent' && !('claims' in command) && claims === null) {
+    return;
+  }
+  return makeZerospinError({
+    code: 'agent-contract-invocation-invalid',
+    message: `Contract ${contract.commandName} requires a claims-free Agent command`,
+  });
+}
+
 function makeKnownCommandSchema(contract: IContractRelease) {
   return Schema.declare<IKnownCommand>((value): value is IKnownCommand => {
     if (!Schema.is(evaluationCommandSchema)(value)) {
       return false;
     }
     if (value.commandName !== contract.commandName) return false;
+    if (agentInvocationError(contract, value)) return false;
     let source: IContractRelease | undefined = contract;
     while (source !== undefined && source.version !== value.contractVersion) {
       source = source.previous;
@@ -334,9 +352,35 @@ export function constructContractRelease(
   })(input);
   return finishContractDefinition(definition, props);
 }
+
+const MakeAgentContractPropsSchema = Schema.Struct({
+  ...Struct.omit(MakeReleasePropsSchema.fields, ['payload', 'claims']),
+  resource: ModelIdentitySchema,
+});
+
+export function constructAgentContractRelease(
+  definition: IContractDefinition,
+  input: unknown,
+) {
+  checkModels(input);
+  const { resource, ...props } = Schema.decodeUnknownSync(
+    MakeAgentContractPropsSchema,
+    {
+      onExcessProperty: 'error',
+    },
+  )(input);
+  return finishContractDefinition(definition, {
+    ...props,
+    payload: agentContractPayload(resource),
+    agentResource: Object.freeze(resource),
+  });
+}
+
 function finishContractDefinition(
   definition: IContractDefinition,
-  props: typeof MakeReleasePropsSchema.Type,
+  props: typeof MakeReleasePropsSchema.Type & {
+    agentResource?: IContractRelease['agentResource'];
+  },
   external?: IExternalContractDefinition,
 ) {
   const aggregate = isAggregateContractDefinition(definition);
@@ -344,6 +388,7 @@ function finishContractDefinition(
     definition.name,
   );
   const {
+    agentResource,
     payload: inputPayload,
     models: inputModels,
     operations: inputOperations,
@@ -381,6 +426,10 @@ function finishContractDefinition(
   const instance = aggregate
     ? new AggregateContractRelease()
     : new ServiceContractRelease();
+  Object.defineProperty(instance, 'agentResource', {
+    value: agentResource,
+    enumerable: agentResource !== undefined,
+  });
   attachLineage(instance);
   (aggregate ? completedAggregateContracts : completedServiceContracts).add(
     instance,
@@ -428,10 +477,74 @@ export type IPatchedPayload<
       : never;
 };
 
+const UpgradeReleasePropsSchema = Schema.Struct({
+  ...MakeReleasePropsSchema.fields,
+  models: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(ReadProjectionSchema)),
+  ),
+  payload: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(PayloadFieldDescriptorSchema)),
+  ),
+  up: Schema.optionalKey(PayloadAdapterSchema),
+  down: Schema.optionalKey(PayloadAdapterSchema),
+});
+
+const UpgradeAgentContractPropsSchema = Schema.Struct(
+  Struct.omit(UpgradeReleasePropsSchema.fields, [
+    'payload',
+    'claims',
+    'up',
+    'down',
+  ]),
+);
+
+function identityPayload(props: { payload: unknown }) {
+  const { payload } = props;
+  return Effect.succeed(payload);
+}
+
+export function constructUpgradedAgentContractRelease(
+  contract: IContractRelease,
+  input: unknown,
+) {
+  if (contract.agentResource === undefined) {
+    throw new Error('An Agent-only command requires a new contract name');
+  }
+  checkModels(input);
+  const props = Schema.decodeUnknownSync(UpgradeAgentContractPropsSchema, {
+    onExcessProperty: 'error',
+  })(input);
+  // Replay starts at the numerically newer version and follows previous.
+  if (props.version <= contract.version) {
+    throw new Error(
+      `Upgrading Agent-only contract ${contract.commandName} requires a higher version`,
+    );
+  }
+  return upgradeContract(contract, {
+    ...props,
+    up: identityPayload,
+    down: identityPayload,
+  });
+}
+
 export function constructUpgradedContractRelease(
   contract: IContractRelease,
   input: unknown,
 ): IContractRelease {
+  if (contract.agentResource !== undefined) {
+    throw new Error('An ordinary command requires a new contract name');
+  }
+  checkModels(input);
+  const props = Schema.decodeUnknownSync(UpgradeReleasePropsSchema, {
+    onExcessProperty: 'error',
+  })(input);
+  return upgradeContract(contract, props);
+}
+
+function upgradeContract(
+  contract: IContractRelease,
+  props: typeof UpgradeReleasePropsSchema.Type,
+) {
   Schema.decodeUnknownSync(Schema.declare(isContract))(contract);
   if (finalizedContracts.has(contract)) {
     throw new Error(
@@ -439,26 +552,9 @@ export function constructUpgradedContractRelease(
     );
   }
   if (contract.external !== undefined) {
-    throw new Error('Only ordinary contract versions may be upgraded');
+    throw new Error('External contract versions cannot be upgraded');
   }
-  checkModels(input);
-  const { up, down, ...contractProps } = Schema.decodeUnknownSync(
-    Schema.Struct({
-      ...MakeReleasePropsSchema.fields,
-      models: Schema.optionalKey(
-        Schema.Record(Schema.String, Schema.NullOr(ReadProjectionSchema)),
-      ),
-      payload: Schema.optionalKey(
-        Schema.Record(
-          Schema.String,
-          Schema.NullOr(PayloadFieldDescriptorSchema),
-        ),
-      ),
-      up: Schema.optionalKey(PayloadAdapterSchema),
-      down: Schema.optionalKey(PayloadAdapterSchema),
-    }),
-    { onExcessProperty: 'error' },
-  )(input);
+  const { up, down, ...contractProps } = props;
   const {
     payload: payloadPatch,
     models: modelPatch,
@@ -510,36 +606,32 @@ export function constructUpgradedContractRelease(
   if (previousCallbacks === undefined) {
     throw new Error('Missing canonical contract callbacks');
   }
-  const next = readConstructedContract<IContractRelease>(
-    constructContractRelease(
-      isAggregateContract(contract)
-        ? defineAggregateContract(contract.commandName)
-        : defineServiceContract(contract.commandName),
-      {
-        ...(contract.claims === undefined ? {} : { claims: contract.claims }),
-        ...(contract.result === undefined ? {} : { result: contract.result }),
-        ...contractProps,
-        models,
+  const next = finishContractDefinition(
+    isAggregateContract(contract)
+      ? defineAggregateContract(contract.commandName)
+      : defineServiceContract(contract.commandName),
+    {
+      ...(contract.claims === undefined ? {} : { claims: contract.claims }),
+      ...(contract.result === undefined ? {} : { result: contract.result }),
+      ...contractProps,
+      agentResource: contract.agentResource,
+      models,
+      payload: Schema.decodeUnknownSync(MakeReleasePropsSchema.fields.payload)(
         payload,
-        operations: { ...contract.operations, ...operationPatch },
-        failures: failures ?? contract.failures,
-        guard: guard ?? previousCallbacks.guard,
-        program: program ?? previousCallbacks.program,
-      },
-    ),
+      ),
+      operations: { ...contract.operations, ...operationPatch },
+      failures: failures ?? contract.failures,
+      guard: guard ?? previousCallbacks.guard,
+      program: program ?? previousCallbacks.program,
+    },
   );
   upgradeEdges.set(next, {
     parent: contract,
-    up:
-      up ??
-      (props => {
-        const { payload } = props;
-        return Effect.succeed(payload);
-      }),
+    up: up ?? identityPayload,
     ...(down === undefined ? {} : { down }),
   });
   nextVersions.set(contract, next);
-  return readConstructedContract<IContractRelease>(next);
+  return next;
 }
 
 /** Preserve inferred callbacks and lineage after strict canonical construction. */
@@ -611,6 +703,8 @@ function validateEvaluationArguments(
     if (command.commandName !== contract.commandName) {
       return yield* makeZerospinError('contract-command-name-mismatch');
     }
+    const invalid = agentInvocationError(contract, command, input.claims);
+    if (invalid !== undefined) return yield* invalid;
     const source = resolveContractVersion(contract, command.contractVersion);
     if (source === undefined) {
       return yield* makeZerospinError('contract-payload-version-unsupported');
@@ -716,7 +810,9 @@ export function evaluatePreparedContract(
   invocation: IPreparedInvocation,
   db: IContractInput['db'],
 ) {
-  const { contract } = invocation;
+  const { contract, command, claims } = invocation;
+  const invalid = agentInvocationError(contract, command, claims);
+  if (invalid !== undefined) return Effect.fail(invalid);
   const callbacks = contractCallbacks.get(contract);
   if (callbacks === undefined) {
     return Effect.fail(makeZerospinError('contract-family-mismatch'));
@@ -725,9 +821,9 @@ export function evaluatePreparedContract(
     contract,
     callbacks,
     input: {
-      kind: invocation.command.kind,
+      kind: command.kind,
       payload: invocation.payload,
-      claims: invocation.claims,
+      claims,
       ...(invocation.aggregateId === undefined
         ? {}
         : { aggregateId: invocation.aggregateId }),

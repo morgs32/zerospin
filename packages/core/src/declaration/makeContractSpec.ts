@@ -18,6 +18,9 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
     commandName: contract.commandName,
     version: contract.version,
     payloadShape: encodeShape(contract.payload),
+    ...(contract.agentResource === undefined
+      ? {}
+      : { agentResource: { ...contract.agentResource } }),
     claimsJsonSchema:
       contract.claims === undefined
         ? null

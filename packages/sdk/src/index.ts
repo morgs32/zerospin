@@ -124,11 +124,15 @@ export type {
 
 export type { IBrowserCommand } from '@zerospin/core/contracts/BrowserCommandSchema';
 
+export { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
 export { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 export { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
+export { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
 export { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 export { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
+export { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateAgentContractRelease';
 export { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
+export { upgradeServiceAgentContractRelease } from '@zerospin/core/contracts/make/upgradeServiceAgentContractRelease';
 export { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
 
 export { RowNotFound } from '@zerospin/core/contracts/RowNotFound';

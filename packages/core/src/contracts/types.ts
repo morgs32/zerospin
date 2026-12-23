@@ -17,6 +17,7 @@ import type {
   IModel,
 } from '../models/types.ts';
 
+import type { IAgentResource } from './agentContract.ts';
 import type { AggregateContractRelease } from './AggregateContractRelease.ts';
 import type { IAggregateExternalOperation } from './aggregateExternalOperation.ts';
 import type { ICommandOperation } from './commandOperation.ts';
@@ -332,7 +333,11 @@ export interface IContractRelease<
     aggregateId?: string;
   },
   OPERATIONS extends IOperationDefinitions = IOperationDefinitions,
+  AGENT_RESOURCE extends IAgentResource | undefined =
+    | IAgentResource
+    | undefined,
 > {
+  readonly agentResource?: Exclude<AGENT_RESOURCE, undefined>;
   readonly external?: IExternalContractDefinition;
   readonly claims?: CLAIMS;
   readonly failures: FAILURE;
@@ -399,7 +404,7 @@ export interface IContractRelease<
         result: RESULT;
       }>,
       | IFrameworkError
-      | typeof DownAdapterRefused
+      | (undefined extends AGENT_RESOURCE ? typeof DownAdapterRefused : never)
       | Extract<IFailureType<FAILURE>, { scope: 'contract' }>
       | Effect.Error<PROGRAM>,
       Effect.Services<PROGRAM> | GUARD_REQUIREMENTS

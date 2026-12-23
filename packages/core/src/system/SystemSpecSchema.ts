@@ -4,7 +4,10 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { AgentReleaseSpecSchema } from '../agent/AgentReleaseSpecSchema.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
-import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import {
+  checkContractLineage,
+  ContractSpecSchema,
+} from '../contracts/ContractSpecSchema.ts';
 import { normalizeReadField } from '../contracts/readProjection.ts';
 import {
   AuthoredNameSchema,
@@ -22,7 +25,9 @@ const modelVersions = Schema.Record(
 );
 const contractVersions = Schema.Record(
   Schema.String,
-  Schema.Record(Schema.String, ContractSpecSchema),
+  Schema.Record(Schema.String, ContractSpecSchema).check(
+    Schema.makeFilter(checkContractLineage),
+  ),
 );
 const agentVersions = makeAuthoredNameRegistry(
   Schema.Record(Schema.String, AgentReleaseSpecSchema),

@@ -85,9 +85,13 @@ export {
 export { CuidFactory, primitives } from '@zerospin/shapes';
 export { ZEROSPIN_SDK_VERSION } from '../version.js';
 
+export { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
 export { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+export { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
 export { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+export { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateAgentContractRelease';
 export { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
+export { upgradeServiceAgentContractRelease } from '@zerospin/core/contracts/make/upgradeServiceAgentContractRelease';
 export { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
 export { resolveContractResult } from '@zerospin/core/contracts/resultCodec';
 export type {

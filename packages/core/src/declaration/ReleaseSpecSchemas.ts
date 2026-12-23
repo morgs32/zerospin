@@ -2,7 +2,10 @@ import * as Schema from 'effect/Schema';
 
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
-import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import {
+  checkContractLineage,
+  ContractSpecSchema,
+} from '../contracts/ContractSpecSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
@@ -72,7 +75,9 @@ const releaseContract = Schema.Struct({
 const releaseFacts = {
   contracts: Schema.Record(
     Schema.String,
-    Schema.Record(Schema.String, releaseContract),
+    Schema.Record(Schema.String, releaseContract).check(
+      Schema.makeFilter(checkContractLineage),
+    ),
   ),
   models: Schema.Record(
     Schema.String,

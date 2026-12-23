@@ -13,12 +13,18 @@ import type { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema'
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
+import type { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import type { IInferContractCommands } from '@zerospin/core/contracts/InferCommands';
+import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
+import { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
+import { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateAgentContractRelease';
+import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
+import { upgradeServiceAgentContractRelease } from '@zerospin/core/contracts/make/upgradeServiceAgentContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { type RowNotFound } from '@zerospin/core/contracts/RowNotFound';
@@ -26,6 +32,7 @@ import type {
   IAggregateCommand,
   IServiceCommand,
 } from '@zerospin/core/contracts/types';
+import { defineModel } from '@zerospin/core/models/defineModel';
 import { upgradeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import {
   makeQueryDbVersion,
@@ -935,5 +942,132 @@ export function queryInputMustMatchDecoder() {
         execute: (_db, input: number) => Effect.succeed(input),
       },
     },
+  });
+}
+
+export function agentContractExamples() {
+  const resource = defineModel({ name: 'reservation', abbreviation: 'rsv' });
+  const release = makeServiceAgentContractRelease(
+    defineServiceContract('release'),
+    {
+      version: 1,
+      resource,
+      models: { receipt: { model: receiptV1, fields: ['deliveryState'] } },
+      operations: { updateReceipt: receiptV1.operations.update },
+      program: ({ payload, operations }) => {
+        assert<Equals<typeof payload.resourceId, `rsv_${string}`>>();
+        assert<Equals<typeof payload.dueAt, number>>();
+        return operations.updateReceipt({
+          resourceId: 'rcp_1',
+          attributes: { deliveryState: 'sent' },
+        });
+      },
+    },
+  );
+  const wrongId = { resourceId: 'rcp_1', dueAt: 123 } as const;
+  // @ts-expect-error Service payloads only admit reservation IDs.
+  wrongId satisfies IInferCommandPayload<typeof release.payload>;
+  makeServiceAgentContractRelease(defineServiceContract('invalid'), {
+    version: 1,
+    resource,
+    // @ts-expect-error An undeclared result requires void.
+    program: () => Effect.succeed({ released: false }),
+  });
+
+  const expire = makeAggregateAgentContractRelease(
+    defineAggregateContract('expire'),
+    {
+      version: 1,
+      resource,
+      result: Schema.Struct({ released: Schema.Boolean }),
+      program: ({ aggregateId, payload, kind, claims }) => {
+        assert<Equals<typeof kind, 'agent'>>();
+        assert<Equals<typeof claims, null>>();
+        assert<Equals<typeof aggregateId, string>>();
+        assert<Equals<typeof payload.resourceId, `rsv_${string}`>>();
+        return Effect.map(ReleasePolicy, released => ({ released }));
+      },
+    },
+  );
+  // @ts-expect-error Aggregate payloads only admit reservation IDs.
+  wrongId satisfies IInferCommandPayload<typeof expire.payload>;
+  const inventory = { version: 1, actors: {}, contracts: { expire } };
+  const bookings = defineAggregate({ name: 'bookings' });
+  // @ts-expect-error The Aggregate must supply the Agent contract's dependency.
+  makeAggregateRelease(bookings, inventory);
+  makeAggregateRelease(bookings, {
+    ...inventory,
+    layer: Layer.succeed(ReleasePolicy, false),
+  });
+
+  makeAggregateAgentContractRelease(defineAggregateContract('invalid'), {
+    version: 1,
+    resource,
+    // @ts-expect-error Agent payloads are supplied by Zerospin.
+    payload: {},
+  });
+
+  const next = upgradeServiceAgentContractRelease(release, {
+    version: 2,
+    result: Schema.Struct({ released: Schema.Boolean }),
+    program: ({ payload, operations }) => {
+      assert<Equals<typeof payload.resourceId, `rsv_${string}`>>();
+      return operations
+        .updateReceipt({
+          resourceId: 'rcp_1',
+          attributes: { deliveryState: 'sent' },
+        })
+        .pipe(Effect.as({ released: false }));
+    },
+  });
+  assert<
+    Equals<IInferContractCommands<typeof next>['contractVersion'], 1 | 2>
+  >();
+  const upgraded = upgradeAggregateAgentContractRelease(expire, { version: 2 });
+  assert<Equals<typeof upgraded.agentResource, typeof resource>>();
+  assert<
+    Equals<
+      Extract<
+        Effect.Error<ReturnType<typeof upgraded.evaluate>>,
+        typeof DownAdapterRefused
+      >,
+      never
+    >
+  >();
+  upgradeServiceAgentContractRelease(release, {
+    version: 2,
+    // @ts-expect-error Omitted results remain void on upgrade.
+    program: () => Effect.succeed({ released: false }),
+  });
+  // @ts-expect-error An Agent-only Aggregate cannot become ordinary.
+  upgradeAggregateContractRelease(expire, { version: 2 });
+  // @ts-expect-error An Agent-only Service cannot become ordinary.
+  upgradeServiceContractRelease(release, { version: 2 });
+  const ordinary = makeServiceContractRelease(defineServiceContract('send'), {
+    version: 1,
+    payload: {},
+  });
+  // @ts-expect-error Ordinary Service commands cannot become Agent-only.
+  upgradeServiceAgentContractRelease(ordinary, { version: 2 });
+  const publish = makeAggregateContractRelease(
+    defineAggregateContract('publish'),
+    { version: 1, payload: {} },
+  );
+  // @ts-expect-error Ordinary Aggregate commands cannot become Agent-only.
+  upgradeAggregateAgentContractRelease(publish, { version: 2 });
+  upgradeServiceAgentContractRelease(release, {
+    version: 2,
+    // @ts-expect-error The resource is inherited for the entire lineage.
+    resource: defineModel({ name: 'receipt', abbreviation: 'rcp' }),
+  });
+  upgradeServiceAgentContractRelease(release, {
+    version: 2,
+    // @ts-expect-error The framework supplies both adapters.
+    up: () => Effect.void,
+  });
+  upgradeAggregateAgentContractRelease(expire, {
+    version: 2,
+    // @ts-expect-error Down adaptation cannot refuse.
+    down: () => Effect.void,
   });
 }

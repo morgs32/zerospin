@@ -33,7 +33,10 @@ import {
 } from './constructContractRelease.ts';
 
 export function upgradeAggregateContractRelease<
-  C extends IAggregateContractRelease & { readonly external?: never },
+  C extends IAggregateContractRelease & {
+    readonly external?: never;
+    readonly agentResource?: never;
+  },
   const NEXT_VERSION extends number,
   PATCH extends Record<string, IPayloadFieldDescriptor | null> = Record<
     never,
@@ -79,13 +82,7 @@ export function upgradeAggregateContractRelease<
       GUARD_REQUIREMENTS
     >;
     models?: MODEL_PATCH &
-      IAssertReadProjectionPatch<NoInfer<MODEL_PATCH>> & {
-        [K in keyof MODEL_PATCH]: MODEL_PATCH[K] extends null
-          ? K extends keyof C['models']
-            ? null
-            : never
-          : MODEL_PATCH[K];
-      };
+      IAssertReadProjectionPatch<C['models'], NoInfer<MODEL_PATCH>>;
     payload?: PATCH & {
       [K in keyof PATCH]: PATCH[K] extends null
         ? K extends keyof C['payload']
@@ -160,7 +157,8 @@ export function upgradeAggregateContractRelease<
         CLAIMS,
         GUARD_REQUIREMENTS,
         { aggregateId: string },
-        Omit<C['operations'], keyof OPERATIONS> & OPERATIONS
+        Omit<C['operations'], keyof OPERATIONS> & OPERATIONS,
+        undefined
       > & { readonly external?: never }
     > &
       ([CLAIMS] extends [never]

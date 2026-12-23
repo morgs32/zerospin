@@ -1,0 +1,43 @@
+import { isEqual, mapValues } from 'es-toolkit';
+
+import type {
+  IAnyContracts,
+  IContractRelease,
+} from '../../../contracts/types.ts';
+
+/** Independent roots can bypass upgrade checks when authors assemble multiple releases. */
+export function validateOwnerContractVersions(
+  releases: Readonly<Record<number, { contracts: IAnyContracts }>>,
+  context: string,
+) {
+  const versions = new Map<string, IContractRelease>();
+  const roots = new Map<string, IContractRelease>();
+  const validate = (contract: IContractRelease): void => {
+    const { commandName, version, agentResource } = contract;
+    const identity = `${commandName}@${version}`;
+    const previous = versions.get(identity);
+    if (previous === contract) return;
+    if (previous !== undefined) {
+      throw new Error(`Conflicting ${context}.${identity}`);
+    }
+    versions.set(identity, contract);
+    if (contract.previous !== undefined) {
+      validate(contract.previous);
+    } else {
+      const root = roots.get(commandName);
+      if (root !== undefined && !isEqual(root.agentResource, agentResource)) {
+        throw new Error(
+          `Changing the Agent-only status or resource of ${context}.${commandName} requires a new contract name`,
+        );
+      }
+      if (root !== undefined && agentResource !== undefined) {
+        throw new Error(
+          `Disconnected ${context}.${commandName} versions must use the Agent-only upgrade factory`,
+        );
+      }
+      roots.set(commandName, contract);
+    }
+    if (contract.next !== undefined) validate(contract.next);
+  };
+  mapValues(releases, release => mapValues(release.contracts, validate));
+}

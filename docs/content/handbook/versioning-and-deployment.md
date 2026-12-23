@@ -97,12 +97,13 @@ accepted SystemSpec does not provide executable support.
 
 Use the supported authoring functions for each declaration:
 
-| Function                                                            | Change                                                                                                              |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `upgradeModelVersion`                                               | New model version with attribute/index patch; `null` removes an existing attribute                                  |
-| `upgradeAggregateContractRelease` / `upgradeServiceContractRelease` | New canonical contract release with payload/model patch, explicit program, and payload `up`/optional `down` Effects |
-| `updateAggregateActorRelease`                                       | New aggregate actor release with explicitly changed fields and merged named contracts/selections                    |
-| `updateServiceActorRelease`                                         | New service actor release; selections merge, while overridden capability fields use the supplied declarations       |
+| Function                                                                      | Change                                                                                                              |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `upgradeModelVersion`                                                         | New model version with attribute/index patch; `null` removes an existing attribute                                  |
+| `upgradeAggregateContractRelease` / `upgradeServiceContractRelease`           | New canonical contract release with payload/model patch, explicit program, and payload `up`/optional `down` Effects |
+| `upgradeAggregateAgentContractRelease` / `upgradeServiceAgentContractRelease` | Higher contract version with the same resource and automatic identity adapters in both directions                   |
+| `updateAggregateActorRelease`                                                 | New aggregate actor release with explicitly changed fields and merged named contracts/selections                    |
+| `updateServiceActorRelease`                                                   | New service actor release; selections merge, while overridden capability fields use the supplied declarations       |
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 

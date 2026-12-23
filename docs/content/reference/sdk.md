@@ -45,8 +45,8 @@ Call each Zerospin `make*` declaration constructor directly with its configurati
 | Export                                        | Inputs                                                                                                                 | Result and failure boundary                                                                                          |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `defineAggregate` / `defineService`           | `{ name }`                                                                                                             | Stable owner definition; invalid declaration input throws                                                            |
-| `makeAggregateRelease`                        | Aggregate definition; `{ version, models?, actors, agents?, system?, external?, guards?, layer? }`                     | Exact aggregate release; execution inventory derives from explicit invocation grants                                 |
-| `makeServiceRelease`                          | Service definition; `{ version, models, actors?, agents?, system?, external?, layer? }`                                | Exact service release owning its models and explicit invocation grants                                               |
+| `makeAggregateRelease`                        | Aggregate definition; `{ version, models?, actors, contracts?, system?, external?, guards?, layer? }`                  | Exact Aggregate release with declared contracts and invocation grants                                                |
+| `makeServiceRelease`                          | Service definition; `{ version, models, actors?, contracts?, system?, external?, layer? }`                             | Exact service release owning its models and explicit invocation grants                                               |
 | `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                             | Stable actor definition                                                                                              |
 | `makeAggregateActorRelease`                   | Actor, version, `db`, `exposedModels`, authentication, contracts, selections, optional `authorize` and `sessionAccess` | Exact Aggregate capability with optional ongoing access checks                                                       |
 | `makeServiceActorRelease`                     | Actor definition; version, `db`, `exposedModels`, authentication, contracts, selections, optional guards/authorization | Exact shared-service capability                                                                                      |
@@ -69,14 +69,13 @@ Each Actor release has one projection per user within the owning Aggregate insta
 
 Do not read “selection” as write authorization. Exposing a cart query does not grant permission to mutate any cart ID. See [actors and authorization](/handbook/actors-and-authorization), [the aggregate actor](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts).
 
-Ordinary releases have no fixed invocation kind or principal binding. Grant the
-same canonical object explicitly through Actor, Agent or `system` maps. Owner
-construction derives one `contracts` inventory from those grants and `external`,
-coalescing repeated references to the same object and rejecting different objects
-or versions under one command name. Actor grants validate claims; Agent and
-`system` grants require claims-free ordinary contracts. External implementations
-belong only in `external`. Session definitions and locks contain the selected
-Actor capabilities, without unrelated System or external grant maps.
+Register Agent-only commands in the owner's `contracts` map. Ordinary contracts
+can also be granted through an Actor or `system`. The owner combines these
+declarations with `external` into one execution inventory. Repeated references
+to one canonical object coalesce. A command name must resolve to one contract
+version in that release. Actor grants validate claims. System grants require
+claims-free ordinary contracts. External implementations belong only in
+`external`. Session definitions and locks contain the selected Actor capabilities.
 
 ## Contract authoring
 
@@ -85,6 +84,8 @@ Actor capabilities, without unrelated System or external grant maps.
 | `defineAggregateContract` / `defineServiceContract`                           | Command name string                                                                                                             | Canonical immutable definition in the concrete aggregate or service family                                                               |
 | `makeAggregateContractRelease` / `makeServiceContractRelease`                 | Definition; `{ version, payload, models?, operations?, claims?, failures?, guard?, result?, program? }`                         | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
 | `upgradeAggregateContractRelease` / `upgradeServiceContractRelease`           | Previous contract; version, payload/model patches, `up`, optional `down`, current named operation map, result codec and program | New declaration and explicit Effect-returned payload conversion edge                                                                     |
+| `makeAggregateAgentContractRelease` / `makeServiceAgentContractRelease`       | Definition and `{ version, resource, models?, operations?, failures?, guard?, result?, program? }`                              | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                      |
+| `upgradeAggregateAgentContractRelease` / `upgradeServiceAgentContractRelease` | Previous Agent-only contract and `{ version, models?, operations?, failures?, guard?, result?, program? }`                      | Inherits the resource and supplies identity payload adapters in both directions.                                                         |
 | `defineAggregateExternalContract` / `defineServiceExternalContract`           | `{ name, version, payload, response }`                                                                                          | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                            |
 | `makeAggregateExternalContractRelease` / `makeServiceExternalContractRelease` | Exact pure definition; `{ serviceApis?, request, onSuccess, onFailure }`                                                        | Backend provider request and ordinary continuation branches using the definition's codecs                                                |
 | `makeCommandOperation`                                                        | `{ destination: { aggregate: definition, version } or { service: definition, version }, contract, onSuccess?, onFailure? }`     | Browser-safe operation definition for an exact `system`-granted claims-free ordinary command                                             |
@@ -95,6 +96,12 @@ Actor capabilities, without unrelated System or external grant maps.
 `models` grants reads through explicitly selected fields, for example `{ item: { model: itemV1, fields: ['name'] } }`. The ID is always available; pass the declared model directly, for example `yield* db.findFirst(itemV1)` in a guard or program. Compatible later model versions can add unrelated fields without changing the contract. A named `operations` definition map grants exact version-specific mutation permission, for example `{ createItem: itemV1.operations.create }`. Omission supplies no recording methods. Ordinary programs may record model, command and same-family external operations. Browser staging validates the whole batch and applies only model operations; it allocates no destination IDs and invokes no transport or provider.
 
 Programs yield the injected recording-method Effects and return only their domain result. Omit the result codec only when that result is undefined; persistence records null. Ordinary upgrades inherit omitted declaration fields, including operation maps and result codecs; supplied operation entries replace matching keys. Payload/model patches use `null` to remove an entry. Omitted `up` is an identity edge with source/destination validation; reverse `down` adapters remain explicit. A payload-only public contract can omit `program`; checked evaluation then returns an empty batch with an undefined result.
+
+Agent-only programs receive exactly `{ resourceId, dueAt }` as their payload.
+`dueAt` is the original scheduled timestamp in milliseconds. Omit `result` for
+a `void` program, encoded as `null`, or declare a codec to retain success data.
+Upgrades inherit omitted fields. The factories reject authored `claims`,
+`payload`, `up` and `down`. See [Agent-only contracts](/handbook/contracts-and-operations#agent-only-contracts).
 
 An external request can read a Service release's declared API methods. Bind
 `serviceApis: { users: { release: usersV1, methods: ['findUsername'] } }`
