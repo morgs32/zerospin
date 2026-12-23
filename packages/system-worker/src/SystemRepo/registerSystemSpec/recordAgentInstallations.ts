@@ -14,9 +14,12 @@ export type IAgentInstallation = (
   | { aggregateName: string; aggregateId: string; aggregateVersion: number }
   | { serviceName: string; serviceVersion: number }
 ) & { agentName: string; agentVersion: number };
-export type IPendingAgentInstallation = IAgentInstallation & {
-  retryFailed?: true;
-};
+
+const AGENT_IMPORT_ATTEMPT = 'agent-import-attempt';
+
+export function readAgentImportAttempt(kv: DurableObjectStorage['kv']) {
+  return kv.get<number>(AGENT_IMPORT_ATTEMPT) ?? 0;
+}
 
 export const installationPrefix = 'pending-agent-installation/';
 const failedAggregatePrefix = 'failed-aggregate-agent-installation/';
@@ -24,6 +27,15 @@ const failedAggregatePrefix = 'failed-aggregate-agent-installation/';
 // The catalog and the AggregateChain RPC construct the same fields in different orders.
 function installationKey(installation: IAgentInstallation) {
   return JSON.stringify(installation, Object.keys(installation).sort());
+}
+
+export function hasPendingAgentInstallation(
+  kv: DurableObjectStorage['kv'],
+  installation: IAgentInstallation,
+) {
+  return (
+    kv.get(installationPrefix + installationKey(installation)) !== undefined
+  );
 }
 
 function isSelected(system: ISystemSpec, installation: IAgentInstallation) {
@@ -52,33 +64,32 @@ export function recordFailedAggregateAgentInstallation(
   installation: Extract<IAgentInstallation, { aggregateId: string }>,
 ) {
   if (!isSelected(system, installation)) return;
-  const key = installationKey(installation);
-  if (!kv.get(installationPrefix + key)) {
-    kv.put(failedAggregatePrefix + key, installation);
+  if (!hasPendingAgentInstallation(kv, installation)) {
+    kv.put(failedAggregatePrefix + installationKey(installation), installation);
   }
 }
 
 /** Only a new deployment or an explicit retry takes responsibility for these installations. */
-export function retryFailedAggregateInstallations(
+export function requestAgentImportAttempt(
   kv: DurableObjectStorage['kv'],
   system: ISystemSpec,
   attempt?: IHostedDeploymentAttempt,
 ) {
-  let queued = false;
   for (const [key, installation] of kv.list<IAgentInstallation>({
     prefix: failedAggregatePrefix,
   })) {
     if (isSelected(system, installation)) {
-      // A superseding catalog keeps a selected installation but replaces its own initialization marker.
-      kv.put<IPendingAgentInstallation>(
-        installationPrefix + installationKey(installation),
-        { ...installation, retryFailed: true },
-      );
-      queued = true;
+      kv.put(installationPrefix + installationKey(installation), installation);
     }
     kv.delete(key);
   }
-  if (!queued) return;
+  if (!Array.from(kv.list({ prefix: installationPrefix, limit: 1 })).length) {
+    return;
+  }
+
+  // All outstanding installations share the request. Only a deployment or
+  // explicit initialization advances it. Alarm recovery repeats the same number.
+  kv.put(AGENT_IMPORT_ATTEMPT, readAgentImportAttempt(kv) + 1);
   // Reusing an already initialized catalog also needs an alarm after eviction.
   const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
   const hosted = pending?.hosted ?? (attempt && { ...attempt, services: [] });
@@ -95,7 +106,7 @@ export function recordAgentInstallations(
   previous: ISystemSpec | undefined,
   next: ISystemSpec,
 ) {
-  for (const [key, installation] of kv.list<IPendingAgentInstallation>({
+  for (const [key, installation] of kv.list<IAgentInstallation>({
     prefix: installationPrefix,
   })) {
     if (!isSelected(next, installation)) kv.delete(key);

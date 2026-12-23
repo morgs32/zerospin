@@ -29,7 +29,7 @@ import { findAuthoredNameConflict } from '../registerSystemSpec/authoredNameRese
 import { checkAgentSelections } from '../registerSystemSpec/checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from '../registerSystemSpec/checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
-import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
+import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from '../retireRelease/readExecutableReleaseDependencies.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
@@ -255,7 +255,6 @@ export async function hostedDeployment(props: {
   commitWithRecovery: (persist: () => void) => Promise<void>;
   awaitReadiness: (
     spec: IBegin['spec'],
-    retryFailed: boolean,
     attempt: IHostedDeploymentAttempt,
   ) => Promise<readonly string[]>;
 }) {
@@ -805,7 +804,7 @@ export async function hostedDeployment(props: {
             activationPending: true,
           });
         }
-        retryFailedAggregateInstallations(kv, pending.intent.spec, {
+        requestAgentImportAttempt(kv, pending.intent.spec, {
           attemptId,
           acceptanceOrder,
         });
@@ -818,11 +817,10 @@ export async function hostedDeployment(props: {
       }),
     );
   }
-  const failures = await awaitReadiness(
-    pending.intent.spec,
-    !pending.verifiedPins,
-    { attemptId, acceptanceOrder },
-  );
+  const failures = await awaitReadiness(pending.intent.spec, {
+    attemptId,
+    acceptanceOrder,
+  });
   return db.transaction(() => {
     const current = kv.get<IPending>(pendingKey);
     const completed = kv.get<{ order: number; result: IReceipt }>(key);

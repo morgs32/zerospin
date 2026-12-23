@@ -4,7 +4,8 @@ import { getAggregateAgentInstallation } from '@zerospin/system-worker/agentRepo
 import { readAgentMaterializedTables } from '@zerospin/system-worker/agentRepo/agentMaterializedTables';
 import {
   agentOperation,
-  type IExpectedAgentInstallation,
+  decodeAgentInitializationRequest,
+  type IAgentInitializationRequest,
 } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import { aggregateAgentRepoMigratableDORepoConfig } from '@zerospin/system-worker/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig';
 import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
@@ -213,7 +214,10 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
         ? this.wakeRegistry.reconcile()
         : Effect.promise(() =>
             this.#config.managedRuntime.runPromise(
-              this.#runtime.initialize(false, null, removedAgentVersion),
+              this.#runtime.initialize({
+                expectedBinding: null,
+                removedAgentVersion,
+              }),
             ),
           ).pipe(Effect.asVoid),
     );
@@ -232,20 +236,15 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     );
   }
 
-  async initialize(
-    retryFailed = false,
-    expectedBinding?: IExpectedAgentInstallation,
-    removedAgentVersion?: number,
-  ) {
-    await this.awaitStartup();
+  initialize(request: IAgentInitializationRequest = {}) {
     return this.#config.managedRuntime.runPromise(
-      agentOperation(
-        this.#runtime.initialize(
-          retryFailed,
-          expectedBinding,
-          removedAgentVersion,
+      decodeAgentInitializationRequest(request).pipe(
+        Effect.tap(() => Effect.promise(() => this.awaitStartup())),
+        Effect.flatMap(decoded =>
+          agentOperation(this.#runtime.initialize(decoded)),
         ),
-      ).pipe(makeWorkerRpcEnvelope),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 

@@ -889,7 +889,14 @@ it('halts the installation at a rejected push and preserves all work until repla
   expect(await commandAt(4)).toBeNull();
   await evictDurableObject(repo);
   vi.mocked(Date.now).mockReturnValue(now + 4000);
-  expect((await repo.initialize(true)).result).toEqual(ready);
+  expect(
+    (
+      await repo.initialize({
+        expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+        importAttempt: 1,
+      })
+    ).result,
+  ).toEqual(ready);
   expect(await runDurableObjectAlarm(repo)).toBe(true);
   await expect.poll(acknowledgedIndex).toBeUndefined();
   await expect.poll(state).toEqual({
@@ -1475,7 +1482,14 @@ describeDelivery?.('Agent delivery through 43', () => {
     });
     await env.BUCKET.delete('agent-test/lose-retirement');
     await evictDurableObject(repo);
-    expect((await repo.initialize(true)).result).toEqual(ready);
+    expect(
+      (
+        await repo.initialize({
+          expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+          importAttempt: 1,
+        })
+      ).result,
+    ).toEqual(ready);
     expect(await runDurableObjectAlarm(repo)).toBe(true);
     await expect
       .poll(() => state())
@@ -1928,6 +1942,21 @@ it('persists initialization failure, pauses alarms, and retries through System i
   });
   expect(await acknowledgedIndex()).toBeUndefined();
   expect(await tableRows('agentNodeProducers')).toEqual([]);
+  const failed = await state();
+  const expectedBinding = { serviceVersion: 1, agentVersion: 1 };
+  for (const request of [
+    { expectedBinding, importAttempt: 12.5 },
+    { importAttempt: 1 },
+    { expectedBinding, removedAgentVersion: 1 },
+    { expectedBinding: null, removedAgentVersion: 1, importAttempt: 1 },
+  ]) {
+    const malformed = await agentRepo().initialize(request);
+    expect(malformed.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'agent-initialization-request-invalid' },
+    });
+    expect(await state()).toEqual(failed);
+  }
   await source().executeDirectSystemCommand({
     command: {
       ...change,
@@ -2028,6 +2057,56 @@ it('rechecks the Agent migration ledger after preflight without repairing incomp
   });
 }, 20000);
 
+it.each(['retained owner', 'schedule fields', 'removed version'])(
+  'refuses a reused Agent version during preflight and registration (%s)',
+  async change => {
+    const catalog = systemRepo();
+    expect((await catalog.initialize()).result).toEqual(initialized);
+    const original = makeSystemSpec({ system });
+    const schedule = agent.commandSchedules.expireServiceReservation;
+    if (change === 'removed version') {
+      Reflect.deleteProperty(agents, agent.agentName);
+      expect(
+        (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+          .result,
+      ).toMatchObject(success);
+      expect((await catalog.initialize()).result).toEqual(initialized);
+    } else {
+      Reflect.set(
+        agents,
+        agent.agentName,
+        change === 'retained owner'
+          ? { ...agent, serviceVersion: 2 }
+          : {
+              ...agent,
+              commandSchedules: {
+                expireServiceReservation: {
+                  ...schedule,
+                  fields: ['expiresAt', 'updatedAt'],
+                },
+              },
+            },
+      );
+    }
+    const candidate =
+      change === 'removed version' ? original : makeSystemSpec({ system });
+    const serving = (await catalog.getAcceptedSystemSpec()).result;
+    const installation = await state();
+    const refused = {
+      _tag: 'Failure',
+      failure: { code: 'system-spec-version-mismatch' },
+    };
+    expect((await catalog.preflightDeployment(candidate)).result).toMatchObject(
+      refused,
+    );
+    expect(
+      (await catalog.registerSystemSpec({ spec: candidate })).result,
+    ).toMatchObject(refused);
+    expect((await catalog.getAcceptedSystemSpec()).result).toEqual(serving);
+    expect(await state()).toEqual(installation);
+  },
+);
+
 it.each(['replace', 'reinstall'] as const)(
   'refuses a changed catalog when a registered Agent has incompatible storage (%s)',
   async transition => {
@@ -2041,7 +2120,12 @@ it.each(['replace', 'reinstall'] as const)(
       ).toMatchObject(success);
       expect((await catalog.initialize()).result).toMatchObject(success);
       expect(
-        (await agentRepo().initialize(false, null, 1)).result,
+        (
+          await agentRepo().initialize({
+            expectedBinding: null,
+            removedAgentVersion: 1,
+          })
+        ).result,
       ).toMatchObject(success);
       expect((await state()).initialization).toMatchObject({
         status: 'stopped',
@@ -2124,6 +2208,7 @@ it('refuses an unsupported retained Agent layout before contacting the System ca
 }, 20000);
 
 it('resumes the frozen delivery after redeploy without rearming its consumed wake', async () => {
+  const catalog = systemRepo();
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
@@ -2149,7 +2234,17 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
 
   expect(offered.command).toEqual(expiry);
   expect(frozen.producer).toBe(offered.pushIndex);
+  expect((await catalog.initialize()).result).toEqual(initialized);
+  const cursor = await acknowledgedIndex();
   await evictDurableObject(agentRepo());
+  expect(
+    (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+      .result,
+  ).toMatchObject(success);
+  const initialize = vi.spyOn(ServiceAgentRepo.prototype, 'initialize');
+  expect((await catalog.initialize()).result).toEqual(initialized);
+  expect(initialize).not.toHaveBeenCalled();
+  expect(await acknowledgedIndex()).toBe(cursor);
   expect(await state()).toEqual(frozen);
   publication.mockRestore();
 
@@ -2181,6 +2276,37 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
     pushIndex: offered.pushIndex,
   });
   expect(await commandAt(3)).toBeNull();
+
+  // The newer owner replays the V1 command independently of the pinned Agent.
+  const newer = await Effect.runPromise(
+    getServiceVersionChain({ key: { ...ownerKey, serviceVersion: 2 } }),
+  );
+  await source().onAlarm();
+  await expect
+    .poll(
+      async () =>
+        (await newer.getEvaluatedCommandPage({ afterIndex: 1 })).result,
+    )
+    .toMatchObject({ success: { lastIndex: 2, rows: [{ serviceIndex: 2 }] } });
+  expect((await state()).head).toMatchObject({
+    serviceVersion: 1,
+    serviceIndex: 2,
+  });
+
+  // The owner left the deadline unchanged. A replacement imports and consumes it afresh.
+  Reflect.set(agents, agent.agentName, serviceExpiryV2);
+  expect(
+    (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+      .result,
+  ).toMatchObject(success);
+  await evictDurableObject(agentRepo());
+  expect((await catalog.initialize()).result).toEqual(initialized);
+  await agentRepo().onAlarm();
+  expect(await commandAt(3)).toMatchObject({
+    ...expiry,
+    agentVersion: 2,
+    pushIndex: 1,
+  });
 }, 20000);
 
 it.each([
@@ -2232,12 +2358,12 @@ it.each([
     if (removed) Reflect.deleteProperty(agents, 'service-expiry');
     else Reflect.set(agents, 'service-expiry', serviceExpiryV2);
 
-    expect((await agentRepo().initialize(false, binding)).result).toMatchObject(
-      {
-        _tag: 'Failure',
-        failure: { code: 'agent-node-deployment-pending' },
-      },
-    );
+    expect(
+      (await agentRepo().initialize({ expectedBinding: binding })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'agent-node-deployment-pending' },
+    });
     expect(
       (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
         .result,
@@ -2260,9 +2386,14 @@ it.each([
       expect(
         (await source().admitFromServiceAgentNode(old)).result,
       ).toMatchObject(staleProducer);
-      expect((await agentRepo().initialize(false, null, 1)).result._tag).toBe(
-        'Success',
-      );
+      expect(
+        (
+          await agentRepo().initialize({
+            expectedBinding: null,
+            removedAgentVersion: 1,
+          })
+        ).result._tag,
+      ).toBe('Success');
       await clearRootInputs('admission');
       expect(await state()).toMatchObject({
         pending: [],
@@ -2419,7 +2550,25 @@ it.each(['activate', 'remove'] as const)(
     }
     const fault = rootControl + 'lose-activation-reply';
     await env.BUCKET.put(fault, '');
-    expect(await interrupted()).toBe(true);
+    // A fresh V1 push passed the Chain's first version check. Hold the
+    // owner RPC until V2 activation commits but its acknowledgement is lost.
+    await env.BUCKET.put('agent-test/validate-v1', '');
+    const validating = source().admitFromServiceAgentNode({
+      ...old,
+      pushIndex: 2,
+    });
+    try {
+      await expect
+        .poll(async () =>
+          (await env.BUCKET.get('agent-test/validating'))?.json(),
+        )
+        .toMatchObject({ agentVersion: 1, pushIndex: 2 });
+      expect(await interrupted()).toBe(true);
+    } finally {
+      await env.BUCKET.delete('agent-test/validate-v1');
+    }
+    expect((await validating).result).toMatchObject(staleProducer);
+    expect(await commandAt(2)).toBeNull();
     expect((await state()).initialization?.status).toBe('activating');
     expect((await state()).occurrences).toEqual([]);
     const first = {

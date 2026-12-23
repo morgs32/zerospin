@@ -14,6 +14,7 @@ import {
 } from '@zerospin/system-worker/agentRepo/agentRepoDbConfig';
 import type {
   IAgentDelivery,
+  IAgentInitializationRequest,
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import type { aggregateAgentRepoDbConfig } from '@zerospin/system-worker/AggregateAgentRepo/aggregateAgentRepoDbConfig';
@@ -161,8 +162,9 @@ export function makeAgentRuntime<
    */
   const beginInstallation = makeTx('AgentRepo.beginInstallation')(function* (
     tx: ITx,
-    removedAgentVersion?: number,
+    request: IAgentInitializationRequest,
   ) {
+    const { importAttempt = 0, removedAgentVersion } = request;
     // 1 — A removal needs its version even when no executable remains.
     const state = readState(tx);
     const agentVersion = removedAgentVersion ?? source?.agentVersion;
@@ -184,6 +186,19 @@ export function makeAgentRuntime<
         agentVersion === state.agentVersion &&
         (nextBinding === null ? state.status === 'stopped' : isCurrent(state))
       ) {
+        // Consume the request with the transition to importing. A lost
+        // failure reply can then be retried without running dueAt again.
+        if (
+          (state.status === 'initializationFailed' ||
+            state.status === 'initializing') &&
+          importAttempt > state.importAttempt
+        ) {
+          return tx
+            .update(schema.initializationState)
+            .set({ status: 'initializing', error: null, importAttempt })
+            .returning()
+            .get();
+        }
         return state;
       }
       if (
@@ -198,6 +213,7 @@ export function makeAgentRuntime<
     const row = yield* tables.initializationState.encodeRow({
       singletonId: 1,
       agentVersion,
+      importAttempt,
       binding: Schema.decodeUnknownSync(Schema.Json)(nextBinding),
       status: nextBinding === null ? 'stopped' : 'initializing',
       error: null,
@@ -219,7 +235,7 @@ export function makeAgentRuntime<
     function* () {
       const removed = yield* checkInstallation(binding);
       if (typeof removed !== 'number') return true;
-      yield* beginInstallation(db, removed);
+      yield* beginInstallation(db, { removedAgentVersion: removed });
       return false;
     },
   );
@@ -246,11 +262,13 @@ export function makeAgentRuntime<
     cursor: IResourceBranchCursor | null,
     page: IResourceBranchPage,
   ) {
+    const state = readState(tx);
     if (
       !agent ||
       !materialization ||
       !importer ||
-      phase(tx) !== 'initializing' ||
+      state?.status !== 'initializing' ||
+      !isCurrent(state) ||
       !isEqual(readImportCursor(tx), cursor)
     ) {
       return yield* makeZerospinError('agent-node-checkpoint-conflict');
@@ -284,14 +302,8 @@ export function makeAgentRuntime<
       return;
     }
     const installed = yield* tables.initializationState.encodeRow({
-      singletonId: 1,
-      agentVersion: agent.agentVersion,
-      binding: Schema.decodeUnknownSync(Schema.Json)(binding),
+      ...(yield* tables.initializationState.decodeRow(state)),
       status: 'enrolling',
-      error: null,
-      inputFailure: null,
-      admissionFailure: null,
-      retirementPending: false,
       materializedTables: materialization.definitions,
     });
     tx.update(schema.initializationState).set(installed).run();
@@ -675,12 +687,9 @@ export function makeAgentRuntime<
     }).pipe(advanceGate.withPermits(1)),
   });
   return {
-    initialize: (
-      retryFailed = false,
-      expectedBinding?: IExpectedAgentInstallation,
-      removedAgentVersion?: number,
-    ) =>
+    initialize: (request: IAgentInitializationRequest = {}) =>
       Effect.gen(function* () {
+        const { expectedBinding, removedAgentVersion } = request;
         if (
           expectedBinding !== undefined &&
           !isEqual(expectedBinding, binding) &&
@@ -691,19 +700,12 @@ export function makeAgentRuntime<
         ) {
           return yield* makeZerospinError('agent-node-deployment-pending');
         }
-        const state = yield* beginInstallation(db, removedAgentVersion).pipe(
+        const state = yield* beginInstallation(db, request).pipe(
           wakeRegistry.commitWithRecovery,
         );
         if (!state || state.status === 'stopped') return null;
         if (state.status === 'ready') return null;
-        if (state.status === 'initializationFailed') {
-          if (!retryFailed) return state.error;
-          yield* Effect.sync(() => {
-            db.update(schema.initializationState)
-              .set({ status: 'initializing', error: null })
-              .run();
-          }).pipe(wakeRegistry.commitWithRecovery);
-        }
+        if (state.status === 'initializationFailed') return state.error;
         yield* finishInstallation();
         return readState()?.error ?? null;
       }).pipe(

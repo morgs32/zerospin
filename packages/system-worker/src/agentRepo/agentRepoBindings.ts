@@ -8,7 +8,7 @@ import type { AgentProjectionReceiver } from '../projection/AgentProjectionRecei
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { serviceVersionChainNameUtils } from '../ServiceVersionChain/serviceVersionChainName.js';
 
-import type { IExpectedAgentInstallation } from './agentRuntimeTypes.js';
+import type { IAgentInitializationRequest } from './agentRuntimeTypes.js';
 
 type IAgentRepoRpc<SOURCE_KEY, COMMAND> = {
   preflightStorage(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
@@ -21,9 +21,7 @@ type IAgentRepoRpc<SOURCE_KEY, COMMAND> = {
     >
   >;
   initialize(
-    retryFailed?: boolean,
-    expectedBinding?: IExpectedAgentInstallation,
-    removedAgentVersion?: number,
+    request?: IAgentInitializationRequest,
   ): Promise<IRpcEnvelope<string | null, IZerospinErrorJson>>;
   agentFanoutSubscriber(
     sourceKey: SOURCE_KEY,

@@ -673,7 +673,14 @@ it('halts a live Aggregate installation even when the rejected command name is e
     inputFailure: null,
   });
   await evictDurableObject(repo);
-  expect((await repo.initialize(true)).result).toEqual(ready);
+  expect(
+    (
+      await repo.initialize({
+        expectedBinding: { aggregateVersion: 1, agentVersion: 1 },
+        importAttempt: 1,
+      })
+    ).result,
+  ).toEqual(ready);
   expect(await runDurableObjectAlarm(repo)).toBe(true);
   await expect.poll(acknowledgedIndex).toBeUndefined();
   expect(await commandAt(2)).toBeNull();
@@ -1160,7 +1167,14 @@ describe('Agent delivery through 43', () => {
     );
     await evictDurableObject(repo);
     vi.mocked(Date.now).mockReturnValue(now + 3000);
-    expect((await repo.initialize(true)).result).toEqual(ready);
+    expect(
+      (
+        await repo.initialize({
+          expectedBinding: { aggregateVersion: 1, agentVersion: 1 },
+          importAttempt: 1,
+        })
+      ).result,
+    ).toEqual(ready);
     await repo.onAlarm();
     expect(await state()).toEqual(stopped);
     expect(await commandAt(44)).toBeNull();
@@ -1239,7 +1253,14 @@ describe('Agent delivery through 43', () => {
     });
     await env.BUCKET.delete('agent-test/lose-retirement');
     await evictDurableObject(repo);
-    expect((await repo.initialize(true)).result).toEqual(ready);
+    expect(
+      (
+        await repo.initialize({
+          expectedBinding: { aggregateVersion: 1, agentVersion: 1 },
+          importAttempt: 1,
+        })
+      ).result,
+    ).toEqual(ready);
     expect(await runDurableObjectAlarm(repo)).toBe(true);
     await expect
       .poll(() => state())
@@ -1536,11 +1557,29 @@ it.each([
     await expect
       .poll(async () => (await state()).initialization?.status)
       .toBe('initializationFailed');
+    if (retry === 'explicit initialization') {
+      expect(
+        (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+          .result,
+      ).toMatchObject(success);
+      expect((await catalog.initialize('test-system')).result).toEqual({
+        _tag: 'Success',
+        success: [expect.stringContaining(ownerKey.aggregateId)],
+      });
+      expect((await state()).initialization?.importAttempt).toBeGreaterThan(0);
+    }
     aggregateExpiryScheduleState.fail = false;
     await evictDurableObject(agentRepo());
     await agentRepo().onAlarm();
     expect((await state()).initialization?.status).toBe('initializationFailed');
     if (retry === 'explicit initialization') {
+      // Repeating the deployment's readiness check cannot grant a new import.
+      const failed = await state();
+      expect((await catalog.initialize('test-system')).result).toEqual({
+        _tag: 'Success',
+        success: [expect.stringContaining(ownerKey.aggregateId)],
+      });
+      expect(await state()).toEqual(failed);
       expect((await catalog.initialize()).result).toEqual(initialized);
     } else {
       const deployment = fixture();
@@ -1580,6 +1619,208 @@ it.each([
   20000,
 );
 
+it.each(['returned', 'lost'])(
+  'recovers an activation without repeating a failed explicit retry (%s failure reply)',
+  async reply => {
+    await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+    const catalog = systemRepo();
+    expect((await catalog.initialize()).result).toEqual(initialized);
+    const second = 'acc_second';
+    aggregateExpiryScheduleState.fail = true;
+    for (const aggregateId of [ownerKey.aggregateId, second]) {
+      const chain = source(aggregateId);
+      expect(
+        (
+          await chain.executeDirectSystemCommand({
+            command: { ...change, aggregateId, payload: createPayload },
+          })
+        ).result,
+      ).toMatchObject({ success: { result: success } });
+      const history = await Effect.runPromise(
+        getAggregateVersionChain({ key: { ...ownerKey, aggregateId } }),
+      );
+      await expect
+        .poll(
+          async () =>
+            (
+              await history.getEvaluatedCommandPage({
+                afterIndex: 0,
+                maxIndex: 0,
+              })
+            ).result,
+        )
+        .toMatchObject({ success: { lastIndex: 1 } });
+      await chain.onAlarm();
+      await expect
+        .poll(
+          async () =>
+            (await state(agentRepo(aggregateId))).initialization?.status,
+        )
+        .toBe('initializationFailed');
+    }
+
+    // Only the second Aggregate has corrected rows when the deployment retries.
+    aggregateExpiryScheduleState.fail = false;
+    aggregateExpiryScheduleState.failAt = reservation.expiresAt;
+    const payload = JSON.stringify({
+      ...reservation,
+      action: 'update',
+      expiresAt: now + 2000,
+    });
+    expect(
+      (
+        await source(second).executeDirectSystemCommand({
+          command: { ...change, aggregateId: second, payload },
+        })
+      ).result,
+    ).toMatchObject({ success: { result: success } });
+    const fault = chainControl + 'lose-activation-reply/' + second;
+    await env.BUCKET.put(fault, '');
+    const initialize = AggregateAgentRepo.prototype.initialize;
+    const retry = vi
+      .spyOn(AggregateAgentRepo.prototype, 'initialize')
+      .mockImplementation(async function (this: AggregateAgentRepo, ...args) {
+        const response = await initialize.apply(this, args);
+        if (reply === 'lost' && this.key.aggregateId === ownerKey.aggregateId) {
+          throw new Error('lost failed import reply');
+        }
+        return response;
+      });
+    await expect(Promise.resolve(catalog.initialize())).rejects.toThrow(
+      reply === 'lost'
+        ? 'lost failed import reply'
+        : 'activation acknowledgement interrupted',
+    );
+    expect(retry).toHaveBeenCalledTimes(2);
+    retry.mockRestore();
+    expect((await state(agentRepo(second))).initialization?.status).toBe(
+      'activating',
+    );
+    const failed = await state();
+    expect(failed.initialization?.status).toBe('initializationFailed');
+
+    // Correct the first owner before alarm recovery. Only a new explicit retry may import it.
+    expect(
+      (
+        await source().executeDirectSystemCommand({
+          command: { ...change, payload },
+        })
+      ).result,
+    ).toMatchObject({ success: { result: success } });
+    await expect.poll(ownerTip).toBe(2);
+    await env.BUCKET.delete(fault);
+    await evictDurableObject(agentRepo());
+    await evictDurableObject(fixture());
+    const recovery = vi.spyOn(AggregateAgentRepo.prototype, 'initialize');
+    await fixture().onAlarm();
+    await expect
+      .poll(() =>
+        recovery.mock.settledResults.filter(
+          result => result.type === 'fulfilled',
+        ),
+      )
+      .toHaveLength(2);
+    expect((await state(agentRepo(second))).initialization?.status).toBe(
+      'ready',
+    );
+    expect(await state()).toEqual(failed);
+    expect((await catalog.initialize()).result).toEqual(initialized);
+    expect(await state()).toMatchObject({
+      initialization: { status: 'ready' },
+      occurrences: [{ dueAt: now + 2000 }],
+    });
+  },
+  20000,
+);
+
+it('leaves a covered replacement to SystemRepo on cold AggregateChain startup', async () => {
+  await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+  const catalog = systemRepo();
+  await source().onAlarm();
+  await expect
+    .poll(async () => (await state()).initialization?.status)
+    .toBe('ready');
+  await evictDurableObject(source());
+  await evictDurableObject(agentRepo());
+  Reflect.set(agents, 'aggregate-expiry', aggregateExpiryV2);
+  expect(
+    (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+      .result,
+  ).toMatchObject(success);
+  const initialize = vi.spyOn(AggregateAgentRepo.prototype, 'initialize');
+  const observe = 'agent-test/observe-startup';
+  await env.BUCKET.put(observe, '');
+  await source().onAlarm();
+  await expect
+    .poll(async () =>
+      (await env.BUCKET.get(observe + '/' + address.aggregateId))?.json(),
+    )
+    .toEqual([]);
+  expect(initialize).not.toHaveBeenCalled();
+  expect((await catalog.initialize()).result).toEqual(initialized);
+  expect(initialize).toHaveBeenCalledTimes(1);
+  expect((await state()).initialization).toMatchObject({
+    agentVersion: 2,
+    status: 'ready',
+  });
+});
+
+it('retries only the missing acknowledgement after 999 of 1,000 simulated installations succeed', async () => {
+  await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+  const catalog = systemRepo();
+  const ids = Array.from({ length: 1000 }, (_, index) => 'acc_batch_' + index);
+  for (const aggregateId of ids) {
+    const registered = await catalog.registerAggregate({
+      aggregateName: address.aggregateName,
+      aggregateId,
+    });
+    expect(registered.result).toMatchObject(success);
+  }
+
+  // Simulate replies in the receiving Worker. The two-Chain case below
+  // exercises the real imports and counts successful activation calls.
+  const calls: string[] = [];
+  const active = new Set<string>();
+  let unavailable: string | null = 'acc_batch_123';
+  vi.spyOn(AggregateAgentRepo.prototype, 'initialize').mockImplementation(
+    async function (this: AggregateAgentRepo) {
+      const { aggregateId } = this.key;
+      calls.push(aggregateId);
+      const error = aggregateId === unavailable ? 'invalid deadline' : null;
+      if (!error) active.add(aggregateId);
+      return {
+        result: { _tag: 'Success', success: error },
+        telemetry: { spans: [], logs: [], links: [] },
+      };
+    },
+  );
+  const agentName = 'additional-expiry';
+  Reflect.set(agents, agentName, { ...aggregateExpiryV1, agentName });
+  const candidate = makeSystemSpec({ system });
+  expect(
+    (await fixture().acceptFixtureSystemSpec(candidate)).result,
+  ).toMatchObject(success);
+  expect((await catalog.initialize()).result).toEqual({
+    _tag: 'Success',
+    success: [expect.stringContaining(unavailable)],
+  });
+  expect(calls.sort()).toEqual(ids.sort());
+  expect(active).toEqual(new Set(ids.filter(id => id !== unavailable)));
+
+  await evictDurableObject(fixture());
+  calls.length = 0;
+  unavailable = null;
+  expect(
+    (await fixture().acceptFixtureSystemSpec(candidate)).result,
+  ).toMatchObject(success);
+  expect((await catalog.initialize()).result).toEqual(initialized);
+  expect(calls).toEqual(['acc_batch_123']);
+  expect(active).toEqual(new Set(ids));
+  calls.length = 0;
+  expect((await catalog.initialize()).result).toEqual(initialized);
+  expect(calls).toEqual([]);
+}, 30000);
+
 it('retries Aggregate retirement after the Chain commits and the reply is lost', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
@@ -1616,6 +1857,7 @@ it('retries Aggregate retirement after the Chain commits and the reply is lost',
 
 it('waits for each covered Aggregate activation and recovers a committed import before activation', async () => {
   const catalog = systemRepo();
+  await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
   const deployedCatalog = fixture();
   const pending = async () => {
     const { result } = await catalog.getRepoTableRows({
@@ -1686,6 +1928,22 @@ it('waits for each covered Aggregate activation and recovers a committed import 
   const beforeActivation =
     chainControl + 'before-activation/' + ownerKey.aggregateId;
   await env.BUCKET.put(beforeActivation, '');
+  const initialize = vi.spyOn(AggregateAgentRepo.prototype, 'initialize');
+  // AggregateChain startup can also check the selection without an import attempt.
+  const deploymentCalls = () =>
+    initialize.mock.calls.filter(
+      ([request]) => request?.importAttempt !== undefined,
+    );
+  const activations = async () => {
+    const records = await env.BUCKET.list({
+      prefix: chainControl + 'activation/',
+    });
+    return Promise.all(
+      records.objects.map(async ({ key }) =>
+        (await env.BUCKET.get(key))?.text(),
+      ),
+    );
+  };
   let finished = false;
   const promotion = catalog
     .initialize()
@@ -1698,11 +1956,10 @@ it('waits for each covered Aggregate activation and recovers a committed import 
     });
   try {
     await expect.poll(() => env.BUCKET.head(paused)).not.toBeNull();
-    await expect
-      .poll(pending)
-      .toMatchObject([
-        { aggregateId: ownerKey.aggregateId, admissionRetired: false },
-      ]);
+    await expect.poll(pending).toMatchObject([
+      { aggregateId: ownerKey.aggregateId, admissionRetired: false },
+      { aggregateId: second.aggregateId, admissionRetired: true },
+    ]);
     expect(finished).toBe(false);
     const switched = source(second.aggregateId);
     expect(
@@ -1725,6 +1982,9 @@ it('waits for each covered Aggregate activation and recovers a committed import 
     await env.BUCKET.delete(hold);
   }
   expect(await promotion).toBe(true);
+  expect(deploymentCalls()).toHaveLength(2);
+  expect(await activations()).toEqual([second.aggregateId]);
+  initialize.mockClear();
   expect((await source().admitFromAggregateAgentNode(old)).result._tag).toBe(
     'Success',
   );
@@ -1737,11 +1997,30 @@ it('waits for each covered Aggregate activation and recovers a committed import 
   await expect.poll(ownerTip).toBe(2);
   expect((await state()).initialization?.status).toBe('activating');
   await env.BUCKET.put('agent-test/import', 'forbid');
-  await agentRepo().onAlarm();
+  await env.BUCKET.put('agent-test/validate-v1', '');
+  const validating = source().admitFromAggregateAgentNode({
+    ...old,
+    pushIndex: 2,
+  });
+  try {
+    await expect
+      .poll(async () => (await env.BUCKET.get('agent-test/validating'))?.json())
+      .toMatchObject({ agentVersion: 1, pushIndex: 2 });
+    await agentRepo().onAlarm();
+  } finally {
+    await env.BUCKET.delete('agent-test/validate-v1');
+  }
+  expect((await validating).result).toMatchObject(staleProducer);
+  expect(await commandAt(3)).toBeNull();
   expect(
     (await source().admitFromAggregateAgentNode(old)).result,
   ).toMatchObject(staleProducer);
   expect((await catalog.initialize()).result).toMatchObject(initialized);
+  expect(deploymentCalls()).toHaveLength(1);
+  expect((await activations()).sort()).toEqual([
+    ownerKey.aggregateId,
+    second.aggregateId,
+  ]);
   await env.BUCKET.delete('agent-test/import');
   expect(
     (

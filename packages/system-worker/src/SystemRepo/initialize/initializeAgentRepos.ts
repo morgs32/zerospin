@@ -12,7 +12,8 @@ import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryR
 import { getServiceAgentRepo } from '../../ServiceAgentRepo/getServiceAgentRepo.js';
 import {
   installationPrefix,
-  type IPendingAgentInstallation,
+  readAgentImportAttempt,
+  type IAgentInstallation,
 } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
@@ -30,15 +31,15 @@ const initializeAgentRepo = Effect.fn('SystemRepo.initializeAgentRepo')(
       E
     >;
     binding: IExpectedAgentInstallation;
-    retryFailed: boolean;
+    importAttempt: number;
     checkCurrentSelection: ReturnType<typeof requireCurrentSystemSpec>;
   }) {
-    const { getRepo, binding, retryFailed, checkCurrentSelection } = props;
+    const { getRepo, binding, importAttempt, checkCurrentSelection } = props;
     const attempt = Effect.gen(function* () {
       const repo = yield* getRepo;
       yield* checkCurrentSelection;
       return yield* Effect.promise(() =>
-        repo.initialize(retryFailed, binding),
+        repo.initialize({ expectedBinding: binding, importAttempt }),
       ).pipe(
         Effect.catchDefect(error =>
           error instanceof Error &&
@@ -81,29 +82,22 @@ export const initializeAgentRepos = Effect.fn(
   db: IDb<typeof systemRepoDbConfig>;
   kv: DurableObjectStorage['kv'];
   recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
-  retryFailed?: boolean;
   system: ISystemSpec;
 }) {
-  const {
-    db,
-    systemId,
-    system,
-    kv,
-    retryFailed = false,
-    recoveryRegistry,
-  } = props;
+  const { db, systemId, system, kv, recoveryRegistry } = props;
 
   // 1 — An old deployment must leave the new selection intact.
   const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
   yield* checkCurrentSelection;
+  const importAttempt = readAgentImportAttempt(kv);
   const pending = new Map(
-    kv.list<IPendingAgentInstallation>({ prefix: installationPrefix }),
+    kv.list<IAgentInstallation>({ prefix: installationPrefix }),
   );
 
   // 2 — Versions bind the installation. Changing one reuses the same Repo.
   const errors = yield* Effect.forEach(
     pending,
-    ([key, { retryFailed: requested, ...installation }]) =>
+    ([key, installation]) =>
       Effect.gen(function* () {
         const { agentName, agentVersion } = installation;
         const service = 'serviceName' in installation;
@@ -129,7 +123,7 @@ export const initializeAgentRepos = Effect.fn(
         const error = yield* initializeAgentRepo({
           getRepo: repo,
           binding,
-          retryFailed: retryFailed || requested === true,
+          importAttempt,
           checkCurrentSelection,
         });
         if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
@@ -160,9 +154,7 @@ export const initializeAgentRepos = Effect.fn(
     if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
     if (result.value !== null) failures.push(result.value);
   }
-  // An equal registration can enqueue a later Aggregate while these RPCs are in flight.
-  const covered = Array.from(kv.list({ prefix: installationPrefix })).every(
-    ([key]) => pending.has(key),
-  );
+  // A new request for the same catalog must keep its own recovery alarm.
+  const covered = readAgentImportAttempt(kv) === importAttempt;
   return { failures, covered };
 });

@@ -55,6 +55,7 @@ declare global {
           | 'hasUserBoundActorStorage'
           | 'hasArchiveBackedAggregateHistory'
           | 'getSystemWorkerStorageLayout'
+          | 'getAggregateAgentInstallationsForStartup'
           | 'getSelectedAggregateAgentInstallations'
           | 'getSelectedServiceAgentInstallations'
           | 'hasOrdinaryContinuationStorage'

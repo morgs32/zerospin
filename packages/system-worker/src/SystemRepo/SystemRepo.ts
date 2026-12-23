@@ -99,6 +99,7 @@ import { registerRepo } from './registerRepo/registerRepo.js';
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import {
+  hasPendingAgentInstallation,
   recordFailedAggregateAgentInstallation,
   type IAgentInstallation,
 } from './registerSystemSpec/recordAgentInstallations.js';
@@ -466,7 +467,6 @@ export class SystemRepo extends SystemRepoBase {
   #awaitHostedReadiness(
     attempt: IHostedDeploymentAttempt,
     system?: ISystemSpec,
-    retryFailed = false,
   ) {
     const key = JSON.stringify([attempt.acceptanceOrder, attempt.attemptId]);
     const running = this.#hostedReadiness.get(key);
@@ -479,7 +479,6 @@ export class SystemRepo extends SystemRepoBase {
         recoveryRegistry: this.recoveryRegistry,
         ...(system ? { system } : {}),
         attempt,
-        retryFailed,
       }),
     ).finally(() => this.#hostedReadiness.delete(key));
     this.#hostedReadiness.set(key, readiness);
@@ -548,7 +547,7 @@ export class SystemRepo extends SystemRepoBase {
       ).pipe(
         Effect.andThen(
           initialize({
-            retryLaterAggregates: expectedVersionId === undefined,
+            explicitRetry: expectedVersionId === undefined,
             systemId: this.key.systemId,
             db: this.db,
             kv: this.ctx.storage.kv,
@@ -640,8 +639,8 @@ export class SystemRepo extends SystemRepoBase {
             ),
           ),
         ),
-      awaitReadiness: (system, retryFailed, attempt) =>
-        this.#awaitHostedReadiness(attempt, system, retryFailed),
+      awaitReadiness: (system, attempt) =>
+        this.#awaitHostedReadiness(attempt, system),
     });
   }
 
@@ -1072,6 +1071,23 @@ export class SystemRepo extends SystemRepoBase {
         spec?.aggregateAgents[aggregateName] ?? {},
         (installation, agentName) => ({ agentName, ...installation }),
       ),
+    );
+  }
+
+  /** A cold Chain must leave covered imports and their retries to SystemRepo. */
+  async getAggregateAgentInstallationsForStartup(
+    aggregateName: string,
+    aggregateId: string,
+  ) {
+    const selected =
+      await this.getSelectedAggregateAgentInstallations(aggregateName);
+    return selected.filter(
+      installation =>
+        !hasPendingAgentInstallation(this.ctx.storage.kv, {
+          aggregateName,
+          aggregateId,
+          ...installation,
+        }),
     );
   }
 

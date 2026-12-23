@@ -25,6 +25,8 @@ switches independently.
 
 1. `SystemRepo` records the required installations with the selected catalog.
    `initializeAgentRepos` calls `initialize` at each stable address.
+   When an `AggregateChain` starts, it skips installations already covered
+   by that deployment. It starts Agents for later Aggregates in the background.
 2. The AgentRepo calls `readPage(cursor)` on the pinned `AggregateVersionRepo`
    or `ServiceVersionRepo`. It stores each cursor with the projected fields
    read so far. Later pages can replace or delete previously read rows.
@@ -38,11 +40,25 @@ switches independently.
    retry fails. The Repo enables scheduling when it records the activation
    acknowledgement.
 
+## Recover a partial deployment
+
 Deployment waits for every affected Chain to acknowledge activation, even
-for an empty import. If `dueAt` throws during import, the entire schedule
-rolls back. The Repo records the failure and the covering deployment fails.
-Correct the cause and explicitly retry initialization to import fresh rows.
-Ordinary alarms leave that failure paused.
+for an empty import. Each acknowledgement lets `SystemRepo` remove one
+pending installation. If 999 of 1,000 activate, those 999 stay live. The
+deployment fails and the next attempt visits only the unfinished installation.
+
+When `dueAt` throws during import, the entire schedule rolls back. The
+AgentRepo records `initializationFailed`. A later Aggregate can still accept
+commands while its Agent is unavailable. Its `AggregateChain` reports the
+failed installation to `SystemRepo`, which includes it in the next deployment.
+If the import still fails, that deployment fails too.
+
+Correct the owner rows through commands and retry initialization. A new
+deployment or explicit retry advances the import attempt number in `SystemRepo`.
+Each AgentRepo records `initializationState.importAttempt` when it starts
+that import. After an uncertain reply, an alarm reuses the same number.
+It can resume interrupted work or return the recorded failure. Only a
+newer request can restart an import that failed in `dueAt`.
 
 ## Where live delivery starts
 
@@ -177,8 +193,16 @@ original `payload.dueAt` before releasing it.
 
 ## Keep obligations through replacement
 
-Changing `dueAt` requires a higher Agent version. Replacement discards the
-previous installation’s local work. Keep any lasting obligation and its
+Preflight rejects a changed owner binding or schedule declaration under a
+reused Agent version. A removed version cannot be selected again. Bump
+`agentVersion` for behavior changes, including edits to the `dueAt` function
+that leave its declared fields unchanged.
+
+Replacement discards the previous projection, deadlines, producer position
+and undelivered commands before reading the first page. An import failure
+leaves the old scheduler stopped. The Chain keeps already admitted commands.
+Even on the same owner release, a fresh schedule can fire a deadline the
+previous Agent consumed. Keep any lasting obligation and its
 completion state in the owner’s models so a fresh projection can calculate
 the right deadline and the contract can prevent a repeated action.
 

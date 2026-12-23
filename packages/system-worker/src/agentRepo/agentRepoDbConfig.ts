@@ -57,6 +57,7 @@ export const agentRepoDbConfig = makeDbConfig({
       shape: {
         singletonId: primitives.integer({ primaryKey: true }),
         agentVersion: primitives.integer(),
+        importAttempt: primitives.integer(),
         binding: primitives.json({ schema: Schema.Json }),
         status: primitives.enum({
           values: [

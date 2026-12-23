@@ -5,8 +5,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Each named Agent owns a single Repo and consumes its pinned owner's evaluated stream. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'committed-agent-repos-v1';
+/** AgentRepos persist the import attempt alongside each installation phase. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'committed-agent-repos-v2';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

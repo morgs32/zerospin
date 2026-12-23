@@ -1310,7 +1310,22 @@ function agentFixtureCatalog(
           return super.registerRepo(props);
         }
       `
-          : ''
+          : `
+        async getAggregateAgentInstallationsForStartup(aggregateName, aggregateId) {
+          const selected = await super.getAggregateAgentInstallationsForStartup(aggregateName, aggregateId);
+          const control = 'agent-test/observe-startup';
+          if (await fixtureEnv.BUCKET.head(control)) {
+            await fixtureEnv.BUCKET.put(control + '/' + aggregateId, JSON.stringify(selected));
+          }
+          return selected;
+        }
+
+        async alarm() {
+          // Tests that drive SystemRepo.onAlarm explicitly own the dispatch order.
+          if (await fixtureEnv.BUCKET.head('agent-test/manual-catalog-alarms')) return;
+          return super.alarm();
+        }
+      `
       }
     }
   `;
@@ -1407,7 +1422,13 @@ function aggregateAgentRootFaults() {
         if (await env.BUCKET.head('agent-test/forbid-activation')) throw new Error('Repeated activation');
         if (input.agentVersion === 2 && await env.BUCKET.head('aggregate-agent-test/before-activation/' + this.key.aggregateId))
           throw new Error('activation interrupted before commit');
-        return super.activateAgentVersion(input);
+        const result = await super.activateAgentVersion(input);
+        if (input.agentVersion === 2 && result.result._tag === 'Success') {
+          await env.BUCKET.put('aggregate-agent-test/activation/' + crypto.randomUUID(), this.key.aggregateId);
+        }
+        if (await env.BUCKET.head('aggregate-agent-test/lose-activation-reply/' + this.key.aggregateId))
+          throw new Error('activation acknowledgement interrupted');
+        return result;
       }
       async retireAgentVersion(input) {
         const result = await super.retireAgentVersion(input);
@@ -1963,14 +1984,21 @@ async function bundleTestWorker(
                 }
               }
               `
-                  : options?.agentOwner === 'Service'
+                  : options?.agentOwner
                     ? `
                       export default class extends OwnerReleaseWorker {
-                        async validateServiceAdmission(systemId, command) {
+                        async validate${options.agentOwner}Admission(systemId, command) {
+                          const pause = 'agent-test/validate-v1';
+                          if (command.kind === 'agent' && command.agentVersion === 1 && await env.BUCKET.head(pause)) {
+                            await env.BUCKET.put('agent-test/validating', JSON.stringify(command));
+                            while (await env.BUCKET.head(pause)) {
+                              await new Promise(resolve => setTimeout(resolve, 20));
+                            }
+                          }
                           if (await env.BUCKET.head('agent-test/unavailable')) {
                             throw new Error('Owner validation unavailable');
                           }
-                          return super.validateServiceAdmission(systemId, command);
+                          return super.validate${options.agentOwner}Admission(systemId, command);
                         }
                       }
                     `

@@ -14,14 +14,17 @@ export const initializeAgentRepos = Effect.fn(
 }) {
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   const selections = yield* Effect.promise(() =>
-    systemRepo.getSelectedAggregateAgentInstallations(key.aggregateName),
+    systemRepo.getAggregateAgentInstallationsForStartup(
+      key.aggregateName,
+      key.aggregateId,
+    ),
   );
   for (const { agentName, ...binding } of selections) {
     const repo = yield* getAggregateAgentRepo({
       key: { ...key, agentName },
     });
     const failure = yield* Effect.promise(() =>
-      repo.initialize(false, binding),
+      repo.initialize({ expectedBinding: binding }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     if (failure !== null) {
       yield* Effect.promise(() =>

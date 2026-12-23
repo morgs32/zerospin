@@ -736,7 +736,7 @@ layer(noProcesses)('promoteSystemWorkerUpdate', it => {
 layer(noProcesses)('interrupted promotion', it => {
   const { preparation: _preparation, ...withoutPreparation } = promoteIntent;
   const pending = 'zerospin-system-traffic-write-pending';
-  const oldLayout = 'current-aggregate-access-v1';
+  const oldLayout = 'committed-agent-repos-v1';
   const view = ['versions', 'view', 'candidate', '--json'];
   const previous = { ...preparation, specHash: olderSpec.hash };
   const changed = { ...promoteIntent, preparation: previous };
@@ -1227,6 +1227,42 @@ layer(noProcesses)('deployWranglerFn', it => {
         versions: promoted.versions,
       });
     }),
+  );
+
+  it.effect(
+    'keeps the promotion for recovery when an Agent installation fails',
+    () =>
+      Effect.gen(function* () {
+        const traffic = yield* trafficRecord;
+        preflightDeployment.mockReturnValue(Effect.succeed(preflight));
+        request
+          .mockResolvedValueOnce(attestation([pin]))
+          .mockResolvedValueOnce(attestation(pin));
+        acceptSystemSpec.mockReturnValue(Effect.void);
+        systemApi.getExecutingWorkerVersion.mockReturnValue(
+          Effect.succeed('candidate'),
+        );
+        initialize.mockReturnValue(
+          Effect.fail(
+            makeZerospinError({
+              code: 'agent-initialization-failed',
+              message: 'aggregate-expiry on acc_batch_123 failed to import',
+            }),
+          ),
+        );
+        const failure = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: {
+            code: 'zerospin-deployment-readiness-failed',
+            cause: expect.stringContaining('acc_batch_123'),
+          },
+        });
+        expect(current.id).toBe('promoted');
+        expect(yield* traffic.read).toMatchObject({
+          phase: 'promote',
+          versions: promoted.versions,
+        });
+      }),
   );
 
   // 1. Replace a settled stage. 2. Check verification order. 3. Finish only on the same deployment.

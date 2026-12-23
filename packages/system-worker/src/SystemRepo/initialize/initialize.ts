@@ -16,7 +16,7 @@ import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
-import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
+import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -167,7 +167,6 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
     system?: ISystemSpec;
     attempt?: IHostedDeploymentAttempt;
-    retryFailed?: boolean;
   }) {
     const {
       systemId,
@@ -176,7 +175,6 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       attempt,
       recoveryRegistry,
       system: supplied,
-      retryFailed = false,
     } = props;
 
     // 1 — Require the same hash and, for a hosted attempt, the matching acceptance
@@ -215,10 +213,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     // a failed installation on a later Aggregate.
     const catalog = { db, system, systemId, kv, recoveryRegistry };
     yield* retireAgentProducers(catalog);
-    const { failures, covered } = yield* initializeAgentRepos({
-      ...catalog,
-      retryFailed,
-    });
+    const { failures, covered } = yield* initializeAgentRepos(catalog);
 
     // 4 — After the remote calls, a newer initialization request must keep its own
     // recovery marker.
@@ -235,13 +230,13 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
 );
 
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
-  retryLaterAggregates: boolean;
+  explicitRetry: boolean;
   systemId: string;
   kv: DurableObjectStorage['kv'];
   db: IDb<typeof systemRepoDbConfig>;
   recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
-  const { systemId, recoveryRegistry, db, kv, retryLaterAggregates } = props;
+  const { systemId, recoveryRegistry, db, kv, explicitRetry } = props;
   const system = yield* readInitializationSpec(db);
   yield* requireCurrentSystemSpec(db, system.hash).pipe(
     Effect.map(() =>
@@ -254,7 +249,7 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
             hash: system.hash,
           });
         }
-        if (retryLaterAggregates) retryFailedAggregateInstallations(kv, system);
+        if (explicitRetry) requestAgentImportAttempt(kv, system);
       }),
     ),
     recoveryRegistry.commitWithRecovery,
@@ -265,6 +260,5 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
     kv,
     recoveryRegistry,
     system,
-    retryFailed: true,
   });
 });
