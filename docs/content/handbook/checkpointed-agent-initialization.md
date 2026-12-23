@@ -127,10 +127,11 @@ Agent version that imports the current owner rows.
 
 ## From a deadline to a command
 
-1. `enqueueScheduledCommands()` reads the committed schedule and rechecks
-   the installation. One transaction consumes the occurrence matching the
-   command name, resource ID and timestamp and queues the frozen command at
-   the next `pushIndex`. The payload `{ resourceId, dueAt }` preserves the
+1. `enqueueScheduledCommands()` reads the committed local schedule without
+   waiting for more owner changes. The Repo arms recovery before writing.
+   One transaction rechecks the active installation, consumes the occurrence
+   matching the command name, resource ID and timestamp, and queues the frozen
+   command at the next `pushIndex`. The payload `{ resourceId, dueAt }` preserves the
    original timestamp even when the alarm fires late.
 2. The Agent submits the command in producer order to
    `AggregateChain.admitFromAggregateAgentNode` or
@@ -138,9 +139,31 @@ Agent version that imports the current owner rows.
    same command and `pushIndex` on retry. A new occurrence gets its own
    position even if its payload matches an earlier one.
 3. A matching `agentVersion` and covering `acknowledgedPushIndex` allow the
-   Agent to clear the delivery. [Admission](/handbook/command-lifecycle#admit-an-agent-command)
+   AgentRepo to clear covered deliveries from that installation. A malformed
+   reply, a different version or a checkpoint behind the submitted position
+   leaves the outbox intact. [Admission](/handbook/command-lifecycle#admit-an-agent-command)
    leaves the projected row unchanged. The Agent receives no execution
    callback. Its projection changes when the owner publishes evaluated work.
+
+## When admission rejects a command
+
+A definitive rejection, such as an invalid grant or payload, blocks the
+entire Agent installation. Skipping the rejected `pushIndex` would leave a
+gap in producer order. The AgentRepo stops incoming changes, consumption
+and delivery. It retains the frozen outbox and records
+`initializationState.admissionFailure` with the owner and Agent identities,
+submitted command name, resource ID, rejected `pushIndex` and error. If
+the payload lacks a readable resource ID, the diagnostic records `null`
+for that field. The AgentRepo logs the same details and retries retirement
+of the exact owner VersionChain subscription.
+
+If a live `dueAt` failure already stopped input, both diagnostics survive.
+Eviction and same-version deployment preserve the halt. A higher Agent
+version starts fresh. Removal discards the local work.
+
+An unavailable release or a lost reply leaves the same delivery pending
+for retry. A refusal during execution after admission is an ordinary owner
+`outcome`. It neither stops the Agent nor requeues the command.
 
 ## When a deadline races a change
 

@@ -3,7 +3,6 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { serviceAgentRepoDbConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoDbConfig';
 import { advanceDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
 import { EvaluatedServiceCommandSchema } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
-import { and, asc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -21,13 +20,11 @@ const { schema, tables } = serviceAgentRepoDbConfig;
 
 /** Adapt the existing Service checkpoint, page and frozen delivery formats. */
 export function makeServiceAgentRuntime<E, R>(
-  props: IAgentRuntimeProps<E, R> & {
+  props: IAgentRuntimeProps<E, R, IDelivery> & {
     agentRelease: IServiceAgentRelease | undefined;
-    admit(delivery: IDelivery): Effect.Effect<void, E, R>;
   },
 ) {
-  const { admit, ...runtime } = props;
-  const { db, agentRelease } = runtime;
+  const { db, agentRelease } = props;
   const source =
     agentRelease === undefined
       ? undefined
@@ -35,7 +32,7 @@ export function makeServiceAgentRuntime<E, R>(
           agentVersion: agentRelease.agentVersion,
           serviceVersion: agentRelease.serviceVersion,
         };
-  const storage: IAgentStorage<ISource, R> = {
+  const storage: IAgentStorage<ISource, IDelivery> = {
     readHead: (connection = db) => {
       const rows = connection.select().from(schema.materializationHead).all();
       if (rows.length > 1) {
@@ -57,34 +54,8 @@ export function makeServiceAgentRuntime<E, R>(
       tx.delete(schema.materializationHead).run();
       tx.delete(schema.commandDeliveryOutbox).run();
     },
-    hasPending: (connection = db) =>
-      connection
-        .select({ pushIndex: schema.commandDeliveryOutbox.pushIndex })
-        .from(schema.commandDeliveryOutbox)
-        .get() !== undefined,
-    drain: Effect.fn(function* (agentVersion: number) {
-      const through =
-        db.select().from(schema.producerPosition).get()?.lastPushIndex ?? 0;
-      for (;;) {
-        const stored = db
-          .select()
-          .from(schema.commandDeliveryOutbox)
-          .where(eq(schema.commandDeliveryOutbox.agentVersion, agentVersion))
-          .orderBy(asc(schema.commandDeliveryOutbox.pushIndex))
-          .get();
-        if (stored === undefined || stored.pushIndex > through) return;
-        const delivery = yield* tables.commandDeliveryOutbox.decodeRow(stored);
-        yield* admit(delivery);
-        db.delete(schema.commandDeliveryOutbox)
-          .where(
-            and(
-              eq(schema.commandDeliveryOutbox.pushIndex, delivery.pushIndex),
-              eq(schema.commandDeliveryOutbox.agentVersion, agentVersion),
-            ),
-          )
-          .run();
-      }
-    }),
+    outbox: schema.commandDeliveryOutbox,
+    decodeDelivery: row => tables.commandDeliveryOutbox.decodeRow(row),
     enqueue: Effect.fn(function* (tx, binding, input) {
       const pushIndex = allocateAgentPushIndex(tx);
       const encoded = yield* tables.commandDeliveryOutbox.encodeRow({
@@ -122,5 +93,5 @@ export function makeServiceAgentRuntime<E, R>(
         })),
       ),
   };
-  return makeAgentRuntime({ ...runtime, source, storage });
+  return makeAgentRuntime({ ...props, source, storage });
 }

@@ -1,6 +1,10 @@
 import { ensureZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
+import type {
+  AggregateAgentProjectionKeySchema,
+  ServiceAgentProjectionKeySchema,
+} from '../agentSubscriptions/agentSubscriptions.js';
 import type { aggregateAgentRepoDbConfig } from '../AggregateAgentRepo/aggregateAgentRepoDbConfig.js';
 import type { serviceAgentRepoDbConfig } from '../ServiceAgentRepo/serviceAgentRepoDbConfig.js';
 
@@ -10,6 +14,9 @@ export type IExpectedAgentInstallation = Readonly<
   } & ({ aggregateVersion: number } | { serviceVersion: number })
 > | null;
 
+export type IAgentProjectionKey =
+  | typeof AggregateAgentProjectionKeySchema.Type
+  | typeof ServiceAgentProjectionKeySchema.Type;
 export type IAgentDelivery =
   | typeof aggregateAgentRepoDbConfig.tables.commandDeliveryOutbox.codec.Type
   | typeof serviceAgentRepoDbConfig.tables.commandDeliveryOutbox.codec.Type;

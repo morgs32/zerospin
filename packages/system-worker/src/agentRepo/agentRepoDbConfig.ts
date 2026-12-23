@@ -27,6 +27,26 @@ const AgentInputFailureSchema = Schema.Union([
   }),
 ]);
 
+// Invalid names and unreadable payloads must not prevent the halt from committing.
+const admissionFailureFields = {
+  commandName: Schema.String,
+  resourceId: Schema.NullOr(Schema.NonEmptyString),
+  pushIndex: Schema.Int,
+  code: Schema.NonEmptyString,
+  message: Schema.String,
+};
+const AgentAdmissionFailureSchema = Schema.Union([
+  Schema.Struct({
+    ...AggregateAgentProjectionKeySchema.fields,
+    ...admissionFailureFields,
+  }),
+  Schema.Struct({
+    ...ServiceAgentProjectionKeySchema.fields,
+    ...admissionFailureFields,
+  }),
+]);
+
+export type IAgentAdmissionFailure = typeof AgentAdmissionFailureSchema.Type;
 export type IAgentInputFailure = typeof AgentInputFailureSchema.Type;
 
 /** Fixed initialization and producer bookkeeping shared by both Agent execution Repos. */
@@ -51,6 +71,10 @@ export const agentRepoDbConfig = makeDbConfig({
         error: primitives.text({ nullable: true }),
         inputFailure: primitives.json({
           schema: AgentInputFailureSchema,
+          nullable: true,
+        }),
+        admissionFailure: primitives.json({
+          schema: AgentAdmissionFailureSchema,
           nullable: true,
         }),
         retirementPending: primitives.boolean(),

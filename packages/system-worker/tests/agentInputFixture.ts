@@ -5,7 +5,10 @@ import type {
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { runInDurableObject } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
+import { vi } from 'vitest';
 
 import type { IFanoutDelivery } from '../src/makeFanoutQueue/makeFanoutQueue.ts';
 
@@ -41,6 +44,36 @@ export function agentInputFixture<
         rows: db.all(sql`SELECT * FROM __agent_view_agentReservation`),
         staged: db.select().from(schema.importResources).all(),
       })),
+    // Pause after the candidate was read, before acquiring the alarm scheduling
+    // permit. A live owner command can now win the race to commit.
+    async pauseEnqueue() {
+      const gate = 'agent-test/before-enqueue';
+      await env.BUCKET.put(gate, 'armed');
+      await runInDurableObject(repo, ({ wakeRegistry }) => {
+        const commit = wakeRegistry.commitWithRecovery;
+        vi.spyOn(wakeRegistry, 'commitWithRecovery').mockImplementationOnce(
+          transaction =>
+            Effect.promise(async () => {
+              await env.BUCKET.put(gate, 'selected');
+              while (await env.BUCKET.head(gate)) await scheduler.wait(20);
+            }).pipe(Effect.andThen(commit(transaction))),
+        );
+      });
+      return {
+        phase: async () => (await env.BUCKET.get(gate))?.text(),
+        resume: () => env.BUCKET.delete(gate),
+      };
+    },
+    rejectDelivery: () =>
+      runInDurableObject(repo, ({ db }) =>
+        db.run(
+          sql`CREATE TRIGGER reject_delivery AFTER INSERT ON commandDeliveryOutbox BEGIN SELECT RAISE(ABORT, 'commit failed'); END`,
+        ),
+      ),
+    restoreDelivery: () =>
+      runInDurableObject(repo, ({ db }) =>
+        db.run(sql`DROP TRIGGER reject_delivery`),
+      ),
     rejectCheckpoint: () =>
       runInDurableObject(repo, ({ db }) =>
         db.run(sql`

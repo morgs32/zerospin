@@ -9,12 +9,14 @@ import { makeZerospinError } from '@zerospin/error';
 import { dropAgentMaterializedTables } from '@zerospin/system-worker/agentRepo/agentMaterializedTables';
 import {
   agentRepoDbConfig,
+  type IAgentAdmissionFailure,
   type IAgentInputFailure,
 } from '@zerospin/system-worker/agentRepo/agentRepoDbConfig';
 import type {
   IAgentDelivery,
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
+import type { aggregateAgentRepoDbConfig } from '@zerospin/system-worker/AggregateAgentRepo/aggregateAgentRepoDbConfig';
 import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
@@ -23,8 +25,9 @@ import type {
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '@zerospin/system-worker/resourceBranch/resourceBranch';
+import type { serviceAgentRepoDbConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoDbConfig';
 import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, lte } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -37,6 +40,7 @@ import {
   makeAgentImport,
   readImportCursor,
 } from './makeAgentImport.js';
+import type { IAgentAdmission } from './readAgentAdmission.js';
 
 export type IAgentHead<SOURCE> = Readonly<{
   source: SOURCE;
@@ -50,11 +54,13 @@ type IAgentEvaluation = (
   index: number;
   nextHash(previousDispositionChainHash: string): string;
 };
-export type IAgentStorage<SOURCE, R> = {
+export type IAgentStorage<SOURCE, DELIVERY> = {
   readHead(connection?: Pick<IDb, 'select'>): IAgentHead<SOURCE> | undefined;
-  hasPending(connection?: Pick<IDb, 'select'>): boolean;
+  outbox:
+    | typeof aggregateAgentRepoDbConfig.schema.commandDeliveryOutbox
+    | typeof serviceAgentRepoDbConfig.schema.commandDeliveryOutbox;
+  decodeDelivery(row: unknown): Effect.Effect<DELIVERY, unknown>;
   discardInstallation(tx: ITx): void;
-  drain(agentVersion: number): Effect.Effect<void, unknown, R>;
   enqueue(
     tx: ITx,
     source: SOURCE,
@@ -73,7 +79,7 @@ export type IAgentStorage<SOURCE, R> = {
 const { schema, tables } = agentRepoDbConfig;
 const { agentDeadlines } = agentScheduleDbConfig.schema;
 
-export type IAgentRuntimeProps<E, R> = {
+export type IAgentRuntimeProps<E, R, DELIVERY> = {
   db: IDb;
   installation: IExpectedAgentInstallation;
   wakeRegistry: IWakeRegistry;
@@ -81,6 +87,7 @@ export type IAgentRuntimeProps<E, R> = {
   checkInstallation(
     installation: IExpectedAgentInstallation,
   ): Effect.Effect<void | number, unknown>;
+  admit(delivery: DELIVERY): Effect.Effect<IAgentAdmission, E, R>;
   activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
   readPage(
     cursor: IResourceBranchCursor | null,
@@ -94,11 +101,16 @@ export type IAgentRuntimeProps<E, R> = {
 };
 
 /** Project committed resources and enqueue due commands in producer order. */
-export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
-  props: IAgentRuntimeProps<E, R> & {
+export function makeAgentRuntime<
+  SOURCE extends { agentVersion: number },
+  E,
+  R,
+  DELIVERY extends IAgentDelivery,
+>(
+  props: IAgentRuntimeProps<E, R, DELIVERY> & {
     agentRelease: IAgentRelease | undefined;
     source: SOURCE | undefined;
-    storage: IAgentStorage<SOURCE, R>;
+    storage: IAgentStorage<SOURCE, DELIVERY>;
   },
 ) {
   const {
@@ -113,9 +125,11 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
     storage,
     wakeRegistry,
     recoveryRegistry,
+    admit,
     retireSubscription,
     inputFailure,
   } = props;
+  const { outbox } = storage;
   const materialization =
     agent === undefined ? undefined : makeAgentViewMaterialization(agent);
   const importer = agent && makeAgentImport(agent);
@@ -131,7 +145,9 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
     );
   const getActiveProducerVersion = (connection: Pick<IDb, 'select'> = db) => {
     const state = readState(connection);
-    return state?.status === 'ready' && isCurrent(state)
+    return state?.status === 'ready' &&
+      state.admissionFailure === null &&
+      isCurrent(state)
       ? state.agentVersion
       : undefined;
   };
@@ -186,6 +202,7 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
       status: nextBinding === null ? 'stopped' : 'initializing',
       error: null,
       inputFailure: null,
+      admissionFailure: null,
       retirementPending: false,
       materializedTables: [],
     });
@@ -273,6 +290,7 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
       status: 'enrolling',
       error: null,
       inputFailure: null,
+      admissionFailure: null,
       retirementPending: false,
       materializedTables: materialization.definitions,
     });
@@ -396,7 +414,7 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
       ) {
         return yield* makeZerospinError('agent-node-checkpoint-conflict');
       }
-      if (state.inputFailure !== null) {
+      if (state.inputFailure !== null || state.admissionFailure !== null) {
         return yield* makeZerospinError('agent-input-stopped');
       }
       if (command.index <= head.index) {
@@ -457,7 +475,7 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
     ) {
       return yield* makeZerospinError('agent-node-initialization-required');
     }
-    if (state.inputFailure !== null) {
+    if (state.inputFailure !== null || state.admissionFailure !== null) {
       return yield* makeZerospinError('agent-input-stopped');
     }
     const { rows, lastIndex } = yield* storage.decodePage(delivery);
@@ -535,6 +553,70 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
       })(db).pipe(wakeRegistry.commitWithRecovery);
     }
   });
+
+  // A rejected position cannot be skipped. Preserve both failures if an
+  // earlier deadline error has already stopped input and retired the cursor.
+  const stopAdmission = makeTx('AgentRepo.stopAdmission')(function* (
+    tx,
+    failure: IAgentAdmissionFailure,
+  ) {
+    if (getActiveProducerVersion(tx) !== failure.agentVersion) return false;
+    const state = yield* tables.initializationState.decodeRow(readState(tx));
+    const stopped = yield* tables.initializationState.encodeRow({
+      ...state,
+      admissionFailure: failure,
+      retirementPending: state.inputFailure === null || state.retirementPending,
+    });
+    tx.update(schema.initializationState).set(stopped).run();
+    return true;
+  });
+
+  const nextDelivery = (agentVersion: number) =>
+    db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.agentVersion, agentVersion))
+      .orderBy(asc(outbox.pushIndex))
+      .get();
+
+  // Admission runs outside the enqueue transaction. Only the Chain's reply
+  // for this installation can retire a prefix of its frozen deliveries.
+  const drain = Effect.fn('AgentRepo.drain')(function* (agentVersion: number) {
+    const through =
+      db.select().from(schema.producerPosition).get()?.lastPushIndex ?? 0;
+    for (;;) {
+      const row = nextDelivery(agentVersion);
+      if (!row || row.pushIndex > through) return;
+      if (
+        !(yield* checkSelectionOrStop()) ||
+        getActiveProducerVersion() !== agentVersion
+      ) {
+        return;
+      }
+      const delivery = yield* storage.decodeDelivery(row);
+      const reply = yield* admit(delivery);
+      if (!('acknowledgedPushIndex' in reply)) {
+        const stopped = yield* stopAdmission(db, reply).pipe(
+          recoveryRegistry.commitWithRecovery,
+        );
+        if (stopped) console.error('[zerospin] Agent admission stopped', reply);
+        return;
+      }
+      if (getActiveProducerVersion() !== agentVersion) return;
+      db.delete(outbox)
+        .where(
+          and(
+            eq(outbox.agentVersion, agentVersion),
+            lte(
+              outbox.pushIndex,
+              Math.min(reply.acknowledgedPushIndex, through),
+            ),
+          ),
+        )
+        .run();
+    }
+  });
+
   /*
    * An enqueue failure must leave previously committed commands deliverable.
    * The alarm reports both failures if delivery also fails.
@@ -551,8 +633,7 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
 
     // 2 — A replacement owns a different producer sequence.
     if (getActiveProducerVersion() !== agentVersion) return;
-    if (!(yield* checkSelectionOrStop())) return;
-    const delivery = yield* Effect.exit(storage.drain(agentVersion));
+    const delivery = yield* Effect.exit(drain(agentVersion));
 
     // 3 — Preserve the original cause even when delivery succeeds.
     if (Exit.isFailure(enqueue)) {
@@ -568,17 +649,19 @@ export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
   });
   wakeRegistry.register('agent', {
     readNextWakeAt: () => {
-      const ready = getActiveProducerVersion() !== undefined;
-      const deadline = ready
-        ? db
-            .select({ dueAt: agentDeadlines.dueAt })
-            .from(agentDeadlines)
-            .where(eq(agentDeadlines.consumed, false))
-            .orderBy(asc(agentDeadlines.dueAt))
-            .get()?.dueAt
-        : undefined;
+      const agentVersion = getActiveProducerVersion();
+      const deadline =
+        agentVersion !== undefined
+          ? db
+              .select({ dueAt: agentDeadlines.dueAt })
+              .from(agentDeadlines)
+              .where(eq(agentDeadlines.consumed, false))
+              .orderBy(asc(agentDeadlines.dueAt))
+              .get()?.dueAt
+          : undefined;
       const retry =
-        pendingInstallation() || (ready && storage.hasPending())
+        pendingInstallation() ||
+        (agentVersion !== undefined && nextDelivery(agentVersion))
           ? Date.now() + 1000
           : undefined;
       return deadline === undefined

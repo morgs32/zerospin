@@ -33,6 +33,7 @@ import { isEqual } from 'es-toolkit';
 
 import { checkAgentInstallation } from './runtime/checkAgentInstallation.js';
 import { makeServiceAgentRuntime } from './runtime/makeServiceAgentRuntime.js';
+import { readAgentAdmission } from './runtime/readAgentAdmission.js';
 
 const getChain = bindRepoNamespace(serviceChainNameUtils, 'SERVICE_CHAIN');
 
@@ -181,7 +182,7 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
               serviceName: this.key.serviceName,
             },
           });
-          const progress = yield* Effect.promise(() =>
+          const envelope = yield* Effect.promise(() =>
             chain.admitFromServiceAgentNode({
               source: {
                 systemId: this.key.systemId,
@@ -191,16 +192,12 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
               pushIndex: delivery.pushIndex,
               command,
             }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-          if (
-            progress.agentVersion !== delivery.agentVersion ||
-            !Number.isSafeInteger(progress.acknowledgedPushIndex) ||
-            progress.acknowledgedPushIndex < delivery.pushIndex
-          ) {
-            return yield* makeZerospinError(
-              'command-delivery-checkpoint-invalid',
-            );
-          }
+          );
+          return yield* readAgentAdmission({
+            envelope,
+            delivery,
+            key: { ...this.#sourceKey, ...this.#subscription },
+          });
         }),
       ),
   });

@@ -1316,6 +1316,27 @@ function agentFixtureCatalog(
   `;
 }
 
+// Exercise the real Chain before altering or withholding its acknowledgement.
+function agentAdmissionReply(prefix: string) {
+  return `
+        if (result.result._tag !== 'Success') return result;
+        if (mode === 'after') throw new Error('admission acknowledgement interrupted');
+        if (!mode) return result;
+        if (mode === 'previous') {
+          result.result.success = await (await env.BUCKET.get('${prefix}/valid-reply')).json();
+          return result;
+        }
+        const progress = result.result.success;
+        await env.BUCKET.put('${prefix}/valid-reply', JSON.stringify(progress));
+        if (mode === 'wrong-version') progress.agentVersion += 1;
+        if (mode === 'short-checkpoint') progress.acknowledgedPushIndex = input.pushIndex - 1;
+        if (mode === 'malformed') result.result.success = null;
+        if (mode === 'fractional') progress.acknowledgedPushIndex += 0.5;
+        if (mode === 'unexpected-field') progress.unexpected = true;
+        return result;
+  `;
+}
+
 function serviceAgentRootFaults() {
   return `
     import { env } from 'cloudflare:workers';
@@ -1336,17 +1357,7 @@ function serviceAgentRootFaults() {
         const mode = await fault?.text();
         if (mode === 'before') throw new Error('admission unavailable');
         const result = await super.admitFromServiceAgentNode(input);
-        if (result.result._tag === 'Success' && (mode === 'wrong-version' || mode === 'short-checkpoint')) {
-          await env.BUCKET.put('service-agent-test/valid-reply', JSON.stringify(result.result.success));
-          return { ...result, result: { _tag: 'Success', success: {
-            agentVersion: mode === 'wrong-version' ? input.command.agentVersion + 1 : input.command.agentVersion,
-            acknowledgedPushIndex: mode === 'short-checkpoint' ? input.pushIndex - 1 : input.pushIndex,
-          } } };
-        }
-        if (mode === 'after' && result.result._tag === 'Success') {
-          throw new Error('admission acknowledgement interrupted');
-        }
-        return result;
+        ${agentAdmissionReply('service-agent-test')}
       }
     }
   `;
@@ -1389,18 +1400,7 @@ function aggregateAgentRootFaults() {
         const mode = await (await env.BUCKET.get('aggregate-agent-test/admission-fault'))?.text();
         if (mode === 'before') throw new Error('admission unavailable');
         const result = await super.admitFromAggregateAgentNode(input);
-        if (result.result._tag === 'Success' && (mode === 'wrong-version' || mode === 'short-checkpoint')) {
-          await env.BUCKET.put('aggregate-agent-test/valid-reply', JSON.stringify(result.result.success));
-          return { ...result, result: { _tag: 'Success', success: {
-            agentVersion: mode === 'wrong-version' ? input.command.agentVersion + 1 : input.command.agentVersion,
-            acknowledgedPushIndex: mode === 'short-checkpoint' ? input.pushIndex - 1 : input.pushIndex,
-          } } };
-        }
-        if (result.result._tag === 'Success' &&
-            await env.BUCKET.head('aggregate-agent-test/lose-admission-reply')) {
-          throw new Error('lost admission reply');
-        }
-        return result;
+        ${agentAdmissionReply('aggregate-agent-test')}
       }
 
       async activateAgentVersion(input) {
@@ -1841,6 +1841,17 @@ async function bundleTestWorker(
                   ${options.agentOwner}VersionChain as ReleaseHistory,
                 } from 'pinned-owner';
                 export class ${options.agentOwner}VersionRepo extends OwnerRepo {
+                  get ${options.agentOwner === 'Aggregate' ? 'finalizeCommandSubscriber' : 'executeCommandSubscriber'}() {
+                    const subscriber = super.${options.agentOwner === 'Aggregate' ? 'finalizeCommandSubscriber' : 'executeCommandSubscriber'};
+                    return new class extends RpcTarget {
+                      async receive(input) {
+                        if (await env.BUCKET.head('agent-test/pause-execution')) {
+                          throw new Error('Agent test paused owner execution');
+                        }
+                        return subscriber.receive(input);
+                      }
+                    }();
+                  }
                   async readPage(cursor, minimumIndex) {
                     const mode = await (await env.BUCKET.get('agent-test/import'))?.text();
                     if (mode === 'interrupt' && cursor !== null) {
@@ -1952,8 +1963,19 @@ async function bundleTestWorker(
                 }
               }
               `
-                  : options?.observeServiceReplayFrom !== undefined
+                  : options?.agentOwner === 'Service'
                     ? `
+                      export default class extends OwnerReleaseWorker {
+                        async validateServiceAdmission(systemId, command) {
+                          if (await env.BUCKET.head('agent-test/unavailable')) {
+                            throw new Error('Owner validation unavailable');
+                          }
+                          return super.validateServiceAdmission(systemId, command);
+                        }
+                      }
+                    `
+                    : options?.observeServiceReplayFrom !== undefined
+                      ? `
                         import { observeReplayFixture } from ${JSON.stringify(options.observeServiceReplayFrom)};
                         export default class extends OwnerReleaseWorker {
                           async fetch(request) {
@@ -1961,7 +1983,7 @@ async function bundleTestWorker(
                           }
                         }
                       `
-                    : 'export default OwnerReleaseWorker;'
+                      : 'export default OwnerReleaseWorker;'
               }
             `,
             resolveDir: process.cwd(),
