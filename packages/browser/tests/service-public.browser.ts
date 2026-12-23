@@ -23,8 +23,10 @@ import {
   observeHostRecovery,
   setHostTicketsHeld,
   verifyLiveHostClean,
+  waitForHostClose,
   waitForHostNamespaceWait,
 } from './aggregate-host.browser.ts';
+import { waitForReplica } from './aggregate-public.browser.ts';
 import {
   inspectServiceHost,
   installServiceRecoveryBackend,
@@ -129,17 +131,7 @@ export async function runServicePublicDefinitionRefusal(
   if (databases.some(database => database.name === namespace)) {
     throw new Error('Mismatched public Service opened its Node storage');
   }
-  const closing = new AbortController();
-  const cleanupTimeout = setTimeout(() => closing.abort(), 10000);
-  try {
-    await navigator.locks.request(
-      `${namespace}:lifetime`,
-      { mode: 'exclusive', signal: closing.signal },
-      () => undefined,
-    );
-  } finally {
-    clearTimeout(cleanupTimeout);
-  }
+  await waitForHostClose(namespace);
   const remainingLocks = await navigator.locks.query();
   if (
     [...(remainingLocks.held ?? []), ...(remainingLocks.pending ?? [])].some(
@@ -187,44 +179,18 @@ function readPublicService(session: IServicePublicSession) {
 function waitForServiceCoverage(
   session: IServicePublicSession,
   nodeId: string,
-  requireAdmission = false,
 ) {
-  return new Promise<void>((resolve, reject) => {
-    let unsubscribe: () => void = () => undefined;
-    const timeout = setTimeout(() => {
-      unsubscribe();
-      reject(
-        new Error('Timed out waiting for public Service command coverage'),
-      );
-    }, 10000);
-    const changed = () => {
-      const state = session.store.getState();
-      if (state.status === 'failed') {
-        clearTimeout(timeout);
-        unsubscribe();
-        reject(state.failure);
-        return;
-      }
-      if (state.initialized === null) return;
-      const row = state.initialized.db
-        .select()
-        .from(state.initialized.schema.commands)
-        .get();
-      if (
-        row?.nodeId === nodeId &&
-        row.nodeIndex === 1 &&
-        row.pushIndex === 1 &&
-        row.inverseOperations === null &&
-        state.nodeState?.nodeIndex === 1 &&
-        (!requireAdmission || state.nodeState.admittedThroughPushIndex === 1)
-      ) {
-        clearTimeout(timeout);
-        unsubscribe();
-        resolve();
-      }
-    };
-    unsubscribe = session.store.subscribe(changed);
-    changed();
+  return waitForReplica(session, () => {
+    const { initialized, nodeState } = session.store.getState();
+    if (!initialized) return false;
+    const row = initialized.db.select().from(initialized.schema.commands).get();
+    return (
+      row?.nodeId === nodeId &&
+      row.nodeIndex === 1 &&
+      row.pushIndex === 1 &&
+      row.inverseOperations === null &&
+      nodeState?.nodeIndex === 1
+    );
   });
 }
 
@@ -435,9 +401,9 @@ export async function runServicePublicStorageRefusal(
     const state = session.store.getState();
     if (
       !isZerospinError(failure) ||
-      failure.code !== 'node-storage-reset-required' ||
+      failure.code !== 'node-storage-upgrade-newer' ||
       state.status !== 'failed' ||
-      state.failure?.code !== 'node-storage-reset-required' ||
+      state.failure?.code !== 'node-storage-upgrade-newer' ||
       state.initialized !== null ||
       initializedCalls !== 0
     ) {
@@ -448,17 +414,7 @@ export async function runServicePublicStorageRefusal(
   } finally {
     unsubscribe();
     await session.dispose();
-    const closing = new AbortController();
-    const cleanupTimeout = setTimeout(() => closing.abort(), 10000);
-    try {
-      await navigator.locks.request(
-        `${prepared.namespace}:lifetime`,
-        { mode: 'exclusive', signal: closing.signal },
-        () => undefined,
-      );
-    } finally {
-      clearTimeout(cleanupTimeout);
-    }
+    await waitForHostClose(prepared.namespace);
   }
   const after = await inspectServiceHost(prepared);
   if (JSON.stringify(after) !== JSON.stringify(before)) {
@@ -467,7 +423,7 @@ export async function runServicePublicStorageRefusal(
     );
   }
   return {
-    code: 'node-storage-reset-required',
+    code: 'node-storage-upgrade-newer',
     initializedCalls,
     version: after.version[0]?.[0],
     storageUnchanged: true,
@@ -603,13 +559,7 @@ export async function verifyServicePublicRecovery(
       if (!failed || first.store.getState().status !== 'failed') {
         throw new Error('Exhausted Service recovery did not become terminal');
       }
-      await observed.waitFor(
-        () =>
-          observed.events.filter(event => event.type === 'resume').length >= 3,
-      );
-      const firstResumes = observed.events.filter(
-        event => event.type === 'resume',
-      ).length;
+      const firstResumes = await observed.waitForResumes(3);
       if (firstResumes !== 3) {
         throw new Error(
           'Service recovery exceeded one preserving and one fresh attempt',
@@ -621,17 +571,11 @@ export async function verifyServicePublicRecovery(
         () => true,
         () => false,
       );
-      await observed.waitFor(
-        () =>
-          observed.events.filter(event => event.type === 'resume').length >
-          firstResumes,
-      );
-      const resumes = observed.events.filter(
-        event => event.type === 'resume',
-      ).length;
-      // Each owner gets its initial connection, one preserving repair and one fresh fallback.
-      // The retry backend accepts the next owner on its initial connection.
+      // Only the retry backend accepts the next owner on its first connection.
       const expectedAdditionalResumes = mode === 'retry' ? 1 : 3;
+      const resumes = await observed.waitForResumes(
+        firstResumes + expectedAdditionalResumes,
+      );
       if (resumes - firstResumes !== expectedAdditionalResumes) {
         throw new Error('Fresh Service attempt looped recovery');
       }
@@ -661,29 +605,10 @@ export async function verifyServicePublicRecovery(
             event.pushIndex === 1,
         ),
       );
-      await new Promise<void>((resolve, reject) => {
-        let stop: () => void = () => undefined;
-        const finish = (error?: unknown) => {
-          clearTimeout(timeout);
-          stop();
-          if (error === undefined) resolve();
-          else reject(error);
-        };
-        const timeout = setTimeout(
-          () =>
-            finish(
-              new Error('Service admission acknowledgement did not arrive'),
-            ),
-          10000,
-        );
-        const changed = () => {
-          const state = first.store.getState();
-          if (state.status === 'failed') finish(state.failure);
-          else if (state.nodeState?.admittedThroughPushIndex === 1) finish();
-        };
-        stop = first.store.subscribe(changed);
-        changed();
-      });
+      await waitForReplica(
+        first,
+        () => first.store.getState().nodeState?.admittedThroughPushIndex === 1,
+      );
       if (notices.length !== 0) {
         throw new Error('Lossless Service repair emitted a warning');
       }
@@ -837,11 +762,7 @@ export async function verifyServicePublicDiscovery(
     }
     await waitForServiceCoverage(first, nodeId);
     await first.dispose();
-    await navigator.locks.request(
-      `${namespace}:lifetime`,
-      { mode: 'exclusive' },
-      () => undefined,
-    );
+    await waitForHostClose(namespace);
     await retained.initialize();
     await observed.waitFor(() => requests().tickets === 2);
     const reopened = readPublicService(retained);
@@ -940,7 +861,9 @@ export async function verifyServiceHostIdentityIsolation(
         () => false,
         () => true,
       )) ||
-      rejected.store.getState().initialized !== null
+      rejected.store.getState().initialized !== null ||
+      rejected.store.getState().failure?.code !==
+        'node-authentication-identity-mismatch'
     ) {
       throw new Error(
         'An existing Service provider authenticated a mismatching attachment',

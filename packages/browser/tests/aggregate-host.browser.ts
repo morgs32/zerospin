@@ -265,7 +265,7 @@ export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
 
 export async function prepare(
   runId: string,
-  apiUrl = 'https://plan234-host.invalid',
+  apiUrl = `https://plan283-production-host-${runId}.invalid`,
   seedCounter = true,
 ) {
   const aggregateId = `host-${runId}`;
@@ -378,12 +378,17 @@ export type IAggregateHostPrepared = Awaited<ReturnType<typeof prepare>>;
 /** Give only a newly seeded fixture an unsupported, nonzero schema stamp. */
 export async function prepareAggregateSchemaRefusal(uniqueRunId: string) {
   const prepared = await prepare(uniqueRunId);
-  const lease = makeNodeNamespaceLease(prepared.namespace);
+  await stampNewerSchema(prepared.namespace);
+  return prepared;
+}
+
+export async function stampNewerSchema(namespace: string) {
+  const lease = makeNodeNamespaceLease(namespace);
   let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
   try {
     await lease.ready;
     storage = await openWaSqliteNodeStorage({
-      namespace: prepared.namespace,
+      namespace,
       sqliteWasmUrl,
       create: false,
     });
@@ -394,7 +399,6 @@ export async function prepareAggregateSchemaRefusal(uniqueRunId: string) {
       namespace: lease,
     });
   }
-  return prepared;
 }
 
 export function input(
@@ -676,7 +680,7 @@ export function installHostRecoveryTransport(props: {
     }
     if (
       label.startsWith('plan283-production-upgrade-') &&
-      (await (await caches.open('zerospin-test-offline')).match(url.origin))
+      (await migrationOffline(url.origin))
     ) {
       throw new TypeError('Failed to fetch');
     }
@@ -999,6 +1003,13 @@ export function observeHostRecovery(apiUrl: string) {
   return {
     events,
     allEvents,
+    async waitForResumes(minimum: number) {
+      // BroadcastChannel may deliver the last resume after initialize settles.
+      const count = () =>
+        events.filter(event => event.type === 'resume').length;
+      await this.waitFor(() => count() >= minimum);
+      return count();
+    },
     waitFor(predicate: () => boolean, timeoutMs = 10_000) {
       if (predicate()) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
@@ -1026,7 +1037,7 @@ export function observeHostRecovery(apiUrl: string) {
   };
 }
 
-const previousDevHistory = {
+export const previousDevHistory = {
   systemId: 'host-fixture',
   id: '5db721d1-a567-4ff7-8274-0f55a03a16e2',
   replaced: [],
@@ -1063,55 +1074,61 @@ export function hostCommandAssignments(authoredName: string) {
   };
 }
 
-export function installAggregateRecoveryBackend(
-  finalize: boolean | 'retry-final' = false,
-) {
-  const registered = new Set<string>();
-  let firstSnapshot = true;
-  let registrationRaced = false;
-  const nextCleanHistory = {
-    ...cleanDevHistory,
-    id: '0df14e4a-77e3-4c3b-839d-d673d9b6c40a',
-    replaced: [...cleanDevHistory.replaced, cleanDevHistory.id],
-  };
-  class Session extends RpcTarget {
-    constructor(
-      readonly claims: typeof definition.claimsSchema.Type,
-      readonly environment: 'dev' | 'production',
-      readonly observation: IHostBackendObservation,
-      readonly localReset: boolean,
-    ) {
-      super();
-    }
+export function waitForHostClose(namespace: string) {
+  return navigator.locks.request(
+    `${namespace}:lifetime`,
+    { mode: 'exclusive', signal: AbortSignal.timeout(10000) },
+    () => undefined,
+  );
+}
 
-    registerNode(input: {
-      args: readonly [
-        {
-          nodeId: string;
-          create: boolean;
-          developmentHistoryId?: string;
-        },
-      ];
-    }) {
-      const { nodeId, create } = input.args[0];
+export type IHostRegistration = {
+  nodeId: string;
+  create: boolean;
+  developmentHistoryId?: string;
+};
+
+type IHostSession = {
+  observation: IHostBackendObservation;
+  localReset: boolean;
+};
+
+export function makeHostHistory() {
+  const registered = new Set<string>();
+  let current = cleanDevHistory;
+  return {
+    metadata(session: IHostSession) {
+      const { observation, localReset } = session;
+      return localReset
+        ? {
+            developmentHistory: observation.historyReplaced()
+              ? current
+              : previousDevHistory,
+          }
+        : {};
+    },
+    register(session: IHostSession, registration: IHostRegistration) {
+      const { observation, localReset } = session;
+      const { nodeId, create, developmentHistoryId } = registration;
+      // A second clean can win after the successor snapshot but before registration.
       if (
         create &&
-        !registrationRaced &&
-        this.observation.raceRegistration() &&
-        input.args[0].developmentHistoryId === cleanDevHistory.id
+        current === cleanDevHistory &&
+        observation.raceRegistration() &&
+        developmentHistoryId === current.id
       ) {
-        // The first successor snapshot was valid, then a second clean won before registration.
-        registrationRaced = true;
+        current = {
+          ...cleanDevHistory,
+          id: '0df14e4a-77e3-4c3b-839d-d673d9b6c40a',
+          replaced: [...cleanDevHistory.replaced, cleanDevHistory.id],
+        };
         registered.clear();
-        this.observation.record({ type: 'registration-raced', nodeId });
+        observation.record({ type: 'registration-raced', nodeId });
       }
-      const currentHistory = registrationRaced
-        ? nextCleanHistory
-        : cleanDevHistory;
       if (
-        this.localReset &&
-        this.observation.historyReplaced() &&
-        input.args[0].developmentHistoryId !== currentHistory.id
+        localReset &&
+        observation.historyReplaced() &&
+        developmentHistoryId !== current.id
       ) {
         return {
           link: null,
@@ -1128,28 +1145,43 @@ export function installAggregateRecoveryBackend(
           },
         };
       }
-      this.observation.record({
+      observation.record({
         type: create ? 'register-new' : 'register-existing',
         nodeId,
       });
-      if (
-        this.localReset &&
-        create &&
-        input.args[0].developmentHistoryId === currentHistory.id
-      ) {
+      if (localReset && create && developmentHistoryId === current.id) {
         registered.add(nodeId);
       }
       return {
         link: null,
         result: {
           _tag: 'Success' as const,
-          success: !this.localReset
+          success: !localReset
             ? 'not-local'
-            : !this.observation.historyReplaced() || registered.has(nodeId)
+            : !observation.historyReplaced() || registered.has(nodeId)
               ? 'registered'
               : 'missing',
         },
       };
+    },
+  };
+}
+
+export function installAggregateRecoveryBackend(finalize = false) {
+  const history = makeHostHistory();
+  let firstSnapshot = true;
+  class Session extends RpcTarget {
+    constructor(
+      readonly claims: typeof definition.claimsSchema.Type,
+      readonly environment: 'dev' | 'production',
+      readonly observation: IHostBackendObservation,
+      readonly localReset: boolean,
+    ) {
+      super();
+    }
+
+    registerNode(input: { args: readonly [IHostRegistration] }) {
+      return history.register(this, input.args[0]);
     }
 
     async getSnapshot(input: { args: readonly [{ nodeId: string }] }) {
@@ -1183,15 +1215,7 @@ export function installAggregateRecoveryBackend(
           _tag: 'Success',
           success: {
             environment: this.environment,
-            ...(this.localReset
-              ? {
-                  developmentHistory: this.observation.historyReplaced()
-                    ? registrationRaced
-                      ? nextCleanHistory
-                      : cleanDevHistory
-                    : previousDevHistory,
-                }
-              : {}),
+            ...history.metadata(this),
             aggregateId: this.claims.aggregateId,
             aggregateName: definition.aggregateName,
             aggregateVersion: definition.aggregateVersion,
@@ -1270,15 +1294,7 @@ export function installAggregateRecoveryBackend(
             ticket: 'fixture',
             claims: this.claims,
             environment: this.environment,
-            ...(this.localReset
-              ? {
-                  developmentHistory: this.observation.historyReplaced()
-                    ? registrationRaced
-                      ? nextCleanHistory
-                      : cleanDevHistory
-                    : previousDevHistory,
-                }
-              : {}),
+            ...history.metadata(this),
             aggregateId: this.claims.aggregateId,
           },
         },
@@ -1341,13 +1357,8 @@ export function installAggregateRecoveryBackend(
       return new Aggregate(this.environment, this.observation, this.localReset);
     }
   }
-  const committed = new Map<
-    string,
-    { nodeId: string; pushIndex: number; final: Record<string, unknown> }
-  >();
   const assignmentFor = hostCommandAssignments(definition.aggregateName);
-  let resumeCount = 0;
-  const restore = installHostRecoveryTransport({
+  return installHostRecoveryTransport({
     gateway: (url, observation) =>
       new Gateway(
         url.hostname.includes('-dev-') ||
@@ -1360,29 +1371,6 @@ export function installAggregateRecoveryBackend(
       ),
     reply(message) {
       if (message.type === 'resume') {
-        resumeCount += 1;
-        if (finalize === 'retry-final' && resumeCount > 1) {
-          const selected = Array.from(
-            committed.values(),
-            ({ nodeId, final, pushIndex }) =>
-              nodeId === message.nodeId ? { ...final, pushIndex } : final,
-          );
-          return [
-            // A replayed final is an exact retry, not a second execution.
-            {
-              type: 'commands',
-              commands: [...selected, ...selected],
-            },
-            {
-              type: 'replay-complete',
-              aggregateIndex: committed.size,
-              dispositionChainHash: committed.size
-                .toString(16)
-                .padStart(64, '0'),
-              outcomeIndex: committed.size,
-            },
-          ];
-        }
         return {
           type: 'replay-complete',
           aggregateIndex: finalize ? (message.aggregateIndex ?? 0) : 0,
@@ -1425,20 +1413,13 @@ export function installAggregateRecoveryBackend(
           deleted: [],
         },
       };
-      if (finalize && !committed.has(id)) {
-        committed.set(id, {
-          nodeId: command.nodeId,
-          pushIndex: command.pushIndex,
-          final,
-        });
-      }
       return [
         {
           type: 'aggregateCommandAdmission',
           admission: { _tag: 'Admitted', id },
           pushIndex: command.pushIndex,
         },
-        ...(finalize === true || (finalize === 'retry-final' && resumeCount > 1)
+        ...(finalize
           ? [
               {
                 type: 'commands',
@@ -1449,7 +1430,6 @@ export function installAggregateRecoveryBackend(
       ];
     },
   });
-  return Object.assign(restore, { committedCount: () => committed.size });
 }
 
 /** Seed only a fresh fixture, then damage its schema or retain one original for recovery. */
@@ -1995,9 +1975,9 @@ export async function verifyBrowserStorageUpgrade(props: {
   let old: IMigrationHost | undefined;
   let current: IMigrationHost | undefined;
   try {
+    await offline.put(backend, new Response('offline'));
     old = await props.old();
     await old.setPushPaused(true);
-    await offline.put(backend, new Response('offline'));
     await old.retain();
     const written = await old.snapshot();
     if (
@@ -2145,11 +2125,20 @@ export async function verifyBrowserStorageUpgrade(props: {
   }
 }
 
+// Use the same offline interval for the tab's admission and the worker's fetches.
+export async function migrationOffline(apiUrl: string) {
+  const offline = await caches.open('zerospin-test-offline');
+  return (await offline.match(new URL(apiUrl).origin)) !== undefined;
+}
+
 export async function connectAggregateMigrationHost(
   prepared: IAggregateHostPrepared,
   workerUrl: string,
 ): Promise<IMigrationHost> {
-  const owner = await connect(prepared, workerUrl);
+  const owner = await connect(prepared, workerUrl, {
+    ...prepared.attachment,
+    offline: await migrationOffline(prepared.request.apiUrl),
+  });
   return {
     retain: () => owner.retain(),
     snapshot: () => owner.api.snapshot({ pendingCommands: [input(prepared)] }),
