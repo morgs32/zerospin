@@ -1,13 +1,9 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "rootDir": ".",
+    "rootDir": "../..",
     "noEmit": true,
-    "paths": {
-      "*": ["./*"],
-      "@/*": ["./src/*"]
-    },
-    "types": ["vite/client", "node", "./src/cloudflare-workers.d.ts"]
+    "allowImportingTsExtensions": true
   },
   "include": [
     "zerospin.config.ts",
