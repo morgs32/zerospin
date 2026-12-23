@@ -690,10 +690,16 @@ describe('Aggregate Session checkpoint recovery', () => {
     },
   ] as const)('refuses a coalesced final with $name', ({ code, change }) =>
     Effect.gen(function* () {
-      const { replica, stage } = yield* openAggregateOrigin();
+      const { replica, initialized } = yield* openAggregateOrigin();
       const { db } = replica;
-      yield* stageAggregateSessionCommandTx(db, stage);
-      yield* stageAggregateSessionCommandTx(db, stage);
+      const increment = {
+        initialized,
+        contractName: 'increment',
+        contract: aggregateIncrement,
+        payload: {},
+      };
+      yield* stageAggregateSessionCommandTx(db, increment);
+      yield* stageAggregateSessionCommandTx(db, increment);
       const installed = yield* installAggregateNodeView({
         ...replica,
         delivery: {
@@ -728,14 +734,20 @@ describe('Aggregate Session checkpoint recovery', () => {
       Effect.gen(function* () {
         // 1 — Both edits are visible before either delivery arrives.
         const queries: string[] = [];
-        const { replica, installed, stage } = yield* openAggregateOrigin(
+        const { replica, installed, initialized } = yield* openAggregateOrigin(
           counterSnapshot,
           {
             logQuery: query => queries.push(query),
           },
         );
         const { db } = replica;
-        const stagedA = yield* stageAggregateSessionCommandTx(db, stage);
+        const increment = {
+          initialized,
+          contractName: 'increment',
+          contract: aggregateIncrement,
+          payload: {},
+        };
+        const stagedA = yield* stageAggregateSessionCommandTx(db, increment);
         const rowA = {
           ...baselineResource,
           amount: 1,
@@ -750,7 +762,7 @@ describe('Aggregate Session checkpoint recovery', () => {
           delta: { upserted: [rowA], deleted: [] },
           commandCoverage: [firstAllocation],
         } as const;
-        const stagedB = yield* stageAggregateSessionCommandTx(db, stage);
+        const stagedB = yield* stageAggregateSessionCommandTx(db, increment);
         const staged = readAggregateReplica(db);
         const [a, b] = staged.commands;
         const reads = yield* trackCounterReads(db);
@@ -1039,13 +1051,7 @@ function openAggregateOrigin(
       db,
       admitted: { ...initial.identity, sessionId },
     });
-    const stage = {
-      initialized,
-      contractName: 'increment',
-      contract: aggregateIncrement,
-      payload: {},
-    };
-    return { replica, installed, stage };
+    return { replica, installed, initialized };
   });
 }
 
@@ -1058,13 +1064,7 @@ function openServiceOrigin(initial: IServiceNodeSnapshot = serviceSnapshot) {
       ...replica,
       delivery: { ...snapshot, ...initial },
     });
-    const stage = {
-      ...replica,
-      contract: serviceIncrement,
-      payload: {},
-      claims: initial.identity.claims,
-    };
-    return { replica, stage };
+    return { replica, claims: initial.identity.claims };
   });
 }
 
@@ -1567,8 +1567,13 @@ describe('Aggregate Session view installation', () => {
     },
   ])('rejects $field before learning its coordinates', ({ changed, code }) =>
     Effect.gen(function* () {
-      const { replica, stage } = yield* openAggregateOrigin();
-      yield* stageAggregateSessionCommandTx(replica.db, stage);
+      const { replica, initialized } = yield* openAggregateOrigin();
+      yield* stageAggregateSessionCommandTx(replica.db, {
+        initialized,
+        contractName: 'increment',
+        contract: aggregateIncrement,
+        payload: {},
+      });
       const before = readAggregateReplica(replica.db);
       const commandCoverage = [{ ...firstAllocation, ...changed }];
       const delivery = {
@@ -1613,11 +1618,17 @@ describe('Aggregate Session view installation', () => {
       Effect.gen(function* () {
         const { node, read } = yield* openAggregate();
         const initial = yield* Effect.promise(() => node.snapshot());
-        const { replica, stage } = yield* openAggregateOrigin(initial);
+        const { replica, initialized } = yield* openAggregateOrigin(initial);
         const { db, definition } = replica;
+        const increment = {
+          initialized,
+          contractName: 'increment',
+          contract: aggregateIncrement,
+          payload: {},
+        };
         let command!: IAggregateNodeCommand;
         yield* stageAggregateSessionCommandTx(db, {
-          ...stage,
+          ...increment,
           onCommandStaged: input => {
             command = input;
           },
@@ -1657,7 +1668,7 @@ describe('Aggregate Session view installation', () => {
         });
 
         // 2 — B is staged while the snapshot covering A is in flight.
-        yield* stageAggregateSessionCommandTx(db, stage);
+        yield* stageAggregateSessionCommandTx(db, increment);
         const before = readAggregateReplica(db);
         const [a, b] = before.commands;
         expect(before.resources).toMatchObject([{ amount: 2 }]);
@@ -1774,16 +1785,22 @@ describe('Aggregate Session view installation', () => {
       Effect.gen(function* () {
         const { node } = yield* openAggregate();
         const initial = yield* Effect.promise(() => node.snapshot());
-        const { replica, stage } = yield* openAggregateOrigin(initial);
+        const { replica, initialized } = yield* openAggregateOrigin(initial);
         const { db } = replica;
         const staged: IAggregateNodeCommand[] = [];
-        const input = {
-          ...stage,
+        const increment = {
+          initialized,
+          contractName: 'increment',
+          contract: aggregateIncrement,
+          payload: {},
+        };
+        const capturedIncrement = {
+          ...increment,
           onCommandStaged: (command: IAggregateNodeCommand) =>
             staged.push(command),
         };
-        yield* stageAggregateSessionCommandTx(db, input);
-        yield* stageAggregateSessionCommandTx(db, input);
+        yield* stageAggregateSessionCommandTx(db, capturedIncrement);
+        yield* stageAggregateSessionCommandTx(db, capturedIncrement);
         const a = staged[0]!;
         const b = staged[1]!;
         const originalB = readAggregateReplica(db).commands[1];
@@ -1846,7 +1863,7 @@ describe('Aggregate Session view installation', () => {
           discardPending: true,
         });
         expect(readAggregateReplica(db).commands).toEqual([]);
-        const next = yield* stageAggregateSessionCommandTx(db, stage);
+        const next = yield* stageAggregateSessionCommandTx(db, increment);
         expect(next.sessionIndex).toBe(3);
         expect(next).not.toHaveProperty('id');
       }).pipe(withIds),
@@ -2042,8 +2059,13 @@ describe('Service Session view installation', () => {
     },
   ])('rejects $field before learning its coordinates', ({ changed, code }) =>
     Effect.gen(function* () {
-      const { replica, stage } = yield* openServiceOrigin();
-      yield* stageServiceSessionCommandTx(stage);
+      const { replica, claims } = yield* openServiceOrigin();
+      yield* stageServiceSessionCommandTx({
+        ...replica,
+        claims,
+        contract: serviceIncrement,
+        payload: {},
+      });
       const before = readServiceReplica(replica.db);
       const commandCoverage = [{ ...firstAllocation, ...changed }];
       const delivery = {
@@ -2072,9 +2094,15 @@ describe('Service Session view installation', () => {
       Effect.gen(function* () {
         const { node, read } = yield* openService();
         const initial = yield* Effect.promise(() => node.snapshot());
-        const { replica, stage } = yield* openServiceOrigin(initial);
+        const { replica, claims } = yield* openServiceOrigin(initial);
         const { db, definition } = replica;
-        const { command } = yield* stageServiceSessionCommandTx(stage);
+        const increment = {
+          ...replica,
+          claims,
+          contract: serviceIncrement,
+          payload: {},
+        };
+        const { command } = yield* stageServiceSessionCommandTx(increment);
         const staged = readServiceReplica(db);
         expect(staged.commands).toMatchObject([
           { ...unallocated, serviceIndex: null },
@@ -2110,7 +2138,7 @@ describe('Service Session view installation', () => {
         });
 
         // 2 — B is staged while the snapshot covering A is in flight.
-        yield* stageServiceSessionCommandTx(stage);
+        yield* stageServiceSessionCommandTx(increment);
         const before = readServiceReplica(db);
         const [a, b] = before.commands;
         expect(before.resources).toMatchObject([{ amount: 2 }]);
@@ -2227,10 +2255,16 @@ describe('Service Session view installation', () => {
       Effect.gen(function* () {
         const { node } = yield* openService();
         const initial = yield* Effect.promise(() => node.snapshot());
-        const { replica, stage } = yield* openServiceOrigin(initial);
+        const { replica, claims } = yield* openServiceOrigin(initial);
         const { db } = replica;
-        const { command: a } = yield* stageServiceSessionCommandTx(stage);
-        const { command: b } = yield* stageServiceSessionCommandTx(stage);
+        const increment = {
+          ...replica,
+          claims,
+          contract: serviceIncrement,
+          payload: {},
+        };
+        const { command: a } = yield* stageServiceSessionCommandTx(increment);
+        const { command: b } = yield* stageServiceSessionCommandTx(increment);
         const originalB = readServiceReplica(db).commands[1];
         yield* Effect.promise(() => node.accept(a));
         yield* Effect.promise(() =>
@@ -2291,7 +2325,7 @@ describe('Service Session view installation', () => {
           discardPending: true,
         });
         expect(readServiceReplica(db).commands).toEqual([]);
-        const { command } = yield* stageServiceSessionCommandTx(stage);
+        const { command } = yield* stageServiceSessionCommandTx(increment);
         expect(command).toMatchObject({
           sessionIndex: 3,
           id: null,

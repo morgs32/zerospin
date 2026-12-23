@@ -943,7 +943,7 @@ describeSystem?.('Native typed SystemApi', () => {
     );
     expect(fetch).toHaveBeenCalledTimes(2);
   });
-  it('refuses a malformed HTTP method input before reading the Aggregate', async () => {
+  it('rejects malformed Aggregate API input over HTTP', async () => {
     await initializeApi();
     routeHttp();
     const api = createServerClient({
@@ -953,7 +953,7 @@ describeSystem?.('Native typed SystemApi', () => {
     // @ts-expect-error Exercise server input decoding with a mismatched wire payload.
     await expect(api.countReservations(0)).rejects.toThrow(/all/);
   });
-  it('withholds both Aggregate and Service reads for a publishable key', async () => {
+  it('rejects a publishable key for Aggregate and Service HTTP methods', async () => {
     await initializeApi();
     routeHttp();
     const client = createServerClient({ url, secretKey: 'pk_dev' });

@@ -1487,12 +1487,12 @@ it('refuses an oversized Node page before advancing the producer', async () => {
 });
 
 it.each([
-  { field: 'source System', source: { systemId: 'sys_other' } },
-  { field: 'source name', source: { aggregateName: 'other' } },
-  { field: 'source ID', source: { aggregateId: 'acc_other' } },
-  { field: 'command name', command: { aggregateName: 'other' } },
-  { field: 'command ID', command: { aggregateId: 'acc_other' } },
-  { field: 'Agent name', command: { agentName: 'other' } },
+  { field: 'source.systemId', source: { systemId: 'sys_other' } },
+  { field: 'source.aggregateName', source: { aggregateName: 'other' } },
+  { field: 'source.aggregateId', source: { aggregateId: 'acc_other' } },
+  { field: 'command.aggregateName', command: { aggregateName: 'other' } },
+  { field: 'command.aggregateId', command: { aggregateId: 'acc_other' } },
+  { field: 'command.agentName', command: { agentName: 'other' } },
   { field: 'grant', code: 'command-admission-grant-invalid' },
 ])(
   'refuses a mismatched Aggregate Agent $field',

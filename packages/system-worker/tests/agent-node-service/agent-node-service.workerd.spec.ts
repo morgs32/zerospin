@@ -1350,7 +1350,12 @@ it('resumes a Service Agent with a frozen delivery and a future wake', async () 
   expect(await state()).toEqual(installed);
   await env.BUCKET.delete(admissionFault);
   await clearRootInputs('admission');
-  await initialize(2);
+  expect((await node().initialize()).result).toMatchObject({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
+  await node().onAlarm();
   expect(await readRootInputs<IAdmission>('admission')).toEqual([offered]);
   expect(await state()).toMatchObject({
     initialization: installed.initialization,
@@ -1437,7 +1442,12 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   expect(published.pending).toEqual(frozen.pending);
   await env.BUCKET.delete(admissionFault);
   await clearRootInputs('admission');
-  await initialize(2);
+  expect((await node().initialize()).result).toMatchObject({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(await readRootInputs<IAdmission>('admission')).toEqual([]);
+  await node().onAlarm();
   expect(await readRootInputs<IAdmission>('admission')).toEqual([offered]);
   const resumed = await state();
   expect(resumed.initialization).toEqual(frozen.initialization);

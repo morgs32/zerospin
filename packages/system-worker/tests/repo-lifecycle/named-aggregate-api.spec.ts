@@ -279,6 +279,20 @@ describe('Named Aggregate reads', () => {
       }),
   );
 
+  it.effect(
+    'rejects malformed input before pinning or reading the Aggregate',
+    () =>
+      Effect.gen(function* () {
+        const { props, isMember } = yield* membership;
+        const api = makeReleaseApi(props);
+        yield* Effect.promise(() =>
+          expect(api.isMember!({ userId: 0 })).rejects.toThrow(/userId/),
+        );
+        expect(registerReleaseUse).not.toHaveBeenCalled();
+        expect(isMember).not.toHaveBeenCalled();
+      }),
+  );
+
   it.effect('preserves a returned refusal and releases its pin', () =>
     Effect.gen(function* () {
       const { api, refusal } = yield* membership;
