@@ -1,4 +1,3 @@
-import { expectTypeOf } from '@effect/vitest';
 /** Compile only: accepted example calls and intentional misuse never execute. */
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
@@ -65,7 +64,6 @@ import {
 import { aggregateRelease } from '../../../examples/tic-tac-toe/src/gameAggregateReleaseV1.ts';
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
 
-import { acknowledgeV1 } from './fixtures/receipts/acknowledgeV1.ts';
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
 import { receiptsServiceReleaseV1 } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
 import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
@@ -73,10 +71,13 @@ import {
   recordReceiptDelivery,
   sendExternalReceiptV1,
 } from './fixtures/receipts/sendExternalReceiptV1.ts';
+import { completeLookupV1 } from './fixtures/service-api-dependencies/completeLookupV1.ts';
 
 class ReleasePolicy extends Context.Service<ReleasePolicy, boolean>()(
   'ReleasePolicy',
 ) {}
+
+type ICart = { id: `crt_${string}`; items: { quantity: number }[] };
 
 export function ownerReleaseLayerExamples() {
   const publish = makeAggregateContractRelease(
@@ -84,9 +85,7 @@ export function ownerReleaseLayerExamples() {
     {
       version: 1,
       payload: {},
-      guard: Effect.fn(function* () {
-        yield* ReleasePolicy;
-      }),
+      guard: () => Effect.asVoid(ReleasePolicy),
     },
   );
   const aggregate = defineAggregate({ name: 'publication' });
@@ -101,7 +100,7 @@ export function ownerReleaseLayerExamples() {
   const receipts = defineService({ name: 'receipts' });
   const serviceRelease = {
     version: 1,
-    models: {},
+    models: { receipt: receiptV1 },
     contracts: { recordReceiptDelivery },
     external: { sendExternalReceipt: sendExternalReceiptV1 },
   };
@@ -115,7 +114,8 @@ export function ownerReleaseLayerExamples() {
   });
 }
 
-export function inheritedServiceActorGuardExamples() {
+export function serviceActorAuthorizationExamples() {
+  const { models } = userAggregateReleaseV1;
   const read = makeServiceContractRelease(defineServiceContract('read'), {
     version: 1,
     payload: { key: primitives.text() },
@@ -124,46 +124,47 @@ export function inheritedServiceActorGuardExamples() {
     { name: 'reader' },
     {
       version: 1,
-      db: makeQueryDbVersion({ models: {} }),
+      db: makeQueryDbVersion({ models: { cartItem: models.cartItem } }),
       exposedModels: {},
       authentication: {
         credentialsSchema: Schema.Struct({ token: Schema.String }),
         claimsSchema: Schema.Struct({ department: Schema.String }),
         authenticate: ({ credentials }) => {
-          expectTypeOf(credentials.token).toEqualTypeOf<string>();
+          assert<Equals<typeof credentials.token, string>>();
           return Effect.succeed({ userId: 'reader', department: 'books' });
         },
       },
       contracts: { read },
       selections: {},
+      authorize: Effect.fn(function* ({ db }) {
+        // The owner exposes cart even though the Actor's query graph only includes cartItem.
+        const rows = yield* db.findMany(models.cart, {
+          columns: { id: true },
+          with: { items: { columns: { quantity: true } } },
+        });
+        assert<Equals<typeof rows, ICart[]>>();
+      }),
       guards: {
         read: Effect.fn(function* ({ payload }) {
-          expectTypeOf(payload.key).toEqualTypeOf<string>();
+          assert<Equals<typeof payload.key, string>>();
           yield* ReleasePolicy;
         }),
       },
     },
   );
-  expectTypeOf<typeof actor.claimsSchema.Type>().toEqualTypeOf<{
-    readonly userId: string;
-    readonly department: string;
-  }>();
+  type IReaderClaims = { readonly userId: string; readonly department: string };
+  assert<Equals<typeof actor.claimsSchema.Type, IReaderClaims>>();
   const serviceWithoutUser = () => Effect.succeed({ department: 'books' });
   // @ts-expect-error Every connected Service Actor authenticates a user.
-  const missingUser: typeof actor.authentication.authenticate =
-    serviceWithoutUser;
+  serviceWithoutUser satisfies typeof actor.authentication.authenticate;
   const aggregateWithoutOwner = () => Effect.succeed({ userId: 'reader' });
   // @ts-expect-error Aggregate authentication also returns the requested aggregateId.
-  const missingAggregate: typeof userAggregateReleaseV1.actors.user.authentication.authenticate =
-    aggregateWithoutOwner;
-  void [missingUser, missingAggregate];
+  aggregateWithoutOwner satisfies typeof userAggregateReleaseV1.actors.user.authentication.authenticate;
   const reader = updateServiceActorRelease(actor, {
     version: 2,
     authorize: () => Effect.void,
   });
-  expectTypeOf<typeof reader.claimsSchema.Type>().toEqualTypeOf<
-    typeof actor.claimsSchema.Type
-  >();
+  assert<Equals<typeof reader.claimsSchema.Type, IReaderClaims>>();
   const changedLogin = updateServiceActorRelease(reader, {
     version: 3,
     guards: { read: () => Effect.void },
@@ -174,17 +175,21 @@ export function inheritedServiceActorGuardExamples() {
         Effect.succeed({ userId: credentials }),
     },
   });
-  expectTypeOf<typeof changedLogin.claimsSchema.Type>().toEqualTypeOf<{
-    readonly userId: string;
-  }>();
+  assert<
+    Equals<typeof changedLogin.claimsSchema.Type, { readonly userId: string }>
+  >();
   const service = defineService({ name: 'library' });
-  const releaseProps = { version: 2, models: {}, actors: { reader } };
+  const layer = Layer.succeed(ReleasePolicy, true);
+  makeServiceRelease(service, {
+    version: 1,
+    models,
+    actors: { reader: actor },
+    layer,
+  });
+  const releaseProps = { version: 2, models, actors: { reader } };
   // @ts-expect-error An inherited guard still needs its service on the release Layer.
   makeServiceRelease(service, releaseProps);
-  makeServiceRelease(service, {
-    ...releaseProps,
-    layer: Layer.succeed(ReleasePolicy, true),
-  });
+  makeServiceRelease(service, { ...releaseProps, layer });
 
   const replaced = updateServiceActorRelease(reader, {
     version: 3,
@@ -192,48 +197,12 @@ export function inheritedServiceActorGuardExamples() {
   });
   makeServiceRelease(service, {
     version: 3,
-    models: {},
+    models,
     actors: { reader: replaced },
   });
 }
 
-export function actorAuthorizationOwnerReadExamples() {
-  const models = userAggregateReleaseV1.models;
-  const actor = makeServiceActorRelease(
-    { name: 'reader' },
-    {
-      version: 1,
-      db: makeQueryDbVersion({ models: { cartItem: models.cartItem } }),
-      exposedModels: {},
-      selections: {},
-      authentication: {
-        credentialsSchema: Schema.String,
-        authenticate: ({ credentials }) =>
-          Effect.succeed({ userId: credentials }),
-      },
-      authorize: Effect.fn(function* ({ db }) {
-        const rows = yield* db.findMany(models.cart, {
-          columns: { id: true },
-          with: { items: { columns: { quantity: true } } },
-        });
-        assert<
-          Equals<
-            typeof rows,
-            { id: `crt_${string}`; items: { quantity: number }[] }[]
-          >
-        >();
-      }),
-    },
-  );
-  makeServiceRelease(defineService({ name: 'catalog' }), {
-    version: 1,
-    models,
-    actors: { reader: actor },
-  });
-}
-
 export function projectedContractReadExamples() {
-  const game = aggregateRelease.models.game;
   const readFullGame = (db: IContractReadDb<{ game: typeof game }>) =>
     db.findFirst(game);
   const nextGame = upgradeModelVersion(game, {
@@ -246,11 +215,7 @@ export function projectedContractReadExamples() {
         game: Pick<typeof game | typeof nextGame, 'modelName' | 'table'>;
       };
     },
-  ) =>
-    db.findFirst(db.models.game, {
-      where: { id: { eq: 'gam_one' } },
-    });
-  expectTypeOf(readEitherGame).toBeFunction();
+  ) => db.findFirst(db.models.game, { where: { id: { eq: 'gam_one' } } });
   makeAggregateContractRelease(defineAggregateContract('fullGameHelper'), {
     version: 1,
     payload: {},
@@ -260,7 +225,10 @@ export function projectedContractReadExamples() {
         fields: ['createdAt', 'updatedAt', 'board', 'computerMoveFailure'],
       },
     },
-    guard: ({ db }) => readFullGame(db).pipe(Effect.asVoid),
+    guard: Effect.fn(function* ({ db }) {
+      yield* readFullGame(db);
+      yield* readEitherGame(db);
+    }),
   });
   makeAggregateContractRelease(defineAggregateContract('projectedGame'), {
     version: 1,
@@ -271,7 +239,7 @@ export function projectedContractReadExamples() {
       yield* readFullGame(db);
       const row = yield* db.findFirst(game);
       if (row !== undefined) {
-        expectTypeOf(row.board).toEqualTypeOf<string>();
+        assert<Equals<typeof row.board, string>>();
         // @ts-expect-error Undeclared fields are not returned by projected reads.
         void row.computerMoveFailure;
       }
@@ -289,72 +257,40 @@ export function projectedContractReadExamples() {
   });
 }
 
-/** Admission supplies owner scope and system provenance, never an external outcome. */
+/** The authorization hook supplies command data. Admission binds the owner and identity. */
 export function admissionCommandInputExamples({
   executeCommand,
 }: Parameters<IAggregateActorAuthorization>[0]) {
-  executeCommand({
+  const command = {
     commandName: 'ensureUser',
     contractVersion: 1,
     payload: { userId: 'user_one' },
-  });
-  executeCommand({
-    // @ts-expect-error The direct System path allocates the command identity.
-    id: 'cmd_provision',
-    commandName: 'ensureUser',
-    contractVersion: 1,
-    payload: { userId: 'user_one' },
-  });
-  executeCommand({
-    commandName: 'ensureUser',
-    contractVersion: 1,
-    payload: { userId: 'user_one' },
-    // @ts-expect-error Ordinary commands cannot carry provider observations.
-    externalOutcome: null,
-  });
-}
-
-/** Authored execution APIs return only the retained original outcome. */
-export function directExecutionOutcomeExamples(
-  aggregateOutcome: Effect.Success<
-    ReturnType<ISystemApi['executeSystemAggregateCommand']>
-  >,
-  serviceOutcome: Effect.Success<
-    ReturnType<ISystemApi['executeServiceCommand']>
-  >,
-  authorizationOutcome: Effect.Success<
-    ReturnType<Parameters<IAggregateActorAuthorization>[0]['executeCommand']>
-  >,
-) {
-  expectTypeOf(aggregateOutcome).toEqualTypeOf<ICommandOutcome>();
-  expectTypeOf(serviceOutcome).toEqualTypeOf<ICommandOutcome>();
-  expectTypeOf(authorizationOutcome).toEqualTypeOf<ICommandOutcome>();
-  // @ts-expect-error Execution returns an outcome without an echoed command receipt.
-  void aggregateOutcome.outcome;
-  // @ts-expect-error Service execution returns the outcome directly.
-  void serviceOutcome.outcome;
-  // @ts-expect-error Authorization execution also returns the outcome directly.
-  void authorizationOutcome.outcome;
+  };
+  const result = executeCommand(command);
+  assert<Equals<Effect.Success<typeof result>, ICommandOutcome>>();
+  // @ts-expect-error Admission allocates the command ID.
+  executeCommand({ ...command, id: 'cmd_provision' });
+  // @ts-expect-error Authorization cannot override the Aggregate instance.
+  executeCommand({ ...command, aggregateId: 'user_other' });
+  // @ts-expect-error Ordinary commands cannot carry provider observations.
+  executeCommand({ ...command, externalOutcome: null });
 }
 
 export function acceptedExternalContractExamples() {
-  aggregateRelease.contracts.playExternalOMove.external.definition.externalOperation.make(
-    {
-      payload: { id: 'gam_one', board: 'X........' },
+  const move = aggregateRelease.contracts.playExternalOMove;
+  const { getExternalPurchaseQuote } = userAggregateReleaseV1.contracts;
+  const { sendExternalReceipt } = receiptsServiceReleaseV1.contracts;
+  move.external.definition.externalOperation.make({
+    payload: { id: 'gam_one', board: 'X........' },
+  });
+  getExternalPurchaseQuote.external.definition.externalOperation.make({
+    payload: {
+      snapshot: { cartId: 'crt_one', purchaseId: 'pur_one', items: [] },
     },
-  );
-  userAggregateReleaseV1.contracts.getExternalPurchaseQuote.external.definition.externalOperation.make(
-    {
-      payload: {
-        snapshot: { cartId: 'crt_one', purchaseId: 'pur_one', items: [] },
-      },
-    },
-  );
-  receiptsServiceReleaseV1.contracts.sendExternalReceipt.external.definition.externalOperation.make(
-    {
-      payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
-    },
-  );
+  });
+  sendExternalReceipt.external.definition.externalOperation.make({
+    payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
+  });
 
   const nextDefinition = defineAggregateExternalContract({
     name: 'playExternalOMove',
@@ -364,16 +300,14 @@ export function acceptedExternalContractExamples() {
   });
   const next = makeAggregateExternalContractRelease(nextDefinition, {
     request: ({ payload }) => {
-      expectTypeOf(payload.reason).toEqualTypeOf<string>();
+      assert<Equals<typeof payload.reason, string>>();
       return Effect.succeed({ square: 4 });
     },
     onSuccess: {
       contract: applyComputerMove,
       payload: input => {
-        expectTypeOf<keyof typeof input>().toEqualTypeOf<
-          'payload' | 'response'
-        >();
-        expectTypeOf(input.response.square).toEqualTypeOf<number>();
+        assert<Equals<keyof typeof input, 'payload' | 'response'>>();
+        assert<Equals<typeof input.response.square, number>>();
         return {
           id: input.payload.id,
           board: input.payload.board,
@@ -385,12 +319,8 @@ export function acceptedExternalContractExamples() {
     onFailure: {
       contract: applyComputerMove,
       payload: input => {
-        expectTypeOf<keyof typeof input>().toEqualTypeOf<
-          'payload' | 'failure'
-        >();
-        expectTypeOf(
-          input.failure.code,
-        ).toEqualTypeOf<'external-request-failed'>();
+        assert<Equals<keyof typeof input, 'payload' | 'failure'>>();
+        assert<Equals<typeof input.failure.code, 'external-request-failed'>>();
         return {
           id: input.payload.id,
           board: input.payload.board,
@@ -400,88 +330,67 @@ export function acceptedExternalContractExamples() {
       },
     },
   });
-  expectTypeOf(next.external.definition).toEqualTypeOf<typeof nextDefinition>();
-  expectTypeOf<
-    Effect.Success<ReturnType<typeof next.external.request>>
-  >().toEqualTypeOf<{ readonly square: number }>();
+  assert<Equals<typeof next.external.definition, typeof nextDefinition>>();
+  assert<
+    Equals<
+      Effect.Success<ReturnType<typeof next.external.request>>,
+      { readonly square: number }
+    >
+  >();
 }
 
 export function rejectedExternalContractExamples() {
-  makeAggregateExternalContractRelease(playExternalOMove.external.definition, {
+  const move = playExternalOMove.external;
+  const receipt = sendExternalReceiptV1.external;
+  makeAggregateExternalContractRelease(move.definition, {
+    ...move,
     // @ts-expect-error External implementations cannot declare Actor claims.
     claims: Schema.Struct({ userId: Schema.String }),
-    request: () => Effect.succeed(4),
-    onSuccess: playExternalOMove.external.onSuccess,
-    onFailure: playExternalOMove.external.onFailure,
   });
-  makeServiceExternalContractRelease(
-    sendExternalReceiptV1.external.definition,
-    {
-      request: sendExternalReceiptV1.external.request,
-      onSuccess: {
-        contract: acknowledgeV1,
-        // @ts-expect-error An empty continuation payload must also be returned synchronously.
-        payload: () => Effect.succeed({}),
-      },
-      onFailure: { contract: acknowledgeV1, payload: () => ({}) },
+  makeServiceExternalContractRelease(receipt.definition, {
+    ...receipt,
+    onSuccess: {
+      contract: completeLookupV1,
+      // @ts-expect-error Even empty continuation payloads must be synchronous.
+      payload: () => Effect.succeed({}),
     },
-  );
-  makeServiceExternalContractRelease(
-    sendExternalReceiptV1.external.definition,
-    {
-      request: () => Effect.succeed({ reference: 'mail_one' }),
-      onSuccess: {
-        contract: recordReceiptDelivery,
-        // @ts-expect-error A builder must return the continuation contract's declared payload.
-        payload: () => ({ receiptId: 'rcp_one' }),
-      },
-      onFailure: sendExternalReceiptV1.external.onFailure,
-    },
-  );
-  playExternalOMove.external.definition.externalOperation.make({
-    // @ts-expect-error A computer move requires its declared board payload.
-    payload: { id: 'gam_one', square: 4 },
+    onFailure: { contract: completeLookupV1, payload: () => ({}) },
   });
-  playExternalOMove.external.definition.externalOperation.make({
+  makeServiceExternalContractRelease(receipt.definition, {
+    ...receipt,
+    onSuccess: {
+      contract: recordReceiptDelivery,
+      // @ts-expect-error A builder must return the declared continuation payload.
+      payload: () => ({ receiptId: 'rcp_one' }),
+    },
+  });
+
+  const playO = move.definition.externalOperation;
+  const sendReceipt = receipt.definition.externalOperation;
+  // @ts-expect-error A computer move requires its declared board payload.
+  playO.make({ payload: { id: 'gam_one', square: 4 } });
+  playO.make({
     payload: { id: 'gam_one', board: 'X........' },
-    // @ts-expect-error A move cannot choose another aggregate instance for external execution.
+    // @ts-expect-error A move cannot choose another Aggregate instance.
     aggregateId: 'game_other',
   });
-  sendExternalReceiptV1.external.definition.externalOperation.make({
+  sendReceipt.make({
     payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
-    // @ts-expect-error Receipt delivery cannot choose another service for external execution.
+    // @ts-expect-error Receipt delivery cannot choose another Service.
     serviceName: 'otherReceipts',
   });
-  makeAggregateContractRelease(
-    defineAggregateContract('wrongAggregateExternal'),
-    {
-      version: 1,
-      payload: {},
-      operations: {
-        // @ts-expect-error An aggregate program cannot record a service external operation.
-        sendReceipt:
-          sendExternalReceiptV1.external.definition.externalOperation,
-      },
-    },
-  );
-  makeServiceContractRelease(defineServiceContract('wrongServiceExternal'), {
+  makeAggregateContractRelease(defineAggregateContract('wrongService'), {
     version: 1,
     payload: {},
-    operations: {
-      // @ts-expect-error A service program cannot record an aggregate external operation.
-      playO: playExternalOMove.external.definition.externalOperation,
-    },
+    // @ts-expect-error Aggregate programs cannot record Service external operations.
+    operations: { sendReceipt },
   });
-  makeAggregateContractRelease(
-    defineAggregateContract('publicPlayWithExternalMove'),
-    {
-      version: 1,
-      payload: {},
-      operations: {
-        playO: playExternalOMove.external.definition.externalOperation,
-      },
-    },
-  );
+  makeServiceContractRelease(defineServiceContract('wrongAggregate'), {
+    version: 1,
+    payload: {},
+    // @ts-expect-error Service programs cannot record Aggregate external operations.
+    operations: { playO },
+  });
 }
 
 /** Numeric declarations retain their literal identities through registry composition. */
@@ -490,81 +399,71 @@ export function integerVersionExamples() {
     defineAggregateContract('integerRevision'),
     { version: 2, payload: {} },
   );
-  const contractVersion: 2 = contract.version;
-  const system = makeSystem({
-    name: 'integer-revisions',
-    aggregates: {
-      game: { releases: { 1: aggregateRelease } },
-    },
-  });
-  const aggregateVersion: 1 = system.aggregates.game.releases[1].version;
-  makeSystem({
-    name: 'unsupported-aggregate-canonical',
-    aggregates: {
-      game: {
-        releases: { 1: aggregateRelease },
-        // @ts-expect-error Aggregate registries contain only releases and agents.
-        canonical: 1,
-      },
-    },
-  });
-  makeSystem({
-    name: 'unsupported-service-canonical',
-    aggregates: {},
-    services: {
-      receipts: {
-        releases: { 1: receiptsServiceReleaseV1 },
-        // @ts-expect-error Service registries contain only releases and agents.
-        canonical: 2,
-      },
-    },
-  });
+  assert<Equals<typeof contract.version, 2>>();
+  const name = 'revisions';
+  const games = { releases: { 1: aggregateRelease } };
+  const receipts = { releases: { 1: receiptsServiceReleaseV1 } };
+  const aggregates = { game: games };
+  const system = makeSystem({ name, aggregates, services: { receipts } });
+  assert<Equals<(typeof system.aggregates.game.releases)[1]['version'], 1>>();
+  assert<Equals<(typeof system.services.receipts.releases)[1]['version'], 1>>();
+
   makeAggregateContractRelease(defineAggregateContract('stringRevision'), {
     // @ts-expect-error Authored revisions are numbers.
     version: '1',
     payload: {},
   });
+  // @ts-expect-error Aggregate registries contain only releases and agents.
+  makeSystem({ name, aggregates: { game: { ...games, canonical: 1 } } });
   makeSystem({
-    name: 'mismatched-revisions',
-    aggregates: {
-      game: {
-        releases: {
-          // @ts-expect-error A registry key must equal its declaration's integer revision.
-          2: aggregateRelease,
-        },
-      },
-    },
+    name,
+    aggregates,
+    // @ts-expect-error Service registries contain only releases and agents.
+    services: { receipts: { ...receipts, canonical: 2 } },
   });
   makeSystem({
-    name: 'quoted-revisions',
-    aggregates: {
-      game: {
-        releases: {
-          // @ts-expect-error Authored registry keys use numeric literals.
-          '1': aggregateRelease,
-        },
-      },
-    },
+    name,
+    // @ts-expect-error Aggregate registry keys must equal the release version.
+    aggregates: { game: { releases: { 2: aggregateRelease } } },
   });
-  return { contractVersion, aggregateVersion };
+  makeSystem({
+    name,
+    aggregates,
+    // @ts-expect-error Service registry keys must equal the release version.
+    services: { receipts: { releases: { 2: receiptsServiceReleaseV1 } } },
+  });
+  makeSystem({
+    name,
+    // @ts-expect-error Authored Aggregate registry keys use numeric literals.
+    aggregates: { game: { releases: { '1': aggregateRelease } } },
+  });
+  makeSystem({
+    name,
+    aggregates,
+    // @ts-expect-error Authored Service registry keys use numeric literals.
+    services: { receipts: { releases: { '1': receiptsServiceReleaseV1 } } },
+  });
+  // @ts-expect-error The Aggregate registry name must match its release.
+  makeSystem({ name, aggregates: { other: games } });
+  // @ts-expect-error The Service registry name must match its release.
+  makeSystem({ name, aggregates, services: { other: receipts } });
 }
 
-/** Administrative reads retain local selected types; named query authoring is gone. */
-export function typedServiceReadExamples(api: ISystemApi) {
-  expectTypeOf<
-    Effect.Success<ReturnType<typeof getSystemApi>>
-  >().toEqualTypeOf<ISystemApi>();
-  expectTypeOf<
-    ReturnType<typeof getNativeSystemApi>
-  >().toEqualTypeOf<ISystemApi>();
-  expectTypeOf<ISystemHarnessApi>().toEqualTypeOf<
-    Pick<ISystemApi, 'executeAggregateQuery' | 'executeServiceQuery'>
+/** Administrative reads preserve the selected rows and the public API error channel. */
+export function typedReadExamples(api: ISystemApi) {
+  assert<Equals<Effect.Success<ReturnType<typeof getSystemApi>>, ISystemApi>>();
+  assert<Equals<ReturnType<typeof getNativeSystemApi>, ISystemApi>>();
+  assert<
+    Equals<
+      ISystemHarnessApi,
+      Pick<ISystemApi, 'executeAggregateQuery' | 'executeServiceQuery'>
+    >
   >();
   const db = makeQueryDbVersion({ models: receiptsServiceReleaseV1.models });
+  const service = { serviceName: 'receipts', serviceVersion: 1 };
   makeServiceAgentRelease({
     db,
-    serviceName: 'receipts',
-    serviceVersion: 1,
+    ...service,
     agentName: 'observer',
     agentVersion: 1,
     contracts: {},
@@ -577,47 +476,33 @@ export function typedServiceReadExamples(api: ISystemApi) {
   const actorFilter = db.findMany(receiptV1, {
     where: { id: { eq: 'rcp_one', ilike: '%' } },
   });
-  api.executeServiceQuery({
-    serviceName: 'receipts',
-    serviceVersion: 1,
-    // @ts-expect-error The projection overload cannot send an unsupported SQLite operator.
-    query: actorFilter,
-  });
+  // @ts-expect-error The projection overload cannot send an unsupported SQLite operator.
+  api.executeServiceQuery({ ...service, query: actorFilter });
   const selected = api.executeServiceQuery({
-    serviceName: 'receipts',
-    serviceVersion: 1,
+    ...service,
     query: db.findFirst(receiptV1, {
       columns: { id: true, createdAt: true },
     }),
   });
-  expectTypeOf<Effect.Success<typeof selected>>().toEqualTypeOf<
-    { id: `rcp_${string}`; createdAt: Date } | undefined
+  type IReceipt = { id: `rcp_${string}`; createdAt: Date };
+  assert<
+    Equals<typeof selected, Effect.Effect<IReceipt | undefined, IApiFailure>>
   >();
-  expectTypeOf<Effect.Error<typeof selected>>().toEqualTypeOf<IApiFailure>();
-  expectTypeOf<Effect.Services<typeof selected>>().toEqualTypeOf<never>();
   const gameDb = makeQueryDbVersion({ models: aggregateRelease.models });
   const selectedGame = api.executeAggregateQuery({
     aggregateName: 'game',
     aggregateVersion: 1,
     aggregateId: 'game_one',
-    query: gameDb.findFirst(game, {
-      columns: { board: true },
-    }),
+    query: gameDb.findFirst(game, { columns: { board: true } }),
   });
-  expectTypeOf<Effect.Success<typeof selectedGame>>().toEqualTypeOf<
-    { board: string } | undefined
+  assert<
+    Equals<
+      typeof selectedGame,
+      Effect.Effect<{ board: string } | undefined, IApiFailure>
+    >
   >();
-  expectTypeOf<
-    Effect.Error<typeof selectedGame>
-  >().toEqualTypeOf<IApiFailure>();
-  expectTypeOf<Effect.Services<typeof selectedGame>>().toEqualTypeOf<never>();
-  api.executeServiceQuery({
-    serviceName: 'receipts',
-    serviceVersion: 1,
-    // @ts-expect-error Administrative reads accept a typed selection, not a named callback.
-    queryName: 'legacy',
-    params: {},
-  });
+  // @ts-expect-error Administrative reads require a selection instead of a named callback.
+  api.executeServiceQuery({ ...service, queryName: 'legacy', params: {} });
   makeServiceRelease(
     { name: 'legacy-reads' },
     {
@@ -643,7 +528,6 @@ export function storedModelQueryExamples(
   const first = db.findFirst(cart, options);
   const required = db.findFirstOrThrow(cart, options);
   const many = db.findMany(cart, options);
-  type ICart = { id: `crt_${string}`; items: { quantity: number }[] };
   assert<Equals<typeof first, Effect.Effect<ICart | undefined>>>();
   assert<
     Equals<typeof required, Effect.Effect<ICart, typeof RowNotFound.Type>>
@@ -655,155 +539,103 @@ export function storedModelQueryExamples(
   db.findFirst(cart, { where: { version: { eq: 1 } } });
   // @ts-expect-error Model identity cannot order stored rows.
   db.findFirst(cart, { orderBy: { modelName: 'asc' } });
-  db.findFirst(cart, {
-    with: {
-      items: {
-        // @ts-expect-error Related rows also omit model versions.
-        columns: { version: true },
-      },
-    },
-  });
-  db.findFirst(cart, {
-    where: {
-      items: {
-        // @ts-expect-error Related filters cannot name resource-envelope metadata.
-        modelName: { eq: 'cartItem' },
-      },
-    },
-  });
-  db.findFirst(cart, {
-    with: {
-      items: {
-        // @ts-expect-error Related ordering also uses stored columns only.
-        orderBy: { version: 'desc' },
-      },
-    },
-  });
+  // @ts-expect-error Related rows also omit model versions.
+  db.findFirst(cart, { with: { items: { columns: { version: true } } } });
+  // @ts-expect-error Related filters cannot name resource-envelope metadata.
+  db.findFirst(cart, { where: { items: { modelName: { eq: 'cartItem' } } } });
+  // @ts-expect-error Related ordering also uses stored columns only.
+  db.findFirst(cart, { with: { items: { orderBy: { version: 'desc' } } } });
 
-  const queryDb = makeQueryDbVersion({ models: userAggregateReleaseV1.models });
-  const selection = queryDb.findMany(cart, options);
+  const reads = makeQueryDbVersion({ models: userAggregateReleaseV1.models });
+  const selection = reads.findMany(cart, options);
   assert<Equals<typeof selection, ReadDescription<ICart[]>>>();
+  // Read descriptions have no execution or mutation methods.
   assert<
-    Equals<
-      Extract<
-        keyof typeof selection,
-        | 'execute'
-        | 'sync'
-        | 'run'
-        | 'prepare'
-        | 'prepareRead'
-        | 'insert'
-        | 'update'
-        | 'delete'
-        | 'then'
-      >,
-      never
-    >
+    Equals<keyof typeof selection & string, 'model' | 'mode' | 'options'>
   >();
-  queryDb.findFirst(cart, {
+  reads.findFirst(cart, {
     // @ts-expect-error Field boolean operators retain the portable comparison grammar.
     where: { id: { NOT: { OR: [{ eq: 'crt_one', notIlike: '%' }] } } },
   });
-  queryDb.findFirst(cart, {
+  reads.findFirst(cart, {
     // @ts-expect-error A filter-only relation also excludes array operators.
     where: { items: { quantity: { AND: [{ gt: 1, arrayContains: [2] }] } } },
   });
-  const firstRow = queryDb.findFirst(cart);
+  type ICartRow = typeof cart.table.codec.Type;
+  const firstRow = reads.findFirst(cart);
+  assert<Equals<typeof firstRow, ReadDescription<ICartRow | undefined>>>();
+  const rows = reads.findMany(cart, { limit: 1 });
   assert<
-    Equals<
-      typeof firstRow,
-      ReadDescription<typeof cart.table.codec.Type | undefined>
-    >
+    Equals<typeof rows, ReadDescription<ICartRow[], typeof cart, 'many'>>
   >();
-  const wholeRows = queryDb.findMany(cart, { limit: 1 });
-  expectTypeOf(wholeRows).toMatchTypeOf<
-    ReadDescription<(typeof cart.table.codec.Type)[]>
-  >();
-  queryDb.findMany(cart, {
+  reads.findMany(cart, {
     columns: { id: true },
     with: { items: { columns: { id: true }, orderBy: { quantity: 'desc' } } },
   });
-  queryDb.findMany(cart, {
-    // @ts-expect-error Portable authored reads do not expose model metadata columns.
-    columns: { modelName: true },
-  });
-  queryDb.findMany(cart, {
-    // @ts-expect-error Portable authored filters also use physical model fields.
-    where: { version: { eq: 1 } },
-  });
-  queryDb.findMany(cart, {
-    // @ts-expect-error Portable authored ordering excludes model identity.
-    orderBy: { modelName: 'asc' },
-  });
-  queryDb.findMany(cart, {
-    with: {
-      items: {
-        // @ts-expect-error Portable related rows have no version column.
-        columns: { version: true },
-      },
-    },
-  });
-  queryDb.findMany(cart, {
-    where: {
-      items: {
-        // @ts-expect-error Portable related filters exclude model identity.
-        modelName: { eq: 'cartItem' },
-      },
-    },
-  });
-  queryDb.findMany(cart, {
-    with: {
-      items: {
-        // @ts-expect-error Portable related ordering also excludes metadata.
-        orderBy: { version: 'desc' },
-      },
-    },
-  });
+  // @ts-expect-error Portable reads do not expose model metadata.
+  reads.findMany(cart, { columns: { modelName: true } });
+  // @ts-expect-error Portable filters use physical model fields.
+  reads.findMany(cart, { where: { version: { eq: 1 } } });
+  // @ts-expect-error Portable ordering excludes model identity.
+  reads.findMany(cart, { orderBy: { modelName: 'asc' } });
+  // @ts-expect-error Portable related rows have no version column.
+  reads.findMany(cart, { with: { items: { columns: { version: true } } } });
+  // @ts-expect-error Portable related filters exclude model identity.
+  reads.findMany(cart, { where: { items: { modelName: { eq: 'cartItem' } } } });
+  // @ts-expect-error Portable related ordering excludes metadata.
+  reads.findMany(cart, { with: { items: { orderBy: { version: 'desc' } } } });
 }
 
 /** The selected System grant owns command names and payload inference. */
 export function systemGrantExecutionExamples(api: ISystemApi) {
-  expectTypeOf<
-    keyof typeof catalogSessionDefinition.contracts
-  >().toEqualTypeOf<never>();
-  expectTypeOf<
-    keyof typeof promotionSessionDefinition.contracts
-  >().toEqualTypeOf<never>();
-  expectTypeOf<
-    IServiceSessionReplayRequirements<typeof catalogSessionDefinition>
-  >().toEqualTypeOf<never>();
-  expectTypeOf<
-    IServiceSessionReplayRequirements<typeof promotionSessionDefinition>
-  >().toEqualTypeOf<never>();
-  expectTypeOf<
-    keyof typeof receiptsServiceReleaseV1.system
-  >().toEqualTypeOf<'requestReceipt'>();
-  expectTypeOf<
-    keyof typeof receiptsServiceReleaseV1.external
-  >().toEqualTypeOf<'sendExternalReceipt'>();
-  expectTypeOf<keyof typeof receiptsServiceReleaseV1.contracts>().toEqualTypeOf<
-    'requestReceipt' | 'sendExternalReceipt' | 'recordReceiptDelivery'
+  type ICatalog = typeof catalogSessionDefinition;
+  type IPromotion = typeof promotionSessionDefinition;
+  assert<Equals<keyof ICatalog['contracts'], never>>();
+  assert<Equals<keyof IPromotion['contracts'], never>>();
+  assert<Equals<IServiceSessionReplayRequirements<ICatalog>, never>>();
+  assert<Equals<IServiceSessionReplayRequirements<IPromotion>, never>>();
+
+  const receipts = receiptsServiceReleaseV1;
+  assert<Equals<keyof typeof receipts.system, 'requestReceipt'>>();
+  assert<Equals<keyof typeof receipts.external, 'sendExternalReceipt'>>();
+  assert<
+    Equals<
+      keyof typeof receipts.contracts,
+      'requestReceipt' | 'sendExternalReceipt' | 'recordReceiptDelivery'
+    >
   >();
-  api.executeServiceCommand(receiptsServiceReleaseV1, {
+  const request = {
     contractName: 'requestReceipt',
     payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
-  });
-  api.executeServiceCommand(receiptsServiceReleaseV1, {
-    // @ts-expect-error Direct System IDs are allocated inside ServiceChain.
-    id: 'cmd_caller',
-    contractName: 'requestReceipt',
-    payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
-  });
-  api.executeServiceCommand(receiptsServiceReleaseV1, {
-    contractName: 'requestReceipt',
+  } as const;
+  const delivery = api.executeServiceCommand(receipts, request);
+  assert<Equals<Effect.Success<typeof delivery>, ICommandOutcome>>();
+  // @ts-expect-error ServiceChain allocates direct System IDs.
+  api.executeServiceCommand(receipts, { ...request, id: 'cmd_caller' });
+  // @ts-expect-error A Service command cannot select an Aggregate instance.
+  api.executeServiceCommand(receipts, { ...request, aggregateId: 'usr_one' });
+  api.executeServiceCommand(receipts, {
+    ...request,
     // @ts-expect-error Payload is inferred from the selected System grant.
-    payload: { receiptId: 'rcp_one', recipient: 123 },
+    payload: { ...request.payload, recipient: 123 },
   });
-  api.executeServiceCommand(receiptsServiceReleaseV1, {
-    // @ts-expect-error External registration never grants administrative execution.
+  api.executeServiceCommand(receipts, {
+    ...request,
+    // @ts-expect-error External registration never grants System execution.
     contractName: 'sendExternalReceipt',
-    payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
   });
+  api.executeServiceCommand(receipts, {
+    ...request,
+    // @ts-expect-error Ordinary continuations also need a System grant.
+    contractName: 'recordReceiptDelivery',
+  });
+  // @ts-expect-error Completed grant maps are readonly.
+  receipts.system.requestReceipt = receipts.contracts.requestReceipt;
+
+  const user = userAggregateReleaseV1;
+  assert<
+    Equals<keyof typeof user.system, 'addToCart' | 'addReleaseCartItem'>
+  >();
   const cartInput = {
     aggregateId: 'usr_one',
     contractName: 'addToCart',
@@ -814,95 +646,90 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
       quantity: 1,
     },
   } as const;
-  api.executeSystemAggregateCommand(userAggregateReleaseV1, cartInput);
-  api.executeSystemAggregateCommand(userAggregateReleaseV1, {
+  const added = api.executeSystemAggregateCommand(user, cartInput);
+  assert<Equals<Effect.Success<typeof added>, ICommandOutcome>>();
+  assert<Equals<keyof ICommandOutcome, 'result' | 'finalizedAt'>>();
+  // @ts-expect-error AggregateChain allocates direct System IDs.
+  api.executeSystemAggregateCommand(user, { ...cartInput, id: 'cmd_caller' });
+  api.executeSystemAggregateCommand(user, {
+    aggregateId: cartInput.aggregateId,
+    contractName: 'addReleaseCartItem',
+    // @ts-expect-error The second grant requires its own cart and item IDs.
+    payload: cartInput.payload,
+  });
+  api.executeSystemAggregateCommand(user, {
     ...cartInput,
     // @ts-expect-error An Actor grant alone does not grant System execution.
     contractName: 'removeFromCart',
   });
-  api.executeSystemAggregateCommand(userAggregateReleaseV1, {
+  api.executeSystemAggregateCommand(user, {
     ...cartInput,
     // @ts-expect-error An Agent grant alone does not grant System execution.
     contractName: 'createTrackingLabel',
   });
-  // @ts-expect-error Completed grant maps are readonly.
-  receiptsServiceReleaseV1.system.requestReceipt =
-    receiptsServiceReleaseV1.contracts.requestReceipt;
 }
 
 /** Ordinary programs record async descriptions with family-safe complete payloads. */
 export function commandOperationExamples() {
-  const aggregate = defineAggregate({ name: 'command-destination' });
-  const service = defineService({ name: 'command-destination' });
+  const aggregate = {
+    aggregate: defineAggregate({ name: 'command-destination' }),
+    version: 1,
+  };
+  const service = {
+    service: defineService({ name: 'command-destination' }),
+    version: 1,
+  };
+  const child = { version: 1, payload: { value: primitives.text() } };
   const aggregateContract = makeAggregateContractRelease(
     defineAggregateContract('aggregateChild'),
-    {
-      version: 1,
-      payload: { value: primitives.text() },
-    },
+    child,
   );
   const serviceContract = makeServiceContractRelease(
     defineServiceContract('serviceChild'),
     {
-      version: 1,
-      payload: { value: primitives.text() },
+      ...child,
       result: Schema.NumberFromString,
       program: () => Effect.succeed(1),
     },
   );
   const aggregateCommand = makeCommandOperation({
-    destination: { aggregate, version: 1 },
+    destination: aggregate,
     contract: aggregateContract,
   });
   const serviceCommand = makeCommandOperation({
-    destination: { service, version: 1 },
+    destination: service,
     contract: serviceContract,
     onSuccess: {
       contract: aggregateContract,
       payload: Effect.fn('commandOperationExamples.onSuccess')(input => {
-        expectTypeOf<keyof typeof input>().toEqualTypeOf<
-          'payload' | 'success'
-        >();
-        expectTypeOf(input.success).toEqualTypeOf<number>();
+        assert<Equals<keyof typeof input, 'payload' | 'success'>>();
+        assert<Equals<typeof input.success, number>>();
         return Effect.succeed({ value: input.payload.value + input.success });
       }),
     },
     onFailure: {
       contract: aggregateContract,
       payload: Effect.fn('commandOperationExamples.onFailure')(input => {
-        expectTypeOf<keyof typeof input>().toEqualTypeOf<
-          'payload' | 'failure'
-        >();
+        assert<Equals<keyof typeof input, 'payload' | 'failure'>>();
         return Effect.succeed({
           value: input.payload.value + input.failure.code,
         });
       }),
     },
   });
-  aggregateCommand.make({
-    aggregateId: 'instance',
-    payload: { value: 'complete' },
-  });
-  serviceCommand.make({ payload: { value: 'complete' } });
-  // @ts-expect-error Aggregate command descriptions require an aggregate instance ID.
-  aggregateCommand.make({ payload: { value: 'complete' } });
-  serviceCommand.make({
-    // @ts-expect-error Service command descriptions cannot name an aggregate instance.
-    aggregateId: 'instance',
-    payload: { value: 'complete' },
-  });
+  const payload = { value: 'complete' };
+  aggregateCommand.make({ aggregateId: 'instance', payload });
+  serviceCommand.make({ payload });
+  // @ts-expect-error Aggregate commands require an instance ID.
+  aggregateCommand.make({ payload });
+  // @ts-expect-error Service commands cannot name an Aggregate instance.
+  serviceCommand.make({ aggregateId: 'instance', payload });
   // @ts-expect-error Destination payloads retain their exact shape.
   serviceCommand.make({ payload: { value: 1 } });
-  makeCommandOperation({
-    destination: { aggregate, version: 1 },
-    // @ts-expect-error Aggregate destinations require aggregate ordinary contracts.
-    contract: serviceContract,
-  });
-  makeCommandOperation({
-    destination: { service, version: 1 },
-    // @ts-expect-error Service destinations require service ordinary contracts.
-    contract: aggregateContract,
-  });
+  // @ts-expect-error Aggregate destinations require Aggregate contracts.
+  makeCommandOperation({ destination: aggregate, contract: serviceContract });
+  // @ts-expect-error Service destinations require Service contracts.
+  makeCommandOperation({ destination: service, contract: aggregateContract });
   const claimsContract = makeServiceContractRelease(
     defineServiceContract('claimsChild'),
     {
@@ -911,14 +738,11 @@ export function commandOperationExamples() {
       claims: Schema.Struct({ userId: Schema.String }),
     },
   );
+  // @ts-expect-error Recorded commands cannot supply Actor claims.
+  makeCommandOperation({ destination: service, contract: claimsContract });
   makeCommandOperation({
-    destination: { service, version: 1 },
-    // @ts-expect-error Recorded commands cannot supply actor claims.
-    contract: claimsContract,
-  });
-  makeCommandOperation({
-    destination: { service, version: 1 },
-    // @ts-expect-error External implementations cannot be ordinary command destinations.
+    destination: service,
+    // @ts-expect-error External implementations cannot be command destinations.
     contract: sendExternalReceiptV1,
   });
   makeAggregateContractRelease(defineAggregateContract('aggregateEmits'), {
@@ -947,9 +771,9 @@ export function flatCommandVariantExamples(
   serviceCommand: IServiceCommand,
 ) {
   if (command.kind === 'actor') {
-    expectTypeOf(command.nodeId).toEqualTypeOf<string>();
-    expectTypeOf(command.sessionName).toEqualTypeOf<string>();
-    expectTypeOf(command.pushIndex).toEqualTypeOf<number>();
+    assert<Equals<typeof command.nodeId, string>>();
+    assert<Equals<typeof command.sessionName, string>>();
+    assert<Equals<typeof command.pushIndex, number>>();
   }
   if (serviceCommand.kind === 'system') {
     // @ts-expect-error A System command does not carry Actor claims.
@@ -970,16 +794,13 @@ export function flatCommandVariantExamples(
     actorVersion: 1,
     claims: {},
   };
-  // @ts-expect-error External requests produce ordinary continuations, with no external admitted kind.
-  const external: IAggregateCommand['kind'] = 'external';
+  // @ts-expect-error External requests produce ordinary continuations.
+  'external' satisfies IAggregateCommand['kind'];
   // @ts-expect-error Actor commands require the complete Node tuple.
-  const missingNode: IAggregateCommand = actorInput;
+  actorInput satisfies IAggregateCommand;
+  const partial = { ...actorInput, nodeId: 'node_partial' };
   // @ts-expect-error Actor commands cannot omit part of the Node tuple.
-  const partialNode: typeof ActorCommandSchema.Type = {
-    ...actorInput,
-    nodeId: 'node_partial',
-  };
-  void [missingNode, partialNode, external];
+  partial satisfies typeof ActorCommandSchema.Type;
 }
 
 /** Public synchronous staging exposes submission coordinates before Node allocation. */
@@ -988,12 +809,12 @@ export function stagingIdentityExamples(
   service: ReturnType<typeof stageServiceSessionCommand>,
 ) {
   if (aggregate._tag === 'Success') {
-    expectTypeOf(aggregate.success.sessionIndex).toEqualTypeOf<number>();
+    assert<Equals<typeof aggregate.success.sessionIndex, number>>();
     // @ts-expect-error Canonical identity is allocated by AggregateNode after staging.
     void aggregate.success.id;
   }
   if (service._tag === 'Success') {
-    expectTypeOf(service.success.sessionIndex).toEqualTypeOf<number>();
+    assert<Equals<typeof service.success.sessionIndex, number>>();
     // @ts-expect-error Canonical identity is allocated by ServiceNode after staging.
     void service.success.id;
   }
@@ -1002,35 +823,34 @@ export function stagingIdentityExamples(
 /** A contract-only view accepts a richer session without losing payload correlation. */
 export function compatibleAggregateCommandSessionExamples(
   stage: typeof stageAggregateSessionCommand,
+  command:
+    | {
+        contractName: 'updateText';
+        payload: { brickId: `brk_${string}`; content: string };
+      }
+    | {
+        contractName: 'updateImage';
+        payload: { brickId: `brk_${string}`; url: string };
+      },
 ) {
+  const brickId = modelId({ model: { name: 'brick', abbreviation: 'brk' } });
   const updateText = makeAggregateContractRelease(
     defineAggregateContract('updateText'),
     {
       version: 1,
-      payload: {
-        brickId: modelId({ model: { name: 'brick', abbreviation: 'brk' } }),
-        content: primitives.text(),
-      },
+      payload: { brickId, content: primitives.text() },
       result: Schema.String,
     },
   );
   const updateImage = makeAggregateContractRelease(
     defineAggregateContract('updateImage'),
-    {
-      version: 1,
-      payload: {
-        brickId: modelId({ model: { name: 'brick', abbreviation: 'brk' } }),
-        url: primitives.text(),
-      },
-    },
+    { version: 1, payload: { brickId, url: primitives.text() } },
   );
   const updateSite = makeAggregateContractRelease(
     defineAggregateContract('updateSite'),
-    {
-      version: 1,
-      payload: { title: primitives.text() },
-    },
+    { version: 1, payload: { title: primitives.text() } },
   );
+  const editable = { updateText, updateImage };
   const definition = makeAggregateSessionDefinition<ISystem>()({
     systemName: 'test',
     aggregateName: 'user',
@@ -1039,37 +859,30 @@ export function compatibleAggregateCommandSessionExamples(
     actorVersion: 1,
     sessionName: 'user',
     models: userAggregateReleaseV1.models,
-    contracts: { updateText, updateImage, updateSite },
+    contracts: { ...editable, updateSite },
   });
-  expectTypeOf<typeof definition.claimsSchema.Type>().toEqualTypeOf<{
+  type IAggregateClaims = {
     readonly userId: string;
     readonly aggregateId: string;
-  }>();
-  expectTypeOf<
-    typeof catalogSessionDefinition.claimsSchema.Type
-  >().toEqualTypeOf<{
-    readonly userId: string;
-  }>();
-  function verify(host: IAggregateSession<typeof definition>) {
-    const session: IAggregateCommandSession<{
-      updateText: typeof updateText;
-      updateImage: typeof updateImage;
-    }> = host;
-    const textPayload = { brickId: 'brk_one' as const, content: 'Hello' };
-    const staged = stage({
-      session,
-      contractName: 'updateText',
-      payload: textPayload,
-    });
+  };
+  assert<Equals<typeof definition.claimsSchema.Type, IAggregateClaims>>();
+  assert<
+    Equals<
+      typeof catalogSessionDefinition.claimsSchema.Type,
+      { readonly userId: string }
+    >
+  >();
+  return (host: IAggregateSession<typeof definition>) => {
+    const session: IAggregateCommandSession<typeof editable> = host;
+    const payload = { brickId: 'brk_one' as const, content: 'Hello' };
+    const staged = stage({ session, contractName: 'updateText', payload });
     if (staged._tag === 'Success') {
-      expectTypeOf(
-        staged.success.stagingOutcome.result,
-      ).toEqualTypeOf<string>();
+      assert<Equals<typeof staged.success.stagingOutcome.result, string>>();
     }
     // @ts-expect-error Contracts not in the compatible session cannot be submitted.
     stage({ session, contractName: 'updateSite', payload: { title: 'Hi' } });
     // @ts-expect-error A command cannot accept another command's payload.
-    stage({ session, contractName: 'updateImage', payload: textPayload });
+    stage({ session, contractName: 'updateImage', payload });
     const invalidId: string = 'invalid';
     stage({
       session,
@@ -1077,75 +890,36 @@ export function compatibleAggregateCommandSessionExamples(
       // @ts-expect-error Payload inference cannot widen a required model ID.
       payload: { brickId: invalidId, content: 'Hi' },
     });
-    function mismatched(name: 'updateText' | 'updateImage') {
-      // @ts-expect-error An independent name union is not a correlated command.
-      stage({ session, contractName: name, payload: textPayload });
-    }
-    function paired(
-      command:
-        | {
-            contractName: 'updateText';
-            payload: { brickId: `brk_${string}`; content: string };
-          }
-        | {
-            contractName: 'updateImage';
-            payload: { brickId: `brk_${string}`; url: string };
-          },
-    ) {
-      stage({ session, ...command });
-    }
-    void [mismatched, paired];
-  }
-  void verify;
+    // @ts-expect-error An independent name union is not a correlated command.
+    stage({ session, contractName: command.contractName, payload });
+    stage({ session, ...command });
+  };
 }
 
 export function knownCommandInference(command: IServiceCommand) {
   const original = makeServiceContractRelease(
     defineServiceContract('inference'),
-    {
-      version: 1,
-      payload: { name: primitives.text() },
-      guard: input => {
-        assert<Equals<typeof input.payload, { name: string }>>();
-        return Effect.void;
-      },
-      program: input => {
-        assert<Equals<typeof input.payload, { name: string }>>();
-        return Effect.void;
-      },
-    },
+    { version: 1, payload: { name: primitives.text() } },
   );
   const upgraded = upgradeServiceContractRelease(original, {
     version: 2,
     payload: { count: primitives.number() },
     up: ({ payload }) => Effect.succeed({ ...payload, count: 1 }),
   });
-  type IServiceInputs = IInferContractCommands<typeof upgraded>;
-  type IFirstPayload = Extract<
-    IServiceInputs,
-    { contractVersion: 1 }
-  >['payload'];
-  type ISecondPayload = Extract<
-    IServiceInputs,
-    { contractVersion: 2 }
-  >['payload'];
-  expectTypeOf<IFirstPayload>().toEqualTypeOf<
-    IInferCommandPayload<typeof original.payload>
-  >();
-  expectTypeOf<ISecondPayload>().toEqualTypeOf<
-    IInferCommandPayload<typeof upgraded.payload>
-  >();
-  expectTypeOf<IFirstPayload>().not.toMatchTypeOf<ISecondPayload>();
+  type IInputs = IInferContractCommands<typeof upgraded>;
+  type IV1 = IInferCommandPayload<typeof original.payload>;
+  type IV2 = IInferCommandPayload<typeof upgraded.payload>;
+  assert<Equals<Extract<IInputs, { contractVersion: 1 }>['payload'], IV1>>();
+  assert<Equals<Extract<IInputs, { contractVersion: 2 }>['payload'], IV2>>();
+  assert<Equals<IV1, { readonly name: string }>>();
+  assert<Equals<IV2, { readonly name: string; readonly count: number }>>();
   if (Schema.is(upgraded.knownCommandSchema)(command)) {
     if (command.contractVersion === 1) {
-      expectTypeOf(command.payload).toMatchTypeOf<{ name: string }>();
+      assert<Equals<typeof command.payload, IV1>>();
       // @ts-expect-error The V1 payload has no V2 count.
       void command.payload.count;
     } else if (command.contractVersion === 2) {
-      expectTypeOf(command.payload).toMatchTypeOf<{
-        name: string;
-        count: number;
-      }>();
+      assert<Equals<typeof command.payload, IV2>>();
     }
   }
 }

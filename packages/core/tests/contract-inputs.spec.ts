@@ -1,96 +1,131 @@
-import { expect, it } from '@effect/vitest';
+import { describe, expect, it } from '@effect/vitest';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { primitives } from '@zerospin/shapes';
-import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
+import { Effect, Schema } from 'effect';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
 
-it.effect(
-  'evaluates an ID-free Aggregate session input with scoped reads and guard-first order',
-  () =>
-    Effect.gen(function* () {
-      const events: string[] = [];
-      let scopedModels: string[] = [];
-      const contract = makeAggregateContractRelease(
-        defineAggregateContract('localMessage'),
-        {
-          version: 1,
-          payload: { text: primitives.text() },
-          result: Schema.Struct({ text: Schema.String }),
-          guard: input =>
-            Effect.sync(() => {
-              events.push(`guard:${input.kind}:${input.aggregateId}`);
-              scopedModels = Object.keys(input.db.models);
-            }),
-          program: input =>
-            Effect.sync(() => {
-              events.push('program');
-              return { text: input.payload.text };
-            }),
-        },
-      );
-      const { readDb } = yield* openTestDb({ receipt: receiptV1 });
-      const evaluated = yield* contract.evaluate({
-        command: {
-          commandName: contract.commandName,
-          contractVersion: contract.version,
-          payload: { text: 'hello' },
-          aggregateId: 'agg_team',
-          aggregateName: 'team',
-          aggregateVersion: 1,
-          kind: 'actor',
-          actorName: 'member',
-          actorVersion: 1,
-          claims: { userId: 'usr_member' },
-          sessionName: 'chat',
-          sessionId: 'sesn_test',
-        },
-        claims: null,
-        db: readDb,
-      });
+const submission = {
+  contractVersion: 1,
+  aggregateName: 'team',
+  aggregateVersion: 1,
+  aggregateId: 'agg_team',
+  kind: 'actor',
+  actorName: 'member',
+  actorVersion: 1,
+  claims: { userId: 'member' },
+  sessionName: 'chat',
+  sessionId: 'sesn_test',
+} as const;
 
-      expect(evaluated).toEqual({
-        operations: [],
-        result: { text: 'hello' },
+function localMessage() {
+  const events: string[] = [];
+  const contract = makeAggregateContractRelease(
+    defineAggregateContract('message'),
+    {
+      version: 1,
+      payload: { text: primitives.text() },
+      claims: Schema.Struct({ userId: Schema.String }),
+      result: Schema.String,
+      guard: ({ kind, aggregateId, db }) =>
+        Effect.sync(() => {
+          events.push('guard', kind, aggregateId, ...Object.keys(db.models));
+        }),
+      program: ({ payload, db }) =>
+        Effect.sync(() => {
+          events.push('program', ...Object.keys(db.models));
+          return payload.text;
+        }),
+    },
+  );
+  return { contract, events };
+}
+
+describe('direct Aggregate evaluation', () => {
+  const message = {
+    ...submission,
+    commandName: 'message',
+    payload: { text: 'hello' },
+  };
+  it.effect('scopes both callbacks on an ID-free submission', () =>
+    Effect.gen(function* () {
+      const { contract, events } = localMessage();
+      const { readDb: db } = yield* openTestDb({ receipt: receiptV1 });
+      const result = yield* contract.evaluate({
+        command: message,
+        claims: message.claims,
+        db,
       });
-      expect(events).toEqual(['guard:actor:agg_team', 'program']);
-      expect(scopedModels).toEqual([]);
+      expect(result).toEqual({ operations: [], result: 'hello' });
+      expect(events).toEqual(['guard', 'actor', 'agg_team', 'program']);
     }),
-);
+  );
 
-it.effect(
-  'rejects an ordinary program that suspends during direct evaluation',
-  () =>
+  const refusals = [
+    { changed: { aggregateId: '' }, code: 'contract-aggregate-id-required' },
+    {
+      changed: { commandName: 'other' },
+      code: 'contract-command-name-mismatch',
+    },
+    {
+      changed: { contractVersion: 2 },
+      code: 'contract-payload-version-unsupported',
+    },
+  ];
+  it.effect.each([
+    ...refusals,
+    {
+      changed: { claims: { userId: 'member', admin: true } },
+      code: 'contract-claims-invalid',
+    },
+  ])('refuses %j before either callback', ({ changed, code }) =>
+    Effect.gen(function* () {
+      const { contract, events } = localMessage();
+      const { readDb: db } = yield* openTestDb({});
+      const command = { ...message, ...changed };
+      const input = { command, claims: command.claims, db };
+      const error = yield* Effect.flip(contract.evaluate(input));
+      expect(error).toMatchObject({ code });
+      expect(events).toEqual([]);
+    }),
+  );
+
+  it.effect.each([
+    ...refusals,
+    {
+      changed: { claims: { userId: 123 } },
+      code: 'contract-claims-invalid',
+    },
+  ])('refuses Aggregate preparation with %j', ({ changed, code }) =>
+    Effect.gen(function* () {
+      const { contract } = localMessage();
+      const command = { ...message, ...changed };
+      const input = { command, contract, claims: command.claims };
+      expect(
+        yield* Effect.flip(prepareAggregateInvocation(input)),
+      ).toMatchObject({ code });
+    }),
+  );
+
+  it.effect('rejects a suspending program', () =>
     Effect.gen(function* () {
       const contract = makeAggregateContractRelease(
-        defineAggregateContract('suspendedRead'),
+        defineAggregateContract('wait'),
         {
           version: 1,
           payload: {},
           program: () => Effect.promise(() => Promise.resolve()),
         },
       );
-      const { readDb } = yield* openTestDb({ receipt: receiptV1 });
-      const failure = yield* Effect.flip(
-        contract.evaluate({
-          command: {
-            kind: 'system',
-            id: 'cmd_suspending',
-            aggregateId: 'agg_team',
-            aggregateName: 'team',
-            aggregateVersion: 1,
-            commandName: contract.commandName,
-            contractVersion: contract.version,
-            payload: {},
-          },
-          db: readDb,
-          claims: null,
-        }),
-      );
-      expect(failure).toMatchObject({ code: 'program-must-be-synchronous' });
+      const { readDb: db } = yield* openTestDb({});
+      const command = { ...submission, commandName: 'wait', payload: {} };
+      const input = { command, claims: null, db };
+      const error = yield* Effect.flip(contract.evaluate(input));
+      expect(error).toMatchObject({ code: 'program-must-be-synchronous' });
     }),
-);
+  );
+});

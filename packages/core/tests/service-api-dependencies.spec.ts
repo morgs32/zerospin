@@ -1,4 +1,4 @@
-import { expect, it } from '@effect/vitest';
+import { describe, expect, it } from '@effect/vitest';
 import { executeExternalRequest } from '@zerospin/core/contracts/externalExecution/executeExternalRequest';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -12,46 +12,42 @@ import { domainsWithMissingMethodV1 } from './fixtures/service-api-dependencies/
 import { lookupUsernameV1 } from './fixtures/service-api-dependencies/lookupUsernameV1.ts';
 import { unregisteredUsersV1 } from './fixtures/service-api-dependencies/unregisteredUsersV1.ts';
 import {
-  usersV1,
   findUsername,
+  usersV1,
 } from './fixtures/service-api-dependencies/usersV1.ts';
 import { usersV2 } from './fixtures/service-api-dependencies/usersV2.ts';
 
-it.effect(
-  'executes a selected method and retains its exact release pin with v2 registered',
-  () =>
+const directory = { name: 'directory', aggregates: {} };
+const domains = { releases: { 1: domainsV1 } };
+const users = { releases: { 1: usersV1, 2: usersV2 } };
+const system = makeSystem({ ...directory, services: { users, domains } });
+const spec = makeSystemSpec({ system });
+const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+
+describe('Service API dependencies', () => {
+  it('pins the selected method with Users v2 registered', () => {
+    const release = { serviceName: 'domains', serviceVersion: 1 };
+    expect(getReleaseDependencies(decode(spec), release)).toEqual([
+      {
+        caller: 'lookupUsername',
+        binding: 'read',
+        release: { serviceName: 'users', serviceVersion: 1 },
+        method: 'findUsername',
+      },
+    ]);
+  });
+
+  it.effect('calls the selected method on the original release', () =>
     Effect.gen(function* () {
-      const system = makeSystem({
-        name: 'directory',
-        aggregates: {},
-        services: {
-          users: { releases: { 1: usersV1, 2: usersV2 } },
-          domains: { releases: { 1: domainsV1 } },
-        },
-      });
-      const spec = makeSystemSpec({ system });
-      expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
-      expect(
-        getReleaseDependencies(spec, {
-          serviceName: 'domains',
-          serviceVersion: 1,
-        }),
-      ).toEqual([
-        {
-          caller: 'lookupUsername',
-          binding: 'read',
-          release: { serviceName: 'users', serviceVersion: 1 },
-          method: 'findUsername',
-        },
-      ]);
       const observation = yield* executeExternalRequest({
         external: lookupUsernameV1.external,
         payload: {},
         readServiceApi: (alias, release, name, input) => {
-          expect([alias, release, name]).toEqual([
-            'users',
-            usersV1,
+          expect(release).toBe(usersV1);
+          expect([alias, name, input]).toEqual([
+            'directory',
             'findUsername',
+            'MORGAN',
           ]);
           return findUsername.execute(
             undefined,
@@ -61,64 +57,54 @@ it.effect(
       });
       expect(observation).toMatchObject({ _tag: 'Success', success: 'morgan' });
     }),
-);
+  );
 
-it('rejects an unregistered release object and an unbound read method', () => {
-  expect(() =>
-    makeSystem({
-      name: 'directory',
-      aggregates: {},
-      services: {
-        domains: {
-          releases: {
-            // @ts-expect-error Domains requires Users v1 in this System.
-            1: domainsV1,
-          },
+  const required =
+    'domains@1.lookupUsername requires registered methods of the exact users@1 release';
+  it('refuses an absent Users release', () => {
+    expect(() =>
+      makeSystem({
+        ...directory,
+        services: {
+          // @ts-expect-error Domains requires Users v1 in this System.
+          domains,
         },
-      },
-    }),
-  ).toThrow(/exact users@1/);
-  expect(() =>
-    makeSystem({
-      name: 'directory',
-      aggregates: {},
-      services: {
-        users: { releases: { 1: usersV1 } },
-        domains: { releases: { 1: domainsWithMissingMethodV1 } },
-      },
-    }),
-  ).toThrow(/exact users@1/);
-  expect(() =>
-    makeSystem({
-      name: 'directory',
-      aggregates: {},
-      services: {
-        users: { releases: { 1: unregisteredUsersV1 } },
-        domains: { releases: { 1: domainsV1 } },
-      },
-    }),
-  ).toThrow(/exact users@1/);
-  const spec = makeSystemSpec({
-    system: makeSystem({
-      name: 'directory',
-      aggregates: {},
-      services: {
-        users: { releases: { 1: usersV1 } },
-        domains: { releases: { 1: domainsV1 } },
-      },
-    }),
+      }),
+    ).toThrow(required);
   });
-  const usersOwner = spec.services.users!;
-  expect(
-    Schema.is(SystemSpecSchema)({
-      ...spec,
-      services: {
-        ...spec.services,
-        users: {
-          ...usersOwner,
-          releases: { 1: { ...usersOwner.releases[1], apiMethods: [] } },
-        },
-      },
-    }),
-  ).toBe(false);
+
+  it.each([
+    {
+      label: 'a lookalike release',
+      provider: unregisteredUsersV1,
+      caller: domainsV1,
+    },
+    {
+      label: 'an undeclared method',
+      provider: usersV1,
+      caller: domainsWithMissingMethodV1,
+    },
+  ])('refuses a dependency with $label', ({ provider, caller }) => {
+    const services = {
+      users: { releases: { 1: provider } },
+      domains: { releases: { 1: caller } },
+    };
+    expect(() => makeSystem({ ...directory, services })).toThrow(required);
+  });
+
+  it.each([
+    { methods: [] },
+    { methods: ['findUsername', 'findEmail'] },
+    { serviceVersion: 3 },
+    { serviceName: 'other' },
+  ])('refuses a malformed portable selection %j', changed => {
+    const invalid = structuredClone(spec);
+    const lookup =
+      invalid.services.domains!.contractVersions.lookupUsername![1]!;
+    const pin = lookup.external!.serviceApis!.directory!;
+    Object.assign(pin, changed);
+    expect(() => decode(invalid)).toThrow(
+      `domains@1.lookupUsername requires declared methods of ${pin.serviceName}@${pin.serviceVersion}`,
+    );
+  });
 });
