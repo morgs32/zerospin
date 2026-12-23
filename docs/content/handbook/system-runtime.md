@@ -53,19 +53,24 @@ A traffic change can already have happened when readiness fails.
 
 **Hosted.** `deployCloud` sends the snapshot and compiled modules with one
 attempt ID. A transport retry uses the same bytes and ID. The CLI checks the
-returned digest and the installation result. In SystemRepo, `hostedDeployment`
-distinguishes the accepted attempt from the last serving deployment. It
-checks retained owner builds and Agent selections, makes verified pins
-available for registration and waits for owner readiness. Before recording
-success it rechecks the attempt, acceptance order, current hash and exact
-pins. For a hosted change, `initializeServices` sends the complete release
-membership to `ServiceChain.enrollServiceReleases` even on a warm Chain.
-The reply must identify the same attempt and order. Startup waits for the
-selected ServiceVersionRepos to reach the finalized prefix each captured
-at startup. Later commands cannot extend that wait.
+digest, waits for readiness and confirms that the resulting deployment ID
+matches the one serving at the Instance. A repeated attempt can recover its
+recorded outcome even if another deployment has since taken over.
 
-A repeated attempt can recover its recorded result. An older attempt
-cannot replace a newer serving decision.
+In SystemRepo, `hostedDeployment` checks retained owner builds and Agent
+selections before committing the catalog and exact pins. For each affected
+Service, `initializeServices` sends the full release membership to
+`ServiceChain.enrollServiceReleases`, including when the Chain is warm.
+The Chain applies changes in **catalog commit order** and acknowledges
+that order, the attempt ID and its acceptance order. A retry of the same
+commit uses the same order. Each selected ServiceVersionRepo starting up
+must reach its captured finalized prefix. Later commands cannot extend
+that wait.
+
+Only successful activation or reuse advances the serving decision in
+**acceptance order**. If a newer attempt enrolls its Services and then
+fails readiness, an earlier pending attempt can still commit a later
+catalog and become the serving deployment.
 
 ## What the catalog commits
 

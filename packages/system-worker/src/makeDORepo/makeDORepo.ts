@@ -423,7 +423,16 @@ export function makeDORepo<
             Cause.isFailReason(reason)
           ) {
             const { code } = reason.error;
-            if (code === 'agent-node-deployment-pending') throw new Error(code);
+            if (code === 'agent-node-deployment-pending') {
+              if (
+                env.ZEROSPIN_HOSTED_REGISTRATION &&
+                (repoType === 'AggregateAgentNodeRepo' ||
+                  repoType === 'ServiceAgentNodeRepo')
+              ) {
+                await ctx.storage.setAlarm(Date.now() + 1000);
+              }
+              throw new Error(code);
+            }
             // Startup rejects before awaitStartup can return an RPC envelope. Only
             // preserve a terminal signal for an authored, synchronous adapter failure.
             if (

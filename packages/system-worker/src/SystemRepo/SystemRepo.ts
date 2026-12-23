@@ -75,6 +75,7 @@ import {
 import {
   decodeHostedDeployment,
   hostedDeployment,
+  recoverableOwnerInitialization,
 } from './hostedDeployment/hostedDeployment.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
@@ -113,11 +114,7 @@ import { isReleaseRetired } from './retireRelease/retiredRelease.js';
 import { retireRelease } from './retireRelease/retireRelease.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
-import {
-  PENDING_OWNER_INITIALIZATION,
-  systemRepoDbConfig,
-  type IOwnerInitialization,
-} from './systemRepoDbConfig.js';
+import { systemRepoDbConfig } from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
 
 export type {
@@ -403,9 +400,7 @@ export class SystemRepo extends SystemRepoBase {
     this.recoveryRegistry.register(
       'initializeOwners',
       Effect.gen({ self: this }, function* () {
-        const pending = this.ctx.storage.kv.get<IOwnerInitialization>(
-          PENDING_OWNER_INITIALIZATION,
-        );
+        const pending = recoverableOwnerInitialization(this.ctx.storage.kv);
         if (!pending) return;
         const { hosted } = pending;
         if (hosted) {
@@ -426,7 +421,7 @@ export class SystemRepo extends SystemRepoBase {
           kv: this.ctx.storage.kv,
         });
       }),
-      () => this.ctx.storage.kv.get(PENDING_OWNER_INITIALIZATION) !== undefined,
+      () => recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined,
     );
   }
 

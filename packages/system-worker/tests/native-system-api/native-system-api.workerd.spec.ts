@@ -577,7 +577,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     await expect(async () => {
       // @ts-expect-error An unknown read mode must never select ordinary reads.
       await consumer.readReleaseApi('values', undefined, 'latest');
-    }).rejects.toThrow('SchemaError');
+    }).rejects.toThrow('Expected "finalized"');
   });
 
   it.each([

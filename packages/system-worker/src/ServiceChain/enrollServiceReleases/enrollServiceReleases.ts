@@ -10,14 +10,14 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { HostedDeploymentAttemptSchema } from '../../hostedDeploymentAttempt.js';
+import { HostedCatalogCommitSchema } from '../../hostedDeploymentAttempt.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { compactServiceHistory } from '../compactServiceHistory.js';
 import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
 
 const enrollmentKey = 'hosted-service-enrollment';
 const ServiceEnrollment = Schema.Struct({
-  ...HostedDeploymentAttemptSchema.fields,
+  ...HostedCatalogCommitSchema.fields,
   releases: Schema.Array(
     Schema.Struct({
       version: VersionSchema,
@@ -100,17 +100,18 @@ export const enrollServiceReleases = Effect.fn(
     try: () =>
       db.transaction(tx => {
         const current = readServiceEnrollment(kv);
-        if (current && current.acceptanceOrder >= request.acceptanceOrder) {
+        if (current && current.catalogOrder >= request.catalogOrder) {
           if (
-            current.acceptanceOrder === request.acceptanceOrder &&
+            current.catalogOrder === request.catalogOrder &&
             !isEqual(current, request)
           ) {
             throw makeZerospinError({
               code: 'service-replay-enrollment-failed',
-              message: 'Conflicting membership for the same acceptance order.',
+              message: 'Conflicting membership for the same catalog order.',
             });
           }
           return {
+            catalogOrder: current.catalogOrder,
             acceptanceOrder: current.acceptanceOrder,
             attemptId: current.attemptId,
           };
@@ -118,6 +119,7 @@ export const enrollServiceReleases = Effect.fn(
         applyServiceMembership(tx, request.releases);
         kv.put(enrollmentKey, request);
         return {
+          catalogOrder: request.catalogOrder,
           acceptanceOrder: request.acceptanceOrder,
           attemptId: request.attemptId,
         };

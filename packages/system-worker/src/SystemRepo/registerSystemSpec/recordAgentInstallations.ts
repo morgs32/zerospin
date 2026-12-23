@@ -3,7 +3,7 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { eq } from 'drizzle-orm';
 import { mapValues } from 'es-toolkit';
 
-import type { IHostedDeploymentAttempt } from '../../hostedDeploymentAttempt.js';
+import type { IHostedCatalogCommit } from '../../hostedDeploymentAttempt.js';
 import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
@@ -62,7 +62,7 @@ export function recordFailedAggregateAgentInstallation(
 export function retryFailedAggregateInstallations(
   kv: DurableObjectStorage['kv'],
   system: ISystemSpec,
-  attempt?: IHostedDeploymentAttempt,
+  attempt?: IHostedCatalogCommit,
 ) {
   let queued = false;
   for (const [key, installation] of kv.list<IAgentInstallation>({

@@ -32,7 +32,11 @@ import {
 } from '../preflightAcceptedSystemSpec.js';
 import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
-import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
+import {
+  PENDING_OWNER_INITIALIZATION,
+  type IOwnerInitialization,
+  type systemRepoDbConfig,
+} from '../systemRepoDbConfig.js';
 
 const moduleIntent = Schema.Struct({
   release: HostedReleaseScopeSchema.fields.release,
@@ -77,6 +81,7 @@ interface IServing {
   servingDeploymentId: string;
   servingAttemptId: string;
   servingOrder: number;
+  catalogOrder: number;
   /** Installed pins can precede successful owner and Agent readiness. */
   specHash: string;
   activationPending?: true;
@@ -100,10 +105,22 @@ const initial: IServing = {
   servingDeploymentId: '',
   servingAttemptId: '',
   servingOrder: 0,
+  catalogOrder: 0,
   specHash: '',
 };
 function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
+}
+
+// Retain a refused owner's startup checkpoints for the next catalog, without
+// waking every second to replay the same terminal failure.
+export function recoverableOwnerInitialization(kv: IKv) {
+  const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+  if (!pending?.hosted) return pending;
+  const receipt = kv.get<{ result: IReceipt }>(
+    receiptKey(pending.hosted.attemptId),
+  );
+  return receipt?.result.outcome === 'failed' ? undefined : pending;
 }
 
 function sameManifest<T extends IModule>(a: readonly T[], b: readonly T[]) {
@@ -324,6 +341,10 @@ export async function hostedDeployment(props: {
     sameManifest(readHostedPins(kv, serving.specHash), pins);
   if (resuming && !sameSelection) throw new Error('hosted-deployment-conflict');
   const reused = !serving.activationPending && sameSelection;
+  // A later accepted attempt can enroll Services, then fail readiness. An older
+  // eligible attempt must still be able to install its catalog after that failure.
+  const catalogOrder =
+    reused || resuming ? serving.catalogOrder : serving.catalogOrder + 1;
   if (!resuming) {
     // A failed activation may have installed new immutable pins since begin.
     const reason = checkHostedCandidate(db, kv, pending);
@@ -340,11 +361,12 @@ export async function hostedDeployment(props: {
         ) {
           throw new Error('hosted-deployment-conflict');
         }
-        const attempt = { attemptId, acceptanceOrder };
+        const attempt = { attemptId, acceptanceOrder, catalogOrder };
         if (prepared) commitHostedCatalog(tx, kv, prepared, attempt);
         retryFailedAggregateInstallations(kv, spec, attempt);
         kv.put<IServing>(servingKey, {
           ...serving,
+          catalogOrder,
           specHash: spec.hash,
           activatingAttemptId: attemptId,
           ...(!reused && { activationPending: true }),
@@ -382,6 +404,7 @@ export async function hostedDeployment(props: {
     kv.put<IServing>(servingKey, {
       specHash: spec.hash,
       servingOrder: acceptanceOrder,
+      catalogOrder,
       servingAttemptId: reused ? serving.servingAttemptId : attemptId,
       servingDeploymentId: deploymentId,
     });

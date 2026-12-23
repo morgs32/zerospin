@@ -130,7 +130,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
       );
 
     // 2 — A self-hosted Chain reads its static declaration at startup. Hosted
-    // replies must match both the attempt and its acceptance order.
+    // replies must match the catalog commit and the deploying attempt.
     for (const { serviceName } of services) {
       const chain = yield* getServiceChain({ key: { systemId, serviceName } });
       if (!hosted) {
@@ -139,7 +139,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
         );
         continue;
       }
-      const { acceptanceOrder, attemptId } = hosted;
+      const { acceptanceOrder, attemptId, catalogOrder } = hosted;
       const releases = Object.values(
         system.services[serviceName]?.releases ?? {},
       ).map(({ version, branchFrom, rebuildFrom }) => ({
@@ -149,12 +149,14 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
       }));
       const applied = yield* Effect.promise(() =>
         chain.enrollServiceReleases({
+          catalogOrder,
           acceptanceOrder,
           attemptId,
           releases,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
       if (
+        applied.catalogOrder !== catalogOrder ||
         applied.acceptanceOrder !== acceptanceOrder ||
         applied.attemptId !== attemptId
       ) {

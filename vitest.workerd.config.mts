@@ -402,7 +402,7 @@ const fixturePlacements: Readonly<
     runner: materializationRelease.release,
   },
   'service-publication': {
-    releases: publicationReleases,
+    releases: [{ ...queryRelease, retained: true }, publicationReleases[1]!],
     runner: 'system',
     pauseServiceOriginals: true,
   },

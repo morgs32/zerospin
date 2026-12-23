@@ -5,7 +5,7 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-import { HostedDeploymentAttemptSchema } from '../hostedDeploymentAttempt.js';
+import { HostedCatalogCommitSchema } from '../hostedDeploymentAttempt.js';
 
 import { SessionAdmissionSchema } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 
@@ -15,7 +15,7 @@ export const OwnerInitializationSchema = Schema.Struct({
   hash: Schema.NonEmptyString,
   hosted: Schema.optionalKey(
     Schema.Struct({
-      ...HostedDeploymentAttemptSchema.fields,
+      ...HostedCatalogCommitSchema.fields,
       services: Schema.Array(
         Schema.Struct({
           serviceName: Schema.NonEmptyString,

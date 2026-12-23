@@ -266,7 +266,10 @@ testSystem(
       });
     }
     const history = await aggregateHistory('acc_branch', 2);
-    // Wait for warm enrollment to deliver command 2 without a manual catch-up.
+    // Replay to the warm subscribers while the shared alarm still holds V7's import.
+    await runInDurableObject(source, chain =>
+      Effect.runPromise(chain.replayCommandsFanout.drain(2)),
+    );
     await expect
       .poll(
         async () =>

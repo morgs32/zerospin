@@ -13,7 +13,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { getHostedReleases } from '../hostedBundleManifest.js';
-import type { IHostedDeploymentAttempt } from '../hostedDeploymentAttempt.js';
+import type { IHostedCatalogCommit } from '../hostedDeploymentAttempt.js';
 
 import { getAcceptedSystemSpec } from './getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { hostedPlacement } from './hostedPlacement.js';
@@ -176,7 +176,7 @@ export function commitHostedCatalog(
   tx: ITx<typeof systemRepoDbConfig>,
   kv: DurableObjectStorage['kv'],
   catalog: Effect.Success<ReturnType<typeof prepareHostedCatalog>>,
-  attempt: IHostedDeploymentAttempt,
+  attempt: IHostedCatalogCommit,
 ) {
   const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
   const { registration, spec } = catalog;
@@ -213,10 +213,10 @@ export function commitHostedCatalog(
       );
     services.push({ serviceName, startupVersions });
   }
-  const { acceptanceOrder, attemptId } = attempt;
+  const { acceptanceOrder, attemptId, catalogOrder } = attempt;
   kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
     hash: spec.hash,
-    hosted: { acceptanceOrder, attemptId, services },
+    hosted: { acceptanceOrder, attemptId, catalogOrder, services },
   });
   kv.put('hosted-pins:' + catalog.spec.hash, catalog.pins);
 }

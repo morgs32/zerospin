@@ -36,6 +36,7 @@ import { afterEach, expect, vi } from 'vitest';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
+import type { IHostedCatalogCommit } from '../../src/hostedDeploymentAttempt.ts';
 import { makeMigratableDORepo } from '../../src/makeMigratableDORepo/makeMigratableDORepo.ts';
 import {
   makeWorkerRpcEnvelope,
@@ -52,6 +53,7 @@ import {
 import {
   decodeHostedDeployment,
   hostedDeployment,
+  recoverableOwnerInitialization,
 } from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
 import {
   AGGREGATE_BRANCH_STORAGE_KEY,
@@ -177,7 +179,12 @@ function inHostedCatalog(
           pins: [ownerPin, agentPin],
         }),
       );
-      db.transaction(tx => commitHostedCatalog(tx, kv, active, newAttempt(1)));
+      db.transaction(tx =>
+        commitHostedCatalog(tx, kv, active, {
+          ...newAttempt(1),
+          catalogOrder: 1,
+        }),
+      );
       await run(repo, kv);
     },
   );
@@ -372,13 +379,21 @@ it('keeps omitted owners executable at their accepted addresses', async () => {
           prepareHostedCatalog({ db, kv, systemId, spec, pins }),
         );
       const first = await prepare(withoutAgent, [ownerPin]);
-      db.transaction(tx => commitHostedCatalog(tx, kv, first, newAttempt(1)));
+      db.transaction(tx =>
+        commitHostedCatalog(tx, kv, first, {
+          ...newAttempt(1),
+          catalogOrder: 1,
+        }),
+      );
       const empty = makeSystemSpec({
         system: makeSystem({ name: 'shopping', aggregates: {} }),
       });
       const noOwners = await prepare(empty, []);
       db.transaction(tx =>
-        commitHostedCatalog(tx, kv, noOwners, newAttempt(2)),
+        commitHostedCatalog(tx, kv, noOwners, {
+          ...newAttempt(2),
+          catalogOrder: 2,
+        }),
       );
       const { versionId } = ownerPin;
       const retained = await repo.getHostedSystemSpec(
@@ -512,7 +527,7 @@ it('orders overlapping preparations by successful activation or reuse and replay
 /**
  * 1. Serve an Aggregate and register an existing instance.
  * 2. Interrupt Service startup, then encounter an unrecoverable Aggregate adapter failure.
- * 3. Replay the failure and start a fresh attempt against the same catalog.
+ * 3. Replay the failure and resume an older preparation against the same catalog.
  * 4. Hold materialization until the previously serving order and pending result are verified.
  */
 it('waits for owner materialization before confirming a hosted release without Agents', async () => {
@@ -540,8 +555,8 @@ it('waits for owner materialization before confirming a hosted release without A
     namespaceIds: { Repo: 'owner' },
   }));
   const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
-  const refused = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
-  const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  const attempt = newAttempt(2);
+  const refused = newAttempt(3);
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
     async (_, state) => {
@@ -587,11 +602,12 @@ it('waits for owner materialization before confirming a hosted release without A
           async ({
             attemptId,
             acceptanceOrder,
-          }: ReturnType<typeof newAttempt>) => ({
+            catalogOrder,
+          }: IHostedCatalogCommit) => ({
             ...done,
             result: {
               _tag: 'Success',
-              success: { attemptId, acceptanceOrder },
+              success: { attemptId, acceptanceOrder, catalogOrder },
             },
           }),
         )
@@ -620,6 +636,7 @@ it('waits for owner materialization before confirming a hosted release without A
         getByName: () => ({ awaitStartup: startAggregate }),
       });
       const begin = { action: 'begin', expectedServingOrder: 1, spec, modules };
+      await execute({ ...begin, ...attempt });
       await execute({ ...begin, ...refused });
       const rejectedCommit = { action: 'commit', ...refused, pins };
       await expect(execute(rejectedCommit)).rejects.toThrow(
@@ -632,14 +649,21 @@ it('waits for owner materialization before confirming a hosted release without A
       expect(await execute({ action: 'receipt', ...refused })).toEqual({
         status: 'pending',
       });
+      expect(recoverableOwnerInitialization(state.storage.kv)).toBeDefined();
       const failure = await execute(rejectedCommit);
+      expect(recoverableOwnerInitialization(state.storage.kv)).toBeUndefined();
       expect(failure).toMatchObject({
         outcome: 'failed',
         reason:
           'Cannot initialize Aggregate account@1. Historical command adaptation failed.',
         servingOrder: 1,
       });
-      // 3. The failed attempt cannot change its outcome or block a new attempt.
+      // 3. The failed attempt enrolled Services but did not supersede the earlier preparation.
+      expect(enroll).toHaveBeenLastCalledWith({
+        ...refused,
+        catalogOrder: 2,
+        releases: [{ version: 1 }],
+      });
       expect(await execute(rejectedCommit)).toEqual(failure);
       expect(await execute({ action: 'receipt', ...refused })).toEqual(failure);
       expect(await execute({ ...begin, ...attempt })).toEqual({
@@ -649,17 +673,19 @@ it('waits for owner materialization before confirming a hosted release without A
         hash: spec.hash,
         hosted: {
           ...refused,
+          catalogOrder: 2,
           services: [
             { serviceName: release.serviceName, startupVersions: [1] },
           ],
         },
       });
-      // 4. Only the new attempt can complete after materialization.
+      // 4. The older attempt must get a newer catalog order before materialization.
       const commit = execute({ action: 'commit', ...attempt, pins });
       try {
         expect(await Promise.race([entered.promise, commit])).toBeUndefined();
         expect(enroll).toHaveBeenLastCalledWith({
           ...attempt,
+          catalogOrder: 3,
           releases: [{ version: 1 }],
         });
         expect(enrollAggregate).toHaveBeenCalled();
@@ -698,7 +724,7 @@ it('waits for owner materialization before confirming a hosted release without A
       }
       expect(await commit).toMatchObject({
         outcome: 'activated',
-        servingOrder: 3,
+        servingOrder: 2,
       });
       expect(
         state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
@@ -712,7 +738,7 @@ it('waits for owner materialization before confirming a hosted release without A
           ...omission,
           spec: initial,
           modules: modules.slice(1),
-          expectedServingOrder: 3,
+          expectedServingOrder: 2,
         }),
       ).toEqual({ status: 'ready' });
       const emptyCommit = {
@@ -726,7 +752,11 @@ it('waits for owner materialization before confirming a hosted release without A
         outcome: 'activated',
         servingOrder: 4,
       });
-      expect(enroll).toHaveBeenLastCalledWith({ ...omission, releases: [] });
+      expect(enroll).toHaveBeenLastCalledWith({
+        ...omission,
+        catalogOrder: 4,
+        releases: [],
+      });
     },
   );
 });
@@ -778,9 +808,7 @@ it('keeps the successful reuse order and resumes activation interrupted after ca
     const ownerNamespace = {
       getByName: () => ({
         awaitStartup: async () => reply(null),
-        enrollServiceReleases: async (
-          request: ReturnType<typeof newAttempt>,
-        ) => ({
+        enrollServiceReleases: async (request: IHostedCatalogCommit) => ({
           result: { _tag: 'Success', success: request },
           telemetry: emptyTelemetryBatch(),
         }),

@@ -8,7 +8,7 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env, exports, withEnv } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, vi } from 'vitest';
 
@@ -41,6 +41,7 @@ const it = testIn('service-publication');
 const testV1 = testIn('service-publication-v1');
 
 afterEach(async () => {
+  delete env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
   vi.restoreAllMocks();
   reservationEvaluations.length = 0;
   await reset();
@@ -321,7 +322,11 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     expect(
       (await catalog.registerSystemSpec({ spec: current })).result._tag,
     ).toBe('Success');
-    const enrollment = { attemptId: crypto.randomUUID(), acceptanceOrder: 10 };
+    const enrollment = {
+      attemptId: crypto.randomUUID(),
+      acceptanceOrder: 10,
+      catalogOrder: 1,
+    };
     const selection = {
       ...enrollment,
       releases: [{ version: 1 }, { version: 2, branchFrom: 1 }],
@@ -336,19 +341,24 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       listed: true,
       pendingBranchFloor: 1,
     });
+    // An earlier acceptance can commit its catalog after a newer deployment failed readiness.
     const omission = {
-      acceptanceOrder: 11,
+      acceptanceOrder: 9,
+      catalogOrder: 2,
       attemptId: crypto.randomUUID(),
       releases: [{ version: 1 }],
     };
     const applied = (await source.enrollServiceReleases(omission)).result;
-    expect(applied).toMatchObject({ success: { acceptanceOrder: 11 } });
+    expect(applied).toMatchObject({
+      success: { acceptanceOrder: 9, catalogOrder: 2 },
+    });
     expect((await source.enrollServiceReleases(omission)).result).toEqual(
       applied,
     );
     const omitted = await rows('replaySubscribers');
     for (const [field, change] of [
       ['membership', { releases: [] }],
+      ['acceptance order', { acceptanceOrder: 10 }],
       ['deployment attempt', { attemptId: crypto.randomUUID() }],
     ] as const) {
       const { result } = await source.enrollServiceReleases({
@@ -451,6 +461,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       ...selection,
       attemptId: crypto.randomUUID(),
       acceptanceOrder: 12,
+      catalogOrder: 3,
     });
     expect(relisted.result._tag).toBe('Success');
     const replayed = await child.awaitEvaluatedCommand({ serviceIndex: 2 });
@@ -581,15 +592,14 @@ it('activates after the new branch imports its fixed startup prefix while later 
     versionId,
     namespaceIds: { Repo: 'owner' },
   }));
-  // 1. Pin V1 and commit the prefix with alarms paused.
+  // 1. The warm Chain must take its membership from the hosted catalog.
+  const credential = 'hosted-branch';
+  env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY = credential;
   const paused = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
   await runInDurableObject(catalog, async (_, state) => {
     const { source, openRepo, subscriber } = openService();
-    const credential = 'hosted-branch';
-    const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
-    const repo = new SystemRepo(state, routing);
-    const deploy = (input: unknown) =>
-      withEnv(routing, () => repo.hostedDeployment(credential, input));
+    const repo = new SystemRepo(state, env);
+    const deploy = (input: unknown) => repo.hostedDeployment(credential, input);
     const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
     const next = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     await deploy({
@@ -719,6 +729,7 @@ it('applies a hosted Service inventory larger than SQLite’s bound parameter li
   const releases = Array.from({ length: 101 }, (_, i) => ({ version: i + 1 }));
   const { result } = await source.enrollServiceReleases({
     acceptanceOrder: 1,
+    catalogOrder: 1,
     attemptId: crypto.randomUUID(),
     releases,
   });

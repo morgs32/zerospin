@@ -17,6 +17,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
+import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
 import { serviceAgentNodeRepoMigratableDORepoConfig as nodeConfig } from '../../src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts';
 import { readServiceAgentCommandPage } from '../../src/ServiceAgentVersionChain/readServiceAgentHistory.ts';
@@ -325,7 +326,9 @@ function projection() {
 }
 
 async function ownerTip() {
-  const chain = ownerHistory();
+  const chain = await Effect.runPromise(
+    getServiceVersionChain({ key: ownerKey }),
+  );
   const { result } = await chain.getEvaluatedCommandPage({
     afterIndex: 0,
     maxIndex: 0,
@@ -476,7 +479,9 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
     .result;
   if (fromNode._tag === 'Failure') throw new Error(fromNode.failure.message);
 
-  // Admission can precede delivery of the selected history to the Agent Node.
+  // The Agent Worker's clock is frozen in 2030. Publish the snapshot and tick Node delivery.
+  await expect.poll(projectionIndex, { timeout: 3000 }).toBe(2);
+  await agentHistory().onAlarm();
   await expect.poll(async () => (await state()).head?.serviceIndex).toBe(2);
   vi.mocked(Date.now).mockReturnValue(now + 1_000);
   await node().onAlarm();
