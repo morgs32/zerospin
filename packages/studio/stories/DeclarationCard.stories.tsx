@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { PrimitiveKind } from '@zerospin/shapes';
 import { DeclarationCard } from '@zerospin/system-diagrams';
-import { expect, fn, userEvent, within } from 'storybook/test';
+import { expect, fn } from 'storybook/test';
 
 import {
   actorCard,
@@ -81,8 +81,7 @@ export const MultipleActorVersions: IStory = {
       onNavigate: fn(),
     },
   },
-  play: async ({ canvasElement, args }) => {
-    const canvas = within(canvasElement);
+  play: async ({ canvas, userEvent, args }) => {
     await expect(
       canvas.getByRole('tab', { name: 'mentor v2' }),
     ).toHaveAttribute('aria-selected', 'true');
