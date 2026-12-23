@@ -1,8 +1,5 @@
-import { readFileSync } from 'node:fs';
-
-import { expect, it } from '@effect/vitest';
+import { describe, expect, it } from '@effect/vitest';
 import { SQLITE_DONE, SQLITE_ROW } from '@livestore/wa-sqlite';
-import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
 import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
@@ -19,7 +16,6 @@ import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/make
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import type { IContractProgramInput } from '@zerospin/core/contracts/types';
-import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
 import type {
   ISqliteClient,
   ISqliteDrizzleDb,
@@ -31,7 +27,6 @@ import type {
   IAggregateNodeDelivery,
   IServiceNodeDelivery,
 } from '@zerospin/core/Node/types';
-import type { IInstalledNodeView } from '@zerospin/core/Node/validateNodeDelivery';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
@@ -43,18 +38,16 @@ import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stag
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeLiveQuery } from '@zerospin/live-query/makeLiveQuery';
-import { CuidFactory, primitives } from '@zerospin/shapes';
+import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
-import { nodeDb, openReplica } from './nodeDb.ts';
+import { observeInstallation } from './fixtures/recovery/installation.ts';
+import { nodeDb, openMemory, openReplica } from './nodeDb.ts';
 
-const wasmBinary = readFileSync(
-  new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
-);
 const draft = defineModel({ name: 'draft', abbreviation: 'dft' });
 const models = {
   draft: makeModelVersion(draft, {
@@ -102,12 +95,15 @@ const baseline = (count: number) => ({
   ],
 });
 const sessionId = 'sesn_editor' as const;
-const binding = {
-  systemName: 'mail',
+const actor = {
   actorName: 'editor',
   actorVersion: 1,
   sessionName: 'compose',
 } as const;
+const binding = { ...actor, systemName: 'mail' };
+const aggregate = { aggregateName: 'mailbox', aggregateVersion: 1 } as const;
+const service = { serviceName: 'mailbox', serviceVersion: 1 } as const;
+const claims = { aggregateId: 'one' };
 const identity = {
   ...binding,
   apiUrl: 'https://mail.example',
@@ -135,10 +131,6 @@ function writeSubject(evaluations: string[], action: 'create' | 'update') {
     }),
   } as const;
 }
-const admission = {
-  pushIndex: 1,
-  admission: { _tag: 'Admitted', id: 'cmd_first' },
-} as const;
 const peerFinal = {
   id: 'cmd_peer',
   commandName: 'create',
@@ -171,19 +163,20 @@ function draftDelta(createdAt: Date, updatedAt: Date, subject: string) {
   };
 }
 
-const openProjection = Effect.gen(function* () {
-  const storage = yield* openTestDb({});
-  const durable = storage.db.$client;
-  const optimistic = yield* Effect.promise(() =>
-    makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary })),
-  );
-  const context = yield* Effect.context<never>();
-  const projection = {
-    openMemory: async () => optimistic,
-    runSync: Effect.runSyncWith(context),
-  };
-  return { durable, optimistic, projection };
-});
+function openProjection<TABLES extends IAnyTables>(tables: TABLES) {
+  return Effect.gen(function* () {
+    const db = yield* openReplica(models, tables);
+    const storage = yield* openTestDb({});
+    const durable = storage.db.$client;
+    const optimistic = yield* Effect.promise(openMemory);
+    const context = yield* Effect.context<never>();
+    const projection = {
+      openMemory: async () => optimistic,
+      runSync: Effect.runSyncWith(context),
+    };
+    return { db, durable, optimistic, projection };
+  });
+}
 
 // Count SQLite work inside statements too. A keyed update can still scan a referencing table.
 function observeSql(client: ISqliteClient) {
@@ -225,39 +218,6 @@ function observeSql(client: ISqliteClient) {
   };
 }
 
-function observeSubscription<
-  DELIVERY extends IAggregateNodeDelivery | IServiceNodeDelivery,
->(
-  install: (input: {
-    delivery: DELIVERY;
-    installed: IInstalledNodeView<DELIVERY> | undefined;
-  }) => IInstalledNodeView<DELIVERY> | 'gap',
-) {
-  let installed: IInstalledNodeView<DELIVERY> | undefined;
-  let next = Promise.withResolvers<DELIVERY>();
-  return {
-    sessionId,
-    requests: () => [],
-    async view(delivery: DELIVERY) {
-      try {
-        const result = install({ delivery, installed });
-        if (result === 'gap') throw new Error('Unexpected subscription gap');
-        if (installed) next.resolve(delivery);
-        installed = result;
-      } catch (error) {
-        if (installed) next.reject(error);
-        throw error;
-      }
-    },
-    async delivered() {
-      const delivery = await next.promise;
-      next = Promise.withResolvers<DELIVERY>();
-      if (delivery._tag !== 'Delta') throw new Error('Unexpected resnapshot');
-      return delivery.delta.upserted.length + delivery.delta.deleted.length;
-    },
-  };
-}
-
 function observeWork(
   durable: ISqliteClient,
   optimistic: ISqliteClient,
@@ -265,7 +225,6 @@ function observeWork(
   evaluations: string[],
 ) {
   return Effect.gen(function* () {
-    expect(db.values(sql`PRAGMA foreign_key_list(attachment)`)).toHaveLength(1);
     durable.sqlite3.exec(
       durable.db,
       `
@@ -299,129 +258,149 @@ function observeWork(
     const storage = observeSql(durable);
     const prediction = observeSql(optimistic);
     const replica = observeSql(db.$client);
-    return (rows: number) => ({
+    return (delivery?: IAggregateNodeDelivery | IServiceNodeDelivery) => ({
       durable: storage(),
       optimistic: prediction(),
       session: replica(),
-      rows,
+      rows:
+        delivery?._tag === 'Snapshot'
+          ? 'snapshot'
+          : delivery
+            ? delivery.delta.upserted.length + delivery.delta.deleted.length
+            : 0,
       evaluations: evaluations.splice(0),
       notifications: notifications.splice(0),
     });
   });
 }
 
-/*
- * 1. Subscribe to a Standalone producer with no pending work.
- * 2. Measure one automatic execution and the empty lookup as history grows.
- */
-it.effect('Standalone drain skips the completed push prefix', () =>
-  Effect.gen(function* () {
-    // 1 — An empty contract isolates the cost of finding and retaining each final.
-    const record = makeAggregateContractRelease(
-      defineAggregateContract('record'),
-      {
-        version: 1,
-        payload: {},
-        program: () => Effect.void,
-      },
-    );
-    const definition = makeAggregateSessionDefinition<ISystem>()({
-      systemName: 'standalone',
-      aggregateName: 'mailbox',
-      aggregateVersion: 1,
-      actorName: 'editor',
-      actorVersion: 1,
-      sessionName: 'compose',
-      models: {},
-      contracts: { record },
-      claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-    });
-    const { durable, projection } = yield* openProjection;
-    const path = '/one';
-    const claims = { aggregateId: 'one' };
-    const runtime = makeStandaloneWorkerRuntime({
-      sessionKey: yield* Effect.promise(() =>
-        standaloneStorageKey(definition, path),
-      ),
-      execution: { sessionDefinition: definition },
-      ownership: Promise.resolve(),
-      openMemory: projection.openMemory,
-      openStorage: async () => ({ db: nodeDb(durable), close: async () => {} }),
-    });
-    yield* Effect.addFinalizer(() =>
-      Effect.promise(async () => {
-        await runtime.stop();
-        await runtime.closeStorage();
-      }),
-    );
-    const { node } = yield* Effect.promise(() =>
-      runtime.attach({
-        sessionName: definition.sessionName,
-        pattern: path,
-        path,
-        claims,
-      }),
-    );
-    const lastPushIndex = 33;
-    const completed = Promise.withResolvers<void>();
-    yield* Effect.promise(() =>
-      node.subscribe({
-        sessionId,
-        requests: () => [],
-        view: async delivery => {
-          if (delivery.outcomeIndex === lastPushIndex) completed.resolve();
+describe('Subscription cost', () => {
+  /*
+   * 1. Subscribe to a Standalone producer with no pending work.
+   * 2. Measure one automatic execution and the empty lookup as history grows.
+   */
+  it.effect('Standalone drain skips the completed push prefix', () =>
+    Effect.gen(function* () {
+      // 1 — An empty contract isolates the cost of finding and retaining each final.
+      const record = makeAggregateContractRelease(
+        defineAggregateContract('record'),
+        {
+          version: 1,
+          payload: {},
+          program: () => Effect.void,
         },
-      }),
-    );
-    yield* runtime.drainProgram();
-
-    // 2 — Compare a single outstanding original after one and 32 completed pushes.
-    const measure = observeSql(durable);
-    const costs = [];
-    for (let sessionIndex = 1; sessionIndex <= lastPushIndex; sessionIndex++) {
-      yield* Effect.promise(() =>
-        node.accept({
-          aggregateName: definition.aggregateName,
-          aggregateVersion: definition.aggregateVersion,
-          aggregateId: claims.aggregateId,
-          actorName: definition.actorName,
-          actorVersion: definition.actorVersion,
+      );
+      const definition = makeAggregateSessionDefinition<ISystem>()({
+        systemName: 'standalone',
+        ...aggregate,
+        ...actor,
+        models: {},
+        contracts: { record },
+        claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+      });
+      const {
+        db: { $client: durable },
+      } = yield* openTestDb({});
+      const path = '/one';
+      const runtime = makeStandaloneWorkerRuntime({
+        sessionKey: yield* Effect.promise(() =>
+          standaloneStorageKey(definition, path),
+        ),
+        execution: { sessionDefinition: definition },
+        ownership: Promise.resolve(),
+        openMemory,
+        openStorage: async () => ({
+          db: nodeDb(durable),
+          close: async () => {},
+        }),
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await runtime.stop();
+          await runtime.closeStorage();
+        }),
+      );
+      const { node } = yield* Effect.promise(() =>
+        runtime.attach({
           sessionName: definition.sessionName,
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId,
-          sessionIndex,
-          kind: 'actor',
-          commandName: 'record',
-          contractVersion: 1,
+          pattern: path,
+          path,
           claims,
-          payload: '{}',
-          stagingOutcome: {
-            result: null,
-            completedAt: new Date(0).toISOString(),
+        }),
+      );
+      const lastPushIndex = 33;
+      const completed = Promise.withResolvers<void>();
+      yield* Effect.promise(() =>
+        node.subscribe({
+          sessionId,
+          requests: () => [],
+          view: async delivery => {
+            if (delivery.outcomeIndex === lastPushIndex) completed.resolve();
           },
         }),
       );
-      measure();
       yield* runtime.drainProgram();
-      if (sessionIndex === 2 || sessionIndex === lastPushIndex) {
-        const drain = measure();
-        yield* runtime.drainProgram();
-        costs.push({ drain, empty: measure() });
-      }
-    }
-    yield* Effect.promise(() => completed.promise);
-    expect(costs[1]).toEqual(costs[0]);
-  }),
-);
 
-// Both commands replay over the peer change. B then replays locally over
-// A's allocation and once on the Node when A resolves.
-// B's different authoritative subject refreshes only the matching live query.
-function expectIncrementalWork(costs: readonly unknown[]) {
-  expect(costs[0]).toMatchObject([
+      // 2 — Compare a single outstanding original after one and 32 completed pushes.
+      const measure = observeSql(durable);
+      const costs = [];
+      for (
+        let sessionIndex = 1;
+        sessionIndex <= lastPushIndex;
+        sessionIndex++
+      ) {
+        yield* Effect.promise(() =>
+          node.accept({
+            ...aggregate,
+            ...actor,
+            ...claims,
+            id: null,
+            nodeId: null,
+            nodeIndex: null,
+            pushIndex: null,
+            sessionId,
+            sessionIndex,
+            kind: 'actor',
+            commandName: 'record',
+            contractVersion: 1,
+            claims,
+            payload: '{}',
+            stagingOutcome: {
+              result: null,
+              completedAt: new Date(0).toISOString(),
+            },
+          }),
+        );
+        measure();
+        yield* runtime.drainProgram();
+        if (sessionIndex === 2 || sessionIndex === lastPushIndex) {
+          const drain = measure();
+          yield* runtime.drainProgram();
+          costs.push({ drain, empty: measure() });
+        }
+      }
+      yield* Effect.promise(() => completed.promise);
+      expect(costs[1]).toEqual(costs[0]);
+    }),
+  );
+
+  const admission = {
+    pushIndex: 1,
+    admission: { _tag: 'Admitted', id: firstFinal.id },
+  } as const;
+  const firstPush = {
+    pushIndex: 1,
+    sessionId,
+    sessionIndex: 1,
+    commandName: 'create',
+  };
+  const admittedProgress = {
+    metadata: { admittedThroughPushIndex: 1 },
+    outcomeIndex: 0,
+  };
+  // Peer change, A's allocation and A's final replay B without changing its subject.
+  // Only B's changed final should refresh the matching live query.
+  const expectedWork = [
     { rows: 0, evaluations: ['A'], notifications: ['dft_first=A'] },
     { rows: 0, evaluations: ['B'], notifications: ['dft_first=B'] },
     { rows: 1, evaluations: ['A', 'B'], notifications: [] },
@@ -430,271 +409,251 @@ function expectIncrementalWork(costs: readonly unknown[]) {
     { rows: 0, evaluations: [], notifications: [] },
     { rows: 0, evaluations: ['B'], notifications: [] },
     { rows: 1, evaluations: [], notifications: ['dft_first=B!'] },
-  ]);
-  expect(costs[1]).toEqual(costs[0]);
-}
+  ];
 
-/*
- * 1. Attach to small and large projections before counting ordinary SQL work.
- * 2. Stage create A and edit B, then install a peer change before either allocation.
- * 3. Admit A, then install each final and compare the work at each boundary.
- */
-it.effect(
-  'Aggregate edits cost the same with unrelated drafts and attachments',
-  () =>
-    Effect.gen(function* () {
-      const costs = [];
-      for (const count of [1, 512]) {
-        // 1 — The initial snapshot includes all selected resources.
-        const evaluations: string[] = [];
-        const create = makeAggregateContractRelease(
-          defineAggregateContract('create'),
-          writeSubject(evaluations, 'create'),
-        );
-        const edit = makeAggregateContractRelease(
-          defineAggregateContract('edit'),
-          writeSubject(evaluations, 'update'),
-        );
-        const aggregate = {
-          aggregateName: 'mailbox',
-          aggregateVersion: 1,
-        } as const;
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          ...binding,
-          ...aggregate,
-          models,
-          contracts: { create, edit },
-          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-        });
-        const { durable, optimistic, projection } = yield* openProjection;
-        const db = yield* openReplica(
-          models,
-          aggregateSessionRepoDbConfig.tables,
-        );
-        const view = yield* Effect.promise(() =>
-          makeAggregateNodeOptimisticView({
-            sessionDefinition: definition,
-            ...projection,
-          }),
-        );
-        const bound = {
-          ...identity,
-          ...aggregate,
-          aggregateId: 'one',
-          claims: { aggregateId: 'one' },
-        };
-        const node = new AggregateNode(
-          nodeDb(durable),
-          {
-            identity: bound,
-            lock: makeAggregateSessionLock(definition),
-          },
-          view,
-          definition,
-        );
-        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
-        const stream = observeSubscription<IAggregateNodeDelivery>(input =>
-          Effect.runSync(
-            installAggregateNodeView({ db, definition, sessionId, ...input }),
-          ),
-        );
-        yield* Effect.promise(async () => {
-          await node.initializeConnectedStorage();
-          await node.initializeBaseline({
-            ...baseline(count),
-            aggregateIndex: 0,
+  // 1. Stage two edits. 2. Install peer work and allocations. 3. Resolve both edits.
+  it.effect(
+    'Aggregate edits cost the same with unrelated drafts and attachments',
+    () =>
+      Effect.gen(function* () {
+        const costs = [];
+        for (const count of [1, 512]) {
+          const evaluations: string[] = [];
+          const create = makeAggregateContractRelease(
+            defineAggregateContract('create'),
+            writeSubject(evaluations, 'create'),
+          );
+          const edit = makeAggregateContractRelease(
+            defineAggregateContract('edit'),
+            writeSubject(evaluations, 'update'),
+          );
+          const definition = makeAggregateSessionDefinition<ISystem>()({
+            ...binding,
+            ...aggregate,
+            models,
+            contracts: { create, edit },
+            claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
           });
-          await node.subscribe(stream);
-        });
-        const initialized = yield* makeInitializedAggregateSession({
-          sessionDefinition: definition,
-          db,
-          admitted: { ...bound, sessionId },
-        });
-
-        // 2 — Measure local staging separately from retention and installation.
-        const record = yield* observeWork(durable, optimistic, db, evaluations);
-        const commands: IAggregateNodeCommand[] = [];
-        const phases = [];
-        for (const [contractName, contract, subject] of [
-          ['create', create, 'A'],
-          ['edit', edit, 'B'],
-        ] as const) {
-          yield* stageAggregateSessionCommandTx(db, {
-            initialized,
-            contractName,
-            contract,
-            payload: { subject },
-            onCommandStaged: command => commands.push(command),
-          });
-          phases.push(record(0));
-        }
-        // A peer changes another draft while both predictions are still local.
-        yield* Effect.promise(() =>
-          node.receiveCommand({ ...peerFinal, aggregateIndex: 1 }),
-        );
-        phases.push(record(yield* Effect.promise(stream.delivered)));
-        for (const command of commands) {
-          yield* Effect.promise(() => node.accept(command));
-          phases.push(record(yield* Effect.promise(stream.delivered)));
-        }
-
-        // 3 — A resolves under B. Only the final for B changes the visible subject.
-        yield* Effect.promise(async () => {
-          expect(await node.nextPush()).toMatchObject({ pushIndex: 1 });
-          await node.admitted(admission);
-          expect(await node.synchronizationProgress()).toMatchObject({
-            metadata: { admittedThroughPushIndex: 1 },
-            outcomeIndex: 0,
-          });
-          phases.push(record(await stream.delivered()));
-          const createdAt = new Date(commands[0]!.stagingOutcome.completedAt);
-          await node.receiveCommand({
-            ...firstFinal,
-            delta: draftDelta(createdAt, createdAt, 'A'),
-            aggregateIndex: 2,
-          });
-          phases.push(record(await stream.delivered()));
-          await node.receiveCommand({
-            ...secondFinal,
-            delta: draftDelta(
-              createdAt,
-              new Date(commands[1]!.stagingOutcome.completedAt),
-              'B!',
+          const { durable, optimistic, projection, db } = yield* openProjection(
+            aggregateSessionRepoDbConfig.tables,
+          );
+          const bound = {
+            ...identity,
+            ...aggregate,
+            ...claims,
+            claims,
+          };
+          const node = new AggregateNode(
+            nodeDb(durable),
+            { identity: bound, lock: makeAggregateSessionLock(definition) },
+            yield* Effect.promise(() =>
+              makeAggregateNodeOptimisticView({
+                sessionDefinition: definition,
+                ...projection,
+              }),
             ),
-            aggregateIndex: 3,
-          });
-          phases.push(record(await stream.delivered()));
-        });
-        costs.push(phases);
-      }
-      expectIncrementalWork(costs);
-    }).pipe(Effect.provideService(CuidFactory, () => Effect.succeed('edit'))),
-);
-
-/*
- * 1. Attach to small and large projections before counting ordinary SQL work.
- * 2. Stage create A and edit B, then install a peer change before either allocation.
- * 3. Admit A, then install each final and compare the work at each boundary.
- */
-it.effect(
-  'Service edits cost the same with unrelated drafts and attachments',
-  () =>
-    Effect.gen(function* () {
-      const costs = [];
-      for (const count of [1, 512]) {
-        // 1 — The initial snapshot includes all selected resources.
-        const evaluations: string[] = [];
-        const create = makeServiceContractRelease(
-          defineServiceContract('create'),
-          writeSubject(evaluations, 'create'),
-        );
-        const edit = makeServiceContractRelease(
-          defineServiceContract('edit'),
-          writeSubject(evaluations, 'update'),
-        );
-        const service = { serviceName: 'mailbox', serviceVersion: 1 } as const;
-        const definition = makeServiceSessionDefinition({
-          ...binding,
-          ...service,
-          models,
-          contracts: { create, edit },
-          claimsSchema: Schema.Struct({}),
-        });
-        const { durable, optimistic, projection } = yield* openProjection;
-        const db = yield* openReplica(
-          models,
-          serviceSessionRepoDbConfig.tables,
-        );
-        const view = yield* Effect.promise(() =>
-          makeServiceNodeOptimisticView({
-            sessionDefinition: definition,
-            ...projection,
-          }),
-        );
-        const bound = { ...identity, ...service, claims: {} };
-        const node = new ServiceNode(
-          nodeDb(durable),
-          {
-            identity: bound,
-            lock: makeServiceSessionLock(definition),
-          },
-          view,
-          definition,
-        );
-        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
-        const stream = observeSubscription<IServiceNodeDelivery>(input =>
-          Effect.runSync(
-            installServiceNodeView({ db, definition, sessionId, ...input }),
-          ),
-        );
-        yield* Effect.promise(async () => {
-          await node.initializeConnectedStorage();
-          await node.initializeBaseline({
-            ...baseline(count),
-            serviceIndex: 0,
-          });
-          await node.subscribe(stream);
-        });
-
-        // 2 — Measure local staging separately from retention and installation.
-        const record = yield* observeWork(durable, optimistic, db, evaluations);
-        const phases = [];
-        const commands: IServiceNodeCommand[] = [];
-        for (const [contract, subject] of [
-          [create, 'A'],
-          [edit, 'B'],
-        ] as const) {
-          const { command } = yield* stageServiceSessionCommandTx({
-            db,
             definition,
-            contract,
-            sessionId,
-            claims: {},
-            payload: { subject },
-          });
-          commands.push(command);
-          phases.push(record(0));
-        }
-        // A peer changes another draft while both predictions are still local.
-        yield* Effect.promise(() =>
-          node.receiveCommand({ ...peerFinal, serviceIndex: 1 }),
-        );
-        phases.push(record(yield* Effect.promise(stream.delivered)));
-        for (const command of commands) {
-          yield* Effect.promise(() => node.accept(command));
-          phases.push(record(yield* Effect.promise(stream.delivered)));
-        }
-
-        // 3 — A resolves under B. Only the final for B changes the visible subject.
-        yield* Effect.promise(async () => {
-          expect(await node.nextPush()).toMatchObject({ pushIndex: 1 });
-          await node.admitted(admission);
-          expect(await node.synchronizationProgress()).toMatchObject({
-            metadata: { admittedThroughPushIndex: 1 },
-            outcomeIndex: 0,
-          });
-          phases.push(record(await stream.delivered()));
-          const createdAt = new Date(commands[0]!.stagingOutcome.completedAt);
-          await node.receiveCommand({
-            ...firstFinal,
-            delta: draftDelta(createdAt, createdAt, 'A'),
-            serviceIndex: 2,
-          });
-          phases.push(record(await stream.delivered()));
-          await node.receiveCommand({
-            ...secondFinal,
-            delta: draftDelta(
-              createdAt,
-              new Date(commands[1]!.stagingOutcome.completedAt),
-              'B!',
+          );
+          yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+          const stream = observeInstallation<IAggregateNodeDelivery>(input =>
+            Effect.runSync(
+              installAggregateNodeView({ db, definition, sessionId, ...input }),
             ),
-            serviceIndex: 3,
+          );
+          yield* Effect.promise(async () => {
+            await node.initializeConnectedStorage();
+            await node.initializeBaseline({
+              ...baseline(count),
+              aggregateIndex: 0,
+            });
+            const { view } = stream;
+            await node.subscribe({ sessionId, requests: () => [], view });
           });
-          phases.push(record(await stream.delivered()));
-        });
-        costs.push(phases);
-      }
-      expectIncrementalWork(costs);
-    }).pipe(Effect.provideService(CuidFactory, () => Effect.succeed('edit'))),
-);
+          const initialized = yield* makeInitializedAggregateSession({
+            sessionDefinition: definition,
+            db,
+            admitted: { ...bound, sessionId },
+          });
+
+          // 1 — Start counting after snapshot installation.
+          expect(
+            db.values(sql`PRAGMA foreign_key_list(attachment)`),
+          ).toHaveLength(1);
+          const record = yield* observeWork(
+            durable,
+            optimistic,
+            db,
+            evaluations,
+          );
+          const commands: IAggregateNodeCommand[] = [];
+          const phases = [];
+          for (const [contractName, contract, subject] of [
+            ['create', create, 'A'],
+            ['edit', edit, 'B'],
+          ] as const) {
+            yield* stageAggregateSessionCommandTx(db, {
+              initialized,
+              contractName,
+              contract,
+              payload: { subject },
+              onCommandStaged: command => commands.push(command),
+            });
+            phases.push(record());
+          }
+          yield* Effect.promise(async () => {
+            // 2 — A peer changes another draft before either allocation.
+            await node.receiveCommand({ ...peerFinal, aggregateIndex: 1 });
+            phases.push(record(await stream.next()));
+            for (const command of commands) {
+              await node.accept(command);
+              phases.push(record(await stream.next()));
+            }
+
+            // 3 — A resolves under B. Only the final for B changes the visible subject.
+            expect(await node.nextPush()).toMatchObject(firstPush);
+            await node.admitted(admission);
+            expect(await node.synchronizationProgress()).toMatchObject(
+              admittedProgress,
+            );
+            phases.push(record(await stream.next()));
+            const createdAt = new Date(commands[0]!.stagingOutcome.completedAt);
+            const updatedAt = new Date(commands[1]!.stagingOutcome.completedAt);
+            await node.receiveCommand({
+              ...firstFinal,
+              delta: draftDelta(createdAt, createdAt, 'A'),
+              aggregateIndex: 2,
+            });
+            phases.push(record(await stream.next()));
+            await node.receiveCommand({
+              ...secondFinal,
+              delta: draftDelta(createdAt, updatedAt, 'B!'),
+              aggregateIndex: 3,
+            });
+            phases.push(record(await stream.next()));
+          });
+          costs.push(phases);
+        }
+        expect(costs[0]).toMatchObject(expectedWork);
+        expect(costs[1]).toEqual(costs[0]);
+      }).pipe(Effect.provideService(CuidFactory, () => Effect.succeed('edit'))),
+  );
+
+  // 1. Stage two edits. 2. Install peer work and allocations. 3. Resolve both edits.
+  it.effect(
+    'Service edits cost the same with unrelated drafts and attachments',
+    () =>
+      Effect.gen(function* () {
+        const costs = [];
+        for (const count of [1, 512]) {
+          const evaluations: string[] = [];
+          const create = makeServiceContractRelease(
+            defineServiceContract('create'),
+            writeSubject(evaluations, 'create'),
+          );
+          const edit = makeServiceContractRelease(
+            defineServiceContract('edit'),
+            writeSubject(evaluations, 'update'),
+          );
+          const definition = makeServiceSessionDefinition({
+            ...binding,
+            ...service,
+            models,
+            contracts: { create, edit },
+            claimsSchema: Schema.Struct({}),
+          });
+          const { durable, optimistic, projection, db } = yield* openProjection(
+            serviceSessionRepoDbConfig.tables,
+          );
+          const bound = { ...identity, ...service, claims: {} };
+          const node = new ServiceNode(
+            nodeDb(durable),
+            { identity: bound, lock: makeServiceSessionLock(definition) },
+            yield* Effect.promise(() =>
+              makeServiceNodeOptimisticView({
+                sessionDefinition: definition,
+                ...projection,
+              }),
+            ),
+            definition,
+          );
+          yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
+          const stream = observeInstallation<IServiceNodeDelivery>(input =>
+            Effect.runSync(
+              installServiceNodeView({ db, definition, sessionId, ...input }),
+            ),
+          );
+          yield* Effect.promise(async () => {
+            await node.initializeConnectedStorage();
+            await node.initializeBaseline({
+              ...baseline(count),
+              serviceIndex: 0,
+            });
+            const { view } = stream;
+            await node.subscribe({ sessionId, requests: () => [], view });
+          });
+
+          // 1 — Start counting after snapshot installation.
+          expect(
+            db.values(sql`PRAGMA foreign_key_list(attachment)`),
+          ).toHaveLength(1);
+          const record = yield* observeWork(
+            durable,
+            optimistic,
+            db,
+            evaluations,
+          );
+          const phases = [];
+          const commands: IServiceNodeCommand[] = [];
+          for (const [contract, subject] of [
+            [create, 'A'],
+            [edit, 'B'],
+          ] as const) {
+            const { command } = yield* stageServiceSessionCommandTx({
+              db,
+              definition,
+              contract,
+              sessionId,
+              claims: {},
+              payload: { subject },
+            });
+            commands.push(command);
+            phases.push(record());
+          }
+          yield* Effect.promise(async () => {
+            // 2 — A peer changes another draft before either allocation.
+            await node.receiveCommand({ ...peerFinal, serviceIndex: 1 });
+            phases.push(record(await stream.next()));
+            for (const command of commands) {
+              await node.accept(command);
+              phases.push(record(await stream.next()));
+            }
+
+            // 3 — A resolves under B. Only the final for B changes the visible subject.
+            expect(await node.nextPush()).toMatchObject(firstPush);
+            await node.admitted(admission);
+            expect(await node.synchronizationProgress()).toMatchObject(
+              admittedProgress,
+            );
+            phases.push(record(await stream.next()));
+            const createdAt = new Date(commands[0]!.stagingOutcome.completedAt);
+            const updatedAt = new Date(commands[1]!.stagingOutcome.completedAt);
+            await node.receiveCommand({
+              ...firstFinal,
+              delta: draftDelta(createdAt, createdAt, 'A'),
+              serviceIndex: 2,
+            });
+            phases.push(record(await stream.next()));
+            await node.receiveCommand({
+              ...secondFinal,
+              delta: draftDelta(createdAt, updatedAt, 'B!'),
+              serviceIndex: 3,
+            });
+            phases.push(record(await stream.next()));
+          });
+          costs.push(phases);
+        }
+        expect(costs[0]).toMatchObject(expectedWork);
+        expect(costs[1]).toEqual(costs[0]);
+      }).pipe(Effect.provideService(CuidFactory, () => Effect.succeed('edit'))),
+  );
+});
