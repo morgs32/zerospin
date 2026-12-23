@@ -13,6 +13,8 @@ const packages = ['@zerospin/sdk', '@zerospin/system-worker'].map(name => ({
   integrity: 'sha512-' + hash('sha512', name, 'base64'),
 }));
 
+const [sdk, worker] = packages;
+
 function serveRegistry(download) {
   vi.stubGlobal('fetch', async url => {
     const path = decodeURIComponent(new URL(url).pathname.slice(1));
@@ -28,34 +30,30 @@ afterEach(() => vi.unstubAllGlobals());
 it('waits for a listed tarball to become downloadable without refetching ready packages', async () => {
   const downloads = [];
   serveRegistry(name => {
-    const pending =
-      name === '@zerospin/system-worker' && !downloads.includes(name);
+    const pending = name === worker.name && !downloads.includes(name);
     downloads.push(name);
     return pending ? new Response(null, { status: 404 }) : new Response(name);
   });
 
   await waitForTarballs(registry, version, packages);
-  expect(downloads.sort()).toEqual([
-    '@zerospin/sdk',
-    '@zerospin/system-worker',
-    '@zerospin/system-worker',
-  ]);
+  expect(downloads.sort()).toEqual([sdk.name, worker.name, worker.name]);
 });
 
-it('rejects incorrect tarball bytes even when the registry reports the expected integrity', async () => {
-  serveRegistry(() => new Response('wrong content'));
-  await expect(
-    waitForTarballs(registry, version, [packages[0]]),
-  ).rejects.toThrow(
-    'Downloaded tarball integrity mismatch for @zerospin/sdk@1.0.0-alpha.23',
+const label = sdk.name + '@' + version;
+const swapped = { ...sdk, integrity: worker.integrity };
+const metadataMismatch = `Registry integrity mismatch for ${label}. Prepare a fresh group version.`;
+const bytesMismatch = `Downloaded tarball integrity mismatch for ${label}.`;
+const timeout = `Registry readback timed out: ${label} tarball returned HTTP 503`;
+it.each([
+  ['wrong registry digest', swapped, 200, 0, metadataMismatch],
+  ['incorrect bytes', sdk, 200, 1, bytesMismatch],
+  ['forbidden', sdk, 403, 1, `Cannot download ${label}: HTTP 403.`],
+  ['timeout', sdk, 503, 31, timeout],
+])('bounds downloads on %s', async (_, pkg, status, attempts, message) => {
+  const download = vi.fn(() => new Response('wrong content', { status }));
+  serveRegistry(download);
+  await expect(waitForTarballs(registry, version, [pkg])).rejects.toThrow(
+    new Error(message),
   );
-});
-
-it('names the unavailable package and HTTP status when propagation times out', async () => {
-  serveRegistry(() => new Response(null, { status: 503 }));
-  await expect(
-    waitForTarballs(registry, version, [packages[1]]),
-  ).rejects.toThrow(
-    /timed out.*@zerospin\/system-worker@1\.0\.0-alpha\.23.*HTTP 503/,
-  );
+  expect(download).toHaveBeenCalledTimes(attempts);
 });

@@ -92,7 +92,31 @@ function aggregateRelease(
   return { release: { aggregateName, aggregateVersion }, source, exportName };
 }
 
-const alarmDispatcher = serviceRelease(
+const agentAccountV1 = aggregateRelease(
+  'agent-account',
+  1,
+  '../declarations/aggregates/agentAccountV1.ts',
+  'agentAccountV1',
+);
+const agentReservationsV1 = serviceRelease(
+  'agent-reservations',
+  1,
+  '../declarations/services/agentReservationsV1.ts',
+  'agentReservationsV1',
+);
+const sharedAccountV1 = aggregateRelease(
+  'account',
+  1,
+  '../declarations/aggregates/accountV1.ts',
+  'accountV1',
+);
+const sharedReservationsV1 = serviceRelease(
+  'reservations',
+  1,
+  '../declarations/services/reservationsV1.ts',
+  'reservationsV1',
+);
+const dispatcherV1 = serviceRelease(
   'dispatcher',
   1,
   '../declarations/services/dispatcherV1.ts',
@@ -119,18 +143,8 @@ const nativeReleases = [
   aggregateRelease('organization', 1, 'organizationV1.ts', 'organizationV1'),
   aggregateRelease('organization', 2, 'organizationV2.ts', 'organizationV2'),
   nativeReservations,
-  aggregateRelease(
-    'agent-account',
-    1,
-    '../declarations/aggregates/agentAccountV1.ts',
-    'agentAccountV1',
-  ),
-  serviceRelease(
-    'agent-reservations',
-    1,
-    '../declarations/services/agentReservationsV1.ts',
-    'agentReservationsV1',
-  ),
+  agentAccountV1,
+  agentReservationsV1,
 ];
 const adapterAccountV1 = aggregateRelease(
   'account',
@@ -169,12 +183,6 @@ const aggregateAdapterReleases = [
   gameV2,
   gameV3,
 ];
-const aggregateHistoryRelease = aggregateRelease(
-  'account',
-  1,
-  '../declarations/aggregates/accountV1.ts',
-  'accountV1',
-);
 const aggregateTimeRelease = (version: number) =>
   aggregateRelease('account', version, 'system.ts', 'accountV' + version);
 const aggregateTimeReleases = [1, 2, 3, 4, 5, 6, 7].map(aggregateTimeRelease);
@@ -208,18 +216,6 @@ const replayParallelRelease = serviceRelease(
   'reservationsV2',
 );
 const replayReleases = [materializationRelease, replayParallelRelease];
-const historyRelease = serviceRelease(
-  'reservations',
-  1,
-  '../declarations/services/reservationsV1.ts',
-  'reservationsV1',
-);
-const lifecycleAggregate = aggregateRelease(
-  'account',
-  1,
-  '../declarations/aggregates/accountV1.ts',
-  'accountV1',
-);
 const lifecycleService = serviceRelease(
   'reservations',
   1,
@@ -227,42 +223,21 @@ const lifecycleService = serviceRelease(
   'reservationsV1',
 );
 const lifecycleReleases = [
-  lifecycleAggregate,
+  sharedAccountV1,
   lifecycleService,
-  aggregateRelease(
-    'agent-account',
-    1,
-    '../declarations/aggregates/agentAccountV1.ts',
-    'agentAccountV1',
-  ),
+  agentAccountV1,
   serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
-  serviceRelease(
-    'agent-reservations',
-    1,
-    '../declarations/services/agentReservationsV1.ts',
-    'agentReservationsV1',
-  ),
-  serviceRelease(
-    'dispatcher',
-    1,
-    '../declarations/services/dispatcherV1.ts',
-    'dispatcherV1',
-  ),
+  agentReservationsV1,
+  dispatcherV1,
 ];
 
-const serviceAdapterV1 = serviceRelease(
-  'reservations',
-  1,
-  '../declarations/services/reservationsV1.ts',
-  'reservationsV1',
-);
 const serviceAdapterV2 = serviceRelease(
   'reservations',
   2,
   'reservationsV2.ts',
   'reservationsV2',
 );
-const serviceAdapterReleases = [serviceAdapterV1, serviceAdapterV2];
+const serviceAdapterReleases = [sharedReservationsV1, serviceAdapterV2];
 const publicationReleases = [
   queryRelease,
   serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
@@ -291,23 +266,12 @@ const subscriberHistoryV2 = serviceRelease(
   'reservationsV2',
 );
 const subscriberHistoryReleases = [subscriberHistoryV1, subscriberHistoryV2];
-const projectionService = serviceRelease(
-  'reservations',
-  1,
-  '../declarations/services/reservationsV1.ts',
-  'reservationsV1',
-);
 const projectionReleases = [
   aggregateRelease('account', 1, 'accountV1.ts', 'accountV1'),
-  projectionService,
+  sharedReservationsV1,
 ];
 const splitAgentReleases = [
-  serviceRelease(
-    'agent-reservations',
-    1,
-    '../declarations/services/agentReservationsV1.ts',
-    'agentReservationsV1',
-  ),
+  agentReservationsV1,
   serviceRelease(
     'agent-reservations',
     2,
@@ -316,12 +280,7 @@ const splitAgentReleases = [
   ),
 ];
 const aggregateAgentReleases = [
-  aggregateRelease(
-    'agent-account',
-    1,
-    '../declarations/aggregates/agentAccountV1.ts',
-    'agentAccountV1',
-  ),
+  agentAccountV1,
   aggregateRelease('agent-account', 2, 'agentAccountV2.ts', 'agentAccountV2'),
 ];
 const fixturePlacements: Readonly<
@@ -364,11 +323,11 @@ const fixturePlacements: Readonly<
     runner: gameV3.release,
   },
   'aggregate-history-fanout': {
-    releases: [aggregateHistoryRelease],
-    runner: aggregateHistoryRelease.release,
+    releases: [sharedAccountV1],
+    runner: sharedAccountV1.release,
   },
   'aggregate-history-fanout-root': {
-    releases: [aggregateHistoryRelease],
+    releases: [sharedAccountV1],
     runner: 'system',
   },
   'service-time': {
@@ -405,8 +364,8 @@ const fixturePlacements: Readonly<
     runner: queryRelease.release,
   },
   'alarm-registries': {
-    releases: [alarmDispatcher],
-    runner: alarmDispatcher.release,
+    releases: [dispatcherV1],
+    runner: dispatcherV1.release,
   },
   'agent-node-service': { releases: splitAgentReleases, runner: 'agent' },
   'agent-node-service-split': {
@@ -416,7 +375,7 @@ const fixturePlacements: Readonly<
   'agent-node-aggregate': { releases: aggregateAgentReleases, runner: 'agent' },
   'service-projections': {
     releases: projectionReleases,
-    runner: projectionService.release,
+    runner: sharedReservationsV1.release,
   },
   'service-projections-agent': {
     releases: projectionReleases,
@@ -428,7 +387,7 @@ const fixturePlacements: Readonly<
   },
   'service-adapter-failures-v1': {
     releases: serviceAdapterReleases,
-    runner: serviceAdapterV1.release,
+    runner: sharedReservationsV1.release,
   },
   'service-replay': {
     releases: replayReleases,
@@ -468,8 +427,8 @@ const fixturePlacements: Readonly<
     runner: subscriberHistoryV2.release,
   },
   'service-history-fanout': {
-    releases: [historyRelease],
-    runner: historyRelease.release,
+    releases: [sharedReservationsV1],
+    runner: sharedReservationsV1.release,
   },
   'chain-command-delivery': {
     releases: [
@@ -488,7 +447,7 @@ const fixturePlacements: Readonly<
   'retire-recorded-command': {
     releases: [
       serviceRelease('dispatcher', 2, 'dispatcherV2.ts', 'dispatcherV2'),
-      historyRelease,
+      sharedReservationsV1,
     ],
     runner: 'system',
   },
@@ -502,13 +461,16 @@ const fixturePlacements: Readonly<
   },
   'repo-lifecycle-aggregate': {
     releases: lifecycleReleases,
-    runner: lifecycleAggregate.release,
+    runner: sharedAccountV1.release,
   },
   'repo-lifecycle-service': {
     releases: lifecycleReleases,
     runner: lifecycleService.release,
   },
-  'service-command-admission': { releases: [historyRelease], runner: 'system' },
+  'service-command-admission': {
+    releases: [sharedReservationsV1],
+    runner: 'system',
+  },
   'retained-command-admission': {
     releases: [
       ...retirementReleases.map(source => ({
@@ -516,7 +478,7 @@ const fixturePlacements: Readonly<
         retained: true as const,
       })),
       aggregateRelease('account', 3, 'accountV3.ts', 'accountV3'),
-      { ...historyRelease, retained: true },
+      { ...sharedReservationsV1, retained: true },
       serviceRelease(
         'reservations',
         2,
@@ -527,7 +489,7 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'service-external-settlement': {
-    releases: [historyRelease],
+    releases: [sharedReservationsV1],
     runner: 'system',
   },
   'service-external-delivery': {

@@ -1,271 +1,189 @@
-import { expect, it } from '@effect/vitest';
+import { describe, expect, it } from '@effect/vitest';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
-import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
-import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
+import { Effect, Schema } from 'effect';
 import { assert, type Equals } from 'tsafe';
 
-const reads: string[] = [];
-const organizationV1 = makeAggregateRelease(
-  { name: 'organization' },
-  {
-    version: 1,
-    actors: {},
-    api: {
-      canAccessMailbox: {
-        input: Schema.Struct({
-          mailboxId: Schema.String,
-          userId: Schema.String,
-        }),
-        execute: (_db, { mailboxId, userId }) => {
-          reads.push(mailboxId, userId);
-          if (userId === 'offline') return Effect.fail('unreachable');
-          return Effect.succeed(userId === 'bob');
+import { makeInbox } from './fixtures/makeInbox.ts';
+import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
+
+const { system } = makeInbox();
+const { mailbox, organization } = system.aggregates;
+const mailboxV1 = mailbox.releases[1];
+const organizationV1 = organization.releases[1];
+
+describe('Aggregate Actor access', () => {
+  it('inherits callback bindings only when the Actor keeps its check', () => {
+    const webV1 = mailboxV1.actors.web;
+    const inherited = updateAggregateActorRelease(webV1, { version: 2 });
+    expect(inherited.sessionAccess?.aggregateApis?.directory).toBe(
+      organizationV1,
+    );
+    const local = updateAggregateActorRelease(inherited, {
+      version: 3,
+      sessionAccess: {
+        check: ({ aggregateApis }) => {
+          assert<Equals<keyof typeof aggregateApis, never>>();
+          return Effect.void;
         },
       },
-    },
-  },
-);
-const webV1 = makeAggregateActorRelease(
-  { name: 'web' },
-  {
-    version: 1,
-    db: makeQueryDbVersion({ models: {} }),
-    exposedModels: {},
-    authentication: {
-      credentialsSchema: Schema.String,
-      authenticate: ({ aggregateId, credentials }) =>
-        Effect.succeed({ aggregateId, userId: credentials }),
-    },
-    selections: {},
-    contracts: {},
-    sessionAccess: {
-      aggregateApis: { directory: organizationV1 },
-      check: Effect.fn(function* (props) {
-        const {
-          aggregateId,
-          userId,
-          aggregateApis: { directory },
-        } = props;
-        const api = directory('team');
-        assert<Equals<keyof typeof api, 'canAccessMailbox'>>();
-        assert<
-          Equals<
-            Parameters<typeof api.canAccessMailbox>[0],
-            { readonly mailboxId: string; readonly userId: string }
-          >
-        >();
-        const read = api.canAccessMailbox({ mailboxId: aggregateId, userId });
-        if (userId === 'local') return;
-        const allowed = yield* read;
-        assert<Equals<typeof allowed, boolean>>();
-        if (!allowed) return yield* new SessionAccessDenied();
-      }),
-    },
-  },
-);
-it('inherits callback bindings only when the Actor keeps its check', () => {
-  const inherited = updateAggregateActorRelease(webV1, { version: 2 });
-  expect(inherited.sessionAccess?.aggregateApis?.directory).toBe(
-    organizationV1,
-  );
-  const local = updateAggregateActorRelease(inherited, {
-    version: 3,
-    sessionAccess: {
-      check: ({ aggregateApis }) => {
-        assert<Equals<keyof typeof aggregateApis, never>>();
-        return Effect.void;
-      },
-    },
+    });
+    expect(local.sessionAccess?.aggregateApis).toBeUndefined();
+    assert<
+      Equals<
+        keyof NonNullable<
+          NonNullable<typeof local.sessionAccess>['aggregateApis']
+        >,
+        never
+      >
+    >();
   });
-  expect(local.sessionAccess?.aggregateApis).toBeUndefined();
-  assert<
-    Equals<
-      keyof NonNullable<
-        NonNullable<typeof local.sessionAccess>['aggregateApis']
-      >,
-      never
-    >
-  >();
-});
-const mailboxV1 = makeAggregateRelease(
-  { name: 'mailbox' },
-  {
-    version: 1,
-    actors: { web: webV1 },
-  },
-);
-const system = makeSystem({
-  name: 'inbox',
-  aggregates: {
-    mailbox: { releases: { 1: mailboxV1 } },
-    organization: { releases: { 1: organizationV1 } },
-  },
-});
 
-it.effect(
-  'checks one verified user and executes only yielded provider reads',
-  () =>
+  const aggregateId = 'box';
+  const bob = { aggregateId, userId: 'bob' };
+  it.effect.each([
+    { userId: 'local', expected: [] },
+    { userId: 'bob', expected: ['box', 'bob'] },
+  ])('executes only yielded API reads for $userId', ({ userId, expected }) =>
     Effect.gen(function* () {
+      const { system, definition, reads } = makeInbox();
       const harness = yield* makeSystemHarness({ system });
-      const definition = makeAggregateSessionDefinition<typeof system>()({
-        systemName: 'inbox',
-        aggregateName: 'mailbox',
-        aggregateVersion: 1,
-        actorName: 'web',
-        actorVersion: 1,
-        sessionName: 'inbox',
-        contracts: {},
-        models: {},
-      });
-      const aggregateId = 'box';
-      yield* harness.openAggregateSession({
-        definition,
-        aggregateId,
-        claims: { aggregateId, userId: 'local' },
-      });
-      expect(reads).toEqual([]);
-      yield* harness.openAggregateSession({
-        definition,
-        aggregateId,
-        claims: { aggregateId, userId: 'bob' },
-      });
-      const denial = yield* Effect.exit(
-        harness.openAggregateSession({
-          definition,
-          aggregateId,
-          claims: { aggregateId, userId: 'carol' },
-        }),
-      );
-      expect(denial).toMatchObject({
-        _tag: 'Failure',
-        cause: {
-          reasons: [
-            { _tag: 'Fail', error: { code: 'session-access-revoked' } },
-          ],
-        },
-      });
-      expect(reads).toEqual(['box', 'bob', 'box', 'carol']);
-      const outage = yield* Effect.exit(
-        harness.openAggregateSession({
-          definition,
-          aggregateId,
-          claims: { aggregateId, userId: 'offline' },
-        }),
-      );
-      expect(outage).toMatchObject({
-        _tag: 'Failure',
-        cause: {
-          reasons: [
-            { _tag: 'Fail', error: { code: 'session-access-unavailable' } },
-          ],
-        },
-      });
+      const claims = { aggregateId, userId };
+      yield* harness.openAggregateSession({ definition, aggregateId, claims });
+      expect(reads).toEqual(expected);
     }),
-);
-
-it('preserves the Actor callback and alias, and validates exact release pins', () => {
-  const spec = makeSystemSpec({ system });
-  const decoded = Schema.decodeUnknownSync(SystemSpecSchema)(
-    JSON.parse(JSON.stringify(spec)),
   );
-  expect(decoded).toEqual(spec);
-  const mailbox = decoded.aggregates.mailbox!;
-  const actor = mailbox.actorVersions.web![1]!;
-  expect(actor.sessionAccess).toEqual({
-    aggregateApis: {
-      directory: { aggregateName: 'organization', aggregateVersion: 1 },
-    },
-  });
-  const malformed = {
-    ...actor,
-    sessionAccess: {
-      aggregateApis: {
-        directory: { aggregateName: 'organization', aggregateVersion: 2 },
-      },
-    },
-  };
-  expect(
-    Schema.is(SystemSpecSchema)({
-      ...spec,
-      aggregates: {
-        ...spec.aggregates,
-        mailbox: { ...mailbox, actorVersions: { web: { 1: malformed } } },
-      },
-    }),
-  ).toBe(false);
 
-  expect(() =>
-    makeSystem({
-      name: 'inbox',
-      aggregates: { mailbox: { releases: { 1: mailboxV1 } } },
-    }),
-  ).toThrow(/exact organization@1/);
-  const substitute = makeAggregateRelease(
-    { name: 'organization' },
+  const mismatch = 'actor-capability-mismatch';
+  it.effect.each([
+    { field: 'system', change: { systemName: 'other' } },
+    { field: 'Aggregate', change: { aggregateName: 'other' } },
+    { field: 'release', change: { aggregateVersion: 2 } },
+    { field: 'Actor', change: { actorName: 'other' } },
+    { field: 'Actor version', change: { actorVersion: 2 } },
+    { field: 'session', change: { sessionName: '' } },
+    { field: 'unexposed model', change: { models: { receipt: receiptV1 } } },
     {
-      version: 1,
-      actors: {},
-      api: organizationV1.api,
-    },
-  );
-  expect(() =>
-    makeSystem({
-      name: 'inbox',
-      aggregates: {
-        mailbox: { releases: { 1: mailboxV1 } },
-        organization: { releases: { 1: substitute } },
+      field: 'substituted contract',
+      change: {
+        contracts: { append: makeInbox().definition.contracts.append },
       },
+      code: 'system-harness-command-forbidden',
+    },
+    { field: 'claim scope', claims: { ...bob, aggregateId: 'other' } },
+    {
+      field: 'excess claim',
+      claims: { ...bob, admin: true },
+      code: 'authorization-claims-invalid',
+    },
+    {
+      field: 'denial',
+      claims: { ...bob, userId: 'carol' },
+      code: 'session-access-revoked',
+      expected: ['box', 'carol'],
+    },
+    {
+      field: 'spoofed denial',
+      claims: { ...bob, userId: 'offline' },
+      code: 'session-access-unavailable',
+      expected: ['box', 'offline'],
+    },
+  ])('refuses opening for $field', row =>
+    Effect.gen(function* () {
+      const { system, definition, reads } = makeInbox();
+      const harness = yield* makeSystemHarness({ system });
+      const { change, claims = bob, code = mismatch, expected = [] } = row;
+      const error = yield* Effect.flip(
+        harness.openAggregateSession({
+          definition: { ...definition, ...change },
+          aggregateId,
+          claims,
+        }),
+      );
+      expect(error.code).toBe(code);
+      expect(reads).toEqual(expected);
     }),
-  ).toThrow(/exact organization@1/);
+  );
 });
 
-it('requires a protected Actor in every registered release', () => {
-  const mailboxV2 = makeAggregateRelease(
-    { name: 'mailbox' },
-    {
-      version: 2,
-      branchFrom: mailboxV1,
-      actors: {},
+describe('Aggregate API pins', () => {
+  const spec = makeSystemSpec({ system });
+  const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+
+  it('preserves the Actor callback alias through JSON', () => {
+    const decoded = decode(JSON.parse(JSON.stringify(spec)));
+    expect(decoded).toEqual(spec);
+    expect(
+      decoded.aggregates.mailbox!.actorVersions.web![1]!.sessionAccess,
+    ).toEqual({
+      aggregateApis: {
+        directory: { aggregateName: 'organization', aggregateVersion: 1 },
+      },
+    });
+  });
+
+  const required =
+    'mailbox@1.web.sessionAccess.directory requires the exact organization@1 release with a declared API';
+  it('rejects an absent provider', () => {
+    expect(() =>
+      makeSystem({ name: 'inbox', aggregates: { mailbox } }),
+    ).toThrow(required);
+  });
+  it('rejects a lookalike provider', () => {
+    const other = makeAggregateRelease(
+      { name: 'organization' },
+      { version: 1, actors: {}, api: organizationV1.api },
+    );
+    const organization = { releases: { 1: other } };
+    expect(() =>
+      makeSystem({
+        name: 'inbox',
+        aggregates: { mailbox, organization },
+      }),
+    ).toThrow(required);
+  });
+  it.each([{ aggregateName: 'other' }, { aggregateVersion: 2 }])(
+    'rejects an unresolved portable pin %j',
+    changed => {
+      const invalid = structuredClone(spec);
+      const pin =
+        invalid.aggregates.mailbox!.actorVersions.web![1]!.sessionAccess!
+          .aggregateApis.directory!;
+      Object.assign(pin, changed);
+      expect(() => decode(invalid)).toThrow(
+        `mailbox.web.sessionAccess.directory requires the API of ${pin.aggregateName}@${pin.aggregateVersion}`,
+      );
     },
   );
-  expect(() =>
-    makeSystem({
-      name: 'inbox',
-      aggregates: {
-        mailbox: { releases: { 1: mailboxV1, 2: mailboxV2 } },
-        organization: { releases: { 1: organizationV1 } },
-      },
-    }),
-  ).toThrow(/must declare sessionAccess/);
-  const spec = makeSystemSpec({ system });
-  const mailbox = spec.aggregates.mailbox!;
-  expect(
-    Schema.is(SystemSpecSchema)({
-      ...spec,
-      aggregates: {
-        ...spec.aggregates,
-        mailbox: {
-          ...mailbox,
-          releases: {
-            ...mailbox.releases,
-            2: {
-              ...mailbox.releases[1],
-              version: 2,
-              branchFrom: 1,
-              actors: {},
-            },
-          },
+
+  const protection =
+    'Aggregate mailbox must declare sessionAccess for web in every registered release';
+  it('rejects an unprotected successor', () => {
+    const next = makeAggregateRelease(
+      { name: 'mailbox' },
+      { version: 2, branchFrom: mailboxV1, actors: {} },
+    );
+    expect(() =>
+      makeSystem({
+        name: 'inbox',
+        aggregates: {
+          organization,
+          mailbox: { releases: { 1: mailboxV1, 2: next } },
         },
-      },
-    }),
-  ).toBe(false);
+      }),
+    ).toThrow(protection);
+  });
+
+  it('rejects an unprotected successor in portable metadata', () => {
+    const invalid = structuredClone(spec);
+    const releases = invalid.aggregates.mailbox!.releases;
+    Object.assign(releases, {
+      2: { ...releases[1], version: 2, branchFrom: 1, actors: {} },
+    });
+    expect(() => decode(invalid)).toThrow(protection);
+  });
 });

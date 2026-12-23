@@ -15,7 +15,10 @@ import * as Effect from 'effect/Effect';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
 /** Adapt the existing synchronous SQLite client to the Node's async Drizzle owner. */
-export function nodeDb(client: ISqliteClient) {
+export function nodeDb(
+  client: ISqliteClient,
+  beforeStatement?: (query: string) => void,
+) {
   function execute(
     query: string,
     parameters: ISqliteStatementParameter[],
@@ -36,6 +39,7 @@ export function nodeDb(client: ISqliteClient) {
     parameters: ISqliteStatementParameter[],
     rowMode?: 'array' | 'object',
   ) {
+    beforeStatement?.(query);
     const rows: (unknown[] | Record<string, unknown>)[] = [];
     for (const statement of client.sqlite3.statements(client.db, query, {
       unscoped: true,

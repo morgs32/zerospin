@@ -9,9 +9,11 @@ import * as Effect from 'effect/Effect';
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
 import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import type { PromotionDecisionSchema } from '../src/zerospin/services/promotion/promotionDecision.ts';
-import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
+import type { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefinition.ts';
 import { system } from '../src/zerospin/system.ts';
+
+import { promotion, promotionDb } from './shopping.ts';
 
 export function agentReleaseInferenceExamples() {
   expectTypeOf(system.services.promotion.agents.reservations).toEqualTypeOf<
@@ -74,30 +76,18 @@ export function agentCommandReferenceExamples({
 
 export const systemHarnessExamples = Effect.gen(function* () {
   const harness = yield* makeSystemHarness({ system });
-  const command = {
-    id: 'cmd_shopping_system_typecheck_1',
-    contractVersion:
-      promotionServiceReleaseV1.contracts.reservePromotion.version,
-    serviceName: promotionServiceReleaseV1.name,
-    serviceVersion: promotionServiceReleaseV1.version,
+  const decision = yield* harness.push({
+    ...promotion,
+    id: 'cmd_reserve',
+    contractVersion: 1,
     kind: 'system',
-
     commandName: 'reservePromotion',
-    payload: {
-      id: 'prv_one',
-      aggregateId: 'user_one',
-      cartId: 'crt_one',
-    },
-  } as const;
-  const decision = yield* harness.push(command);
+    payload: { id: 'prv_one', aggregateId: 'user_one', cartId: 'crt_one' },
+  } as const);
   expectTypeOf(decision).toEqualTypeOf<typeof PromotionDecisionSchema.Type>();
-  const db = sdk.makeQueryDbVersion({
-    models: promotionServiceReleaseV1.models,
-  });
   const reservation = yield* harness.systemApi.executeServiceQuery({
-    serviceName: promotionServiceReleaseV1.name,
-    serviceVersion: promotionServiceReleaseV1.version,
-    query: db.findFirst(promotionReservationV1, {
+    ...promotion,
+    query: promotionDb.findFirst(promotionReservationV1, {
       where: { id: { eq: decision.reservationId } },
     }),
   });
@@ -106,15 +96,10 @@ export const systemHarnessExamples = Effect.gen(function* () {
     expectTypeOf(reservation.status).toEqualTypeOf<
       typeof PromotionDecisionSchema.Type.status
     >();
-    const expiresAt: number | null = reservation.expiresAt;
-    const status: typeof PromotionDecisionSchema.Type.status =
-      reservation.status;
     // @ts-expect-error A selected reservation's status is not a number.
     const invalidStatus: number = reservation.status;
     void invalidStatus;
-    return { expiresAt, status };
   }
-  return undefined;
 });
 
 export function shopperSessionDefinitionExamples() {

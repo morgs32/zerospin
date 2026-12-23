@@ -6,41 +6,45 @@ import type { resolveAggregateNode } from '@zerospin/browser/AggregateNode/resol
 import { subscribe as subscribeAggregate } from '@zerospin/browser/AggregateNode/subscribe/subscribe';
 import type { IAggregateNodeResolution } from '@zerospin/browser/AggregateNode/verifiedAggregateAdmission';
 import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
-import { makeBrowserSessionSubscription } from '@zerospin/browser/Node/makeBrowserSessionSubscription';
+import {
+  makeBrowserSessionSubscription,
+  type IBrowserNodeSink,
+} from '@zerospin/browser/Node/makeBrowserSessionSubscription';
 import { makeNodeCommandInterests } from '@zerospin/browser/Node/makeNodeCommandInterests';
 import type { makeWorkerConnections } from '@zerospin/browser/Node/makeWorkerConnections';
 import { subscribe as subscribeService } from '@zerospin/browser/ServiceNode/subscribe/subscribe';
-import type {
-  AggregateNode,
-  IAggregateNodeState,
-} from '@zerospin/core/AggregateNode/AggregateNode';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { makeNodeSubscriptions } from '@zerospin/core/Node/makeNodeSubscriptions';
 import type {
-  IAggregateNodeDelivery,
+  IAggregateNodeStream,
+  INodeDelivery,
+  INodeStream,
+  INodeSubscriber,
   IServiceNodeDelivery,
   IServiceNodeStream,
 } from '@zerospin/core/Node/types';
 import type {
   IServiceNodeSnapshot,
   IServiceNodeState,
-  ServiceNode,
 } from '@zerospin/core/ServiceNode/ServiceNode';
 import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeZerospinError, type IAnyError } from '@zerospin/error';
 import { RpcStub } from 'capnweb';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
 
 /** Own RPC capability disposal and deterministic callback barriers. */
-function makeSink<VIEW, STATE>() {
-  const delivered: VIEW[] = [];
-  const states: STATE[] = [];
+function makeSink<STREAM extends INodeStream = IServiceNodeStream>() {
+  const viewResult = vi.fn<() => void | 'gap'>();
+  const delivered: INodeDelivery<STREAM>[] = [];
+  const states: IServiceNodeState[] = [];
   const releases = new Set<ReturnType<typeof Promise.withResolvers<void>>>();
   let held:
     | {
@@ -50,16 +54,12 @@ function makeSink<VIEW, STATE>() {
     | undefined;
   let resets = 0;
   const failed = Promise.withResolvers<void>();
-  const sink = new RpcStub<{
-    view(delivery: VIEW): Promise<void | 'gap'>;
-    state(state: STATE): Promise<void>;
-    failed(): Promise<void>;
-    reset(options: {
-      preservePending: boolean;
-      generation: number;
-    }): Promise<void>;
-  }>({
-    async view(snapshot: VIEW): Promise<void | 'gap'> {
+  const sink = new RpcStub<
+    IBrowserNodeSink<STREAM> & {
+      state(state: IServiceNodeState): Promise<void>;
+    }
+  >({
+    async view(snapshot: INodeDelivery<STREAM>) {
       const barrier = held;
       held = undefined;
       if (barrier !== undefined) {
@@ -67,9 +67,10 @@ function makeSink<VIEW, STATE>() {
         await barrier.release.promise;
       }
       delivered.push(snapshot);
+      return viewResult();
     },
 
-    async state(state: STATE) {
+    async state(state: IServiceNodeState) {
       states.push(state);
     },
 
@@ -83,6 +84,7 @@ function makeSink<VIEW, STATE>() {
   });
   return {
     sink,
+    viewResult,
     delivered,
     states,
     failed: failed.promise,
@@ -114,28 +116,31 @@ const state = {
   failure: null,
 };
 
+const identity = {
+  apiUrl: 'https://subscription.example',
+  publishableKey: 'pub_subscription',
+  systemName: 'subscription',
+  actorName: 'member',
+  actorVersion: 1,
+  sessionName: 'member',
+  definitionHash: 'subscription',
+};
+const metadata = {
+  nodeId: 'node_owned',
+  sessionKey: 'subscription',
+  dispositionChainHash: '1'.repeat(64),
+  admittedThroughPushIndex: 1,
+  pushPaused: false,
+};
 const serviceSnapshot: IServiceNodeSnapshot = {
   identity: {
-    apiUrl: 'https://subscription.example',
-    publishableKey: 'pub_subscription',
-    systemName: 'subscription',
+    ...identity,
     serviceName: 'account',
     serviceVersion: 1,
-    actorName: 'member',
-    actorVersion: 1,
-    sessionName: 'member',
     claims: {},
-    definitionHash: 'subscription',
   },
   state,
-  metadata: {
-    nodeId: 'node_owned',
-    sessionKey: 'subscription',
-    serviceIndex: 1,
-    dispositionChainHash: '1'.repeat(64),
-    admittedThroughPushIndex: 1,
-    pushPaused: false,
-  },
+  metadata: { ...metadata, serviceIndex: 1 },
   nodeIndex: 2,
   pushIndex: 1,
   outcomeIndex: 1,
@@ -155,8 +160,8 @@ describe('Node delivery through the browser subscription', () => {
           capture: async () => snapshot,
         });
         const subscription = makeBrowserSessionSubscription();
-        const old = makeSink<IServiceNodeDelivery, IServiceNodeState>();
-        const replacement = makeSink<IServiceNodeDelivery, IServiceNodeState>();
+        const old = makeSink();
+        const replacement = makeSink();
         const deliveries: IServiceNodeDelivery[] = [];
         const resetGapReported = Promise.withResolvers<void>();
         const detachedGapReported = Promise.withResolvers<void>();
@@ -264,362 +269,348 @@ describe('Node delivery through the browser subscription', () => {
   );
 });
 
-/*
- * Exercise each browser subscription with controlled Node deliveries.
- * 1. Replace a sink while a delivery is in flight.
- * 2. Reset that replacement, then deliver both old and current generations.
- * 3. Forward sign-out only to the active sink and release it on disposal.
- */
+function makeBinding<STREAM extends INodeStream>() {
+  return Effect.gen(function* () {
+    const recipient = makeSink<STREAM>();
+    const subscription = makeBrowserSessionSubscription();
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        subscription.dispose();
+        recipient.close();
+      }),
+    );
+    const callbacks: INodeSubscriber<STREAM>[] = [];
+    const notifications: ((state: IServiceNodeState) => Promise<void>)[] = [];
+    const attachment = { current: true, detached: false };
+    const unsubscribe = vi.fn();
+    const props = {
+      node: {
+        async subscribe(subscriber: INodeSubscriber<STREAM>) {
+          callbacks.push(subscriber);
+          return {
+            detach: () => unsubscribe(subscriber),
+            closed: new Promise<never>(() => {}),
+          };
+        },
+      },
+      interests: makeNodeCommandInterests<STREAM['command']>(),
+      subscription,
+      sink: recipient.sink,
+      check: () => {},
+      isCurrent: () => attachment.current,
+      isDetached: () => attachment.detached,
+      onReset: vi.fn(),
+      registerSignOutNotification: (
+        notify: (state: IServiceNodeState) => Promise<void>,
+      ) => notifications.push(notify),
+    };
+    return {
+      props,
+      recipient,
+      callbacks,
+      notifications,
+      attachment,
+      unsubscribe,
+    };
+  });
+}
+
 describe('Browser subscription delivery fences', () => {
+  const original = {
+    id: null,
+    nodeId: null,
+    nodeIndex: null,
+    pushIndex: null,
+    sessionId: 'sesn_owned',
+    sessionIndex: 1,
+    kind: 'actor',
+    commandName: 'record',
+    contractVersion: 1,
+    actorName: 'member',
+    actorVersion: 1,
+    sessionName: 'member',
+    claims: {},
+    payload: '{}',
+    stagingOutcome: {
+      result: 1,
+      completedAt: '2026-10-26T00:00:00.000Z',
+    },
+  } as const;
+  const command: IServiceNodeCommand = { ...original, serviceName: 'account' };
+  const request = {
+    sessionId: command.sessionId,
+    pendingCommands: [command],
+  };
+  const snapshot: IServiceNodeDelivery = {
+    _tag: 'Snapshot',
+    generation: 0,
+    ...serviceSnapshot,
+    commandCoverage: [
+      {
+        sessionId: command.sessionId,
+        sessionIndex: command.sessionIndex,
+        commandName: command.commandName,
+        nodeId: 'node_owned',
+        nodeIndex: 1,
+        pushIndex: 1,
+        resolution: {
+          id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+          commandName: command.commandName,
+          serviceIndex: 1,
+          failure: null,
+        },
+      },
+    ],
+  };
+
+  const signedOut = {
+    ...state,
+    authentication: 'signed-out',
+    blockedWork: true,
+    nodeId: 'node_owned',
+    nodeIndex: 2,
+    pushIndex: 1,
+    admittedThroughPushIndex: 1,
+    outcomeIndex: 1,
+    pushPaused: false,
+  };
+
   it.effect(
-    'Aggregate keeps replacement and reset interests after an old final callback completes',
+    'Aggregate refuses a different Session and stops forwarding on detachment',
     () =>
       Effect.gen(function* () {
-        const interests = makeNodeCommandInterests<IAggregateNodeCommand>();
-        const subscription = makeBrowserSessionSubscription();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => subscription.dispose()),
-        );
-        const command: IAggregateNodeCommand = {
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_owned',
-          sessionIndex: 1,
-          kind: 'actor',
-          commandName: 'record',
-          contractVersion: 1,
+        const {
+          props,
+          recipient,
+          callbacks,
+          notifications,
+          attachment,
+          unsubscribe,
+        } = yield* makeBinding<IAggregateNodeStream>();
+        const pending: IAggregateNodeCommand = {
+          ...original,
           aggregateName: 'account',
           aggregateVersion: 1,
           aggregateId: 'account',
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'member',
           claims: { aggregateId: 'account' },
-          payload: '{}',
-          stagingOutcome: {
-            result: 1,
-            completedAt: '2026-10-26T00:00:00.000Z',
-          },
         };
-        const request = {
-          sessionId: 'sesn_owned' as const,
-          pendingCommands: [command],
-        };
-        const snapshot: IAggregateNodeDelivery = {
-          _tag: 'Snapshot',
-          generation: 0,
-          identity: {
-            apiUrl: 'https://subscription.example',
-            publishableKey: 'pub_subscription',
-            systemName: 'subscription',
-            aggregateName: 'account',
-            aggregateVersion: 1,
-            aggregateId: 'account',
-            actorName: 'member',
-            actorVersion: 1,
-            sessionName: 'member',
-            claims: { aggregateId: 'account' },
-            definitionHash: 'subscription',
-          },
-          state,
-          metadata: {
-            nodeId: 'node_owned',
-            aggregateId: 'account',
-            sessionKey: 'subscription',
-            aggregateIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            admittedThroughPushIndex: 1,
-            pushPaused: false,
-          },
-          nodeIndex: 2,
-          pushIndex: 1,
-          outcomeIndex: 1,
-          resources: [],
-          commandCoverage: [
-            {
-              sessionId: command.sessionId,
-              sessionIndex: command.sessionIndex,
-              commandName: command.commandName,
-              nodeId: 'node_owned',
-              nodeIndex: 1,
-              pushIndex: 1,
-              resolution: {
-                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
-                commandName: command.commandName,
-                aggregateIndex: 1,
-                failure: null,
-              },
+        yield* subscribeAggregate({
+          ...props,
+          request: { sessionId: pending.sessionId, pendingCommands: [pending] },
+        });
+        const refused = yield* Effect.exit(
+          subscribeAggregate({
+            ...props,
+            request: {
+              sessionId: 'sesn_other',
+              pendingCommands: [{ ...pending, sessionId: 'sesn_other' }],
             },
-          ],
-        };
-        const callbacks: Parameters<AggregateNode['subscribe']>[0][] = [];
-        const signOutNotifications: ((
-          state: IAggregateNodeState,
-        ) => Promise<void>)[] = [];
-        let current = true;
-        const unsubscribed: number[] = [];
-        const node: Pick<AggregateNode, 'subscribe'> = {
-          subscribe: async sink => {
-            const index = callbacks.length;
-            callbacks.push(sink);
-            return {
-              detach: () => {
-                unsubscribed.push(index);
-              },
-              closed: new Promise<never>(() => {}),
-            };
-          },
-        };
-        const old = makeSink<IAggregateNodeDelivery, IAggregateNodeState>();
-        const replacement = makeSink<
-          IAggregateNodeDelivery,
-          IAggregateNodeState
-        >();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            old.close();
-            replacement.close();
           }),
         );
-        const subscribe = (sink: typeof old.sink) =>
-          subscribeAggregate({
-            request,
-            interests,
-            sink,
-            node,
-            subscription,
-            check: () => {},
-            isCurrent: () => current,
-            isDetached: () => false,
-            onReset: () => {},
-            registerSignOutNotification: notify =>
-              signOutNotifications.push(notify),
-          });
-        // 1 — A retired sink cannot consume the replacement’s interests.
-        yield* subscribe(old.sink);
-        expect(() =>
-          interests.add([
-            { ...command, sessionIndex: 2 },
-            { ...command, payload: 'conflicting' },
-          ]),
-        ).toThrow();
-        expect(interests.read()).toEqual([command]);
-        const oldBarrier = old.holdNext();
-        const oldDelivery = callbacks[0]!.view(snapshot);
-        yield* Effect.promise(() => oldBarrier.entered.promise);
-        yield* subscribe(replacement.sink);
-        expect(unsubscribed).toEqual([0]);
-        oldBarrier.release.resolve();
-        yield* Effect.promise(() => oldDelivery);
-        expect(interests.read()).toEqual(request.pendingCommands);
+        if (Exit.isSuccess(refused)) {
+          throw new Error('Aggregate switched Sessions');
+        }
+        expect(Cause.hasDies(refused.cause)).toBe(false);
+        expect(Cause.squash(refused.cause)).toMatchObject({
+          code: 'node-subscription-session-mismatch',
+        });
+        expect(callbacks).toHaveLength(1);
+        expect(unsubscribe).not.toHaveBeenCalled();
+        const active = callbacks[0]!;
+        expect(active.sessionId).toBe(pending.sessionId);
+        expect(active.requests()).toEqual([pending]);
+        yield* Effect.promise(async () => {
+          const delivery: INodeDelivery<IAggregateNodeStream> = {
+            ...serviceSnapshot,
+            _tag: 'Snapshot',
+            generation: 1,
+            identity: {
+              ...identity,
+              aggregateName: 'account',
+              aggregateId: 'account',
+              aggregateVersion: 1,
+              claims: pending.claims,
+            },
+            metadata: {
+              ...metadata,
+              aggregateId: 'account',
+              aggregateIndex: 1,
+            },
+            commandCoverage: [],
+          };
+          await active.reset!({ generation: 1, preservePending: true });
+          await active.view(delivery);
+          expect(recipient.delivered).toEqual([delivery]);
+          expect(active.requests()).toEqual([pending]);
+          attachment.current = false;
+          await active.reset!({ generation: 2, preservePending: false });
+          await notifications[0]!(signedOut);
+          expect(recipient.states).toEqual([signedOut]);
+          attachment.current = true;
+          attachment.detached = true;
+          await active.reset!({ generation: 3, preservePending: false });
+          await active.view({ ...delivery, generation: 3 });
+          expect(recipient.delivered).toEqual([delivery]);
+          await notifications[0]!(signedOut);
+          expect(recipient.states).toEqual([signedOut]);
+          attachment.detached = false;
+          props.subscription.dispose();
+          expect(unsubscribe).toHaveBeenCalledExactlyOnceWith(active);
+          await active.reset!({ generation: 4, preservePending: false });
+          await notifications[0]!(signedOut);
+          expect(recipient.states).toEqual([signedOut]);
+          expect(recipient.resetCount()).toBe(1);
+          expect(props.onReset).toHaveBeenCalledOnce();
+          expect(active.requests()).toEqual([pending]);
+        });
+      }),
+  );
 
-        // 2 — Deliveries can span a reset or start after it.
-        const resetBarrier = replacement.holdNext();
-        const resetDelivery = callbacks[1]!.view(snapshot);
-        yield* Effect.promise(() => resetBarrier.entered.promise);
-        yield* Effect.promise(() =>
-          callbacks[1]!.reset!({ generation: 1, preservePending: false }),
+  it.effect.each([
+    {
+      problem: 'a different Session',
+      refusedRequest: {
+        sessionId: 'sesn_other',
+        pendingCommands: [{ ...command, sessionId: 'sesn_other' }],
+      },
+      code: 'node-subscription-session-mismatch',
+    },
+    {
+      problem: 'a conflicting batch',
+      refusedRequest: {
+        ...request,
+        pendingCommands: [
+          { ...command, sessionIndex: 2 },
+          { ...command, payload: 'conflicting' },
+        ],
+      },
+      code: 'node-command-input-conflict',
+    },
+  ] as const)(
+    'Service refuses $problem without changing interests or replacing the sink',
+    ({ refusedRequest, code }) =>
+      Effect.gen(function* () {
+        const { props, callbacks, unsubscribe } =
+          yield* makeBinding<IServiceNodeStream>();
+        yield* subscribeService({ ...props, request });
+        const refused = yield* Effect.exit(
+          subscribeService({ ...props, request: refusedRequest }),
         );
-        expect(replacement.resetCount()).toBe(1);
-        expect(interests.read()).toEqual([]);
-        interests.add(request.pendingCommands);
-        resetBarrier.release.resolve();
-        yield* Effect.promise(() => resetDelivery);
-        expect(interests.read()).toEqual(request.pendingCommands);
-        // A late invocation can also start after reset, before the replacement snapshot.
-        yield* Effect.promise(() => callbacks[1]!.view(snapshot));
-        expect(interests.read()).toEqual(request.pendingCommands);
-        const fresh = { ...snapshot, generation: 1 };
-        yield* Effect.promise(() => callbacks[1]!.view(fresh));
-        expect(interests.read()).toEqual([]);
-        expect(replacement.delivered).toEqual([snapshot, fresh]);
+        if (Exit.isSuccess(refused)) {
+          throw new Error('Service replaced the sink');
+        }
+        expect(Cause.hasDies(refused.cause)).toBe(false);
+        expect(Cause.squash(refused.cause)).toMatchObject({ code });
+        expect(callbacks).toHaveLength(1);
+        expect(unsubscribe).not.toHaveBeenCalled();
+        expect(callbacks[0]!.requests()).toEqual([command]);
+      }),
+  );
 
-        // 3 — Sign-out survives loss of the binding until disposal.
-        current = false;
-        const signedOut = {
-          ...state,
-          authentication: 'signed-out',
-          blockedWork: true,
-          nodeId: snapshot.metadata.nodeId,
-          nodeIndex: snapshot.nodeIndex,
-          pushIndex: snapshot.pushIndex,
-          admittedThroughPushIndex: snapshot.metadata.admittedThroughPushIndex,
-          outcomeIndex: snapshot.outcomeIndex,
-          pushPaused: snapshot.metadata.pushPaused,
-        };
-        yield* Effect.promise(() => signOutNotifications[0]!(signedOut));
-        yield* Effect.promise(() => signOutNotifications[1]!(signedOut));
-        expect(old.states).toEqual([]);
-        expect(replacement.states).toEqual([signedOut]);
-
-        subscription.dispose();
-        yield* Effect.promise(() => signOutNotifications[1]!(signedOut));
-        expect(replacement.states).toEqual([signedOut]);
-        interests.add(request.pendingCommands);
-        yield* Effect.promise(() => callbacks[1]!.view(snapshot));
-        expect(replacement.delivered).toHaveLength(2);
-        expect(interests.read()).toEqual(request.pendingCommands);
-        expect(unsubscribed).toEqual([0, 1]);
+  // 1. Replace a held sink. 2. Release its view and retire the replacement.
+  it.effect(
+    'replacing a Service sink in flight preserves interests and redirects sign-out until disposal',
+    () =>
+      Effect.gen(function* () {
+        const {
+          props,
+          recipient,
+          callbacks,
+          notifications,
+          attachment,
+          unsubscribe,
+        } = yield* makeBinding<IServiceNodeStream>();
+        const replacement = makeSink();
+        yield* Effect.addFinalizer(() => Effect.sync(replacement.close));
+        yield* subscribeService({ ...props, request });
+        // 1 — Keep the old delivery pending across replacement.
+        const held = recipient.holdNext();
+        const old = callbacks[0]!.view(snapshot);
+        yield* Effect.promise(() => held.entered.promise);
+        yield* subscribeService({ ...props, request, sink: replacement.sink });
+        expect(unsubscribe).toHaveBeenCalledWith(callbacks[0]);
+        const active = callbacks[1]!;
+        yield* Effect.promise(async () => {
+          // 2 — Only the replacement still owns notifications.
+          held.release.resolve();
+          await old;
+          expect(active.requests()).toEqual([command]);
+          attachment.current = false;
+          await active.view(snapshot);
+          for (const notify of notifications) await notify(signedOut);
+          expect(recipient.states).toEqual([]);
+          expect(replacement.states).toEqual([signedOut]);
+          attachment.current = true;
+          attachment.detached = true;
+          await active.view(snapshot);
+          await notifications[1]!(signedOut);
+          expect(replacement.states).toEqual([signedOut]);
+          attachment.detached = false;
+          props.subscription.dispose();
+          await notifications[1]!(signedOut);
+          await active.view(snapshot);
+          expect(replacement.states).toEqual([signedOut]);
+          expect(replacement.delivered).toEqual([]);
+          expect(active.requests()).toEqual([command]);
+          expect(unsubscribe).toHaveBeenCalledWith(active);
+        });
       }),
   );
 
   it.effect(
-    'Service keeps replacement and reset interests after an old final callback completes',
+    'retains final coverage until a retry installs it after a gap',
     () =>
       Effect.gen(function* () {
-        const interests = makeNodeCommandInterests<IServiceNodeCommand>();
-        const subscription = makeBrowserSessionSubscription();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => subscription.dispose()),
-        );
-        const command: IServiceNodeCommand = {
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_owned',
-          sessionIndex: 1,
-          kind: 'actor',
-          commandName: 'record',
-          contractVersion: 1,
-          serviceName: 'account',
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'member',
-          claims: {},
-          payload: '{}',
-          stagingOutcome: {
-            result: 1,
-            completedAt: '2026-10-26T00:00:00.000Z',
-          },
-        };
-        const request = {
-          sessionId: 'sesn_owned' as const,
-          pendingCommands: [command],
-        };
-        const snapshot: IServiceNodeDelivery = {
-          _tag: 'Snapshot',
-          generation: 0,
-          ...serviceSnapshot,
-          commandCoverage: [
-            {
-              sessionId: command.sessionId,
-              sessionIndex: command.sessionIndex,
-              commandName: command.commandName,
-              nodeId: 'node_owned',
-              nodeIndex: 1,
-              pushIndex: 1,
-              resolution: {
-                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
-                commandName: command.commandName,
-                serviceIndex: 1,
-                failure: null,
-              },
-            },
-          ],
-        };
-        const callbacks: Parameters<ServiceNode['subscribe']>[0][] = [];
-        const signOutNotifications: ((
-          state: IServiceNodeState,
-        ) => Promise<void>)[] = [];
-        let current = true;
-        const unsubscribed: number[] = [];
-        const node: Pick<ServiceNode, 'subscribe'> = {
-          subscribe: async sink => {
-            const index = callbacks.length;
-            callbacks.push(sink);
-            return {
-              detach: () => {
-                unsubscribed.push(index);
-              },
-              closed: new Promise<never>(() => {}),
-            };
-          },
-        };
-        const old = makeSink<IServiceNodeDelivery, IServiceNodeState>();
-        const replacement = makeSink<IServiceNodeDelivery, IServiceNodeState>();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            old.close();
-            replacement.close();
-          }),
-        );
-        const subscribe = (sink: typeof old.sink) =>
-          subscribeService({
-            request,
-            interests,
-            sink,
-            node,
-            subscription,
-            check: () => {},
-            isCurrent: () => current,
-            isDetached: () => false,
-            onReset: () => {},
-            registerSignOutNotification: notify =>
-              signOutNotifications.push(notify),
-          });
-        // 1 — A retired sink cannot consume the replacement’s interests.
-        yield* subscribe(old.sink);
-        const oldBarrier = old.holdNext();
-        const oldDelivery = callbacks[0]!.view(snapshot);
-        yield* Effect.promise(() => oldBarrier.entered.promise);
-        yield* subscribe(replacement.sink);
-        expect(unsubscribed).toEqual([0]);
-        oldBarrier.release.resolve();
-        yield* Effect.promise(() => oldDelivery);
-        expect(interests.read()).toEqual(request.pendingCommands);
-
-        // 2 — Deliveries can span a reset or start after it.
-        const resetBarrier = replacement.holdNext();
-        const resetDelivery = callbacks[1]!.view(snapshot);
-        yield* Effect.promise(() => resetBarrier.entered.promise);
-        yield* Effect.promise(() =>
-          callbacks[1]!.reset!({ generation: 1, preservePending: false }),
-        );
-        expect(replacement.resetCount()).toBe(1);
-        expect(interests.read()).toEqual([]);
-        interests.add(request.pendingCommands);
-        resetBarrier.release.resolve();
-        yield* Effect.promise(() => resetDelivery);
-        expect(interests.read()).toEqual(request.pendingCommands);
-        // A late invocation can also start after reset, before the replacement snapshot.
-        yield* Effect.promise(() => callbacks[1]!.view(snapshot));
-        expect(interests.read()).toEqual(request.pendingCommands);
-        const fresh = { ...snapshot, generation: 1 };
-        yield* Effect.promise(() => callbacks[1]!.view(fresh));
-        expect(interests.read()).toEqual([]);
-        expect(replacement.delivered).toEqual([snapshot, fresh]);
-
-        // 3 — Sign-out survives loss of the binding until disposal.
-        current = false;
-        const signedOut = {
-          ...state,
-          authentication: 'signed-out',
-          blockedWork: true,
-          nodeId: snapshot.metadata.nodeId,
-          nodeIndex: snapshot.nodeIndex,
-          pushIndex: snapshot.pushIndex,
-          admittedThroughPushIndex: snapshot.metadata.admittedThroughPushIndex,
-          outcomeIndex: snapshot.outcomeIndex,
-          pushPaused: snapshot.metadata.pushPaused,
-        };
-        yield* Effect.promise(() => signOutNotifications[0]!(signedOut));
-        yield* Effect.promise(() => signOutNotifications[1]!(signedOut));
-        expect(old.states).toEqual([]);
-        expect(replacement.states).toEqual([signedOut]);
-
-        subscription.dispose();
-        yield* Effect.promise(() => signOutNotifications[1]!(signedOut));
-        expect(replacement.states).toEqual([signedOut]);
-        interests.add(request.pendingCommands);
-        yield* Effect.promise(() => callbacks[1]!.view(snapshot));
-        expect(replacement.delivered).toHaveLength(2);
-        expect(interests.read()).toEqual(request.pendingCommands);
-        expect(unsubscribed).toEqual([0, 1]);
+        const { props, recipient, callbacks } =
+          yield* makeBinding<IServiceNodeStream>();
+        yield* subscribeService({ ...props, request });
+        const active = callbacks[0]!;
+        recipient.viewResult.mockReturnValueOnce('gap');
+        yield* Effect.promise(async () => {
+          expect(await active.view(snapshot)).toBe('gap');
+          expect(active.requests()).toEqual([command]);
+          await active.view(snapshot);
+          expect(active.requests()).toEqual([]);
+          expect(recipient.delivered).toEqual([snapshot, snapshot]);
+        });
       }),
   );
+
+  // 1. Reset across a held view. 2. Retry both generations.
+  it.effect(
+    'neither an in-flight nor a late pre-reset view consumes current interests',
+    () =>
+      Effect.gen(function* () {
+        const { props, recipient, callbacks } =
+          yield* makeBinding<IServiceNodeStream>();
+        yield* subscribeService({ ...props, request });
+        const active = callbacks[0]!;
+        yield* Effect.promise(async () => {
+          // 1 — The first view starts with the old interests.
+          const held = recipient.holdNext();
+          const previous = active.view(snapshot);
+          await held.entered.promise;
+          const reset = { generation: 1, preservePending: false };
+          await active.reset!(reset);
+          expect(active.requests()).toEqual([]);
+          active.trackOwnCommand!(command);
+          await active.reset!(reset);
+          expect(recipient.resetCount()).toBe(1);
+          expect(props.onReset).toHaveBeenCalledOnce();
+          // 2 — The old view completes after the new command is tracked.
+          held.release.resolve();
+          await previous;
+          expect(active.requests()).toEqual([command]);
+          await active.view(snapshot);
+          expect(active.requests()).toEqual([command]);
+          const fresh = { ...snapshot, generation: 1 };
+          await active.view(fresh);
+          expect(active.requests()).toEqual([]);
+          expect(recipient.delivered).toEqual([snapshot, fresh]);
+        });
+      }),
+  );
+
   it.effect(
     'sends a private admission rejection only to its bound Session on state and snapshot delivery',
     () =>
@@ -659,14 +650,13 @@ describe('Browser subscription delivery fences', () => {
         });
         const notifications: ((state: IServiceNodeState) => Promise<void>)[] =
           [];
-        const origin = makeSink<IServiceNodeDelivery, IServiceNodeState>();
-        const observer = makeSink<IServiceNodeDelivery, IServiceNodeState>();
+        const origin = makeSink();
+        const observer = makeSink();
         for (const [sessionId, recipient] of [
           ['sesn_origin', origin],
           ['sesn_observer', observer],
         ] as const) {
           const subscription = makeBrowserSessionSubscription();
-          subscription.bindSession(sessionId);
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               subscription.dispose();
@@ -927,140 +917,64 @@ describe('Node storage owner cleanup', () => {
       }),
   );
 
-  it.effect(
-    'holds namespace exclusion until owned storage finishes draining',
-    () =>
-      Effect.promise(async () => {
-        const entered = Promise.withResolvers<void>();
-        const drained = Promise.withResolvers<void>();
-        const released: string[] = [];
-        const closing = closeNodeStorageOwner({
-          connections: {
-            close: () => {
-              released.push('connections');
-            },
+  it.effect.each([
+    { name: 'releases the namespace after storage drains', failure: undefined },
+    {
+      name: 'finishes cleanup but retains exclusion on failure',
+      failure: new Error('Connections could not close'),
+    },
+  ])('$name', ({ failure }) =>
+    Effect.promise(async () => {
+      const entered = Promise.withResolvers<void>();
+      const drained = Promise.withResolvers<void>();
+      const released: string[] = [];
+      const record = (name: string) => () => {
+        released.push(name);
+      };
+      const closing = closeNodeStorageOwner({
+        connections: {
+          close() {
+            released.push('connections');
+            if (failure) throw failure;
           },
-          synchronization: {
-            stop: () => {
-              released.push('synchronization');
-            },
+        },
+        synchronization: { stop: record('synchronization') },
+        node: { close: record('node') },
+        runtime: {
+          dispose: async () => {
+            released.push('runtime');
           },
-          node: {
-            close: () => {
-              released.push('node');
-            },
+        },
+        storage: {
+          async close() {
+            released.push('storage');
+            entered.resolve();
+            await drained.promise;
+            if (failure) throw new Error('Storage could not close');
           },
-          runtime: {
-            dispose: async () => {
-              released.push('runtime');
-            },
+        },
+        namespace: {
+          async close() {
+            released.push('namespace');
           },
-          storage: {
-            close: async () => {
-              released.push('storage');
-              entered.resolve();
-              await drained.promise;
-            },
-          },
-          namespace: {
-            close: async () => {
-              released.push('namespace');
-            },
-          },
-        });
-        try {
-          await entered.promise;
-          expect(released).toEqual([
-            'connections',
-            'synchronization',
-            'node',
-            'runtime',
-            'storage',
-          ]);
-        } finally {
-          drained.resolve();
-          await closing;
-        }
-        expect(released).toEqual([
-          'connections',
-          'synchronization',
-          'node',
-          'runtime',
-          'storage',
-          'namespace',
-        ]);
-      }),
-  );
-
-  it.effect(
-    'finishes independent cleanup and retains exclusion after failure',
-    () =>
-      Effect.promise(async () => {
-        const firstFailure = new Error('Connections could not close');
-        const laterFailure = new Error('Storage could not close');
-        const entered = Promise.withResolvers<void>();
-        const drained = Promise.withResolvers<void>();
-        const released: string[] = [];
-        const failure = closeNodeStorageOwner({
-          connections: {
-            close: () => {
-              released.push('connections');
-              throw firstFailure;
-            },
-          },
-          synchronization: {
-            stop: () => {
-              released.push('synchronization');
-            },
-          },
-          node: {
-            close: () => {
-              released.push('node');
-            },
-          },
-          runtime: {
-            dispose: async () => {
-              released.push('runtime');
-            },
-          },
-          storage: {
-            close: async () => {
-              released.push('storage');
-              entered.resolve();
-              await drained.promise;
-              throw laterFailure;
-            },
-          },
-          namespace: {
-            close: async () => {
-              released.push('namespace');
-            },
-          },
-        }).then(
-          () => null,
-          error => error,
-        );
-        try {
-          await entered.promise;
-          expect(released).toEqual([
-            'connections',
-            'synchronization',
-            'node',
-            'runtime',
-            'storage',
-          ]);
-        } finally {
-          drained.resolve();
-          await failure;
-        }
-        expect(await failure).toBe(firstFailure);
-        expect(released).toEqual([
-          'connections',
-          'synchronization',
-          'node',
-          'runtime',
-          'storage',
-        ]);
-      }),
+        },
+      });
+      const pending = [
+        'connections',
+        'synchronization',
+        'node',
+        'runtime',
+        'storage',
+      ];
+      try {
+        await entered.promise;
+        expect(released).toEqual(pending);
+      } finally {
+        drained.resolve();
+      }
+      if (failure) await expect(closing).rejects.toBe(failure);
+      else await closing;
+      expect(released).toEqual(failure ? pending : [...pending, 'namespace']);
+    }),
   );
 });

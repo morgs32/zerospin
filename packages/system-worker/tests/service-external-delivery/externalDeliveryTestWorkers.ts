@@ -12,10 +12,8 @@ import {
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 
 import {
-  externalProbeAttempts,
-  externalProbeFailurePayloadBuilds,
   externalProbePayloadBuilds,
-  resetExternalProbeControls,
+  waitForProviderRelease,
 } from './externalProbeControls.ts';
 
 const isLookup42 = Schema.is(
@@ -42,15 +40,7 @@ export class HeldUsernameReplyRepo extends ServiceVersionRepo {
           customMetadata: { username },
         });
         try {
-          const deadline = Date.now() + 70_000;
-          while (
-            !(await env.PINNED_PROVIDER.head('release/findUsername/usr_42'))
-          ) {
-            if (Date.now() >= deadline) {
-              throw new Error('Timed out holding findUsername for usr_42');
-            }
-            await scheduler.wait(100);
-          }
+          await waitForProviderRelease('findUsername/usr_42');
           return reply;
         } finally {
           await env.PINNED_PROVIDER.delete(key);
@@ -62,16 +52,8 @@ export class HeldUsernameReplyRepo extends ServiceVersionRepo {
 
 /** Control only the synthetic provider and authored programs in this release. */
 export class ExternalDeliveryControls extends WorkerEntrypoint {
-  getProbeAttempts() {
-    return externalProbeAttempts;
-  }
-
   getProbePayloadBuilds() {
     return externalProbePayloadBuilds;
-  }
-
-  getProbeFailurePayloadBuilds() {
-    return externalProbeFailurePayloadBuilds;
   }
 
   getReservationWorkRequests() {
@@ -83,7 +65,7 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
   }
 
   resetExternalDelivery() {
-    resetExternalProbeControls();
+    externalProbePayloadBuilds.length = 0;
     resetRecordReservationWork();
   }
 }
@@ -101,6 +83,9 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
       waitUntil(
         promise.catch(error => {
           this.#backgroundErrors.push(String(error));
+          if (error instanceof Error && error.cause) {
+            this.#backgroundErrors.push(String(error.cause));
+          }
           throw error;
         }),
       );
@@ -206,7 +191,7 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
         "BEFORE UPDATE OF submission ON externalInvocations WHEN NEW.status = 'submitting'",
     }[boundary];
     this.db.run(
-      sql`CREATE TRIGGER fixture_invocation_fault ${sql.raw(operation)} BEGIN SELECT RAISE(ABORT, 'fixture-invocation-fault'); END`,
+      sql`CREATE TRIGGER fixture_invocation_fault ${sql.raw(operation)} BEGIN SELECT RAISE(ABORT, 'fixture-invocation-${sql.raw(boundary)}'); END`,
     );
   }
 

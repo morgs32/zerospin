@@ -1,39 +1,15 @@
 import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
-import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 
-import { observeTimeV1 as observeAggregateTime } from './observeTimeV1.ts';
+import { makeTimeProbe } from '../command-evaluation-clock/evaluationClock.ts';
 
-export const aggregateEvaluationTimes: { phase: string; millis: number }[] = [];
+import { observeTimeV1 } from './observeTimeV1.ts';
 
-export const resetEvaluationTimes = () => {
-  aggregateEvaluationTimes.length = 0;
-};
+export const evaluation = makeTimeProbe();
 
-export const observeTimeV2 = upgradeAggregateContractRelease(
-  observeAggregateTime,
-  {
-    version: 2,
-    up: () =>
-      Effect.gen(function* () {
-        aggregateEvaluationTimes.push({
-          phase: 'adapter',
-          millis: yield* Clock.currentTimeMillis,
-        });
-        return {};
-      }),
-    guard: () =>
-      Effect.gen(function* () {
-        aggregateEvaluationTimes.push({
-          phase: 'guard',
-          millis: yield* Clock.currentTimeMillis,
-        });
-      }),
-    program: () =>
-      Effect.gen(function* () {
-        const millis = yield* Clock.currentTimeMillis;
-        aggregateEvaluationTimes.push({ phase: 'program', millis });
-        return millis;
-      }),
-  },
-);
+export const observeTimeV2 = upgradeAggregateContractRelease(observeTimeV1, {
+  version: 2,
+  up: () => evaluation.sample('adapter').pipe(Effect.as({})),
+  guard: () => evaluation.sample('guard').pipe(Effect.asVoid),
+  program: () => evaluation.sample('program'),
+});

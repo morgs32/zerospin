@@ -1,36 +1,15 @@
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
-import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 
-import { observeTimeV1 as observeTime } from './observeTimeV1.ts';
+import { makeTimeProbe } from '../command-evaluation-clock/evaluationClock.ts';
 
-export const evaluationTimes: { phase: string; millis: number }[] = [];
+import { observeTimeV1 } from './observeTimeV1.ts';
 
-export const resetEvaluationTimes = () => {
-  evaluationTimes.length = 0;
-};
+export const evaluation = makeTimeProbe();
 
-export const observeTimeV2 = upgradeServiceContractRelease(observeTime, {
+export const observeTimeV2 = upgradeServiceContractRelease(observeTimeV1, {
   version: 2,
-  up: () =>
-    Effect.gen(function* () {
-      evaluationTimes.push({
-        phase: 'adapter',
-        millis: yield* Clock.currentTimeMillis,
-      });
-      return {};
-    }),
-  guard: () =>
-    Effect.gen(function* () {
-      evaluationTimes.push({
-        phase: 'guard',
-        millis: yield* Clock.currentTimeMillis,
-      });
-    }),
-  program: () =>
-    Effect.gen(function* () {
-      const millis = yield* Clock.currentTimeMillis;
-      evaluationTimes.push({ phase: 'program', millis });
-      return millis;
-    }),
+  up: () => evaluation.sample('adapter').pipe(Effect.as({})),
+  guard: () => evaluation.sample('guard').pipe(Effect.asVoid),
+  program: () => evaluation.sample('program'),
 });

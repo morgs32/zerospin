@@ -2,6 +2,12 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "name": "shopping",
   "targets": {
+    "ts": {
+      "inputs": [
+        "...",
+        "{workspaceRoot}/tests/support/allowOnlyLocalSqliteWasm.ts"
+      ]
+    },
     "tsc:typecheck": {
       "executor": "nx:run-script",
       "options": {

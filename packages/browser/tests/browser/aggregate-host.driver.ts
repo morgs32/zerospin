@@ -316,17 +316,6 @@ async function observeEdits(
   };
 }
 
-export async function retainIncrement() {
-  const prepared = await prepare(crypto.randomUUID());
-  const client = await connect(prepared, bundledWorker.default);
-  try {
-    await client.retain(1);
-  } finally {
-    await client.close();
-  }
-  return inspect(prepared);
-}
-
 async function setAccess(prepared: IAggregateHostPrepared, failure?: string) {
   const cache = await caches.open('zerospin-actor-check');
   const { apiUrl } = prepared.request;
@@ -520,8 +509,12 @@ export async function regrant(
   );
   const observer = observeHostRecovery(request.apiUrl);
   const queued = await connect(prepared, bundledWorker.default);
-  await queued.retain(1);
-  await queued.close();
+  try {
+    await queued.retain(1);
+  } finally {
+    await queued.close();
+  }
+  const { commands, resources } = await inspect(prepared);
   await setAccess(prepared, 'session-access-revoked');
   const denied = makePublicAggregate(prepared, bundledWorker.default);
   await denied.initialize().catch(() => undefined);
@@ -551,6 +544,8 @@ export async function regrant(
       event => event.type === 'snapshot',
     );
     return {
+      commands,
+      resources,
       removed,
       settings: settingsIdentity.claims.userId === claims.userId,
       cleanup: cleanup ? await cleanup.json() : null,

@@ -8,7 +8,5 @@ import { createReservationV1 } from './createReservationV1.ts';
 export const reservationsV1 = makeServiceRelease(reservationService, {
   version: 1,
   models: { reservation: reservationV1 },
-  actors: {},
   system: { createReservation: createReservationV1 },
-  external: {},
 });

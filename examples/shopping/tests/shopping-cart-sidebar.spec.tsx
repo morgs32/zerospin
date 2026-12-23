@@ -3,7 +3,6 @@
 import { useEffect } from 'react';
 
 import { webcrypto } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 
 import {
   SessionProvider,
@@ -14,6 +13,8 @@ import {
 } from '@zerospin/react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+
+import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 
 import { ShoppingCartSidebar } from '@/components/ShoppingCartSidebar';
 import { SidebarProvider } from '@/components/ui/sidebar';
@@ -27,19 +28,7 @@ vi.mock('@/zerospin/applicationLayer', async () => ({
 it('renders both staged additions before the User Aggregate executes either command', async () => {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubGlobal('matchMedia', () => new EventTarget());
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-    const url = new URL(
-      input instanceof Request ? input.url : input.toString(),
-    );
-    if (url.protocol !== 'file:' || !url.pathname.endsWith('/wa-sqlite.wasm')) {
-      throw new Error(
-        'Unexpected network access from the disconnected shopper',
-      );
-    }
-    return new Response(await readFile(url), {
-      headers: { 'Content-Type': 'application/wasm' },
-    });
-  });
+  allowOnlyLocalSqliteWasm();
 
   const ready =
     Promise.withResolvers<
@@ -75,7 +64,22 @@ it('renders both staged additions before the User Aggregate executes either comm
       'Your cart is empty. Add products from the catalog.',
     );
 
-    async function expectLine(quantity: number, subtotal: string) {
+    const product = { id: 'prd_one', name: 'T-shirt', price: 2000 } as const;
+    for (const { id, quantity, count, subtotal } of [
+      { id: 'one', quantity: 2, count: '2', subtotal: '$40.00' },
+      { id: 'other', quantity: 3, count: '5', subtotal: '$100.00' },
+    ]) {
+      const staged = stageAggregateSessionCommand({
+        session,
+        contractName: 'addToCart',
+        payload: {
+          newCartId: `crt_${id}`,
+          newCartItemId: `cit_${id}`,
+          product,
+          quantity,
+        },
+      });
+      expect(staged._tag).toBe('Success');
       await vi.waitFor(() => {
         expect(
           Array.from(
@@ -83,43 +87,14 @@ it('renders both staged additions before the User Aggregate executes either comm
             line => line.textContent,
           ),
         ).toEqual(['T-shirt']);
-        expect(content?.querySelector('span')?.textContent).toBe(
-          String(quantity),
-        );
+        expect(content?.querySelector('span')?.textContent).toBe(count);
         expect(footer?.querySelector('p')?.textContent).toBe(
           `Subtotal: ${subtotal}`,
         );
       });
     }
-    const product = { id: 'prd_one', name: 'T-shirt', price: 2000 } as const;
-    const first = stageAggregateSessionCommand({
-      session,
-      contractName: 'addToCart',
-      payload: {
-        newCartId: 'crt_one',
-        newCartItemId: 'cit_one',
-        product,
-        quantity: 2,
-      },
-    });
-    expect(first._tag).toBe('Success');
-    await expectLine(2, '$40.00');
-
-    const second = stageAggregateSessionCommand({
-      session,
-      contractName: 'addToCart',
-      payload: {
-        newCartId: 'crt_other',
-        newCartItemId: 'cit_other',
-        product,
-        quantity: 3,
-      },
-    });
-    expect(second._tag).toBe('Success');
-    await expectLine(5, '$100.00');
   } finally {
     root.unmount();
-    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

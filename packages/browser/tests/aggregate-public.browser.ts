@@ -34,6 +34,7 @@ import {
   setHostTicketsHeld,
   sqliteWasmUrl,
   verifyLiveHostClean,
+  waitForHostClose,
   waitForHostNamespaceWait,
   type IAggregateHostPrepared,
 } from './aggregate-host.browser.ts';
@@ -49,10 +50,18 @@ type IPublicAggregateDefinition = Omit<typeof definition, 'sessionName'> & {
 export function makePublicAggregate(
   prepared: IAggregateHostPrepared,
   workerUrl: string,
-  getCredentials: IConnectedUserAuth['getCredentials'] = () =>
-    Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-  sessionDefinition: IPublicAggregateDefinition = definition,
-  diagnostics = false,
+  getCredentials:
+    | IConnectedUserAuth['getCredentials']
+    | undefined = navigator.onLine
+    ? () => Effect.succeed({ token: JSON.stringify(prepared.claims) })
+    : undefined,
+  {
+    sessionDefinition = definition,
+    diagnostics = false,
+  }: {
+    sessionDefinition?: IPublicAggregateDefinition;
+    diagnostics?: boolean;
+  } = {},
 ) {
   return makeConnectedAggregateSession({
     definition: sessionDefinition,
@@ -61,7 +70,7 @@ export function makePublicAggregate(
     connectedUser: {
       userId: prepared.claims.userId,
       revision: prepared.revision,
-      ...(navigator.onLine ? { getCredentials } : {}),
+      ...(getCredentials ? { getCredentials } : {}),
     },
     aggregateId: prepared.aggregateId,
     layer: Layer.mergeAll(
@@ -96,7 +105,12 @@ function readReplica(session: IPublicAggregate) {
 }
 
 export function waitForReplica(
-  session: IPublicAggregate,
+  session: {
+    store: {
+      getState(): { status: string; failure: unknown };
+      subscribe(listener: () => void): () => void;
+    };
+  },
   predicate: () => boolean,
 ) {
   return new Promise<void>((resolve, reject) => {
@@ -108,7 +122,7 @@ export function waitForReplica(
       else reject(error);
     };
     const timeout = setTimeout(
-      () => finish(new Error('Aggregate publication did not arrive')),
+      () => finish(new Error('Session publication did not arrive')),
       10000,
     );
     const inspect = () => {
@@ -146,9 +160,7 @@ export async function prepareAggregateJournalReload(
     `/__zerospin-test__/journal-handoff/${encodeURIComponent(prepared.nodeId)}`,
     globalThis.location.origin,
   ).href;
-  const session = makePublicAggregate(prepared, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-  );
+  const session = makePublicAggregate(prepared, workerUrl);
   try {
     // CacheStorage controls only this test's interruption, not command persistence.
     await gates.put(gateUrl, new Response('withhold before Node retention'));
@@ -211,9 +223,7 @@ export async function verifyAggregateJournalReload(
     'Journal recovery requires no HTTP worker and the same finalizing fixture',
   );
   const restore = installAggregateRecoveryBackend(true);
-  const session = makePublicAggregate(prepared, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-  );
+  const session = makePublicAggregate(prepared, workerUrl);
   let observer: Awaited<ReturnType<typeof connectAggregateHost>> | undefined;
   try {
     const gates = await caches.open('zerospin-test-journal-handoff');
@@ -442,7 +452,7 @@ export async function verifyAggregatePublicStorageRefusal(
     check(
       rejected &&
         state.status === 'failed' &&
-        state.failure?.code === 'node-storage-reset-required' &&
+        state.failure?.code === 'node-storage-upgrade-newer' &&
         state.initialized === null &&
         initializedCalls === 0,
       'Public Aggregate did not refuse its incompatible nonempty Node storage',
@@ -450,17 +460,7 @@ export async function verifyAggregatePublicStorageRefusal(
   } finally {
     unsubscribe();
     await session.dispose();
-    const closing = new AbortController();
-    const cleanupTimeout = setTimeout(() => closing.abort(), 10000);
-    try {
-      await navigator.locks.request(
-        `${prepared.namespace}:lifetime`,
-        { mode: 'exclusive', signal: closing.signal },
-        () => undefined,
-      );
-    } finally {
-      clearTimeout(cleanupTimeout);
-    }
+    await waitForHostClose(prepared.namespace);
   }
   const after = await inspectAggregateHost(prepared);
   check(
@@ -468,7 +468,7 @@ export async function verifyAggregatePublicStorageRefusal(
     'Aggregate schema refusal changed existing rows or its incompatible stamp',
   );
   return {
-    code: 'node-storage-reset-required',
+    code: 'node-storage-upgrade-newer',
     initializedCalls,
     version: after.version[0]?.[0],
     storageUnchanged: true,
@@ -493,7 +493,7 @@ export async function verifyAggregatePublicReplacement(
           resumed.resolve();
           return credentials;
         })
-      : Effect.succeed({ token: 'public-browser-test' });
+      : Effect.succeed({ token: JSON.stringify(prepared.claims) });
   });
   const pending = session.initialize().then(
     () => false,
@@ -580,7 +580,9 @@ export async function verifyAggregatePublicDefinitionRefusal(
     await sessionKey(nodeDefinition.identity),
   );
   const before = await inspectAggregateHost(prepared);
-  const session = makePublicAggregate(prepared, workerUrl, undefined, other);
+  const session = makePublicAggregate(prepared, workerUrl, undefined, {
+    sessionDefinition: other,
+  });
   let failureCode: string;
   let initializedCalls = 0;
   const unsubscribe = session.onInitialized(() => {
@@ -609,17 +611,7 @@ export async function verifyAggregatePublicDefinitionRefusal(
   } finally {
     unsubscribe();
     await session.dispose();
-    const closing = new AbortController();
-    const cleanupTimeout = setTimeout(() => closing.abort(), 10000);
-    try {
-      await navigator.locks.request(
-        `${namespace}:lifetime`,
-        { mode: 'exclusive', signal: closing.signal },
-        () => undefined,
-      );
-    } finally {
-      clearTimeout(cleanupTimeout);
-    }
+    await waitForHostClose(namespace);
   }
   const after = await inspectAggregateHost(prepared);
   check(
@@ -651,12 +643,8 @@ export async function verifyAggregatePublicRecovery(
       : url.hostname.split('-')[2];
   const controller = new AbortController();
   let keeper: Awaited<ReturnType<typeof acquireWorkerPort>> | undefined;
-  const make = () =>
-    makePublicAggregate(prepared, workerUrl, () =>
-      Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-    );
-  const first = make();
-  let second: ReturnType<typeof make> | undefined;
+  const first = makePublicAggregate(prepared, workerUrl);
+  let second: IPublicAggregate | undefined;
   const notices: string[] = [];
   const unsubscribe = first.store.subscribe((state, previous) => {
     if (
@@ -765,34 +753,22 @@ export async function verifyAggregatePublicRecovery(
         failed && first.store.getState().status === 'failed',
         'Exhausted Aggregate recovery did not become terminal',
       );
-      await observed.waitFor(
-        () =>
-          observed.events.filter(event => event.type === 'resume').length >= 3,
-      );
-      const firstResumes = observed.events.filter(
-        event => event.type === 'resume',
-      ).length;
+      const firstResumes = await observed.waitForResumes(3);
       check(
         firstResumes === 3,
         'Aggregate recovery exceeded one preserving and one fresh attempt',
       );
       await first.dispose();
-      second = make();
+      second = makePublicAggregate(prepared, workerUrl);
       const retried = await second.initialize().then(
         () => true,
         () => false,
       );
-      await observed.waitFor(
-        () =>
-          observed.events.filter(event => event.type === 'resume').length >
-          firstResumes,
-      );
-      const resumes = observed.events.filter(
-        event => event.type === 'resume',
-      ).length;
-      // Each owner gets its initial connection, one preserving repair and one fresh fallback.
-      // The retry backend accepts the next owner on its initial connection.
+      // Only the retry backend accepts the next owner on its first connection.
       const expectedAdditionalResumes = mode === 'retry' ? 1 : 3;
+      const resumes = await observed.waitForResumes(
+        firstResumes + expectedAdditionalResumes,
+      );
       check(
         resumes - firstResumes === expectedAdditionalResumes,
         'Fresh Aggregate attempt looped recovery',
@@ -972,11 +948,7 @@ export async function verifyAggregatePublicDiscovery(
       () => readReplica(first).commands[0]?.nodeId === nodeId,
     );
     await first.dispose();
-    await navigator.locks.request(
-      `${namespace}:lifetime`,
-      { mode: 'exclusive' },
-      () => undefined,
-    );
+    await waitForHostClose(namespace);
     await retained.initialize();
     // Both online opens and the intervening disposal independently authenticate.
     await observed.waitFor(() => requests().tickets === 3);
@@ -1024,35 +996,25 @@ export async function verifyAggregateHostIdentityIsolation(
     ...prepared.claims,
     memberId: `${prepared.claims.memberId}-detached`,
   };
-  const first = makePublicAggregate(
-    prepared,
-    workerUrl,
-    () => Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-    undefined,
-    true,
-  );
-  const same = makePublicAggregate(prepared, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-  );
+  const first = makePublicAggregate(prepared, workerUrl, undefined, {
+    diagnostics: true,
+  });
+  const same = makePublicAggregate(prepared, workerUrl);
   const other = makePublicAggregate(
     { ...prepared, claims: otherClaims },
     workerUrl,
-    () => Effect.succeed({ token: JSON.stringify(otherClaims) }),
     undefined,
-    true,
+    { diagnostics: true },
   );
   const rejected = makePublicAggregate(prepared, workerUrl, () =>
     Effect.succeed({
       token: JSON.stringify({ ...otherClaims, userId: 'wrong-user' }),
     }),
   );
-  const late = makePublicAggregate(prepared, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-  );
+  const late = makePublicAggregate(prepared, workerUrl);
   const detached = makePublicAggregate(
     { ...prepared, claims: detachedClaims },
     workerUrl,
-    () => Effect.succeed({ token: JSON.stringify(detachedClaims) }),
   );
   let lateAttempt: Promise<boolean> | undefined;
   let detachedAttempt: Promise<boolean> | undefined;
@@ -1101,7 +1063,10 @@ export async function verifyAggregateHostIdentityIsolation(
       () => true,
     );
     check(
-      mismatch && rejected.store.getState().initialized === null,
+      mismatch &&
+        rejected.store.getState().initialized === null &&
+        rejected.store.getState().failure?.code ===
+          'node-authentication-identity-mismatch',
       'An existing Aggregate provider authorized an unverified mismatching attachment',
     );
     setHostTicketsHeld(prepared.request.apiUrl, true);
@@ -1198,20 +1163,11 @@ export async function verifyAggregateNamespaceCancellation(
       await release.promise;
     },
   );
-  const current = makePublicAggregate(prepared, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(prepared.claims) }),
-  );
-  const waiting = makePublicAggregate({ ...prepared, claims }, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(claims) }),
-  );
-  const replacement = makePublicAggregate(
-    { ...prepared, claims },
-    workerUrl,
-    () => Effect.succeed({ token: JSON.stringify(claims) }),
-  );
-  const blocked = makePublicAggregate({ ...prepared, claims }, workerUrl, () =>
-    Effect.succeed({ token: JSON.stringify(claims) }),
-  );
+  const current = makePublicAggregate(prepared, workerUrl);
+  const selected = { ...prepared, claims };
+  const waiting = makePublicAggregate(selected, workerUrl);
+  const replacement = makePublicAggregate(selected, workerUrl);
+  const blocked = makePublicAggregate(selected, workerUrl);
   let pending: Promise<boolean> | undefined;
   try {
     await acquired.promise;

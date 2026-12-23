@@ -24,8 +24,11 @@ import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersion
 import type { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceAgentVersionChain } from '../../src/ServiceAgentVersionChain/ServiceAgentVersionChain.ts';
+import { serviceAgentVersionChainNameUtils } from '../../src/ServiceAgentVersionChain/serviceAgentVersionChainName.ts';
 import type { ServiceAgentVersionRepo } from '../../src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts';
+import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
+import { serviceChainNameUtils } from '../../src/ServiceChain/serviceChainName.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import {
@@ -38,9 +41,55 @@ import { isWorkerdProject, testIn } from '../workerdProject.ts';
 import { system } from './system.ts';
 
 const it = testIn('service-projections');
-const recipient = isWorkerdProject('service-projections-agent')
-  ? 'agent'
-  : 'actor';
+const origin = { systemId: getInstanceSystemId(), serviceName: 'reservations' };
+const release = { ...origin, serviceVersion: 1 };
+const actorKey = {
+  ...release,
+  actorName: 'operator',
+  actorVersion: 1,
+  userId: 'one',
+};
+const createReservation = {
+  kind: 'system',
+  serviceName: release.serviceName,
+  serviceVersion: 1,
+  commandName: 'createReservation',
+  contractVersion: 1,
+} as const;
+const sourceChain = () =>
+  env.SERVICE_CHAIN.getByName(
+    Effect.runSync(serviceChainNameUtils.makeName(origin)),
+  );
+function actorProjection() {
+  const projection = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
+  );
+  return {
+    projection,
+    selectedHistory: env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
+      Effect.runSync(serviceActorVersionChainNameUtils.makeName(actorKey)),
+    ),
+    prototype: ServiceActorVersionChain.prototype,
+    subscriber: () => projection.actorVersionRepoFanoutSubscriber(release),
+  };
+}
+function agentProjection() {
+  const key = { ...release, agentName: 'projection-reader', agentVersion: 1 };
+  const projection = env.SERVICE_AGENT_VERSION_REPO.getByName(
+    Effect.runSync(serviceAgentVersionRepoNameUtils.makeName(key)),
+  );
+  return {
+    projection,
+    selectedHistory: env.SERVICE_AGENT_VERSION_CHAIN.getByName(
+      Effect.runSync(serviceAgentVersionChainNameUtils.makeName(key)),
+    ),
+    prototype: ServiceAgentVersionChain.prototype,
+    subscriber: () => projection.agentVersionRepoFanoutSubscriber(release),
+  };
+}
+const project = isWorkerdProject('service-projections-agent')
+  ? agentProjection
+  : actorProjection;
 
 type IProjection = ServiceActorVersionRepo | ServiceAgentVersionRepo;
 type ISelectedChain = ServiceActorVersionChain | ServiceAgentVersionChain;
@@ -61,37 +110,15 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
 });
-
-test(`${recipient} projection commits resources, checkpoint and pending selected publication together at finalizedAt`, async () => {
-  const owner = {
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-    serviceVersion: 1,
-  };
-  const actorKey = {
-    ...owner,
-    actorName: 'operator',
-    actorVersion: 1,
-    userId: 'one',
-  };
-  const projection =
-    recipient === 'actor'
-      ? env.SERVICE_ACTOR_VERSION_REPO.getByName(
-          Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-        )
-      : env.SERVICE_AGENT_VERSION_REPO.getByName(
-          `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
-        );
-  const selectedHistory =
-    recipient === 'actor'
-      ? env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-          Effect.runSync(serviceActorVersionChainNameUtils.makeName(actorKey)),
-        )
-      : env.SERVICE_AGENT_VERSION_CHAIN.getByName(
-          `sagc_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
-        );
+test(`${project.name} commits resources, checkpoint and pending selected publication together at finalizedAt`, async () => {
+  const {
+    projection,
+    selectedHistory,
+    prototype,
+    subscriber: openSubscriber,
+  } = project();
   const history = await Effect.runPromise(
-    getServiceVersionChain({ key: owner }),
+    getServiceVersionChain({ key: release }),
   );
   await projection.awaitStartup();
   await runDurableObjectAlarm(projection);
@@ -117,39 +144,18 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
     outbox: [],
   });
   const publication = vi
-    .spyOn(
-      recipient === 'actor'
-        ? ServiceActorVersionChain.prototype
-        : ServiceAgentVersionChain.prototype,
-      'appendExposedCommands',
-    )
+    .spyOn(prototype, 'appendExposedCommands')
     .mockRejectedValue(new Error('Selected history publication unavailable'));
-
-  const source = env.SERVICE_CHAIN.getByName(
-    `sc_${getInstanceSystemId()}/reservations`,
-  );
-  expect(
-    (
-      await source.admitFromServiceChain({
-        source: {
-          systemId: getInstanceSystemId(),
-          serviceName: 'reservations',
-        },
-        position: { sourceIndex: 1, operationIndex: 0 },
-        command: {
-          commandName: 'createReservation',
-          contractVersion: 1,
-          payload: JSON.stringify({
-            reservationId: 'rsv_projection',
-            expiresAt: 60_000,
-          }),
-          serviceName: 'reservations',
-          serviceVersion: 1,
-          kind: 'system',
-        },
-      })
-    ).result._tag,
-  ).toBe('Success');
+  const source = sourceChain();
+  const admission = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_projection","expiresAt":60000}',
+    },
+  });
+  expect(admission.result._tag).toBe('Success');
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect
     .poll(
@@ -168,14 +174,7 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
   const command = retained.success;
   const newCommandIds = vi.spyOn(shapeIds, 'makeIdFromAbbreviation');
   const providerRequests = recordReservationWorkRequests.length;
-  using subscriber =
-    recipient === 'actor'
-      ? await env.SERVICE_ACTOR_VERSION_REPO.getByName(
-          Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-        ).actorVersionRepoFanoutSubscriber(owner)
-      : await env.SERVICE_AGENT_VERSION_REPO.getByName(
-          `sagr_${getInstanceSystemId()}/reservations/1/projection-reader/1`,
-        ).agentVersionRepoFanoutSubscriber(owner);
+  using subscriber = await openSubscriber();
   await expect(
     Promise.resolve(subscriber.receive({ rows: [command], lastIndex: 1 })),
   ).rejects.toThrow('Failed query: insert into "exposedCommandOutbox"');
@@ -189,10 +188,10 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
   using _servingSpec = vi
     .spyOn(workerConfiguration, 'readExecutingSystemSpec')
     .mockReturnValue(makeSystemSpec({ system }));
-  if (recipient === 'actor') {
+  if (project === actorProjection) {
     const service = new ServiceApi({
       systemName: system.name,
-      serviceName: owner.serviceName,
+      serviceName: release.serviceName,
       serviceVersion: 1,
     });
     const request: Parameters<
@@ -201,26 +200,28 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
       args: [{ modelName: 'reservation', id: 'rsv_projection' }],
       traceContext: null,
     };
-    const admit = (token: string) =>
-      service.admit({
-        actorName: 'operator',
-        actorVersion: 1,
-        credentials: { token },
-      });
-    expect(
-      (await (await admit('operator')).readResource(request)).result,
-    ).toMatchObject({
+    const operator = { actorName: 'operator', actorVersion: 1 };
+    const admitted = await service.admit({
+      ...operator,
+      credentials: { token: 'operator' },
+    });
+    expect((await admitted.readResource(request)).result).toMatchObject({
       _tag: 'Success',
       success: { id: 'rsv_projection' },
     });
-    expect(
-      (await (await admit('invalid')).readResource(request)).result._tag,
-    ).toBe('Failure');
+    const refused = await service.admit({
+      ...operator,
+      credentials: { token: 'invalid' },
+    });
+    expect((await refused.readResource(request)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'authentication-credentials-invalid' },
+    });
   }
   const canonicalResources = await Effect.runPromise(
-    getNativeSystemApi(owner.systemId).executeServiceQuery({
-      serviceName: owner.serviceName,
-      serviceVersion: owner.serviceVersion,
+    getNativeSystemApi(release.systemId).executeServiceQuery({
+      serviceName: release.serviceName,
+      serviceVersion: release.serviceVersion,
       query,
     }),
   );
@@ -240,20 +241,12 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
   const pending = await readProjection();
   expect(pending.resources).toEqual(canonicalResources);
   expect(pending.resources[0]?.createdAt).toEqual(command.outcome.finalizedAt);
-  expect(pending.head).toEqual([
-    {
-      singletonId: 1,
-      serviceIndex: 1,
-      dispositionChainHash: command.dispositionChainHash,
-    },
-  ]);
-  expect(pending.outbox).toMatchObject([
-    {
-      id: command.id,
-      serviceIndex: 1,
-      dispositionChainHash: command.dispositionChainHash,
-    },
-  ]);
+  const checkpoint = {
+    serviceIndex: 1,
+    dispositionChainHash: command.dispositionChainHash,
+  };
+  expect(pending.head).toEqual([{ singletonId: 1, ...checkpoint }]);
+  expect(pending.outbox).toMatchObject([{ id: command.id, ...checkpoint }]);
   expect(
     await runInDurableObject(
       selectedHistory,
@@ -282,52 +275,23 @@ test(`${recipient} projection commits resources, checkpoint and pending selected
   // Both histories retain the published checkpoint even when Actor commands move into an Archive.
   expect(
     (await selectedHistory.getCheckpoint({ serviceIndex: 1 })).result,
-  ).toMatchObject({
-    _tag: 'Success',
-    success: {
-      serviceIndex: 1,
-      dispositionChainHash: command.dispositionChainHash,
-    },
-  });
+  ).toMatchObject({ _tag: 'Success', success: checkpoint });
 });
 
 it('resumes paging across an owner write and publishes untouched rows when membership changes', async () => {
-  const key = {
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-    serviceVersion: 1,
-    actorName: 'operator',
-    actorVersion: 1,
-    userId: 'one',
-  };
-  const source = env.SERVICE_CHAIN.getByName(
-    `sc_${getInstanceSystemId()}/reservations`,
-  );
-  async function createReservation(
-    serviceIndex: number,
-    reservationId: string,
-  ) {
-    expect(
-      (
-        await source.admitFromServiceChain({
-          source: { systemId: key.systemId, serviceName: key.serviceName },
-          position: { sourceIndex: serviceIndex, operationIndex: 0 },
-          command: {
-            kind: 'system',
-            serviceName: key.serviceName,
-            serviceVersion: 1,
-            commandName: 'createReservation',
-            contractVersion: 1,
-            payload: JSON.stringify({ reservationId, expiresAt: 60_000 }),
-          },
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect(
-      (await source.executeCommandsThrough(serviceIndex)).result._tag,
-    ).toBe('Success');
-  }
-
+  const { projection: actor, selectedHistory: history } = actorProjection();
+  const source = sourceChain();
+  const enrollment = () =>
+    runInDurableObject(actor, ({ db, schema }) => ({
+      imported: db
+        .select({ id: resources.id })
+        .from(resources)
+        .orderBy(resources.id)
+        .all()
+        .map(row => row.id),
+      staged: db.select().from(schema.resourceChangeIndex).all().length,
+      enrollment: db.select().from(schema.actorEnrollment).get(),
+    }));
   // An existing reservation becomes visible when the actor's membership row arrives.
   const operator = system.services.reservations.releases[1].actors.operator;
   const selection = captureSelections(operator.db, {
@@ -341,9 +305,18 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   vi.spyOn(operator.capturedSelections.reservation, 'all').mockImplementation(
     selection.all,
   );
-  await createReservation(1, 'rsv_import');
+  const initial = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_import","expiresAt":60000}',
+    },
+  });
+  expect(initial.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   const owner = env.SERVICE_VERSION_REPO.getByName(
-    Effect.runSync(serviceVersionRepoNameUtils.makeName(key)),
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(release)),
   );
   await runInDurableObject(owner, instance => {
     const read = instance.readPage.bind(instance);
@@ -362,9 +335,6 @@ it('resumes paging across an owner write and publishes untouched rows when membe
       };
     });
   });
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
-  );
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
@@ -373,17 +343,21 @@ it('resumes paging across an owner write and publishes untouched rows when membe
     .toMatchObject({
       success: { status: 'initializing' },
     });
-  await expect
-    .poll(() =>
-      runInDurableObject(actor, ({ db, schema }) => ({
-        staged: db.select().from(schema.resourceChangeIndex).all().length,
-        resources: db.select().from(resources).all().length,
-        cursor: db.select().from(schema.actorEnrollment).get()?.resourceId,
-      })),
-    )
-    .toEqual({ staged: 1, resources: 0, cursor: 'rsv_import' });
-
-  await createReservation(2, 'rsv_duringImport');
+  await expect.poll(enrollment).toMatchObject({
+    staged: 1,
+    imported: [],
+    enrollment: { resourceId: 'rsv_import' },
+  });
+  const duringImport = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 2, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_duringImport","expiresAt":60000}',
+    },
+  });
+  expect(duringImport.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   await evictDurableObject(actor);
   vi.spyOn(
     ServiceActorVersionChain.prototype,
@@ -399,33 +373,25 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   await evictDurableObject(actor);
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
-  await expect
-    .poll(() =>
-      runInDurableObject(actor, ({ db, schema }) => ({
-        imported: db
-          .select()
-          .from(resources)
-          .all()
-          .map(resource => resource.id)
-          .sort(),
-        staged: db.select().from(schema.resourceChangeIndex).all().length,
-        enrollment: db.select().from(schema.actorEnrollment).get(),
-      })),
-    )
-    .toMatchObject({
-      imported: ['rsv_duringImport', 'rsv_import'],
-      staged: 0,
-      enrollment: { caughtUpThrough: 2, ready: true, notified: true },
-    });
-
-  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
-  );
+  await expect.poll(enrollment).toMatchObject({
+    imported: ['rsv_duringImport', 'rsv_import'],
+    staged: 0,
+    enrollment: { caughtUpThrough: 2, ready: true, notified: true },
+  });
   expect(
     (await history.getCheckpoint({ serviceIndex: 2 })).result,
   ).toMatchObject({ success: { serviceIndex: 2 } });
   vi.mocked(Date.now).mockRestore();
-  await createReservation(3, 'rsv_member');
+  const membership = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 3, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_member","expiresAt":60000}',
+    },
+  });
+  expect(membership.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(3)).result._tag).toBe('Success');
   await expect
     .poll(async () => {
       const { result } = await runInDurableObject(history, instance =>
@@ -451,20 +417,7 @@ it('resumes paging across an owner write and publishes untouched rows when membe
 });
 
 it('reports a conflicting first checkpoint as a terminal initialization failure', async () => {
-  const key = {
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-    serviceVersion: 1,
-    actorName: 'operator',
-    actorVersion: 1,
-    userId: 'one',
-  };
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
-  );
-  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
-  );
+  const { projection: actor, selectedHistory: history } = actorProjection();
   const prior = { caughtUpThrough: 1, dispositionChainHash: 'a'.repeat(64) };
   expect((await history.initializeCheckpoint(prior)).result._tag).toBe(
     'Success',
@@ -487,18 +440,7 @@ it('reports a conflicting first checkpoint as a terminal initialization failure'
 });
 
 it('reports a SQLite constraint conflict during final install and preserves the existing head', async () => {
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({
-        systemId: getInstanceSystemId(),
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        actorName: 'operator',
-        actorVersion: 1,
-        userId: 'one',
-      }),
-    ),
-  );
+  const { projection: actor } = actorProjection();
   const existing = {
     singletonId: 1,
     serviceIndex: 3,

@@ -37,7 +37,12 @@ import * as Schema from 'effect/Schema';
 import {
   hostCommandAssignments,
   installHostRecoveryTransport,
+  makeHostHistory,
+  migrationOffline,
+  previousDevHistory,
+  stampNewerSchema,
   type IHostBackendObservation,
+  type IHostRegistration,
 } from './aggregate-host.browser.ts';
 
 const counter = makeModelVersion(
@@ -219,22 +224,7 @@ export async function prepareServiceHost(
 /** Give only a newly seeded fixture an unsupported, nonzero schema stamp. */
 export async function prepareServiceSchemaRefusal(uniqueRunId: string) {
   const prepared = await prepareServiceHost(uniqueRunId);
-  const namespace = makeNodeNamespaceLease(prepared.namespace);
-  let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
-  try {
-    await namespace.ready;
-    storage = await openWaSqliteNodeStorage({
-      namespace: prepared.namespace,
-      sqliteWasmUrl: serviceHostWasmUrl,
-      create: false,
-    });
-    await storage.db.run(sql`PRAGMA user_version = 2147483646`);
-  } finally {
-    await closeNodeStorageOwner({
-      ...(storage === undefined ? {} : { storage }),
-      namespace,
-    });
-  }
+  await stampNewerSchema(prepared.namespace);
   return prepared;
 }
 
@@ -346,14 +336,6 @@ export async function connectServiceHost(
   }
 }
 
-export async function waitForServiceHostClose(prepared: IServiceHostPrepared) {
-  await navigator.locks.request(
-    `${prepared.namespace}:lifetime`,
-    { mode: 'exclusive' },
-    () => {},
-  );
-}
-
 export async function inspectServiceHost(prepared: IServiceHostPrepared) {
   const namespace = makeNodeNamespaceLease(prepared.namespace);
   await namespace.ready;
@@ -386,25 +368,8 @@ export async function inspectServiceHost(prepared: IServiceHostPrepared) {
   }
 }
 
-const previousDevHistory = {
-  systemId: 'host-fixture',
-  id: '5db721d1-a567-4ff7-8274-0f55a03a16e2',
-  replaced: [],
-};
-const cleanDevHistory = {
-  systemId: 'host-fixture',
-  id: 'da5f261d-178a-4ef6-bc16-610be66507bc',
-  replaced: [previousDevHistory.id],
-};
-
 export function installServiceRecoveryBackend(finalize = false) {
-  const registered = new Set<string>();
-  let registrationRaced = false;
-  const nextCleanHistory = {
-    ...cleanDevHistory,
-    id: '0df14e4a-77e3-4c3b-839d-d673d9b6c40a',
-    replaced: [...cleanDevHistory.replaced, cleanDevHistory.id],
-  };
+  const history = makeHostHistory();
   class Session extends RpcTarget {
     constructor(
       readonly claims: typeof serviceHostDefinition.claimsSchema.Type,
@@ -415,68 +380,8 @@ export function installServiceRecoveryBackend(finalize = false) {
       super();
     }
 
-    registerNode(input: {
-      args: readonly [
-        { nodeId: string; create: boolean; developmentHistoryId?: string },
-      ];
-    }) {
-      const { nodeId, create } = input.args[0];
-      if (
-        create &&
-        !registrationRaced &&
-        this.observation.raceRegistration() &&
-        input.args[0].developmentHistoryId === cleanDevHistory.id
-      ) {
-        // The first successor snapshot was valid, then a second clean won before registration.
-        registrationRaced = true;
-        registered.clear();
-        this.observation.record({ type: 'registration-raced', nodeId });
-      }
-      const currentHistory = registrationRaced
-        ? nextCleanHistory
-        : cleanDevHistory;
-      if (
-        this.localReset &&
-        this.observation.historyReplaced() &&
-        input.args[0].developmentHistoryId !== currentHistory.id
-      ) {
-        return {
-          link: null,
-          result: {
-            _tag: 'Failure' as const,
-            failure: {
-              _tag: 'ZerospinError',
-              code: 'node-development-history-mismatch',
-              message: 'The local System history changed.',
-              status: null,
-              extra: null,
-              cause: null,
-            },
-          },
-        };
-      }
-      this.observation.record({
-        type: create ? 'register-new' : 'register-existing',
-        nodeId,
-      });
-      if (
-        this.localReset &&
-        create &&
-        input.args[0].developmentHistoryId === currentHistory.id
-      ) {
-        registered.add(nodeId);
-      }
-      return {
-        link: null,
-        result: {
-          _tag: 'Success' as const,
-          success: !this.localReset
-            ? 'not-local'
-            : !this.observation.historyReplaced() || registered.has(nodeId)
-              ? 'registered'
-              : 'missing',
-        },
-      };
+    registerNode(input: { args: readonly [IHostRegistration] }) {
+      return history.register(this, input.args[0]);
     }
 
     async getSnapshot(input: { args: readonly [{ nodeId: string | null }] }) {
@@ -490,15 +395,7 @@ export function installServiceRecoveryBackend(finalize = false) {
           _tag: 'Success',
           success: {
             environment: this.environment,
-            ...(this.localReset
-              ? {
-                  developmentHistory: this.observation.historyReplaced()
-                    ? registrationRaced
-                      ? nextCleanHistory
-                      : cleanDevHistory
-                    : previousDevHistory,
-                }
-              : {}),
+            ...history.metadata(this),
             serviceName: serviceHostDefinition.serviceName,
             serviceVersion: serviceHostDefinition.serviceVersion,
             actorName: serviceHostDefinition.actorName,
@@ -550,15 +447,7 @@ export function installServiceRecoveryBackend(finalize = false) {
             ticket: 'fixture',
             claims: this.claims,
             environment: this.environment,
-            ...(this.localReset
-              ? {
-                  developmentHistory: this.observation.historyReplaced()
-                    ? registrationRaced
-                      ? nextCleanHistory
-                      : cleanDevHistory
-                    : previousDevHistory,
-                }
-              : {}),
+            ...history.metadata(this),
           },
         },
       };
@@ -794,7 +683,12 @@ export async function connectServiceMigrationHost(
   prepared: IServiceHostPrepared,
   workerUrl: string,
 ) {
-  const owner = await connectServiceHost(prepared, workerUrl);
+  const owner = await connectServiceHost(prepared, workerUrl, {
+    request: prepared.request,
+    userId: prepared.claims.userId,
+    revision: prepared.revision,
+    offline: await migrationOffline(prepared.request.apiUrl),
+  });
   const original = serviceHostSubmission(prepared);
   return {
     retain: () => owner.receive(original),

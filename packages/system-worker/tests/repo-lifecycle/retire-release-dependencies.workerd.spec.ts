@@ -6,7 +6,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { reset, runInDurableObject } from 'cloudflare:test';
+import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -70,7 +70,7 @@ afterEach(async () => {
 });
 
 it('observes a new extension committed during Chain inspection and keeps its pin until the caller retires', async () => {
-  const catalog = () => exports.SystemRepo.getByName('system');
+  const catalog = exports.SystemRepo.getByName('system');
   const systemId = getInstanceSystemId();
   const pin = {
     systemId,
@@ -79,12 +79,12 @@ it('observes a new extension committed during Chain inspection and keeps its pin
     versionId: 'bookings-v1-worker',
   };
   expect(
-    (await catalog().registerSystemSpec({ spec: original })).result._tag,
+    (await catalog.registerSystemSpec({ spec: original })).result._tag,
   ).toBe('Success');
   const repoName = `sc_${systemId}/reservations`;
   expect(
     (
-      await catalog().registerReleaseUse({
+      await catalog.registerReleaseUse({
         repoType: 'ServiceChain',
         release: reservations,
         repoName,
@@ -107,12 +107,12 @@ it('observes a new extension committed during Chain inspection and keeps its pin
       return result;
     },
   );
-  const retirement = catalog().retireRelease(reservations);
+  const retirement = catalog.retireRelease(reservations);
   try {
     await expect.poll(() => inspectedIdle).toBe(true);
     expect(
       (
-        await catalog().registerSystemSpec({
+        await catalog.registerSystemSpec({
           spec: withBookings,
           ownerReleases: [pin],
         })
@@ -123,28 +123,23 @@ it('observes a new extension committed during Chain inspection and keeps its pin
   }
   expect((await retirement).result).toEqual(blockedByBooking);
 
-  expect(
-    (await catalog().registerSystemSpec({ spec: updated })).result._tag,
-  ).toBe('Success');
-  expect((await catalog().retireRelease(reservations)).result).toEqual(
-    blockedByBooking,
-  );
-  // Even selecting a snapshot which omits Bookings keeps its accepted release executable.
-  expect(
-    (await catalog().registerSystemSpec({ spec: original })).result._tag,
-  ).toBe('Success');
-  expect((await catalog().retireRelease(reservations)).result).toEqual(
-    blockedByBooking,
-  );
-  expect((await catalog().retireRelease(bookings)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: bookings },
-  });
-  expect((await catalog().retireRelease(reservations)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release: reservations },
-  });
-  expect((await catalog().preflightDeployment(updated)).result).toMatchObject({
+  await evictDurableObject(catalog);
+  // Neither upgrading nor omitting Bookings retires its older accepted release.
+  for (const spec of [updated, original]) {
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    expect((await catalog.retireRelease(reservations)).result).toEqual(
+      blockedByBooking,
+    );
+  }
+  for (const release of [bookings, reservations]) {
+    expect((await catalog.retireRelease(release)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+  }
+  expect((await catalog.preflightDeployment(updated)).result).toMatchObject({
     _tag: 'Success',
     success: { acceptedOwnerReleases: [pin] },
   });
@@ -152,18 +147,9 @@ it('observes a new extension committed during Chain inspection and keeps its pin
 
 it('keeps the Bookings v1 command pin when the catalog first accepts Reservations v2', async () => {
   const catalog = exports.SystemRepo.getByName('system');
-  const initialWithBookings = makeSystemSpec({
-    system: makeSystem({
-      ...system,
-      services: {
-        ...system.services,
-        reservations: {
-          releases: { 1: system.services.reservations.releases[1] },
-        },
-        bookings: { releases: { 1: bookingsV1 } },
-      },
-    }),
-  });
+  const body = structuredClone(withBookings);
+  Reflect.deleteProperty(body.services.reservations!.releases, 2);
+  const initialWithBookings = { ...body, hash: hashSystemSpec(body) };
   const reservationsV2 = { serviceName: 'reservations', serviceVersion: 2 };
   expect(
     (await catalog.registerSystemSpec({ spec: initialWithBookings })).result
@@ -356,27 +342,16 @@ it('keeps an idle sessionAccess provider pinned until the older caller retires',
       actors: { viewer: local },
     },
   );
-  const initial = makeSystemSpec({
-    system: makeSystem({
-      name: system.name,
-      aggregates: {
-        account: { releases: { 1: accountV1 } },
-        inbox: { releases: { 1: inboxV1 } },
-      },
-    }),
-  });
-  const newer = makeSystemSpec({
-    system: makeSystem({
-      name: system.name,
-      aggregates: {
-        account: { releases: { 1: accountV1 } },
-        inbox: { releases: { 1: inboxV1, 2: inboxV2 } },
-      },
-    }),
-  });
+  const account = { releases: { 1: accountV1 } };
   const source = { aggregateName: 'inbox', aggregateVersion: 1 };
   const provider = { aggregateName: 'account', aggregateVersion: 1 };
-  for (const spec of [initial, newer]) {
+  for (const releases of [{ 1: inboxV1 }, { 1: inboxV1, 2: inboxV2 }]) {
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        name: system.name,
+        aggregates: { account, inbox: { releases } },
+      }),
+    });
     expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
@@ -484,7 +459,7 @@ it.each([
       (await catalog.registerSystemSpec({ spec: conflict })).result,
     ).toMatchObject(rejection);
     // The prepared registration predates the first acceptance. Its transaction must reread the reservation.
-    const code = await runInDurableObject(catalog, async (repo, state) => {
+    await runInDurableObject(catalog, async (repo, state) => {
       const kv = state.storage.kv;
       const execute = (input: unknown) =>
         hostedDeployment({
@@ -542,9 +517,8 @@ it.each([
       const error = await Effect.runPromise(
         Effect.flip(registerSystemSpecTx(repo.db, state.storage.kv, prepared)),
       );
-      return error.code;
+      expect(error.code).toBe('system-spec-version-mismatch');
     });
-    expect(code).toBe('system-spec-version-mismatch');
     expect((await catalog.getAcceptedSystemSpec()).result).toMatchObject({
       _tag: 'Success',
       success: { hash: empty.hash },

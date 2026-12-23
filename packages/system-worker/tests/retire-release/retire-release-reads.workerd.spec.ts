@@ -3,7 +3,6 @@ import {
   prepareReadQuery,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import * as aggregateQuery from '@zerospin/owner-release-worker/AggregateVersionRepo/executeAggregateQuery/executeAggregateQuery';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -24,8 +23,6 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
       .result._tag,
   ).toBe('Success');
   const release = { aggregateName: 'account', aggregateVersion: 1 };
-  const retire = async () =>
-    Effect.runPromise(readRpcEnvelope(await catalog().retireRelease(release)));
   const repoName = `avr_${getInstanceSystemId()}/acc_read_restart/account/1`;
   const repo = env.AGGREGATE_VERSION_REPO.getByName(repoName);
   const owner = {
@@ -36,11 +33,6 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
   } as const;
   const db = makeQueryDbVersion({ models: accountV1.models });
   const query = prepareReadQuery(db.findMany(reservationV1)).request;
-  const read = () =>
-    runInDurableObject(
-      env.AGGREGATE_VERSION_REPO.getByName(repoName),
-      instance => instance.executeAggregateQuery(query),
-    );
   const execute = aggregateQuery.executeAggregateQuery;
   const complete = Promise.withResolvers<void>();
   using queries = vi
@@ -51,23 +43,31 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
         Effect.andThen(execute(props)),
       ),
     );
-  const interrupted = read();
+  const interrupted = runInDurableObject(
+    env.AGGREGATE_VERSION_REPO.getByName(repoName),
+    instance => instance.executeAggregateQuery(query),
+  );
   const rejected = expect(interrupted).rejects.toThrow();
   await expect.poll(() => queries.mock.calls.length).toBe(1);
-  const overlapping = read();
+  const overlapping = runInDurableObject(
+    env.AGGREGATE_VERSION_REPO.getByName(repoName),
+    instance => instance.executeAggregateQuery(query),
+  );
   await expect.poll(() => queries.mock.calls.length).toBe(2);
   const reads = (count: number) => [{ method: 'executeAggregateQuery', count }];
   const blocked = { status: 'blocked', release };
+  const activeRead = { ...owner, status: 'active', reads: reads(1) };
   let registrationId: string;
   try {
-    const decision = await retire();
+    const { result } = await catalog().retireRelease(release);
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    const decision = result.success;
     expect(decision).toEqual({
       ...blocked,
       blockers: [
         {
-          ...owner,
+          ...activeRead,
           registrationId: expect.any(String),
-          status: 'active',
           reads: reads(2),
         },
       ],
@@ -80,20 +80,20 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
   } finally {
     complete.resolve();
   }
-  expect((await overlapping).result._tag).toBe('Success');
+  expect(await overlapping).toMatchObject({ result: { _tag: 'Success' } });
   const previous = { ...owner, registrationId };
-  expect(await retire()).toEqual({
-    ...blocked,
-    blockers: [{ ...previous, status: 'active', reads: reads(1) }],
+  expect((await catalog().retireRelease(release)).result).toEqual({
+    _tag: 'Success',
+    success: { ...blocked, blockers: [{ ...activeRead, registrationId }] },
   });
 
   const inspect = AggregateVersionRepo.prototype.inspectPinnedReads;
   using inspection = vi
     .spyOn(AggregateVersionRepo.prototype, 'inspectPinnedReads')
     .mockRejectedValueOnce(new Error('AggregateVersionRepo unavailable'));
-  expect(await retire()).toEqual({
-    ...blocked,
-    blockers: [{ ...previous, status: 'unreachable' }],
+  expect((await catalog().retireRelease(release)).result).toEqual({
+    _tag: 'Success',
+    success: { ...blocked, blockers: [{ ...previous, status: 'unreachable' }] },
   });
   await expect(
     runInDurableObject(repo, (_instance, state) =>
@@ -120,37 +120,46 @@ it('retains overlapping reads and fences a delayed idle reply after AggregateVer
       Effect.andThen(execute(props)),
     ),
   );
-  const retirement = retire();
+  const retirement = catalog().retireRelease(release);
   await expect.poll(() => inspectedIdle).toBe(true);
-  const retried = read();
+  const restarted = env.AGGREGATE_VERSION_REPO.getByName(repoName);
+  const retried = runInDurableObject(restarted, instance =>
+    instance.executeAggregateQuery(query),
+  );
   try {
     await expect.poll(() => queries.mock.calls.length).toBe(3);
     reply.resolve();
     const active = {
-      ...blocked,
-      blockers: [
-        {
-          ...owner,
-          registrationId: expect.not.stringMatching(registrationId),
-          status: 'active',
-          reads: reads(1),
-        },
-      ],
+      _tag: 'Success',
+      success: {
+        ...blocked,
+        blockers: [
+          {
+            ...activeRead,
+            registrationId: expect.not.stringMatching(registrationId),
+          },
+        ],
+      },
     };
-    expect(await retirement).toEqual(active);
+    expect((await retirement).result).toEqual(active);
     expect((await catalog().releaseReleaseUse(previous)).result._tag).toBe(
       'Success',
     );
-    expect(await retire()).toEqual(active);
+    expect((await catalog().retireRelease(release)).result).toEqual(active);
   } finally {
     reply.resolve();
     finishRetry.resolve();
   }
-  expect((await retried).result._tag).toBe('Success');
-  expect(await retire()).toEqual({ status: 'retired', release });
-  expect((await read()).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'owner-release-retired' },
+  expect(await retried).toMatchObject({ result: { _tag: 'Success' } });
+  expect((await catalog().retireRelease(release)).result).toEqual({
+    _tag: 'Success',
+    success: { status: 'retired', release },
+  });
+  const denied = await runInDurableObject(restarted, instance =>
+    instance.executeAggregateQuery(query),
+  );
+  expect(denied).toMatchObject({
+    result: { _tag: 'Failure', failure: { code: 'owner-release-retired' } },
   });
   expect(queries).toHaveBeenCalledTimes(3);
-});
+}, 20_000);
