@@ -57,10 +57,11 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
           agent => agent.serviceVersion === version,
         );
   }
-  const instance = Effect.fn(function* (
-    store: IHarnessStore,
-    agent: IAgentRelease,
-  ) {
+  const instance = Effect.fn(function* (props: {
+    store: IHarnessStore;
+    agent: IAgentRelease;
+  }) {
+    const { store, agent } = props;
     const key = JSON.stringify([
       store.kind,
       store.release.name,
@@ -96,7 +97,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       const confirmation = confirmations.get(store);
       if (!confirmation) return;
       for (const agent of confirmation) {
-        const current = yield* instance(store, agent);
+        const current = yield* instance({ store, agent });
         if (current.status === 'ready') {
           const next = yield* readAgentResources({ db: store.db, agent });
           const delta = makeSelectedResourceDelta({
@@ -123,10 +124,14 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
 
   const enqueueScheduledCommands = Effect.fn(
     'HarnessAgent.enqueueScheduledCommands',
-  )(function* (store: IHarnessOwnerStore, queue: IQueuedHarnessWork[]) {
+  )(function* (props: {
+    store: IHarnessOwnerStore;
+    queue: IQueuedHarnessWork[];
+  }) {
+    const { store, queue } = props;
     yield* catchUp(store);
     for (const agent of definitions(store)) {
-      const current = yield* instance(store, agent);
+      const current = yield* instance({ store, agent });
       // A live failure leaves earlier occurrences runnable. A failed import has no schedule.
       if (current.status === 'initializationFailed') continue;
       const now = yield* Clock.currentTimeMillis;
@@ -182,7 +187,9 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
     initialize: (stores: readonly IHarnessStore[]) =>
       Effect.gen(function* () {
         for (const store of stores) {
-          for (const agent of definitions(store)) yield* instance(store, agent);
+          for (const agent of definitions(store)) {
+            yield* instance({ store, agent });
+          }
         }
       }),
     retainConfirmation: (store: IHarnessStore) => {
@@ -196,7 +203,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       Effect.gen(function* () {
         for (const store of stores) {
           yield* store.execution.withPermits(1)(
-            enqueueScheduledCommands(store, queue),
+            enqueueScheduledCommands({ store, queue }),
           );
         }
       }),

@@ -160,7 +160,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       hosted ||
       (!aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
     ) {
-      yield* resolveAdmissionGrant(command, registered);
+      yield* resolveAdmissionGrant({ command, systemSpec: registered });
     }
     const validate = aggregate
       ? worker &&

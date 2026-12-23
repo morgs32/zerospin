@@ -1,8 +1,4 @@
-import {
-  isZerospinError,
-  makeZerospinError,
-  type IAnyError,
-} from '@zerospin/error';
+import { makeZerospinError, type IAnyError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { eq, sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
@@ -24,13 +20,15 @@ import {
   encodeDispositionTuple,
   hashDispositionChain,
 } from '../contracts/dispositionChainHash.ts';
-import { encodeFailure, type IFailure } from '../contracts/failureCodec.ts';
+import {
+  encodeCommandRefusal,
+  type IFailure,
+} from '../contracts/failureCodec.ts';
 import {
   evaluatePreparedContract,
   isOrdinaryContract,
 } from '../contracts/make/constructContractRelease.ts';
 import type { IContractReadDb } from '../contracts/make/makeContractReadDb.ts';
-import { modelOperationConflictCodes } from '../contracts/modelOperationConflictCodes.ts';
 import { prepareAggregateInvocation } from '../contracts/prepare/prepareAggregateInvocation.ts';
 import { encodeContractResult } from '../contracts/resultCodec.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
@@ -176,18 +174,7 @@ export const executeStandaloneCommand = makeFn(
   let failure: IFailure | null = null;
   if (Exit.isFailure(exit)) {
     yield* Effect.promise(() => db.run(sql`ROLLBACK TO standalone_command`));
-    const reason = exit.cause.reasons[0];
-    if (
-      exit.cause.reasons.length !== 1 ||
-      reason === undefined ||
-      !Cause.isFailReason(reason) ||
-      !isZerospinError(reason.error) ||
-      (!('scope' in reason.error) &&
-        !modelOperationConflictCodes.includes(reason.error.code))
-    ) {
-      return yield* Effect.failCause(exit.cause);
-    }
-    failure = yield* encodeFailure(contract, reason.error);
+    failure = yield* encodeCommandRefusal({ contract, cause: exit.cause });
   }
   yield* Effect.promise(() => db.run(sql`RELEASE standalone_command`));
 

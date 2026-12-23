@@ -9,6 +9,7 @@ import {
   type IScopedError,
   type IZerospinError,
 } from '@zerospin/error';
+import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -16,6 +17,7 @@ import * as Schema from 'effect/Schema';
 import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 
 import { getFailuresCodec } from './failures.ts';
+import { modelOperationConflictCodes } from './modelOperationConflictCodes.ts';
 import type { IContractRelease, IInferFailure } from './types.ts';
 
 /** Codec execution cannot borrow services from the caller's runtime. */
@@ -41,6 +43,26 @@ export const encodeFailure = (
   isZerospinError(failure) && !('scope' in failure)
     ? encodeError(failure)
     : encodeBusinessFailure(contract, failure);
+
+/** A single declared refusal or model conflict settles the command. Preserve all other causes for retry. */
+export function encodeCommandRefusal<E>(props: {
+  contract: IContractRelease;
+  cause: Cause.Cause<E>;
+}) {
+  const { contract, cause } = props;
+  const [reason] = cause.reasons;
+  if (
+    cause.reasons.length !== 1 ||
+    reason === undefined ||
+    !Cause.isFailReason(reason) ||
+    !isZerospinError(reason.error) ||
+    (!('scope' in reason.error) &&
+      !modelOperationConflictCodes.includes(reason.error.code))
+  ) {
+    return Effect.failCause(cause);
+  }
+  return encodeFailure(contract, reason.error);
+}
 
 export const validateFailure = Effect.fn('contracts.validateFailure')(
   function* (

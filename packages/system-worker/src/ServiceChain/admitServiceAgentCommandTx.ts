@@ -60,7 +60,10 @@ export const admitServiceAgentCommandTx = makeTx(
   if (registered === undefined) {
     return yield* makeZerospinError('command-admission-contract-unavailable');
   }
-  yield* checkAdmissionGrant({ ...command, pushIndex }, registered);
+  yield* checkAdmissionGrant({
+    command: { ...command, pushIndex },
+    systemSpec: registered,
+  });
   yield* appendServiceCommand(tx, { ...command, pushIndex });
   acknowledgeAgentNodeCommand(tx, source.agentName, pushIndex);
   return { agentVersion, acknowledgedPushIndex: pushIndex };

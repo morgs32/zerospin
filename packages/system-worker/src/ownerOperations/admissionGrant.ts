@@ -25,9 +25,15 @@ export function matchesAgentInvocation(
   return resource === undefined;
 }
 
+type IAdmissionGrantRequest = {
+  command: IAdmission;
+  systemSpec: ISystemSpec;
+};
+
 /** Match the principal to the exact release before invoking its validation RPC. */
 export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
-  function* (command: IAdmission, systemSpec: ISystemSpec) {
+  function* (props: IAdmissionGrantRequest) {
+    const { command, systemSpec } = props;
     const aggregate = 'aggregateName' in command;
     const owner = aggregate
       ? systemSpec.aggregates[command.aggregateName]
@@ -87,10 +93,10 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
 
 /** Recheck the grant inside admission, including the fixed Agent payload before advancing its producer. */
 export const checkAdmissionGrant = Effect.fn('checkAdmissionGrant')(function* (
-  command: IAdmission,
-  systemSpec: ISystemSpec,
+  props: IAdmissionGrantRequest,
 ) {
-  const contract = yield* resolveAdmissionGrant(command, systemSpec);
+  const { command } = props;
+  const contract = yield* resolveAdmissionGrant(props);
   if (contract.agentResource !== undefined) {
     const payload = makeEffectSchema(
       agentContractPayload(contract.agentResource),

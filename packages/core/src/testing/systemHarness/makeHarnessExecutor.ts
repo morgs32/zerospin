@@ -1,11 +1,9 @@
 import {
   encodeError,
-  isZerospinError,
   makeZerospinError,
   mapParseError,
   type IAnyError,
 } from '@zerospin/error';
-import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
@@ -28,9 +26,8 @@ import type {
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodePayload } from '../../contracts/encodePayload.ts';
-import { encodeFailure } from '../../contracts/failureCodec.ts';
+import { encodeCommandRefusal } from '../../contracts/failureCodec.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
-import { modelOperationConflictCodes } from '../../contracts/modelOperationConflictCodes.ts';
 import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type {
   IAggregateCommand,
@@ -221,20 +218,10 @@ export function makeHarnessExecutor(props: {
       };
       resultExit = exit;
     } else {
-      const reason = exit.cause.reasons[0];
-      if (
-        exit.cause.reasons.length !== 1 ||
-        reason === undefined ||
-        !Cause.isFailReason(reason) ||
-        typeof reason.error !== 'object' ||
-        reason.error === null ||
-        (!('scope' in reason.error) &&
-          (!isZerospinError(reason.error) ||
-            !modelOperationConflictCodes.includes(reason.error.code)))
-      ) {
-        return yield* Effect.failCause(exit.cause);
-      }
-      const failure = yield* encodeFailure(contract, reason.error);
+      const failure = yield* encodeCommandRefusal({
+        contract,
+        cause: exit.cause,
+      });
       outcome = { result: { _tag: 'Failure', failure }, finalizedAt };
       resultExit = Exit.failCause(exit.cause);
     }
