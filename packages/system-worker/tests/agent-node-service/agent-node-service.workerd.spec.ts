@@ -868,7 +868,7 @@ it.each(['replacement', 'removal and reinstallation'] as const)(
   'preserves halted Service work until %s',
   async transition => {
     // 1 — Leave two frozen commands and one future deadline.
-
+    await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
     for (const reservationId of ['arv_1', 'arv_2', 'arv_3']) {
       const expiresAt =
         reservationId === 'arv_3' ? now + 3000 : reservation.expiresAt;
@@ -978,7 +978,6 @@ it.each(['replacement', 'removal and reinstallation'] as const)(
 
     // 3 — Interrupt cleanup before commit. Only SystemRepo drives recovery.
     if (transition === 'removal and reinstallation') {
-      await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
       Reflect.deleteProperty(agents, expiry.agentName);
       expect(
         (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
@@ -1019,8 +1018,15 @@ it.each(['replacement', 'removal and reinstallation'] as const)(
     await repo.onAlarm();
     await expect.poll(async () => (await state()).pending).toEqual([]);
     expect(await commandAt(7)).toMatchObject({ agentVersion: 2, pushIndex: 1 });
+    // Finish V2 delivery before restoring the V1 declaration for the next case.
+    await expect.poll(ownerTip).toBe(7);
+    await (await ownerHistory()).onAlarm();
+    await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(7);
+    await evictDurableObject(repo);
     expect(await state()).toMatchObject({
-      initialization: { admissionFailure: null },
+      initialization: { agentVersion: 2, admissionFailure: null },
+      head: { serviceIndex: 7 },
+      producer: 1,
       pending: [],
     });
   },
