@@ -30,7 +30,10 @@ type IPageSource = {
     cursor: IResourceBranchCursor | null,
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
 };
-type IEnrollmentChain = {
+type ISubscriptionChain = {
+  retireAgentSubscription(
+    input: IAgent,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   enrollAgentFromImportedCheckpoint(
     input: IAgent & { checkpoint: IResourceBranchCheckpoint },
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
@@ -40,9 +43,9 @@ type IServiceKey = typeof ServiceAgentProjectionKeySchema.Type;
 
 export interface IHostedAgentOwnerRpc extends Disposable {
   getAggregateVersionRepo(key: IAggregateKey): Promise<IPageSource>;
-  getAggregateVersionChain(key: IAggregateKey): Promise<IEnrollmentChain>;
+  getAggregateVersionChain(key: IAggregateKey): Promise<ISubscriptionChain>;
   getServiceVersionRepo(key: IServiceKey): Promise<IPageSource>;
-  getServiceVersionChain(key: IServiceKey): Promise<IEnrollmentChain>;
+  getServiceVersionChain(key: IServiceKey): Promise<ISubscriptionChain>;
 }
 
 const hostedAgentNamespaces = {

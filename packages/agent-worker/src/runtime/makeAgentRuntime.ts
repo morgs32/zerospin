@@ -7,12 +7,16 @@ import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { makeZerospinError } from '@zerospin/error';
 import { dropAgentMaterializedTables } from '@zerospin/system-worker/agentRepo/agentMaterializedTables';
-import { agentRepoDbConfig } from '@zerospin/system-worker/agentRepo/agentRepoDbConfig';
+import {
+  agentRepoDbConfig,
+  type IAgentInputFailure,
+} from '@zerospin/system-worker/agentRepo/agentRepoDbConfig';
 import type {
   IAgentDelivery,
   IExpectedAgentInstallation,
 } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import type {
   IResourceBranchCheckpoint,
@@ -69,18 +73,11 @@ export type IAgentStorage<SOURCE, R> = {
 const { schema, tables } = agentRepoDbConfig;
 const { agentDeadlines } = agentScheduleDbConfig.schema;
 
-/** Project committed resources and enqueue due commands in producer order. */
-export function makeAgentRuntime<
-  SOURCE extends { agentVersion: number },
-  E,
-  R,
->(props: {
+export type IAgentRuntimeProps<E, R> = {
   db: IDb;
-  agentRelease: IAgentRelease | undefined;
   installation: IExpectedAgentInstallation;
-  source: SOURCE | undefined;
-  storage: IAgentStorage<SOURCE, R>;
   wakeRegistry: IWakeRegistry;
+  recoveryRegistry: IRecoveryRegistry;
   checkInstallation(
     installation: IExpectedAgentInstallation,
   ): Effect.Effect<void | number, unknown>;
@@ -89,16 +86,35 @@ export function makeAgentRuntime<
     cursor: IResourceBranchCursor | null,
   ): Effect.Effect<IResourceBranchPage, E, R>;
   enroll(checkpoint: IResourceBranchCheckpoint): Effect.Effect<void, E, R>;
-}) {
-  const { checkInstallation, readPage, enroll, activateAgentVersion } = props;
+  retireSubscription(): Effect.Effect<void, E, R>;
+  inputFailure(
+    index: number,
+    details: Pick<IAgentInputFailure, 'commandName' | 'resourceId' | 'message'>,
+  ): IAgentInputFailure;
+};
 
+/** Project committed resources and enqueue due commands in producer order. */
+export function makeAgentRuntime<SOURCE extends { agentVersion: number }, E, R>(
+  props: IAgentRuntimeProps<E, R> & {
+    agentRelease: IAgentRelease | undefined;
+    source: SOURCE | undefined;
+    storage: IAgentStorage<SOURCE, R>;
+  },
+) {
   const {
+    checkInstallation,
+    readPage,
+    enroll,
+    activateAgentVersion,
     db,
     installation: binding,
     agentRelease: agent,
     source,
     storage,
     wakeRegistry,
+    recoveryRegistry,
+    retireSubscription,
+    inputFailure,
   } = props;
   const materialization =
     agent === undefined ? undefined : makeAgentViewMaterialization(agent);
@@ -113,7 +129,7 @@ export function makeAgentRuntime<
       Effect.runSync(tables.initializationState.decodeRow(state)).binding,
       binding,
     );
-  const getReadyAgentVersion = (connection: Pick<IDb, 'select'> = db) => {
+  const getActiveProducerVersion = (connection: Pick<IDb, 'select'> = db) => {
     const state = readState(connection);
     return state?.status === 'ready' && isCurrent(state)
       ? state.agentVersion
@@ -169,6 +185,8 @@ export function makeAgentRuntime<
       binding: Schema.decodeUnknownSync(Schema.Json)(nextBinding),
       status: nextBinding === null ? 'stopped' : 'initializing',
       error: null,
+      inputFailure: null,
+      retirementPending: false,
       materializedTables: [],
     });
     clearImport(tx);
@@ -236,18 +254,14 @@ export function makeAgentRuntime<
     );
     clearImport(tx);
     if (Exit.isFailure(installation)) {
-      const error = installation.cause.reasons.find(
-        reason =>
-          Cause.isDieReason(reason) &&
-          reason.defect instanceof AgentDeadlineError,
-      );
-      if (!error || !Cause.isDieReason(error)) {
+      const error = AgentDeadlineError.fromCause(installation.cause);
+      if (!error) {
         return yield* Effect.failCause(installation.cause);
       }
       tx.update(schema.initializationState)
         .set({
           status: 'initializationFailed',
-          error: String(error.defect),
+          error: String(error),
         })
         .run();
       return;
@@ -258,6 +272,8 @@ export function makeAgentRuntime<
       binding: Schema.decodeUnknownSync(Schema.Json)(binding),
       status: 'enrolling',
       error: null,
+      inputFailure: null,
+      retirementPending: false,
       materializedTables: materialization.definitions,
     });
     tx.update(schema.initializationState).set(installed).run();
@@ -336,68 +352,169 @@ export function makeAgentRuntime<
     },
   );
 
-  /* A repeated page may contain a prefix committed before an interruption.
-   * 1. Require a ready installation and a nonempty page.
-   * 2. Verify continuity inside each command transaction.
-   * 3. Advance projected rows and deadlines with the head.
+  // Retirement can lose its reply after the VersionChain deletes the cursor.
+  // Retry independently of the still-active producer and fence a late reply.
+  const needsRetirement = () => {
+    const state = readState();
+    return state?.retirementPending === true && isCurrent(state);
+  };
+  recoveryRegistry.register(
+    'retireAgentSubscription',
+    Effect.gen(function* () {
+      if (!needsRetirement()) return;
+      yield* retireSubscription();
+      if (needsRetirement()) {
+        db.update(schema.initializationState)
+          .set({ retirementPending: false })
+          .run();
+      }
+    }),
+    needsRetirement,
+  );
+
+  /*
+   * Each command commits independently. On an authored failure the savepoint
+   * rolls back its rows and schedule, while the outer transaction records the
+   * input stop and the obligation to retire the subscription.
    */
+  const applyEvaluatedCommand = makeTx('AgentRepo.applyEvaluatedCommand')(
+    function* (
+      tx,
+      agentVersion: number,
+      command: IAgentEvaluation,
+      predecessorHash: string,
+    ) {
+      const state = readState(tx);
+      const head = storage.readHead(tx);
+      if (
+        state?.status !== 'ready' ||
+        state.agentVersion !== agentVersion ||
+        !isCurrent(state) ||
+        head === undefined ||
+        !matches(head.source) ||
+        !materialization
+      ) {
+        return yield* makeZerospinError('agent-node-checkpoint-conflict');
+      }
+      if (state.inputFailure !== null) {
+        return yield* makeZerospinError('agent-input-stopped');
+      }
+      if (command.index <= head.index) {
+        if (
+          command.index === head.index &&
+          command.dispositionChainHash !== head.dispositionChainHash
+        ) {
+          return yield* makeZerospinError('agent-node-checkpoint-conflict');
+        }
+        return;
+      }
+      if (command.index !== head.index + 1) {
+        return yield* makeZerospinError('session-replay-gap');
+      }
+      // Alarm scheduling can yield after page validation. Recheck the exact
+      // predecessor in this transaction before applying the verified command.
+      if (head.dispositionChainHash !== predecessorHash) {
+        return yield* makeZerospinError('agent-node-checkpoint-conflict');
+      }
+
+      const applied = yield* Effect.exit(
+        withSavepoint({
+          tx,
+          program: ({ tx }) =>
+            materialization.applyEvaluatedCommand({ tx, command }),
+        }),
+      );
+      if (Exit.isSuccess(applied)) return;
+      const error = AgentDeadlineError.fromCause(applied.cause);
+      if (!error) return yield* Effect.failCause(applied.cause);
+      const { commandName, resourceId, message } = error;
+      const failure = inputFailure(command.index, {
+        commandName,
+        resourceId,
+        message,
+      });
+      const stopped = yield* tables.initializationState.encodeRow({
+        ...(yield* tables.initializationState.decodeRow(state)),
+        inputFailure: failure,
+        retirementPending: true,
+      });
+      tx.update(schema.initializationState).set(stopped).run();
+      return failure;
+    },
+  );
+
   const receive = Effect.fn('AgentRepo.receive')(function* (input: {
     agentVersion: number | undefined;
     delivery: unknown;
   }) {
-    // 1 — Delivery can race the activation reply. Keep it pending until ready.
+    // Delivery can race the activation reply. Keep it pending until ready.
     const { agentVersion, delivery } = input;
-    if (agentVersion === undefined || getReadyAgentVersion() !== agentVersion) {
+    const state = readState();
+    if (
+      state?.status !== 'ready' ||
+      state.agentVersion !== agentVersion ||
+      !isCurrent(state)
+    ) {
       return yield* makeZerospinError('agent-node-initialization-required');
     }
-    const page = yield* storage.decodePage(delivery);
-    // Fanout acknowledges the last row it sent. An empty push cannot prove application.
-    if (page.rows.length === 0) {
+    if (state.inputFailure !== null) {
+      return yield* makeZerospinError('agent-input-stopped');
+    }
+    const { rows, lastIndex } = yield* storage.decodePage(delivery);
+    const head = storage.readHead();
+    if (!head || !matches(head.source)) {
+      return yield* makeZerospinError('agent-node-checkpoint-conflict');
+    }
+
+    // Archive rollover can split a retry into pages ending before our
+    // checkpoint. Verify each page and compare the head when it appears.
+    const first = rows[0];
+    if (!first || first.index > head.index + 1) {
       return yield* makeZerospinError('session-replay-gap');
     }
+    let previousHash =
+      first.index === head.index + 1 ? head.dispositionChainHash : undefined;
+    for (const [offset, command] of rows.entries()) {
+      if (command.index > lastIndex) {
+        return yield* makeZerospinError('agent-node-page-invalid');
+      }
+      if (command.index !== first.index + offset) {
+        return yield* makeZerospinError('session-replay-gap');
+      }
+      if (
+        command.index === head.index &&
+        command.dispositionChainHash !== head.dispositionChainHash
+      ) {
+        return yield* makeZerospinError('agent-node-checkpoint-conflict');
+      }
+      if (
+        previousHash !== undefined &&
+        command.nextHash(previousHash) !== command.dispositionChainHash
+      ) {
+        return yield* makeZerospinError(
+          'projection-disposition-chain-hash-mismatch',
+        );
+      }
+      previousHash = command.dispositionChainHash;
+    }
 
-    // 2 — Skip repeats but reject a conflicting head or a missing predecessor.
-    for (const command of page.rows) {
-      yield* makeTx('AgentRepo.applyEvaluatedCommand')(function* (tx) {
-        const head = storage.readHead(tx);
-        if (
-          getReadyAgentVersion(tx) !== agentVersion ||
-          head === undefined ||
-          !matches(head.source) ||
-          agent === undefined ||
-          materialization === undefined
-        ) {
-          return yield* makeZerospinError('agent-node-checkpoint-conflict');
-        }
-        if (command.index > page.lastIndex) {
-          return yield* makeZerospinError('agent-node-page-invalid');
-        }
-        if (command.index <= head.index) {
-          if (
-            command.index === head.index &&
-            command.dispositionChainHash !== head.dispositionChainHash
-          ) {
-            return yield* makeZerospinError('agent-node-checkpoint-conflict');
-          }
-          return;
-        }
-        if (command.index !== head.index + 1) {
-          return yield* makeZerospinError('session-replay-gap');
-        }
-
-        // 3 — Advance the projected rows and deadlines with the publication checkpoint.
-        if (
-          command.nextHash(head.dispositionChainHash) !==
-          command.dispositionChainHash
-        ) {
-          return yield* makeZerospinError(
-            'projection-disposition-chain-hash-mismatch',
-          );
-        }
-        yield* materialization.applyEvaluatedCommand({ tx, command });
-      })(db).pipe(wakeRegistry.commitWithRecovery);
+    let predecessorHash = head.dispositionChainHash;
+    for (const command of rows) {
+      if (command.index <= head.index) continue;
+      const failure = yield* applyEvaluatedCommand(
+        db,
+        agentVersion,
+        command,
+        predecessorHash,
+      ).pipe(wakeRegistry.commitWithRecovery);
+      if (failure) {
+        console.error('[zerospin] Agent input stopped', failure);
+        return yield* makeZerospinError('agent-input-stopped');
+      }
+      predecessorHash = command.dispositionChainHash;
     }
   });
+
   // A later owner evaluation decides eligibility. Consume and enqueue the
   // exact occurrence together so retries preserve its original timestamp.
   const enqueueScheduledCommands = Effect.fn(
@@ -407,7 +524,7 @@ export function makeAgentRuntime<
     for (const scheduled of materialization.dueCommands(db, Date.now())) {
       if (!(yield* checkSelectionOrStop())) return;
       yield* makeTx('AgentRepo.enqueueScheduledCommand')(function* (tx) {
-        if (getReadyAgentVersion(tx) !== agentVersion) return;
+        if (getActiveProducerVersion(tx) !== agentVersion) return;
         const command = materialization.consumeScheduledCommand(tx, scheduled);
         if (!command) return;
         yield* storage.enqueue(tx, source, {
@@ -428,12 +545,12 @@ export function makeAgentRuntime<
    */
   const advance = Effect.fn('AgentRepo.advance')(function* () {
     // 1 — Capture the failure so an earlier command can still be delivered.
-    const agentVersion = getReadyAgentVersion();
+    const agentVersion = getActiveProducerVersion();
     if (agentVersion === undefined) return;
     const enqueue = yield* Effect.exit(enqueueScheduledCommands(agentVersion));
 
     // 2 — A replacement owns a different producer sequence.
-    if (getReadyAgentVersion() !== agentVersion) return;
+    if (getActiveProducerVersion() !== agentVersion) return;
     if (!(yield* checkSelectionOrStop())) return;
     const delivery = yield* Effect.exit(storage.drain(agentVersion));
 
@@ -451,7 +568,7 @@ export function makeAgentRuntime<
   });
   wakeRegistry.register('agent', {
     readNextWakeAt: () => {
-      const ready = getReadyAgentVersion() !== undefined;
+      const ready = getActiveProducerVersion() !== undefined;
       const deadline = ready
         ? db
             .select({ dueAt: agentDeadlines.dueAt })
@@ -511,6 +628,5 @@ export function makeAgentRuntime<
         Effect.ensuring(wakeRegistry.reconcile().pipe(Effect.orDie)),
       ),
     receive,
-    getReadyAgentVersion,
   };
 }

@@ -58,8 +58,8 @@ import resumes from its stored cursor. An uncertain enrollment reply allows
 the same enrollment to repeat without rewinding delivery. An uncertain
 activation reply allows the Chain to confirm the same version without
 resetting producer progress. Delivery that arrives before activation
-remains unacknowledged for retry. Once ready, the Repo keeps its subscription
-across restarts.
+remains unacknowledged for retry. A restart preserves the installation’s existing
+subscription or its [permanent input stop](#recover-from-interrupted-delivery).
 
 ## Keep deadlines in sync
 
@@ -98,6 +98,32 @@ A return from `null` to a previously consumed timestamp in a later command
 schedules a new occurrence. A temporary change within a single command
 cannot rearm a deadline if the final value stays the same. A frozen
 delivery keeps its original payload and position through either change.
+
+## Recover from interrupted delivery
+
+Suppose the owner VersionChain sends positions 41 through 43 together. If
+storage fails at 42, the AgentRepo keeps the rows, schedule and checkpoint
+at 41. On redelivery it verifies the committed prefix against the local
+checkpoint, skips 41 and applies 42 before 43. The page groups commands
+for transport. The AgentRepo retains no copy of the evaluated history.
+
+If the reply through 43 is lost, archive rollover can split the retry into
+41 alone, then 42 and 43. The AgentRepo acknowledges the older page
+without changing its view. When a page includes 43, its hash must match
+the stored checkpoint. Neither page runs the schedule again.
+
+If an authored `dueAt` throws at 42, the AgentRepo rolls back 42 and
+permanently stops incoming changes for that installation. It records
+`initializationState.inputFailure` and logs the pinned owner, Agent name
+and version, schedule name, resource ID and command position. It retries
+`retireAgentSubscription` on the pinned owner VersionChain until the
+Chain acknowledges retirement. Other Agents and Actors keep receiving
+changes.
+
+The Agent remains active for deadlines and frozen deliveries committed
+through 41, even while retirement is pending. Restarting or redeploying
+the same version preserves the stop. To resume input, deploy a higher
+Agent version that imports the current owner rows.
 
 ## From a deadline to a command
 

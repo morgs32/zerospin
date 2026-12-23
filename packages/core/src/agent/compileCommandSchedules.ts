@@ -1,4 +1,5 @@
 import { makeEffectSchema, makeTable } from '@zerospin/shapes';
+import * as Cause from 'effect/Cause';
 import * as Schema from 'effect/Schema';
 import { mapValues, pick } from 'es-toolkit';
 
@@ -12,15 +13,38 @@ import type { IContractRelease } from '../contracts/types.ts';
 import type { IModel } from '../models/types.ts';
 
 export class AgentDeadlineError extends Error {
+  // A storage failure or interruption alongside a callback error must propagate.
+  static fromCause(
+    cause: Cause.Cause<unknown>,
+  ): AgentDeadlineError | undefined {
+    const [reason] = cause.reasons;
+    if (
+      cause.reasons.length === 1 &&
+      reason !== undefined &&
+      Cause.isDieReason(reason) &&
+      reason.defect instanceof AgentDeadlineError
+    ) {
+      return reason.defect;
+    }
+    return undefined;
+  }
+
   constructor(
     readonly commandName: string,
     readonly resourceId: string,
     cause: unknown,
   ) {
-    super(
-      `Invalid deadline for ${commandName} on ${resourceId}: ${String(cause)}`,
-      { cause },
-    );
+    // Formatting an arbitrary thrown value must never turn an authored
+    // failure into a retryable storage defect.
+    let detail: string;
+    try {
+      detail = String(cause);
+    } catch {
+      detail = 'dueAt threw an unprintable value';
+    }
+    super(`Invalid deadline for ${commandName} on ${resourceId}: ${detail}`, {
+      cause,
+    });
   }
 }
 

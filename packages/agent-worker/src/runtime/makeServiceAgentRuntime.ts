@@ -1,13 +1,5 @@
 import type { IServiceAgentRelease } from '@zerospin/core/agent/types';
-import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import type { IExpectedAgentInstallation } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
-import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
-import type {
-  IResourceBranchCheckpoint,
-  IResourceBranchCursor,
-  IResourceBranchPage,
-} from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import { serviceAgentRepoDbConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoDbConfig';
 import { advanceDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
 import { EvaluatedServiceCommandSchema } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
@@ -16,7 +8,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { allocateAgentPushIndex } from './allocateAgentPushIndex.js';
-import { makeAgentRuntime, type IAgentStorage } from './makeAgentRuntime.js';
+import {
+  makeAgentRuntime,
+  type IAgentRuntimeProps,
+  type IAgentStorage,
+} from './makeAgentRuntime.js';
 
 type ISource = Readonly<{ agentVersion: number; serviceVersion: number }>;
 type IDelivery =
@@ -24,32 +20,14 @@ type IDelivery =
 const { schema, tables } = serviceAgentRepoDbConfig;
 
 /** Adapt the existing Service checkpoint, page and frozen delivery formats. */
-export function makeServiceAgentRuntime<E, R>(props: {
-  db: IDb;
-  installation: IExpectedAgentInstallation;
-  agentRelease: IServiceAgentRelease | undefined;
-  checkInstallation(
-    installation: IExpectedAgentInstallation,
-  ): Effect.Effect<void | number, unknown>;
-  wakeRegistry: IWakeRegistry;
-  readPage(
-    cursor: IResourceBranchCursor | null,
-  ): Effect.Effect<IResourceBranchPage, E, R>;
-  enroll(checkpoint: IResourceBranchCheckpoint): Effect.Effect<void, E, R>;
-  activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
-  admit(delivery: IDelivery): Effect.Effect<void, E, R>;
-}) {
-  const admit = props.admit.bind(props);
-  const {
-    db,
-    agentRelease,
-    wakeRegistry,
-    readPage,
-    enroll,
-    installation,
-    checkInstallation,
-    activateAgentVersion,
-  } = props;
+export function makeServiceAgentRuntime<E, R>(
+  props: IAgentRuntimeProps<E, R> & {
+    agentRelease: IServiceAgentRelease | undefined;
+    admit(delivery: IDelivery): Effect.Effect<void, E, R>;
+  },
+) {
+  const { admit, ...runtime } = props;
+  const { db, agentRelease } = runtime;
   const source =
     agentRelease === undefined
       ? undefined
@@ -144,16 +122,5 @@ export function makeServiceAgentRuntime<E, R>(props: {
         })),
       ),
   };
-  return makeAgentRuntime({
-    installation,
-    db,
-    agentRelease,
-    wakeRegistry,
-    readPage,
-    enroll,
-    checkInstallation,
-    activateAgentVersion,
-    source,
-    storage,
-  });
+  return makeAgentRuntime({ ...runtime, source, storage });
 }

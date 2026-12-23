@@ -17,6 +17,7 @@ import {
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import { preflightRepoStorage } from '@zerospin/system-worker/makeMigratableDORepo/initializeMigratableSchema';
 import { makeMigratableDORepo } from '@zerospin/system-worker/makeMigratableDORepo/makeMigratableDORepo';
+import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AgentProjectionReceiver } from '@zerospin/system-worker/projection/AgentProjectionReceiver';
@@ -73,6 +74,20 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     if (!agent) throw makeZerospinError('agent-owner-unavailable');
     return { agentName: this.key.agentName, agentVersion: agent.agentVersion };
   }
+
+  get #subscriptionChain() {
+    const key = this.#sourceKey;
+    const issuer = this.env.ZEROSPIN_AGENT_OWNER;
+    if (!issuer) return getAggregateVersionChain({ key });
+    return Effect.promise(async () => {
+      using owner = await issuer.openOwner();
+      return await owner.getAggregateVersionChain({
+        ...key,
+        ...this.#subscription,
+      });
+    });
+  }
+
   readonly #runtime = makeAggregateAgentRuntime({
     db: this.db,
     agentRelease: this.#agentRelease,
@@ -109,23 +124,31 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
           );
         }),
       ),
+    recoveryRegistry: makeRecoveryRegistry(this.repoAlarms),
+    inputFailure: (aggregateIndex, details) => ({
+      ...this.#sourceKey,
+      ...this.#subscription,
+      aggregateIndex,
+      ...details,
+    }),
     enroll: checkpoint =>
       agentOperation(
         Effect.gen({ self: this }, function* () {
-          const key = this.#sourceKey;
-          const agent = this.#subscription;
-          const issuer = this.env.ZEROSPIN_AGENT_OWNER;
-          const chain = issuer
-            ? yield* Effect.promise(async () => {
-                using owner = await issuer.openOwner();
-                return await owner.getAggregateVersionChain({
-                  ...key,
-                  ...agent,
-                });
-              })
-            : yield* getAggregateVersionChain({ key });
+          const chain = yield* this.#subscriptionChain;
           yield* Effect.promise(() =>
-            chain.enrollAgentFromImportedCheckpoint({ ...agent, checkpoint }),
+            chain.enrollAgentFromImportedCheckpoint({
+              ...this.#subscription,
+              checkpoint,
+            }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+      ),
+    retireSubscription: () =>
+      agentOperation(
+        Effect.gen({ self: this }, function* () {
+          const chain = yield* this.#subscriptionChain;
+          yield* Effect.promise(() =>
+            chain.retireAgentSubscription(this.#subscription),
           ).pipe(Effect.flatMap(readRpcEnvelope));
         }),
       ),

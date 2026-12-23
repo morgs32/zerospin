@@ -1886,7 +1886,12 @@ async function bundleTestWorker(
                     if (await env.BUCKET.head('aggregate-agent-test/pause-retirement/' + this.key.aggregateId)) {
                       throw new Error('pause subscription retirement');
                     }
-                    return super.retireAgentSubscription(input);
+                    const reply = await super.retireAgentSubscription(input);
+                    if (await env.BUCKET.head('agent-test/lose-retirement')) {
+                      await env.BUCKET.put('agent-test/retired', JSON.stringify({ ...this.key, ...input }));
+                      throw new Error('Lost retirement reply');
+                    }
+                    return reply;
                   }
                 }
               `

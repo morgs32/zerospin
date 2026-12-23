@@ -2,7 +2,32 @@ import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbCon
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
+import {
+  AggregateAgentProjectionKeySchema,
+  ServiceAgentProjectionKeySchema,
+} from '../agentSubscriptions/agentSubscriptions.js';
+
 import { AgentMaterializedTablesSchema } from './agentMaterializedTables.js';
+
+const inputFailureFields = {
+  commandName: Schema.NonEmptyString,
+  resourceId: Schema.NonEmptyString,
+  message: Schema.String,
+};
+const AgentInputFailureSchema = Schema.Union([
+  Schema.Struct({
+    ...AggregateAgentProjectionKeySchema.fields,
+    aggregateIndex: Schema.Int,
+    ...inputFailureFields,
+  }),
+  Schema.Struct({
+    ...ServiceAgentProjectionKeySchema.fields,
+    serviceIndex: Schema.Int,
+    ...inputFailureFields,
+  }),
+]);
+
+export type IAgentInputFailure = typeof AgentInputFailureSchema.Type;
 
 /** Fixed initialization and producer bookkeeping shared by both Agent execution Repos. */
 export const agentRepoDbConfig = makeDbConfig({
@@ -24,6 +49,11 @@ export const agentRepoDbConfig = makeDbConfig({
           ],
         }),
         error: primitives.text({ nullable: true }),
+        inputFailure: primitives.json({
+          schema: AgentInputFailureSchema,
+          nullable: true,
+        }),
+        retirementPending: primitives.boolean(),
         materializedTables: primitives.json({
           schema: AgentMaterializedTablesSchema,
         }),

@@ -1,22 +1,18 @@
 import type { IAggregateAgentRelease } from '@zerospin/core/agent/types';
-import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import type { IExpectedAgentInstallation } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import { aggregateAgentRepoDbConfig } from '@zerospin/system-worker/AggregateAgentRepo/aggregateAgentRepoDbConfig';
 import { advanceDispositionChainHash } from '@zerospin/system-worker/aggregateDispositionChainHash/aggregateDispositionChainHash';
 import { EvaluatedAggregateCommandSchema } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
-import type { IWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
-import type {
-  IResourceBranchCheckpoint,
-  IResourceBranchCursor,
-  IResourceBranchPage,
-} from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import { and, asc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { allocateAgentPushIndex } from './allocateAgentPushIndex.js';
-import { makeAgentRuntime, type IAgentStorage } from './makeAgentRuntime.js';
+import {
+  makeAgentRuntime,
+  type IAgentRuntimeProps,
+  type IAgentStorage,
+} from './makeAgentRuntime.js';
 
 type ISource = Readonly<{ agentVersion: number; aggregateVersion: number }>;
 type IDelivery =
@@ -24,32 +20,14 @@ type IDelivery =
 const { schema, tables } = aggregateAgentRepoDbConfig;
 
 /** Adapt the existing Aggregate checkpoint, page and frozen delivery formats. */
-export function makeAggregateAgentRuntime<E, R>(props: {
-  db: IDb;
-  installation: IExpectedAgentInstallation;
-  agentRelease: IAggregateAgentRelease | undefined;
-  checkInstallation(
-    installation: IExpectedAgentInstallation,
-  ): Effect.Effect<void | number, unknown>;
-  wakeRegistry: IWakeRegistry;
-  readPage(
-    cursor: IResourceBranchCursor | null,
-  ): Effect.Effect<IResourceBranchPage, E, R>;
-  enroll(checkpoint: IResourceBranchCheckpoint): Effect.Effect<void, E, R>;
-  activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
-  admit(delivery: IDelivery): Effect.Effect<void, E, R>;
-}) {
-  const admit = props.admit.bind(props);
-  const {
-    db,
-    agentRelease,
-    wakeRegistry,
-    readPage,
-    enroll,
-    installation,
-    checkInstallation,
-    activateAgentVersion,
-  } = props;
+export function makeAggregateAgentRuntime<E, R>(
+  props: IAgentRuntimeProps<E, R> & {
+    agentRelease: IAggregateAgentRelease | undefined;
+    admit(delivery: IDelivery): Effect.Effect<void, E, R>;
+  },
+) {
+  const { admit, ...runtime } = props;
+  const { db, agentRelease } = runtime;
   const source =
     agentRelease === undefined
       ? undefined
@@ -144,16 +122,5 @@ export function makeAggregateAgentRuntime<E, R>(props: {
         })),
       ),
   };
-  return makeAgentRuntime({
-    installation,
-    db,
-    agentRelease,
-    wakeRegistry,
-    readPage,
-    enroll,
-    checkInstallation,
-    activateAgentVersion,
-    source,
-    storage,
-  });
+  return makeAgentRuntime({ ...runtime, source, storage });
 }

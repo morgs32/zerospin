@@ -1,8 +1,6 @@
 import { makeZerospinError } from '@zerospin/error';
-import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import * as Scope from 'effect/Scope';
 
 import type { IAgentRelease } from '../../agent/AgentReleaseSchema.ts';
@@ -23,20 +21,32 @@ import type {
 } from './executionTypes.ts';
 import { openHarnessDb } from './openHarnessDb.ts';
 
+type IHarnessAgent = {
+  db: IDb<typeof agentScheduleDbConfig>;
+  resources: readonly IEncodedResourceShape[];
+  status: 'ready' | 'initializationFailed' | 'inputStopped';
+  view: ReturnType<typeof makeAgentViewMaterialization>;
+};
+
+// Only an authored deadline failure stops input. A failed transaction or
+// interrupted read must leave the current confirmation pending for retry.
+function scheduleCommitted<ERROR>(transaction: Effect.Effect<void, ERROR>) {
+  return transaction.pipe(
+    Effect.as(true),
+    Effect.catchCause(cause =>
+      AgentDeadlineError.fromCause(cause)
+        ? Effect.succeed(false)
+        : Effect.failCause(cause),
+    ),
+  );
+}
+
 /** The harness uses the same projected rows and deadline calculation as the durable host. */
 export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
   system: ISystem,
 ) {
   const scope = yield* Effect.scope;
-  const instances = new Map<
-    string,
-    {
-      db: IDb<typeof agentScheduleDbConfig>;
-      resources: readonly IEncodedResourceShape[];
-      paused: boolean;
-      view: ReturnType<typeof makeAgentViewMaterialization>;
-    }
-  >();
+  const instances = new Map<string, IHarnessAgent>();
   function definitions(store: IHarnessStore) {
     const { name, version } = store.release;
     return store.kind === 'aggregate'
@@ -63,31 +73,19 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
     const db = yield* openHarnessDb(agentScheduleDbConfig).pipe(
       Effect.provideService(Scope.Scope, scope),
     );
-    const current = {
-      db,
-      resources: yield* readAgentResources({ db: store.db, agent }),
-      view: makeAgentViewMaterialization(agent),
-      paused: false,
-    };
-    const installation = yield* Effect.exit(
+    const resources = yield* readAgentResources({ db: store.db, agent });
+    const view = makeAgentViewMaterialization(agent);
+    const installed = yield* scheduleCommitted(
       makeTx('HarnessAgent.install')(function* (tx) {
-        yield* Effect.sync(() =>
-          current.view.install(tx, current.resources, null),
-        );
+        yield* Effect.sync(() => view.install(tx, resources, null));
       })(db),
     );
-    if (Exit.isFailure(installation)) {
-      if (
-        !installation.cause.reasons.some(
-          reason =>
-            Cause.isDieReason(reason) &&
-            reason.defect instanceof AgentDeadlineError,
-        )
-      ) {
-        return yield* Effect.failCause(installation.cause);
-      }
-      current.paused = true;
-    }
+    const current: IHarnessAgent = {
+      db,
+      resources,
+      view,
+      status: installed ? 'ready' : 'initializationFailed',
+    };
     instances.set(key, current);
     return current;
   });
@@ -99,16 +97,21 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
       if (!confirmation) return;
       for (const agent of confirmation) {
         const current = yield* instance(store, agent);
-        if (!current.paused) {
+        if (current.status === 'ready') {
           const next = yield* readAgentResources({ db: store.db, agent });
           const delta = makeSelectedResourceDelta({
             before: current.resources,
             after: next,
           });
-          yield* makeTx('HarnessAgent.applySelectedDelta')(function* (tx) {
-            yield* Effect.sync(() => current.view.applyDelta(tx, delta, null));
-          })(current.db);
-          current.resources = next;
+          const applied = yield* scheduleCommitted(
+            makeTx('HarnessAgent.applySelectedDelta')(function* (tx) {
+              yield* Effect.sync(() =>
+                current.view.applyDelta(tx, delta, null),
+              );
+            })(current.db),
+          );
+          if (applied) current.resources = next;
+          else current.status = 'inputStopped';
         }
         confirmation.delete(agent);
       }
@@ -124,7 +127,8 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
     yield* catchUp(store);
     for (const agent of definitions(store)) {
       const current = yield* instance(store, agent);
-      if (current.paused) continue;
+      // A live failure leaves earlier occurrences runnable. A failed import has no schedule.
+      if (current.status === 'initializationFailed') continue;
       const now = yield* Clock.currentTimeMillis;
       for (const occurrence of current.view.dueCommands(current.db, now)) {
         yield* makeTx('HarnessAgent.consumeScheduledCommand')(function* (tx) {

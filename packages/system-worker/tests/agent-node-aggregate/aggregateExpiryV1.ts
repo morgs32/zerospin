@@ -16,8 +16,12 @@ export const aggregateExpiryV1 = makeAggregateAgentRelease({
       model: agentReservationV1,
       fields: ['expiresAt'],
       dueAt: ({ row }) => {
-        if (aggregateExpiryScheduleState.fail) {
-          throw new Error('Agent initialization failed');
+        aggregateExpiryScheduleState.attempts.push(row.expiresAt);
+        if (
+          aggregateExpiryScheduleState.fail ||
+          aggregateExpiryScheduleState.failAt === row.expiresAt
+        ) {
+          throw new Error('Invalid reservation deadline');
         }
         return aggregateExpiryScheduleState.disabled ? null : row.expiresAt;
       },

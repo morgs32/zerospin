@@ -181,6 +181,12 @@ contract with the resource ID and original deadline. The harness assigns a comma
 owner execution. The Agent makes no optimistic changes and receives no
 execution callback.
 
+To test a [live schedule failure](/handbook/checkpointed-agent-initialization#recover-from-interrupted-delivery),
+make `dueAt` throw after a successful import. Push another owner command
+and flush again. The affected Agent keeps its earlier deadlines and never
+retries the callback. Other Agents still observe the new command.
+A failure during initial import leaves that Agent without a schedule.
+
 Provide the same test Clock around the complete program. Advance it explicitly
 and flush again. For a late alarm, advance past the deadline and check that
 the owner received the original `dueAt`. A flush never advances time. If

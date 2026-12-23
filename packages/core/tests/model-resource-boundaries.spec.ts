@@ -41,6 +41,7 @@ import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import { SqliteSession } from '@zerospin/core/drizzle/SqliteSession';
 import { makeGuard } from '@zerospin/core/guards/make/makeGuard';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
@@ -84,6 +85,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { TestClock } from 'effect/testing';
 import { assert, type Equals } from 'tsafe';
+import { vi } from 'vitest';
 
 import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -1500,115 +1502,185 @@ describe('Scheduled Agent commands', () => {
       }).pipe(provideIds),
   );
 
-  it.effect('resumes Agent confirmation before admitting later commands', () =>
-    Effect.gen(function* () {
-      const ownerExecutions: string[] = [];
-      const writeFolder = makeServiceContractRelease(
-        defineServiceContract('writeFolder'),
-        {
-          version: 1,
-          payload: { label: primitives.text() },
-          result: Schema.String,
-          operations: {
-            create: folderV1.operations.create,
-            update: folderV1.operations.update,
-          },
-          program: ({ payload, operations }) =>
-            Effect.gen(function* () {
-              ownerExecutions.push(payload.label);
-              const values = {
-                resourceId: folderRow.id,
-                attributes: { label: payload.label },
-              };
-              if (payload.label === 'first') yield* operations.create(values);
-              else yield* operations.update(values);
-              return payload.label;
-            }),
-        },
-      );
-      const record = makeServiceAgentContractRelease(
-        defineServiceContract('record'),
-        {
-          version: 1,
-          resource: folder,
-          program: () => Effect.void,
-        },
-      );
-      const firstConfirmed: string[] = [];
-      const secondConfirmed: string[] = [];
-      let failSecond = true;
-      const watch = <NAME extends string>(name: NAME, observed: string[]) =>
-        makeServiceAgentRelease({
-          ...observer,
-          agentName: name,
-          commandSchedules: {
-            record: {
-              contract: record,
-              model: folderV1,
-              fields: ['label'],
-              dueAt: ({ row }) => {
-                observed.push(row.label);
-                if (name === 'second-observer' && failSecond) {
-                  throw new Error('simulated deadline failure');
-                }
-                return null;
-              },
-            },
-          },
-        });
-      const owner = makeServiceRelease(files, {
+  function confirmationScenario(onSecond?: () => void) {
+    const ownerExecutions: string[] = [];
+    const writeFolder = makeServiceContractRelease(
+      defineServiceContract('writeFolder'),
+      {
         version: 1,
-        models: folderModels,
-        contracts: { record },
-        system: { writeFolder },
-      });
-      const system = makeSystem({
-        name: 'confirm-in-order',
-        aggregates: {},
-        services: {
-          files: {
-            releases: { 1: owner },
-            agents: {
-              'first-observer': watch('first-observer', firstConfirmed),
-              'second-observer': watch('second-observer', secondConfirmed),
+        payload: { label: primitives.text() },
+        result: Schema.String,
+        operations: {
+          create: folderV1.operations.create,
+          update: folderV1.operations.update,
+        },
+        program: ({ payload, operations }) =>
+          Effect.gen(function* () {
+            ownerExecutions.push(payload.label);
+            const values = {
+              resourceId: folderRow.id,
+              attributes: { label: payload.label },
+            };
+            if (payload.label === 'first') yield* operations.create(values);
+            else yield* operations.update(values);
+            return payload.label;
+          }),
+      },
+    );
+    const evaluated: unknown[] = [];
+    const record = makeServiceAgentContractRelease(
+      defineServiceContract('record'),
+      {
+        version: 1,
+        resource: folder,
+        program: ({ payload }) =>
+          Effect.sync(() => {
+            evaluated.push(payload);
+          }),
+      },
+    );
+    const firstAttempts: string[] = [];
+    const secondAttempts: string[] = [];
+    const watch = <NAME extends string>(name: NAME, observed: string[]) =>
+      makeServiceAgentRelease({
+        ...observer,
+        agentName: name,
+        commandSchedules: {
+          record: {
+            contract: record,
+            model: folderV1,
+            fields: ['label'],
+            dueAt: ({ row }) => {
+              observed.push(row.label);
+              if (name === 'second-observer') {
+                onSecond?.();
+                return null;
+              }
+              if (row.label === 'broken') {
+                // An authored throw can lack a string representation.
+                throw Object.create(null);
+              }
+              return row.label === 'first' ? 20 : null;
             },
           },
         },
       });
+    const owner = makeServiceRelease(files, {
+      version: 1,
+      models: folderModels,
+      contracts: { record },
+      system: { writeFolder },
+    });
+    const system = makeSystem({
+      name: 'confirm-in-order',
+      aggregates: {},
+      services: {
+        files: {
+          releases: { 1: owner },
+          agents: {
+            'first-observer': watch('first-observer', firstAttempts),
+            'second-observer': watch('second-observer', secondAttempts),
+          },
+        },
+      },
+    });
+    return {
+      system,
+      ownerExecutions,
+      firstAttempts,
+      secondAttempts,
+      evaluated,
+    };
+  }
+
+  const writeFolderCommand = {
+    ...service,
+    kind: 'system',
+    commandName: 'writeFolder',
+    contractVersion: 1,
+  } as const;
+
+  it.effect('retries only an uncommitted Agent before the next command', () =>
+    Effect.gen(function* () {
+      using storage = vi.spyOn(SqliteSession.prototype, 'run');
+      let failCommit = true;
+      const { system, ownerExecutions, firstAttempts, secondAttempts } =
+        confirmationScenario(() => {
+          if (!failCommit) return;
+          failCommit = false;
+          // Fail SQLite COMMIT after the second callback returned normally.
+          storage.mockImplementationOnce(() => {
+            throw new Error('storage unavailable');
+          });
+        });
       const harness = yield* makeSystemHarness({ system });
-      const command = {
-        ...service,
-        kind: 'system',
-        commandName: 'writeFolder',
-        contractVersion: 1,
-      } as const;
       const first = {
-        ...command,
+        ...writeFolderCommand,
         id: 'cmd_first' as const,
         payload: { label: 'first' },
       };
-      const later = {
-        ...command,
-        id: 'cmd_later' as const,
-        payload: { label: 'later' },
-      };
-      for (const input of [first, later, first]) {
-        const exit = yield* Effect.exit(harness.push(input));
-        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
-          message:
-            'Invalid deadline for record on fld_one: Error: simulated deadline failure',
-        });
-      }
+      const interrupted = yield* Effect.exit(harness.push(first));
+      expect(
+        Exit.isFailure(interrupted) && Cause.squash(interrupted.cause),
+      ).toMatchObject({
+        code: 'system-harness-agent-failed',
+      });
       expect(ownerExecutions).toEqual(['first']);
-      failSecond = false;
-      yield* harness.flush();
-      expect(firstConfirmed).toEqual(['first']);
-      expect(secondConfirmed).toEqual(['first', 'first', 'first', 'first']);
+      expect(firstAttempts).toEqual(['first']);
+      expect(secondAttempts).toEqual(['first']);
+      expect(
+        yield* harness.push({
+          ...writeFolderCommand,
+          id: 'cmd_later',
+          payload: { label: 'later' },
+        }),
+      ).toBe('later');
       expect(yield* harness.push(first)).toBe('first');
-      expect(yield* harness.push(later)).toBe('later');
       expect(ownerExecutions).toEqual(['first', 'later']);
-      expect(firstConfirmed.slice(-2)).toEqual(['first', 'later']);
-      expect(secondConfirmed.slice(-2)).toEqual(['first', 'later']);
+      expect(firstAttempts).toEqual(['first', 'later']);
+      expect(secondAttempts).toEqual(['first', 'first', 'later']);
+    }).pipe(provideIds),
+  );
+
+  it.effect('stops live input for one Agent and keeps its prior deadline', () =>
+    Effect.gen(function* () {
+      const {
+        system,
+        ownerExecutions,
+        firstAttempts,
+        secondAttempts,
+        evaluated,
+      } = confirmationScenario();
+      const harness = yield* makeSystemHarness({ system });
+      const broken = {
+        ...writeFolderCommand,
+        id: 'cmd_broken' as const,
+        payload: { label: 'broken' },
+      };
+      expect(
+        yield* harness.push({
+          ...writeFolderCommand,
+          id: 'cmd_first',
+          payload: { label: 'first' },
+        }),
+      ).toBe('first');
+      expect(yield* harness.push(broken)).toBe('broken');
+      yield* harness.flush();
+      expect(yield* harness.push(broken)).toBe('broken');
+      expect(
+        yield* harness.push({
+          ...writeFolderCommand,
+          id: 'cmd_later',
+          payload: { label: 'later' },
+        }),
+      ).toBe('later');
+      yield* TestClock.adjust('100 millis');
+      yield* harness.flush();
+      yield* harness.flush();
+      expect(ownerExecutions).toEqual(['first', 'broken', 'later']);
+      expect(firstAttempts).toEqual(['first', 'broken']);
+      expect(secondAttempts).toEqual(['first', 'broken', 'later']);
+      expect(evaluated).toEqual([{ resourceId: 'fld_one', dueAt: 20 }]);
     }).pipe(provideIds),
   );
 
