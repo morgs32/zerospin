@@ -12,8 +12,9 @@ Consider a team chatroom. A member says, “I sent a message with a photo.” In
 
 Give an Agent an equally concrete job. For example, a reservation awaiting a
 purchase can [schedule](/reference/sdk#agent-command-schedules)
-`releaseUncommittedReservation` for its expiry time. The command checks
-that the reservation is still uncommitted and due before releasing it.
+`expireReservation` for its expiry time. At execution, the Promotion Service
+checks that the reservation is still reserved without a purchase, the expiry
+has not changed and the deadline has arrived.
 
 ## What you build
 

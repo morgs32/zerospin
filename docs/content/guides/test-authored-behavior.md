@@ -23,7 +23,7 @@ center square. A second query sees both moves. Both tests live with the
 
 This example assumes a Promotion Service that reserves for ten minutes
 and an [Agent schedule](/reference/sdk#agent-command-schedules) for
-`releaseUncommittedReservation`. The imports follow Shopping’s layout.
+`expireReservation`. The imports follow Shopping’s layout.
 
 ```ts
 import * as sdk from '@zerospin/sdk';

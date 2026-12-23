@@ -1,6 +1,5 @@
 import * as sdk from '@zerospin/sdk';
 
-import { purchasesAgentV2 } from './agents/purchasesAgent';
 import { reservationsAgentV1 } from './agents/reservationsAgentV1';
 import { userAggregateReleaseV1 } from './aggregates/user/userAggregateReleaseV1';
 import { userAggregateReleaseV2 } from './aggregates/user/userAggregateReleaseV2';
@@ -24,7 +23,6 @@ export const system = sdk.makeSystem({
   aggregates: {
     user: {
       releases: userReleasesByLatestVersion[latestUserRelease],
-      agents: { purchases: purchasesAgentV2 },
     },
   },
   services: {

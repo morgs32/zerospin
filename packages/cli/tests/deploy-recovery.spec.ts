@@ -5,6 +5,9 @@ import path from 'node:path';
 
 import { it, layer } from '@effect/vitest';
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
+import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
+import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
@@ -274,65 +277,117 @@ function wranglerJson(value: unknown) {
 }
 
 const shoppingSpec = makeSystemSpec({ system: shopping.system });
-it('stages both selected Shopping Agents initially and compiles purchases only when its selection changes', () => {
-  const { system } = shopping;
-  const { releases, agents } = system.aggregates.user;
-  const { db } = agents.purchases;
-  const purchases = makeAggregateAgentRelease({
-    aggregateName: 'user',
-    aggregateVersion: 1,
-    agentName: 'purchases',
-    agentVersion: 1,
-    db,
-    selections: {
-      purchase: db.findMany(db.models.purchase),
-      purchaseItem: db.findMany(db.models.purchaseItem),
+
+it('plans only the reservations Worker for Shopping', () => {
+  expect(shoppingSpec.aggregates.user?.agentVersions).toEqual({});
+  expect(planAgentWorkers('abc123', null, shoppingSpec)).toEqual([
+    {
+      agent: { serviceName: 'promotion', agentName: 'reservations' },
+      scriptName: 'abc123--shopping--service--promotion--reservations',
+      added: true,
+      changed: true,
     },
-    contracts: {},
-  });
-  const first = makeSystemSpec({
+  ]);
+});
+
+const task = defineModel({ name: 'task', abbreviation: 'tsk' });
+const taskV1 = makeModelVersion(task, {
+  version: 1,
+  attributes: { dueAt: primitives.integer() },
+  indexes: [],
+});
+const remind = makeAggregateAgentContractRelease(
+  defineAggregateContract('remind'),
+  { version: 1, resource: task },
+);
+const inbox = makeAggregateRelease(
+  { name: 'inbox' },
+  {
+    version: 1,
+    models: { task: taskV1 },
+    actors: {},
+    contracts: { remind },
+  },
+);
+const agent = { aggregateName: 'inbox', agentName: 'reminders' } as const;
+const scriptName = 'test--recovery-test--aggregate--inbox--reminders';
+
+function reminderSpec(agentVersion: number | null) {
+  const reminders =
+    agentVersion === null
+      ? null
+      : makeAggregateAgentRelease({
+          ...agent,
+          aggregateVersion: 1,
+          agentVersion,
+          commandSchedules: {
+            remind: {
+              contract: remind,
+              model: taskV1,
+              fields: ['dueAt'],
+              dueAt: ({ row }) => row.dueAt,
+            },
+          },
+        });
+  return makeSystemSpec({
     system: makeSystem({
-      ...system,
-      aggregates: { user: { releases, agents: { purchases } } },
+      name: 'recovery-test',
+      aggregates: {
+        inbox: {
+          releases: { 1: inbox },
+          agents: reminders ? { reminders } : {},
+        },
+      },
+      services: { promotion: shopping.system.services.promotion },
     }),
   });
-  const removed = makeSystemSpec({
-    system: makeSystem({ ...system, aggregates: { user: { releases } } }),
-  });
-  const scripts = (plans: ReturnType<typeof planAgentWorkers>) =>
-    plans.filter(plan => plan.changed).map(plan => plan.scriptName);
-  const name = 'abc123--shopping--aggregate--user--purchases';
-  expect(scripts(planAgentWorkers('abc123', null, first))).toEqual([
-    name,
-    'abc123--shopping--service--promotion--reservations',
-  ]);
-  expect(scripts(planAgentWorkers('abc123', first, shoppingSpec))).toEqual([
-    name,
-  ]);
-  expect(removed.aggregates.user?.releases).toEqual(
-    first.aggregates.user?.releases,
+}
+
+const first = reminderSpec(1);
+const next = reminderSpec(2);
+const removed = reminderSpec(null);
+it.each([
+  {
+    change: 'initial',
+    before: null,
+    after: first,
+    scripts: [
+      scriptName,
+      'test--recovery-test--service--promotion--reservations',
+    ],
+  },
+  { change: 'added', before: removed, after: first, scripts: [scriptName] },
+  { change: 'upgraded', before: first, after: next, scripts: [scriptName] },
+  { change: 'unchanged', before: next, after: next, scripts: [] },
+  { change: 'removed', before: next, after: removed, scripts: [] },
+])(
+  'stages only changed Agent Workers ($change)',
+  ({ before, after, scripts }) => {
+    const plans = planAgentWorkers('test', before, after);
+    expect(
+      plans.filter(plan => plan.changed).map(plan => plan.scriptName),
+    ).toEqual(scripts);
+  },
+);
+
+it('keeps the removed Agent Worker reachable for retirement', () => {
+  expect(removed.aggregates.inbox?.releases).toEqual(
+    next.aggregates.inbox?.releases,
   );
-  expect(scripts(planAgentWorkers('abc123', removed, first))).toEqual([name]);
-  expect(removed.aggregates.user?.agentVersions).toEqual({});
-  const removal = planAgentWorkers('abc123', shoppingSpec, removed);
-  expect(scripts(removal)).toEqual([]);
-  expect(removal).toContainEqual({
-    agent: { aggregateName: 'user', agentName: 'purchases' },
-    scriptName: name,
+  expect(removed.aggregates.inbox?.agentVersions).toEqual({});
+  expect(planAgentWorkers('test', next, removed)).toContainEqual({
+    agent,
+    scriptName,
     added: false,
     changed: false,
   });
-  expect(
-    scripts(planAgentWorkers('abc123', shoppingSpec, shoppingSpec)),
-  ).toEqual([]);
 });
 
 layer(noProcesses)('saved Agent activation', it => {
   // 1. Lose the activation reply. 2. Reopen against the same serving namespaces.
   it.effect('recovers a lost activation reply', () =>
     Effect.gen(function* () {
-      const agent = { aggregateName: 'user', agentName: 'purchases' };
-      const scriptName = 'test--recovery-test--aggregate--user--purchases';
+      project.systemSpec = next;
       const roots = systemNamespaces();
       const local = aggregateAgentBindings.map(namespace);
       const stable = [
@@ -340,7 +395,11 @@ layer(noProcesses)('saved Agent activation', it => {
         ...local.map(binding => ({
           ...binding,
           script_name: scriptName,
-          name: getAgentNamespaceBindingName(binding.name, 'user', 'purchases'),
+          name: getAgentNamespaceBindingName(
+            binding.name,
+            agent.aggregateName,
+            agent.agentName,
+          ),
         })),
       ];
       const remote = roots.map(binding => ({

@@ -663,7 +663,7 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
   });
   api.executeSystemAggregateCommand(user, {
     ...cartInput,
-    // @ts-expect-error An Agent grant alone does not grant System execution.
+    // @ts-expect-error Registering an ordinary contract alone does not grant System execution.
     contractName: 'createTrackingLabel',
   });
 }

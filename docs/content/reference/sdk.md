@@ -90,8 +90,8 @@ export const reservationsAgentV1 = sdk.makeServiceAgentRelease({
   agentName: 'reservations',
   agentVersion: 1,
   commandSchedules: {
-    releaseUncommittedReservation: {
-      contract: releaseUncommittedReservationV1,
+    expireReservation: {
+      contract: expireReservationV1,
       model: promotionReservationV1,
       fields: ['status', 'purchaseId', 'expiresAt'],
       dueAt: ({ row }) =>

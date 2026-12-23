@@ -1,8 +1,7 @@
 /** Compile-only checks for Agent grants, command results and selected rows. */
 import { expectTypeOf } from '@effect/vitest';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
-import type { IAgentWakeCapabilities } from '@zerospin/core/agent/makeAgentWake';
-import * as sdk from '@zerospin/sdk';
+import type { IInferCommandPayload, ISystemApi } from '@zerospin/sdk';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
@@ -15,63 +14,23 @@ import { system } from '../src/zerospin/system.ts';
 
 import { promotion, promotionDb } from './shopping.ts';
 
-export function agentReleaseInferenceExamples() {
+export function agentReleaseInferenceExamples(api: ISystemApi) {
   expectTypeOf(system.services.promotion.agents.reservations).toEqualTypeOf<
     typeof reservationsAgentV1
   >();
-}
-
-export function agentCommandReferenceExamples({
-  stageCommand,
-}: IAgentWakeCapabilities) {
-  type IReleaseCommand =
-    typeof promotionServiceReleaseV1.contracts.releaseUncommittedReservation;
-  const name = 'releaseUncommittedReservation';
-  const ref = sdk.makeAgentCommandRef<IReleaseCommand>(name, 1);
-  stageCommand(ref, { reservationId: 'prv_one', expectedExpiresAt: 10 });
-  // @ts-expect-error The name must match the referenced command.
-  sdk.makeAgentCommandRef<IReleaseCommand>('reservePromotion', 1);
-  // @ts-expect-error This owner contract is version 1.
-  sdk.makeAgentCommandRef<IReleaseCommand>(name, 2);
-  // @ts-expect-error The owner requires expectedExpiresAt in the staged payload.
-  stageCommand(ref, { reservationId: 'prv_one' });
-
-  sdk.makeServiceAgentRelease({
-    serviceName: 'promotion',
-    serviceVersion: 1,
-    agentName: 'reservations',
-    agentVersion: 1,
-    db: reservationsAgentV1.db,
-    selections: {},
-    // @ts-expect-error Purchases grants Aggregate commands to an Aggregate Agent.
-    contracts: system.aggregates.user.agents.purchases.contracts,
-  });
-
-  const otherContract = sdk.makeServiceContractRelease(
-    sdk.defineServiceContract(name),
-    {
-      version: 1,
-      payload: { days: sdk.primitives.integer() },
-    },
-  );
-  const otherGrant = sdk.makeAgentCommandRef<typeof otherContract>(name, 1);
-  const otherAgent = {
-    ...reservationsAgentV1,
-    contracts: { [name]: otherGrant },
-  };
-  sdk.makeSystem({
-    ...system,
-    services: {
-      ...system.services,
-      promotion: {
-        ...system.services.promotion,
-        agents: {
-          // @ts-expect-error The same name and version on this owner require a different payload.
-          reservations: otherAgent,
-        },
-      },
-    },
-  });
+  const schedule = reservationsAgentV1.commandSchedules.expireReservation;
+  expectTypeOf(schedule.contract).toEqualTypeOf<
+    typeof promotionServiceReleaseV1.contracts.expireReservation
+  >();
+  type IExpiry = IInferCommandPayload<typeof schedule.contract.payload>;
+  expectTypeOf<IExpiry>().toEqualTypeOf<{
+    readonly resourceId: `prv_${string}`;
+    readonly dueAt: number;
+  }>();
+  const payload: IExpiry = { resourceId: 'prv_one', dueAt: 600000 };
+  const expiry = { contractName: schedule.contract.commandName, payload };
+  // @ts-expect-error An Agent schedule does not grant System execution.
+  api.executeServiceCommand(system.services.promotion.releases[1], expiry);
 }
 
 export const systemHarnessExamples = Effect.gen(function* () {
