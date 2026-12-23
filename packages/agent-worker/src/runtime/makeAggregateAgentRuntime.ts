@@ -56,12 +56,13 @@ export function makeAggregateAgentRuntime<E, R>(
     },
     outbox: schema.commandDeliveryOutbox,
     decodeDelivery: row => tables.commandDeliveryOutbox.decodeRow(row),
-    enqueue: Effect.fn(function* (tx, binding, input) {
+    enqueue: Effect.fn(function* (props) {
+      const { tx, source, input } = props;
       const pushIndex = allocateAgentPushIndex(tx);
       const encoded = yield* tables.commandDeliveryOutbox.encodeRow({
         ...input,
         pushIndex,
-        aggregateVersion: binding.aggregateVersion,
+        aggregateVersion: source.aggregateVersion,
       });
       tx.insert(schema.commandDeliveryOutbox).values(encoded).run();
     }),

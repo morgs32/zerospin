@@ -127,6 +127,7 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
         }),
       ),
     recoveryRegistry: makeRecoveryRegistry(this.repoAlarms),
+    start: this.repoAlarms.start,
     inputFailure: (serviceIndex, details) => ({
       ...this.#sourceKey,
       ...this.#subscription,

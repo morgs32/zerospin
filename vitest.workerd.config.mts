@@ -1335,6 +1335,13 @@ function agentFixtureCatalog(
 function agentAdmissionReply(prefix: string) {
   return `
         if (result.result._tag !== 'Success') return result;
+        if (mode === 'hold') {
+          await env.BUCKET.put('${prefix}/admitted', JSON.stringify(result.result.success));
+          while (await env.BUCKET.head('${prefix}/admission-fault')) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          return result;
+        }
         if (mode === 'after') throw new Error('admission acknowledgement interrupted');
         if (!mode) return result;
         if (mode === 'previous') {
@@ -1925,6 +1932,12 @@ async function bundleTestWorker(
                     }
                     if (mode === 'before') throw new Error('Enrollment interrupted');
                     const reply = await super.enrollAgentFromImportedCheckpoint(input);
+                    if (mode === 'hold-reply' && reply.result._tag === 'Success') {
+                      await env.BUCKET.put('agent-test/enrolled', JSON.stringify(input));
+                      while (await env.BUCKET.head(gate)) {
+                        await new Promise(resolve => setTimeout(resolve, 20));
+                      }
+                    }
                     if (mode === 'after') throw new Error('Lost enrollment reply');
                     return reply;
                   }

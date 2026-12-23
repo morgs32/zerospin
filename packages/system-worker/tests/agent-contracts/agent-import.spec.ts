@@ -66,11 +66,11 @@ const stagePage = makeTx('fixture.stageAgentPage')(function* (
   tx,
   page: IResourceBranchPage,
 ) {
-  return yield* makeAgentImport(serviceExpiryV1).stagePage(
+  return yield* makeAgentImport(serviceExpiryV1).stagePage({
     tx,
-    readImportCursor(tx),
-    page,
-  );
+    cursor: readImportCursor(tx),
+    input: page,
+  });
 });
 
 describe('Agent import cursor order', () => {

@@ -14,6 +14,18 @@ import type { IFanoutDelivery } from '../src/makeFanoutQueue/makeFanoutQueue.ts'
 
 import { readPendingAgentOccurrences } from './readPendingAgentOccurrences.ts';
 
+// Capture only failures reported after this attempt's barrier. An alarm
+// finishes independently of the background operation it starts.
+export function observeAgentRecoveryErrors() {
+  const log = vi.spyOn(console, 'error');
+  const before = log.mock.calls.length;
+  return () =>
+    log.mock.calls
+      .slice(before)
+      .map(([summary]) => summary)
+      .join('\n');
+}
+
 export async function readAgentInputPages<
   ROW extends { dispositionChainHash: string },
 >(history: {

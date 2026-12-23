@@ -86,11 +86,12 @@ export function makeAgentImport(agent: IAgentRelease) {
     };
   });
 
-  const stagePage = Effect.fn('AgentRepo.stagePage')(function* (
-    tx: ITx,
-    cursor: IResourceBranchCursor | null,
-    input: IResourceBranchPage,
-  ) {
+  const stagePage = Effect.fn('AgentRepo.stagePage')(function* (props: {
+    tx: ITx;
+    cursor: IResourceBranchCursor | null;
+    input: IResourceBranchPage;
+  }) {
+    const { tx, cursor, input } = props;
     const { rows, checkpoint } = yield* Schema.decodeUnknownEffect(OwnerPage)(
       input,
       { onExcessProperty: 'error' },

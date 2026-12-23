@@ -33,6 +33,7 @@ import { AgentProjectionReceiver } from '../../src/projection/AgentProjectionRec
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import {
   agentInputFixture,
+  observeAgentRecoveryErrors,
   readAgentInputPages,
   readMaterializationHead,
 } from '../agentInputFixture.ts';
@@ -488,6 +489,7 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
     .mockRejectedValue(new Error('hold publication'));
   vi.mocked(Date.now).mockReturnValue(now + 2000);
   await agentRepo().onAlarm();
+  await expect.poll(async () => (await state()).pending).toEqual([]);
   const [admitted] = await readChainInputs<IAdmission>('admission');
   if (!admitted) expect.fail('Expected the Agent delivery');
   expect(await state()).toMatchObject({
@@ -555,12 +557,14 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
     .mockRejectedValue(new Error('hold publication'));
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await runInDurableObject(agentRepo(), instance => instance.onAlarm());
-  expect(await state()).toMatchObject({
-    occurrences: [],
-    pending: [],
-    head: { aggregateIndex: 2 },
-    producer: 2,
-  });
+  await expect
+    .poll(() => state())
+    .toMatchObject({
+      occurrences: [],
+      pending: [],
+      head: { aggregateIndex: 2 },
+      producer: 2,
+    });
 
   // 3. The Agent applies both evaluations without rearming either expiry.
   await expect.poll(ownerTip).toBe(4);
@@ -568,11 +572,13 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
   await (await ownerHistory()).onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(4);
   await agentRepo().onAlarm();
-  expect(await state()).toMatchObject({
-    occurrences: [],
-    pending: [],
-    producer: 2,
-  });
+  await expect
+    .poll(() => state())
+    .toMatchObject({
+      occurrences: [],
+      pending: [],
+      producer: 2,
+    });
   const owner = await ownerHistory();
   expect(
     (await owner.getEvaluatedCommandPage({ afterIndex: 2 })).result,
@@ -610,9 +616,11 @@ it('preserves an Aggregate deadline and frozen command across eviction', async (
     .mockRejectedValue(new Error('hold publication'));
   await env.BUCKET.put(chainControl + 'admission-fault', 'after');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
-    'admission acknowledgement interrupted',
-  );
+  const recoveryErrors = observeAgentRecoveryErrors();
+  await agentRepo().onAlarm();
+  await expect
+    .poll(recoveryErrors)
+    .toContain('admission acknowledgement interrupted');
   const [offered] = await readChainInputs<IAdmission>('admission');
   if (offered === undefined) {
     expect.fail('Expected the committed Agent delivery');
@@ -628,9 +636,11 @@ it('preserves an Aggregate deadline and frozen command across eviction', async (
   publication.mockRestore();
   await (await ownerHistory()).onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
-  await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
-    'admission acknowledgement interrupted',
-  );
+  const retryErrors = observeAgentRecoveryErrors();
+  await agentRepo().onAlarm();
+  await expect
+    .poll(retryErrors)
+    .toContain('admission acknowledgement interrupted');
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 3 },
     pending: installed.pending,
@@ -639,9 +649,10 @@ it('preserves an Aggregate deadline and frozen command across eviction', async (
   await env.BUCKET.delete(chainControl + 'admission-fault');
   const admissions = await chainInputRecords('admission');
   await env.BUCKET.delete(admissions.objects.map(({ key }) => key));
-  await agentRepo().onAlarm();
+  await evictDurableObject(agentRepo());
+  expect(await runDurableObjectAlarm(agentRepo())).toBe(true);
+  await expect.poll(async () => (await state()).pending).toEqual([]);
   expect(await readChainInputs<IAdmission>('admission')).toEqual([offered]);
-  expect((await state()).pending).toEqual([]);
   expect(await commandAt(3)).toMatchObject({
     id: expect.stringMatching(commandId),
     pushIndex: offered.pushIndex,
@@ -660,9 +671,9 @@ it('halts a live Aggregate installation even when the rejected command name is e
   const fault = chainControl + 'admission-fault';
   await env.BUCKET.put(fault, 'before');
   vi.mocked(Date.now).mockReturnValue(reservation.expiresAt);
-  await expect(runDurableObjectAlarm(repo)).rejects.toThrow(
-    'admission unavailable',
-  );
+  const recoveryErrors = observeAgentRecoveryErrors();
+  expect(await runDurableObjectAlarm(repo)).toBe(true);
+  await expect.poll(recoveryErrors).toContain('admission unavailable');
   // 1 — Corrupt the frozen delivery before retry.
   await runInDurableObject(repo, ({ db }) =>
     db.run(
@@ -670,7 +681,11 @@ it('halts a live Aggregate installation even when the rejected command name is e
     ),
   );
   await env.BUCKET.delete(fault);
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 1000);
   expect(await runDurableObjectAlarm(repo)).toBe(true);
+  await expect
+    .poll(async () => (await state()).initialization?.admissionFailure)
+    .not.toBeNull();
   const halted = await state();
   expect(JSON.parse(halted.initialization!.admissionFailure!)).toMatchObject({
     ...agentKey(),
@@ -769,9 +784,9 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
   }
   await evictDurableObject(repo);
   await env.BUCKET.put(fault, 'before');
-  await expect(runDurableObjectAlarm(repo)).rejects.toThrow(
-    'admission unavailable',
-  );
+  const recoveryErrors = observeAgentRecoveryErrors();
+  expect(await runDurableObjectAlarm(repo)).toBe(true);
+  await expect.poll(recoveryErrors).toContain('admission unavailable');
   const frozen = (await state()).pending;
   expect(frozen).toMatchObject([{ pushIndex: 1, payload: expiry.payload }]);
   for (const [offset, action] of ['delete', 'create'].entries()) {
@@ -784,9 +799,10 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
     await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(offset + 2);
     expect((await state()).pending).toEqual(frozen);
   }
-  await expect(runDurableObjectAlarm(repo)).rejects.toThrow(
-    'admission unavailable',
-  );
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 1000);
+  const retryErrors = observeAgentRecoveryErrors();
+  expect(await runDurableObjectAlarm(repo)).toBe(true);
+  await expect.poll(retryErrors).toContain('admission unavailable');
   expect((await state()).pending).toEqual([
     frozen[0],
     { ...frozen[0], pushIndex: 2 },
@@ -796,7 +812,9 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
     { pushIndex: 1, command: expiry },
   ]);
   await env.BUCKET.delete(fault);
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 1000);
   await repo.onAlarm();
+  await expect.poll(async () => (await state()).pending).toEqual([]);
   expect(await commandAt(4)).toMatchObject({
     pushIndex: 1,
     payload: expiry.payload,
@@ -809,6 +827,51 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
     pending: [],
     producer: 2,
     occurrences: [],
+  });
+}, 20000);
+
+// 1. Hold V1's reply. 2. Select V2. 3. Release before installing V2.
+it('keeps an in-flight acknowledgement from crossing an Aggregate Agent replacement', async () => {
+  const repo = agentRepo();
+  const fault = chainControl + 'admission-fault';
+  await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+  await source().executeDirectSystemCommand({
+    command: { ...change, payload: createPayload },
+  });
+  await expect.poll(ownerTip).toBe(1);
+  expect((await repo.initialize()).result).toEqual(ready);
+  // 1 — AggregateChain has admitted V1's command while the reply is held.
+  await env.BUCKET.put(fault, 'hold');
+  vi.mocked(Date.now).mockReturnValue(reservation.expiresAt);
+  const wake = repo.onAlarm();
+  const log = vi.spyOn(console, 'error');
+  try {
+    await expect
+      .poll(() => env.BUCKET.head(chainControl + 'admitted'))
+      .not.toBeNull();
+    // 2 — The catalog selects V2 while the warm Repo still holds V1.
+    Reflect.set(agents, expiry.agentName, aggregateExpiryV2);
+    expect(
+      (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
+        .result,
+    ).toMatchObject(success);
+  } finally {
+    // 3 — Only installation can now discard the old outbox.
+    await env.BUCKET.delete(fault);
+    await wake;
+  }
+  await expect
+    .poll(() => log.mock.calls)
+    .toContainEqual([expect.stringContaining('agent-node-deployment-pending')]);
+  expect((await state()).pending).toMatchObject([
+    { agentVersion: 1, pushIndex: 1 },
+  ]);
+  await evictDurableObject(repo);
+  expect((await systemRepo().initialize()).result).toEqual(initialized);
+  expect(await state()).toMatchObject({
+    initialization: { status: 'ready', agentVersion: 2 },
+    producer: 0,
+    pending: [],
   });
 }, 20000);
 
@@ -831,9 +894,12 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   const projected = await view.read();
   for (const mode of ['wrong-version', 'short-checkpoint', 'malformed']) {
     await env.BUCKET.put(fault, mode);
-    await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
-      'command-delivery-checkpoint-invalid',
-    );
+    const recoveryErrors = observeAgentRecoveryErrors();
+    await agentRepo().onAlarm();
+    await expect
+      .poll(recoveryErrors)
+      .toContain('command-delivery-checkpoint-invalid');
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 1000);
     const frozen = await state();
     expect(frozen.pending).toEqual([
       {
@@ -858,12 +924,14 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   await env.BUCKET.delete(fault);
   // The producer can discard its delivery before owner execution.
   await agentRepo().onAlarm();
-  expect(await state()).toMatchObject({
-    head: { aggregateIndex: 1 },
-    occurrences: [],
-    pending: [],
-    producer: 1,
-  });
+  await expect
+    .poll(() => state())
+    .toMatchObject({
+      head: { aggregateIndex: 1 },
+      occurrences: [],
+      pending: [],
+      producer: 1,
+    });
   expect(await acknowledgedIndex()).toBe(1);
   expect((await view.read()).rows).toEqual(projected.rows);
   expect(await aggregateChainRows('commandProgress')).toMatchObject([
@@ -947,15 +1015,18 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   await evictDurableObject(agentRepo());
   expect((await systemRepo().initialize()).result).toMatchObject(initialized);
   await env.BUCKET.put(fault, 'previous');
-  await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
-    'command-delivery-checkpoint-invalid',
-  );
+  const retryErrors = observeAgentRecoveryErrors();
+  await agentRepo().onAlarm();
+  await expect
+    .poll(retryErrors)
+    .toContain('command-delivery-checkpoint-invalid');
   expect((await state()).pending).toMatchObject([
     { agentVersion: 2, pushIndex: 1 },
   ]);
   await env.BUCKET.delete(fault);
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 1000);
   await agentRepo().onAlarm();
-  expect((await state()).pending).toEqual([]);
+  await expect.poll(async () => (await state()).pending).toEqual([]);
 }, 20000);
 
 const otherOwners = [
@@ -1024,9 +1095,9 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(1);
   await env.BUCKET.put(chainControl + 'admission-fault', 'before');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  await expect(Promise.resolve(agentRepo().onAlarm())).rejects.toThrow(
-    'admission unavailable',
-  );
+  const recoveryErrors = observeAgentRecoveryErrors();
+  await agentRepo().onAlarm();
+  await expect.poll(recoveryErrors).toContain('admission unavailable');
   const frozen = await state();
   expect(frozen.pending).toMatchObject([{ agentVersion: 2, pushIndex: 1 }]);
   expect(frozen.producer).toBe(1);
@@ -1240,9 +1311,9 @@ describe('Agent delivery through 43', () => {
     const fault = chainControl + 'admission-fault';
     await env.BUCKET.put(fault, 'before');
     vi.mocked(Date.now).mockReturnValue(now + 40);
-    await expect(runDurableObjectAlarm(repo)).rejects.toThrow(
-      'admission unavailable',
-    );
+    const recoveryErrors = observeAgentRecoveryErrors();
+    expect(await runDurableObjectAlarm(repo)).toBe(true);
+    await expect.poll(recoveryErrors).toContain('admission unavailable');
     {
       using receiver = manual;
       const { page } = await readAgentInputPages(await ownerHistory());
@@ -1260,8 +1331,12 @@ describe('Agent delivery through 43', () => {
       ),
     );
     await env.BUCKET.delete(fault);
+    await evictDurableObject(repo);
     const log = vi.spyOn(console, 'error');
     expect(await runDurableObjectAlarm(repo)).toBe(true);
+    await expect
+      .poll(async () => (await state()).initialization?.admissionFailure)
+      .not.toBeNull();
     await expect.poll(acknowledgedIndex).toBeUndefined();
     const diagnostic = {
       ...agentKey(),
@@ -1313,9 +1388,9 @@ describe('Agent delivery through 43', () => {
     // Freeze the occurrence at 40 before a different deadline commits at 41.
     await env.BUCKET.put(chainControl + 'admission-fault', 'before');
     vi.mocked(Date.now).mockReturnValue(now + 40);
-    await expect(runDurableObjectAlarm(repo)).rejects.toThrow(
-      'admission unavailable',
-    );
+    const recoveryErrors = observeAgentRecoveryErrors();
+    expect(await runDurableObjectAlarm(repo)).toBe(true);
+    await expect.poll(recoveryErrors).toContain('admission unavailable');
     const frozen = (await state()).pending;
     expect(frozen).toMatchObject([{ pushIndex: 1 }]);
 
@@ -1357,19 +1432,21 @@ describe('Agent delivery through 43', () => {
 
     // The lost retirement reply cannot prevent either occurrence from draining.
     await env.BUCKET.delete(chainControl + 'admission-fault');
-    vi.mocked(Date.now).mockReturnValue(reservation.expiresAt);
+    vi.mocked(Date.now).mockReturnValue(now + 1040);
     expect(await runDurableObjectAlarm(repo)).toBe(true);
     await expect
       .poll(async () => (await env.BUCKET.get('agent-test/retired'))?.json())
       .toEqual(agentKey());
     expect(await acknowledgedIndex()).toBeUndefined();
-    expect(await state()).toMatchObject({
-      initialization: { retirementPending: true },
-      head: { aggregateIndex: 41 },
-      producer: 2,
-      occurrences: [],
-      pending: [],
-    });
+    await expect
+      .poll(() => state())
+      .toMatchObject({
+        initialization: { retirementPending: true },
+        head: { aggregateIndex: 41 },
+        producer: 2,
+        occurrences: [],
+        pending: [],
+      });
     expect(await input.read()).toMatchObject({
       rows: [{ id: 'arv_1', expiresAt: reservation.expiresAt }],
       staged: [],
@@ -1621,12 +1698,14 @@ it('admits the local expiry during publication lag and refuses it after cancella
   // 2. The local schedule still contains the expiry.
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await agentRepo().onAlarm();
-  expect(await state()).toMatchObject({
-    head: { aggregateIndex: 1 },
-    occurrences: [],
-    producer: 1,
-    pending: [],
-  });
+  await expect
+    .poll(() => state())
+    .toMatchObject({
+      head: { aggregateIndex: 1 },
+      occurrences: [],
+      producer: 1,
+      pending: [],
+    });
   // 3. The contract refuses the stale attempt without a mutation.
   await expect.poll(ownerTip).toBe(3);
   const owner = await ownerHistory();
@@ -1675,11 +1754,32 @@ it.each([
       command: { ...change, payload: createPayload },
     });
     await expect.poll(ownerTip).toBe(1);
+    const log = vi.spyOn(console, 'error');
     aggregateExpiryScheduleState.fail = true;
     await source().onAlarm();
     await expect
-      .poll(async () => (await state()).initialization?.status)
-      .toBe('initializationFailed');
+      .poll(() => log.mock.calls, { timeout: 4000 })
+      .toContainEqual([
+        '[zerospin] Agent import failed',
+        expect.objectContaining(agentKey()),
+      ]);
+    const failedImport = (await state()).initialization;
+    expect(failedImport).toMatchObject({
+      status: 'initializationFailed',
+      retirementPending: false,
+    });
+    const diagnostic = JSON.parse(failedImport!.inputFailure!);
+    expect(diagnostic).toEqual({
+      ...agentKey(),
+      aggregateIndex: 1,
+      commandName: expiry.commandName,
+      resourceId: reservation.reservationId,
+      message: expect.stringContaining('Invalid reservation deadline'),
+    });
+    expect(log).toHaveBeenCalledWith(
+      '[zerospin] Agent import failed',
+      diagnostic,
+    );
     if (retry === 'explicit initialization') {
       expect(
         (await fixture().acceptFixtureSystemSpec(makeSystemSpec({ system })))
@@ -1735,7 +1835,12 @@ it.each([
     await expect
       .poll(() => state())
       .toMatchObject({
-        initialization: { status: 'ready', agentVersion: 1 },
+        initialization: {
+          status: 'ready',
+          agentVersion: 1,
+          inputFailure: null,
+          error: null,
+        },
         occurrences: [{ resourceId: 'arv_1', dueAt: now + 1000 }],
       });
   },

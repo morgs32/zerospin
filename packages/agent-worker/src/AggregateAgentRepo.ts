@@ -128,6 +128,7 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
         }),
       ),
     recoveryRegistry: makeRecoveryRegistry(this.repoAlarms),
+    start: this.repoAlarms.start,
     inputFailure: (aggregateIndex, details) => ({
       ...this.#sourceKey,
       ...this.#subscription,

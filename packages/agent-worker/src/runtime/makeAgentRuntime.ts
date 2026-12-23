@@ -29,7 +29,6 @@ import type {
 import type { serviceAgentRepoDbConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoDbConfig';
 import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { and, asc, eq, lte } from 'drizzle-orm';
-import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -62,14 +61,14 @@ export type IAgentStorage<SOURCE, DELIVERY> = {
     | typeof serviceAgentRepoDbConfig.schema.commandDeliveryOutbox;
   decodeDelivery(row: unknown): Effect.Effect<DELIVERY, unknown>;
   discardInstallation(tx: ITx): void;
-  enqueue(
-    tx: ITx,
-    source: SOURCE,
+  enqueue(props: {
+    tx: ITx;
+    source: SOURCE;
     input: Pick<
       IAgentDelivery,
       'commandName' | 'contractVersion' | 'payload' | 'agentVersion'
-    >,
-  ): Effect.Effect<void, unknown>;
+    >;
+  }): Effect.Effect<void, unknown>;
   decodePage(
     input: unknown,
   ): Effect.Effect<
@@ -86,6 +85,7 @@ export type IAgentRuntimeProps<E, R, DELIVERY> = {
   installation: IExpectedAgentInstallation;
   wakeRegistry: IWakeRegistry;
   recoveryRegistry: IRecoveryRegistry;
+  start(operation: Effect.Effect<void, unknown, R>): void;
   checkInstallation(
     installation: IExpectedAgentInstallation,
   ): Effect.Effect<void | number, unknown>;
@@ -101,6 +101,12 @@ export type IAgentRuntimeProps<E, R, DELIVERY> = {
     details: Pick<IAgentInputFailure, 'commandName' | 'resourceId' | 'message'>,
   ): IAgentInputFailure;
 };
+
+// Error.message is non-enumerable. Persist only these fields, never the authored cause.
+function deadlineDetails(error: AgentDeadlineError) {
+  const { commandName, resourceId, message } = error;
+  return { commandName, resourceId, message };
+}
 
 /** Project committed resources and enqueue due commands in producer order. */
 export function makeAgentRuntime<
@@ -127,6 +133,7 @@ export function makeAgentRuntime<
     storage,
     wakeRegistry,
     recoveryRegistry,
+    start,
     admit,
     retireSubscription,
     inputFailure,
@@ -196,7 +203,12 @@ export function makeAgentRuntime<
         ) {
           return tx
             .update(schema.initializationState)
-            .set({ status: 'initializing', error: null, importAttempt })
+            .set({
+              status: 'initializing',
+              error: null,
+              inputFailure: null,
+              importAttempt,
+            })
             .returning()
             .get();
         }
@@ -274,7 +286,7 @@ export function makeAgentRuntime<
     ) {
       return yield* makeZerospinError('agent-node-checkpoint-conflict');
     }
-    const checkpoint = yield* importer.stagePage(tx, cursor, page);
+    const checkpoint = yield* importer.stagePage({ tx, cursor, input: page });
     if (!checkpoint) return;
     const installation = yield* Effect.exit(
       withSavepoint({
@@ -294,13 +306,18 @@ export function makeAgentRuntime<
       if (!error) {
         return yield* Effect.failCause(installation.cause);
       }
-      tx.update(schema.initializationState)
-        .set({
-          status: 'initializationFailed',
-          error: String(error),
-        })
-        .run();
-      return;
+      const failure = inputFailure(
+        checkpoint.caughtUpThrough,
+        deadlineDetails(error),
+      );
+      const failed = yield* tables.initializationState.encodeRow({
+        ...(yield* tables.initializationState.decodeRow(state)),
+        status: 'initializationFailed',
+        error: String(error),
+        inputFailure: failure,
+      });
+      tx.update(schema.initializationState).set(failed).run();
+      return failure;
     }
     const installed = yield* tables.initializationState.encodeRow({
       ...(yield* tables.initializationState.decodeRow(state)),
@@ -308,6 +325,7 @@ export function makeAgentRuntime<
       materializedTables: materialization.definitions,
     });
     tx.update(schema.initializationState).set(installed).run();
+    return;
   });
 
   const recordAcknowledgement = makeTx('AgentRepo.recordAcknowledgement')(
@@ -343,11 +361,14 @@ export function makeAgentRuntime<
             'agent-node-producer-version-conflict',
           );
         }
-        yield* importPage(db, cursor, page).pipe(
+        const failure = yield* importPage(db, cursor, page).pipe(
           wakeRegistry.commitWithRecovery,
         );
+        if (failure) {
+          console.error('[zerospin] Agent import failed', failure);
+          return;
+        }
       }
-      if (phase() === 'initializationFailed') return;
       const head = storage.readHead();
       if (!head || !matches(head.source)) {
         return yield* makeZerospinError('agent-node-checkpoint-conflict');
@@ -458,12 +479,7 @@ export function makeAgentRuntime<
       if (Exit.isSuccess(applied)) return;
       const error = AgentDeadlineError.fromCause(applied.cause);
       if (!error) return yield* Effect.failCause(applied.cause);
-      const { commandName, resourceId, message } = error;
-      const failure = inputFailure(command.index, {
-        commandName,
-        resourceId,
-        message,
-      });
+      const failure = inputFailure(command.index, deadlineDetails(error));
       const stopped = yield* tables.initializationState.encodeRow({
         ...(yield* tables.initializationState.decodeRow(state)),
         inputFailure: failure,
@@ -551,18 +567,23 @@ export function makeAgentRuntime<
   // exact occurrence together so retries preserve its original timestamp.
   const enqueueScheduledCommands = Effect.fn(
     'AgentRepo.enqueueScheduledCommands',
-  )(function* (agentVersion: number) {
-    if (!agent || !materialization || !source) return;
+  )(function* () {
+    const agentVersion = getActiveProducerVersion();
+    if (agentVersion === undefined || !materialization || !source) return;
     for (const scheduled of materialization.dueCommands(db, Date.now())) {
       if (!(yield* checkSelectionOrStop())) return;
       yield* makeTx('AgentRepo.enqueueScheduledCommand')(function* (tx) {
         if (getActiveProducerVersion(tx) !== agentVersion) return;
         const command = materialization.consumeScheduledCommand(tx, scheduled);
         if (!command) return;
-        yield* storage.enqueue(tx, source, {
-          ...command,
-          agentVersion: agent.agentVersion,
-          payload: JSON.stringify(command.payload),
+        yield* storage.enqueue({
+          tx,
+          source,
+          input: {
+            ...command,
+            agentVersion,
+            payload: JSON.stringify(command.payload),
+          },
         });
       })(db).pipe(wakeRegistry.commitWithRecovery);
     }
@@ -595,10 +616,14 @@ export function makeAgentRuntime<
 
   // Admission runs outside the enqueue transaction. Only the Chain's reply
   // for this installation can retire a prefix of its frozen deliveries.
-  const drain = Effect.fn('AgentRepo.drain')(function* (agentVersion: number) {
-    const through =
-      db.select().from(schema.producerPosition).get()?.lastPushIndex ?? 0;
+  const drain = Effect.fn('AgentRepo.drain')(function* (props: {
+    agentVersion: number;
+  }) {
+    const { agentVersion } = props;
     for (;;) {
+      // A later wake may commit new positions while admission is in flight.
+      const through =
+        db.select().from(schema.producerPosition).get()?.lastPushIndex ?? 0;
       const row = nextDelivery(agentVersion);
       if (!row || row.pushIndex > through) return;
       if (
@@ -609,6 +634,7 @@ export function makeAgentRuntime<
       }
       const delivery = yield* storage.decodeDelivery(row);
       const reply = yield* admit(delivery);
+      if (!(yield* checkSelectionOrStop())) return;
       if (!('acknowledgedPushIndex' in reply)) {
         const stopped = yield* stopAdmission(db, reply).pipe(
           recoveryRegistry.commitWithRecovery,
@@ -631,61 +657,57 @@ export function makeAgentRuntime<
     }
   });
 
-  /*
-   * An enqueue failure must leave previously committed commands deliverable.
-   * The alarm reports both failures if delivery also fails.
-   *
-   * 1. Enqueue due commands for the ready version.
-   * 2. Recheck selection before draining the outbox.
-   * 3. Propagate any failure to alarm recovery.
-   */
-  const advance = Effect.fn('AgentRepo.advance')(function* () {
-    // 1 — Capture the failure so an earlier command can still be delivered.
+  // Alarm recovery and a fresh enqueue share one attempt. The live claim
+  // and cooldown are local. After eviction the frozen head alone permits retry.
+  const pendingVersion = () => {
     const agentVersion = getActiveProducerVersion();
+    return agentVersion !== undefined && nextDelivery(agentVersion)
+      ? agentVersion
+      : undefined;
+  };
+  let retryAt = 0;
+  const startDelivery = () => {
+    if (Date.now() < retryAt) return;
+    const agentVersion = pendingVersion();
     if (agentVersion === undefined) return;
-    const enqueue = yield* Effect.exit(enqueueScheduledCommands(agentVersion));
+    retryAt = Infinity;
+    start(
+      drain({ agentVersion }).pipe(
+        Effect.onExit(exit =>
+          Effect.sync(() => {
+            retryAt = Exit.isFailure(exit) ? Date.now() + 1000 : 0;
+          }),
+        ),
+      ),
+    );
+  };
+  recoveryRegistry.registerDrain(
+    'deliverAgentCommands',
+    () => pendingVersion() !== undefined,
+    startDelivery,
+  );
 
-    // 2 — A replacement owns a different producer sequence.
-    if (getActiveProducerVersion() !== agentVersion) return;
-    const delivery = yield* Effect.exit(drain(agentVersion));
-
-    // 3 — Preserve the original cause even when delivery succeeds.
-    if (Exit.isFailure(enqueue)) {
-      return yield* Effect.failCause(
-        Exit.isFailure(delivery)
-          ? Cause.combine(enqueue.cause, delivery.cause)
-          : enqueue.cause,
-      );
-    }
-    if (Exit.isFailure(delivery)) {
-      return yield* Effect.failCause(delivery.cause);
-    }
-  });
   wakeRegistry.register('agent', {
     readNextWakeAt: () => {
-      const agentVersion = getActiveProducerVersion();
-      const deadline =
-        agentVersion !== undefined
-          ? db
-              .select({ dueAt: agentDeadlines.dueAt })
-              .from(agentDeadlines)
-              .where(eq(agentDeadlines.consumed, false))
-              .orderBy(asc(agentDeadlines.dueAt))
-              .get()?.dueAt
-          : undefined;
-      const retry =
-        pendingInstallation() ||
-        (agentVersion !== undefined && nextDelivery(agentVersion))
-          ? Date.now() + 1000
-          : undefined;
-      return deadline === undefined
-        ? (retry ?? null)
-        : Math.min(deadline, retry ?? Infinity);
+      if (pendingInstallation()) return Date.now() + 1000;
+      if (getActiveProducerVersion() === undefined) return null;
+      return (
+        db
+          .select({ dueAt: agentDeadlines.dueAt })
+          .from(agentDeadlines)
+          .where(eq(agentDeadlines.consumed, false))
+          .orderBy(asc(agentDeadlines.dueAt))
+          .get()?.dueAt ?? null
+      );
     },
     run: Effect.gen(function* () {
       if (!(yield* checkSelectionOrStop())) return;
       yield* finishInstallation();
-      yield* advance();
+      // Recovery sampled the outbox before this wake. Offer newly frozen
+      // commands immediately, without keeping the wake open for a Chain RPC.
+      yield* enqueueScheduledCommands().pipe(
+        Effect.ensuring(Effect.sync(startDelivery)),
+      );
     }).pipe(advanceGate.withPermits(1)),
   });
   return {

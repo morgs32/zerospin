@@ -48,8 +48,14 @@ pending installation. If 999 of 1,000 activate, those 999 stay live. The
 deployment fails and the next attempt visits only the unfinished installation.
 
 When `dueAt` throws during import, the entire schedule rolls back. The
-AgentRepo records `initializationFailed`. A later Aggregate can still accept
-commands while its Agent is unavailable. Its `AggregateChain` reports the
+AgentRepo records `initializationFailed` and saves the diagnostic in
+`initializationState.inputFailure`. After commit it logs the same owner
+and Agent names and versions, Aggregate ID when applicable, command name,
+resource ID, error message and the final page’s `aggregateIndex` or
+`serviceIndex` from `caughtUpThrough`. No subscription needs retirement.
+
+A later Aggregate can still accept commands while its Agent is unavailable.
+Its `AggregateChain` reports the
 failed installation to `SystemRepo`, which includes it in the next deployment.
 If the import still fails, that deployment fails too.
 
@@ -58,7 +64,8 @@ deployment or explicit retry advances the import attempt number in `SystemRepo`.
 Each AgentRepo records `initializationState.importAttempt` when it starts
 that import. After an uncertain reply, an alarm reuses the same number.
 It can resume interrupted work or return the recorded failure. Only a
-newer request can restart an import that failed in `dueAt`.
+newer request can restart an import that failed in `dueAt`. That request
+clears the import diagnostic when the new attempt starts.
 
 ## Where live delivery starts
 
@@ -149,13 +156,18 @@ Agent version that imports the current owner rows.
    matching the command name, resource ID and timestamp, and queues the frozen
    command at the next `pushIndex`. The payload `{ resourceId, dueAt }` preserves the
    original timestamp even when the alarm fires late.
-2. The Agent submits the command in producer order to
+2. The wake starts the recovery registry’s delivery operation after enqueue.
+   It returns without waiting for admission. If a reply stalls, the next
+   deadline can still commit its own command. The AgentRepo submits one
+   frozen command at a time in producer order to
    `AggregateChain.admitFromAggregateAgentNode` or
    `ServiceChain.admitFromServiceAgentNode`. An uncertain reply requires the
    same command and `pushIndex` on retry. A new occurrence gets its own
-   position even if its payload matches an earlier one.
-3. A matching `agentVersion` and covering `acknowledgedPushIndex` allow the
-   AgentRepo to clear covered deliveries from that installation. A malformed
+   position even if its payload matches an earlier one. After eviction,
+   recovery finds the first pending position in the durable outbox.
+3. The AgentRepo rechecks the selected installation when the reply arrives.
+   A matching `agentVersion` and covering `acknowledgedPushIndex` allow it
+   to clear covered deliveries from that installation. A malformed
    reply, a different version or a checkpoint behind the submitted position
    leaves the outbox intact. [Admission](/handbook/command-lifecycle#admit-an-agent-command)
    leaves the projected row unchanged. The Agent receives no execution
