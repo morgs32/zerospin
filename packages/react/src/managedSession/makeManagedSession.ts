@@ -57,7 +57,16 @@ export function makeManagedSession<
       closing = Promise.resolve();
     }
   };
+
+  /*
+   * Change the session behind the stable React provider after a committed selection.
+   * 1. Retire the old capability and publish the new attempt.
+   * 2. Bind a fresh facade only if the selection is still current.
+   * 3. Observe readiness and failures before starting initialization.
+   * 4. Initialize the observed session and ignore failures after replacement.
+   */
   const replace = () => {
+    // 1 — Invalidate callbacks before disposal can publish another store update.
     const attempt = ++nextAttempt;
     generation = attempt;
     detach();
@@ -74,6 +83,8 @@ export function makeManagedSession<
       },
     });
     if (!enabled) return;
+
+    // 2 — The owner may have unmounted or changed identities during cleanup.
     const start = () => {
       if (
         !mounted ||
@@ -91,6 +102,9 @@ export function makeManagedSession<
         };
         active = owner;
         let previousFailure = session.store.getState().failure;
+
+        // 3 — Startup notices can precede the first ready render. Only the live
+        // generation can publish them to the observer.
         const observe = () => {
           if (!mounted || generation !== attempt || active !== owner) return;
           const state = session.store.getState();
@@ -128,6 +142,8 @@ export function makeManagedSession<
         };
         owner.unsubscribe = session.store.subscribe(observe);
         observe();
+
+        // 4 — A synchronous observation may already have exposed a terminal error.
         if (session.store.getState().status !== 'failed') {
           void session.initialize().catch(error => {
             if (mounted && generation === attempt && active === owner) {

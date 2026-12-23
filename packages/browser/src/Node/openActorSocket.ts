@@ -1,4 +1,8 @@
-import { ActorSocketReadinessSchema } from '@zerospin/core/Node/ActorSocketReadinessSchema';
+import {
+  actorSocketAccessCodes,
+  ActorSocketReadinessSchema,
+  isActorSocketAccessReason,
+} from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
@@ -7,6 +11,16 @@ import { awaitConnectionStep } from './awaitConnectionStep.ts';
 export type IReadyActorSocket = Disposable & {
   take(): WebSocket | undefined;
 };
+
+export function actorSocketAccessFailure(event: CloseEvent) {
+  if (
+    isActorSocketAccessReason(event.reason) &&
+    event.code === actorSocketAccessCodes[event.reason]
+  ) {
+    return makeZerospinError(event.reason);
+  }
+  return undefined;
+}
 
 const decodeReadiness = Schema.decodeUnknownSync(
   Schema.fromJsonString(ActorSocketReadinessSchema),
@@ -68,10 +82,16 @@ export async function openActorSocket(
       }
     };
     // The ticket acquired during identity resolution can expire while another tab holds the Node lease.
-    const onClose = () =>
-      initializing || usedInitialTicket
-        ? admission.resolve(false)
-        : admission.reject(closed());
+    const onClose = (event: CloseEvent) => {
+      const failure = actorSocketAccessFailure(event);
+      if (failure) {
+        admission.reject(failure);
+      } else if (initializing || usedInitialTicket) {
+        admission.resolve(false);
+      } else {
+        admission.reject(closed());
+      }
+    };
     const onError = () => socket.close();
     socket.addEventListener('message', onMessage);
     socket.addEventListener('close', onClose);

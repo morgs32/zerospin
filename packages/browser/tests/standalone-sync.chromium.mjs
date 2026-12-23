@@ -51,7 +51,7 @@ try {
     Object.keys(output.metafile.inputs).some(name =>
       name.endsWith('/StandaloneNode/makeStandaloneModelView.js'),
     ),
-    'Fixture must include the compiled prototype',
+    'Fixture must include the compiled Standalone projection',
   );
   await copyFile(
     join(root, 'packages/browser/dist/sqlite.wasm'),
@@ -139,10 +139,10 @@ try {
       `Expected ready counter ${amount} at ${index}; saw ${JSON.stringify(state)}`,
     );
   };
-  const assertCommitted = (data, amount, index) => {
+  const assertCommitted = (data, amount, index, predicted = amount) => {
     assert.equal(data.modelOpens, 1);
     assert.equal(data.amount, amount);
-    assert.equal(data.modelAmount, amount);
+    assert.equal(data.modelAmount, predicted);
     assert.equal(data.metadata.aggregateIndex, index);
     const finals = data.commands.filter(row => row.aggregateIndex !== null);
     assert.equal(finals.length, index);
@@ -160,10 +160,20 @@ try {
     assert.equal(data.metadata.dispositionChainHash, hash);
   };
 
+  /*
+   * 1. Share two paused predictions and execute the oldest original.
+   * 2. Reopen and interrupt projection refresh after the second commit.
+   * 3. Roll back a checkpoint write and retry the pending original.
+   * 4. Reset with an outstanding peer edit and try the old controls.
+   * 5. Refuse a second reset and finish the surviving edit.
+   */
+
+  // 1 — The first final must leave the second prediction visible once.
   const first = await open();
   const second = await open();
   const initial = await inspect(first);
   assertCommitted(initial, 7, 0);
+  assert.ok(initial.graphScans > 0);
   assert.equal(
     (
       await evaluate(first, () =>
@@ -191,7 +201,7 @@ try {
     ]);
   }
   const paused = await inspect(second);
-  assertCommitted(paused, 7, 0);
+  assertCommitted(paused, 7, 0, 9);
   assert.deepEqual(
     paused.commands.map(row => row.pushIndex),
     [1, 2],
@@ -202,11 +212,24 @@ try {
   );
   await Promise.all([visible(first, 9, 1), visible(second, 9, 1)]);
   const committed = await inspect(first);
-  assertCommitted(committed, 8, 1);
+  assertCommitted(committed, 8, 1, 9);
+  assert.equal(committed.metadata.pushPaused, true);
+  assert.equal(committed.graphScans, initial.graphScans);
+  assert.deepEqual(committed.reads, [7, 8, 7, 8]);
+  for (const page of [first, second]) {
+    const { node } = await page.evaluate('globalThis.counter.read()');
+    assert.equal(node.pushPaused, true);
+    assert.equal(node.nodeIndex, 3);
+    assert.equal(node.pushIndex, 2);
+    assert.equal(node.outcomeIndex, 1);
+    assert.equal(node.admittedThroughPushIndex, 1);
+    assert.equal(node.uncertainHandoffs, 0);
+  }
   console.log(
     'Two real tabs project 9; first manual push commits 8 at checkpoint 1.',
   );
 
+  // 2 — Closing both tabs forces the next owner to recover from durable rows.
   await Promise.all([first.close(), second.close()]);
   const replacement = await open();
   await visible(replacement, 9, 1);
@@ -214,7 +237,7 @@ try {
   assert.notEqual(restored.generation, committed.generation);
   assert.equal(restored.metadata.nodeId, committed.metadata.nodeId);
   assert.deepEqual(restored.commands, committed.commands);
-  assertCommitted(restored, 8, 1);
+  assertCommitted(restored, 8, 1, 9);
   assert.equal(
     (await evaluate(replacement, () => globalThis.counter.pushNow())).success
       ?.status,
@@ -235,6 +258,7 @@ try {
   );
   await replacement.close();
 
+  // 3 — Fail the durable write before projection refresh can start.
   runId = `standalone-sync-${randomUUID()}`;
   const failing = await open();
   const observer = await open();
@@ -256,7 +280,7 @@ try {
   assert.equal(staged.success?.stagingOutcome.result, 8);
   await Promise.all([visible(failing, 8, 0), visible(observer, 8, 0)]);
   const before = await inspect(observer, 'fail');
-  assertCommitted(before, 7, 0);
+  assertCommitted(before, 7, 0, 8);
   const failed = await evaluate(failing, () => globalThis.counter.pushNow());
   assert.equal(failed._tag, 'Failure');
   assert.equal(failed.failure.code, 'node-persistence-failed');
@@ -264,7 +288,7 @@ try {
   await Promise.all([visible(failing, 8, 0), visible(observer, 8, 0)]);
   const retry = await inspect(observer, 'recover');
   assert.equal(retry.generation, before.generation);
-  assertCommitted(retry, 7, 0);
+  assertCommitted(retry, 7, 0, 8);
   assert.deepEqual(retry.commands, before.commands);
   assert.deepEqual(retry.metadata, before.metadata);
   assert.equal(
@@ -283,6 +307,101 @@ try {
   );
   console.log(
     'First durable checkpoint write fails; its committed model and command history stay at 7 and checkpoint 0. The same owner retries once and commits 8.',
+  );
+
+  // 4 — The observer still holds the retired producer's allocated original.
+  const pending = await evaluate(observer, () => {
+    const staged = globalThis.fixture.stageAggregateSessionCommand({
+      session: globalThis.counter.session,
+      contractName: 'increment',
+      payload: {},
+    });
+    [globalThis.original] = globalThis.counter.initialJournal.read();
+    return staged;
+  });
+  assert.equal(pending.success?.stagingOutcome.result, 9);
+  await Promise.all([visible(failing, 9, 1), visible(observer, 9, 1)]);
+  await evaluate(failing, () => globalThis.counter.session.reset());
+  await Promise.all([visible(failing, 7, 0), visible(observer, 7, 0)]);
+  const reset = await inspect(observer);
+  assert.notEqual(reset.metadata.nodeId, recovered.metadata.nodeId);
+  assert.equal(reset.metadata.pushPaused, true);
+  assert.deepEqual(reset.commands, []);
+  assertCommitted(reset, 7, 0);
+  await evaluate(observer, () => {
+    const { initialJournal } = globalThis.counter;
+    if (!globalThis.original || initialJournal.read().length !== 0) {
+      throw new Error(
+        'Installed allocation did not clear the original journal entry',
+      );
+    }
+    // A delayed write to the old journal must stay outside the new producer.
+    initialJournal.write(globalThis.original);
+  });
+  const next = await evaluate(observer, () =>
+    globalThis.fixture.stageAggregateSessionCommand({
+      session: globalThis.counter.session,
+      contractName: 'increment',
+      payload: {},
+    }),
+  );
+  assert.equal(next.success?.stagingOutcome.result, 8);
+  await Promise.all([visible(failing, 8, 0), visible(observer, 8, 0)]);
+  const stale = await evaluate(observer, async () => [
+    await globalThis.counter.pushNow(),
+    await globalThis.counter.setPushPaused({ pushPaused: false }),
+  ]);
+  assert.deepEqual(
+    stale.map(result => result.failure?.code),
+    ['standalone-capability-stale', 'standalone-capability-stale'],
+  );
+
+  // 5 — Rollback keeps the peer's edit bound to the same producer.
+  const beforeReset = await inspect(observer, 'fail-reset');
+  assertCommitted(beforeReset, 7, 0, 8);
+  assert.equal(beforeReset.commands.length, 1);
+  assert.equal(beforeReset.metadata.pushPaused, true);
+  await evaluate(observer, () => {
+    globalThis.readPauseBeforeReset =
+      globalThis.counter.controls().getPushPaused;
+  });
+  await assert.rejects(
+    evaluate(failing, () => globalThis.counter.session.reset()),
+  );
+  assert.equal(
+    (await evaluate(observer, () => globalThis.readPauseBeforeReset())).failure
+      ?.code,
+    'standalone-capability-stale',
+  );
+  await evaluate(observer, async () => {
+    const stop = performance.now() + 6000;
+    while (
+      globalThis.counter.read().status !== 'ready' ||
+      (await globalThis.counter.controls().getPushPaused()).success !== true
+    ) {
+      if (performance.now() > stop) throw new Error('Peer did not reattach');
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  });
+  await visible(observer, 8, 0);
+  const afterReset = await inspect(observer);
+  assert.deepEqual(afterReset.metadata, beforeReset.metadata);
+  assert.deepEqual(afterReset.commands, beforeReset.commands);
+  assert.equal(
+    (await evaluate(observer, () => globalThis.counter.controls().pushNow()))
+      .success?.status,
+    'pushed',
+  );
+  await visible(observer, 8, 1);
+  assertCommitted(await inspect(observer), 8, 1);
+  assert.equal(
+    await evaluate(observer, () => {
+      const { initialJournal } = globalThis.counter;
+      const count = initialJournal.read().length;
+      initialJournal.remove(globalThis.original);
+      return count;
+    }),
+    1,
   );
 } finally {
   clearTimeout(deadline);

@@ -14,8 +14,8 @@ export const lookupUsernameDefinition = defineServiceExternalContract({
 export const lookupUsernameV1 = makeServiceExternalContractRelease(
   lookupUsernameDefinition,
   {
-    serviceApis: { users: { release: usersV1, methods: ['findUsername'] } },
-    request: ({ serviceApis }) => serviceApis.users.findUsername('MORGAN'),
+    serviceApis: { directory: { release: usersV1, methods: ['findUsername'] } },
+    request: ({ serviceApis }) => serviceApis.directory.findUsername('MORGAN'),
     onSuccess: { contract: completeLookupV1, payload: () => ({}) },
     onFailure: { contract: completeLookupV1, payload: () => ({}) },
   },

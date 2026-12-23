@@ -1,14 +1,25 @@
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import {
+  registerSessionNode,
+  requireSessionAccess,
+} from '../../AggregateChain/sessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
 import { Initialized } from '../Initialized.js';
 
-/** Decode the request before executing the authorized session operation. */
+/*
+ * Fix the snapshot between two independent access checks.
+ *
+ * 1. Authorize before starting Actor enrollment.
+ * 2. Capture the snapshot and recheck access at its checkpoint.
+ * 3. Expose only models in the admitted session lock.
+ */
 export const getSnapshot = rpcMethod({
   name: 'AggregateSessionApi.getSnapshot',
   schema: rpcRequestSchema(
@@ -16,7 +27,7 @@ export const getSnapshot = rpcMethod({
       Schema.mutable(
         Schema.Tuple([
           Schema.Struct({
-            nodeId: Schema.NullOr(Schema.String),
+            nodeId: Schema.NullOr(Schema.NonEmptyString),
           }),
         ]),
       ),
@@ -29,10 +40,11 @@ export const getSnapshot = rpcMethod({
   linked: true,
 })(
   function* (args) {
+    // 1 — Opening the projection can enroll this user, even on a retained capability.
     const [{ nodeId }] = args;
     const authResults = yield* Initialized;
-
-    const aggregateVersion = authResults.aggregateVersion;
+    const { aggregateVersion } = authResults;
+    const minimumIndex = yield* requireSessionAccess(authResults);
     const actorRepos = yield* AggregateActorVersionRepos;
     const projectionRepo = yield* actorRepos.getRepo({
       key: {
@@ -45,7 +57,9 @@ export const getSnapshot = rpcMethod({
         userId: authResults.claims.userId,
       },
     });
-    return yield* Effect.promise(() =>
+
+    // 2 — Publication may await another Repo. Check the fixed result afterward.
+    const snapshot = yield* Effect.promise(() =>
       projectionRepo.getSnapshot({
         aggregateId: authResults.aggregateId,
         aggregateName: authResults.aggregateName,
@@ -55,37 +69,33 @@ export const getSnapshot = rpcMethod({
         sessionName: authResults.sessionName,
         nodeId,
       }),
-    ).pipe(
-      Effect.flatMap(envelope => readRpcEnvelope(envelope)),
-      Effect.flatMap(snapshot =>
-        Effect.gen(function* () {
-          const developmentHistory = readDevelopmentHistory(
-            authResults.systemId,
-          );
-          return {
-            ...(developmentHistory === undefined ? {} : { developmentHistory }),
-            environment: env.ZEROSPIN_ENVIRONMENT,
-            aggregateId: snapshot.aggregateId,
-            aggregateName: snapshot.aggregateName,
-            aggregateVersion: snapshot.aggregateVersion,
-            actorName: snapshot.actorName,
-            actorVersion: snapshot.actorVersion,
-            claims: snapshot.claims,
-            sessionName: snapshot.sessionName,
-            aggregateIndex: snapshot.aggregateIndex,
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (snapshot.aggregateIndex < minimumIndex) {
+      return yield* makeZerospinError('actor-initializing');
+    }
+    if (authResults.sessionAccess && nodeId !== null) {
+      // Registration checks current access and binds the Node before its first push.
+      yield* registerSessionNode({
+        session: authResults,
+        node: { nodeId, create: true },
+      });
+    } else {
+      yield* requireSessionAccess(authResults);
+    }
 
-            dispositionChainHash: snapshot.dispositionChainHash,
-            resolvedThrough: snapshot.resolvedThrough,
-            resources: snapshot.resources.filter(resource =>
-              Object.hasOwn(
-                authResults.aggregateSessionLock.models,
-                resource.modelName,
-              ),
-            ),
-          };
-        }),
+    // 3 — Sessions sharing an Actor projection can select different model subsets.
+    const developmentHistory = readDevelopmentHistory(authResults.systemId);
+    return {
+      ...snapshot,
+      ...(developmentHistory === undefined ? {} : { developmentHistory }),
+      environment: env.ZEROSPIN_ENVIRONMENT,
+      resources: snapshot.resources.filter(resource =>
+        Object.hasOwn(
+          authResults.aggregateSessionLock.models,
+          resource.modelName,
+        ),
       ),
-    );
+    };
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),

@@ -1,0 +1,274 @@
+---
+title: Session hosts and storage
+description: Follow a session from attachment to its first view, then see how browser and Native hosts preserve pending work.
+order: 15
+---
+
+## Choose the owner of a write
+
+Two tabs can both read the last seat as available. Each tab needs a fast local
+answer, but only one owner can decide which booking succeeds. A connected
+session stages in the tab and sends its command through a persistent Node to
+the addressed Aggregate or Service. A Standalone session gives the shared
+AggregateNode authority to execute. An installed iPhone System can instead
+execute System commands directly on the device.
+
+| Host                    | Where the caller reads                     | Where execution commits                                  |
+| ----------------------- | ------------------------------------------ | -------------------------------------------------------- |
+| Connected browser       | A transient tab replica                    | AggregateVersionRepo or ServiceVersionRepo               |
+| Standalone browser      | A transient tab replica                    | AggregateNode in the SharedWorker                        |
+| Connected Native        | A persistent Aggregate replica             | AggregateVersionRepo                                     |
+| Standalone Native       | A committed snapshot after local execution | AggregateNode in the app                                 |
+| Installed iPhone System | The local Aggregate's committed resources  | The installed System's local Aggregate resource database |
+
+## Open a connected browser session
+
+1. **Start a replica.** The browser constructor captures a pure session definition.
+   `initialize()` opens the session's own SQLite replica and starts its connection.
+   `acquireWorkerPort` takes a document-owned Web Lock before opening the module
+   SharedWorker. The worker loads one definition and its own replay dependencies.
+   The tab checks the artifact URL and compiled version before attaching.
+2. **Prove the attachment.** The worker checks the requested backend and release,
+   the session lock and, for an Aggregate, the requested instance ID. The lock
+   names the session, Actor release and selected model and contract versions.
+   `resolveAggregateNode` or `resolveServiceNode` gets credentials from this tab
+   and requests a ticket. The returned claims must match the selected user and
+   any previously bound claims. A protected Aggregate Actor also checks
+   [current access](/handbook/actors-and-authorization#check-ongoing-aggregate-access).
+3. **Acquire storage.** The worker uses the verified identity to join a live
+   Node or open its database under an exclusive lease. An online Node opening
+   a socket waits for Actor readiness. A new producer has a `nodeId` before
+   it has a checkpoint. A new AggregateNode sends that same ID to
+   `AggregateSessionApi.getSnapshot` and in its first socket `resume`.
+   Local development also checks `registerNode` against the verified development
+   history. The first authenticated snapshot commits the resources,
+   position and `dispositionChainHash` together. Position zero with a hash is a
+   valid baseline. A missing position and hash mean initialization is incomplete.
+4. **Retry pending work.** Online synchronization resumes the
+   [selected command stream](/handbook/selected-views) from the Node's public
+   checkpoint and private completion prefix. It can replace the producer.
+   After synchronization, online attachment records an offline resume reference
+   under the same login revision. `recoverAggregateTabJournal` or
+   `recoverServiceTabJournal` pages a fixed list of originals from the tab.
+   The verified claims, binding and current producer must match.
+   `AggregateNode.accept` or `ServiceNode.accept` retains each new original and
+   reuses the positions of an exact retry. `receiveCommandRows` calls
+   `synchronization.push()` under the same pause rules as live handoff.
+5. **Install the first view.** The tab starts the subscription with its own
+   pending commands and the captured originals from earlier Sessions before
+   waiting for any allocations. Even if a retry appended nothing, the first
+   snapshot covers those originals. The replica checks recovered allocations
+   separately from its own command rows. Only after installation commits does
+   the tab remove matching journal entries. Unmatched entries stay intact.
+   If installation fails or the last SharedWorker exits first, the next
+   attachment can retry without another edit. A new SharedWorker rebuilds
+   predictions from durable originals even if no tab has a journal entry.
+   See [how a Session installs a delivery](/handbook/sessions-and-synchronization#install-a-node-view-without-duplicating-optimism).
+
+### How the host shares a Node
+
+A connected `routingKey` identifies the worker host for a backend request and
+declaration, plus the Aggregate ID when applicable. Tabs with the same
+authenticated `sessionKey` share one Node. Distinct keys need separate databases
+and synchronization, even behind the same worker. The key includes the request
+configuration, Actor identity, lock hash, full claims and applicable Aggregate
+ID. A new worker build must reopen the same pending work when
+that binding is unchanged.
+
+The document lock lets the host recognize a disappearing tab even if it never
+sends a close message. A frozen tab that still holds its lock remains a client.
+Its outstanding delivery cannot stall publication to another tab. Detach
+retires the subscription. Reset invalidates the delivery generation before
+replacement, so a late callback cannot install a stale view or remove entries
+from the new producer's journal.
+The **namespace lease** keeps different executables from writing the same
+database. A second build may report `node-storage-owner-busy` until the first
+releases it. Disposing one session releases that facade. After the last client
+leaves, the owner stops new work, drains accepted operations and closes SQLite
+before releasing the lease. Failed cleanup keeps the lease and prevents a second
+writer. The host can accept new clients after successful cleanup.
+
+## Retire a denied Aggregate Node
+
+On each connected Aggregate disposal, `AggregateBrowserSessionApi.dispose`
+requests a fresh ticket through the departing tab's credential provider, even
+if another tab remains. `AggregateAccessApi.openSession` compares the verified
+user and any bound claims before checking the Actor. A disappearing tab can
+leave only its last proof available. Each offline disposal asks a live provider
+on the same Node for a fresh check. It cannot reuse an answer from a reconnect
+or an earlier disposal. Without credentials, it preserves work.
+An unavailable check, credential error, HTTP failure or removed list item
+preserves the Node. The next online open checks again.
+
+Only the affected Actor's definitive denial retires local work. In one IndexedDB
+transaction, `aggregateSessionDiscovery` checks the login revision, storage
+generation and producer generation under the Aggregate storage lock. Production
+repair advances the producer generation before replacing the database and
+after installing the new baseline. A denial from an earlier open or disposal
+cannot delete the replacement, even if cleanup was waiting for the lock.
+
+For a current denial, that transaction selects records by routing reference and
+`claims.userId`, validates their storage keys, removes them and records pending
+cleanup. Damaged development history metadata cannot hide a matching record.
+SharedWorkers close the affected Nodes. Windows clear those journals.
+A delayed notice has no effect on a replacement generation. If every Window
+has closed, the next connected Aggregate open checks the last retired
+generation for each remaining journal and removes only the retired entries.
+
+Cleanup waits for each Node's namespace lease before deleting its database
+and development histories. The Aggregate storage lock excludes application
+file writes during cleanup. Before production repair replaces a producer, it
+also waits for application writes already running for that Node. A writer
+captured before repair cannot start another write after replacement.
+
+An interrupted deletion or failed
+[application callback](/reference/browser#remove-application-files-after-actor-denial)
+must finish on the next open before that storage can be used again.
+Other users, Actors and sessions keep their data. A later authorized open
+starts a new producer. A device that missed the denial retains its own
+`nodeId`, pending originals and ordered `pushIndex` values.
+
+## Resume offline and reconnect
+
+An explicit offline open needs a saved reference for the selected user and a
+usable local baseline. It supplies no credential provider. Switching or clearing
+the user advances the origin's login revision and clears all resume references
+in the same IndexedDB transaction. Late callbacks for a previous revision
+cannot publish a view. Only a definitive denial by the affected Actor's
+own access check retires that local Node and its pending journal. An
+unavailable check leaves work intact for the next online open.
+
+On reconnect, `makeNodeAuthentication` races credential providers from live
+online attachments. A frozen provider cannot hold up another valid response.
+Only a current provider proving the same complete identity can resume this
+Node. Once the socket is ready, the Node sends `nodeId`, the resource position
+and hash, and `outcomeIndex`. It checks all three progress values against the
+committed local state at `replay-complete` before resuming pushes.
+
+A schema upgrade and a damaged database require different decisions.
+
+- **Command storage.** A compatible SQL migration preserves original identity,
+  payload, claims, binding, producer order, pause state and known results. The
+  change and its migration record commit together under the lease, even offline.
+  Unknown layouts or a prerequisite the reader cannot honor block the upgrade.
+- **Read tables.** The Node can rebuild affected tables using a saved
+  authenticated baseline and contiguous selected deltas through the current
+  position and hash. If coverage is ambiguous, it needs a fresh snapshot.
+  Otherwise it can restore confirmed rows offline, then replay unresolved
+  originals once. [Storage upgrades](/reference/browser#connected-browser-storage-upgrades)
+- **Recovery.** A failed transport or refused command gives no permission to
+  replace local work. For eligible failures the worker pauses publication,
+  obtains fresh proof and tries to repair the same producer. A replacement
+  view has a new delivery generation even when `nodeId` stays the same. This
+  keeps a delayed callback from undoing the repair.
+  [Connected recovery](/handbook/failures-and-recovery#connected-session-recovery)
+
+## Execute in a Standalone worker
+
+A Standalone owner is selected by Aggregate and Actor releases, session name,
+generated backup path and complete session lock. Each attachment must prove
+the same Aggregate ID. Changing the lock opens a separate partition. Changing
+an incidental claim outside the path leaves the partition intact. Each retained
+original keeps its own invocation claims.
+
+1. The tab stages locally. AggregateNode retains the original under its bound
+   `nodeId`. A paused Node still publishes predictions through the ordered
+   subscription. Installing an allocation lets the tab clear the matching
+   journal entry while execution stays paused.
+2. `drainStandaloneCommands` asks `AggregateNode.executeNext` for the oldest
+   unresolved push. The Node checks the producer and pause state under its
+   SQL gate. Manual execution can advance one command while remaining paused.
+3. For `executeStandaloneCommand`, the in-memory projection temporarily undoes
+   pending predictions so the contract reads committed rows with the original
+   claims. Rolling back that read transaction restores the predictions. A
+   declared refusal rolls back business writes to a savepoint and produces an
+   empty delta. Success or refusal commits the final and checkpoint with the
+   resource changes. A failed transaction leaves the original pending.
+4. After commit, `AggregateNode` applies the final delta to the committed rows
+   and replays the remaining originals once in order. Subscribers install the
+   net changes and their own command evidence, even when no rows changed.
+   If projection refresh fails, `AggregateNode` rebuilds from the durable
+   checkpoint and outstanding originals before resuming delivery.
+
+An explicit `reset()` first withdraws readiness from live replicas. They
+acknowledge before reacquiring their attachments because `makeStandaloneWorkerRuntime`
+serializes calls to `attach` during reset. `AggregateNode.replaceBaseline` reseeds
+the partition, preserves pause and rotates `nodeId`. Each replica compares the
+new attachment's `nodeId` with its installed producer before requesting coverage.
+If reset rolled back, the same producer still owns the pending commands.
+If reset committed, the replica discards those commands. Journal entries are
+scoped to the producer and DevTools controls to the verified attachment.
+See [Standalone recovery options](/reference/browser#worker-entry-and-storage).
+
+## Run an Aggregate session in a Native app
+
+Swift holds one directory lease over distinct Node and replica SQLite files.
+`makeNativeSession` validates the configuration and claims. Before a writable
+open, `preflightConnectedNativeStorage` checks both existing files. The
+fixed Connected replica must match its declared tables and indexes, including
+the lookups for selected model references. A file missing a required index
+fails with `native-session-storage-reset-required` even if its version matches.
+Opening the Session leaves that file intact. A changed layout requires empty
+affected storage. Any reset requires separate authorization.
+
+The connected Node opens a first authenticated snapshot or resumes its retained
+checkpoint. The persistent replica supplies unresolved commands to a direct
+Node subscription inside JavaScriptCore. If the app closes between Node retention
+and installation, the next subscription compares each complete original
+with the Node's history. `pushNow()` waits for the replica to install allocations
+for the pending originals before calling `AggregateNodeSynchronization.push(true)`.
+If an admission rejection blocks handoff of a later edit, the Session installs
+the available evidence first, then rejects the outstanding wait. The later
+edit remains in the replica.
+
+Suspension and authentication loss detach the subscription, cancel retention
+waits and stop synchronization. Late deliveries from that attachment cannot
+publish. Resume verifies the same identity, reconciles the replica through a
+new subscription and resumes synchronization. Disposal drains pending callbacks
+and SQL before Swift releases storage.
+
+The Connected Native `changed()` callback signals a change without sending
+resources. An application that calls `snapshot()` on each notification
+explicitly reads the entire replica each time. That cost is separate from
+installing incremental Node deliveries.
+
+For a Standalone Native session, `makeNativeStandaloneSession` settles the
+persistent journal before the first snapshot. `submit` stages, delivers and
+executes locally. It returns the matching final resolution and a committed
+snapshot together. A local staging refusal has no final resolution.
+
+## Execute and back up an installed iPhone System
+
+The [iPhone package](/reference/cli#package-an-iphone-system) carries trusted
+executable JavaScript and its declarations. One installation owns one Aggregate
+release and can open multiple Aggregate IDs. Each has its own Chain, resource
+database and Archive. The host runs ordinary System-granted model operations.
+
+1. **Inspect and reopen.** `SystemRuntime.inspect` compares the executable's
+   declarations to the manifest and SystemSpec with storage and networking
+   disabled. For an existing installation, `SystemRuntime.open` locks the source
+   and validates initialization on an isolated copy before serving it.
+2. **Execute and recover.** `createNativeSystem` drains earlier work before
+   `admitDirectSystemAggregateCommandTx` admits a command. `materializeCommandTx`
+   commits model changes and pending publication. The host records the original
+   outcome, appends evaluated history to the Archive, advances the subscriber
+   and compacts the Chain. It removes pending delivery last. If interrupted
+   after compaction, recovery checks progress and repeats the Archive append
+   before removal.
+3. **Capture.** Initialization, refresh and execution can change storage.
+   `SystemStore` marks the installation for backup. `SystemRuntime.captureStorage`
+   excludes concurrent writes while SQLite captures committed data. The exact
+   package travels with the files. A pending revision records sequence and digest.
+4. **Publish.** `SystemBackupStore` checks the bound iCloud account and expected
+   revision. First publication saves the System and catalog entry together.
+   A matching pending revision can recover a lost acknowledgement. After readback,
+   `SystemStore` clears only the matching pending marker. Conflicting revisions
+   stop publication so both copies survive.
+5. **Restore.** Each missing installation is staged and opened independently.
+   The host rechecks account, remote revision and local absence before moving
+   the validated copy into place. An existing installation stays in place.
+
+The installed host supplies the `System` Effect service. A command requiring an
+unavailable application service can remain admitted without an `outcome`.
+Initialization reports that Aggregate's recovery failure and continues with the
+other IDs. A snapshot still exposes the affected Aggregate's committed resources.

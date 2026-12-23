@@ -114,10 +114,7 @@ export class AggregateAgentVersionRepo extends makeMigratableDORepo(
   }
 
   override onRepoStartup() {
-    return Effect.all(
-      [this.#enrollment.start(), this.#exposedCommandOutbox.wake()],
-      { discard: true },
-    );
+    return this.#enrollment.start();
   }
 
   receiveAgentProjection(
@@ -141,7 +138,7 @@ export class AggregateAgentVersionRepo extends makeMigratableDORepo(
               rows,
               db: this.db,
               key: this.key,
-            }),
+            }).pipe(this.repoAlarms.commitWithRecovery),
             outbox: this.#exposedCommandOutbox,
             currentIndex: () => this.#materializedIndex(),
           }),

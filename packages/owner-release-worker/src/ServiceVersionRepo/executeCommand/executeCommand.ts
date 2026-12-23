@@ -4,6 +4,7 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { env } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
@@ -35,7 +36,16 @@ type IReplaySubscriber = Effect.Success<
   >
 >;
 
-/** Recover committed originals before catch-up; resolve fresh execution under the permit. */
+/**
+ * ServiceVersionRepo returns the evaluated original to ServiceChain through
+ * executeCommandSubscriber. A lost reply can leave this release ahead of the Chain.
+ *
+ * 1. Validate the addressed original.
+ * 2. Recover an already committed result.
+ * 3. Replay through the predecessor.
+ * 4. Recheck progress and select the executing release.
+ * 5. Return the committed command or recover the racing result.
+ */
 export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
   function* (props: {
     db: IDb;
@@ -47,9 +57,20 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     command: IServiceCommandOccurrence;
     builds?: ReadonlyMap<string, IAnyServiceRelease> | undefined;
     execution: Semaphore.Semaphore;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
   }) {
-    const { db, key, command, execution, replayThrough } = props;
+    const {
+      db,
+      key,
+      command,
+      execution,
+      commitWithRecovery,
+      builds,
+      replayThrough,
+    } = props;
+
+    // 1 — A finalized command belongs to replay, even on its original release.
     if (command.serviceName !== key.serviceName) {
       return yield* makeZerospinError('service-command-owner-mismatch');
     }
@@ -65,6 +86,9 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     ) {
       return yield* makeZerospinError('service-execution-gap');
     }
+
+    // 2 — Look up the exact output before resolving any current declarations.
+    // A missing result cannot justify running the program again.
     if (
       command.serviceIndex <= readServiceMaterializationHead(db).serviceIndex
     ) {
@@ -75,10 +99,16 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
         command,
       });
     }
+
+    // 3 — Catch-up takes the same execution permit. Await it before entering
+    // the critical section and leave this pending position to the original.
     yield* Effect.promise(() => replayThrough(command.serviceIndex - 1)).pipe(
       Effect.flatMap(readRpcEnvelope),
     );
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
+
+    // 4 — Only a fresh original needs build selection. A missing execution
+    // authority cannot fall back to a different build.
     const committed = yield* execution.withPermits(1)(
       Effect.gen(function* () {
         if (
@@ -88,7 +118,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
           return;
         }
         let serviceRelease: IAnyServiceRelease;
-        if (props.builds === undefined) {
+        if (builds === undefined) {
           const system = yield* System;
           const registry = yield* getByKeyOrThrow({
             record: system.services,
@@ -115,7 +145,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
                 cause: String(cause),
               }),
           });
-          const build = props.builds.get(buildId);
+          const build = builds.get(buildId);
           if (build === undefined) {
             return yield* makeZerospinError(
               'service-execution-build-unavailable',
@@ -125,13 +155,16 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
         }
         return yield* materializeCommandTx(db, {
           row: command,
+          commitWithRecovery,
           serviceRelease,
           key,
           mode: 'original',
         }).pipe(Effect.provideContext(context));
       }),
     );
-    // Publication can already have deleted the local outbox. Recovery RPC stays outside the permit.
+
+    // 5 — Publication may have removed the outbox row. Read ServiceVersionChain
+    // outside the permit if the local result has already moved.
     if (committed === undefined) {
       return yield* readEvaluatedCommand({
         db,

@@ -6,7 +6,7 @@ import * as Effect from 'effect/Effect';
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { IResourceBranchCursor } from '../../resourceBranch/resourceBranch.js';
-import { readAggregateEnrollment } from '../enrollAggregateRelease.js';
+import { readAggregateEnrollment } from '../readAggregateEnrollment.js';
 
 export const readAggregateBranchPage = Effect.fn(
   'AggregateChain.readAggregateBranchPage',

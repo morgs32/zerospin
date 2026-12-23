@@ -1,4 +1,3 @@
-import { getSelectedAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -47,23 +46,21 @@ export class ServiceAgentVersionChain extends makeMigratableDORepo(
   readonly #nodeFanout = makeAgentNodeFanout({
     RpcTarget,
     managedRuntime: this.#config.managedRuntime,
-    runInvocation: runWorkerInvocation,
     encodeRpcOutcome: makeWorkerRpcEnvelope,
-    background: promise => this.ctx.waitUntil(promise),
     db: this.db,
     key: this.key,
     recoveryRegistry: this.recoveryRegistry,
     enabled: () => {
-      const registry =
-        this.#config.system.serviceAgents[this.key.serviceName]?.[
+      const agent =
+        this.#config.system.services[this.key.serviceName]?.agents?.[
           this.key.agentName
         ];
-      const agent = getSelectedAgentRelease(registry);
       return (
         agent?.serviceVersion === this.key.serviceVersion &&
         agent.agentVersion === this.key.agentVersion
       );
     },
+    readTip: () => readServiceHistoryCheckpoint(this.db).serviceIndex,
     readPage: page =>
       Effect.sync(() => {
         const checkpoint = readServiceHistoryCheckpoint(this.db);
@@ -107,7 +104,7 @@ export class ServiceAgentVersionChain extends makeMigratableDORepo(
           this.db,
           checkpoint,
           genesisDispositionChainHash(),
-        ),
+        ).pipe(this.repoAlarms.commitWithRecovery),
       ),
     );
   }
@@ -116,25 +113,13 @@ export class ServiceAgentVersionChain extends makeMigratableDORepo(
     return this.#nodeFanout;
   }
 
-  override onRepoStartup() {
-    return this.#nodeFanout.wake();
-  }
-
   appendExposedCommands(
     props: Omit<Parameters<typeof appendExposedCommands>[1], 'key'>,
   ) {
     return this.#config.managedRuntime.runPromise(
-      Effect.gen({ self: this }, function* () {
-        yield* this.#nodeFanout.producerLease;
-        return yield* appendExposedCommands(this.db, {
-          ...props,
-          key: this.key,
-        });
-      }).pipe(
-        Effect.asVoid,
-        Effect.ensuring(this.#nodeFanout.wake().pipe(Effect.exit)),
-        Effect.scoped,
-        effect => makeWorkerRpcEnvelope(effect),
+      appendExposedCommands(this.db, { ...props, key: this.key }).pipe(
+        this.repoAlarms.commitWithRecovery,
+        makeWorkerRpcEnvelope,
       ),
     );
   }

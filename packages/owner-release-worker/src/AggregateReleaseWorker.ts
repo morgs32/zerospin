@@ -202,6 +202,15 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.executeAggregateQuery(...args));
     }
 
+    async checkAggregateSessionAccess(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['checkAggregateSessionAccess']
+      >
+    ): ReturnType<IAggregateOperations['checkAggregateSessionAccess']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.checkSessionAccess(...args));
+    }
+
     async authorizeAggregateSession(
       ...[key, ...args]: Parameters<
         IAggregateOperations['authorizeAggregateSession']

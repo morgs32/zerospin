@@ -6,10 +6,7 @@ import * as Effect from 'effect/Effect';
 
 import { aggregateAgentVersionChainDbConfig } from './aggregateAgentVersionChainDbConfig.js';
 
-/** Only evaluated commands after the imported checkpoint produce selected changes. */
-export const readAggregateAgentPage = Effect.fn(
-  'AggregateAgentVersionChain.readPage',
-)(function* (db: IDb, page: { afterIndex: number; maxIndex?: number }) {
+export function readAggregateAgentTip(db: IDb) {
   const { exposedCommands, initialCheckpoint } =
     aggregateAgentVersionChainDbConfig.schema;
   const latest = db
@@ -17,10 +14,19 @@ export const readAggregateAgentPage = Effect.fn(
     .from(exposedCommands)
     .orderBy(desc(exposedCommands.aggregateIndex))
     .get();
-  const lastIndex =
+  return (
     latest?.index ??
     db.select().from(initialCheckpoint).get()?.caughtUpThrough ??
-    0;
+    0
+  );
+}
+
+/** Only evaluated commands after the imported checkpoint produce selected changes. */
+export const readAggregateAgentPage = Effect.fn(
+  'AggregateAgentVersionChain.readPage',
+)(function* (db: IDb, page: { afterIndex: number; maxIndex?: number }) {
+  const { exposedCommands } = aggregateAgentVersionChainDbConfig.schema;
+  const lastIndex = readAggregateAgentTip(db);
   const through = Math.min(page.maxIndex ?? lastIndex, lastIndex);
   const rows = db
     .select()

@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import * as SchemaIssue from 'effect/SchemaIssue';
 import { isEqual } from 'es-toolkit';
 
+import { requireSessionAccess } from '../../AggregateChain/sessionAccess.js';
 import { AggregateSessionApi } from '../../AggregateSessionApi/AggregateSessionApi.js';
 import { AggregateSessionApiFailure } from '../../AggregateSessionApi/AggregateSessionApiFailure/AggregateSessionApiFailure.js';
 import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js';
@@ -20,12 +21,20 @@ import { Initialized } from '../Initialized.js';
 const RequestShape = Schema.Struct({
   sessionName: Schema.String,
   aggregateSessionLock: Schema.Unknown,
+  expectedUserId: Schema.optionalKey(Schema.NonEmptyString),
   expectedClaims: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Unknown),
   ),
 });
 
-/** Open the named session after checking the authenticated Actor and session lock. */
+/*
+ * Check current access before issuing an Actor capability.
+ * The returned capability keeps the verified identity and checked lock.
+ *
+ * 1. Match the request to the authenticated Actor.
+ * 2. Authorize the session on the addressed Aggregate release.
+ * 3. Check current access before issuing AggregateSessionApi.
+ */
 export const openSession = rpcMethod({
   name: 'AggregateAccessApi.openSession',
   schema: Schema.Struct({
@@ -47,10 +56,19 @@ export const openSession = rpcMethod({
   },
 })(
   function* (validated) {
-    const { sessionName, aggregateSessionLock, expectedClaims } = validated;
+    // 1 — Expected claims detect a changed identity. They never supply the identity.
+    const {
+      sessionName,
+      aggregateSessionLock,
+      expectedUserId,
+      expectedClaims,
+    } = validated;
     const access = yield* Initialized;
     const { claims, actorName, actorVersion } = access;
-    if (expectedClaims !== undefined && !isEqual(expectedClaims, claims)) {
+    if (
+      (expectedUserId !== undefined && expectedUserId !== claims.userId) ||
+      (expectedClaims !== undefined && !isEqual(expectedClaims, claims))
+    ) {
       return yield* makeZerospinError({
         code: 'session-claims-mismatch',
         message: 'Expected claims do not match authenticated session claims',
@@ -69,6 +87,8 @@ export const openSession = rpcMethod({
         }),
       );
     }
+
+    // 2 — Keep the instance and release fixed while the Actor runs its policy.
     const { aggregateId } = claims;
     yield* requireDevelopmentSystemReady();
     const aggregateRepo = yield* (yield* AggregateVersionRepos).getRepo({
@@ -88,17 +108,22 @@ export const openSession = rpcMethod({
         claims,
       }),
     ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
-    return {
-      aggregateVersion: access.aggregateVersion,
+
+    // 3 — The capability retains the policy declaration, never a decision.
+    const session = {
+      systemId: getInstanceSystemId(),
       aggregateId,
       aggregateName: access.aggregateName,
-      claims,
+      aggregateVersion: access.aggregateVersion,
       actorName,
+      claims,
+      sessionAccess: sessionSpec.sessionAccess,
       actorVersion,
       aggregateSessionLock: sessionSpec.aggregateSessionLock,
       sessionName,
-      systemId: getInstanceSystemId(),
     };
+    yield* requireSessionAccess(session);
+    return session;
   },
   {
     onSuccess: state => new AggregateSessionApi(state),

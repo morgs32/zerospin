@@ -44,7 +44,14 @@ export function readBranchImport(db: IDb): {
   };
 }
 
-/** Stage each page with its cursor. A unique field or foreign key may span pages. */
+/**
+ * AggregateVersionRepo and ServiceVersionRepo import predecessor resources
+ * inside the startup gate. Only the final page carries a materialization head.
+ *
+ * 1. Check the expected cursor.
+ * 2. Stage changes and install the final state.
+ * 3. Save progress in the same transaction.
+ */
 export function importBranchPage(
   db: IDb,
   models: IAnyModels,
@@ -53,6 +60,7 @@ export function importBranchPage(
   indexColumn: AnySQLiteColumn<{ data: number }>,
 ) {
   db.transaction(tx => {
+    // 1 — A delayed page must never overwrite a later page or a completed import.
     const progress = readBranchImport(tx);
     if (
       progress.checkpoint !== null ||
@@ -60,6 +68,9 @@ export function importBranchPage(
     ) {
       return;
     }
+
+    // 2 — One command may span pages. A unique value may move between rows,
+    // and a referenced resource can arrive after its dependent.
     stageResourceChanges(tx, models, page.rows);
     const checkpoint = page.checkpoint;
     if (checkpoint !== null) {
@@ -69,6 +80,9 @@ export function importBranchPage(
         .where(isNotNull(resourceChangeIndex.pendingResource))
         .run();
     }
+
+    // 3 — The last page may contain only the checkpoint. Keep the previous
+    // resource cursor in that case so recovery sees both facts together.
     const last = page.rows.at(-1) ?? expectedCursor;
     const state = {
       lastIndex: last?.lastIndex ?? null,

@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,8 +10,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
+import {
+  publishedGroup,
+  registryState,
+  tarballIntegrity,
+  waitForTarballs,
+} from './alpha-registry.mjs';
 import {
   compareAlphaVersions,
   readReleaseGroup,
@@ -48,10 +52,7 @@ function tarballPath(name) {
 }
 
 function integrity(name) {
-  const digest = createHash('sha512')
-    .update(readFileSync(tarballPath(name)))
-    .digest('base64');
-  return `sha512-${digest}`;
+  return tarballIntegrity(readFileSync(tarballPath(name)));
 }
 
 function validatePackedManifest(name) {
@@ -87,13 +88,15 @@ function pack() {
   const changes = execFileSync('git', ['status', '--porcelain'], {
     encoding: 'utf8',
   });
-  if (changes)
+  if (changes) {
     throw new Error(
       `Pack from a clean checkout of the tested commit.\n${changes}`,
     );
+  }
   mkdirSync(artifacts, { recursive: true });
-  if (readdirSync(artifacts).length)
+  if (readdirSync(artifacts).length) {
     throw new Error(`Pack requires an empty artifact directory: ${artifacts}`);
+  }
   const packages = group.packages.map(({ name, path }) => {
     execFileSync('pnpm', ['pack', '--out', tarballPath(name)], {
       cwd: path,
@@ -125,29 +128,11 @@ function readArtifacts() {
     release.packages.map(pkg => [pkg.name, pkg.integrity]),
   );
   for (const { name } of group.packages) {
-    if (integrity(name) !== packages.get(name))
+    if (integrity(name) !== packages.get(name)) {
       throw new Error(`Artifact integrity mismatch for ${name}@${version}.`);
+    }
   }
   return release.packages;
-}
-
-async function registryState({ name, integrity: expected }) {
-  const url = new URL(name.replace('/', '%2f'), registry);
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (response.status === 404) return { name, exists: false, tags: {} };
-  if (!response.ok)
-    throw new Error(`Cannot read ${url}: HTTP ${response.status}.`);
-  const metadata = await response.json();
-  const published = metadata.versions[version];
-  if (published && published.dist?.integrity !== expected) {
-    throw new Error(
-      `Registry integrity mismatch for ${name}@${version}. Prepare a fresh group version.`,
-    );
-  }
-  return { name, exists: Boolean(published), tags: metadata['dist-tags'] };
 }
 
 // npm checks the current project's devEngines even for an explicit tarball.
@@ -168,9 +153,11 @@ function npm(args, cwd = artifacts) {
 }
 
 async function stage(packages) {
-  const members = await Promise.all(packages.map(registryState));
-  for (const [index, { name, exists }] of members.entries()) {
-    if (exists) {
+  const members = await Promise.all(
+    packages.map(pkg => registryState(registry, version, pkg)),
+  );
+  for (const [index, { name, dist }] of members.entries()) {
+    if (dist) {
       console.log(`Verified existing ${name}@${version}`);
       continue;
     }
@@ -185,40 +172,19 @@ async function stage(packages) {
       ]);
     } catch (error) {
       // A concurrent retry or lost response can leave the intended bytes published.
-      if (!(await registryState(packages[index])).exists) throw error;
+      if (!(await registryState(registry, version, packages[index])).dist) {
+        throw error;
+      }
       console.log(`Confirmed ${name}@${version} after npm publish failed`);
     }
   }
 }
 
-// Allow 15 minutes of propagation waits after publication or tag updates.
-async function publishedGroup(packages, confirmAlpha = false) {
-  for (let attempt = 0; ; attempt++) {
-    const members = await Promise.all(packages.map(registryState));
-    const pending = members.filter(
-      member =>
-        !member.exists || (confirmAlpha && member.tags.alpha !== version),
-    );
-    if (!pending.length) return members;
-    const details = pending
-      .map(({ name, exists, tags }) =>
-        exists
-          ? name + '@alpha resolves to ' + (tags.alpha ?? 'no version')
-          : name + '@' + version + ' is missing',
-      )
-      .join(', ');
-    if (attempt === 30) {
-      throw new Error(
-        'Registry readback timed out for ' + version + ': ' + details,
-      );
-    }
-    console.log('Waiting for npm propagation: ' + details);
-    await delay(30_000);
-  }
-}
-
 async function verify(packages) {
-  await publishedGroup(packages);
+  await waitForTarballs(registry, version, packages);
+  console.log(
+    `Verified all ${packages.length} tarball downloads for ${version}.`,
+  );
   const temp = relative(process.cwd(), realpathSync(tmpdir()));
   if (temp !== '..' && !temp.startsWith(`..${sep}`)) {
     throw new Error(
@@ -263,7 +229,7 @@ async function verify(packages) {
 // The workflow holds the shared alpha promotion lock from this first registry read
 // through readback. A partial promotion on even one package fences older retries.
 async function promote(packages) {
-  const members = await publishedGroup(packages);
+  const members = await publishedGroup(registry, version, packages);
   const newer = members.find(
     ({ tags }) => tags.alpha && compareAlphaVersions(tags.alpha, version) > 0,
   );
@@ -274,17 +240,19 @@ async function promote(packages) {
     return;
   }
   for (const { name, tags } of members) {
-    if (tags.alpha !== version)
+    if (tags.alpha !== version) {
       npm(['dist-tag', 'add', `${name}@${version}`, 'alpha']);
+    }
   }
-  const confirmed = await publishedGroup(packages, true);
+  const confirmed = await publishedGroup(registry, version, packages, true);
   for (const { name } of confirmed) {
     console.log(`${name}@alpha = ${version}`);
   }
 }
 
-if (operation === 'pack') pack();
-else {
+if (operation === 'pack') {
+  pack();
+} else {
   const packages = readArtifacts();
   if (operation === 'stage') await stage(packages);
   if (operation === 'verify') await verify(packages);

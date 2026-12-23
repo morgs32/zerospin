@@ -6,27 +6,19 @@ order: 10
 
 ## Reuse the owner Chain across releases
 
-Adding or promoting an owner release keeps the same owner Chain when the
-System identity, owner identity, bindings, and framework storage are compatible.
-`AggregateChain` is keyed by `systemId`, Aggregate name, and Aggregate ID.
-`ServiceChain` is keyed by `systemId` and Service name. Each release has its
-own VersionRepo and VersionChain and materializes its models by replaying the
-shared retained command history.
+An Aggregate instance keeps one `AggregateChain` for its `systemId`,
+Aggregate name and Aggregate ID. A Service keeps one `ServiceChain` for its
+`systemId` and Service name. Adding a compatible release gives it its own
+VersionRepo and VersionChain. Clients still address exact releases.
 
-When `AggregateChain` first enrolls an Aggregate release for an instance, it
-records how far it has admitted commands. If it has admitted through 10, the
-release gets positions 1–10 from its named predecessor and receives positions
-11 onward from `AggregateChain`. With `branchFrom`, it inherits the
-predecessor's command-derived resources and evaluated history through 10.
-Both releases must bind the same model names and versions. Later originals can be admitted while the branch imports, and execute after it acknowledges that checkpoint. With `rebuildFrom`, it evaluates those
-inputs itself. If the predecessor has published only through 8, the new release
-waits for positions 9–10 to publish. Releases enrolled together for the same
-instance use the same admitted position.
-
-For a Service, register V10 beside canonical V9 and verify V10 can publish
-its evaluated history. When V10 becomes `canonical`, `ServiceChain` continues
-reading its adopted prefix from V9 until V10 publishes through the boundary.
-Original execution and browser sessions follow their own exact release bindings.
+Suppose Aggregate V9 has materialized through command 8 when V10 enrolls at 10.
+With `rebuildFrom`, V10 evaluates commands through 10, waiting for missing
+predecessor history. With `branchFrom`, V10 imports resources and inherits
+evaluated history through the checkpoint on the **final resource page**.
+If that page reports 12, the next position is 13. Starting again at 11
+would apply changes already present in the imported resources.
+See [version history](/handbook/version-history) for how the Chains publish
+and compact history while new commands arrive.
 
 If you are also changing framework versions, check storage compatibility for
 that version jump before deploying. [Deployment storage preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout)
@@ -37,10 +29,10 @@ Models, contracts, actors, aggregate releases, and service releases each have ex
 
 Register owner versions explicitly in `makeSystem`. Browser session definitions bind an exact owner version and actor version; command occurrences retain exact contract versions. A backend and browser built from incompatible declarations can disagree on payload, result, or selected resource shape even when a package name still matches.
 
-Session locks carry the session name, Actor or Agent name/version, and selected
+Session locks carry the session name, Actor name/version, and selected
 model and contract names/versions. Their owner release is bound by the surrounding
 request. They contain no schema documents; the addressed AggregateVersionRepo or
-ServiceAccessApi resolves its canonical declarations and validates the selected
+ServiceVersionRepo resolves its canonical declarations and validates the selected
 versions. The browser storage identity follows those names, versions, and
 selections. Advance the declaration version when its shape or behavior changes;
 reusing a version no longer gains an additional structural mismatch check from
@@ -75,18 +67,16 @@ contract identity does require its actual predecessor lineage and the adapters
 needed by the releases that continue supporting that contract.
 
 After validating the candidate, update the intended consumers' exact release
-bindings. A Service can adopt a different published history by selecting a
-new `canonical` release. Review that change separately from consumer adoption.
+bindings. Deploying a new release leaves existing clients bound to their
+original release until they adopt the new one.
 
-To retire an old release, omit it from `releases` and deploy the new SystemSpec.
-First check remaining sessions, recorded cross-owner destinations, pending
-external work and retained source declarations. Keep an Aggregate release
-registered while another registered release names it as a predecessor.
-Historical contracts and Actors must remain executable wherever retained
-commands still need them. Existing storage survives release omission.
+Removing a declaration from a candidate does not erase earlier accepted
+declarations or retire a release. `SystemRepo.retireRelease` checks uses and
+executable dependencies before marking an owner release retired. Keep the
+releases that consumers, pending work and retained history still require.
 
 See [contract-support refusals](/handbook/releases-and-systems#contract-support-refusals)
-and the [promotion and retirement sequence](#add-and-validate-consider-promotion-or-retirement).
+and the [adoption and retirement sequence](#adopt-and-retire-a-release).
 
 ## Upgrade domain declarations explicitly
 
@@ -121,9 +111,7 @@ branches. The emitting release interprets its retained observation before
 admitting an ordinary command. Evolve the admitted payload with ordinary
 contract upgrades and adapters. [External work](/handbook/external-work)
 
-## Add and validate; consider promotion or retirement
-
-Service promotion changes which release supplies adopted history.
+## Adopt and retire a release
 
 Contract versions and owner release versions are separate. Updating `createUser`
 from contract 1 to contract 2 requires an upgrade edge. An owner release that
@@ -133,9 +121,8 @@ release that previously selected contract 1 automatically.
 1. Finish the model, ordinary-contract, and external-contract upgrades before
    calling `makeSystem`. Preserve each predecessor and the declarations needed
    to decode retained admitted commands.
-2. Add the new release alongside the existing releases. For an Aggregate, name
-   the predecessor with `branchFrom` or `rebuildFrom`. For a Service, keep the
-   existing `canonical` selection while validating the candidate. Keep existing
+2. Add the new release alongside existing releases. Name the Aggregate or
+   Service predecessor with `branchFrom` or `rebuildFrom`. Keep existing
    invocation and session bindings until the candidate is ready.
 3. Materialize the new release against the retained history and inspect its
    outcomes, progress, and application invariants. Verify payload adaptation for ordinary commands, including admitted external
@@ -153,16 +140,12 @@ release that previously selected contract 1 automatically.
    Do not treat successful SystemSpec acceptance as evidence of this check.
 4. Adopt the validated release in the intended exact browser and command
    bindings. Verify original execution and replay on the existing storage.
-   To promote a Service, verify the candidate can supply the adopted prefix
-   before changing `canonical`.
-5. Review old-release retirement separately from adoption or promotion.
-   Omit a release only when its required historical contracts, Actors, external
-   continuations, predecessor references, session bindings, pending work, and
-   history obligations remain supported.
+5. Review retirement separately. Check exact consumers, branch and rebuild
+   dependencies, pending invocations and pinned reads. Account for browser
+   sessions with unsent commands before withdrawing an executable release.
 
-`makeSystem` checks Aggregate predecessor references and the Service
-`canonical` selection. Verify retained replay and retirement eligibility after
-SystemSpec acceptance. See
+`makeSystem` checks the declared predecessor graph. Verify retained replay
+and retirement eligibility after SystemSpec acceptance. See
 [releases and systems](/handbook/releases-and-systems#build-the-system-registry).
 
 ## Replace browser bundles before removing an Aggregate release

@@ -162,6 +162,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       actorVersion: VersionSchema,
       userId: Schema.String,
     }),
+    readTip: () => this.#readHead()?.aggregateIndex ?? 0,
     readPage: page => this.#readPage(page),
     openReceiver: (key, source) =>
       getLocalAggregateActorVersionRepo({ key }).pipe(
@@ -179,7 +180,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       enrollActorFromImportedCheckpoint({
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
-        fanout: this.#actorVersionChainFanout,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         insertSubscriber: (actorName, userId, acknowledgedAggregateIndex) =>
           this.db
             .insert(this.schema.actorVersionChainFanoutSubscribers)
@@ -207,45 +208,48 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     return this.#actorVersionChainFanout;
   }
 
-  readonly #agentVersionChainFanout: Pick<
-    IFanoutQueue,
-    'name' | 'producerLease' | 'wake'
-  > = makeFanoutQueue({
-    RpcTarget,
-    managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-    runInvocation: runWorkerInvocation,
-    background: promise => this.ctx.waitUntil(promise),
-    encodeRpcOutcome: makeWorkerRpcEnvelope,
-    concurrency: 100,
-    name: 'agentVersionChainFanout',
-    db: this.db,
-    key: this.key,
-    recoveryRegistry: this.recoveryRegistry,
-    subscriberTable: this.schema.agentVersionChainFanoutSubscribers,
-    subscriberIdentityColumns: {
-      agentName: this.schema.agentVersionChainFanoutSubscribers.agentName,
-      agentVersion: this.schema.agentVersionChainFanoutSubscribers.agentVersion,
-    },
-    subscriberIndexColumn:
-      this.schema.agentVersionChainFanoutSubscribers.acknowledgedAggregateIndex,
-    subscriberIdentityFromKey: ({
-      agentName,
-      agentVersion,
-    }: typeof AggregateAgentProjectionKeySchema.Type) =>
-      Effect.succeed({ agentName, agentVersion }),
-    subscriberKeyFromIdentity: identity =>
-      Effect.succeed({ ...this.key, ...identity }),
-    subscriberKeySchema: AggregateAgentProjectionKeySchema,
-    readPage: page => this.#readPage(page),
-    openReceiver: ({ aggregateId, agentName, agentVersion }) =>
-      Effect.succeed({
-        receive: (page: IFanoutDelivery<IEvaluatedAggregateCommand>) =>
-          this.env.INSTANCE_ROUTER.deliverAggregateAgentProjection(
-            { aggregateId, agentName, agentVersion },
-            page,
-          ),
-      }),
-  });
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    makeFanoutQueue({
+      RpcTarget,
+      managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
+      runInvocation: runWorkerInvocation,
+      background: promise => this.ctx.waitUntil(promise),
+      encodeRpcOutcome: makeWorkerRpcEnvelope,
+      concurrency: 100,
+      name: 'agentVersionChainFanout',
+      db: this.db,
+      key: this.key,
+      recoveryRegistry: this.recoveryRegistry,
+      subscriberTable: this.schema.agentVersionChainFanoutSubscribers,
+      subscriberIdentityColumns: {
+        agentName: this.schema.agentVersionChainFanoutSubscribers.agentName,
+        agentVersion:
+          this.schema.agentVersionChainFanoutSubscribers.agentVersion,
+      },
+      subscriberIndexColumn:
+        this.schema.agentVersionChainFanoutSubscribers
+          .acknowledgedAggregateIndex,
+      subscriberIdentityFromKey: ({
+        agentName,
+        agentVersion,
+      }: typeof AggregateAgentProjectionKeySchema.Type) =>
+        Effect.succeed({ agentName, agentVersion }),
+      subscriberKeyFromIdentity: identity =>
+        Effect.succeed({ ...this.key, ...identity }),
+      subscriberKeySchema: AggregateAgentProjectionKeySchema,
+      readTip: () => this.#readHead()?.aggregateIndex ?? 0,
+      readPage: page => this.#readPage(page),
+      openReceiver: ({ aggregateId, agentName, agentVersion }) =>
+        Effect.succeed({
+          receive: (page: IFanoutDelivery<IEvaluatedAggregateCommand>) =>
+            this.env.INSTANCE_ROUTER.deliverAggregateAgentProjection(
+              { aggregateId, agentName, agentVersion },
+              page,
+            ),
+        }),
+    });
+  }
 
   retireAgentSubscription(agent: typeof AgentSubscription.Type) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -254,6 +258,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         this.schema.retiredAgentSubscriptions,
         this.schema.agentVersionChainFanoutSubscribers,
         agent,
+        this.repoAlarms.commitWithRecovery,
       ).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -265,7 +270,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       enrollAgentFromImportedCheckpoint({
         db: this.db,
         retirements: this.schema.retiredAgentSubscriptions,
-        fanout: this.#agentVersionChainFanout,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
         enrollment,
         insert: (tx, agent, acknowledgedAggregateIndex) =>
           tx
@@ -377,10 +382,20 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     });
   }
 
+  /*
+   * AggregateVersionChain routes one publication across Archive ranges.
+   * The caller still owns the logical head after these writes.
+   *
+   * 1. Select the range for the next position.
+   * 2. Handle a definite capacity refusal.
+   * 3. Advance only after a successful write.
+   */
   #appendToArchives(fresh: readonly IEvaluatedAggregateCommand[]) {
     return Effect.gen({ self: this }, function* () {
       let remaining = fresh;
       while (remaining.length > 0) {
+        // 1 — A previous attempt may already have committed a successor route.
+        // Split at that boundary before sending the next batch.
         const first = remaining[0]!;
         const range = this.#archiveRange(first.aggregateIndex);
         const commands = remaining.filter(
@@ -401,6 +416,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             onFailure: error => ({ _tag: 'Failure' as const, error }),
           }),
         );
+
+        // 2 — Only a valid full-Archive reply identifies a safe split. Persist
+        // the new route and retry the same offset in case the page spans it.
         if (
           result._tag === 'Failure' &&
           result.error.code === 'aggregate-version-archive-full'
@@ -436,6 +454,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           });
           continue;
         }
+
+        // 3 — An uncertain reply leaves this batch eligible for exact redelivery.
+        // A new route here could give one position two physical owners.
         if (result._tag === 'Failure') return yield* Effect.fail(result.error);
         remaining = remaining.slice(commands.length);
       }
@@ -443,7 +464,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   }
 
   override onRepoStartup() {
-    return Effect.gen({ self: this }, function* () {
+    return Effect.sync(() => {
       this.db.transaction(tx => {
         const createdHead = tx
           .insert(historyHead)
@@ -462,8 +483,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           .onConflictDoNothing()
           .run();
       });
-      yield* this.recoveryRegistry.hold(this.#actorVersionChainFanout.name);
-      yield* this.recoveryRegistry.hold(this.#agentVersionChainFanout.name);
     });
   }
 
@@ -475,19 +494,28 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         db: this.db,
         key: this.key,
         checkpoint,
-        actorFanout: this.#actorVersionChainFanout,
-        agentFanout: this.#agentVersionChainFanout,
-      }).pipe(Effect.scoped, this.#append.withPermits(1), effect =>
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
+      }).pipe(this.#append.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );
   }
 
+  /*
+   * AggregateVersionChain publishes a page to Actor and Agent subscribers
+   * only after AggregateVersionArchive holds the entire fresh suffix.
+   *
+   * 1. Validate the publication request.
+   * 2. Compare retries with immutable history.
+   * 3. Validate and persist the fresh suffix.
+   * 4. Expose the new head to subscribers.
+   */
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedAggregateCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
+        // 1 — A new branch needs an inherited head before the first local append.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             commands: Schema.Array(
@@ -522,8 +550,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             extra: { retryable: true },
           });
         }
-        yield* this.#actorVersionChainFanout.producerLease;
-        yield* this.#agentVersionChainFanout.producerLease;
+
+        // 2 — Serializing comparison with append keeps two overlapping retries
+        // from claiming different content for the next index.
         const head = this.#readHead()?.aggregateIndex ?? 0;
         let previousIndex = 0;
         for (const command of commands) {
@@ -542,6 +571,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             }
           }
         }
+
+        // 3 — Validate the whole suffix before any Archive can commit part of it.
+        // A retry can encounter durable rows above the published head.
         const fresh = commands.filter(command => command.aggregateIndex > head);
         const last = fresh.at(-1);
         if (last === undefined) return;
@@ -551,24 +583,27 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           aggregateRelease,
         });
         yield* this.#appendToArchives(fresh);
-        const published = this.db.transaction(tx =>
-          tx
-            .update(historyHead)
-            .set({
-              aggregateIndex: last.aggregateIndex,
-              commandId: last.id,
-              dispositionChainHash: last.dispositionChainHash,
-            })
-            .where(eq(historyHead.singletonId, 1))
-            .returning({ aggregateIndex: historyHead.aggregateIndex })
-            .get(),
-        );
+
+        // 4 — Arm recovery before committing the head. Only this acknowledgement
+        // lets AggregateVersionRepo remove the pending page.
+        const published = yield* Effect.sync(() =>
+          this.db.transaction(tx =>
+            tx
+              .update(historyHead)
+              .set({
+                aggregateIndex: last.aggregateIndex,
+                commandId: last.id,
+                dispositionChainHash: last.dispositionChainHash,
+              })
+              .where(eq(historyHead.singletonId, 1))
+              .returning({ aggregateIndex: historyHead.aggregateIndex })
+              .get(),
+          ),
+        ).pipe(this.repoAlarms.commitWithRecovery);
         if (published === undefined) {
           return yield* makeZerospinError('aggregate-history-missing');
         }
-        yield* this.#actorVersionChainFanout.wake().pipe(Effect.exit);
-        yield* this.#agentVersionChainFanout.wake().pipe(Effect.exit);
-      }).pipe(Effect.scoped, this.#append.withPermits(1), effect =>
+      }).pipe(this.#append.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );

@@ -3,6 +3,7 @@ import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
+import * as Schedule from 'effect/Schedule';
 
 import { createAggregateSessionWebSocketTicketForAuthentication } from '../createAggregateSessionWebSocketTicket.ts';
 import { fetchAggregateSessionSnapshot } from '../fetchAggregateSessionSnapshot.ts';
@@ -81,13 +82,21 @@ export const aggregateNodeNetwork = (
         throw error;
       });
     },
-    snapshot: async (nodeId: string | null) => {
+    snapshot: async (nodeId: string) => {
       const snapshot = await runNodeNetwork(
         fetchAggregateSessionSnapshot({
           ...common,
           aggregateSessionLock: request.lock,
           nodeId,
-        }),
+          expectedClaims: boundClaims,
+        }).pipe(
+          // Wait for the Actor projection to reach its initial checkpoint.
+          Effect.retry({
+            times: 12,
+            schedule: Schedule.spaced(250),
+            while: error => error.code === 'actor-initializing',
+          }),
+        ),
         { endpoint: request.apiUrl, operation: 'getSnapshot' },
       );
       if (
@@ -104,13 +113,14 @@ export const aggregateNodeNetwork = (
       }
       return snapshot;
     },
-    ticketProgram: () =>
+    ticketProgram: (expectedUserId?: string) =>
       nodeNetworkProgram(
         createAggregateSessionWebSocketTicketForAuthentication({
           ...request,
           authentication,
           aggregateSessionLock: request.lock,
           boundClaims,
+          expectedUserId,
         }),
         { endpoint: request.apiUrl, operation: 'createWebSocketTicket' },
       ),

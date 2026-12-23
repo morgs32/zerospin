@@ -19,12 +19,13 @@ import { replayAggregateSocketCommands } from './replayAggregateSocketCommands.j
 export const onMessage = makeFn('AggregateSessionChain.onMessage')(
   function* (props: {
     connection: Connection<IAggregateSessionConnectionState>;
+    isCurrent: () => boolean;
     message: WSMessage;
     history: AggregateActorHistory;
     db: IDb;
     key: Extract<IAggregateProjectionKey, { actorName: string }>;
   }) {
-    const { connection, message, db, key } = props;
+    const { connection, message, db, key, isCurrent, history } = props;
     const stateRequired = () => {
       try {
         connection.send(
@@ -54,6 +55,7 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
       connectionId: connection.id,
       admission,
     }).pipe(Effect.result);
+    if (!isCurrent()) return;
     if (Result.isFailure(decodedCapabilities)) {
       yield* Effect.logError(
         'Retained aggregate socket admission is invalid',
@@ -70,6 +72,7 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
     const decoded = yield* Schema.decodeUnknownEffect(
       Schema.fromJsonString(AggregateSocketClientMessageSchema),
     )(message, { onExcessProperty: 'error' }).pipe(Effect.result);
+    if (!isCurrent()) return;
     if (Result.isFailure(decoded)) {
       disposeConnection({
         db,
@@ -100,12 +103,12 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
         claims: admission.claims,
         sessionName: admission.sessionName,
       };
-      connection.setState(replayAdmission);
       yield* replayAggregateSocketCommands({
         connection,
         admission: replayAdmission,
         capabilities,
-        history: props.history,
+        isCurrent,
+        history,
         resume: request,
         db,
         key,
@@ -118,6 +121,7 @@ export const onMessage = makeFn('AggregateSessionChain.onMessage')(
         connection,
         admission,
         capabilities,
+        isCurrent,
         command: request.command,
         db,
         key,

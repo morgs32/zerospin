@@ -1,62 +1,42 @@
-/* oxlint-disable react-hooks/rules-of-hooks -- Effect Context service use is not a React hook. */
 import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
 
 import { PurchaseQuoteResult } from '../../../purchaseQuote';
-import { productV1 } from '../../../services/marketplace/models/product/ProductV1';
-import { ShoppingSystemApi } from '../../../ShoppingSystemApi';
+import { marketplaceServiceReleaseV1 } from '../../../services/marketplace/marketplaceServiceReleaseV1';
 
 import { applyPurchaseQuoteV1 } from './applyPurchaseQuoteV1';
 import { getExternalPurchaseQuoteDefinitionV1 } from './getExternalPurchaseQuoteDefinitionV1';
 import { quotePurchase } from './utils/quotePurchase';
 
-const marketplaceDb = sdk.makeQueryDbVersion({
-  models: { product: productV1 },
-});
-
 export const getExternalPurchaseQuoteV1 =
   sdk.makeAggregateExternalContractRelease(
     getExternalPurchaseQuoteDefinitionV1,
     {
-      request: ({ payload: { snapshot } }) =>
-        Effect.gen(function* () {
-          const acquireApi = yield* ShoppingSystemApi;
-          const api = yield* acquireApi;
-          const products = yield* api
-            .executeServiceQuery({
-              serviceName: 'marketplace',
-              serviceVersion: 1,
-              query: marketplaceDb.findMany(productV1, {
-                where: {
-                  id: {
-                    in: [
-                      ...new Set(snapshot.items.map(item => item.productId)),
-                    ],
-                  },
-                },
-              }),
-            })
+      serviceApis: {
+        marketplace: {
+          release: marketplaceServiceReleaseV1,
+          methods: ['findQuoteProducts'],
+        },
+      },
+      request: Effect.fn('getExternalPurchaseQuoteV1.request')(
+        function* (props) {
+          const {
+            payload: { snapshot },
+            serviceApis,
+          } = props;
+          const productIds = [
+            ...new Set(snapshot.items.map(item => item.productId)),
+          ];
+          const products = yield* serviceApis.marketplace
+            .findQuoteProducts({ productIds })
             .pipe(
               Effect.retry({
                 times: 2,
                 schedule: Schedule.spaced('250 millis'),
-                while: failure =>
-                  failure.code === 'rpc-selection-failed' ||
-                  failure.code === 'rpc-invocation-failed' ||
-                  failure.code === 'rpc-invalid-response',
+                while: failure => failure.code === 'service-api-read-failed',
               }),
-              Effect.mapError(failure =>
-                sdk.isZerospinError(failure)
-                  ? failure
-                  : sdk.makeZerospinError({
-                      code: failure.code,
-                      message: failure.message,
-                      status: failure.status,
-                      extra: failure.extra,
-                    }),
-              ),
             );
           return yield* Schema.decodeUnknownEffect(PurchaseQuoteResult)(
             quotePurchase({ snapshot, products }),
@@ -69,7 +49,8 @@ export const getExternalPurchaseQuoteV1 =
               }),
             ),
           );
-        }),
+        },
+      ),
       onSuccess: {
         contract: applyPurchaseQuoteV1,
         payload: ({ payload, response }) => ({

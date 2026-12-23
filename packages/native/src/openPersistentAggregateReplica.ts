@@ -6,6 +6,7 @@ import type { IAnyAggregateSessionDefinition } from '@zerospin/core/aggregateSes
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import { validateDbSchema } from '@zerospin/core/drizzle/provisionDb/validateDbSchema';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
@@ -20,18 +21,26 @@ import { isEqual } from 'es-toolkit';
 
 import type { IAggregateNativeNodeOwner } from './openAggregateNativeNodeOwner.ts';
 import { openNativeSqlite } from './openNativeSqlite.ts';
+import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage.ts';
 
 /** Bind the initialized Node before opening its exact-key fixed replica storage. */
 export const openPersistentAggregateReplica = Effect.fn(
   'openPersistentAggregateReplica',
-)(function* (props: {
-  sessionDefinition: IAnyAggregateSessionDefinition;
-  claims: Readonly<Record<string, unknown>>;
-  storageVersion: 11 | 12;
-  owner: Pick<IAggregateNativeNodeOwner, 'node' | 'definition' | 'key'>;
-  signal: AbortSignal;
-}) {
-  const { sessionDefinition, claims, owner, signal } = props;
+)(function* (
+  props: {
+    sessionDefinition: IAnyAggregateSessionDefinition;
+    claims: Readonly<Record<string, unknown>>;
+    owner: Pick<IAggregateNativeNodeOwner, 'node' | 'definition' | 'key'>;
+    signal: AbortSignal;
+  } & (
+    | { storageVersion: 11 }
+    | {
+        storageVersion: typeof connectedNativeReplicaVersion;
+        owner: Pick<IAggregateNativeNodeOwner, 'replicaDbConfig'>;
+      }
+  ),
+) {
+  const { sessionDefinition, claims, owner, signal, storageVersion } = props;
   const models = sessionDefinition.models;
   const lock = makeAggregateSessionSpec(sessionDefinition).aggregateSessionLock;
   const snapshot = yield* Effect.promise(() => owner.node.snapshot());
@@ -55,10 +64,13 @@ export const openPersistentAggregateReplica = Effect.fn(
     );
   }
   assertSessionClaims(claims, identity.claims);
-  const dbConfig = makeResourceDbConfig({
-    models,
-    otherTables: aggregateSessionRepoDbConfig.tables,
-  });
+  const dbConfig =
+    storageVersion === connectedNativeReplicaVersion
+      ? owner.replicaDbConfig
+      : makeResourceDbConfig({
+          models,
+          otherTables: aggregateSessionRepoDbConfig.tables,
+        });
   const client = yield* Effect.acquireRelease(
     Effect.sync(() => openNativeSqlite(`session_${owner.key}`)),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
@@ -69,7 +81,7 @@ export const openPersistentAggregateReplica = Effect.fn(
   const tables = db.values<[string]>(
     sql`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`,
   );
-  if (tables.length > 0 && version !== props.storageVersion) {
+  if (tables.length > 0 && version !== storageVersion) {
     return yield* Effect.fail(
       makeZerospinError('native-session-storage-reset-required'),
     );
@@ -99,9 +111,15 @@ export const openPersistentAggregateReplica = Effect.fn(
       : yield* Schema.decodeUnknownEffect(makeAbbreviationIdSchema('sesn'))(
           retained.sessionId,
         );
-  yield* provisionDb({ db, definition: dbConfig.definition });
+  // Existing Connected files must match the preflight. Provisioning can create
+  // missing indexes and is only valid here for an empty Connected replica.
+  if (storageVersion === connectedNativeReplicaVersion && tables.length > 0) {
+    yield* validateDbSchema(db, { definition: dbConfig.definition });
+  } else {
+    yield* provisionDb({ db, definition: dbConfig.definition });
+  }
   if (tables.length === 0) {
-    db.run(sql.raw(`PRAGMA user_version = ${props.storageVersion}`));
+    db.run(sql.raw(`PRAGMA user_version = ${storageVersion}`));
   }
   const readPending = makeAggregatePendingReader({ db });
   return {

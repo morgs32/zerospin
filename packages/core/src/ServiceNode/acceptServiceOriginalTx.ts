@@ -1,12 +1,11 @@
-import {
-  makeNodeCommandInputConflictError,
-  makeZerospinError,
-} from '@zerospin/error';
-import { and, eq } from 'drizzle-orm';
+import { makeZerospinError } from '@zerospin/error';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
+import { isEqual } from 'es-toolkit';
 
+import type { IContractRelease } from '../contracts/types.ts';
+import { assertNodeCommandPayload } from '../Node/assertNodeCommandPayload.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
-import type { INodeRetention } from '../Node/NodeCommandCoverage.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
 
 import { hasServiceNodeCheckpoint } from './hasServiceNodeCheckpoint.ts';
@@ -19,49 +18,58 @@ import {
 } from './serviceNodeTables.ts';
 import type { IServiceNodeCommand, IServiceNodeDefinition } from './types.ts';
 
-/** Compare exact retries before current admission, then atomically append immutable input. */
+/*
+ * Retain a session submission in ServiceNode before any execution reply.
+ * 1. Recover an exact retry on the same producer.
+ * 2. Check new input against the bound session and contract.
+ * 3. Allocate append and producer positions with the original.
+ */
 export async function acceptServiceOriginalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IServiceNodeTables;
   definition: IServiceNodeDefinition;
   command: IServiceNodeCommand;
+  release: IContractRelease | undefined;
   blockedWork(): boolean;
   expectedNodeId?: string;
-}): Promise<INodeRetention> {
+}) {
   const nodeTables = props.nodeTables ?? serviceNodeTables;
   const serviceNodeCommands = nodeTables.commands;
-  const { db, definition, blockedWork, expectedNodeId, command } = props;
+  const { db, definition, blockedWork, expectedNodeId, command, release } =
+    props;
+
+  // 1 — A tab can lose its reply after commit. Recover the same allocation
+  // even when the Node has since stopped accepting new work.
   const metadata = await readServiceNodeMetadata(db, nodeTables);
   if (expectedNodeId !== undefined && metadata.nodeId !== expectedNodeId) {
     throw makeZerospinError('outbox-source-replaced');
   }
-  const retained = await db
+  if (metadata.sessionKey !== (await sessionKey(definition.identity))) {
+    throw makeZerospinError('node-storage-identity-mismatch');
+  }
+  const [original] = await db
     .select()
     .from(serviceNodeCommands)
     .where(
       and(
+        isNotNull(serviceNodeCommands.pushIndex),
         eq(serviceNodeCommands.sessionId, command.sessionId),
         eq(serviceNodeCommands.sessionIndex, command.sessionIndex),
       ),
     )
-    .orderBy(serviceNodeCommands.nodeIndex);
-  if (retained.length > 0) {
-    const original = retained.find(row => row.pushIndex !== null);
-    if (original === undefined) throw makeNodeCommandInputConflictError();
+    .limit(1);
+  if (original) {
     const retainedCommand = readServiceNodeCommand(
       original,
       metadata.nodeId,
       definition,
     );
     assertSameNodeCommand(retainedCommand, command);
-    return {
-      sessionId: command.sessionId,
-      sessionIndex: command.sessionIndex,
-      pushIndex: original.pushIndex!,
-      nodeId: metadata.nodeId,
-      nodeIndex: original.nodeIndex,
-    };
+    return { original: retainedCommand, appended: false };
   }
+
+  // 2 — The Service binding supplies the claims and contract version on retry.
+  // Retaining another identity's command would change its meaning on read.
   if (command.nodeId !== null) {
     throw makeZerospinError('session-snapshot-acknowledged-command-missing');
   }
@@ -74,8 +82,7 @@ export async function acceptServiceOriginalTx(props: {
     command.actorName !== identity.actorName ||
     command.actorVersion !== identity.actorVersion ||
     command.sessionName !== identity.sessionName ||
-    (await sessionKey({ ...identity, claims: command.claims })) !==
-      (await sessionKey(identity))
+    !isEqual(command.claims, identity.claims)
   ) {
     throw makeZerospinError({ code: 'node-command-identity-mismatch' });
   }
@@ -88,6 +95,10 @@ export async function acceptServiceOriginalTx(props: {
   ) {
     throw makeZerospinError('node-command-contract-mismatch');
   }
+
+  assertNodeCommandPayload(release, command);
+
+  // 3 — Finals also consume nodeIndex. Only originals advance pushIndex.
   const indexes = await readServiceNodeIndexes(db, nodeTables);
   const nodeIndex = indexes.nodeIndex + 1;
   const pushIndex = indexes.pushIndex + 1;
@@ -101,20 +112,20 @@ export async function acceptServiceOriginalTx(props: {
   ) {
     throw makeZerospinError({ code: 'node-index-invalid' });
   }
-  await db.insert(serviceNodeCommands).values({
-    sessionId: command.sessionId,
-    sessionIndex: command.sessionIndex,
-    commandName: command.commandName,
-    payload: command.payload,
-    stagingOutcome: command.stagingOutcome,
-    nodeIndex,
-    pushIndex,
-  });
+  const [inserted] = await db
+    .insert(serviceNodeCommands)
+    .values({
+      sessionId: command.sessionId,
+      sessionIndex: command.sessionIndex,
+      commandName: command.commandName,
+      payload: command.payload,
+      stagingOutcome: command.stagingOutcome,
+      nodeIndex,
+      pushIndex,
+    })
+    .returning();
   return {
-    sessionId: command.sessionId,
-    sessionIndex: command.sessionIndex,
-    nodeId: metadata.nodeId,
-    nodeIndex,
-    pushIndex,
+    original: readServiceNodeCommand(inserted!, metadata.nodeId, definition),
+    appended: true,
   };
 }

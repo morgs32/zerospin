@@ -80,8 +80,10 @@ export function replayAggregateCommandTx(
           )
         : undefined;
     const payload = yield* decodeAndAdaptPayload(contract, { command });
+    const models = getAggregateSessionModels(definition);
     return yield* replayOptimisticCommandTx({
       tx,
+      models,
       contract,
       appliedAt: stagedAt,
       evaluate: tx =>
@@ -93,10 +95,7 @@ export function replayAggregateCommandTx(
           });
           return yield* evaluatePreparedContract(
             invocation,
-            makeContractReadDb({
-              db: tx,
-              models: getAggregateSessionModels(definition),
-            }),
+            makeContractReadDb({ db: tx, models }),
           );
         }),
     });

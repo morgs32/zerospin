@@ -9,11 +9,21 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import { fenceTransaction } from '../fenceTransaction.ts';
+import { makeRowObservation } from '../rowChanges.ts';
 import type { IDb, IDbConfig, ITx } from '../types.ts';
 
 let inTxAlready = false;
 
-/** Define a synchronous transaction program receiving its transaction directly. */
+/**
+ * makeTx runs an Effect inside the database's synchronous transaction. The database
+ * must see a throw to roll back even when the program reports failure through an
+ * Exit.
+ *
+ * 1. Capture the caller's Effect context.
+ * 2. Fence the transaction and run the program.
+ * 3. Roll back failures and publish committed changes.
+ * 4. Return the result to the caller.
+ */
 export function makeTx(name: string) {
   return function <
     CONFIG extends IDbConfig,
@@ -47,6 +57,9 @@ export function makeTx(name: string) {
         ITransactionError,
         ITransactionServices
       > {
+
+        // 1 — Run the generator with the same services even though SQLite calls it
+        // synchronously.
         const body = (tx: ITx<CONFIG>) =>
           Effect.gen(() => program(tx, ...args));
         const context =
@@ -57,12 +70,19 @@ export function makeTx(name: string) {
           | undefined;
         const exit = yield* Effect.try({
           try: () => {
+
+            // 2 — Nested work uses a savepoint. Closing the handle on suspension
+            // prevents a resumed fiber from writing outside this transaction.
             if (inTxAlready) {
               throw new Error('nested-transaction-not-allowed');
             }
             try {
-              return db.transaction(nativeTx => {
-                const transaction = fenceTransaction(nativeTx);
+              const observer = makeRowObservation(db);
+              const result = db.transaction(nativeTx => {
+                const transaction = fenceTransaction(
+                  nativeTx,
+                  observer?.collect(nativeTx),
+                );
                 inTxAlready = true;
                 try {
                   const exit = runSynchronousExit(
@@ -70,6 +90,9 @@ export function makeTx(name: string) {
                     Effect.runSyncExitWith(context),
                     transaction.close,
                   );
+
+                  // 3 — Keep the full Exit across SQL rollback. Only a successful
+                  // return from db.transaction reaches the row observers.
                   if (Exit.isFailure(exit)) {
                     transaction.close();
                     captured = exit;
@@ -83,6 +106,8 @@ export function makeTx(name: string) {
                   inTxAlready = false;
                 }
               });
+              observer?.publish();
+              return result;
             } catch (cause) {
               // Only the exact sentinel can turn a completed rollback into a result.
               if (cause === rollback && captured !== undefined) return captured;
@@ -104,6 +129,9 @@ export function makeTx(name: string) {
             });
           },
         });
+
+        // 4 — A database error has already failed Effect.try. A captured program
+        // failure still owns its original Cause.
         if (Exit.isSuccess(exit)) return exit.value;
         // SQL rollback succeeded: propagate every execution reason unchanged.
         return yield* Effect.failCause(exit.cause);

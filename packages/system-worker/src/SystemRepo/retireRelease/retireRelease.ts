@@ -67,12 +67,21 @@ const decideRetirementTx = makeTx('SystemRepo.decideRetirementTx')(function* (
   return { status: 'retired', release };
 });
 
-/** Leave admission open during owner inspections. Only the final decision writes the marker. */
+/**
+ * SystemRepo keeps admission open while consulting release users. Only the final
+ * synchronous decision can mark the release retired.
+ *
+ * 1. Identify an accepted release.
+ * 2. Inspect registered uses.
+ * 3. Decide against the current registrations.
+ */
 export const retireRelease = Effect.fn('SystemRepo.retireRelease')(function* (
   db: IDb<typeof systemRepoDbConfig>,
   storage: Pick<DurableObjectStorage, 'kv' | 'transactionSync'>,
   input: IOwnerRelease,
 ) {
+  // 1 — Retrying a committed retirement must still succeed when the current
+  // deployment omits the release.
   const release = yield* Schema.decodeUnknownEffect(OwnerReleaseSchema)(input, {
     onExcessProperty: 'error',
   }).pipe(
@@ -89,12 +98,17 @@ export const retireRelease = Effect.fn('SystemRepo.retireRelease')(function* (
     return yield* makeZerospinError('owner-release-not-accepted');
   }
 
+  // 2 — Owner inspection can cross an RPC boundary. Keep the observations keyed by
+  // registration while new work can still arrive.
   const observations = new Map<string, IReleaseUseBlocker>();
   let registrations = registeredReleaseUses(kv, release);
   while (true) {
     for (const blocker of yield* reconcileReleaseUse(storage, registrations)) {
       observations.set(releaseUseKey(blocker), blocker);
     }
+
+    // 3 — Recheck executable dependencies in the decision transaction. A
+    // registration that appeared during inspection requires another pass.
     const decision = yield* decideRetirementTx(db, kv, release, observations);
     if (!('uninspected' in decision)) return decision;
     registrations = decision.uninspected;

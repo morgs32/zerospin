@@ -3,7 +3,6 @@
   "include": ["files", "exports", "types"],
   "ignore": [
     "vendor/**",
-    "wiki/**",
     "**/*.config.{js,cjs,mjs,ts,tsx}",
     ".agents/skills/**",
     ".github/skills/**",

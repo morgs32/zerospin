@@ -48,19 +48,16 @@ import {
   AggregateApiGrantSchema,
   type IAggregateApiGrant,
 } from '../../system/aggregateApiGrants.ts';
+import {
+  AggregateRelease,
+  AggregateReleaseSchema,
+} from '../AggregateReleaseSchema.ts';
 import type {
   IAggregateRelease,
   IAggregateReleaseHistory,
   IAggregateReleaseIdentity,
   IAnyAggregateRelease,
 } from '../types.ts';
-
-class AggregateRelease {}
-
-export const AggregateReleaseSchema = Schema.declare(
-  (input: unknown): input is IAnyAggregateRelease =>
-    input instanceof AggregateRelease,
-);
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),

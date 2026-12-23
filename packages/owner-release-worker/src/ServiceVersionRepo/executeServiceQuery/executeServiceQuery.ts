@@ -15,8 +15,11 @@ import type * as Semaphore from 'effect/Semaphore';
 import type { ServiceVersionRepo } from '../ServiceVersionRepo.js';
 
 /**
- * 1. Resolve declared models from this owner's retained key.
- * 2. Compile and collect current committed positional rows synchronously under the permit.
+ * ServiceVersionRepo answers SystemApi reads from its current committed view.
+ * Reading does not advance replay.
+ *
+ * 1. Resolve the executable release.
+ * 2. Compile and read under the execution permit.
  */
 export const executeServiceQuery = makeFn(
   'ServiceVersionRepo.executeServiceQuery',
@@ -27,6 +30,9 @@ export const executeServiceQuery = makeFn(
   execution: Semaphore.Semaphore;
 }) {
   const { db, key, query, execution } = props;
+
+  // 1 — The retained Repo key selects the Service release. The caller's model
+  // descriptions cannot choose a different registry.
   const system = yield* System;
   const registry = yield* getByKeyOrThrow({
     record: system.services,
@@ -39,6 +45,8 @@ export const executeServiceQuery = makeFn(
     recordKind: 'listed versions',
   });
 
+  // 2 — Compile against the owner tables and return positional rows with their
+  // layout so the SDK can verify it before decoding.
   return yield* execution.withPermits(1)(
     Effect.try({
       try: () => {

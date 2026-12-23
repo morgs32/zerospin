@@ -1,8 +1,9 @@
 import { RUN_OWNER_OPERATION_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeServiceReleaseWorker } from '@zerospin/owner-release-worker/ServiceReleaseWorker';
 import { env } from 'cloudflare:workers';
-import { inventory, reservations } from 'original-artifact';
-import { retained } from 'retained-builds';
+
+import { inventory, reservations } from './original.mjs';
+import { retained } from './retained.mjs';
 
 const release =
   env.ZEROSPIN_OWNER_RELEASE.serviceName === 'reservations'

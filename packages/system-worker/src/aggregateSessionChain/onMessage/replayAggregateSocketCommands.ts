@@ -4,7 +4,6 @@ import type {
 } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
-import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
@@ -13,8 +12,11 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { AggregateActorHistory } from '../../AggregateActorVersionChain/AggregateActorHistory.js';
+import {
+  registerSessionNode,
+  requireProjectionSessionAccess,
+} from '../../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
-import { AggregateChains } from '../../repoServices/AggregateChains.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
 import type { IAggregateSessionConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
@@ -22,7 +24,15 @@ import { readNodeBrowserCommandPage } from '../getBrowserCommands/getBrowserComm
 import { validateNodeReplayPrefix } from '../getBrowserCommands/validateNodeReplay.js';
 import { readAggregateConnectionCapabilities } from '../readAggregateConnectionCapabilities.js';
 
-/** Replay immutable fixed segments asynchronously, then join live delivery in one synchronous turn. */
+/*
+ * Resume the Node's public and private Aggregate cursors. Replay owns the
+ * socket until it can join live broadcast without missing a publication.
+ *
+ * 1. Check the Node binding and retained checkpoint.
+ * 2. Prove private progress for this session.
+ * 3. Replay through one captured head at a time.
+ * 4. Recheck access and switch to live delivery.
+ */
 export const replayAggregateSocketCommands = makeFn(
   'AggregateSessionChain.replayAggregateSocketCommands',
 )(function* (props: {
@@ -32,13 +42,22 @@ export const replayAggregateSocketCommands = makeFn(
     { phase: 'awaiting-resume' }
   >;
   capabilities: IAggregateConnectionCapabilities;
+  isCurrent: () => boolean;
   resume: Extract<IAggregateSocketClientMessage, { type: 'resume' }>;
   history: AggregateActorHistory;
   db: IDb;
   key: Extract<IAggregateProjectionKey, { actorName: string }>;
 }) {
-  const { connection, admission, capabilities, resume, history, db, key } =
-    props;
+  const {
+    connection,
+    admission,
+    capabilities,
+    isCurrent,
+    resume,
+    history,
+    db,
+    key,
+  } = props;
   const system = yield* System;
   const stateRequired = (
     failure: Extract<IAggregateSocketServerMessage, { type: 'state-required' }>,
@@ -55,7 +74,8 @@ export const replayAggregateSocketCommands = makeFn(
       });
     }
   };
-  const currentCheckpoint = () => history.readHead();
+
+  // 1 — Claim the socket before awaiting policy or producer validation.
   if (
     admission.issuedNodeId !== null &&
     admission.issuedNodeId !== resume.nodeId
@@ -63,29 +83,23 @@ export const replayAggregateSocketCommands = makeFn(
     stateRequired({ type: 'state-required', reason: 'node-identity-mismatch' });
     return;
   }
-  if (env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true') {
-    const chains = yield* AggregateChains;
-    const chain = yield* chains.getRepo({
-      key: {
-        systemId: key.systemId,
-        aggregateId: key.aggregateId,
-        aggregateName: key.aggregateName,
-      },
+  const replaying = {
+    ...admission,
+    phase: 'replaying' as const,
+    nodeId: resume.nodeId,
+  };
+  connection.setState(replaying);
+  const isReplaying = () => isCurrent() && connection.state === replaying;
+  const check = requireProjectionSessionAccess({ system, key });
+  const actor =
+    system.aggregates[key.aggregateName]?.releases[key.aggregateVersion]
+      ?.actors[key.actorName];
+  if (env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' || actor?.sessionAccess) {
+    const registered = yield* registerSessionNode({
+      session: { ...key, ...admission },
+      node: { nodeId: resume.nodeId, create: false },
     });
-    const registered = yield* Effect.promise(() =>
-      chain.registerNode({
-        nodeId: resume.nodeId,
-        aggregateVersion: admission.aggregateVersion,
-        sessionName: admission.sessionName,
-        actorName: key.actorName,
-        actorVersion: key.actorVersion,
-        claims: admission.claims,
-        create: false,
-      }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (connection.readyState !== 1 || !isEqual(connection.state, admission)) {
-      return;
-    }
+    if (!isReplaying()) return;
     if (!registered) {
       stateRequired({
         type: 'state-required',
@@ -104,8 +118,10 @@ export const replayAggregateSocketCommands = makeFn(
           : Effect.fail(error),
       ),
     );
+  // An Archive read may resume after this connection was disposed or replaced.
+  if (!isReplaying()) return;
   const checkpoint = checkpointAtResume?.dispositionChainHash;
-  const current = currentCheckpoint();
+  const current = history.readHead();
   if (
     checkpoint !== resume.dispositionChainHash ||
     current.aggregateIndex < resume.aggregateIndex
@@ -122,36 +138,26 @@ export const replayAggregateSocketCommands = makeFn(
     });
     return;
   }
-  const readCurrentCapabilities = () =>
-    Effect.runSync(
-      readAggregateConnectionCapabilities({
-        db,
-        key,
-        connectionId: connection.id,
-        admission: connection.state,
-      }).pipe(Effect.provideService(System, system)),
+  const retainsCapabilities = () =>
+    isEqual(
+      capabilities,
+      Effect.runSync(
+        readAggregateConnectionCapabilities({
+          db,
+          key,
+          connectionId: connection.id,
+          admission: connection.state,
+        }).pipe(Effect.provideService(System, system)),
+      ),
     );
-  // The checkpoint lookup may have awaited an Archive after this connection was disposed.
-  if (
-    !isEqual(connection.state, admission) ||
-    readCurrentCapabilities() === null
-  ) {
+  if (!retainsCapabilities()) {
     stateRequired({
       type: 'state-required',
       reason: 'connection-state-invalid',
     });
     return;
   }
-  const replaying = {
-    ...admission,
-    phase: 'replaying' as const,
-    nodeId: resume.nodeId,
-  };
-  connection.setState(replaying);
-  const active = () =>
-    connection.readyState === 1 &&
-    isEqual(connection.state, replaying) &&
-    readCurrentCapabilities() !== null;
+  const active = () => isReplaying() && retainsCapabilities();
   let outcomeIndex = resume.outcomeIndex;
   let aggregateIndex = resume.aggregateIndex;
   let dispositionChainHash = resume.dispositionChainHash;
@@ -177,6 +183,8 @@ export const replayAggregateSocketCommands = makeFn(
       afterPushIndex: outcomeIndex,
     });
   };
+
+  // 2 — Public progress may already include a command whose private result is missing.
   yield* validateNodeReplayPrefix({
     db,
     key,
@@ -184,12 +192,14 @@ export const replayAggregateSocketCommands = makeFn(
     nodeId: resume.nodeId,
     afterAggregateIndex: aggregateIndex,
     afterPushIndex: outcomeIndex,
-    throughAggregateIndex: currentCheckpoint().aggregateIndex,
+    throughAggregateIndex: history.readHead().aggregateIndex,
     definition,
   });
+
+  // 3 — Use a fixed bound for both cursors, then repeat if a new tail appeared.
   for (;;) {
     if (!active()) return;
-    const boundary = currentCheckpoint();
+    const boundary = history.readHead();
     const resolvedThrough = yield* history.getResolvedThrough({
       nodeId: resume.nodeId,
       sessionName: admission.sessionName,
@@ -206,6 +216,8 @@ export const replayAggregateSocketCommands = makeFn(
       const beforeAggregate = aggregateIndex;
       const beforeOutcome = outcomeIndex;
       const page = yield* readPage(boundary.aggregateIndex);
+      // The immutable page may have crossed a removal while an Archive read awaited.
+      yield* check;
       if (!active()) return;
       for (const command of page.commands) {
         if (command.aggregateIndex <= aggregateIndex) continue;
@@ -227,25 +239,13 @@ export const replayAggregateSocketCommands = makeFn(
       }
       yield* Effect.yieldNow;
     }
+
+    // 4 — Even an empty replay must check access before joining live delivery.
+    yield* check;
     // No Archive RPC can interleave the final head check, completion frame and live marker.
     const live = yield* Effect.sync(() => {
       if (!active()) return true;
-      const capabilitiesNow = Effect.runSync(
-        readAggregateConnectionCapabilities({
-          db,
-          key,
-          connectionId: connection.id,
-          admission: connection.state,
-        }).pipe(Effect.provideService(System, system)),
-      );
-      if (capabilitiesNow === null) {
-        stateRequired({
-          type: 'state-required',
-          reason: 'connection-state-invalid',
-        });
-        return true;
-      }
-      if (!isEqual(currentCheckpoint(), boundary)) return false;
+      if (!isEqual(history.readHead(), boundary)) return false;
       if (
         aggregateIndex !== boundary.aggregateIndex ||
         dispositionChainHash !== boundary.dispositionChainHash
@@ -262,9 +262,13 @@ export const replayAggregateSocketCommands = makeFn(
       );
       connection.setState({
         ...admission,
+        // Progress updates keep this reference. A fresh resume must fence
+        // any delayed broadcast for the previous attachment, even on this socket.
+        claims: { ...admission.claims },
         phase: 'live',
         nodeId: resume.nodeId,
         admissionPushIndex: null,
+        deliveredThrough: aggregateIndex,
       });
       return true;
     });

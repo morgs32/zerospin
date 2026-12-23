@@ -13,15 +13,7 @@ export class ServiceAgentVersionChains extends Context.Service<
       Pick<
         ServiceAgentVersionChain,
         'getRepoTableRows' | 'appendExposedCommands' | 'getCheckpoint'
-      > & {
-        readonly nodeFanout: PromiseLike<
-          Disposable &
-            Pick<
-              ServiceAgentVersionChain['nodeFanout'],
-              'getPage' | 'subscribe'
-            >
-        >;
-      },
+      >,
       Effect.Error<ReturnType<typeof ServiceAgentVersionChain.getRepo>>
     >;
   }

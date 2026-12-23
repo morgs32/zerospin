@@ -9,7 +9,7 @@ import { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 
 import type { ICredentialsAdmission } from '../../browserSession/types.ts';
-import type { IServiceNodeUpgradeJournal } from '../recoverServiceTabJournal.ts';
+import type { IServiceTabJournal } from '../recoverServiceTabJournal.ts';
 import type { IServiceBrowserSessionApi } from '../ServiceBrowserSessionApi.ts';
 import type {
   IServiceSharedWorkerHost,
@@ -19,7 +19,7 @@ import type {
 type IAttachProps = {
   attachment: typeof ServiceAttachmentSchema.Type;
   admission: RpcStub<() => Promise<ICredentialsAdmission>>;
-  journalBootstrap?: RpcStub<IServiceNodeUpgradeJournal> | undefined;
+  journalBootstrap?: RpcStub<IServiceTabJournal> | undefined;
   recoveryNotice?:
     | RpcStub<(error: IZerospinErrorJson) => Promise<void>>
     | undefined;
@@ -55,7 +55,6 @@ export const attach: (props: IAttachProps) => IAttachResult = makeFn(
   } catch {
     /* Notification loss cannot fail attachment. */
   }
-  const journal = journalBootstrap?.dup();
   let retained = false;
   return yield* Effect.gen(function* () {
     const attached = yield* Effect.tryPromise({
@@ -67,7 +66,7 @@ export const attach: (props: IAttachProps) => IAttachResult = makeFn(
           notice === undefined
             ? undefined
             : error => Promise.resolve(notice(error)),
-          journal,
+          journalBootstrap,
         ),
       catch: error => {
         if (isZerospinError(error) && !('scope' in error)) return error;
@@ -88,7 +87,6 @@ export const attach: (props: IAttachProps) => IAttachResult = makeFn(
       try {
         provider[Symbol.dispose]();
         notice?.[Symbol.dispose]();
-        journal?.[Symbol.dispose]();
       } finally {
         connections.delete(close);
       }
@@ -103,7 +101,6 @@ export const attach: (props: IAttachProps) => IAttachResult = makeFn(
         if (!retained) {
           provider[Symbol.dispose]();
           notice?.[Symbol.dispose]();
-          journal?.[Symbol.dispose]();
         }
       }),
     ),

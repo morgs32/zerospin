@@ -3,6 +3,7 @@ import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { checkAgentSelections } from './registerSystemSpec/checkAgentSelections.js';
@@ -11,6 +12,7 @@ import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystem
 import { readCurrentSystemSpecHash } from './requireAcceptedSystemSpec.js';
 import { checkExecutableReleaseDependencies } from './retireRelease/readExecutableReleaseDependencies.js';
 import {
+  OwnerInitializationSchema,
   PENDING_OWNER_INITIALIZATION,
   type systemRepoDbConfig,
 } from './systemRepoDbConfig.js';
@@ -21,7 +23,16 @@ export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 
 export const SYSTEM_REPO_PREFLIGHT_PREFIX = 'SystemRepo catalog preflight: ';
 
-/** Reject invalid or incompatible retained specs before changing storage. */
+/**
+ * SystemRepo checks catalog compatibility on the serving read path before a
+ * candidate can provision storage. Rejection must leave the incumbent able to serve
+ * its retained releases.
+ *
+ * 1. Inspect the catalog layout.
+ * 2. Check both families' storage requirements.
+ * 3. Compare declarations and unfinished initialization.
+ * 4. Respect names across catalog pruning.
+ */
 export const preflightAcceptedSystemSpec = Effect.fn(
   'SystemRepo.preflightAcceptedSystemSpec',
 )(function* (props: {
@@ -32,6 +43,9 @@ export const preflightAcceptedSystemSpec = Effect.fn(
   hasServiceBranchStorage: boolean;
 }) {
   const { db, candidate } = props;
+
+  // 1 — An absent table needs no conversion. A populated layout without executable
+  // pins cannot identify the releases that own retained work.
   const columns = db.all<{ name: string }>(
     sql`PRAGMA table_info(acceptedSystemSpecs)`,
   );
@@ -46,6 +60,8 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     });
   }
 
+  // 2 — A declared owner can open its first Chain during rollout. Empty namespaces
+  // alone do not prove that its layout is compatible.
   const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(db);
   for (const spec of retained) {
     if (
@@ -72,6 +88,9 @@ export const preflightAcceptedSystemSpec = Effect.fn(
       });
     }
   }
+
+  // 3 — Compare against every retained version, then use the current selection to
+  // check Agent transitions and any unfinished installation.
   if (retained.length > 0) {
     const columns = db.all<{ name: string }>(
       sql`PRAGMA table_info(currentSystemSpec)`,
@@ -103,15 +122,13 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     const pending = props.kv.get(PENDING_OWNER_INITIALIZATION);
     if (
       pending !== undefined &&
-      pending !== currentHash &&
-      incumbent &&
-      (Object.keys(incumbent.aggregateAgents).length ||
-        Object.keys(incumbent.serviceAgents).length)
+      (!Schema.is(OwnerInitializationSchema)(pending) ||
+        pending.hash !== currentHash)
     ) {
       return yield* makeZerospinError({
         code: 'system-spec-invalid',
         message:
-          'Pending Agent initialization does not identify the current SystemSpec. Finish initialization on the serving deployment first.',
+          'Pending owner initialization does not identify the current SystemSpec. Finish initialization on the serving deployment first.',
       });
     }
     return {
@@ -120,6 +137,9 @@ export const preflightAcceptedSystemSpec = Effect.fn(
     };
   }
   // A pruned catalog can retain name reservations without any accepted snapshots.
+
+  // 4 — Even with no snapshots to compare, an earlier owner can still hold a name
+  // reservation.
   if (
     candidate &&
     Array.from(props.kv.list({ prefix: 'authoredName/', limit: 1 })).length > 0

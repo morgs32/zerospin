@@ -12,9 +12,13 @@ import { localDevelopmentHistory } from '@zerospin/browser/Node/selectDevelopmen
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
+import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import type { IAnyAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
+import { nodeProjectionDefinition } from '@zerospin/core/Node/nodeProjectionDefinition';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import type { INodeStatus } from '@zerospin/core/Node/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
@@ -31,16 +35,35 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   request: IAggregateNodeRequest;
   claims: Readonly<Record<string, unknown>>;
   configuration: IAggregateNativeConfiguration;
-  getCredentials?(): Promise<Readonly<Record<string, unknown>>>;
+  getCredentials: (() => Promise<Readonly<Record<string, unknown>>>) | null;
+  onSynchronizationBlocked(state: INodeStatus): void;
   signal: AbortSignal;
 }) {
-  const { sessionDefinition, request, claims, configuration, signal } = props;
+  const {
+    sessionDefinition,
+    request,
+    claims,
+    configuration,
+    getCredentials,
+    onSynchronizationBlocked,
+    signal,
+  } = props;
   const definition = yield* Effect.promise(() =>
     makeAggregateNodeDefinition(request, claims, configuration.aggregateId),
   );
   const key = yield* Effect.promise(() => sessionKey(definition.identity));
   if (signal.aborted) return yield* Effect.interrupt;
-  yield* Effect.promise(() => preflightConnectedNativeStorage(key));
+  const config = makeResourceDbConfig({
+    models: sessionDefinition.models,
+    otherTables: aggregateSessionRepoDbConfig.tables,
+  });
+  const replicaDbConfig = {
+    ...config,
+    definition: nodeProjectionDefinition(config.definition),
+  };
+  yield* Effect.promise(() =>
+    preflightConnectedNativeStorage(key, replicaDbConfig.definition),
+  );
   const client = yield* Effect.acquireRelease(
     Effect.sync(() => openNativeSqlite(`node_${key}`)),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
@@ -88,7 +111,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
         }
         const nodeId = local.metadata.nodeId;
         const snapshot = await awaitConnectionStep(
-          aggregateNodeNetwork(request, admission).snapshot(nodeId),
+          aggregateNodeNetwork(request, admission, claims).snapshot(nodeId),
           verifySignal,
         );
         if (signal.aborted || verifySignal.aborted) {
@@ -119,13 +142,28 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   });
   const unregister = authentication.register({}, async () => ({
     aggregateId: configuration.aggregateId,
-    credentials: props.getCredentials
-      ? await props.getCredentials()
+    credentials: getCredentials
+      ? await getCredentials()
       : configuration.credentials,
   }));
   yield* Effect.addFinalizer(() => Effect.sync(unregister));
   const synchronization = new AggregateNodeSynchronization(
-    node,
+    {
+      authenticated: node.authenticated.bind(node),
+      rejectAuthentication: node.rejectAuthentication.bind(node),
+      status: node.status.bind(node),
+      synchronizationProgress: node.synchronizationProgress.bind(node),
+      nextPush: node.nextPush.bind(node),
+      admitted: node.admitted.bind(node),
+      admissionRejected: node.admissionRejected.bind(node),
+      receiveCommand: node.receiveCommand.bind(node),
+      connectionState(state, error) {
+        node.connectionState(state, error);
+        // A terminal failure must cancel waiters even if an earlier allocation
+        // is still in flight. The subscription alone installs command evidence.
+        if (state === 'blocked') onSynchronizationBlocked(node.status());
+      },
+    },
     request,
     authentication,
     async send => {
@@ -192,7 +230,11 @@ export const openAggregateNativeNodeOwner = Effect.fn(
     let baseline = verified.snapshot;
     if (registration === 'registered') {
       const fresh = yield* Effect.tryPromise({
-        try: () => awaitConnectionStep(network.snapshot(null), signal),
+        try: () =>
+          awaitConnectionStep(
+            network.snapshot(initial.metadata.nodeId),
+            signal,
+          ),
         catch: error => error,
       });
       if (
@@ -207,7 +249,15 @@ export const openAggregateNativeNodeOwner = Effect.fn(
     yield* Effect.promise(() => node.initializeBaseline(baseline));
     yield* Effect.promise(() => node.authenticated(verified.identity));
   }
-  return { key, node, definition, authentication, synchronization, close };
+  return {
+    key,
+    node,
+    definition,
+    replicaDbConfig,
+    authentication,
+    synchronization,
+    close,
+  };
 });
 export type IAggregateNativeNodeOwner = Effect.Success<
   ReturnType<typeof openAggregateNativeNodeOwner>

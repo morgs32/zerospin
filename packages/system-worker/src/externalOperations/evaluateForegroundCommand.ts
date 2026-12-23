@@ -8,7 +8,14 @@ import type { IEvaluatedServiceOperation } from '../ServiceVersionChain/evaluate
 
 import type { IInvocationInspection } from './invocationStorage.js';
 
-/** A conflict interrupts sibling waits. Each release repo continues its durable work independently. */
+/**
+ * A direct command caller waits for the external descendants of its own operation
+ * tree. The owning Chains and VersionRepos retain their work independently of this
+ * wait.
+ *
+ * 1. Evaluate the parent and follow external children.
+ * 2. Bind the wait to the caller's lifetime.
+ */
 export function evaluateForegroundCommand<C, E, R, SE, SR>(
   command: C,
   evaluate: (command: C) => Effect.Effect<
@@ -33,6 +40,9 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
     command: C,
   ): Effect.Effect<ICommandOutcome, E | SE, R | SR> =>
     Effect.gen(function* () {
+      // 1 — Resolve siblings concurrently by parent ID and operation index. A
+      // conflict interrupts sibling waits while the successful result remains
+      // the parent's outcome.
       const evaluated = yield* evaluate(command);
       const external = evaluated.operations.filter(
         operation => operation.operationName === 'external',
@@ -54,6 +64,9 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
       );
       return evaluated.outcome;
     });
+
+  // 2 — Without a disconnect signal the tree runs to completion or failure.
+  // Otherwise release the reader whichever side wins.
   if (callerLifetime === undefined) return evaluateTree(command);
   return Effect.acquireUseRelease(
     Effect.sync(() => callerLifetime.getReader()),

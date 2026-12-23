@@ -167,15 +167,7 @@ const mentorV1 = {
   version: 1,
   authentication: { credentialsJsonSchema: {}, claimsJsonSchema: {} },
   exposedModels: {
-    roster: {
-      modelName: 'roster',
-      abbreviation: 'rst',
-      version: 1,
-      attributes: [],
-      attributesShape: {},
-      propertiesShape: { displayName: textProperty },
-      indexes: [],
-    },
+    roster: { ...rosterV1, propertiesShape: { displayName: textProperty } },
   },
   contracts: {},
   selections: {},
@@ -185,8 +177,7 @@ const mentorV2 = {
   version: 2,
   exposedModels: {
     roster: {
-      ...mentorV1.exposedModels.roster,
-      version: 2,
+      ...rosterV2,
       propertiesShape: { displayName: textProperty, email: textProperty },
     },
   },
@@ -258,6 +249,8 @@ export const filteringSystemSpec = {
     },
   },
   services: {},
-  aggregateAgents: {},
+  aggregateAgents: {
+    organization: { digestWorker: { aggregateVersion: 1, agentVersion: 1 } },
+  },
   serviceAgents: {},
 } satisfies ISystemSpec;

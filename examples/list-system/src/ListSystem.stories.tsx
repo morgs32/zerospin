@@ -15,7 +15,7 @@ import {
   makeAggregateSessionModelId,
   stageAggregateSessionCommand,
 } from '@zerospin/sdk/browser';
-import { userEvent, waitFor, within } from 'storybook/test';
+import { waitFor, within } from 'storybook/test';
 
 import { standalonePlay } from '../.storybook/standalonePlay';
 
@@ -135,15 +135,11 @@ export default meta;
 export const AddAndReopen: StoryObj<typeof meta> = {
   name: 'Add and reopen',
   tags: ['standalone-test'],
-  play: ({ canvasElement }) =>
+  play: ({ canvas, userEvent }) =>
     standalonePlay(async expect => {
-      const canvas = within(canvasElement);
-      const sessionReadyTimeout = { timeout: 15_000 };
-      const list = await canvas.findByRole(
-        'list',
-        { name: 'Items' },
-        sessionReadyTimeout,
-      );
+      const items = () =>
+        canvas.findByRole('list', { name: 'Items' }, { timeout: 15_000 });
+      const list = await items();
       await expect(canvas.getByText('No items yet.')).toBeVisible();
 
       await userEvent.type(
@@ -157,9 +153,7 @@ export const AddAndReopen: StoryObj<typeof meta> = {
         canvas.getByRole('button', { name: 'Reopen list' }),
       );
       await waitFor(() => expect(list).not.toBeInTheDocument());
-      const reopened = within(
-        await canvas.findByRole('list', { name: 'Items' }, sessionReadyTimeout),
-      );
+      const reopened = within(await items());
       await expect(await reopened.findByText('Milk')).toBeVisible();
       await expect(reopened.getAllByRole('listitem')).toHaveLength(1);
     }),

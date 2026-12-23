@@ -1,13 +1,9 @@
 import { receiveCommandRows } from '@zerospin/browser/AggregateNode/receiveCommandRows';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
-import { makeNodeCommandInterests } from '@zerospin/browser/Node/makeNodeCommandInterests';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
 import { makeSessionCommandHandoff } from '@zerospin/browser/outbox/makeSessionCommandHandoff';
-import {
-  makeAggregateReplicaReceiver,
-  type IAggregateReplicaReceiver,
-} from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
+import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { decodeRetainedAggregateSessionCommand } from '@zerospin/core/aggregateSession/decodeRetainedAggregateSessionCommand';
@@ -32,7 +28,14 @@ import { openAggregateNativeNodeOwner } from './openAggregateNativeNodeOwner.ts'
 import { openPersistentAggregateReplica } from './openPersistentAggregateReplica.ts';
 import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage.ts';
 
-/** One session lifetime owns both files, transport and handoff; Swift owns the directory lease. */
+/*
+ * Run a connected Aggregate session under Swift's directory lease.
+ * 1. Bind the configuration and cancellation lifetime.
+ * 2. Acquire Node and replica files for one identity.
+ * 3. Reconstruct handoff and failure observation from retained submissions.
+ * 4. Subscribe and install the first view before exposing controls.
+ * 5. Start synchronization or unwind a failed initialization.
+ */
 export async function makeNativeSession(props: {
   sessionDefinition: IAnyAggregateSessionDefinition;
   configuration: IAggregateNativeConfiguration;
@@ -40,12 +43,16 @@ export async function makeNativeSession(props: {
   getCredentials?(): Promise<Readonly<Record<string, unknown>>>;
   signal?: AbortSignal;
 }) {
+  // 1 — Invalid configuration must fail before opening either file.
   const { configuration, claims, request } =
     decodeAggregateNativeSessionInputs(props);
   const changed = props.changed.bind(props);
-  const { sessionDefinition, signal: sessionAbortSignal } = props;
+  const {
+    sessionDefinition,
+    signal: sessionAbortSignal,
+    getCredentials = null,
+  } = props;
   let disposed = false;
-  let suspended = false;
   let disposal: Promise<void> | undefined;
   let runtime: ReturnType<typeof makeSessionLifecycle<unknown, never>>;
   const session = makeAggregateSession({
@@ -67,7 +74,6 @@ export async function makeNativeSession(props: {
   const dispose = (): Promise<void> => {
     if (disposal !== undefined) return disposal;
     disposed = true;
-    suspended = true;
     disposal = runtime.dispose();
     return disposal;
   };
@@ -99,26 +105,13 @@ export async function makeNativeSession(props: {
             sessionAbortSignal?.removeEventListener('abort', abort),
           ),
         );
-        const owner = yield* openAggregateNativeNodeOwner({
-          request,
-          sessionDefinition,
-          claims,
-          configuration,
-          getCredentials: props.getCredentials,
-          signal,
-        });
-        const replica = yield* openPersistentAggregateReplica({
-          sessionDefinition,
-          storageVersion: connectedNativeReplicaVersion,
-          claims,
-          owner,
-          signal,
-        });
-        const { node, authentication, synchronization } = owner;
-        const active = () => !disposed && !suspended && !signal.aborted;
-        const checkActive = () => {
-          if (!active()) throw makeZerospinError('node-tab-detached');
-        };
+
+        // 2 — Preflight both files before writable access. The replica also checks
+        // the Node's identity and checkpoint before provisioning.
+        let attachment = new AbortController();
+        let subscription: { detach(): void } | undefined;
+        const active = () => !signal.aborted && !attachment.signal.aborted;
+        const isAttached = () => active() && subscription !== undefined;
         const originatingCommands = new Map<string, string>();
         const observer = makeSessionFailureObserver({
           isCurrent: active,
@@ -129,8 +122,31 @@ export async function makeNativeSession(props: {
               resolveSessionFailure(sessionDefinition, commandName, failure),
             ),
         });
-        let receiver: IAggregateReplicaReceiver<IAnyAggregateSessionDefinition>;
-        const interests = makeNodeCommandInterests<IAggregateNodeCommand>();
+        const owner = yield* openAggregateNativeNodeOwner({
+          request,
+          sessionDefinition,
+          claims,
+          configuration,
+          getCredentials,
+          signal,
+          onSynchronizationBlocked: state => {
+            // Command admission failures must follow their allocation through the subscription.
+            if (isAttached() && state.admissionRejection === null) {
+              observer.observeNodeState(state);
+            }
+          },
+        });
+        const replica = yield* openPersistentAggregateReplica({
+          sessionDefinition,
+          storageVersion: connectedNativeReplicaVersion,
+          claims,
+          owner,
+          signal,
+        });
+        const { node, authentication, synchronization } = owner;
+
+        // 3 — Ask the Node for coverage of every unresolved original. Only missing
+        // retention coordinates require another outbox delivery.
         const prepareCommand = (
           row: typeof replica.dbConfig.schema.commands.$inferSelect,
         ) =>
@@ -152,9 +168,11 @@ export async function makeNativeSession(props: {
           readPending: () => replica.readPending(true),
           prepare: prepareCommand,
           attachment: () => {
+            const attached = subscription;
             const state = session.store.getState();
             const expectedNodeId = state.nodeState?.nodeId;
             if (
+              attached === undefined ||
               !active() ||
               node.status().blockedWork ||
               state.initialized === null ||
@@ -162,45 +180,45 @@ export async function makeNativeSession(props: {
             ) {
               return null;
             }
+            const isCurrent = () =>
+              active() &&
+              subscription === attached &&
+              session.store.getState().nodeState?.nodeId === expectedNodeId;
+            const check = () => {
+              if (!isCurrent()) throw makeZerospinError('node-tab-detached');
+            };
             return {
-              isCurrent: () =>
-                active() &&
-                session.store.getState().nodeState?.nodeId === expectedNodeId,
+              isCurrent,
               subscriber: async () =>
                 makeOutboxSubscriber({
                   schema: Schema.toType(AggregateNodeCommandSchema),
-                  check: checkActive,
-                  receive: async rows => {
-                    interests.add(rows);
-                    const receipts = await receiveCommandRows({
+                  check,
+                  receive: rows =>
+                    receiveCommandRows({
                       rows,
                       expectedNodeId,
                       node,
-                      check: checkActive,
+                      check,
                       synchronization,
-                    });
-                    interests.retained(receipts);
-                    return receipts;
-                  },
+                    }),
                 }),
             };
           },
-          retainCoordinates: receipt => receiver.retainCoordinates(receipt),
           isActive: () => {
             const state = session.store.getState();
             return (
-              active() &&
+              isAttached() &&
               state.initialized !== null &&
               state.nodeState?.blockedWork !== true &&
               state.nodeState?.authentication !== 'signed-out'
             );
           },
           context: execution.runSync(Effect.context<unknown>()),
-          // Staging and reconstruction own eligibility; resuming delivery cannot rearm it.
+          // Resuming handoff must not rearm a reported command failure.
           originating: () => {},
           changed: () => {},
         });
-        receiver = yield* makeAggregateReplicaReceiver({
+        const receiver = yield* makeAggregateReplicaReceiver({
           session,
           sessionId: replica.sessionId,
           replica,
@@ -212,29 +230,36 @@ export async function makeNativeSession(props: {
           boundClaims: claims,
         });
         const publish = () => {
-          if (!active()) return;
+          // A terminal failure retires execution before publishing its cause.
+          if (
+            disposed ||
+            (!isAttached() && session.store.getState().status !== 'failed')
+          ) {
+            return;
+          }
           try {
             changed();
           } catch (error) {
             console.error('Cannot publish native session snapshot', error);
           }
         };
-        yield* Effect.acquireRelease(
-          Effect.sync(() => session.store.subscribe(publish)),
-          unsubscribe => Effect.sync(unsubscribe),
-        );
+        // SQLite notifies before the receiver publishes its checkpoint. Publish
+        // from the Session store after installation and from stage after commit.
         yield* Effect.acquireRelease(
           Effect.sync(() =>
-            replica.client.subscribeToTableChanges(() => {
-              if (active()) {
-                handoff.observe();
+            session.store.subscribe((state, previous) => {
+              if (
+                state.nodeState !== previous.nodeState ||
+                state.failure !== previous.failure ||
+                state.status !== previous.status
+              ) {
                 publish();
               }
             }),
           ),
           unsubscribe => Effect.sync(unsubscribe),
         );
-        // The final fence is newer than the replica client: accepted Node deliveries drain first.
+        // Drain Node deliveries before the replica client closes.
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
             const stopped = yield* Effect.exit(
@@ -251,14 +276,9 @@ export async function makeNativeSession(props: {
             }
           }),
         );
-        const initializeProjection = async () => {
-          await receiver.view(
-            await node.snapshot({
-              pendingCommands: recoveryRequests(),
-            }),
-          );
-          handoff.observe();
-        };
+
+        // 4 — The initial snapshot reconciles any Node commit that preceded
+        // shutdown. The same subscription owns all later allocations and finals.
         for (const row of replica.readPending()) {
           originatingCommands.set(
             sessionSubmissionKey({
@@ -268,77 +288,94 @@ export async function makeNativeSession(props: {
             row.commandName,
           );
         }
-        interests.add(recoveryRequests());
-        yield* Effect.promise(initializeProjection);
-        yield* Effect.acquireRelease(
-          Effect.promise(() =>
-            node.subscribe(
-              {},
-              {
-                view: async snapshot => {
-                  await receiver.view(snapshot);
-                  interests.acknowledge(snapshot.commandCoverage);
-                },
-                reset: async () => {
-                  interests.clear();
-                  await receiver.reset();
-                },
-                state: async state => receiver.state(state),
-              },
-              interests.read,
-            ),
-          ),
-          unsubscribe => Effect.sync(unsubscribe),
-        );
-        yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            session.store.subscribe((state, previous) => {
-              if (
-                state.failure === previous.failure &&
-                state.status === previous.status
-              ) {
-                return;
-              }
-              changed();
-            }),
-          ),
-          unsubscribe => Effect.sync(unsubscribe),
-        );
-        controls = {
-          snapshot: () =>
-            disposed || session.store.getState().status === 'failed'
-              ? {
-                  initialized: false,
-                  resources: {},
-                  node: null,
-                  failure:
-                    session.store.getState().failure === null
-                      ? null
-                      : prettyUnknownFailure(session.store.getState().failure),
+        const detach = () => {
+          attachment.abort(makeZerospinError('node-tab-detached'));
+          subscription?.detach();
+          subscription = undefined;
+          handoff.reset();
+        };
+        const subscribe = async (attaching: AbortSignal) => {
+          receiver.beginAttachment();
+          const attached = await node.subscribe(
+            {
+              sessionId: replica.sessionId,
+              requests: () => (attaching.aborted ? [] : recoveryRequests()),
+              view: async delivery => {
+                if (attaching.aborted) return;
+                const result = receiver.view(delivery);
+                if (result === 'gap' || attaching.aborted) return result;
+                // Installation releases covered waits first. Admission rejection
+                // blocks handoff of later edits that are still in the replica.
+                if (
+                  delivery.state.blockedWork &&
+                  delivery.state.admissionRejection !== null
+                ) {
+                  handoff.rejectPending(
+                    makeZerospinError('outbox-source-inactive'),
+                  );
                 }
-              : {
-                  initialized:
-                    active() && session.store.getState().initialized !== null,
-                  resources: mapValues(sessionDefinition.models, model =>
-                    replica.db
-                      .select()
-                      .from(model.drizzleSchema)
-                      .all()
-                      .map(row => makeResourceFromEncodedRow(row, model)),
-                  ),
-                  node: {
-                    ...session.store.getState().nodeState,
-                    ...node.status(),
-                    uncertainHandoffs: replica.readPending(true).length,
-                  },
-                  failure:
-                    session.store.getState().failure?.message ??
-                    node.status().failure?.message ??
-                    null,
-                },
+              },
+              reset: async options => {
+                if (!attaching.aborted) await receiver.reset(options);
+              },
+            },
+            attaching,
+          );
+          if (attaching.aborted) {
+            attached.detach();
+            throw makeZerospinError('node-tab-detached');
+          }
+          subscription = attached;
+          void attached.closed.then(end => {
+            if (!attaching.aborted && end._tag === 'Failed') {
+              session.reportFailure({ origin: 'session', error: end.cause });
+            }
+          });
+          handoff.observe();
+          publish();
+        };
+        // Abort an in-flight capture as well as detaching a ready subscription.
+        signal.addEventListener('abort', detach, { once: true });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => signal.removeEventListener('abort', detach)),
+        );
+        yield* Effect.promise(() => subscribe(attachment.signal));
+        controls = {
+          snapshot() {
+            const { status, initialized, nodeState, failure } =
+              session.store.getState();
+            if (disposed || status === 'failed') {
+              return {
+                initialized: false,
+                resources: {},
+                node: null,
+                failure:
+                  failure === null ? null : prettyUnknownFailure(failure),
+              };
+            }
+            // Live Node status can already contain a rejection for a later checkpoint.
+            return {
+              initialized: isAttached() && initialized !== null,
+              resources: mapValues(sessionDefinition.models, model =>
+                replica.db
+                  .select()
+                  .from(model.drizzleSchema)
+                  .all()
+                  .map(row => makeResourceFromEncodedRow(row, model)),
+              ),
+              node: {
+                ...nodeState,
+                uncertainHandoffs: replica.readPending(true).length,
+              },
+              failure: failure?.message ?? nodeState?.failure?.message ?? null,
+            };
+          },
           stage(contractName, payload) {
             assertNotFailed();
-            if (!active() || session.store.getState().initialized === null) {
+            if (
+              !isAttached() ||
+              session.store.getState().initialized === null
+            ) {
               throw makeZerospinError('native-session-unavailable');
             }
             const result = stageAggregateSessionCommand({
@@ -354,8 +391,8 @@ export async function makeNativeSession(props: {
                 contractName,
               );
               handoff.observe();
+              publish();
             }
-            publish();
             return result._tag === 'Failure'
               ? result
               : {
@@ -369,47 +406,71 @@ export async function makeNativeSession(props: {
           async resume() {
             assertNotFailed();
             if (disposed) throw makeZerospinError('native-session-disposed');
+            detach();
+            attachment = new AbortController();
+            const resuming = attachment.signal;
+            await synchronization.stop();
+            resuming.throwIfAborted();
             await authentication.resume(owner.definition.identity);
+            const verified = await authentication.authenticateFresh(resuming);
+            await node.authenticated(
+              verified.identity,
+              () => !resuming.aborted,
+            );
+            resuming.throwIfAborted();
             await synchronization.enable();
-            suspended = false;
-            await initializeProjection();
-            await synchronization.resume();
+            resuming.throwIfAborted();
+            await subscribe(resuming);
+            resuming.throwIfAborted();
+            await synchronization.resume(verified);
           },
           async suspend() {
             assertNotFailed();
-            suspended = true;
-            handoff.reset();
+            detach();
             await synchronization.stop();
           },
           async pushNow() {
             assertNotFailed();
-            if (!active()) {
+            if (!isAttached()) {
               throw makeZerospinError('native-session-unavailable');
             }
+            const pushing = attachment.signal;
             handoff.observe();
             for (const row of replica.readPending(true)) {
               await handoff.waitForRetention(row.sessionIndex);
+              // Suspension can follow installation before this continuation runs.
+              pushing.throwIfAborted();
             }
             return synchronization.push(true);
           },
           async clearAuthentication() {
             assertNotFailed();
-            suspended = true;
+            detach();
             try {
+              const { nodeState } = session.store.getState();
               session.store.setState({
                 status: 'initializing',
                 initialized: null,
+                nodeState: nodeState
+                  ? {
+                      ...nodeState,
+                      authentication: 'signed-out',
+                      blockedWork: true,
+                      admissionRejection: null,
+                    }
+                  : null,
               });
             } catch (error) {
               console.error('Cannot withhold native session capability', error);
             }
-            handoff.reset();
             authentication.clear();
             await synchronization.stop();
             await node.clearAuthentication();
           },
         };
-        handoff.observe();
+
+        // 5 — Local readiness can survive an unavailable connection. The Node
+        // reports synchronization state through its subscription.
         yield* Effect.promise(() =>
           synchronization.resume().catch(() => undefined),
         );

@@ -31,7 +31,6 @@ type IProps<
   onCommandStaged?: ((command: IAggregateNodeCommand) => void) | undefined;
 };
 
-/** Construct, evaluate, and retain local optimism in its owning transaction. */
 export function stageAggregateSessionCommandTx<
   CONTRACT extends IAggregateContractRelease,
 >(
@@ -45,9 +44,17 @@ export function stageAggregateSessionCommandTx<
   IContractFailure | IZerospinError<'drizzle-transaction-failed'>,
   Exclude<IInferContractExecutionRequirements<CONTRACT>, Scope.Scope>
 >;
+
+/*
+ * Retain staging in the Aggregate replica so its outbox can deliver the original.
+ * 1. Evaluate against the current optimistic graph.
+ * 2. Save the submission and its local result with the model writes.
+ * 3. Offer the committed original to the page journal.
+ */
 export function stageAggregateSessionCommandTx(db: IDb, props: IProps) {
   const { onCommandStaged, ...evaluation } = props;
   const execute = makeTx('stageAggregateSessionCommandTx')(function* (tx: ITx) {
+    // 1 — A refusal rolls back any speculative operations before allocating an index.
     const {
       contract,
       command,
@@ -56,6 +63,8 @@ export function stageAggregateSessionCommandTx(db: IDb, props: IProps) {
       inverseOperations,
       completedAt,
     } = yield* evaluateAggregateSessionCommandTx(tx, evaluation);
+
+    // 2 — The session owns this position. Node retention and Chain admission come later.
     const sessionIndex = yield* allocateAggregateSessionIndexTx(tx);
     const encodedInput = yield* encodeCommand({ contract, command });
     const encodedCommand = {
@@ -110,6 +119,8 @@ export function stageAggregateSessionCommandTx(db: IDb, props: IProps) {
       },
     };
   });
+
+  // 3 — Table observers may already have run when the journal callback starts.
   return execute(db).pipe(
     Effect.map(({ encodedOriginal, submission }) => {
       try {

@@ -2,10 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
+import type { IAvatarEnvironment } from '#avatar-api';
 import type { Plugin } from 'vite';
 import { getPlatformProxy } from 'wrangler';
-
-import type { IAvatarEnvironment } from '../src/avatarApi';
 
 export function avatarApiPlugin(): Plugin {
   return {
@@ -32,12 +31,17 @@ export function avatarApiPlugin(): Plugin {
           const { default: api } =
             await server.ssrLoadModule('/src/avatarApi.ts');
           const headers = new Headers();
-          for (let i = 0; i < req.rawHeaders.length; i += 2)
+          for (let i = 0; i < req.rawHeaders.length; i += 2) {
             headers.append(req.rawHeaders[i], req.rawHeaders[i + 1]);
+          }
+          const body = req.method === 'PUT' ? Readable.toWeb(req) : undefined;
+          if (body && !(body instanceof ReadableStream)) {
+            throw new TypeError('Expected a Web stream for the avatar upload.');
+          }
           const init = {
             method: req.method,
             headers,
-            body: req.method === 'PUT' ? Readable.toWeb(req) : undefined,
+            body,
             duplex: 'half',
           } as const;
           const request = new Request(
@@ -57,9 +61,9 @@ export function avatarApiPlugin(): Plugin {
               : env,
           );
           res.writeHead(response.status, Object.fromEntries(response.headers));
-          if (response.body)
-            for await (const chunk of Readable.fromWeb(response.body))
-              res.write(chunk);
+          if (response.body) {
+            for await (const chunk of response.body) res.write(chunk);
+          }
           res.end();
         } catch (error) {
           next(error);

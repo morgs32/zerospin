@@ -50,8 +50,8 @@ uses Effect's OTLP serialization, exporter and fetch client on completed records
 without installing a second live tracer. Its bounded resources belong to the
 execution producing the records. Export failures preserve the domain Exit,
 and an export response makes no provider persistence or indexing promise.
-Diagnostic SQL and mandatory admission auditing are removed under
-[ADR 017](../../wiki/adrs/017-admission-without-durable-audit.md). Optional delivery
-does not replace permanent acknowledged audit retention.
+Authentication and authorization run independently of export. Admission does
+not wait on a durable audit write. Sampling or losing a diagnostic cannot
+turn a successful admission into a rejection or mask a denial.
 Cloudflare-native observability is independently configured platform visibility,
 with no promised joined native/Effect tree.

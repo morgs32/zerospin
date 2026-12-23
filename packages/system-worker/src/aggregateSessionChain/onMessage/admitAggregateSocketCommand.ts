@@ -1,8 +1,9 @@
 import type { IAggregateSocketClientMessage } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
+import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch, encodeRpcExit, makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
-import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
@@ -12,13 +13,21 @@ import { disposeConnection } from '../disposeConnection.js';
 
 import { admitAggregateSessionCommand } from './admitAggregateSessionCommand.js';
 
-/** Claim synchronously, acknowledge committed admission, and always release the claim. */
+/*
+ * An Aggregate socket has one in-flight push. Its admission reply can
+ * arrive independently of selected history for the same command.
+ *
+ * 1. Claim the live socket for this push.
+ * 2. Ask AggregateChain for admission.
+ * 3. Report the result and release the claim.
+ */
 export const admitAggregateSocketCommand = makeFn(
   'AggregateSessionChain.admitAggregateSocketCommand',
 )(function* (props: {
   connection: Connection<IAggregateSessionConnectionState>;
   admission: Extract<IAggregateSessionConnectionState, { phase: 'live' }>;
   capabilities: IAggregateConnectionCapabilities;
+  isCurrent: () => boolean;
   command: Extract<
     IAggregateSocketClientMessage,
     { type: 'pushAggregateCommand' }
@@ -26,16 +35,17 @@ export const admitAggregateSocketCommand = makeFn(
   db: IDb;
   key: Extract<IAggregateProjectionKey, { actorName: string }>;
 }) {
-  const { connection, admission, command, capabilities, db, key } = props;
+  const { connection, admission, command, capabilities, db, key, isCurrent } =
+    props;
   yield* Effect.uninterruptibleMask(restore =>
     Effect.gen(function* () {
+      // 1 — Check and claim in one turn before any competing message can enter.
       const claimed = yield* Effect.sync(() => {
         const current = connection.state;
         if (
           current?.phase !== 'live' ||
-          !isEqual(current, admission) ||
-          current.admissionPushIndex !== null ||
-          connection.readyState !== 1
+          !isCurrent() ||
+          current.admissionPushIndex !== null
         ) {
           return false;
         }
@@ -45,6 +55,7 @@ export const admitAggregateSocketCommand = makeFn(
         });
         return true;
       });
+      if (!isCurrent()) return;
       if (!claimed) {
         disposeConnection({
           db,
@@ -56,6 +67,7 @@ export const admitAggregateSocketCommand = makeFn(
         return;
       }
       yield* Effect.gen(function* () {
+        // 2 — Restore interruption only around the call. Cleanup must still run.
         const exit = yield* Effect.exit(
           restore(
             admitAggregateSessionCommand({
@@ -66,7 +78,23 @@ export const admitAggregateSocketCommand = makeFn(
             }),
           ),
         );
+
+        // 3 — The reply acknowledges admission. Execution may still be pending.
         const settled = yield* encodeRpcExit(exit, emptyTelemetryBatch());
+        if (
+          !isCurrent() ||
+          connection.state?.phase !== 'live' ||
+          connection.state.admissionPushIndex !== command.pushIndex
+        ) {
+          return;
+        }
+        // Access outages must leave the original staged command retryable.
+        if (
+          settled.result._tag === 'Failure' &&
+          isActorSocketAccessReason(settled.result.failure.code)
+        ) {
+          return yield* makeZerospinError(settled.result.failure.code);
+        }
         yield* Effect.sync(() => {
           if (connection.readyState !== 1) return;
           connection.send(
@@ -90,6 +118,7 @@ export const admitAggregateSocketCommand = makeFn(
           Effect.sync(() => {
             const current = connection.state;
             if (
+              isCurrent() &&
               current?.phase === 'live' &&
               current.admissionPushIndex === command.pushIndex
             ) {
@@ -98,7 +127,6 @@ export const admitAggregateSocketCommand = makeFn(
           }),
         ),
       );
-      // The owning onMessage invocation exports after its receipt and claim release.
     }),
   );
 });

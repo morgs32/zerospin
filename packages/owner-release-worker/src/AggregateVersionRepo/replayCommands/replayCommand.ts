@@ -8,13 +8,17 @@ import {
 } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import type { IAggregateReplayAdapterRequest } from '@zerospin/system-worker/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema';
-import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
+import {
+  materializeCommandTx,
+  wasSessionAccessRevoked,
+} from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import { findExecutionContract } from '@zerospin/system-worker/AggregateVersionRepo/utils/findExecutionContract';
 import {
   PreparedAggregateReplayPayloadSchema,
   type IPreparedAggregateReplayPayload,
 } from '@zerospin/system-worker/AggregateVersionRepo/utils/resolveAggregateExecution';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -29,7 +33,15 @@ type IPrepareReplayPayload = (
   signal: AbortSignal,
 ) => Promise<IPreparedAggregateReplayPayload>;
 
-/** Restore retained release output; only a fresh parallel release evaluates history anew. */
+/**
+ * AggregateVersionRepo consumes finalized input for one release. A retained result
+ * must reproduce this release’s state even if the authored program has changed.
+ *
+ * 1. Check finalization and local progress.
+ * 2. Look for this release’s previous output.
+ * 3. Prepare fresh input outside the execution permit.
+ * 4. Restore or evaluate, then verify the committed identity.
+ */
 export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
   function* (props: {
     db: IDb;
@@ -41,10 +53,22 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     };
     command: IAdmittedAggregateCommand;
     execution: Semaphore.Semaphore;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     source: 'pull' | 'push' | 'predecessor';
     prepareReplayPayload?: IPrepareReplayPayload | undefined;
   }) {
-    const { db, key, command, execution, source, prepareReplayPayload } = props;
+    const {
+      db,
+      key,
+      command,
+      execution,
+      commitWithRecovery,
+      source,
+      prepareReplayPayload,
+    } = props;
+
+    // 1 — A redelivery below the head must agree with a saved command. The
+    // head alone cannot prove that the input at this position matches.
     if (command.outcome === null) {
       return yield* makeZerospinError('aggregate-replay-command-pending');
     }
@@ -63,6 +87,9 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       });
       return;
     }
+
+    // 2 — The original release already committed before the Chain finalized
+    // the input. A missing original is a history gap.
     const retainedCommand = yield* findEvaluatedCommand({
       db,
       key,
@@ -86,11 +113,15 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       key: key.aggregateVersion,
       recordKind: 'listed versions',
     });
+
+    // 3 — Resolve missing source information or a down adapter before SQL.
+    // A revoked session or failed payload needs no authored program.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
-      command.payload !== null
+      command.payload !== null &&
+      !wasSessionAccessRevoked(command)
     ) {
       const receivingContract = findExecutionContract(
         aggregateRelease,
@@ -147,9 +178,13 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
       }
     }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
+
+    // 4 — materializeCommandTx rechecks the head under the permit. If a
+    // concurrent delivery won, compare its retained output after release.
     const committed = yield* execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,
+        commitWithRecovery,
         aggregateRelease,
         key,
         mode: 'replay',

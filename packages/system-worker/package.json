@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/system-worker",
-  "version": "1.0.0-alpha.19",
+  "version": "1.0.0-alpha.28",
   "private": false,
   "files": [
     "dist",
@@ -583,6 +583,12 @@
       "workerd": "./src/AggregateVersionRepo/getAggregateVersionRepo.ts",
       "import": "./src/AggregateVersionRepo/getAggregateVersionRepo.ts",
       "default": "./src/AggregateVersionRepo/getAggregateVersionRepo.ts"
+    },
+    "./AggregateVersionRepo/readAggregateApi": {
+      "types": "./dist/AggregateVersionRepo/readAggregateApi.d.ts",
+      "workerd": "./src/AggregateVersionRepo/readAggregateApi.ts",
+      "import": "./src/AggregateVersionRepo/readAggregateApi.ts",
+      "default": "./src/AggregateVersionRepo/readAggregateApi.ts"
     },
     "./ServiceVersionRepo/types": {
       "types": "./dist/ServiceVersionRepo/types.d.ts",

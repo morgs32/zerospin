@@ -1,9 +1,9 @@
-import { useAggregateSession, useServiceSession } from '../useSession';
+import { useAggregateSession, useServiceSession } from '../useSession.js';
 
 import {
   ServiceCommandsRowsTable,
   SessionsCommandsRowsTable,
-} from './SessionsCommandsRowsTable';
+} from './SessionsCommandsRowsTable.js';
 
 export function SessionsCommandsLayout() {
   const aggregate = useAggregateSession();

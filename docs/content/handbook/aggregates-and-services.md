@@ -29,7 +29,8 @@ Reuse imported declarations as field values. Never pass a prebuilt configuration
 ```ts title="src/gameAggregateReleaseV1.ts"
 import { defineAggregate, makeAggregateRelease } from '@zerospin/sdk';
 
-import { playExternalOMove } from './contracts/playExternalOMoveV1';
+import { deterministicComputerMove } from './chooseComputerMove';
+import { applyComputerMove, playExternalOMove } from './contracts/playExternalOMoveV1';
 import { game } from './gameV1';
 import { human } from './humanActorV1';
 
@@ -37,8 +38,10 @@ export const aggregateRelease = makeAggregateRelease(
   defineAggregate({ name: 'game' }),
   {
     version: 1,
+    layer: deterministicComputerMove,
     models: { game },
     external: { playExternalOMove },
+    contracts: { applyComputerMove },
     actors: { human },
   },
 );
@@ -46,7 +49,7 @@ export const aggregateRelease = makeAggregateRelease(
 
 For the full example, retain the release's `guards` from [the source declaration](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/gameAggregateReleaseV1.ts). They independently check the move against authoritative state. The short example above demonstrates registry wiring, not a substitute for the game's business rules.
 
-A service uses `defineService({ name })` and `makeServiceRelease(definition, { version, models, contracts, actors, system, external })`. Actor contract maps and separately declared Agent command references grant ordinary actions; `system` grants claims-free administrative/recorded actions, and `external` registers external implementations. The owner derives its execution-facing `contracts` inventory from those maps. The same exact ordinary release may be granted through several maps; invocation `command.kind` records which grant was used. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
+A service uses `defineService({ name })` and `makeServiceRelease(definition, { version, models, contracts, actors, system, external })`. Actor contract maps and separately declared Agent command references grant ordinary actions; `system` grants claims-free administrative/recorded actions, and `external` registers external implementations. The release combines explicitly registered contracts with Actor, System and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
 
 ## Keep commands inside their owner
 
@@ -54,8 +57,10 @@ A contract declares the exact models whose operations it may emit. An actor expo
 
 Cross-owner work needs an explicit boundary. Shopping's user aggregate freezes checkout lines and schedules an external request for Marketplace's read-only quote. A guarded continuation records authoritative pricing before scheduling payment. Network work runs outside each local transaction. See [external work](/handbook/external-work).
 
+Follow the [command lifecycle](/handbook/command-lifecycle) to see when the owner assigns an ID, commits resources and records an outcome. [Version history](/handbook/version-history) explains how another release evaluates the same input and how a branch inherits its predecessor’s resources.
+
 ## Choose the boundary for your app
 
-Put data together when its commands need one coherent owner and atomic state transition. Separate owners when they have different identities, access rules, or lifetimes. For Red Rope Parking, fleet ownership must remain explicit when moving cars. For QRK, a page and its related content need a clear owner before deciding how they are shared. For Stackshirts, the guest draft should become account data through an import command rather than by changing the live session's identity.
+Put data together when its commands need one coherent owner and atomic state transition. Separate owners when they have different identities, access rules, or lifetimes. For example, a shopper can bring a guest draft into an account through an explicit import command. Changing the live session’s identity would mix two owners’ data.
 
 Do not choose a service merely to avoid supplying an aggregate ID, or create one aggregate per screen. Screens can query several independently owned sessions. The [shared service guide](/guides/shared-services) shows the marketplace choice in executable code.

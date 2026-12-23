@@ -23,7 +23,7 @@ export const makeWakeRegistry = <SERVICES>(
       }
       return next;
     },
-    operations: () =>
+    agentWakes: () =>
       Array.from(registrations.values(), registration => registration.run),
   });
 
@@ -35,7 +35,8 @@ export const makeWakeRegistry = <SERVICES>(
       );
       registrations.set(name, registration);
     },
-    reconcile: () => repoAlarms.reconcile(true),
+    commitWithRecovery: repoAlarms.commitWithRecovery,
+    reconcile: repoAlarms.reconcile,
   };
 };
 

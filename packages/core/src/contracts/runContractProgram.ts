@@ -43,7 +43,14 @@ export function makeRecordingOperations(
   );
 }
 
-/** Execute one authored program and validate its complete recorded output. */
+/**
+ * evaluateContract needs an ordered batch and a domain result. A refusal or an
+ * invalid result must leave the caller with no operations to apply.
+ *
+ * 1. Collect descriptions as the program yields operations.
+ * 2. Run the program under the contract failure policy.
+ * 3. Validate the complete batch and result.
+ */
 export const runContractProgram = Effect.fn('runContractProgram')(
   function* (props: {
     contract: Pick<
@@ -61,15 +68,25 @@ export const runContractProgram = Effect.fn('runContractProgram')(
     input: IContractInput;
   }) {
     const { contract, input, program } = props;
+
+    // 1 — Each invocation owns its list. Constructing a recording Effect without
+    // yielding it contributes nothing.
     const recorded: IContractOutput[] = [];
     const operations = makeRecordingOperations(contract.operations, recorded);
     const authored = Effect.suspend(() => program({ ...input, operations }));
+
+    // 2 — A declared failure must match this contract before it can be returned as
+    // a business refusal.
     const resultValue = yield* runAuthoredCallback({
       program: authored,
       code: 'contract-program-failed',
       validateBusinessFailure: failure =>
         validateFailure(contract, failure, 'contract'),
     });
+
+    // 3 — Check the collected values against this release’s operation schema with
+    // an empty Effect context. A successful individual recording cannot
+    // establish that the entire batch is valid.
     const batch = yield* isolateCodec(
       Schema.decodeUnknownEffect(Schema.toType(contract.operationsSchema))(
         recorded,

@@ -1,6 +1,6 @@
 import {
   makeZerospinError,
-  prettyUnknownFailure,
+  mapParseError,
   type IZerospinErrorJson,
   type PublicFailureSchema,
 } from '@zerospin/error';
@@ -18,9 +18,11 @@ import { mapValues } from 'es-toolkit';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
+import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
 import type { INodeOptimisticView } from '../Node/makeNodeOptimisticView.ts';
+import { makeNodePublisher } from '../Node/makeNodePublisher.ts';
 import { makeNodeResourceTables } from '../Node/makeNodeResourceTables.ts';
 import { makeNodeSqlGate } from '../Node/makeNodeSqlGate.ts';
 import { makeNodeSubscriptions } from '../Node/makeNodeSubscriptions.ts';
@@ -40,6 +42,11 @@ import {
 import { sessionKey } from '../Node/sessionKey.ts';
 import { sessionSubmissionKey } from '../Node/sessionSubmissionKey.ts';
 import type {
+  INodeStatus,
+  INodeSubscriber,
+  IServiceNodeStream,
+} from '../Node/types.ts';
+import type {
   IServiceExposedCommand,
   IServiceSessionDefinition,
 } from '../serviceSession/types.ts';
@@ -56,7 +63,10 @@ import {
   readServiceNodeCommand,
 } from './readServiceNodeRecord.ts';
 import { retainServiceFinalTx } from './retainServiceFinalTx.ts';
-import type { ServiceNodeCommandCoverageSchema } from './ServiceNodeCommandSchema.ts';
+import {
+  ServiceNodeCommandSchema,
+  type ServiceNodeCommandCoverageSchema,
+} from './ServiceNodeCommandSchema.ts';
 import { serviceNodeDatabase } from './serviceNodeDatabase.ts';
 import {
   serviceNodeTables,
@@ -74,7 +84,7 @@ import type {
 export type IServiceNodeCommandRow = typeof serviceNodeCommands.$inferSelect;
 export type IServiceNodeSnapshot = Readonly<{
   identity: IServiceNodeDefinition['identity'];
-  state: ReturnType<ServiceNode['status']>;
+  state: INodeStatus;
   metadata: typeof serviceNodeMetadata.$inferSelect;
   nodeIndex: number;
   pushIndex: number;
@@ -82,7 +92,7 @@ export type IServiceNodeSnapshot = Readonly<{
   resources: readonly IEncodedResourceShape[];
   commandCoverage: readonly (typeof ServiceNodeCommandCoverageSchema.Type)[];
 }>;
-export type IServiceNodeState = ReturnType<ServiceNode['status']> &
+export type IServiceNodeState = INodeStatus &
   Readonly<{
     nodeId: string;
     nodeIndex: number;
@@ -91,18 +101,11 @@ export type IServiceNodeState = ReturnType<ServiceNode['status']> &
     outcomeIndex: number;
     pushPaused: boolean;
   }>;
-export type IServiceNodeSink = Readonly<{
-  view(snapshot: IServiceNodeSnapshot, generation?: number): Promise<void>;
-  reset?(options?: {
-    preservePending?: boolean;
-    generation?: number;
-  }): Promise<void>;
-  state(state: IServiceNodeState, generation?: number): Promise<void>;
-}>;
 /** Owns immutable service command records, resources, and delivery progress. */
 export class ServiceNode {
   private readonly gate;
   private readonly subscriptions;
+  private readonly publisher;
   private closing: Promise<void> | undefined;
   private readonly tables;
   private readonly readTableDefinitions;
@@ -111,10 +114,6 @@ export class ServiceNode {
   private connectedRecoveryHandler: ((failure: unknown) => boolean) | undefined;
   private resetInProgress = false;
   private mutationGeneration = 0;
-  private projectionFailure: unknown = null;
-  private projected:
-    | { key: string; resources: readonly IEncodedResourceShape[] }
-    | undefined;
   private checkpointConflict: unknown = null;
   private authenticationRejected = false;
   private authenticationState = 'remembered';
@@ -146,36 +145,18 @@ export class ServiceNode {
     );
     this.gate = makeNodeSqlGate(db, cause => {
       this.persistenceFailure = cause;
-      if (!this.deferConnectedRecovery(cause)) this.subscriptions.publish();
+      if (!this.deferConnectedRecovery(cause)) this.publisher.publish();
     });
-    this.subscriptions = makeNodeSubscriptions<
-      IServiceNodeSnapshot,
-      IServiceNodeState
-    >({
-      readState: () =>
-        this.gate.run(async () => {
-          const metadata = await readServiceNodeMetadata(
-            this.db,
-            this.nodeTables,
-          );
-          const indexes = await readServiceNodeIndexes(
-            this.db,
-            this.nodeTables,
-          );
-          const outcomeIndex = await readServiceNodeOutcomeIndex(
-            this.db,
-            this.nodeTables,
-          );
-          return {
-            ...this.status(),
-            nodeId: metadata.nodeId,
-            nodeIndex: indexes.nodeIndex,
-            pushIndex: indexes.pushIndex,
-            admittedThroughPushIndex: metadata.admittedThroughPushIndex,
-            outcomeIndex,
-            pushPaused: metadata.pushPaused,
-          };
-        }),
+    this.subscriptions = makeNodeSubscriptions<IServiceNodeStream>({
+      gate: this.gate,
+      capture: requests =>
+        this.gate.transaction(() => this.readSnapshot(requests)),
+    });
+    this.publisher = makeNodePublisher<IServiceNodeStream>({
+      identity: this.definition.identity,
+      state: () => this.status(),
+      subscriptions: this.subscriptions,
+      recover: () => this.gate.transaction(() => this.readSnapshot()),
     });
   }
 
@@ -249,8 +230,7 @@ export class ServiceNode {
 
   private clearConnectedRecoveryState() {
     this.persistenceFailure = null;
-    this.projectionFailure = null;
-    this.projected = undefined;
+    this.publisher.reset();
     this.checkpointConflict = null;
     this.synchronization = 'offline';
     this.connectionFailure = null;
@@ -448,32 +428,30 @@ export class ServiceNode {
         this.db,
         this.nodeTables,
       );
-      const resources = await this.readAuthoritativeResources();
       const commandCoverage = await this.readCommandCoverage(
         pendingCommands,
         metadata,
         indexes.nodeIndex,
       );
-      // Synchronization reads checkpoints before missing finals can be replayed safely.
-      const viewResources = authoritative
-        ? resources
-        : await this.readOptimisticResources(
-            resources,
-            metadata,
-            indexes.nodeIndex,
-          );
+      const viewResources =
+        authoritative || !hasServiceNodeCheckpoint(metadata)
+          ? await this.readAuthoritativeResources()
+          : await this.readOptimisticResources({
+              metadata,
+              ...indexes,
+              outcomeIndex,
+            });
       return {
         identity: this.definition.identity,
         state: this.status(),
         metadata,
-        nodeIndex: indexes.nodeIndex,
-        pushIndex: indexes.pushIndex,
+        ...indexes,
         outcomeIndex,
         resources: viewResources,
         commandCoverage,
       };
     } catch (error) {
-      this.deferConnectedRecovery(error);
+      if (error !== this.publisher.failure) this.deferConnectedRecovery(error);
       throw error;
     }
   }
@@ -507,31 +485,19 @@ export class ServiceNode {
     const commandCoverage: IServiceNodeSnapshot['commandCoverage'][number][] =
       [];
     for (const command of pendingCommands) {
-      const rows = await this.db
+      const [original] = await this.db
         .select()
         .from(this.nodeTables.commands)
         .where(
           and(
+            isNotNull(this.nodeTables.commands.pushIndex),
             eq(this.nodeTables.commands.sessionId, command.sessionId),
             eq(this.nodeTables.commands.sessionIndex, command.sessionIndex),
           ),
-        );
-      const original = rows.find(row => row.pushIndex !== null);
-      const [final] =
-        original?.id == null
-          ? []
-          : await this.db
-              .select()
-              .from(this.nodeTables.commands)
-              .where(
-                and(
-                  eq(this.nodeTables.commands.id, original.id),
-                  isNotNull(this.nodeTables.commands.serviceIndex),
-                ),
-              )
-              .limit(1);
+        )
+        .limit(1);
       if (original === undefined) {
-        if (final !== undefined || command.nodeId !== null) {
+        if (command.nodeId !== null) {
           throw makeZerospinError(
             'session-snapshot-acknowledged-command-missing',
           );
@@ -557,18 +523,6 @@ export class ServiceNode {
       if (nodeIndex > capturedNodeIndex) {
         throw makeZerospinError('session-staged-coordinate-conflict');
       }
-      const exposed =
-        final === undefined
-          ? null
-          : readServiceFinalCommand(final, metadata.nodeId);
-      if (
-        exposed !== null &&
-        (exposed.nodeIndex > capturedNodeIndex ||
-          metadata.serviceIndex === null ||
-          exposed.serviceIndex > metadata.serviceIndex)
-      ) {
-        throw makeZerospinError('session-snapshot-receipt-invalid');
-      }
       commandCoverage.push({
         sessionId: command.sessionId,
         sessionIndex: command.sessionIndex,
@@ -576,26 +530,58 @@ export class ServiceNode {
         commandName: command.commandName,
         nodeId,
         nodeIndex,
-        resolution:
-          exposed === null
-            ? null
-            : {
-                id: exposed.id,
-                commandName: exposed.commandName,
-                serviceIndex: exposed.serviceIndex,
-                failure: exposed.failure,
-              },
+        resolution: await this.readResolution(
+          retained,
+          metadata,
+          capturedNodeIndex,
+        ),
       });
     }
     return commandCoverage;
   }
 
+  private async readResolution(
+    original: Extract<IServiceNodeCommand, { nodeId: string }>,
+    metadata: IServiceNodeSnapshot['metadata'],
+    capturedNodeIndex?: number,
+  ) {
+    if (original.id === null) return null;
+    const journal = this.nodeTables.commands;
+    const [row] = await this.db
+      .select()
+      .from(journal)
+      .where(and(eq(journal.id, original.id), isNotNull(journal.serviceIndex)))
+      .limit(1);
+    if (!row) return null;
+    const exposed = readServiceFinalCommand(row, metadata.nodeId);
+    if (
+      exposed.commandName !== original.commandName ||
+      (capturedNodeIndex !== undefined &&
+        exposed.nodeIndex > capturedNodeIndex) ||
+      metadata.serviceIndex === null ||
+      exposed.serviceIndex > metadata.serviceIndex
+    ) {
+      throw makeZerospinError('session-snapshot-receipt-invalid');
+    }
+    const { id, commandName, serviceIndex, failure } = exposed;
+    return { id, commandName, serviceIndex, failure };
+  }
+
   private async readOptimisticResources(
-    resources: readonly IEncodedResourceShape[],
-    metadata: typeof this.nodeTables.metadata.$inferSelect,
-    nodeIndex: number,
-  ): Promise<readonly IEncodedResourceShape[]> {
-    let viewResources: readonly IEncodedResourceShape[] = resources;
+    progress: Pick<
+      IServiceNodeSnapshot,
+      'nodeIndex' | 'pushIndex' | 'outcomeIndex'
+    > & {
+      metadata: IServiceNodeSnapshot['metadata'] & {
+        dispositionChainHash: string;
+      };
+    },
+  ) {
+    const { metadata } = progress;
+    const view = this.optimisticView;
+    if (this.publisher.covers(progress)) {
+      return this.publisher.capture(progress, () => view.snapshot());
+    }
     const unresolved = await this.db
       .select()
       .from(this.nodeTables.commands)
@@ -617,66 +603,41 @@ export class ServiceNode {
         ),
       )
       .orderBy(this.nodeTables.commands.nodeIndex);
-    if (hasServiceNodeCheckpoint(metadata)) {
-      const key = [
-        metadata.nodeId,
-        nodeIndex,
-        metadata.serviceIndex,
-        metadata.dispositionChainHash,
-      ].join(':');
-      if (this.projected?.key !== key) {
-        try {
-          this.projected = {
-            key,
-            resources: this.optimisticView.project(
-              resources,
-              unresolved.map(row =>
-                readServiceNodeCommand(row, metadata.nodeId, this.definition),
-              ),
-            ),
-          };
-          this.projectionFailure = null;
-        } catch (error) {
-          this.projected = undefined;
-          this.projectionFailure = error;
-          const failure = makeZerospinError({
-            code: 'node-optimistic-view-failed',
-            cause: prettyUnknownFailure(error),
-          });
-          this.deferConnectedRecovery(failure);
-          throw failure;
-        }
-      }
-      viewResources = this.projected.resources;
-    }
-    return viewResources;
+    const commands = unresolved.map(row =>
+      readServiceNodeCommand(row, metadata.nodeId, this.definition),
+    );
+    const resources = await this.readAuthoritativeResources();
+    return this.publisher.capture(progress, () => {
+      view.rebuild(resources, commands);
+      return view.snapshot();
+    });
   }
 
-  /** Snapshot capture and registration share one boundary; delivery runs outside SQLite. */
   subscribe(
-    input: {
-      pendingCommands?: readonly IServiceNodeCommand[];
-    },
-    sink: IServiceNodeSink,
-    requests: () => readonly IServiceNodeCommand[] = () =>
-      input.pendingCommands ?? [],
-  ): Promise<() => void> {
-    return this.subscriptions.subscribe(sink, () =>
-      this.gate.run(() =>
-        this.gate.transaction(() => this.readSnapshot(requests())),
-      ),
-    );
+    subscriber: INodeSubscriber<IServiceNodeStream>,
+    attaching?: AbortSignal,
+  ) {
+    return this.subscriptions.subscribe(subscriber, attaching);
   }
 
   async accept(
-    command: IServiceNodeCommand,
+    input: IServiceNodeCommand,
     expectedNodeId?: string,
     assertCurrent: () => void = () => {},
   ): Promise<INodeRetention> {
     if (this.resetInProgress) throw makeZerospinError('node-staging-blocked');
+    const command = Schema.decodeUnknownEffect(
+      Schema.toType(ServiceNodeCommandSchema),
+    )(input, { onExcessProperty: 'error' }).pipe(
+      mapParseError({
+        code: 'node-command-invalid',
+        prefix: 'Invalid ServiceNode original',
+      }),
+      Effect.runSync,
+    );
     const generation = this.mutationGeneration;
-    const retention = await this.gate.run(() =>
-      this.gate.transaction(() => {
+    return this.gate.run(async () => {
+      const { original, appended } = await this.gate.transaction(async () => {
         assertCurrent();
         if (this.resetInProgress || generation !== this.mutationGeneration) {
           throw makeZerospinError('outbox-source-replaced');
@@ -686,13 +647,27 @@ export class ServiceNode {
           db: this.db,
           definition: this.definition,
           command,
+          release: this.sessionDefinition.contracts[command.commandName],
           blockedWork: () => this.status().blockedWork,
           ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
         });
-      }),
-    );
-    this.subscriptions.publish();
-    return retention;
+      });
+      if (appended) this.subscriptions.trackOriginal(command);
+      const { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex } =
+        original;
+      const view = this.optimisticView;
+      if (this.publisher.progress) {
+        const resolution = appended
+          ? null
+          : await this.readResolution(
+              original,
+              this.publisher.progress.metadata,
+              this.publisher.progress.nodeIndex,
+            );
+        await this.publisher.retained(view, { original, resolution }, appended);
+      }
+      return { sessionId, sessionIndex, nodeId, nodeIndex, pushIndex };
+    });
   }
 
   history(input: {
@@ -724,16 +699,16 @@ export class ServiceNode {
   async setPushPaused(pushPaused: boolean): Promise<void> {
     if (this.resetInProgress) throw makeZerospinError('node-staging-blocked');
     const generation = this.mutationGeneration;
-    await this.gate.run(() =>
-      this.gate.transaction(async () => {
+    await this.gate.run(async () => {
+      await this.gate.transaction(async () => {
         if (this.resetInProgress || generation !== this.mutationGeneration) {
           throw makeZerospinError('outbox-source-replaced');
         }
         await readServiceNodeMetadata(this.db, this.nodeTables);
         await this.db.update(this.nodeTables.metadata).set({ pushPaused });
-      }),
-    );
-    this.subscriptions.publish();
+      });
+      this.publisher.setPushPaused(pushPaused);
+    });
   }
 
   nextPush(
@@ -762,6 +737,19 @@ export class ServiceNode {
     });
   }
 
+  /** Socket resume and duplicate admission checks require only the two durable progress markers. */
+  synchronizationProgress() {
+    return this.gate.run(async () => {
+      const metadata = await readServiceNodeMetadata(this.db, this.nodeTables);
+      const outcomeIndex = await readServiceNodeOutcomeIndex(
+        this.db,
+        this.nodeTables,
+        this.publisher.progress?.outcomeIndex,
+      );
+      return { metadata, outcomeIndex };
+    });
+  }
+
   async admitted(
     input: {
       admission: INodePushAdmission;
@@ -773,9 +761,9 @@ export class ServiceNode {
     if (!Number.isSafeInteger(input.pushIndex) || input.pushIndex < 1) {
       throw makeZerospinError({ code: 'node-admission-result-invalid' });
     }
-    const advanced = await this.gate.run(() =>
-      this.gate.transaction(async () => {
-        if (!isCurrent()) return false;
+    await this.gate.run(async () => {
+      const admission = await this.gate.transaction(async () => {
+        if (!isCurrent()) return;
         const metadata = await readServiceNodeMetadata(
           this.db,
           this.nodeTables,
@@ -784,7 +772,7 @@ export class ServiceNode {
           .select()
           .from(this.nodeTables.commands)
           .where(eq(this.nodeTables.commands.pushIndex, input.pushIndex));
-        if (!isCurrent()) return false;
+        if (!isCurrent()) return;
         if (
           row === undefined ||
           input.pushIndex > metadata.admittedThroughPushIndex + 1 ||
@@ -794,47 +782,102 @@ export class ServiceNode {
         ) {
           throw makeZerospinError({ code: 'node-admission-conflict' });
         }
+        let matched;
         if (input.admission._tag === 'Admitted' && row.id === null) {
-          await this.db
-            .update(this.nodeTables.commands)
-            .set({ id: input.admission.id })
-            .where(eq(this.nodeTables.commands.nodeIndex, row.nodeIndex));
+          const id = input.admission.id;
+          await bindNodeCommandIdTx({
+            db: this.db,
+            commands: this.nodeTables.commands,
+            nodeIndex: row.nodeIndex,
+            id,
+            conflict: 'node-admission-conflict',
+          });
+          const original = readServiceNodeCommand(
+            { ...row, id },
+            metadata.nodeId,
+            this.definition,
+          );
+          const resolution = await this.readResolution(original, metadata);
+          if (resolution) matched = { original, resolution };
         }
-        if (input.pushIndex <= metadata.admittedThroughPushIndex) return false;
-        await this.db
-          .update(this.nodeTables.metadata)
-          .set({ admittedThroughPushIndex: input.pushIndex });
-        return true;
-      }),
-    );
-    if (advanced) this.subscriptions.publish();
+        if (input.pushIndex > metadata.admittedThroughPushIndex) {
+          metadata.admittedThroughPushIndex = input.pushIndex;
+          await this.db
+            .update(this.nodeTables.metadata)
+            .set({ admittedThroughPushIndex: input.pushIndex });
+        } else if (!matched) {
+          return;
+        }
+        const outcomeIndex = matched
+          ? await readServiceNodeOutcomeIndex(
+              this.db,
+              this.nodeTables,
+              this.publisher.progress?.outcomeIndex,
+            )
+          : this.publisher.progress?.outcomeIndex;
+        return { metadata, matched, outcomeIndex };
+      });
+      const view = this.optimisticView;
+      if (admission) await this.publisher.admitted(view, admission);
+    });
   }
 
-  /** Retention, resource changes, local settlement, and all cursors commit together. */
-  async receiveCommand(command: IServiceExposedCommand): Promise<void> {
-    this.gate.assertOpen();
-    if (this.checkpointConflict !== null) {
-      throw makeZerospinError({ code: 'node-synchronization-blocked' });
-    }
-    try {
-      const appended = await this.gate.run(() =>
-        this.gate.transaction(async () => {
-          return retainServiceFinalTx({
-            nodeTables: this.nodeTables,
-            db: this.db,
-            models: this.sessionDefinition.models,
-            tables: this.tables,
-            command,
-          });
-        }),
-      );
-      if (appended) this.subscriptions.publish();
-    } catch (error) {
-      if (this.gate.closed) throw error;
-      this.checkpointConflict = error;
-      this.connectionState('blocked', error);
-      throw error;
-    }
+  /** One transaction orders every selected final in the batch. Reconcile only after durable commit. */
+  async receiveCommand(...commands: IServiceExposedCommand[]): Promise<void> {
+    await this.gate.run(async () => {
+      if (this.checkpointConflict !== null) {
+        throw makeZerospinError('node-synchronization-blocked');
+      }
+      const batch = await this.gate
+        .transaction(async () => {
+          const deltas = [];
+          const evidence = [];
+          let changed = false;
+          for (const command of commands) {
+            const retained = await retainServiceFinalTx({
+              nodeTables: this.nodeTables,
+              db: this.db,
+              definition: this.definition,
+              models: this.sessionDefinition.models,
+              tables: this.tables,
+              command,
+            });
+            if (!retained) continue;
+            changed = true;
+            if (retained.delta) deltas.push(retained.delta);
+            if (retained.evidence) evidence.push(retained.evidence);
+          }
+          if (!changed || !this.publisher.progress) return;
+          const metadata = await readServiceNodeMetadata(
+            this.db,
+            this.nodeTables,
+          );
+          const indexes = await readServiceNodeIndexes(
+            this.db,
+            this.nodeTables,
+          );
+          const outcomeIndex = await readServiceNodeOutcomeIndex(
+            this.db,
+            this.nodeTables,
+            this.publisher.progress.outcomeIndex,
+          );
+          return {
+            deltas,
+            evidence,
+            progress: { metadata, ...indexes, outcomeIndex },
+          };
+        })
+        .catch(error => {
+          if (!this.gate.closed) {
+            this.checkpointConflict = error;
+            this.connectionState('blocked', error);
+          }
+          throw error;
+        });
+      const view = this.optimisticView;
+      if (!batch) return;
+      await this.publisher.reconcile(view, batch);
+    });
   }
 
   /** Connected reset acknowledgements run outside the Node SQL gate. */
@@ -861,7 +904,6 @@ export class ServiceNode {
           if (signal?.aborted) throw makeZerospinError('node-tab-detached');
           await this.snapshot();
           if (signal?.aborted) throw makeZerospinError('node-tab-detached');
-          this.subscriptions.publish();
         }
       } finally {
         this.resetInProgress = false;
@@ -1142,13 +1184,14 @@ export class ServiceNode {
         : failure === undefined
           ? null
           : encodeNodeFailure('node-synchronization-failed', failure);
-    this.subscriptions.publish();
+    // A status change during capture must queue behind registration of the new lease.
+    void this.gate.run(async () => this.publisher.publish());
   }
 
-  status() {
+  status(): INodeStatus {
     return {
       localAvailability:
-        this.persistenceFailure === null && this.projectionFailure === null
+        this.persistenceFailure === null && this.publisher.failure === null
           ? 'available'
           : 'failed',
       authentication: this.suspended
@@ -1161,15 +1204,15 @@ export class ServiceNode {
         this.authenticationRejected ||
         this.suspended ||
         this.persistenceFailure !== null ||
-        this.projectionFailure !== null ||
+        this.publisher.failure !== null ||
         this.synchronization === 'blocked',
       admissionRejection: this.admissionRejection,
       failure:
-        this.persistenceFailure === null && this.projectionFailure === null
+        this.persistenceFailure === null && this.publisher.failure === null
           ? this.connectionFailure
           : encodeNodeFailure(
               'node-persistence-failed',
-              this.persistenceFailure ?? this.projectionFailure,
+              this.persistenceFailure ?? this.publisher.failure,
             ),
     };
   }
@@ -1194,22 +1237,22 @@ export class ServiceNode {
       this.authenticationRejected = false;
       this.authenticationState = 'verified';
       this.suspended = false;
+      this.publisher.publish();
     });
-    this.subscriptions.publish();
   }
 
   async rejectAuthentication(): Promise<void> {
     await this.gate.run(async () => {
       this.authenticationRejected = true;
+      this.publisher.publish();
     });
-    this.subscriptions.publish();
   }
 
   async clearAuthentication(): Promise<void> {
     await this.gate.run(async () => {
       this.suspended = true;
       this.admissionRejection = null;
+      this.publisher.publish();
     });
-    this.subscriptions.publish();
   }
 }

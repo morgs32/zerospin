@@ -41,35 +41,43 @@ const attachFailure = nodeRpcErrorFor([
   'standalone-backup-parameter-invalid',
   'standalone-resource-model-invalid',
   'node-storage-reset-required',
+  'node-persistence-failed',
   'node-storage-identity-mismatch',
   'node-baseline-checkpoint-invalid',
   'node-tab-detached',
   ...snapshotFailureCodes,
 ]);
 
+export type IStandaloneAttachResult = {
+  boundNodeId: string;
+  session: RpcStub<IStandaloneBrowserSessionApi>;
+};
+
 /** Attach the local owner and retain this connection's session capability. */
 export const attach: (
   props: IAttachProps,
-) => Effect.Effect<
-  RpcStub<IStandaloneBrowserSessionApi>,
-  ReturnType<typeof attachFailure>
-> = makeFn('StandaloneSharedWorkerApi.attach')(function* (props: IAttachProps) {
-  const { attachment, attachSession, drain, push, isClosed, sessions } = props;
-  return yield* Effect.tryPromise({
-    try: async (): Promise<RpcStub<IStandaloneBrowserSessionApi>> => {
-      const attached = await attachSession(attachment);
-      if (isClosed()) {
-        throw makeZerospinError('node-tab-detached');
-      }
-      const session = new StandaloneBrowserSessionApi(
-        attached,
-        drain,
-        push,
-        () => sessions.delete(session),
-      );
-      sessions.add(session);
-      return new RpcStub<IStandaloneBrowserSessionApi>(session);
-    },
-    catch: attachFailure,
+) => Effect.Effect<IStandaloneAttachResult, ReturnType<typeof attachFailure>> =
+  makeFn('StandaloneSharedWorkerApi.attach')(function* (props: IAttachProps) {
+    const { attachment, attachSession, drain, push, isClosed, sessions } =
+      props;
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const attached = await attachSession(attachment);
+        if (isClosed()) {
+          throw makeZerospinError('node-tab-detached');
+        }
+        const session = new StandaloneBrowserSessionApi(
+          attached,
+          drain,
+          push,
+          () => sessions.delete(session),
+        );
+        sessions.add(session);
+        return {
+          boundNodeId: attached.boundNodeId,
+          session: new RpcStub<IStandaloneBrowserSessionApi>(session),
+        };
+      },
+      catch: attachFailure,
+    });
   });
-});

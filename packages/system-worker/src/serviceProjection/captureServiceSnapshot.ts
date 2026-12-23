@@ -22,7 +22,15 @@ export type IServiceSnapshotRequest = Readonly<{
   sessionName: string;
   nodeId: string | null;
 }>;
-/** Capture resources/checkpoint N locally, publish through N and recover only its exact private history prefix. */
+/*
+ * ServiceActorVersionRepo serves a snapshot that the Node can resume
+ * from even if new history arrives during publication.
+ *
+ * 1. Verify the session selection and claims.
+ * 2. Capture the committed resources and checkpoint.
+ * 3. Verify publication through the captured index.
+ * 4. Read private progress through that index.
+ */
 export const captureServiceSnapshot = Effect.fn(
   'ServiceProjection.captureSnapshot',
 )(function* (props: {
@@ -31,6 +39,7 @@ export const captureServiceSnapshot = Effect.fn(
   request: IServiceSnapshotRequest;
   publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown>;
 }) {
+  // 1 — The projection user alone cannot authorize a session lock.
   const { key, db, request, publishThrough } = props;
   if (
     request.serviceSessionLock.actorName !== key.actorName ||
@@ -58,6 +67,8 @@ export const captureServiceSnapshot = Effect.fn(
     }),
   );
   const claims = request.claims;
+
+  // 2 — Filter to admitted models inside the same read as the head.
   const captured = yield* makeTx('ServiceProjection.captureSnapshotTx')(
     function* (tx: ITx) {
       const table = serviceProjectionDbConfig.schema.materializationHead;
@@ -82,6 +93,8 @@ export const captureServiceSnapshot = Effect.fn(
       return { ...materializationHead, resources };
     },
   )(db);
+
+  // 3 — A newer hash would describe resources that this capture does not contain.
   yield* publishThrough(captured.serviceIndex).pipe(
     Effect.mapError(error =>
       makeZerospinError({
@@ -100,6 +113,8 @@ export const captureServiceSnapshot = Effect.fn(
   ) {
     return yield* makeZerospinError('projection-history-checkpoint-conflict');
   }
+
+  // 4 — Only consecutive pushes for this session and its full claims count.
   const resolvedThrough = yield* Effect.promise(() =>
     history.getResolvedThrough({
       owner: {

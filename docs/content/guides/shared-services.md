@@ -17,7 +17,7 @@ registers the product model and catalog Actor. That Actor explicitly grants
 `createProduct` and `deleteProduct`. The release also grants the same canonical
 `createProduct` through `system`, so the [seed program](/reference/cli#run-a-named-seed-program)
 can create the catalog without inventing a second contract. The System registers
-this release under `services.marketplace[1]`.
+this release under `services.marketplace.releases[1]`.
 
 The catalog Actor authenticates Clerk and selects products. Its Actor grant does
 not grant System execution for `deleteProduct`. Product prices use integer cents;
@@ -38,7 +38,7 @@ Product cards render catalog data and synchronously stage `addToCart` through `u
 
 ## Keep personal changes ordered
 
-`addToCart({ newCartId, newCartItemId, product, amount })` reuses the existing cart and product line or creates them from the supplied creation IDs. Each staging transaction sees preceding optimistic edits, including clicks made before React rerenders.
+`addToCart({ newCartId, newCartItemId, product, quantity })` reuses the existing cart and product line or creates them from the supplied creation IDs. Each staging transaction sees preceding optimistic edits, including clicks made before React rerenders.
 
 Checkout freezes those lines into purchase items and sets `cart.checkoutPurchaseId` in the same owner-local transaction. Cart edits and another checkout are refused while the linked purchase is preparing, awaiting payment or awaiting payment reconciliation. One live query reads the cart and linked purchase. No command-history watcher, first-cart waiter or acknowledgement Promise is needed in the component.
 
@@ -46,12 +46,18 @@ Aggregate and service command staging both return synchronous local results. Bac
 
 ## Read authoritative prices across owners
 
-The user aggregate schedules `getExternalPurchaseQuote`. Its backend request uses
-the configured `ShoppingSystemApi.executeServiceQuery` capability to read a typed
-Marketplace product selection, then derives the quote from those current rows.
-The request carries frozen line identities, product IDs and quantities, rather
-than prices supplied by the browser. The read creates no command or outcome and
-reserves no prices for a later command. Expected quotation refusals are typed data. The user continuation validates correspondence and totals before recording prices and scheduling payment. A read-only quote failure can safely refuse checkout and unlock the unchanged cart because payment has not begun. An uncertain payment remains locked for reconciliation.
+Marketplace exposes `marketplaceServiceReleaseV1.api.findQuoteProducts`. It takes
+`{ productIds }` and uses one scoped `db.findMany` to return only each current
+Product's `id`, `name` and `price`. This read creates no command or outcome and
+reserves no prices.
+
+The User Aggregate records `getExternalPurchaseQuote` with the frozen line IDs,
+product IDs and quantities. Its backend implementation binds only
+`findQuoteProducts` through `serviceApis` in the same Instance. The request
+looks up each distinct Product ID once and passes the rows and the complete
+snapshot to `quotePurchase`. Every frozen line contributes its own quantity,
+even when two lines share a Product. Only the ordinary `applyPurchaseQuote`
+command can install the validated prices on the purchase.
 
 No owner holds a model transaction across the network request. Continue to [Server and external work](/guides/server-and-external-work) for the complete checkout flow.
 

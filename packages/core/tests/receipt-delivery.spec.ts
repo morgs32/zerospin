@@ -1,7 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import * as operationApplication from '@zerospin/core/contracts/applyOperationTx';
-import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -9,7 +7,6 @@ import { defineServiceExternalContract } from '@zerospin/core/contracts/defineSe
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
 import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
@@ -31,6 +28,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystem } from '@zerospin/core/system/types';
+import type { IQueuedHarnessWork } from '@zerospin/core/testing/systemHarness/executionTypes';
 import { makeHarnessExecutor } from '@zerospin/core/testing/systemHarness/makeHarnessExecutor';
 import { makeHarnessStores } from '@zerospin/core/testing/systemHarness/makeHarnessStores';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
@@ -38,18 +36,13 @@ import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcil
 import { runHarnessExternal } from '@zerospin/core/testing/systemHarness/runHarnessExternal';
 import { makeZerospinError } from '@zerospin/error';
 import { CuidFactory, primitives } from '@zerospin/shapes';
-import * as Cause from 'effect/Cause';
-import * as Context from 'effect/Context';
-import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
-import * as Layer from 'effect/Layer';
-import * as Schema from 'effect/Schema';
+import { Context, Effect, Exit, Layer, Schema } from 'effect';
 import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
 import { ReceiptDelivery } from './fixtures/receipts/ReceiptDelivery.ts';
-import { receiptsServiceReleaseV1 } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
+import { receiptsServiceReleaseV1 as release } from './fixtures/receipts/receiptsServiceReleaseV1.ts';
 import {
   receiptsService,
   receiptV1,
@@ -61,1129 +54,941 @@ import {
   sendExternalReceiptV1,
 } from './fixtures/receipts/sendExternalReceiptV1.ts';
 
+const { models } = release;
+const address = { serviceName: 'receipts', serviceVersion: 1 } as const;
+const payload = {
+  receiptId: 'rcp_one',
+  recipient: 'reader@example.com',
+} as const;
+const pending = {
+  recipient: payload.recipient,
+  deliveryState: 'pending',
+  providerReference: null,
+  failureMessage: null,
+} as const;
+const recordedAt = new Date('2026-10-17T12:00:00Z');
+const receiptsSystem = { name: 'receipts', aggregates: {} } as const;
+const system = makeSystem({
+  ...receiptsSystem,
+  services: { receipts: { releases: { 1: release } } },
+});
+const systemCall = { ...address, kind: 'system', contractVersion: 1 } as const;
+const receiptQuery = {
+  ...address,
+  query: makeQueryDbVersion({ models }).findMany(receiptV1),
+};
+
 describe('Receipt delivery', () => {
-  it.effect(
-    'runs the failure continuation for an unusable provider response',
-    () =>
+  const failed = {
+    deliveryState: 'failed',
+    providerReference: null,
+    failureMessage: 'External request ended without a usable response',
+  };
+  const sent = {
+    deliveryState: 'sent',
+    providerReference: 'mail_one',
+    failureMessage: null,
+  };
+  const success = Effect.succeed({ reference: 'mail_one' });
+  const failure = Effect.fail(
+    makeZerospinError({
+      code: 'receipt-delivery-unavailable',
+      message: 'Mail provider unavailable',
+    }),
+  );
+  const excess = Effect.succeed({ reference: 'delivered', undeclared: true });
+  const openDelivery = Effect.fn(function* (
+    response: typeof success | typeof failure,
+  ) {
+    const deliver = vi.fn(() => response);
+    const harness = yield* makeSystemHarness({
+      system,
+      layer: () => Layer.succeed(ReceiptDelivery, deliver),
+    });
+    const read = harness.systemApi.executeServiceQuery(receiptQuery);
+    return { harness, deliver, read };
+  });
+
+  it.effect.each([
+    { provider: 'success', response: success, expected: sent },
+    { provider: 'failure', response: failure, expected: failed },
+    { provider: 'undeclared fields', response: excess, expected: failed },
+  ])(
+    'commits pending before dispatch and records provider $provider',
+    ({ response, expected }) =>
       Effect.gen(function* () {
-        const release = receiptsServiceReleaseV1;
-        const harness = yield* makeSystemHarness({
-          system: makeSystem({
-            name: 'receipts',
-            aggregates: {},
-            services: { receipts: { releases: { 1: release } } },
-          }),
-          layer: () =>
-            Layer.succeed(ReceiptDelivery, () =>
-              Effect.succeed({ reference: 'delivered', undeclared: true }),
-            ),
-        });
-        yield* harness.push({
-          kind: 'system',
-          id: 'cmd_unusable_response',
-          serviceName: release.name,
-          serviceVersion: release.version,
-          commandName: requestReceiptV1.commandName,
-          contractVersion: requestReceiptV1.version,
-          payload: { receiptId: 'rcp_one', recipient: 'reader@example.com' },
-        });
-        yield* harness.flush();
-        const db = makeQueryDbVersion({ models: release.models });
+        const { harness, deliver, read } = yield* openDelivery(response);
         expect(
-          yield* harness.systemApi.executeServiceQuery({
-            serviceName: release.name,
-            serviceVersion: release.version,
-            query: db.findFirst(receiptV1),
+          yield* harness.push({
+            ...systemCall,
+            id: 'cmd_request',
+            commandName: 'requestReceipt',
+            payload,
           }),
-        ).toMatchObject({
-          deliveryState: 'failed',
-          providerReference: null,
-          failureMessage: 'External request ended without a usable response',
-        });
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(CuidFactory, () => Effect.succeed('unusable')),
-      ),
+        ).toBeUndefined();
+        expect(yield* read).toMatchObject([
+          { id: payload.receiptId, ...pending },
+        ]);
+        expect(deliver).not.toHaveBeenCalled();
+        yield* harness.flush();
+        expect(deliver).toHaveBeenCalledExactlyOnceWith(payload);
+        expect(yield* read).toMatchObject([
+          { id: payload.receiptId, recipient: payload.recipient, ...expected },
+        ]);
+      }),
   );
 
+  it.effect.each([
+    { commandName: 'sendExternalReceipt', input: payload },
+    {
+      commandName: 'requestReceipt',
+      input: { ...payload, recipient: 'other@example.com' },
+      id: 'cmd_request' as const,
+      expected: { code: 'system-harness-command-identity-conflict' },
+    },
+    {
+      commandName: 'recordReceiptDelivery',
+      input: { ...payload, providerReference: 'forged', failureMessage: null },
+    },
+  ])('refuses a forbidden or conflicting push to $commandName', row =>
+    Effect.gen(function* () {
+      const { harness, deliver, read } = yield* openDelivery(success);
+      yield* harness.push({
+        ...systemCall,
+        id: 'cmd_request',
+        commandName: 'requestReceipt',
+        payload,
+      });
+      const before = yield* read;
+      expect(before).toMatchObject([{ id: payload.receiptId, ...pending }]);
+      const {
+        commandName,
+        input,
+        id = 'cmd_direct',
+        expected = {
+          code: 'system-harness-command-forbidden',
+          message: `No system grant for ${commandName}@1`,
+        },
+      } = row;
+      const command = {
+        ...systemCall,
+        id,
+        commandName,
+        payload: input,
+      } as const;
+      expect(yield* Effect.flip(harness.push(command))).toMatchObject(expected);
+      expect(deliver).not.toHaveBeenCalled();
+      expect(yield* read).toEqual(before);
+      yield* harness.flush();
+      expect(deliver).toHaveBeenCalledExactlyOnceWith(payload);
+    }),
+  );
+
+  const spec = makeSystemSpec({ system });
+  const decode = Schema.decodeUnknownSync(SystemSpecSchema);
+  it('preserves exact grant identities and portable versions', () => {
+    expect(release.contracts.requestReceipt).toBe(requestReceiptV1);
+    expect(release.contracts.sendExternalReceipt).toBe(sendExternalReceiptV1);
+    const portable = spec.services.receipts!.releases[1]!;
+    expect(portable.system).toEqual({ requestReceipt: 1 });
+    expect(portable.external).toEqual({ sendExternalReceipt: 1 });
+  });
+
+  it('requires the portable System grant registry', () => {
+    const invalid = structuredClone(spec);
+    Reflect.deleteProperty(invalid.services.receipts!.releases[1]!, 'system');
+    expect(() => decode(invalid)).toThrow('["system"]');
+  });
+
+  const systemKind =
+    'System grant contract has incompatible external or claims metadata';
+  const externalKind =
+    'External grant contract has incompatible external or claims metadata';
+  const bound = 'System grant contract must match its release binding';
+  const indirect =
+    'Continuation contracts cannot have direct invocation grants';
+  const required = 'External operation must match the owner external grant';
+  it.each([
+    [
+      'external System grant',
+      { system: { sendExternalReceipt: 1 } },
+      systemKind,
+    ],
+    ['direct continuation', { system: { recordReceiptDelivery: 1 } }, indirect],
+    ['wrong version', { system: { requestReceipt: 2 } }, bound],
+    [
+      'ordinary external grant',
+      { external: { requestReceipt: 1 } },
+      externalKind,
+    ],
+    ['missing external grant', { external: {} }, required],
+  ] as const)(
+    'refuses portable metadata with %s',
+    (_issue, changed, message) => {
+      const invalid = structuredClone(spec);
+      Object.assign(invalid.services.receipts!.releases[1]!, changed);
+      expect(() => decode(invalid)).toThrow(message);
+    },
+  );
+});
+
+describe('Service contract evaluation', () => {
   it.effect('defers portable schema compilation until makeSystemSpec', () =>
     Effect.gen(function* () {
-      let projections = 0;
+      const project = vi.fn(() => ({}));
       const nativeResult = Schema.Struct({
         value: Schema.declare(
           (value: unknown): value is string => value === 'native',
         ),
         kind: Schema.String.check(
-          Schema.makeFilter(() => true, {
-            toJsonSchema: () => {
-              projections += 1;
-              return {};
-            },
-          }),
+          Schema.makeFilter(() => true, { toJsonSchema: project }),
         ),
       });
+      const result = { value: 'native', kind: 'native' };
       const contract = makeServiceContractRelease(
         defineServiceContract('readNative'),
         {
           version: 1,
           payload: {},
           result: nativeResult,
-          program: () => Effect.succeed({ value: 'native', kind: 'native' }),
+          program: () => Effect.succeed(result),
         },
       );
-      const release = makeServiceRelease(
-        defineService({ name: 'native-codecs' }),
-        {
-          version: 1,
-          models: {},
-          system: { readNative: contract },
-        },
-      );
+      const release = makeServiceRelease(receiptsService, {
+        version: 1,
+        models: {},
+        system: { readNative: contract },
+      });
       const system = makeSystem({
-        name: 'native-codecs',
-        aggregates: {},
-        services: { 'native-codecs': { releases: { 1: release } } },
+        ...receiptsSystem,
+        services: { receipts: { releases: { 1: release } } },
       });
       const { readDb } = yield* openTestDb({});
-      expect(
-        (yield* contract.evaluate({
-          command: {
-            id: 'cmd_test',
-            kind: 'system',
-            commandName: contract.commandName,
-            contractVersion: contract.version,
-            payload: {},
-            serviceName: 'native-codecs',
-            serviceVersion: 1,
-          },
-          claims: null,
-          db: readDb,
-        })).result,
-      ).toEqual({ value: 'native', kind: 'native' });
+      const evaluated = yield* contract.evaluate({
+        command: {
+          ...systemCall,
+          id: 'cmd_test',
+          commandName: 'readNative',
+          payload: {},
+        },
+        claims: null,
+        db: readDb,
+      });
+      expect(evaluated.result).toEqual({ value: 'native', kind: 'native' });
       for (const declaration of [contract, release, system]) {
         expect(declaration).not.toHaveProperty('spec');
         expect(Object.isFrozen(declaration)).toBe(false);
       }
-      expect(projections).toBe(0);
+      expect(project).not.toHaveBeenCalled();
       makeSystemSpec({ system });
-      expect(projections).toBeGreaterThan(0);
+      expect(project).toHaveBeenCalled();
       expect(
         Schema.is(nativeResult)({ value: 'different', kind: 'native' }),
       ).toBe(false);
     }),
   );
 
-  it.effect(
-    'passes the decoded original command and adapts its payload once',
-    () =>
-      Effect.gen(function* () {
-        let adaptations = 0;
-        let observed: unknown;
-        const original = makeServiceContractRelease(
-          defineServiceContract('versionedCommand'),
-          {
-            version: 1,
-            payload: { name: primitives.text() },
-          },
-        );
-        const upgraded = upgradeServiceContractRelease(original, {
-          version: 2,
-          payload: { suffix: primitives.text() },
-          up: ({ payload }) =>
-            Effect.sync(() => {
-              adaptations += 1;
-              return { ...payload, suffix: 'new' };
-            }),
-          guard: ({ kind, payload }) =>
-            Effect.sync(() => {
-              observed = { kind, payload };
-            }),
-        });
-        const command = {
-          id: 'cmd_test' as const,
-          kind: 'system' as const,
-          commandName: original.commandName,
-          contractVersion: original.version,
-          serviceName: 'test',
-          serviceVersion: 1,
-          payload: { name: 'original' },
-        };
-        const { readDb } = yield* openTestDb({});
-        yield* upgraded.evaluate({ command, claims: null, db: readDb });
-        expect(adaptations).toBe(1);
-        expect(observed).toEqual({
-          kind: 'system',
-          payload: { name: 'original', suffix: 'new' },
-        });
-        expect(Schema.is(upgraded.knownCommandSchema)(command)).toBe(true);
-        expect(
-          Schema.is(original.knownCommandSchema)({
-            ...command,
-            contractVersion: 2,
-            payload: { name: 'original', suffix: 'new' },
-          }),
-        ).toBe(false);
-        const invalid = yield* upgraded
-          .evaluate({
-            command: { ...command, payload: {} },
-            claims: null,
-            db: readDb,
-          })
-          .pipe(Effect.flip);
-        expect(invalid).toMatchObject({
-          code: 'validate-command-payload-failed',
-        });
-      }),
-  );
+  function prepareUpgrade() {
+    const original = makeServiceContractRelease(
+      defineServiceContract('versionedCommand'),
+      {
+        version: 1,
+        payload: { name: primitives.text() },
+      },
+    );
+    const adapt = vi.fn((name: string) =>
+      Effect.succeed({ name, suffix: 'new' }),
+    );
+    const guard = vi.fn(() => Effect.void);
+    const upgraded = upgradeServiceContractRelease(original, {
+      version: 2,
+      payload: { suffix: primitives.text() },
+      up: ({ payload }) => adapt(payload.name),
+      guard,
+    });
+    return { original, upgraded, adapt, guard };
+  }
 
-  it.effect('records the delivery provider reference', () =>
+  it.effect('decodes and adapts the original command exactly once', () =>
     Effect.gen(function* () {
-      const { db, readDb } = yield* openTestDb(receiptsServiceReleaseV1.models);
-      const recordedAt = new Date('2026-10-17T12:00:00Z');
-      const payload = {
-        receiptId: 'rcp_one' as const,
-        recipient: 'reader@example.com',
-      };
-      const requested = yield* requestReceiptV1.evaluate({
-        command: {
-          id: 'cmd_test',
-          kind: 'system',
-          commandName: requestReceiptV1.commandName,
-          contractVersion: requestReceiptV1.version,
-          payload,
-          serviceName: 'receipts',
-          serviceVersion: 1,
-        },
-        claims: null,
-        db: readDb,
-      });
-      expect(receiptsServiceReleaseV1.contracts.requestReceipt).toBe(
-        requestReceiptV1,
+      const { original, upgraded, adapt, guard } = prepareUpgrade();
+      const command = {
+        ...systemCall,
+        id: 'cmd_test',
+        commandName: 'versionedCommand',
+        payload: { name: 'original' },
+      } as const;
+      const { readDb } = yield* openTestDb({});
+      yield* upgraded.evaluate({ command, claims: null, db: readDb });
+      const payload = { name: 'original', suffix: 'new' };
+      expect(adapt).toHaveBeenCalledExactlyOnceWith('original');
+      expect(guard).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ kind: 'system', payload }),
       );
-      expect(receiptsServiceReleaseV1.contracts.sendExternalReceipt).toBe(
-        sendExternalReceiptV1,
-      );
-      expect(receiptsServiceReleaseV1.system).toEqual({
-        requestReceipt: requestReceiptV1,
-      });
-      expect(receiptsServiceReleaseV1.external).toEqual({
-        sendExternalReceipt: sendExternalReceiptV1,
-      });
-      const spec = makeSystemSpec({
-        system: makeSystem({
-          name: 'receipt-grants',
-          aggregates: {},
-          services: {
-            receipts: {
-              releases: { 1: receiptsServiceReleaseV1 },
-            },
-          },
-        }),
-      });
-      const portableRelease = spec.services.receipts?.releases[1];
-      expect(portableRelease).toMatchObject({
-        system: { requestReceipt: 1 },
-        external: { sendExternalReceipt: 1 },
-      });
-      const wrongGrant = structuredClone(spec);
-      const wrongRelease = wrongGrant.services.receipts?.releases[1];
-      if (wrongRelease === undefined) expect.fail('Missing receipt release');
-      Reflect.set(wrongRelease.system, 'sendExternalReceipt', 1);
-      expect(Schema.is(SystemSpecSchema)(wrongGrant)).toBe(false);
-      Reflect.deleteProperty(wrongRelease, 'system');
-      expect(Schema.is(SystemSpecSchema)(wrongGrant)).toBe(false);
+      expect(Schema.is(upgraded.knownCommandSchema)(command)).toBe(true);
       expect(
-        requested.operations.map(operation => operation.operationName),
-      ).toEqual(['create', 'external']);
-      const [create, send] = requested.operations;
-      if (
-        create?.operationName !== 'create' ||
-        send?.operationName !== 'external'
-      ) {
-        expect.fail('Expected receipt creation followed by external delivery');
-      }
-      expect(send.contract).toBe(sendExternalReceiptDefinitionV1);
-      expect(send.payload).toEqual(payload);
-      yield* makeTx('receipts.create')(function* (tx) {
-        yield* applyOperationTx({
-          tx,
-          operation: create,
-          appliedAt: recordedAt,
-        });
-      })(db);
-
-      const requestDelivery: (
-        props: Parameters<typeof sendExternalReceiptV1.external.request>[0],
-      ) => ReturnType<typeof sendExternalReceiptV1.external.request> =
-        sendExternalReceiptV1.external.request;
-      const externalOutcome = yield* requestDelivery({
-        serviceApis: {},
-        payload: send.payload,
-      }).pipe(
-        Effect.provideService(ReceiptDelivery, input => {
-          expect(input).toEqual(payload);
-          return Effect.succeed({ reference: 'mail_one' });
+        Schema.is(original.knownCommandSchema)({
+          ...command,
+          contractVersion: 2,
+          payload,
         }),
-        Effect.match({
-          onSuccess: success => ({
-            _tag: 'Success' as const,
-            success,
-            recordedAt,
-          }),
-          onFailure: failure => ({
-            _tag: 'Failure' as const,
-            failure: {
-              _tag: 'ExternalRequestFailure' as const,
-              code: 'external-request-failed' as const,
-              message: failure.message,
-            },
-            recordedAt,
-          }),
-        }),
-      );
-      const continuation = yield* buildExternalContinuation(
-        receiptsServiceReleaseV1,
-        {
-          externalContractName: sendExternalReceiptV1.commandName,
-          externalContractVersion: sendExternalReceiptV1.version,
-          payload: send.payload,
-          externalOutcome,
-        },
-      );
-      const { payload: mappedPayload, failure, ...selected } = continuation;
-      expect(selected.commandName).toBe('recordReceiptDelivery');
-      expect(failure).toBeNull();
-      if (mappedPayload === null) {
-        expect.fail('Expected an encoded continuation payload');
-      }
-      const evaluated = yield* recordReceiptDelivery.evaluate({
-        command: {
-          ...selected,
-          id: 'cmd_external',
-          kind: 'system',
-          payload: JSON.parse(mappedPayload),
-          serviceName: 'receipts',
-          serviceVersion: 1,
-        },
-        claims: null,
-        db: readDb,
-      });
-      expect(evaluated.result).toBeUndefined();
-      expect(evaluated.operations).toHaveLength(1);
-      const operation = evaluated.operations[0]!;
-      expect(operation.model).toBe(receiptsServiceReleaseV1.models.receipt);
-      expect(operation.resourceId).toBe(payload.receiptId);
-      expect(operation.body.attributes).toEqual({
-        deliveryState: 'sent',
-        providerReference: 'mail_one',
-        failureMessage: null,
-      });
+      ).toBe(false);
     }),
   );
 
-  it.effect('records an external delivery failure', () =>
+  it.effect('refuses malformed original payloads before adaptation', () =>
     Effect.gen(function* () {
-      const { db, readDb } = yield* openTestDb(receiptsServiceReleaseV1.models);
-      const recordedAt = new Date('2026-10-17T12:00:00Z');
-      const payload = {
-        receiptId: 'rcp_one' as const,
-        recipient: 'reader@example.com',
-      };
-      const requested = yield* requestReceiptV1.evaluate({
-        command: {
-          id: 'cmd_test',
-          kind: 'system',
-          commandName: requestReceiptV1.commandName,
-          contractVersion: requestReceiptV1.version,
-          payload,
-          serviceName: 'receipts',
-          serviceVersion: 1,
-        },
-        claims: null,
-        db: readDb,
-      });
-      expect(receiptsServiceReleaseV1.contracts.requestReceipt).toBe(
-        requestReceiptV1,
-      );
-      expect(receiptsServiceReleaseV1.contracts.sendExternalReceipt).toBe(
-        sendExternalReceiptV1,
-      );
-      expect(receiptsServiceReleaseV1.system).toEqual({
-        requestReceipt: requestReceiptV1,
-      });
-      expect(receiptsServiceReleaseV1.external).toEqual({
-        sendExternalReceipt: sendExternalReceiptV1,
-      });
-      const spec = makeSystemSpec({
-        system: makeSystem({
-          name: 'receipt-grants',
-          aggregates: {},
-          services: {
-            receipts: {
-              releases: { 1: receiptsServiceReleaseV1 },
-            },
+      const { upgraded, adapt, guard } = prepareUpgrade();
+      const { readDb } = yield* openTestDb({});
+      const invalid = yield* upgraded
+        .evaluate({
+          command: {
+            ...systemCall,
+            id: 'cmd_test',
+            commandName: 'versionedCommand',
+            payload: {},
           },
-        }),
+          claims: null,
+          db: readDb,
+        })
+        .pipe(Effect.flip);
+      expect(invalid).toMatchObject({
+        code: 'validate-command-payload-failed',
       });
-      const portableRelease = spec.services.receipts?.releases[1];
-      expect(portableRelease).toMatchObject({
-        system: { requestReceipt: 1 },
-        external: { sendExternalReceipt: 1 },
-      });
-      const wrongGrant = structuredClone(spec);
-      const wrongRelease = wrongGrant.services.receipts?.releases[1];
-      if (wrongRelease === undefined) expect.fail('Missing receipt release');
-      Reflect.set(wrongRelease.system, 'sendExternalReceipt', 1);
-      expect(Schema.is(SystemSpecSchema)(wrongGrant)).toBe(false);
-      Reflect.deleteProperty(wrongRelease, 'system');
-      expect(Schema.is(SystemSpecSchema)(wrongGrant)).toBe(false);
-      expect(
-        requested.operations.map(operation => operation.operationName),
-      ).toEqual(['create', 'external']);
-      const [create, send] = requested.operations;
-      if (
-        create?.operationName !== 'create' ||
-        send?.operationName !== 'external'
-      ) {
-        expect.fail('Expected receipt creation followed by external delivery');
-      }
-      expect(send.contract).toBe(sendExternalReceiptDefinitionV1);
-      expect(send.payload).toEqual(payload);
-      yield* makeTx('receipts.create')(function* (tx) {
-        yield* applyOperationTx({
-          tx,
-          operation: create,
-          appliedAt: recordedAt,
-        });
-      })(db);
-
-      const requestDelivery: (
-        props: Parameters<typeof sendExternalReceiptV1.external.request>[0],
-      ) => ReturnType<typeof sendExternalReceiptV1.external.request> =
-        sendExternalReceiptV1.external.request;
-      const externalOutcome = yield* requestDelivery({
-        serviceApis: {},
-        payload: send.payload,
-      }).pipe(
-        Effect.provideService(ReceiptDelivery, input => {
-          expect(input).toEqual(payload);
-          return Effect.fail(
-            makeZerospinError({
-              code: 'receipt-delivery-unavailable',
-              message: 'Mail provider unavailable',
-            }),
-          );
-        }),
-        Effect.match({
-          onSuccess: success => ({
-            _tag: 'Success' as const,
-            success,
-            recordedAt,
-          }),
-          onFailure: failure => ({
-            _tag: 'Failure' as const,
-            failure: {
-              _tag: 'ExternalRequestFailure' as const,
-              code: 'external-request-failed' as const,
-              message: failure.message,
-            },
-            recordedAt,
-          }),
-        }),
-      );
-      const continuation = yield* buildExternalContinuation(
-        receiptsServiceReleaseV1,
-        {
-          externalContractName: sendExternalReceiptV1.commandName,
-          externalContractVersion: sendExternalReceiptV1.version,
-          payload: send.payload,
-          externalOutcome,
-        },
-      );
-      const { payload: mappedPayload, failure, ...selected } = continuation;
-      expect(selected.commandName).toBe('recordReceiptDelivery');
-      expect(failure).toBeNull();
-      if (mappedPayload === null) {
-        expect.fail('Expected an encoded continuation payload');
-      }
-      const evaluated = yield* recordReceiptDelivery.evaluate({
-        command: {
-          ...selected,
-          id: 'cmd_external',
-          kind: 'system',
-          payload: JSON.parse(mappedPayload),
-          serviceName: 'receipts',
-          serviceVersion: 1,
-        },
-        claims: null,
-        db: readDb,
-      });
-      expect(evaluated.result).toBeUndefined();
-      expect(evaluated.operations).toHaveLength(1);
-      const operation = evaluated.operations[0]!;
-      expect(operation.model).toBe(receiptsServiceReleaseV1.models.receipt);
-      expect(operation.resourceId).toBe(payload.receiptId);
-      expect(operation.body.attributes).toEqual({
-        deliveryState: 'failed',
-        providerReference: null,
-        failureMessage: 'Mail provider unavailable',
-      });
+      expect(adapt).not.toHaveBeenCalled();
+      expect(guard).not.toHaveBeenCalled();
     }),
   );
 });
 
-describe('Shared ordinary program optimism', () => {
-  for (const family of ['aggregate', 'service'] as const) {
-    it.effect(
-      `${family} replay applies sparse model operations and retains reversible state without outbound work`,
-      () =>
-        Effect.gen(function* () {
-          const { db } = yield* openTestDb({ receipt: receiptV1 });
-          const destination = makeServiceContractRelease(
-            defineServiceContract('receiptChild'),
-            {
-              version: 1,
-              payload: { receiptId: primitives.id({ abbreviation: 'rcp' }) },
-            },
-          );
-          const child = makeCommandOperation({
-            destination: { service: receiptsService, version: 1 },
-            contract: destination,
-          });
-          const external = defineAggregateExternalContract({
-            name: 'aggregateReceipt',
-            version: 1,
-            payload: {
-              receiptId: primitives.id({ abbreviation: 'rcp' }),
-              recipient: primitives.text(),
-            },
-            response: Schema.Struct({ reference: Schema.String }),
-          });
-          let evaluations = 0;
-          const props = {
-            version: 1,
-            payload: { receiptId: primitives.id({ abbreviation: 'rcp' }) },
-            result: Schema.String,
-            operations: {
-              create: receiptV1.operations.create,
-              child,
-              update: receiptV1.operations.update,
-            },
-          };
-          const aggregateContract = makeAggregateContractRelease(
-            defineAggregateContract('mixedReceipt'),
-            {
-              ...props,
-              operations: {
-                ...props.operations,
-                send: external.externalOperation,
-              },
-              program: Effect.fn('aggregateMixed.program')(function* ({
-                payload,
-                operations,
-              }) {
-                evaluations++;
-                yield* operations.create({
-                  resourceId: payload.receiptId,
-                  attributes: {
-                    recipient: 'reader@example.com',
-                    deliveryState: 'pending',
-                    providerReference: null,
-                    failureMessage: null,
-                  },
-                });
-                yield* operations.child({ payload });
-                yield* operations.send({
-                  payload: { ...payload, recipient: 'reader@example.com' },
-                });
-                yield* operations.update({
-                  resourceId: payload.receiptId,
-                  attributes: { recipient: 'changed@example.com' },
-                });
-                return payload.receiptId;
-              }),
-            },
-          );
-          const serviceContract = makeServiceContractRelease(
-            defineServiceContract('mixedReceipt'),
-            {
-              ...props,
-              operations: {
-                ...props.operations,
-                send: sendExternalReceiptDefinitionV1.externalOperation,
-              },
-              program: Effect.fn('serviceMixed.program')(function* ({
-                payload,
-                operations,
-              }) {
-                evaluations++;
-                yield* operations.create({
-                  resourceId: payload.receiptId,
-                  attributes: {
-                    recipient: 'reader@example.com',
-                    deliveryState: 'pending',
-                    providerReference: null,
-                    failureMessage: null,
-                  },
-                });
-                yield* operations.child({ payload });
-                yield* operations.send({
-                  payload: { ...payload, recipient: 'reader@example.com' },
-                });
-                yield* operations.update({
-                  resourceId: payload.receiptId,
-                  attributes: { recipient: 'changed@example.com' },
-                });
-                return payload.receiptId;
-              }),
-            },
-          );
-          const models = { receipt: receiptV1 };
-          const claimsSchema = Schema.Struct({ aggregateId: Schema.String });
-          const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()(
-            {
-              systemName: 'receipt',
-              aggregateName: 'receipt',
-              aggregateVersion: 1,
-              actorName: 'reader',
-              actorVersion: 1,
-              sessionName: 'receipt',
-              claimsSchema,
-              models,
-              contracts: { mixedReceipt: aggregateContract },
-            },
-          );
-          const serviceDefinition = makeServiceSessionDefinition({
-            systemName: 'receipt',
-            serviceName: 'receipts',
-            serviceVersion: 1,
-            actorName: 'reader',
-            actorVersion: 1,
-            sessionName: 'receipt',
-            claimsSchema,
-            models,
-            contracts: { mixedReceipt: serviceContract },
-          });
-          expect(makeAggregateSessionLock(aggregateDefinition)).toEqual({
-            sessionName: 'receipt',
-            origin: { kind: 'actor', actorName: 'reader', actorVersion: 1 },
-            models: { receipt: { modelName: 'receipt', version: 1 } },
-            contracts: {
-              mixedReceipt: { commandName: 'mixedReceipt', version: 1 },
-            },
-          });
-          expect(makeServiceSessionLock(serviceDefinition)).toEqual({
-            sessionName: 'receipt',
-            actorName: 'reader',
-            actorVersion: 1,
-            models: { receipt: { modelName: 'receipt', version: 1 } },
-            contracts: {
-              mixedReceipt: { commandName: 'mixedReceipt', version: 1 },
-            },
-          });
-          const contract =
-            family === 'aggregate' ? aggregateContract : serviceContract;
-          const payload = { receiptId: 'rcp_mixed' as const };
-          const command = {
-            commandName: contract.commandName,
-            contractVersion: 1,
-            payload: yield* encodePayload(contract, { version: 1, payload }),
-          };
-          const stagedAt = new Date('2026-10-23T12:00:00Z');
-          const applied = vi.spyOn(operationApplication, 'applyOperationTx');
-          let allocations = 0;
-          let requests = 0;
-          const inverses = yield* makeTx('receiptReplay')(function* (tx) {
-            return family === 'aggregate'
-              ? yield* replayAggregateCommandTx({
-                  tx,
-                  definition: aggregateDefinition,
-                  command: {
-                    ...command,
-                    aggregateId: 'receipt_one',
-                    aggregateName: 'receipt',
-                    aggregateVersion: 1,
-                    kind: 'actor',
-                    actorName: 'reader',
-                    actorVersion: 1,
-                    claims: { aggregateId: 'receipt_one' },
-                    sessionName: 'receipt',
-                    sessionId: 'sesn_receipt',
-                  },
-                  aggregateId: 'receipt_one',
-                  claims: { aggregateId: 'receipt_one' },
-                  stagedAt,
-                })
-              : yield* replayServiceCommandTx({
-                  tx,
-                  definition: serviceDefinition,
-                  command: {
-                    ...command,
-                    serviceName: 'receipts',
-                    kind: 'actor',
-                    actorName: 'reader',
-                    actorVersion: 1,
-                    claims: { aggregateId: 'receipt_one' },
-                    sessionName: 'receipt',
-                  },
-                  claims: { aggregateId: 'receipt_one' },
-                  stagedAt,
-                });
-          })(db).pipe(
-            Effect.provideService(CuidFactory, () =>
-              Effect.sync(() => {
-                allocations++;
-                return 'unexpected';
-              }),
-            ),
-            Effect.provideService(ReceiptDelivery, () =>
-              Effect.sync(() => {
-                requests++;
-                return { reference: 'unexpected' };
-              }),
-            ),
-          );
-          expect(evaluations).toBe(1);
-          expect(allocations).toBe(0);
-          expect(requests).toBe(0);
-          expect(
-            applied.mock.calls.map(([input]) => input.operation.operationName),
-          ).toEqual(['create', 'update']);
-          applied.mockRestore();
-          expect(inverses?.map(inverse => inverse.operationName)).toEqual([
-            'create',
-            'update',
-          ]);
-          expect(inverses?.some(inverse => 'operationIndex' in inverse)).toBe(
-            false,
-          );
-          expect(
-            (yield* makeContractReadDb({ db, models }).findFirst(receiptV1, {
-              where: { id: { eq: payload.receiptId } },
-            }))?.recipient,
-          ).toBe('changed@example.com');
-          yield* makeTx('undoReceiptReplay')(function* (tx) {
-            for (const inverse of [...(inverses ?? [])].reverse()) {
-              yield* applyInverseOperationTx({
-                tx,
-                model: receiptV1,
-                operation: inverse,
-              });
-            }
-          })(db);
-          expect(db.select().from(receiptV1.drizzleSchema).all()).toEqual([]);
-        }),
-    );
-  }
+describe('Optimistic receipt operations', () => {
+  const actor = { actorName: 'reader', actorVersion: 1 } as const;
+  const session = {
+    systemName: 'receipts',
+    ...actor,
+    sessionName: 'receipt',
+    models,
+  } as const;
+  const lock = {
+    sessionName: 'receipt',
+    models: { receipt: { modelName: 'receipt', version: 1 } },
+  };
+  const create = receiptV1.operations.create;
+  const send = sendExternalReceiptDefinitionV1.externalOperation;
 
+  it.effect('Aggregate replay applies only sparse model operations', () =>
+    Effect.gen(function* () {
+      const { db, readDb } = yield* openTestDb(models);
+      const allocate = vi.fn(() => Effect.succeed('unexpected'));
+      const deliver = vi.fn(() => Effect.succeed({ reference: 'unexpected' }));
+      const external = defineAggregateExternalContract({
+        name: 'aggregateReceipt',
+        version: 1,
+        payload: requestReceiptV1.payload,
+        response: sendExternalReceiptDefinitionV1.response,
+      });
+      const child = makeCommandOperation({
+        destination: { service: receiptsService, version: 1 },
+        contract: requestReceiptV1,
+      });
+      let evaluations = 0;
+      const mixedReceipt = makeAggregateContractRelease(
+        defineAggregateContract('mixedReceipt'),
+        {
+          version: 1,
+          payload: requestReceiptV1.payload,
+          result: Schema.String,
+          operations: {
+            create,
+            child,
+            send: external.externalOperation,
+            update: receiptV1.operations.update,
+          },
+          program: Effect.fn('mixedReceipt.program')(function* ({
+            payload,
+            operations,
+          }) {
+            evaluations++;
+            const resourceId = payload.receiptId;
+            yield* operations.create({
+              resourceId,
+              attributes: { ...pending, recipient: payload.recipient },
+            });
+            yield* operations.child({ payload });
+            yield* operations.send({ payload });
+            yield* operations.update({
+              resourceId,
+              attributes: { recipient: 'changed@example.com' },
+            });
+            return resourceId;
+          }),
+        },
+      );
+      const aggregate = {
+        aggregateName: 'receipt',
+        aggregateVersion: 1,
+      } as const;
+      const definition = makeAggregateSessionDefinition<ISystem>()({
+        ...session,
+        ...aggregate,
+        claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+        contracts: { mixedReceipt },
+      });
+      expect(makeAggregateSessionLock(definition)).toEqual({
+        ...lock,
+        origin: { kind: 'actor', ...actor },
+        contracts: {
+          mixedReceipt: { commandName: 'mixedReceipt', version: 1 },
+        },
+      });
+      const aggregateId = 'receipt_one';
+      const claims = { aggregateId };
+      const command = {
+        ...actor,
+        ...aggregate,
+        aggregateId,
+        claims,
+        kind: 'actor',
+        sessionName: 'receipt',
+        sessionId: 'sesn_receipt',
+        commandName: 'mixedReceipt',
+        contractVersion: 1,
+        payload: yield* encodePayload(mixedReceipt, { version: 1, payload }),
+      } as const;
+      const inverses = yield* makeTx('replayReceipt')(function* (tx) {
+        return yield* replayAggregateCommandTx({
+          tx,
+          definition,
+          command,
+          aggregateId,
+          claims,
+          stagedAt: recordedAt,
+        });
+      })(db).pipe(
+        Effect.provideService(CuidFactory, allocate),
+        Effect.provideService(ReceiptDelivery, deliver),
+      );
+      expect(evaluations).toBe(1);
+      expect(allocate).not.toHaveBeenCalled();
+      expect(deliver).not.toHaveBeenCalled();
+      expect(inverses?.map(op => op.operationName)).toEqual([
+        'create',
+        'update',
+      ]);
+      expect(inverses?.some(op => 'operationIndex' in op)).toBe(false);
+      expect(yield* readDb.findMany(receiptV1)).toMatchObject([
+        { id: payload.receiptId, recipient: 'changed@example.com' },
+      ]);
+      yield* makeTx('undoReceiptReplay')(function* (tx) {
+        for (const operation of [...(inverses ?? [])].reverse()) {
+          yield* applyInverseOperationTx({ tx, model: receiptV1, operation });
+        }
+      })(db);
+      expect(yield* readDb.findMany(receiptV1)).toEqual([]);
+    }),
+  );
+
+  const definition = makeServiceSessionDefinition({
+    ...session,
+    ...address,
+    claimsSchema: Schema.Struct({}),
+    contracts: { requestReceipt: requestReceiptV1 },
+  });
   it.effect(
-    'service staging allocates only its initiating command and malformed async payloads leave no local writes',
+    'replays the staged Service command after undo without dispatch',
     () =>
       Effect.gen(function* () {
-        const { db } = yield* openTestDb({ receipt: receiptV1 });
-        const definition = makeServiceSessionDefinition({
-          systemName: 'receipt',
-          serviceName: 'receipts',
-          serviceVersion: 1,
-          actorName: 'reader',
-          actorVersion: 1,
-          sessionName: 'receipt',
-          claimsSchema: Schema.Struct({}),
-          models: { receipt: receiptV1 },
-          contracts: { requestReceipt: requestReceiptV1 },
+        const { db, readDb } = yield* openTestDb(models);
+        const allocate = vi.fn(() => Effect.succeed('unexpected'));
+        const deliver = vi.fn(() =>
+          Effect.succeed({ reference: 'unexpected' }),
+        );
+        expect(makeServiceSessionLock(definition)).toEqual({
+          ...lock,
+          ...actor,
+          contracts: {
+            requestReceipt: { commandName: 'requestReceipt', version: 1 },
+          },
         });
-        let allocations = 0;
         const stage = yield* makeTx('stageReceipt')(function* (tx) {
           return yield* evaluateServiceSessionCommandTx({
             tx,
             definition,
             contract: requestReceiptV1,
-            payload: {
-              receiptId: 'rcp_stage',
-              recipient: 'reader@example.com',
-            },
+            payload,
             claims: {},
           });
         })(db).pipe(
-          Effect.provideService(CuidFactory, () =>
-            Effect.sync(() => {
-              allocations++;
-              return 'stage';
-            }),
-          ),
+          Effect.provideService(CuidFactory, allocate),
+          Effect.provideService(ReceiptDelivery, deliver),
         );
         expect(stage.command).not.toHaveProperty('id');
-        expect(allocations).toBe(0);
-        const invalid = makeServiceContractRelease(
-          defineServiceContract('invalidReceipt'),
+        expect(stage.inverseOperations).toEqual([
           {
-            version: 1,
-            payload: {},
-            operations: {
-              create: receiptV1.operations.create,
-              send: sendExternalReceiptDefinitionV1.externalOperation,
-            },
-            program: Effect.fn('invalidReceipt.program')(function* ({
-              operations,
-            }) {
-              yield* operations.create({
-                resourceId: 'rcp_invalid',
-                attributes: {
-                  recipient: 'reader@example.com',
-                  deliveryState: 'pending',
-                  providerReference: null,
-                  failureMessage: null,
-                },
-              });
-              yield* operations.send({
-                payload: JSON.parse(
-                  '{"receiptId":"rcp_invalid","recipient":7}',
-                ),
-              });
-            }),
+            modelName: 'receipt',
+            modelVersion: 1,
+            resourceId: payload.receiptId,
+            operationName: 'create',
           },
+        ]);
+        const before = yield* readDb.findMany(receiptV1);
+        expect(before).toMatchObject([{ id: payload.receiptId, ...pending }]);
+        yield* makeTx('undoStagedReceipt')(function* (tx) {
+          yield* applyInverseOperationTx({
+            tx,
+            model: receiptV1,
+            operation: stage.inverseOperations[0]!,
+          });
+        })(db);
+        expect(yield* readDb.findMany(receiptV1)).toEqual([]);
+        const replayed = yield* makeTx('replayServiceReceipt')(function* (tx) {
+          return yield* replayServiceCommandTx({
+            tx,
+            definition,
+            command: stage.command,
+            claims: {},
+            stagedAt: new Date(stage.command.stagingOutcome.completedAt),
+          });
+        })(db).pipe(
+          Effect.provideService(CuidFactory, allocate),
+          Effect.provideService(ReceiptDelivery, deliver),
         );
-        const rejected = yield* makeTx('invalidReceipt')(function* (tx) {
+        expect(replayed).toEqual(stage.inverseOperations);
+        expect(yield* readDb.findMany(receiptV1)).toEqual(before);
+        expect(allocate).not.toHaveBeenCalled();
+        expect(deliver).not.toHaveBeenCalled();
+      }),
+  );
+
+  const invalid = makeServiceContractRelease(
+    defineServiceContract('invalidReceipt'),
+    {
+      version: 1,
+      payload: {},
+      operations: { create, send },
+      program: Effect.fn('invalidReceipt.program')(function* ({ operations }) {
+        yield* operations.create({
+          resourceId: payload.receiptId,
+          attributes: pending,
+        });
+        yield* operations.send({
+          payload: JSON.parse('{"receiptId":"rcp_one","recipient":7}'),
+        });
+      }),
+    },
+  );
+  const suspended = makeServiceContractRelease(
+    defineServiceContract('suspendedReceipt'),
+    {
+      version: 1,
+      payload: {},
+      program: () => Effect.promise(() => Promise.resolve()),
+    },
+  );
+  it.effect.each([
+    { contract: invalid, code: 'contract-program-failed' },
+    { contract: suspended, code: 'program-must-be-synchronous' },
+  ])(
+    'refuses $contract.commandName before local writes',
+    ({ contract, code }) =>
+      Effect.gen(function* () {
+        const { db, readDb } = yield* openTestDb(models);
+        const rejected = yield* makeTx('stageRejectedReceipt')(function* (tx) {
           return yield* evaluateServiceSessionCommandTx({
             tx,
             definition,
-            contract: invalid,
+            contract,
             payload: {},
             claims: {},
           });
-        })(db).pipe(
-          Effect.provideService(CuidFactory, () => Effect.succeed('invalid')),
-          Effect.exit,
-        );
-        if (Exit.isSuccess(rejected)) {
-          expect.fail('Malformed external payload must fail staging');
-        }
-        expect(Cause.squash(rejected.cause)).toMatchObject({
-          code: 'contract-program-failed',
+        })(db).pipe(Effect.exit);
+        expect(Exit.findErrorOption(rejected)).toMatchObject({
+          _tag: 'Some',
+          value: { code },
         });
-        expect(
-          db
-            .select()
-            .from(receiptV1.drizzleSchema)
-            .all()
-            .map(row => row.id),
-        ).toEqual(['rcp_stage']);
-        const suspended = makeServiceContractRelease(
-          defineServiceContract('suspendedReceipt'),
-          {
-            version: 1,
-            payload: {},
-            program: () => Effect.promise(() => Promise.resolve()),
-          },
-        );
-        const asynchronous = yield* makeTx('suspendedReceipt')(function* (tx) {
-          return yield* evaluateServiceSessionCommandTx({
-            tx,
-            definition,
-            contract: suspended,
-            payload: {},
-            claims: {},
-          });
-        })(db).pipe(
-          Effect.provideService(CuidFactory, () => Effect.succeed('suspended')),
-          Effect.exit,
-        );
-        if (Exit.isSuccess(asynchronous)) {
-          expect.fail('Suspending programs must fail staging');
-        }
-        expect(Cause.squash(asynchronous.cause)).toMatchObject({
-          code: 'program-must-be-synchronous',
-        });
+        expect(yield* readDb.findMany(receiptV1)).toEqual([]);
       }),
   );
 });
 
 describe('Exact command destination registration', () => {
-  it('binds same-owner commands and refuses lookalike owners, contracts, and absent versions', () => {
-    const owner = defineService({ name: 'receipt-bindings' });
-    const child = makeServiceContractRelease(defineServiceContract('child'), {
-      version: 1,
-      payload: {},
-    });
-    const operation = makeCommandOperation({
-      destination: { service: owner, version: 1 },
-      contract: child,
-    });
-    const source = makeServiceContractRelease(defineServiceContract('source'), {
-      version: 1,
-      payload: {},
-      operations: { child: operation },
-    });
-    const contracts = { child, source };
+  const owner = defineService({ name: 'receipts' });
+  const child = makeServiceContractRelease(defineServiceContract('child'), {
+    version: 1,
+    payload: {},
+  });
+  const operation = makeCommandOperation({
+    destination: { service: owner, version: 1 },
+    contract: child,
+  });
+  const source = makeServiceContractRelease(defineServiceContract('source'), {
+    version: 1,
+    payload: {},
+    operations: { child: operation },
+  });
+  const contracts = { child, source };
+  const props = { version: 1, models: {}, system: contracts } as const;
+  const other = makeServiceContractRelease(defineServiceContract('child'), {
+    version: 1,
+    payload: {},
+  });
+  const mismatch =
+    'Command operation receipts@1.child@1 must reference its exact claims-free ordinary contract System grant in this System';
+
+  it('coalesces identical grants on the same command owner', () => {
+    const release = makeServiceRelease(owner, { ...props, contracts });
     const coalesced = assembleOwnerContracts({
+      ...release,
       actors: { selected: { contracts } },
-      declaredContracts: contracts,
-      system: contracts,
-      external: {},
+      declaredContracts: release.contracts,
     });
     expect(Object.keys(coalesced)).toEqual(['child', 'source']);
     expect(coalesced.child).toBe(child);
     expect(coalesced.source).toBe(source);
-    const release = makeServiceRelease(owner, {
-      version: 1,
-      models: {},
-      system: contracts,
-    });
-    expect(() =>
-      makeSystem({
-        name: 'receipts',
-        aggregates: {},
-        services: {
-          'receipt-bindings': { releases: { 1: release } },
-        },
-      }),
-    ).not.toThrow();
-    const lookalikeOwner = makeServiceRelease(
-      defineService({ name: 'receipt-bindings' }),
-      { version: 1, models: {}, system: contracts },
-    );
-    expect(() =>
-      makeSystem({
-        name: 'receipts',
-        aggregates: {},
-        services: {
-          'receipt-bindings': { releases: { 1: lookalikeOwner } },
-        },
-      }),
-    ).toThrow(/exact claims-free ordinary contract/i);
-    const otherChild = makeServiceContractRelease(
-      defineServiceContract('child'),
-      { version: 1, payload: {} },
-    );
-    const conflictingGrant = makeServiceRelease(owner, {
-      version: 1,
-      models: {},
-      system: contracts,
-    });
-    Reflect.set(conflictingGrant.system, 'child', otherChild);
-    expect(() =>
-      makeSystem({
-        name: 'receipts',
-        aggregates: {},
-        services: {
-          'receipt-bindings': { releases: { 1: conflictingGrant } },
-        },
-      }),
-    ).toThrow(/conflicting canonical contract child/i);
-    const lookalikeContract = makeServiceRelease(owner, {
-      version: 1,
-      models: {},
-      system: { ...contracts, child: otherChild },
-    });
-    expect(() =>
-      makeSystem({
-        name: 'receipts',
-        aggregates: {},
-        services: {
-          'receipt-bindings': { releases: { 1: lookalikeContract } },
-        },
-      }),
-    ).toThrow(/exact claims-free ordinary contract/i);
-    const wrongVersion = makeServiceRelease(owner, {
-      version: 2,
-      models: {},
-      system: contracts,
-    });
-    expect(() =>
-      makeSystem({
-        name: 'receipts',
-        aggregates: {},
-        services: {
-          'receipt-bindings': { releases: { 2: wrongVersion } },
-        },
-      }),
-    ).toThrow();
+    const services = { receipts: { releases: { 1: release } } };
+    expect(() => makeSystem({ ...receiptsSystem, services })).not.toThrow();
+  });
+
+  const lookalike = { ...props, system: { source, child: other } };
+  const conflict = { ...props, contracts: { child: other } };
+  it.each([
+    ['lookalike owner', makeServiceRelease(receiptsService, props), mismatch],
+    ['lookalike contract', makeServiceRelease(owner, lookalike), mismatch],
+    [
+      'missing version',
+      makeServiceRelease(owner, { ...props, version: 2 }),
+      mismatch,
+    ],
+    [
+      'conflicting grant',
+      makeServiceRelease(owner, conflict),
+      'Conflicting canonical contract child',
+    ],
+  ] as const)('refuses a %s', (_issue, declaration, message) => {
+    const releases = { [declaration.version]: declaration };
+    const services = { receipts: { releases } };
+    expect(() => makeSystem({ ...receiptsSystem, services })).toThrow(message);
   });
 });
 
+const failedRequest = {
+  _tag: 'Failure',
+  recordedAt,
+  failure: {
+    _tag: 'ExternalRequestFailure',
+    code: 'external-request-failed',
+    message: 'Mail provider unavailable',
+  },
+} as const;
+
 describe('Ordinary continuation payloads', () => {
-  it.effect(
-    'rebuilds identical encoded payloads from the frozen request and saved outcome',
-    () =>
+  const continuation = makeServiceContractRelease(
+    defineServiceContract('recordExternalResponse'),
+    {
+      version: 1,
+      payload: { observedAt: primitives.text(), count: primitives.integer() },
+    },
+  );
+  const source = makeServiceExternalContractRelease(
+    defineServiceExternalContract({
+      name: 'loadExternalCount',
+      version: 1,
+      payload: { requestedAt: primitives.date() },
+      response: Schema.NumberFromString,
+    }),
+    {
+      request: () => Effect.succeed(12),
+      onSuccess: {
+        contract: continuation,
+        payload: ({ payload, response }) => ({
+          observedAt: payload.requestedAt.toISOString(),
+          count: response,
+        }),
+      },
+      onFailure: {
+        contract: continuation,
+        payload: ({ payload }) => ({
+          observedAt: payload.requestedAt.toISOString(),
+          count: 0,
+        }),
+      },
+    },
+  );
+  const declarations = {
+    external: { loadExternalCount: source },
+    contracts: { recordExternalResponse: continuation },
+  };
+  const success = { _tag: 'Success', success: '12', recordedAt } as const;
+  it.effect.each([
+    { externalOutcome: success, count: 12 },
+    { externalOutcome: failedRequest, count: 0 },
+  ])(
+    'rebuilds identical bytes from a frozen request and $externalOutcome._tag',
+    ({ externalOutcome, count }) =>
       Effect.gen(function* () {
-        const continuation = makeServiceContractRelease(
-          defineServiceContract('recordExternalResponse'),
-          {
-            version: 1,
-            payload: {
-              observedAt: primitives.text(),
-              count: primitives.integer(),
-            },
-          },
-        );
-        const source = makeServiceExternalContractRelease(
-          defineServiceExternalContract({
-            name: 'loadExternalCount',
-            version: 1,
-            payload: { requestedAt: primitives.date() },
-            response: Schema.NumberFromString,
-          }),
-          {
-            request: () => Effect.succeed(12),
-            onSuccess: {
-              contract: continuation,
-              payload: ({ payload, response }) => ({
-                observedAt: payload.requestedAt.toISOString(),
-                count: response,
-              }),
-            },
-            onFailure: {
-              contract: continuation,
-              payload: ({ payload }) => ({
-                observedAt: payload.requestedAt.toISOString(),
-                count: 0,
-              }),
-            },
-          },
-        );
         const observedAt = '2026-11-01T12:00:00.000Z';
-        const recordedAt = new Date(observedAt);
-        const release = {
-          external: { loadExternalCount: source },
-          contracts: { recordExternalResponse: continuation },
-        };
-        for (const [externalOutcome, count] of [
-          [{ _tag: 'Success', success: '12', recordedAt }, 12],
-          [
-            {
-              _tag: 'Failure',
-              failure: {
-                _tag: 'ExternalRequestFailure',
-                code: 'external-request-failed',
-                message: 'Unavailable',
-              },
-              recordedAt,
-            },
-            0,
-          ],
-        ] as const) {
-          const build = buildExternalContinuation(release, {
-            externalContractName: 'loadExternalCount',
-            externalContractVersion: 1,
-            payload: { requestedAt: observedAt },
-            externalOutcome,
+        const build = buildExternalContinuation(declarations, {
+          externalContractName: 'loadExternalCount',
+          externalContractVersion: 1,
+          payload: { requestedAt: observedAt },
+          externalOutcome,
+        });
+        for (const ordinary of [yield* build, yield* build]) {
+          expect(ordinary).toEqual({
+            commandName: 'recordExternalResponse',
+            contractVersion: 1,
+            failure: null,
+            payload: JSON.stringify({ observedAt, count }),
           });
-          for (const ordinary of [yield* build, yield* build]) {
-            expect(ordinary).toEqual({
-              commandName: 'recordExternalResponse',
-              contractVersion: 1,
-              failure: null,
-              payload: JSON.stringify({ observedAt, count }),
-            });
-          }
         }
       }),
   );
+});
 
+describe('Receipt continuations', () => {
+  const response = { reference: 'mail_one' };
+  const success = { _tag: 'Success', success: response, recordedAt } as const;
+  const work = {
+    externalContractName: 'sendExternalReceipt',
+    externalContractVersion: 1,
+    payload,
+    externalOutcome: success,
+  };
+  const late = {
+    ...payload,
+    providerReference: null,
+    failureMessage: 'Mail provider unavailable',
+  };
   it.effect(
-    'retains the failed harness continuation under its reserved command ID',
+    'retains a saved failure message in the ordinary continuation',
     () =>
       Effect.gen(function* () {
-        const failMapping = () => {
-          throw new Error('mapper-refused');
+        const saved = yield* buildExternalContinuation(release, {
+          ...work,
+          externalOutcome: failedRequest,
+        });
+        expect(saved).toEqual({
+          commandName: 'recordReceiptDelivery',
+          contractVersion: 1,
+          failure: null,
+          payload: JSON.stringify(late),
+        });
+      }),
+  );
+
+  const row = {
+    ...pending,
+    id: payload.receiptId,
+    createdAt: recordedAt,
+    updatedAt: recordedAt,
+  };
+  it.effect.each([
+    { reason: 'another receipt', seed: { ...row, id: 'rcp_missing' as const } },
+    {
+      reason: 'another recipient',
+      seed: { ...row, recipient: 'other@example.com' },
+    },
+    {
+      reason: 'completed delivery',
+      seed: {
+        ...row,
+        deliveryState: 'sent' as const,
+        providerReference: 'sent',
+      },
+    },
+  ])('preserves $reason on a late failure', ({ seed }) =>
+    Effect.gen(function* () {
+      const { db, readDb } = yield* openTestDb(models);
+      db.insert(receiptV1.drizzleSchema)
+        .values(yield* receiptV1.table.encodeRow(seed))
+        .run();
+      const command = {
+        ...systemCall,
+        id: 'cmd_late',
+        commandName: 'recordReceiptDelivery',
+        payload: late,
+      } as const;
+      const failure = yield* Effect.flip(
+        recordReceiptDelivery.evaluate({ command, db: readDb, claims: null }),
+      );
+      expect(failure).toMatchObject({
+        code: 'receipt-not-pending',
+        scope: 'contract',
+      });
+      expect(yield* readDb.findMany(receiptV1)).toEqual([seed]);
+    }),
+  );
+
+  const unavailable = 'external-operation-definition-unavailable';
+  const invalidResponse = { ...success, success: { reference: 42 } };
+  it.effect.each([
+    {
+      field: 'name',
+      changed: { externalContractName: 'other' },
+      code: unavailable,
+    },
+    {
+      field: 'version',
+      changed: { externalContractVersion: 2 },
+      code: unavailable,
+    },
+    {
+      field: 'payload',
+      changed: { payload: { ...payload, forged: true } },
+      code: 'external-payload-invalid',
+    },
+    {
+      field: 'response',
+      changed: { externalOutcome: invalidResponse },
+      code: 'external-continuation-response-invalid',
+    },
+  ])('refuses a malformed retained $field', ({ changed, code }) =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        buildExternalContinuation(release, { ...work, ...changed }),
+      );
+      expect(failure.code).toBe(code);
+    }),
+  );
+
+  it.effect('requires the exact registered continuation', () =>
+    Effect.gen(function* () {
+      const lookalike = makeServiceContractRelease(
+        defineServiceContract('recordReceiptDelivery'),
+        { version: 1, payload: recordReceiptDelivery.payload },
+      );
+      const failure = yield* Effect.flip(
+        buildExternalContinuation(
+          {
+            external: release.external,
+            contracts: { recordReceiptDelivery: lookalike },
+          },
+          work,
+        ),
+      );
+      expect(failure.code).toBe('external-continuation-unregistered');
+    }),
+  );
+  const externalOrigin = {
+    parentCommandId: 'cmd_request',
+    operationIndex: 1,
+  } as const;
+  const wrongParent = {
+    ...externalOrigin,
+    parentCommandId: 'cmd_other',
+  } as const;
+  const wrongIndex = { ...externalOrigin, operationIndex: 3 };
+  it.effect.each([
+    { field: 'parent', changed: { externalOrigin: wrongParent } },
+    { field: 'operation', changed: { externalOrigin: wrongIndex } },
+    { field: 'name', changed: { commandName: 'requestReceipt' } },
+    { field: 'version', changed: { contractVersion: 2 } },
+  ])(
+    'reserves the failed continuation ID against a different $field',
+    ({ changed }) =>
+      Effect.gen(function* () {
+        const unmappable = {
+          contract: recordReceiptDelivery,
+          payload: () => {
+            throw new Error('mapper-refused');
+          },
         };
         const request = makeServiceExternalContractRelease(
           sendExternalReceiptDefinitionV1,
           {
             request: () => Effect.succeed({ reference: 'delivered' }),
-            onSuccess: {
-              contract: recordReceiptDelivery,
-              payload: failMapping,
-            },
-            onFailure: {
-              contract: recordReceiptDelivery,
-              payload: failMapping,
-            },
+            onSuccess: unmappable,
+            onFailure: unmappable,
           },
         );
-        const release = makeServiceRelease(receiptsService, {
+        const owner = makeServiceRelease(receiptsService, {
           version: 1,
-          models: { receipt: receiptV1 },
+          models,
+          system: release.system,
           contracts: { recordReceiptDelivery },
           external: { sendExternalReceipt: request },
         });
         const system = makeSystem({
-          name: 'receipts',
-          aggregates: {},
-          services: { receipts: { releases: { 1: release } } },
+          ...receiptsSystem,
+          services: { receipts: { releases: { 1: owner } } },
         });
         const stores = yield* makeHarnessStores(system);
-        const store = yield* stores.forService({
-          serviceName: release.name,
-          serviceVersion: release.version,
-        });
-        const invocations: string[] = [];
-        const countExecution = (name: string) =>
-          Effect.sync(() => {
-            invocations.push(name);
-          });
+        const store = yield* stores.forService(address);
+        const countExecution = vi.fn((_name: string) => Effect.void);
         const provideReleaseLayer = makeOwnerReleaseLayerProvider(
           yield* Effect.scope,
         );
-        const agents = yield* makeHarnessAgents(system, provideReleaseLayer);
+        const queue: IQueuedHarnessWork[] = [];
         const executor = makeHarnessExecutor({
           system,
+          readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           stores,
-          agents,
-          queue: [],
+          agents: yield* makeHarnessAgents(system, provideReleaseLayer),
+          queue,
           countExecution,
           provideReleaseLayer,
         });
-        const externalOrigin = {
-          parentCommandId: 'cmd_receipt_delivery',
-          operationIndex: 2,
-        } as const;
+        const read = () =>
+          store.db.select().from(receiptV1.drizzleSchema).all();
+
+        yield* executor.execute({
+          ...systemCall,
+          id: 'cmd_request',
+          commandName: 'requestReceipt',
+          payload,
+        });
+        const before = read();
+        expect(before).toMatchObject([{ id: payload.receiptId, ...pending }]);
+        const work = queue.shift();
+        if (work?.kind !== 'external') {
+          expect.fail('Expected delivery after creation');
+        }
+        expect(work.externalOrigin).toEqual(externalOrigin);
+        expect(work.contract).toBe(request);
+        expect(work.payload).toEqual(payload);
         const result = yield* runHarnessExternal({
           readServiceApi: () => Effect.die('Unexpected read'),
           executor,
           countExecution,
           provideReleaseLayer,
-          work: {
-            kind: 'external',
-            externalOrigin,
-            store,
-            contract: request,
-            payload: {
-              receiptId: 'rcp_one',
-              recipient: 'recipient@example.com',
-            },
-          },
+          work,
         });
         const { id } = result.command;
         expect(result.command).toMatchObject({
           id: expect.stringMatching(/^cmd_receipts_/),
           externalOrigin,
-          serviceVersion: 1,
+          ...address,
           commandName: 'recordReceiptDelivery',
           contractVersion: 1,
           payload: null,
         });
-        expect(result.outcome).toMatchObject({
-          finalizedAt: expect.any(Date),
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'external-continuation-payload-failed' },
-          },
-        });
+        expect(result.outcome.finalizedAt).toBeInstanceOf(Date);
         if (result.outcome.result._tag !== 'Failure') {
-          expect.fail('The mapper did not fail');
+          expect.fail('Expected a mapper refusal');
         }
-        expect(
-          yield* executor.executeContinuation(store, {
-            externalOrigin,
-            id,
-            commandName: 'recordReceiptDelivery',
-            contractVersion: 1,
-            payload: null,
-            failure: result.outcome.result.failure,
-          }),
-        ).toBe(result);
-        expect(invocations).toEqual([
+        const { failure } = result.outcome.result;
+        expect(failure.code).toBe('external-continuation-payload-failed');
+        const retained = {
+          externalOrigin,
+          id,
+          commandName: 'recordReceiptDelivery',
+          contractVersion: 1,
+          payload: null,
+          failure,
+        };
+        const conflict = yield* Effect.flip(
+          executor.executeContinuation(store, { ...retained, ...changed }),
+        );
+        expect(conflict).toMatchObject({
+          code: 'system-harness-command-identity-conflict',
+        });
+        const retry = yield* executor.executeContinuation(store, retained);
+        expect(retry.command).toEqual(result.command);
+        expect(retry.outcome).toEqual(result.outcome);
+        expect(read()).toEqual(before);
+        expect(queue).toEqual([]);
+        expect(countExecution.mock.calls.flat()).toEqual([
+          'requestReceipt',
           'sendExternalReceipt',
           'recordReceiptDelivery',
         ]);

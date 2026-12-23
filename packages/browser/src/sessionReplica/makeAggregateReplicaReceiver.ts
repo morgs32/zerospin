@@ -12,24 +12,29 @@ import type {
   IAggregateSessionDefinition,
   ISessionId,
 } from '@zerospin/core/aggregateSession/types';
-import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
-import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
+import { sessionNodeState } from '@zerospin/core/Node/sessionNodeState';
+import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
+import type { IInstalledNodeView } from '@zerospin/core/Node/validateNodeDelivery';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
 import type { ISessionExecution } from '@zerospin/core/sessionExecution/types';
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import {
+  isZerospinError,
+  makeZerospinError,
+  mapParseError,
+} from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { type makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
-import { sessionNodeState } from '../Node/sessionNodeState.ts';
-import type { ISessionRuntimeServices } from '../sessionRuntime';
+import type { ISessionRuntimeServices } from '../sessionRuntime.ts';
 import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
 import type { openAggregateReplica } from './openAggregateReplica.ts';
 import type { IAggregateReplica } from './replicaConnection.ts';
+import { validateAggregateNodeDeliveryEnvelope } from './validateNodeDeliveryEnvelope.ts';
 
 function canUseLocalView(state: IAggregateNodeSnapshot['state']) {
   return (
@@ -54,7 +59,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
   >;
   stagedCommandOutbox: {
     pendingCount(): number;
-    refresh(): void;
+    installed(sessionIndex: number): void;
     wake(): void;
     reset(): void;
   };
@@ -119,7 +124,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
   };
   let prepared: ReturnType<typeof session.store.getState>['initialized'] = null;
   let boundIdentity: IAggregateNodeIdentity | undefined;
-  let admittedNodeId: string | undefined;
+  let installed: IInstalledNodeView<IAggregateNodeDelivery> | undefined;
   let discardPending = false;
   let replaceCheckpoint = false;
   let awaitingReplay = false;
@@ -129,58 +134,24 @@ export const makeAggregateReplicaReceiver = Effect.fn(
       publish(previous => ({ ...previous, initialized: null }));
     }),
   );
-  const retainCoordinates = (retentions: readonly INodeRetention[]) =>
-    Effect.gen(function* () {
-      if (
-        !current() ||
-        admittedNodeId === undefined ||
-        retentions.some(receipt => receipt.nodeId !== admittedNodeId)
-      ) {
-        return;
-      }
-      yield* makeTx('retainLocalCommandCoordinates')(function* (tx) {
-        for (const receipt of retentions) {
-          const table = dbConfig.schema.commands;
-          const row = tx
-            .select()
-            .from(table)
-            .where(eq(table.sessionIndex, receipt.sessionIndex))
-            .get();
-          if (
-            row === undefined ||
-            receipt.sessionId !== sessionId ||
-            (row.nodeId !== null &&
-              (row.nodeId !== receipt.nodeId ||
-                row.nodeIndex !== receipt.nodeIndex ||
-                row.pushIndex !== receipt.pushIndex))
-          ) {
-            return yield* makeZerospinError(
-              'session-staged-coordinate-conflict',
-            );
-          }
-          tx.update(table)
-            .set({
-              nodeId: receipt.nodeId,
-              nodeIndex: receipt.nodeIndex,
-              pushIndex: receipt.pushIndex,
-            })
-            .where(eq(table.sessionIndex, receipt.sessionIndex))
-            .run();
-        }
-      })(db);
-      if (!current()) return;
-      recovery?.acknowledge(retentions);
-      stagedCommandOutbox.refresh();
-    });
   const receiver: Pick<
     IAggregateReplica,
-    'view' | 'reset' | 'state' | 'attachmentReady' | 'recoveryWarning'
+    | 'beginAttachment'
+    | 'view'
+    | 'reset'
+    | 'state'
+    | 'attachmentReady'
+    | 'recoveryWarning'
   > = {
     recoveryWarning: observer.recoveryWarning,
+    beginAttachment: () => {
+      if (installed) stagedCommandOutbox.reset();
+      installed = undefined;
+    },
     reset: async options => {
       if (!current()) return;
       prepared = null;
-      admittedNodeId = undefined;
+      installed = undefined;
       discardPending = options?.preservePending !== true;
       replaceCheckpoint = !discardPending;
       awaitingReplay = true;
@@ -204,26 +175,35 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             }),
       }));
     },
-    view: snapshot => {
+
+    /*
+     * Accept an AggregateNode delivery only for this replica's active lifetime.
+     * 1. Decode the envelope, command coverage and authenticated claims.
+     * 2. Check recovery evidence and bound claims before installation.
+     * 3. Publish usable state and report final resolutions after commit.
+     */
+    view: input => {
       if (!current()) return;
-      snapshot = {
-        ...snapshot,
-        commandCoverage: Schema.decodeUnknownSync(
-          Schema.Array(AggregateNodeCommandCoverageSchema),
-        )(snapshot.commandCoverage),
-      };
       return execution.runSync(
         Effect.gen(function* () {
-          if (!current()) {
-            return;
-          }
-          const metadata = snapshot.metadata;
+          // 1 — Reject malformed deliveries before notifying the claims observer.
+          yield* validateAggregateNodeDeliveryEnvelope(input);
+          const commandCoverage = yield* Schema.decodeUnknownEffect(
+            Schema.Array(AggregateNodeCommandCoverageSchema),
+          )(input.commandCoverage, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'session-snapshot-pending-partition-invalid',
+              prefix: 'Invalid AggregateNode command coverage',
+            }),
+          );
+          const delivery = { ...input, commandCoverage };
+          const metadata = delivery.metadata;
           if (!hasAggregateNodeCheckpoint(metadata)) {
             return yield* makeZerospinError(
               'node-execution-checkpoint-invalid',
             );
           }
-          const identity = snapshot.identity;
+          const identity = delivery.identity;
           if (
             identity.systemName !== definition.systemName ||
             identity.aggregateName !== definition.aggregateName ||
@@ -238,9 +218,32 @@ export const makeAggregateReplicaReceiver = Effect.fn(
               'session-snapshot-identity-conflict',
             );
           }
-          const decodedClaims = Schema.decodeUnknownSync(
+          const decodedClaims = yield* Schema.decodeUnknownEffect(
             definition.claimsSchema,
-          )(identity.claims);
+          )(identity.claims).pipe(
+            mapParseError({
+              code: 'session-claims-mismatch',
+              prefix: 'Invalid AggregateNode claims',
+            }),
+          );
+
+          // 2 — Validate the partition before claims publication. Commit it only after installation.
+          const partition = recovery
+            ? yield* recovery.partition({
+                coverage: delivery.commandCoverage,
+                checkpoint: {
+                  nodeIndex: delivery.nodeIndex,
+                  pushIndex: delivery.pushIndex,
+                  outcomeIndex: delivery.outcomeIndex,
+                  installed:
+                    delivery._tag === 'Delta' &&
+                    delivery.afterNodeIndex === installed?.afterNodeIndex
+                      ? installed
+                      : undefined,
+                  checkpointIndex: metadata.aggregateIndex,
+                },
+              })
+            : undefined;
           yield* Effect.try({
             try: () => {
               assertSessionClaims(boundClaims, decodedClaims);
@@ -250,40 +253,38 @@ export const makeAggregateReplicaReceiver = Effect.fn(
               if (isZerospinError(cause)) return cause;
               throw cause;
             },
-          }).pipe(
-            Effect.catch(cause =>
-              isZerospinError(cause) ? Effect.fail(cause) : Effect.die(cause),
-            ),
-          );
+          });
           if (!current()) {
             return;
           }
-          const onCommandStaged = recovery?.bind(snapshot.metadata.nodeId);
-          const partition = recovery?.partition(snapshot.commandCoverage, {
-            nodeIndex: snapshot.nodeIndex,
-            checkpointIndex: metadata.aggregateIndex,
-          });
-          yield* installAggregateNodeView({
+
+          const result = yield* installAggregateNodeView({
             db,
             definition,
             sessionId,
-            snapshot:
+            installed,
+            delivery:
               partition === undefined
-                ? snapshot
-                : { ...snapshot, commandCoverage: partition.current },
+                ? delivery
+                : { ...delivery, commandCoverage: partition.current },
             discardPending,
             replaceCheckpoint,
           });
           if (!current()) return;
+          if (result === 'gap') return result;
+
+          // 3 — A replacement can have a complete local view while replay is pending.
+          // Hold back the capability until recovery allows reads again.
           partition?.commit();
           boundIdentity ??= structuredClone(identity);
           discardPending = false;
           replaceCheckpoint = false;
-          admittedNodeId = snapshot.metadata.nodeId;
-          if (awaitingReplay && snapshot.state.synchronization === 'online') {
+          installed = result;
+          const onCommandStaged = recovery?.bind(result.nodeId);
+          if (awaitingReplay && delivery.state.synchronization === 'online') {
             awaitingReplay = false;
           }
-          const aggregateId = snapshot.identity.aggregateId;
+          const aggregateId = delivery.identity.aggregateId;
           const initialized = yield* makeInitializedAggregateSession({
             sessionDefinition: definition,
             db,
@@ -302,33 +303,42 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           prepared = initialized;
           publish(previous => ({
             ...previous,
-            ...(!awaitingReplay && canUseLocalView(snapshot.state)
+            ...(!awaitingReplay && canUseLocalView(delivery.state)
               ? { initialized }
               : { initialized: null }),
             aggregateIndex: metadata.aggregateIndex,
             dispositionChainHash: metadata.dispositionChainHash,
-            pushIndex: snapshot.pushIndex,
+            pushIndex: delivery.pushIndex,
 
             nodeState: {
-              ...sessionNodeState(snapshot.state, sessionId),
-              nodeId: snapshot.metadata.nodeId,
-              nodeIndex: snapshot.nodeIndex,
-              pushIndex: snapshot.pushIndex,
+              ...sessionNodeState(delivery.state, sessionId),
+              nodeId: delivery.metadata.nodeId,
+              nodeIndex: delivery.nodeIndex,
+              pushIndex: delivery.pushIndex,
               admittedThroughPushIndex:
-                snapshot.metadata.admittedThroughPushIndex,
-              outcomeIndex: snapshot.outcomeIndex,
+                delivery.metadata.admittedThroughPushIndex,
+              outcomeIndex: delivery.outcomeIndex,
               uncertainHandoffs: stagedCommandOutbox.pendingCount(),
-              pushPaused: snapshot.metadata.pushPaused,
+              pushPaused: delivery.metadata.pushPaused,
             },
           }));
-          stagedCommandOutbox.refresh();
-          for (const coverage of snapshot.commandCoverage) {
+          for (const coverage of delivery.commandCoverage) {
             if (!current()) return;
-            if (coverage.resolution !== null && current()) {
+            if (coverage.sessionId === sessionId && coverage.nodeId !== null) {
+              stagedCommandOutbox.installed(coverage.sessionIndex);
+            }
+            if (coverage.resolution !== null) {
               observeCommand(coverage, coverage.resolution);
             }
           }
-          observeNodeState(snapshot.state);
+          observeNodeState(delivery.state);
+          if (
+            !delivery.state.blockedWork &&
+            delivery.state.authentication !== 'signed-out'
+          ) {
+            stagedCommandOutbox.wake();
+          }
+          return;
         }),
       );
     },
@@ -439,7 +449,6 @@ export const makeAggregateReplicaReceiver = Effect.fn(
               pushIndex,
             }));
           }
-          stagedCommandOutbox.refresh();
           stagedCommandOutbox.wake();
         }),
       );
@@ -447,7 +456,9 @@ export const makeAggregateReplicaReceiver = Effect.fn(
   };
   return {
     ...receiver,
-    retainCoordinates,
+    // Replacement discards the previous producer's rows only when its first
+    // view commits. Do not request coverage for them from the new producer.
+    readSubscriptionRows: () => (discardPending ? [] : replica.readPending()),
     getIdentity: () => {
       if (boundIdentity === undefined) {
         throw makeZerospinError('aggregate-session-not-ready');

@@ -64,6 +64,7 @@ export function replayServiceCommandTx(
     const payload = yield* decodeAndAdaptPayload(contract, { command });
     return yield* replayOptimisticCommandTx({
       tx,
+      models: definition.models,
       contract,
       appliedAt: stagedAt,
       evaluate: tx =>

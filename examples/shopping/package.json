@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "jq '.devSignInUrls' package.json && PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless",
     "dev:app": "vite dev",
+    "build": "vite build",
     "zerospin:dev": "zerospin dev --port ${ZEROSPIN_PORT:-12002}",
     "ts": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.etc.json --noEmit",
     "lint": "oxlint . --format stylish",

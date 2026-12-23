@@ -199,7 +199,15 @@ type IMethodOptions<
   linked?: L;
 };
 
-/** Contextually type a separately authored schema/body/outcome method definition. */
+/**
+ * rpcMethod defines the boundary that makeRpcApi exposes as a Promise method. The
+ * domain body receives decoded input and the caller receives the method's declared
+ * outcome.
+ *
+ * 1. Validate the method definition.
+ * 2. Build the traced decoder and domain call.
+ * 3. Capture each invocation and convert its outcome.
+ */
 export function rpcMethod<
   S extends Schema.Top,
   C extends string,
@@ -208,6 +216,8 @@ export function rpcMethod<
 export function rpcMethod(
   options: IMethodOptions<Schema.Top, string, boolean>,
 ): unknown {
+  // 1 — An invalid definition fails during construction, before any client can
+  // invoke a partially configured method.
   if (
     !Schema.isSchema(options.schema) ||
     !options.name ||
@@ -238,6 +248,9 @@ export function rpcMethod(
         `${options.name}: invalid domain body or outcome callbacks`,
       );
     }
+
+    // 2 — Redact the raw argument at the tracing boundary. A decode failure uses
+    // the method’s error policy and never invokes the body.
     const annotated = makeFn(options.name, { root: true })(function* (
       protectedRequest: Redacted.Redacted<unknown>,
     ) {
@@ -260,6 +273,10 @@ export function rpcMethod(
         ? program
         : Effect.gen(() => program);
     });
+
+    // 3 — Restore interruption for the domain work. Once it returns, keep
+    // telemetry reporting and result conversion together so the optional trace
+    // link describes this invocation.
     return {
       ...options,
       fn,

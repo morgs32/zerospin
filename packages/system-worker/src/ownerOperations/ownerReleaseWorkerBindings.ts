@@ -59,6 +59,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['executeAggregateQuery']
   >;
+  checkAggregateSessionAccess: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['checkSessionAccess']
+  >;
   authorizeAggregateSession: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['authorizeAggregateSession']

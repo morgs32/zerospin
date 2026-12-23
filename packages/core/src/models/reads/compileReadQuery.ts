@@ -430,13 +430,23 @@ function readLayout(
   }));
 }
 
-/** Compile only declared resource models; internal projection tables are never exposed. */
+/**
+ * The SDK and the executing VersionRepo compile the same declarative selection
+ * independently. Only the owner resolves physical tables.
+ *
+ * 1. Match the supplied model definitions.
+ * 2. Resolve the referenced tables.
+ * 3. Compile SQL and its positional layout.
+ */
 export function compileReadQuery(props: {
   models: IAnyModels;
   query: IReadQuery;
   physicalTableNames?: Readonly<Record<string, string>>;
 }) {
   const { models, query: read, physicalTableNames } = props;
+
+  // 1 — A name alone cannot prove the caller and owner agree on the stored fields
+  // and codecs.
   if (read.mode !== 'first' && read.mode !== 'many') {
     throw new Error('Unsupported model read mode');
   }
@@ -448,6 +458,9 @@ export function compileReadQuery(props: {
       throw new Error(`Read model ${key} does not match the owner model`);
     }
   });
+
+  // 2 — Walk the owner's relations and require exactly the models reached by the
+  // normalized options. Internal tables have no entry here.
   const { relations } = makeDbConfig({
     tables: mapValues(models, model => model.table),
     ...(physicalTableNames === undefined ? {} : { physicalTableNames }),
@@ -461,6 +474,9 @@ export function compileReadQuery(props: {
   if (!isEqual(referencedModels, new Set(Object.keys(read.models)))) {
     throw new Error('Read must declare exactly the referenced owner models');
   }
+
+  // 3 — The caller checks the compiler version and nested field order before its
+  // own mapper interprets the returned arrays.
   const table = relations[read.modelName]!;
   const dialect = new SQLiteDialect({ codecs: durableSQLiteCodecs });
   const compiled = dialect.buildRelationalQuery({

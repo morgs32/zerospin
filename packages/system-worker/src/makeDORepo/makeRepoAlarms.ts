@@ -5,12 +5,14 @@ import * as Semaphore from 'effect/Semaphore';
 
 type IRepoAlarmSource<SERVICES> = {
   readonly readNextWakeAt: () => number | null;
-  readonly operations: () => Iterable<Effect.Effect<void, unknown, SERVICES>>;
+  readonly background?: () => Iterable<() => void>;
+  readonly agentWakes?: () => Iterable<Effect.Effect<void, unknown, SERVICES>>;
 };
 
 /** A Durable Object has one physical alarm for all attached recovery and Agent work. */
 export function makeRepoAlarms<SERVICES>(
   storage: Pick<DurableObjectStorage, 'getAlarm' | 'setAlarm' | 'deleteAlarm'>,
+  start: (operation: Effect.Effect<void, unknown, SERVICES>) => void,
 ) {
   const sources: IRepoAlarmSource<SERVICES>[] = [];
   const scheduling = Semaphore.makeUnsafe(1);
@@ -29,52 +31,93 @@ export function makeRepoAlarms<SERVICES>(
     return prior;
   });
 
+  const schedule = Effect.fn('RepoAlarms.schedule')(function* (
+    preserveEarlier: boolean,
+    prior: number | null,
+  ) {
+    const keepDue = preserveEarlier && !running && retryAt <= Date.now();
+    const now = Date.now();
+    const backoff = running ? now + 1_000 : retryAt;
+    let next = backoff || Infinity;
+    for (const source of sources) {
+      const deadline = source.readNextWakeAt();
+      if (deadline !== null) {
+        next = Math.min(
+          next,
+          deadline <= now ? Math.max(now, backoff) : deadline,
+        );
+      }
+    }
+    if (next === Infinity) {
+      if (!preserveEarlier) yield* Effect.promise(() => storage.deleteAlarm());
+      return;
+    }
+    if (preserveEarlier && prior !== null && (prior > now || keepDue)) {
+      next = Math.min(prior, next);
+    }
+    if ((yield* Effect.promise(() => storage.getAlarm())) !== next) {
+      yield* Effect.promise(() => storage.setAlarm(next));
+    }
+  });
+
   const reconcile = Effect.fn('RepoAlarms.reconcile')(
-    function* (preserveEarlier: boolean) {
-      const keepDue = preserveEarlier && !running && retryAt <= Date.now();
-      const prior = yield* protect(keepDue);
-      const now = Date.now();
-      const backoff = running ? now + 1_000 : retryAt;
-      let next = backoff || Infinity;
-      for (const source of sources) {
-        const deadline = source.readNextWakeAt();
-        if (deadline !== null) {
-          next = Math.min(
-            next,
-            deadline <= now ? Math.max(now, backoff) : deadline,
-          );
-        }
-      }
-      if (next === Infinity) {
-        yield* Effect.promise(() => storage.deleteAlarm());
-        return;
-      }
-      if (preserveEarlier && prior !== null && (prior > now || keepDue)) {
-        next = Math.min(prior, next);
-      }
-      if ((yield* Effect.promise(() => storage.getAlarm())) !== next) {
-        yield* Effect.promise(() => storage.setAlarm(next));
-      }
+    function* () {
+      const prior = yield* protect(!running && retryAt <= Date.now());
+      yield* schedule(true, prior);
     },
-    Effect.onExit(exit =>
+    Effect.tapCause(() =>
       Effect.sync(() => {
-        if (Exit.isFailure(exit)) retryAt = Date.now() + 1_000;
+        retryAt = Date.now() + 1_000;
       }),
     ),
     scheduling.withPermits(1),
   );
 
+  // Producers arm and commit under the same permit used to retire an idle alarm.
+  const commitWithRecovery = <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
+    Effect.promise(() => storage.setAlarm(Date.now())).pipe(
+      Effect.andThen(transaction),
+      scheduling.withPermits(1),
+    );
+
   return {
+    commitWithRecovery,
+    start,
     attach(source: IRepoAlarmSource<SERVICES>): void {
       sources.push(source);
     },
     reconcile,
+    /*
+     * One alarm dispatches recovery drains and due Agent wakes. Scheduling shares a
+     * permit with producers so an idle pass cannot clear a newly armed alarm.
+     *
+     * 1. Protect and sample attached sources.
+     * 2. Launch independent work.
+     * 3. Schedule the next pass.
+     */
     run: Effect.fn('RepoAlarms.run')(
       function* () {
-        if (sources.length === 0) return;
-        running = true;
-        yield* protect(false).pipe(scheduling.withPermits(1));
-        const operations = sources.flatMap(source => [...source.operations()]);
+        // 1 — Recompute the deadline before releasing the permit. A producer
+        // arriving later can now arm its own pass safely.
+        const { ready, operations } = yield* Effect.gen(function* () {
+          const prior = yield* protect(false);
+          const ready = sources.flatMap(source => [
+            ...(source.background?.() ?? []),
+          ]);
+          const operations = sources.flatMap(source => [
+            ...(source.agentWakes?.() ?? []),
+          ]);
+          running = operations.length > 0;
+          retryAt = 0;
+          // Decide from the same local snapshot before a producer can arm a newer pass.
+          yield* schedule(false, prior);
+          return { ready, operations };
+        }).pipe(scheduling.withPermits(1));
+
+        // 2 — Background drains own their promises. Collect every wake's Exit so
+        // one failing Agent does not prevent another from running.
+        for (const launch of ready) launch();
+        if (!operations.length) return;
         const exits = yield* Effect.forEach(operations, Effect.exit, {
           concurrency: 'unbounded',
         });
@@ -87,9 +130,12 @@ export function makeRepoAlarms<SERVICES>(
                 : Cause.combine(failure, exit.cause);
           }
         }
+
+        // 3 — Revisit deadlines after the wakes have committed. Arrange another
+        // attempt before propagating a combined failure.
         running = false;
         retryAt = failure === undefined ? 0 : Date.now() + 1_000;
-        yield* reconcile(false);
+        yield* schedule(false, null).pipe(scheduling.withPermits(1));
         if (failure !== undefined) return yield* Effect.failCause(failure);
       },
       Effect.onExit(exit =>

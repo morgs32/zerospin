@@ -1,7 +1,6 @@
 import type { ISessionId } from '@zerospin/core/aggregateSession/types';
 import { resolveFailure } from '@zerospin/core/contracts/failureCodec';
 import { StagingOutcomeSchema } from '@zerospin/core/contracts/StagingOutcomeSchema';
-import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import {
   ServiceNodeCommandSchema,
@@ -168,8 +167,6 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
           ? null
           : connection.stagedCommandAttachment(nodeId);
       },
-      retainCoordinates: (records: readonly INodeRetention[]) =>
-        receiver.retainCoordinates(records),
       isActive: () =>
         current() &&
         session.store.getState().nodeState?.blockedWork !== true &&
@@ -235,9 +232,11 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
     });
     return {
       ...receiver,
-      pendingCommands: () => [
-        ...readPending().map(row => execution.runSync(prepareCommand(row))),
-        ...(recovery?.pendingCommands() ?? []),
+      pendingCommands: journal => [
+        ...receiver
+          .readSubscriptionRows()
+          .map(row => execution.runSync(prepareCommand(row))),
+        ...(recovery?.prepareSubscriptionCommands(journal) ?? []),
       ],
       connectionFailed: failure => {
         if (current()) sharedWorkerConnectionFailed(failure);

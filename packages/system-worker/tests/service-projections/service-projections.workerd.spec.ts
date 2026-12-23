@@ -14,7 +14,7 @@ import {
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { AggregateSessionApi } from '../../src/AggregateSessionApi/AggregateSessionApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
@@ -27,6 +27,7 @@ import { serviceAgentVersionChainNameUtils } from '../../src/ServiceAgentVersion
 import type { ServiceAgentVersionRepo } from '../../src/ServiceAgentVersionRepo/ServiceAgentVersionRepo.ts';
 import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
+import { serviceChainNameUtils } from '../../src/ServiceChain/serviceChainName.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
@@ -35,12 +36,69 @@ import {
   resetRecordReservationWork,
 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
 import { system } from './system.ts';
 
-beforeEach(() => {
-  resetRecordReservationWork();
-});
+const it = testIn('service-projections');
+const origin = { systemId: getInstanceSystemId(), serviceName: 'reservations' };
+const release = { ...origin, serviceVersion: 1 };
+const actorKey = {
+  ...release,
+  actorName: 'operator',
+  actorVersion: 1,
+  userId: 'one',
+};
+const createReservation = {
+  kind: 'system',
+  serviceName: release.serviceName,
+  serviceVersion: 1,
+  commandName: 'createReservation',
+  contractVersion: 1,
+} as const;
+const sourceChain = () =>
+  env.SERVICE_CHAIN.getByName(
+    Effect.runSync(serviceChainNameUtils.makeName(origin)),
+  );
+type IProjectionPage = Parameters<
+  ServiceAgentVersionRepo['receiveAgentProjection']
+>[1];
+
+function actorProjection() {
+  const projection = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
+  );
+  return {
+    projection,
+    selectedHistory: env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
+      Effect.runSync(serviceActorVersionChainNameUtils.makeName(actorKey)),
+    ),
+    prototype: ServiceActorVersionChain.prototype,
+    async receive(page: IProjectionPage) {
+      using subscriber =
+        await projection.actorVersionRepoFanoutSubscriber(release);
+      return await subscriber.receive(page);
+    },
+  };
+}
+function agentProjection() {
+  const key = { ...release, agentName: 'projection-reader', agentVersion: 1 };
+  const projection = env.SERVICE_AGENT_VERSION_REPO.getByName(
+    Effect.runSync(serviceAgentVersionRepoNameUtils.makeName(key)),
+  );
+  return {
+    projection,
+    selectedHistory: env.SERVICE_AGENT_VERSION_CHAIN.getByName(
+      Effect.runSync(serviceAgentVersionChainNameUtils.makeName(key)),
+    ),
+    prototype: ServiceAgentVersionChain.prototype,
+    receive: (page: IProjectionPage) =>
+      projection.receiveAgentProjection(release, page),
+  };
+}
+const project = isWorkerdProject('service-projections-agent')
+  ? agentProjection
+  : actorProjection;
 
 type IProjection = ServiceActorVersionRepo | ServiceAgentVersionRepo;
 type ISelectedChain = ServiceActorVersionChain | ServiceAgentVersionChain;
@@ -48,6 +106,7 @@ type ISelectedChain = ServiceActorVersionChain | ServiceAgentVersionChain;
 const resources = shapeIds.makeDrizzleSchemaFromTable(reservation.table);
 
 beforeEach(async () => {
+  resetRecordReservationWork();
   await reset();
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
@@ -56,287 +115,188 @@ beforeEach(async () => {
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
 });
-afterEach(() => vi.restoreAllMocks());
-
-it.each(['actor', 'agent'] as const)(
-  '%s projection commits resources, checkpoint and pending selected publication together at finalizedAt',
-  async recipient => {
-    const owner = {
-      systemId: getInstanceSystemId(),
-      serviceName: 'reservations',
-      serviceVersion: 1,
-    };
-    const actorKey = {
-      ...owner,
-      actorName: 'operator',
-      actorVersion: 1,
-      userId: 'one',
-    };
-    const agentKey = {
-      ...owner,
-      agentName: 'projection-reader',
-      agentVersion: 1,
-    };
-    const agentRepoName = Effect.runSync(
-      serviceAgentVersionRepoNameUtils.makeName(agentKey),
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await reset();
+});
+test(`${project.name} commits resources, checkpoint and pending selected publication together at finalizedAt`, async () => {
+  const { projection, selectedHistory, prototype, receive } = project();
+  const history = (
+    project === agentProjection
+      ? env.AGENT_TEST_SERVICE_HISTORY
+      : env.SERVICE_VERSION_CHAIN
+  ).getByName(Effect.runSync(serviceVersionChainNameUtils.makeName(release)));
+  await projection.awaitStartup();
+  await runDurableObjectAlarm(projection);
+  // Every delivery must fail at the outbox insert until we inspect the rollback.
+  await runInDurableObject(projection, ({ db }: IProjection) => {
+    db.run(
+      sql`CREATE TRIGGER reject_selected_publication BEFORE INSERT ON exposedCommandOutbox BEGIN SELECT RAISE(ABORT, 'selected-publication-unavailable'); END`,
     );
-    const projection =
-      recipient === 'actor'
-        ? env.SERVICE_ACTOR_VERSION_REPO.getByName(
-            Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-          )
-        : env.SERVICE_AGENT_VERSION_REPO.getByName(agentRepoName);
-    const selectedHistory =
-      recipient === 'actor'
-        ? env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-            Effect.runSync(
-              serviceActorVersionChainNameUtils.makeName(actorKey),
-            ),
-          )
-        : env.SERVICE_AGENT_VERSION_CHAIN.getByName(
-            Effect.runSync(
-              serviceAgentVersionChainNameUtils.makeName(agentKey),
-            ),
-          );
-    const history = (
-      recipient === 'agent'
-        ? env.AGENT_TEST_SERVICE_HISTORY
-        : env.SERVICE_VERSION_CHAIN
-    ).getByName(Effect.runSync(serviceVersionChainNameUtils.makeName(owner)));
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    // Every delivery must fail at the outbox insert until we inspect the rollback.
-    await runInDurableObject(projection, ({ db }: IProjection) => {
-      db.run(
-        sql`CREATE TRIGGER reject_selected_publication BEFORE INSERT ON exposedCommandOutbox BEGIN SELECT RAISE(ABORT, 'selected-publication-unavailable'); END`,
-      );
-    });
-    const readProjection = () =>
-      runInDurableObject(projection, ({ db, schema }: IProjection) => ({
-        resources: db.select().from(resources).all(),
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.exposedCommandOutbox).all(),
-      }));
-    const enrolled = await readProjection();
-    expect(enrolled).toMatchObject({
-      resources: [],
-      head: [{ serviceIndex: 0 }],
-      outbox: [],
-    });
-    const publication = vi
-      .spyOn(
-        recipient === 'actor'
-          ? ServiceActorVersionChain.prototype
-          : ServiceAgentVersionChain.prototype,
-        'appendExposedCommands',
-      )
-      .mockRejectedValue(new Error('Selected history publication unavailable'));
-
-    const source = env.SERVICE_CHAIN.getByName(
-      `sc_${getInstanceSystemId()}/reservations`,
-    );
-    expect(
-      (
-        await source.admitFromServiceChain({
-          source: {
-            systemId: getInstanceSystemId(),
-            serviceName: 'reservations',
-          },
-          position: { sourceIndex: 1, operationIndex: 0 },
-          command: {
-            commandName: 'createReservation',
-            contractVersion: 1,
-            payload: JSON.stringify({
-              reservationId: 'rsv_projection',
-              expiresAt: 60_000,
-            }),
-            serviceName: 'reservations',
-            serviceVersion: 1,
-            kind: 'system',
-          },
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
-      'Success',
-    );
-    await expect
-      .poll(
-        async () =>
-          (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
-      )
-      .toMatchObject({
-        _tag: 'Success',
-        success: { id: expect.stringMatching(/^cmd_reservations_/u) },
-      });
-    const retained = (await history.getEvaluatedCommand({ serviceIndex: 1 }))
-      .result;
-    if (retained._tag !== 'Success' || retained.success === null) {
-      expect.fail(JSON.stringify(retained));
-    }
-    const command = retained.success;
-    const newCommandIds = vi.spyOn(shapeIds, 'makeIdFromAbbreviation');
-    const providerRequests = recordReservationWorkRequests.length;
-    // Give Vitest a native Promise so it observes the RPC rejection only once.
-    await expect(Promise.resolve(history.onAlarm())).rejects.toThrow(
-      'Failed query: insert into "exposedCommandOutbox"',
-    );
-    expect(await readProjection()).toEqual(enrolled);
-    expect(publication).not.toHaveBeenCalled();
-
-    const query = makeQueryDbVersion({
-      models: { reservation },
-    }).findMany(reservation);
-    // This test invokes the System Worker API inside the owner release's test isolate.
-    using _servingSpec = vi
-      .spyOn(workerConfiguration, 'readExecutingSystemSpec')
-      .mockReturnValue(makeSystemSpec({ system }));
-    if (recipient === 'actor') {
-      const service = new ServiceApi({
-        systemName: system.name,
-        serviceName: owner.serviceName,
-        serviceVersion: 1,
-      });
-      const request: Parameters<
-        Awaited<ReturnType<ServiceApi['admit']>>['readResource']
-      >[0] = {
-        args: [{ modelName: 'reservation', id: 'rsv_projection' }],
-        traceContext: null,
-      };
-      const admit = (token: string) =>
-        service.admit({
-          actorName: 'operator',
-          actorVersion: 1,
-          credentials: { token },
-        });
-      expect(
-        (await (await admit('operator')).readResource(request)).result,
-      ).toMatchObject({
-        _tag: 'Success',
-        success: { id: 'rsv_projection' },
-      });
-      expect(
-        (await (await admit('invalid')).readResource(request)).result._tag,
-      ).toBe('Failure');
-    }
-    const canonicalResources = await Effect.runPromise(
-      getNativeSystemApi(owner.systemId).executeServiceQuery({
-        serviceName: owner.serviceName,
-        serviceVersion: owner.serviceVersion,
-        query,
-      }),
-    );
-    vi.spyOn(Date, 'now').mockReturnValue(
-      command.outcome.finalizedAt.getTime() + 100_000,
-    );
-
-    await runInDurableObject(projection, ({ db }: IProjection) => {
-      db.run(sql`DROP TRIGGER reject_selected_publication`);
-    });
-    await history.onAlarm();
-    await expect.poll(() => publication.mock.calls.length).toBeGreaterThan(0);
-    const pending = await readProjection();
-    expect(pending.resources).toEqual(canonicalResources);
-    expect(pending.resources[0]?.createdAt).toEqual(
-      command.outcome.finalizedAt,
-    );
-    expect(pending.head).toEqual([
-      {
-        singletonId: 1,
-        serviceIndex: 1,
-        dispositionChainHash: command.dispositionChainHash,
-      },
-    ]);
-    expect(pending.outbox).toMatchObject([
-      {
-        id: command.id,
-        serviceIndex: 1,
-        dispositionChainHash: command.dispositionChainHash,
-      },
-    ]);
-    expect(
-      await runInDurableObject(
-        selectedHistory,
-        ({ db, schema }: ISelectedChain) =>
-          db.select().from(schema.exposedCommands).all(),
-      ),
-    ).toEqual([]);
-
-    const page = { rows: [command], lastIndex: 1 };
-    if (recipient === 'actor') {
-      using subscriber = await env.SERVICE_ACTOR_VERSION_REPO.getByName(
-        Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
-      ).actorVersionRepoFanoutSubscriber(owner);
-      expect((await subscriber.receive(page)).result._tag).toBe('Success');
-    } else {
-      const repo = env.SERVICE_AGENT_VERSION_REPO.getByName(agentRepoName);
-      expect((await repo.receiveAgentProjection(owner, page)).result._tag).toBe(
-        'Success',
-      );
-    }
-    expect(await readProjection()).toEqual(pending);
-
-    expect(newCommandIds).not.toHaveBeenCalled();
-    expect(recordReservationWorkRequests).toHaveLength(providerRequests);
-    // A background retry can clear the alarm as soon as publication resumes.
-    expect(
-      await runInDurableObject(projection, (_, { storage }) =>
-        storage.getAlarm(),
-      ),
-    ).not.toBeNull();
-    publication.mockRestore();
-    await runDurableObjectAlarm(projection);
-    await expect.poll(readProjection).toEqual({ ...pending, outbox: [] });
-    // Both histories retain the published checkpoint even when Actor commands move into an Archive.
-    expect(
-      (await selectedHistory.getCheckpoint({ serviceIndex: 1 })).result,
-    ).toMatchObject({
+  });
+  const readProjection = () =>
+    runInDurableObject(projection, ({ db, schema }: IProjection) => ({
+      resources: db.select().from(resources).all(),
+      head: db.select().from(schema.materializationHead).all(),
+      outbox: db.select().from(schema.exposedCommandOutbox).all(),
+    }));
+  await expect
+    .poll(async () => (await readProjection()).head)
+    .toMatchObject([{ serviceIndex: 0 }]);
+  const enrolled = await readProjection();
+  expect(enrolled).toMatchObject({
+    resources: [],
+    head: [{ serviceIndex: 0 }],
+    outbox: [],
+  });
+  const publication = vi
+    .spyOn(prototype, 'appendExposedCommands')
+    .mockRejectedValue(new Error('Selected history publication unavailable'));
+  const source = sourceChain();
+  const admission = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_projection","expiresAt":60000}',
+    },
+  });
+  expect(admission.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  await expect
+    .poll(
+      async () =>
+        (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+    )
+    .toMatchObject({
       _tag: 'Success',
-      success: {
-        serviceIndex: 1,
-        dispositionChainHash: command.dispositionChainHash,
-      },
+      success: { id: expect.stringMatching(/^cmd_reservations_/u) },
     });
-  },
-);
+  const retained = (await history.getEvaluatedCommand({ serviceIndex: 1 }))
+    .result;
+  if (retained._tag !== 'Success' || retained.success === null) {
+    expect.fail(JSON.stringify(retained));
+  }
+  const command = retained.success;
+  const newCommandIds = vi.spyOn(shapeIds, 'makeIdFromAbbreviation');
+  const providerRequests = recordReservationWorkRequests.length;
+  await expect(
+    Promise.resolve(receive({ rows: [command], lastIndex: 1 })),
+  ).rejects.toThrow('Failed query: insert into "exposedCommandOutbox"');
+  expect(await readProjection()).toEqual(enrolled);
+  expect(publication).not.toHaveBeenCalled();
+
+  const query = makeQueryDbVersion({
+    models: { reservation },
+  }).findMany(reservation);
+  // This test invokes the System Worker API inside the owner release's test isolate.
+  using _servingSpec = vi
+    .spyOn(workerConfiguration, 'readExecutingSystemSpec')
+    .mockReturnValue(makeSystemSpec({ system }));
+  if (project === actorProjection) {
+    const service = new ServiceApi({
+      systemName: system.name,
+      serviceName: release.serviceName,
+      serviceVersion: 1,
+    });
+    const request: Parameters<
+      Awaited<ReturnType<ServiceApi['admit']>>['readResource']
+    >[0] = {
+      args: [{ modelName: 'reservation', id: 'rsv_projection' }],
+      traceContext: null,
+    };
+    const operator = { actorName: 'operator', actorVersion: 1 };
+    const admitted = await service.admit({
+      ...operator,
+      credentials: { token: 'operator' },
+    });
+    expect((await admitted.readResource(request)).result).toMatchObject({
+      _tag: 'Success',
+      success: { id: 'rsv_projection' },
+    });
+    const refused = await service.admit({
+      ...operator,
+      credentials: { token: 'invalid' },
+    });
+    expect((await refused.readResource(request)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'authentication-credentials-invalid' },
+    });
+  }
+  const canonicalResources = await Effect.runPromise(
+    getNativeSystemApi(release.systemId).executeServiceQuery({
+      serviceName: release.serviceName,
+      serviceVersion: release.serviceVersion,
+      query,
+    }),
+  );
+  vi.spyOn(Date, 'now').mockReturnValue(
+    command.outcome.finalizedAt.getTime() + 100_000,
+  );
+
+  await runInDurableObject(projection, ({ db }: IProjection) => {
+    db.run(sql`DROP TRIGGER reject_selected_publication`);
+  });
+  await history.onAlarm();
+  await expect
+    .poll(async () => (await readProjection()).head, { timeout: 4000 })
+    .toMatchObject([{ serviceIndex: 1 }]);
+  await runDurableObjectAlarm(projection);
+  await expect.poll(() => publication.mock.calls.length).toBeGreaterThan(0);
+  const pending = await readProjection();
+  expect(pending.resources).toEqual(canonicalResources);
+  expect(pending.resources[0]?.createdAt).toEqual(command.outcome.finalizedAt);
+  const checkpoint = {
+    serviceIndex: 1,
+    dispositionChainHash: command.dispositionChainHash,
+  };
+  expect(pending.head).toEqual([{ singletonId: 1, ...checkpoint }]);
+  expect(pending.outbox).toMatchObject([{ id: command.id, ...checkpoint }]);
+  expect(
+    await runInDurableObject(
+      selectedHistory,
+      ({ db, schema }: ISelectedChain) =>
+        db.select().from(schema.exposedCommands).all(),
+    ),
+  ).toEqual([]);
+
+  expect((await receive({ rows: [command], lastIndex: 1 })).result._tag).toBe(
+    'Success',
+  );
+  expect(await readProjection()).toEqual(pending);
+
+  expect(newCommandIds).not.toHaveBeenCalled();
+  expect(recordReservationWorkRequests).toHaveLength(providerRequests);
+  // A background retry can clear the alarm as soon as publication resumes.
+  expect(
+    await runInDurableObject(projection, (_, { storage }) =>
+      storage.getAlarm(),
+    ),
+  ).not.toBeNull();
+  publication.mockRestore();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+  await runDurableObjectAlarm(projection);
+  await expect.poll(readProjection).toEqual({ ...pending, outbox: [] });
+  // Both histories retain the published checkpoint even when Actor commands move into an Archive.
+  expect(
+    (await selectedHistory.getCheckpoint({ serviceIndex: 1 })).result,
+  ).toMatchObject({ _tag: 'Success', success: checkpoint });
+});
 
 it('resumes paging across an owner write and publishes untouched rows when membership changes', async () => {
-  const key = {
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-    serviceVersion: 1,
-    actorName: 'operator',
-    actorVersion: 1,
-    userId: 'one',
-  };
-  const source = env.SERVICE_CHAIN.getByName(
-    `sc_${getInstanceSystemId()}/reservations`,
-  );
-  async function createReservation(
-    serviceIndex: number,
-    reservationId: string,
-  ) {
-    expect(
-      (
-        await source.admitFromServiceChain({
-          source: { systemId: key.systemId, serviceName: key.serviceName },
-          position: { sourceIndex: serviceIndex, operationIndex: 0 },
-          command: {
-            kind: 'system',
-            serviceName: key.serviceName,
-            serviceVersion: 1,
-            commandName: 'createReservation',
-            contractVersion: 1,
-            payload: JSON.stringify({ reservationId, expiresAt: 60_000 }),
-          },
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect(
-      (await source.executeCommandsThrough(serviceIndex)).result._tag,
-    ).toBe('Success');
-  }
-
+  const { projection: actor, selectedHistory: history } = actorProjection();
+  const source = sourceChain();
+  const enrollment = () =>
+    runInDurableObject(actor, ({ db, schema }) => ({
+      imported: db
+        .select({ id: resources.id })
+        .from(resources)
+        .orderBy(resources.id)
+        .all()
+        .map(row => row.id),
+      staged: db.select().from(schema.resourceChangeIndex).all().length,
+      enrollment: db.select().from(schema.actorEnrollment).get(),
+    }));
   // An existing reservation becomes visible when the actor's membership row arrives.
   const operator = system.services.reservations.releases[1].actors.operator;
   const selection = captureSelections(operator.db, {
@@ -350,9 +310,18 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   vi.spyOn(operator.capturedSelections.reservation, 'all').mockImplementation(
     selection.all,
   );
-  await createReservation(1, 'rsv_import');
+  const initial = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_import","expiresAt":60000}',
+    },
+  });
+  expect(initial.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   const owner = env.SERVICE_VERSION_REPO.getByName(
-    Effect.runSync(serviceVersionRepoNameUtils.makeName(key)),
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(release)),
   );
   await runInDurableObject(owner, instance => {
     const read = instance.readPage.bind(instance);
@@ -371,60 +340,63 @@ it('resumes paging across an owner write and publishes untouched rows when membe
       };
     });
   });
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
-  );
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'initializing' },
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'initializing' },
+    });
+  await expect.poll(enrollment).toMatchObject({
+    staged: 1,
+    imported: [],
+    enrollment: { resourceId: 'rsv_import' },
   });
-  expect(
-    await runInDurableObject(actor, ({ db, schema }) => ({
-      staged: db.select().from(schema.resourceChangeIndex).all().length,
-      resources: db.select().from(resources).all().length,
-      cursor: db.select().from(schema.actorEnrollment).get()?.resourceId,
-    })),
-  ).toEqual({ staged: 1, resources: 0, cursor: 'rsv_import' });
-
-  await createReservation(2, 'rsv_duringImport');
+  const duringImport = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 2, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_duringImport","expiresAt":60000}',
+    },
+  });
+  expect(duringImport.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   await evictDurableObject(actor);
   vi.spyOn(
     ServiceActorVersionChain.prototype,
     'notifyReady',
   ).mockRejectedValueOnce(new Error('Ready acknowledgement lost'));
   await actor.awaitStartup();
-  await expect(runDurableObjectAlarm(actor)).rejects.toThrow();
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'ready' },
-  });
+  await runDurableObjectAlarm(actor);
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'ready' },
+    });
   await evictDurableObject(actor);
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
-  expect(
-    await runInDurableObject(actor, ({ db, schema }) => ({
-      imported: db
-        .select()
-        .from(resources)
-        .all()
-        .map(resource => resource.id)
-        .sort(),
-      staged: db.select().from(schema.resourceChangeIndex).all().length,
-      enrollment: db.select().from(schema.actorEnrollment).get(),
-    })),
-  ).toMatchObject({
+  await expect.poll(enrollment).toMatchObject({
     imported: ['rsv_duringImport', 'rsv_import'],
     staged: 0,
     enrollment: { caughtUpThrough: 2, ready: true, notified: true },
   });
-
-  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
-  );
   expect(
     (await history.getCheckpoint({ serviceIndex: 2 })).result,
   ).toMatchObject({ success: { serviceIndex: 2 } });
-  await createReservation(3, 'rsv_member');
+  vi.mocked(Date.now).mockRestore();
+  const membership = await source.admitFromServiceChain({
+    source: origin,
+    position: { sourceIndex: 3, operationIndex: 0 },
+    command: {
+      ...createReservation,
+      payload: '{"reservationId":"rsv_member","expiresAt":60000}',
+    },
+  });
+  expect(membership.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(3)).result._tag).toBe('Success');
   await expect
     .poll(async () => {
       const { result } = await runInDurableObject(history, instance =>
@@ -450,29 +422,18 @@ it('resumes paging across an owner write and publishes untouched rows when membe
 });
 
 it('reports a conflicting first checkpoint as a terminal initialization failure', async () => {
-  const key = {
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-    serviceVersion: 1,
-    actorName: 'operator',
-    actorVersion: 1,
-    userId: 'one',
-  };
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
-  );
-  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
-  );
+  const { projection: actor, selectedHistory: history } = actorProjection();
   const prior = { caughtUpThrough: 1, dispositionChainHash: 'a'.repeat(64) };
   expect((await history.initializeCheckpoint(prior)).result._tag).toBe(
     'Success',
   );
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'failed', code: 'actor-initial-checkpoint-conflict' },
-  });
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'failed', code: 'actor-initial-checkpoint-conflict' },
+    });
   expect(
     (await history.getCheckpoint({ serviceIndex: 1 })).result,
   ).toMatchObject({
@@ -484,18 +445,7 @@ it('reports a conflicting first checkpoint as a terminal initialization failure'
 });
 
 it('reports a SQLite constraint conflict during final install and preserves the existing head', async () => {
-  const actor = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({
-        systemId: getInstanceSystemId(),
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        actorName: 'operator',
-        actorVersion: 1,
-        userId: 'one',
-      }),
-    ),
-  );
+  const { projection: actor } = actorProjection();
   const existing = {
     singletonId: 1,
     serviceIndex: 3,
@@ -505,9 +455,11 @@ it('reports a SQLite constraint conflict during final install and preserves the 
     db.insert(schema.materializationHead).values(existing).run();
   });
   await runDurableObjectAlarm(actor);
-  expect((await actor.getInitializationStatus()).result).toMatchObject({
-    success: { status: 'failed', code: 'actor-resource-install-conflict' },
-  });
+  await expect
+    .poll(async () => (await actor.getInitializationStatus()).result)
+    .toMatchObject({
+      success: { status: 'failed', code: 'actor-resource-install-conflict' },
+    });
   expect(
     await runInDurableObject(actor, ({ db, schema }) =>
       db.select().from(schema.materializationHead).all(),
@@ -517,6 +469,7 @@ it('reports a SQLite constraint conflict during final install and preserves the 
 
 it('constructs AggregateSessionApi with snapshot access and no administrative Service reads', () => {
   const api = new AggregateSessionApi({
+    sessionAccess: false,
     systemId: getInstanceSystemId(),
     aggregateName: 'account',
     aggregateVersion: 1,

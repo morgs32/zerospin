@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import type { IFanoutQueue } from '../../makeFanoutQueue/makeFanoutQueue.js';
+import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { IResourceBranchCheckpoint } from '../../resourceBranch/resourceBranch.js';
 import { requireAuthoredWorkerConfig } from '../../workerConfiguration/workerConfiguration.js';
 import { aggregateVersionChainDbConfig } from '../aggregateVersionChainDbConfig.js';
@@ -19,10 +19,9 @@ export const initializeBranchHistory = Effect.fn(
   db: IDb<typeof aggregateVersionChainDbConfig>;
   key: Parameters<typeof aggregateVersionChainNameUtils.makeName>[0];
   checkpoint: IResourceBranchCheckpoint;
-  actorFanout: Pick<IFanoutQueue, 'producerLease' | 'wake'>;
-  agentFanout: Pick<IFanoutQueue, 'producerLease' | 'wake'>;
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
 }) {
-  const { db, key, actorFanout, agentFanout } = props;
+  const { db, key, commitWithRecovery } = props;
   const { branchPoint, historyHead } = aggregateVersionChainDbConfig.schema;
   const checkpoint = yield* Schema.decodeUnknownEffect(
     Schema.Struct({
@@ -90,15 +89,13 @@ export const initializeBranchHistory = Effect.fn(
   if (dispositionChainHash !== expectedHash) {
     return yield* makeZerospinError('aggregate-branch-checkpoint-mismatch');
   }
-  yield* actorFanout.producerLease;
-  yield* agentFanout.producerLease;
-  adoptBranchCheckpoint(db, {
-    predecessorVersion,
-    ...checkpoint,
-    commandId,
-  });
-  yield* actorFanout.wake();
-  yield* agentFanout.wake();
+  yield* Effect.sync(() =>
+    adoptBranchCheckpoint(db, {
+      predecessorVersion,
+      ...checkpoint,
+      commandId,
+    }),
+  ).pipe(commitWithRecovery);
 });
 
 /** The first local archive starts immediately after the inclusive inherited prefix. */

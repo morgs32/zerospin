@@ -27,7 +27,8 @@ export const fetchAggregateSessionSnapshot = makeFn(
   aggregateName: string;
   aggregateVersion: number;
   sessionName: string;
-  nodeId: string | null;
+  nodeId: string;
+  expectedClaims?: Readonly<Record<string, unknown>> | undefined;
   aggregateSessionLock: IAggregateSessionLock;
 }): Effect.fn.Return<
   IAggregateSessionSnapshot,
@@ -44,6 +45,7 @@ export const fetchAggregateSessionSnapshot = makeFn(
     systemName,
     aggregateVersion,
     nodeId,
+    expectedClaims,
   } = props;
   if (aggregateSessionLock.origin.kind !== 'actor') {
     throw new Error('Application API requires an actor session lock');
@@ -66,9 +68,12 @@ export const fetchAggregateSessionSnapshot = makeFn(
       .openSession({
         sessionName,
         aggregateSessionLock,
+        ...(expectedClaims === undefined ? {} : { expectedClaims }),
       }),
   );
-  const snapshot = yield* sessionApi.getSnapshot({ nodeId });
+  const snapshot = yield* sessionApi.getSnapshot({
+    nodeId,
+  });
   return yield* Schema.decodeUnknownEffect(
     Schema.toType(AggregateSessionSnapshotSchema),
   )(snapshot).pipe(

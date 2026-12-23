@@ -1,8 +1,8 @@
 import { useParams } from 'react-router';
 
-import { useAggregateSession, useServiceSession } from '../useSession';
+import { useAggregateSession, useServiceSession } from '../useSession.js';
 
-import { SessionsDatabaseModelRowsTable } from './SessionsDatabaseModelRowsTable';
+import { SessionsDatabaseModelRowsTable } from './SessionsDatabaseModelRowsTable.js';
 
 export function SessionsDatabaseModelRoute() {
   const aggregateSession = useAggregateSession();

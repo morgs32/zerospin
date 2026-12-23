@@ -20,6 +20,8 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { pinnedOlderConfig } from './system.ts';
 
+const retired = { _tag: 'Failure', failure: { code: 'owner-release-retired' } };
+const succeeded = { result: { _tag: 'Success' } };
 beforeEach(async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');
   const first = makeSystemSpec({ system: pinnedOlderConfig().system });
@@ -101,7 +103,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
     (await chain.executeDirectSystemCommand({ command })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
+    success: succeeded,
   });
 
   const delivery = {
@@ -109,15 +111,10 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
     position: { sourceIndex: 1, operationIndex: 0 },
     command,
   };
-  const admission = await chain.admitFromServiceChain(delivery);
-  if (admission.result._tag === 'Failure') {
-    expect.fail(admission.result.failure.message);
-  }
-  const id = admission.result.success.id;
-  expect(admission.result).toMatchObject({
-    _tag: 'Success',
-    success: { destinationIndex: 2 },
-  });
+  const { result: admission } = await chain.admitFromServiceChain(delivery);
+  if (admission._tag === 'Failure') expect.fail(admission.failure.message);
+  const { id, destinationIndex } = admission.success;
+  expect(destinationIndex).toBe(2);
   expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
   const history = await Effect.runPromise(
     getAggregateVersionChain({ key: { ...release, aggregateId, systemId } }),
@@ -132,7 +129,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
       success: {
         id,
         aggregateVersion: 1,
-        outcome: { result: { _tag: 'Success' } },
+        outcome: succeeded,
       },
     });
 
@@ -145,13 +142,20 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
     });
   expect(
     (await chain.admitDirectSystemCommand({ command })).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'owner-release-retired' },
-  });
-  expect((await chain.admitFromServiceChain(delivery)).result).toEqual(
-    admission.result,
+  ).toMatchObject(retired);
+  const fresh = {
+    ...delivery,
+    position: { sourceIndex: 2, operationIndex: 0 },
+  };
+  expect((await chain.admitFromServiceChain(fresh)).result).toMatchObject(
+    retired,
   );
+  expect((await chain.admitFromServiceChain(delivery)).result).toEqual(
+    admission,
+  );
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex: 3 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
 }, 20_000);
 
 it('executes fresh Service work and its external continuation on the omitted release until retirement', async () => {
@@ -173,7 +177,7 @@ it('executes fresh Service work and its external continuation on the omitted rel
     (await chain.executeDirectSystemCommand({ command })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
+    success: succeeded,
   });
   const history = await Effect.runPromise(
     getServiceVersionChain({ key: { ...release, systemId } }),
@@ -201,8 +205,9 @@ it('executes fresh Service work and its external continuation on the omitted rel
     });
   expect(
     (await chain.admitDirectSystemCommand({ command })).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'owner-release-retired' },
+  ).toMatchObject(retired);
+  expect((await chain.getServiceCommand({ serviceIndex: 3 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
   });
 }, 20_000);

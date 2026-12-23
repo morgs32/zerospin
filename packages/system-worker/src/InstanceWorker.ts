@@ -2,6 +2,7 @@ import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerRelease
 import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { env } from 'cloudflare:workers';
 
+import { readGrantedNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
 import {
   readGrantedAggregateApi,
   readGrantedServiceApi,
@@ -22,6 +23,12 @@ export {
 export default class InstanceWorker extends SystemWorker {
   readGrantedAggregateApi(...args: Parameters<typeof readGrantedAggregateApi>) {
     return readGrantedAggregateApi(...args);
+  }
+
+  readGrantedNamedAggregateApi(
+    ...args: Parameters<typeof readGrantedNamedAggregateApi>
+  ) {
+    return readGrantedNamedAggregateApi(...args);
   }
 
   readGrantedServiceApi(...args: Parameters<typeof readGrantedServiceApi>) {

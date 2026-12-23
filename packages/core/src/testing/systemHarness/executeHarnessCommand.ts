@@ -6,10 +6,11 @@ import * as Schema from 'effect/Schema';
 import { resolveAgentCommand } from '../../agent/makeAgentCommandRef.ts';
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
-import { encodePayload } from '../../contracts/encodePayload.ts';
 import {
   evaluatePreparedContract,
+  isAggregateContract,
   isOrdinaryContract,
+  isServiceContract,
 } from '../../contracts/make/constructContractRelease.ts';
 import { makeActorContractReadDb } from '../../contracts/make/makeActorContractReadDb.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
@@ -35,105 +36,107 @@ import { prepareHarnessOutput } from './prepareHarnessOutput.ts';
 import type { ISystemHarnessCommand } from './types.ts';
 
 /** Resolve an explicit invocation grant and decode the captured Actor claims. */
-const resolveHarnessPrincipal = Effect.fn('systemHarness.resolvePrincipal')(
-  function* (
-    store: IHarnessStore,
-    command: ISystemHarnessCommand,
-    contract: IContractRelease,
-    framework: boolean,
-    system: ISystem,
-  ) {
-    const forbidden = () =>
-      makeZerospinError({
-        code: 'system-harness-command-forbidden',
-        message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
-      });
-    if (command.kind === 'actor') {
-      const actor = store.release.actors[command.actorName];
-      if (
-        actor === undefined ||
-        actor.version !== command.actorVersion ||
-        actor.contracts[command.commandName] !== contract ||
-        !isOrdinaryContract(contract)
-      ) {
-        return yield* forbidden();
-      }
-      const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
-        command.claims,
-        { onExcessProperty: 'error' },
-      ).pipe(
-        mapParseError({
-          code: 'command-claims-unsupported',
-          prefix: 'Invalid harness Actor claims',
-        }),
-      );
-      if (
-        store.kind === 'aggregate' &&
-        claims.aggregateId !== store.aggregateId
-      ) {
-        return yield* makeZerospinError('aggregate-command-scope-mismatch');
-      }
-      return { actor, claims };
-    }
-    if (command.kind === 'agent') {
-      const agent =
-        store.kind === 'aggregate'
-          ? system.aggregateAgents[store.release.name]?.[command.agentName]
-              ?.releases[command.agentVersion]
-          : system.serviceAgents[store.release.name]?.[command.agentName]
-              ?.releases[command.agentVersion];
-      if (
-        agent === undefined ||
-        agent.agentVersion !== command.agentVersion ||
-        ('aggregateVersion' in agent
-          ? agent.aggregateVersion
-          : agent.serviceVersion) !== store.release.version ||
-        resolveAgentCommand<IContractRelease>(
-          agent.contracts[command.commandName],
-          store.release.contracts,
-        ) !== contract
-      ) {
-        return yield* forbidden();
-      }
-    } else if (command.kind === 'system') {
-      if (
-        (store.release.system[command.commandName] !== contract &&
-          !framework) ||
-        !isOrdinaryContract(contract) ||
-        contract.claims !== undefined
-      ) {
-        return yield* forbidden();
-      }
-    } else {
+export const resolveHarnessPrincipal = Effect.fn(
+  'systemHarness.resolvePrincipal',
+)(function* (props: {
+  store: IHarnessStore;
+  command: ISystemHarnessCommand;
+  framework: boolean;
+  system: ISystem;
+}) {
+  const { store, command, framework, system } = props;
+  const contract = yield* getByKeyOrThrow({
+    record: store.release.contracts,
+    key: command.commandName,
+    recordKind: 'contracts',
+  }).pipe(
+    Effect.mapError(() =>
+      makeZerospinError('system-harness-contract-unregistered'),
+    ),
+  );
+  if (contract.version !== command.contractVersion) {
+    return yield* makeZerospinError('contract-payload-version-unsupported');
+  }
+  const forbidden = () =>
+    makeZerospinError({
+      code: 'system-harness-command-forbidden',
+      message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
+    });
+  if (command.kind === 'actor') {
+    const actor = store.release.actors[command.actorName];
+    if (
+      actor === undefined ||
+      actor.version !== command.actorVersion ||
+      actor.contracts[command.commandName] !== contract ||
+      !isOrdinaryContract(contract)
+    ) {
       return yield* forbidden();
     }
-    return { actor: undefined, claims: undefined };
-  },
-);
+    const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
+      command.claims,
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'command-claims-unsupported',
+        prefix: 'Invalid harness Actor claims',
+      }),
+    );
+    if (
+      store.kind === 'aggregate' &&
+      claims.aggregateId !== store.aggregateId
+    ) {
+      return yield* makeZerospinError('aggregate-command-scope-mismatch');
+    }
+    return { actor, claims, contract };
+  }
+  if (command.kind === 'agent') {
+    const agent =
+      store.kind === 'aggregate'
+        ? system.aggregates[store.release.name]?.agents?.[command.agentName]
+        : system.services[store.release.name]?.agents?.[command.agentName];
+    if (
+      agent === undefined ||
+      agent.agentVersion !== command.agentVersion ||
+      ('aggregateVersion' in agent
+        ? agent.aggregateVersion
+        : agent.serviceVersion) !== store.release.version ||
+      resolveAgentCommand<IContractRelease>(
+        agent.contracts[command.commandName],
+        store.release.contracts,
+      ) !== contract
+    ) {
+      return yield* forbidden();
+    }
+  } else if (command.kind === 'system') {
+    if (
+      (store.release.system[command.commandName] !== contract && !framework) ||
+      !isOrdinaryContract(contract) ||
+      contract.claims !== undefined
+    ) {
+      return yield* forbidden();
+    }
+  } else {
+    return yield* forbidden();
+  }
+  return { actor: undefined, claims: undefined, contract };
+});
+
+type IHarnessPrincipal = Effect.Success<
+  ReturnType<typeof resolveHarnessPrincipal>
+>;
 
 const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
-  function* (
-    tx: ITx,
-    store: Extract<IHarnessStore, { kind: 'aggregate' }>,
-    command: IAggregateCommand,
-    framework: boolean,
-    system: ISystem,
-  ) {
-    const contract = yield* getByKeyOrThrow({
-      record: store.release.contracts,
-      key: command.commandName,
-      recordKind: 'aggregate contracts',
-    });
-    if (contract.version !== command.contractVersion) {
-      return yield* makeZerospinError('contract-payload-version-unsupported');
+  function* (props: {
+    tx: ITx;
+    store: Extract<IHarnessStore, { kind: 'aggregate' }>;
+    command: IAggregateCommand;
+    principal: IHarnessPrincipal;
+  }) {
+    const { tx, store, command, principal } = props;
+    const { actor, claims, contract } = principal;
+    if (!isAggregateContract(contract)) {
+      return yield* makeZerospinError('contract-family-mismatch');
     }
-    const { actor, claims } = yield* resolveHarnessPrincipal(
-      store,
-      command,
-      contract,
-      framework,
-      system,
-    );
     if (!isOrdinaryContract(contract)) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
@@ -169,83 +172,73 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
   },
 );
 
-const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(function* (
-  tx: ITx,
-  store: Extract<IHarnessStore, { kind: 'service' }>,
-  command: IServiceCommand,
-  framework: boolean,
-  system: ISystem,
-) {
-  const contract = yield* getByKeyOrThrow({
-    record: store.release.contracts,
-    key: command.commandName,
-    recordKind: 'service contracts',
-  });
-  if (contract.version !== command.contractVersion) {
-    return yield* makeZerospinError('contract-payload-version-unsupported');
-  }
-  const { actor, claims } = yield* resolveHarnessPrincipal(
-    store,
-    command,
-    contract,
-    framework,
-    system,
-  );
-  if (!isOrdinaryContract(contract)) {
-    return yield* makeZerospinError('external-contract-kind-mismatch');
-  }
-  const invocation = yield* prepareServiceInvocation({
-    contract,
-    command,
-    claims,
-  });
-  yield* validateServiceCommand({
-    serviceRelease: store.release,
-    actorName: actor?.name,
-    contract,
-    db: tx,
-    command: invocation.command,
-    payload: invocation.payload,
-    claims,
-  });
-  const db =
-    actor === undefined || claims === undefined
-      ? makeContractReadDb({ db: tx, models: store.release.models })
-      : makeActorContractReadDb({
-          db: tx,
-          actor,
-          identity: { userId: claims.userId },
-        });
-  const evaluated = yield* evaluatePreparedContract(invocation, db);
-  return {
-    ...evaluated,
-    payload: invocation.payload,
-    claims: invocation.claims,
-    encodedResult: yield* encodeContractResult(contract, evaluated.result),
-  };
-});
+const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
+  function* (props: {
+    tx: ITx;
+    store: Extract<IHarnessStore, { kind: 'service' }>;
+    command: IServiceCommand;
+    principal: IHarnessPrincipal;
+  }) {
+    const { tx, store, command, principal } = props;
+    const { actor, claims, contract } = principal;
+    if (!isServiceContract(contract)) {
+      return yield* makeZerospinError('contract-family-mismatch');
+    }
+    if (!isOrdinaryContract(contract)) {
+      return yield* makeZerospinError('external-contract-kind-mismatch');
+    }
+    const invocation = yield* prepareServiceInvocation({
+      contract,
+      command,
+      claims,
+    });
+    yield* validateServiceCommand({
+      serviceRelease: store.release,
+      actorName: actor?.name,
+      contract,
+      db: tx,
+      command: invocation.command,
+      payload: invocation.payload,
+      claims,
+    });
+    const db =
+      actor === undefined || claims === undefined
+        ? makeContractReadDb({ db: tx, models: store.release.models })
+        : makeActorContractReadDb({
+            db: tx,
+            actor,
+            identity: { userId: claims.userId },
+          });
+    const evaluated = yield* evaluatePreparedContract(invocation, db);
+    return {
+      ...evaluated,
+      payload: invocation.payload,
+      claims: invocation.claims,
+      encodedResult: yield* encodeContractResult(contract, evaluated.result),
+    };
+  },
+);
 
 /** Evaluate, freeze emitted work and apply every model operation in one synchronous transaction. */
 const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   tx: ITx,
   props: {
-    system: ISystem;
     store: IHarnessStore;
     command: ISystemHarnessCommand;
-    framework: boolean;
+    principal: IHarnessPrincipal;
   },
 ) {
-  const { system, store, command, framework } = props;
+  const { store, command, principal } = props;
   const evaluated = yield* Effect.gen(function* (): Effect.fn.Return<
     Effect.Success<ReturnType<typeof evaluateAggregate>>,
     IContractFailure | typeof DownAdapterRefused,
     unknown
   > {
     if (store.kind === 'aggregate' && 'aggregateName' in command) {
-      return yield* evaluateAggregate(tx, store, command, framework, system);
+      return yield* evaluateAggregate({ tx, store, command, principal });
     }
     if (store.kind === 'service' && 'serviceName' in command) {
-      return yield* evaluateService(tx, store, command, framework, system);
+      return yield* evaluateService({ tx, store, command, principal });
     }
     return yield* makeZerospinError('contract-family-mismatch');
   }).pipe(
@@ -309,28 +302,9 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   };
 });
 
-/** Keep decoded SDK inputs at the interface and freeze command identity and original outcomes. */
-export const encodeHarnessCommand = Effect.fn('encodeHarnessCommand')(
-  function* (store: IHarnessStore, command: ISystemHarnessCommand) {
-    const entry = store.release.contracts[command.commandName];
-    if (entry === undefined) {
-      return yield* makeZerospinError('system-harness-contract-unregistered');
-    }
-    const contract = entry;
-    const payload = yield* encodePayload(contract, {
-      version: command.contractVersion,
-      payload: command.payload,
-    });
-    return { ...command, payload };
-  },
-);
-
-export function executeHarnessCommand(props: {
-  system: ISystem;
-  store: IHarnessStore;
-  command: ISystemHarnessCommand;
-  framework: boolean;
-}) {
+export function executeHarnessCommand(
+  props: Parameters<typeof executeCommandTx>[1],
+) {
   return executeCommandTx(props.store.db, props).pipe(
     Effect.catchCause(cause =>
       isSoleAsyncSuspension(cause)

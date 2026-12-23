@@ -1,4 +1,6 @@
 import { aggregateNodeDatabase } from '@zerospin/core/AggregateNode/aggregateNodeDatabase';
+import type { IDatabaseDefinition } from '@zerospin/core/drizzle/types';
+import { validateNodeStorageSchema } from '@zerospin/core/Node/validateNodeStorageSchema';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
@@ -9,7 +11,10 @@ import { nativeSqliteExists, openNativeSqlite } from './openNativeSqlite.ts';
 export const connectedNativeReplicaVersion = 12;
 
 /** Swift enables WAL on writable opens. Inspect both files under the directory lease first. */
-export async function preflightConnectedNativeStorage(key: string) {
+export async function preflightConnectedNativeStorage(
+  key: string,
+  replica: IDatabaseDefinition,
+) {
   async function inspect(
     name: string,
     validate: (
@@ -40,9 +45,20 @@ export async function preflightConnectedNativeStorage(key: string) {
   await inspect(`node_${key}`, db =>
     aggregateNodeDatabase.assertCurrentSchema(db),
   );
-  await inspect(`session_${key}`, (_db, version) => {
+  await inspect(`session_${key}`, async (db, version) => {
     if (version !== connectedNativeReplicaVersion) {
       throw makeZerospinError('native-session-storage-reset-required');
+    }
+    try {
+      await validateNodeStorageSchema(db, replica.provisioning);
+    } catch (cause) {
+      throw makeZerospinError({
+        code: 'native-session-storage-reset-required',
+        message:
+          cause instanceof Error
+            ? cause.message
+            : 'Native replica schema differs from its declaration',
+      });
     }
   });
 }

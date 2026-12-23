@@ -20,11 +20,11 @@ the nested declaration graph once. Treat composed declarations as readonly;
 JSON Schema documents for portable metadata. Native codecs continue to validate
 actual values; portable schemas do not encode arbitrary executable predicates.
 
-If the contract is not on an aggregate/service release it's not supported. The
-owner derives its readonly `contracts` inventory from registered Actor and Agent
-contract maps plus explicit `system` and `external` maps. Do not supply a separate
-owner `contracts` input. Repeated grants of the same canonical ordinary release
-coalesce; conflicting objects or versions under one name reject. Fresh invocation
+An Aggregate or Service release assembles its readonly `contracts` inventory from
+Actor grants and its `contracts`, `system` and `external` maps. Register a contract
+used only by an Agent in the owner's `contracts` map, then grant it to the Agent
+with `makeAgentCommandRef`. Repeated grants of the same ordinary contract release
+coalesce. Conflicting objects or versions under one name fail validation. Fresh invocation
 authority comes from the map selected by `command.kind`. New commands use the
 exact version granted on their addressed release; replay may decode and adapt
 historical versions. Session exposure and runtime lineage do not grant an
@@ -80,8 +80,8 @@ In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`
 alongside the deployment's `systemId` and Wrangler bindings. Import each
 registered Aggregate, Service, and Agent release by name in `system.ts`.
 The CLI matches the registered objects to those imports to find their module
-paths and export names. Discovery includes inactive Agent versions and retains
-the exact owner release each Agent binds to.
+paths and export names. Each Agent import identifies one release bound to a
+specific version of its owner.
 
 ## Build the system registry
 
@@ -127,7 +127,7 @@ Sessions address their exact registered release. If an older release lacks a
 new contract, replay advances with a local refusal and applies none of that
 command's operations. Before omitting a release, check predecessor references,
 historical contract lineage, exact consumer bindings and pending work.
-[Upgrade and retirement sequence](/handbook/versioning-and-deployment#add-and-validate-consider-promotion-or-retirement)
+[Upgrade and retirement sequence](/handbook/versioning-and-deployment#adopt-and-retire-a-release)
 
 Keep one version per declaration file. Import model and contract versions directly at their use sites. Avoid a convenience file that spreads every model and contract into every release: it hides ownership and broadens capabilities accidentally.
 
@@ -135,6 +135,35 @@ Retained releases replay commands using their own declarations and keep their
 own results. New functionality belongs in a new release; consumers adopt it by
 selecting that exact release. See
 [adding functionality](/handbook/versioning-and-deployment#add-functionality-through-a-new-release).
+
+### Register Agents
+
+Put each Agent release directly in its owner's optional `agents` map, alongside
+`releases`. For example, Shopping registers one Aggregate Agent and one Service Agent.
+
+```ts
+export const system = makeSystem({
+  name: 'shopping',
+  aggregates: {
+    user: {
+      releases: { 1: userAggregateReleaseV1 },
+      agents: { purchases: purchasesAgentV2 },
+    },
+  },
+  services: {
+    marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
+    promotion: {
+      releases: { 1: promotionServiceReleaseV1 },
+      agents: { reservations: reservationsAgentV1 },
+    },
+  },
+});
+```
+
+The key must match `agentName`. Here `purchasesAgentV2` declares `agentVersion: 2`
+and `aggregateVersion: 1`. To upgrade the Agent, replace that value with a higher
+Agent version. The owner can stay at version 1. Removing the entry retires the
+Agent. To restore its behavior later, declare a higher Agent version.
 
 ## Contract-support refusals
 
@@ -167,10 +196,10 @@ in a release does not grant its System or Actor entry point.
 `.hash`. Each Aggregate/Service owner retains complete canonical definitions once in
 `modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`, keyed
 by declaration name and exact version. Both owner families retain every registered
-release in `releases`. Aggregate releases retain their declared predecessor and
-Service owners retain their explicit `canonical` selection. Release `models`, `contracts`,
-`actors` and `agents` are numeric version bindings into those owner-local
-registries; `system` and `external` remain exact command-version grant maps.
+release in `releases`. Release `models`, `contracts` and `actors` bind numeric
+versions from those registries. The `system` and `external` maps grant exact
+command versions. The compiler derives each Agent installation's owner and
+Agent versions from the single release in the owner's `agents` map.
 Contract and Agent read-model maps are numeric bindings too. Mutation operation
 metadata carries `{ modelName, version }`. Actor `exposedModels` stays inline in
 each Actor version: a limited projection may share a canonical model identity
@@ -184,27 +213,16 @@ owner-local version identity. Receiving boundaries validate registry identities,
 model references, release bindings and grants. Historical metadata provides
 coverage; fresh commands still require the addressed release's exact grant.
 
-SystemRepo accepts or rejects the whole snapshot in one transaction. It verifies
-the supplied hash, compares immutable model, Contract, Actor, Agent and release facts with every retained snapshot,
-then retains the whole accepted `{ hash, spec }`. It compares facts present in
-the candidate with matching identities in earlier snapshots; it deliberately
-allows omissions. A different Service `canonical` selection changes the hash and may be
-accepted without changing immutable release facts. Earlier snapshots remain
-after release omission. This preserves immutable metadata comparisons; it does
-not restore omitted executable declarations or certify that the candidate can
-consume retained admitted commands. The hash identifies canonical portable content, excluding its
-own field; it does not fingerprint callback or executable adapter bodies.
-
-Child startup requires acceptance of its actual configured SystemSpec hash before
-local SQL. Session-ticket issuance checks SystemRepo's own executing hash after
-ordinary session validation. Neither path repeats structural comparisons, and
-replay adds no acceptance RPC. Payload decoding, adapter-output validation,
-recorded authority and exact-model operation checks remain. Acceptance does not
-prove that a system deployment was promoted or initialized successfully.
+SystemRepo retains the complete accepted snapshot and owner pins. It compares
+each supplied identity with prior snapshots, including releases omitted from
+an intervening deployment. The hash excludes its own field and executable
+callback bodies. An accepted snapshot proves declaration compatibility.
+Activation, initialization and successful replay each need their own checks.
+See [how the catalog commits](/handbook/system-runtime#what-the-catalog-commits).
 
 ## Supply backend dependencies
 
-Supply Effect services required by a release's guards, authorization, or external requests through `layer` on `makeAggregateRelease` or `makeServiceRelease`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's User releases reuse [the same provider Layer](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/userLayer.ts).
+Supply Effect services required by a release's guards, authorization, or external requests through `layer` on `makeAggregateRelease` or `makeServiceRelease`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's User releases reuse [`ShoppingProvidersLive`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/ShoppingProvidersLive.ts) for payment and shipping.
 
 The server acquires the Layer lazily for each release. Releases can bind different implementations of the same service. The Layer is executable configuration and is excluded from the portable SystemSpec.
 

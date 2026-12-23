@@ -48,13 +48,22 @@ Call each Zerospin `make*` declaration constructor directly with its configurati
 | `makeAggregateRelease`                        | Aggregate definition; `{ version, models?, actors, agents?, system?, external?, guards?, layer? }`                     | Exact aggregate release; execution inventory derives from explicit invocation grants                                 |
 | `makeServiceRelease`                          | Service definition; `{ version, models, actors?, agents?, system?, external?, layer? }`                                | Exact service release owning its models and explicit invocation grants                                               |
 | `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                             | Stable actor definition                                                                                              |
-| `makeAggregateActorRelease`                   | Actor definition; version, `db`, `exposedModels`, authentication, contracts, selections, optional authorization        | Exact aggregate capability; authoritative ownership remains checked on the server                                    |
+| `makeAggregateActorRelease`                   | Actor, version, `db`, `exposedModels`, authentication, contracts, selections, optional `authorize` and `sessionAccess` | Exact Aggregate capability with optional ongoing access checks                                                       |
 | `makeServiceActorRelease`                     | Actor definition; version, `db`, `exposedModels`, authentication, contracts, selections, optional guards/authorization | Exact shared-service capability                                                                                      |
 | `updateAggregateActorRelease`                 | Previous actor; new version and changed fields                                                                         | New declaration; named contracts and selections merge with prior ones; changed query DB requires matching selections |
 | `updateServiceActorRelease`                   | Previous actor; new version and changed fields                                                                         | New declaration; selections merge, supplied capability fields replace their previous declarations                    |
 | `makeGuard`                                   | `{ models, payload: Schema, claims: Schema, failures?, program }`                                                      | Reusable Effect check taking `{ db, payload, claims }`; scopes its read capability to the declared models            |
 
 Authenticate credentials with `authentication.credentialsSchema` and `authenticate`. Both Actor families return verified `userId`. An Aggregate Actor also receives the requested `aggregateId` and returns that same value after checking access. Declare additional fields in `authentication.claimsSchema`. The resolved `actor.claimsSchema` includes all fields. Connected session definitions that use only the built-in fields omit `claimsSchema`. For extra fields, share their declaration with the Actor and extend `aggregateActorClaimsSchema` or `serviceActorClaimsSchema` from `@zerospin/sdk/browser` to decode the complete claims in the browser.
+
+An Aggregate Actor's optional [`sessionAccess`](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
+requires `check({ db, aggregateId, userId, aggregateApis })` returning
+`Effect<void, SessionAccessDenied | IAnyError>`. Succeed to allow the operation.
+Yield `new SessionAccessDenied()` from `@zerospin/sdk` for a definitive denial.
+Other failures withhold the operation for retry.
+Declare named Aggregate releases in `aggregateApis`
+on that same object to infer their read methods, inputs and results.
+`updateAggregateActorRelease` inherits an omitted `sessionAccess`.
 
 Each Actor release has one projection per user within the owning Aggregate instance or Service release. Use Drizzle's `sql.placeholder('userId')` in selections. Aggregate Actors can also bind `sql.placeholder('aggregateId')`. Define a separate Actor for a differently restricted view.
 
@@ -138,7 +147,7 @@ command pending for recovery.
 
 An external operation definition captures the exact pure definition. The originating aggregate or service release must register a same-family backend implementation under `external`, consuming that same object. Its recording method accepts only `{ payload }`; it does not select another owner or release. A payload property named `aggregateId` does not establish framework scope. For another ordinary command in the same System, use `makeCommandOperation`. System composition and original preparation resolve its exact owner definition, release version and `system`-granted contract object; matching names grant no authority. See [external work](/handbook/external-work).
 
-In synchronous tab/server evaluation, suspension is refused and the owning savepoint rolls back. Provider calls belong in external requests. Escaping evaluation failure exposes no batch; retrying the complete evaluation starts a fresh collector. [Shopping's quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts) validates retained lines before recording authoritative pricing and payment work.
+In synchronous tab/server evaluation, suspension is refused and the owning savepoint rolls back. Provider calls belong in external requests. Escaping evaluation failure exposes no batch; retrying the complete evaluation starts a fresh collector. [Shopping's quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) validates retained lines before recording authoritative pricing and payment work.
 
 ## System config and administrative commands
 
@@ -183,6 +192,13 @@ metadata shape does not change native declaration APIs or browser session locks.
 ## Release API reads
 
 Use `createServerClient({ url, secretKey })` from `@zerospin/sdk/server` in the app server. An Aggregate or Service release declares typed read methods in its `api` map. Select an exact Aggregate release and ID with `await instance.getAggregateApi(release, aggregateId)`. Select an exact Service release with `await instance.getServiceApi(release)`. The returned object exposes the declared methods directly. Each call returns the authored success or declared failure. A transport failure rejects the call.
+
+Ordinary reads use the release's current materialization, which can lag
+finalized commands. An Aggregate Actor can
+[bind an Aggregate API by name](/handbook/actors-and-authorization#read-membership-from-another-aggregate)
+on `sessionAccess`. Each method Effect then reads through the provider's
+finalized position captured for that call. That declaration keeps the
+provider release in use while the caller remains executable.
 
 ## Administrative owner reads
 
@@ -268,21 +284,21 @@ Direct `IResult` envelopes use `_tag: 'Success'` with `success` or `_tag: 'Failu
 
 These type-only exports support application boundaries without hand-writing shapes:
 
-| Types                                                                                    | Use                                                                                    |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `IAggregateId`, `ISystemId`, `ISystemConfig`                                             | Owner/deployment identities and authored config                                        |
-| `ISystemSpec`                                                                            | Serializable declaration metadata returned by `makeSystemSpec`                         |
-| `IInferResource`, `IInferCommandPayload`, `IInferPayloadInput`                           | Resource type, decoded payload, and accepted payload input from declarations           |
-| `IInferContractOperations`, `IInferContractResult`, `IInferFailure`                      | Operation-codec element types, result-codec types and declared failures                |
-| `ICommand`, `IAggregateCommand`, `IServiceCommand`                                       | Commands carrying contract and owner provenance; command identity is `id`              |
-| `ISystemApi`                                                                             | Typed administrative command and owner-query capability                                |
-| `ISeedProgram`                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
-| `ICommandOutcome`                                                                        | Retained canonical result and its `finalizedAt` time                                   |
-| `IBrowserCommand`                                                                        | Browser-selected command shape                                                         |
-| `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
-| `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`       | Corresponding shared-service capability types                                          |
-| `IDb`, `IResourceDbConfig`                                                               | Typed database configuration for declarations that need it                             |
-| `IResult`, `IRecognizedFailure`                                                          | Direct result envelope and locally recognized failure                                  |
-| `IErrorJson`, `IAnyError`, `IZerospinError`, `IZerospinErrorJson`                        | Error classes and transport representations                                            |
+| Types                                                                                                                    | Use                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `IAggregateId`, `ISystemId`, `ISystemConfig`                                                                             | Owner/deployment identities and authored config                                        |
+| `ISystemSpec`                                                                                                            | Serializable declaration metadata returned by `makeSystemSpec`                         |
+| `IInferResource`, `IInferCommandPayload`, `IInferPayloadInput`                                                           | Resource type, decoded payload, and accepted payload input from declarations           |
+| `IInferContractOperations`, `IInferContractResult`, `IInferFailure`                                                      | Operation-codec element types, result-codec types and declared failures                |
+| `ICommand`, `IAggregateCommand`, `IServiceCommand`                                                                       | Commands carrying contract and owner provenance; command identity is `id`              |
+| `ISystemApi`                                                                                                             | Typed administrative command and owner-query capability                                |
+| `ISeedProgram`                                                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
+| `ICommandOutcome`                                                                                                        | Retained canonical result and its `finalizedAt` time                                   |
+| `IBrowserCommand`                                                                                                        | Browser-selected command shape                                                         |
+| `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateActorSessionAccess`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
+| `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`                                       | Corresponding shared-service capability types                                          |
+| `IDb`, `IResourceDbConfig`                                                                                               | Typed database configuration for declarations that need it                             |
+| `IResult`, `IRecognizedFailure`                                                                                          | Direct result envelope and locally recognized failure                                  |
+| `IErrorJson`, `IAnyError`, `IZerospinError`, `IZerospinErrorJson`                                                        | Error classes and transport representations                                            |
 
 Prefer the concrete inferred declaration type in application code. Broad `IAny...` types are useful at generic tooling boundaries; they intentionally lose the exact names and versions that keep normal feature code checked.

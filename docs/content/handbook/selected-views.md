@@ -1,0 +1,179 @@
+---
+title: Selected views and session delivery
+description: Trace an evaluated command through projection, publication, snapshot capture and the handoff from replay to a live socket.
+order: 12
+---
+
+Suppose an order becomes visible to a shopper at `serviceIndex` 42. The
+order itself may be unchanged. A command that changed a membership row
+can change the result of the Actor's selection. The projection must compare
+the selected rows before and after the command to discover that difference.
+
+## Who owns the view
+
+An Actor projection belongs to a System, owner release, Actor release and
+verified `userId`. An Aggregate also includes the `aggregateId`. Two sessions
+for that user can share the same projection while retaining different
+contract selections and private command results. An Agent projection
+uses the bound Agent name and version in place of the Actor and user.
+
+| Responsibility                            | Aggregate                    | Service                    |
+| ----------------------------------------- | ---------------------------- | -------------------------- |
+| Publish evaluated commands                | `AggregateVersionChain`      | `ServiceVersionChain`      |
+| Materialize the Actor view                | `AggregateActorVersionRepo`  | `ServiceActorVersionRepo`  |
+| Retain selected history and serve sockets | `AggregateActorVersionChain` | `ServiceActorVersionChain` |
+
+The owner release Worker hosts the Actor projection so it can run authored
+queries and codecs in the same transaction as the row changes. The Repo
+keeps the owner resources needed for selection, including rows hidden from
+the user. Only selected resources and exposed fields cross the session
+boundary. AgentWorker hosts separate Agent projection Repos and VersionChains
+that deliver to [backend Agent Nodes](/handbook/checkpointed-agent-initialization).
+
+## Enroll at the first checkpoint
+
+On first activation, `makeActorEnrollment` imports pages from the same
+owner release's VersionRepo. Each page commits staged changes and its
+cursor together. Only the last page installs the resources and the inclusive
+checkpoint. If that checkpoint is 41, the Actor VersionChain can resume at
+41 and the owner VersionChain owes the projection evaluated commands
+starting at 42. The owner can have committed resources through 41 while
+publication is still at 40. First enrollment can use 41 because the
+import already includes its changes.
+
+The projection initializes that first history checkpoint and calls
+`enrollActorFromImportedCheckpoint` before recording readiness. An alarm
+resumes interrupted work, including the final notification to waiting
+sockets. A conflicting first checkpoint or invalid imported resource leaves
+the projection in a failed state. On a later cold start, a ready Actor Repo
+publishes pending output before catching up through a captured position.
+
+## Follow command 42
+
+1. **Deliver the evaluated command.** The owner VersionChain sends a page
+   to the projection's bound subscriber. The Repo validates each command,
+   skips committed positions and verifies the next index and
+   `dispositionChainHash`.
+2. **Commit the projection.** The Repo applies recorded model operations
+   in order at `outcome.finalizedAt`. It skips outgoing commands and external
+   operations without renumbering the rest. In one page transaction it saves
+   the changed resources, the checkpoint and one complete pending publication
+   for each fresh position. The subscriber reply lets the owner VersionChain
+   advance this projection's acknowledgement.
+3. **Publish selected history.** The projection outbox calls
+   `appendExposedCommands` on its own VersionChain outside the transaction.
+   The Actor VersionChain commits the fresh contiguous positions with their
+   private resolutions. Its acknowledgement lets the projection delete
+   those outbox rows. Live delivery follows the history commit.
+
+A refusal or an unchanged selection still publishes a position with an
+empty delta. The public record carries `id`, `commandName`, `delta`,
+`aggregateIndex` or `serviceIndex`, and `dispositionChainHash`. The owner
+VersionChain retains the complete evaluated command and its `outcome`.
+
+A projection can hold 64 pending publications. When the next page would
+fit an empty outbox but exceeds the remaining space, `receiveProjectionPage`
+drains the committed prefix and retries once. The refused transaction leaves
+resources and progress unchanged. A second refusal leaves retry to the source.
+
+## Recover a private result
+
+For the originating Actor and user, the projection also freezes a
+`commandResolution` with the Node ID, push index, session name, full encoded
+claims and any public failure. Another connection can see the same selected
+rows without receiving that push index or failure.
+
+The first insert fixes the public record and the presence or absence of
+the private resolution. After checking the source and shape, the Actor
+VersionChain acknowledges already covered positions from its logical head.
+A lost reply therefore repeats the frozen publication without a second
+broadcast or a new selection query.
+
+An Actor Archive stores both parts together. Physical append checks repeated
+pairs for equality. Only an Archive acknowledgement permits removal of the
+local copies. A read captures the local suffix and archived ranges before
+awaiting remote pages so that relocation cannot skip or count a position
+twice. Fixed history remains readable after release removal, while new
+connections still need current authority.
+
+## Capture a snapshot
+
+`AggregateProjection.getSnapshot` and `ServiceProjection.captureSnapshot`
+read the committed selected resources and checkpoint together. Suppose the
+Repo captures 42 while publication is still at 41. It drains through 42 and
+verifies the hash retained **at 42**, even if publication reaches 43 during
+that call. The returned resources still describe 42. Snapshot capture does
+not force another owner execution or catch-up.
+
+For a Node, `getResolvedThrough` checks every private resolution through
+that boundary against the Actor, session and full claims. The pushes must
+form a consecutive prefix from one, with no duplicates. That prefix gives
+`resolvedThrough`. A snapshot without a Node has zero private progress.
+Before enrollment and again after capturing this exact snapshot,
+`AggregateSessionApi` checks [current Actor access](/handbook/actors-and-authorization#open-and-resume-a-protected-session).
+The first imported checkpoint is shared across devices. An earlier public
+cursor fails even when the second device has a new producer ID.
+
+## Join live delivery without losing an update
+
+1. The authorized session requests a single-use WebSocket ticket.
+   `SystemRepo` spends a matching ticket before forwarding the upgrade to
+   the Actor VersionChain. It strips caller-supplied Zerospin headers and
+   derives the destination and verified identity from the stored admission.
+   A failed downstream upgrade requires a fresh ticket. The Chain retains
+   each connection's model names and contract versions. On later messages
+   it checks the selection against that exact Actor release. A historical
+   contract version elsewhere in the System grants no access.
+2. On resume the Chain checks the Node, the public checkpoint and the
+   private `outcomeIndex`. Public history can be current while a private
+   result is missing. Replay advances both cursors and filters each page
+   to the session's selected models.
+3. The Chain rechecks connection authority after asynchronous reads.
+   For protected Aggregates, `AggregateSessionChain` checks access after
+   fixing each replay page and each live batch. One batch check covers the
+   same Actor and verified user. A replaced socket or changed attachment
+   cannot use that answer. Denial withholds even the older backlog.
+   An unavailable check closes the connection for retry.
+4. In one synchronous turn the Chain checks that the head still matches,
+   sends `replay-complete` and marks the socket live. If 43 arrived during
+   replay at 42, replay covers 43 before the switch. If it arrives after
+   the switch, the live broadcast delivers it.
+
+A failed send leaves history intact for the next
+[session resume](/handbook/sessions-and-synchronization).
+`ServiceActorVersionChain` checks that the socket is open before sending
+a notice and checks again before requesting closure. If a broadcast and
+a message handler both call `disposeConnection`, each call still attempts
+to clear the socket attachment and delete the connection's capability row,
+even if a socket operation throws.
+
+After hibernation, the Chain enumerates surviving sockets before pruning
+absent connections. Failed enumeration leaves the saved capabilities intact.
+
+## From selected history to a Session
+
+The Actor VersionChain sends selected commands to AggregateNode or
+ServiceNode. Each call to `receiveCommand` retains the batch, applies only
+fresh selected changes and advances the checkpoint in one transaction.
+An older final can fill a private gap without applying its rows again or
+rewinding the checkpoint. The Node then reconciles outstanding predictions
+once for the whole batch.
+
+Within a delta, the order of `upserted` rows does not determine who owns
+a unique value. For example, folder A can take folder B's label even if A
+appears first. The Node and Session release changing unique keys before
+writing the replacement rows. If two folders still claim the same unique
+label, the transaction rolls back.
+
+The Node's local subscription has its own order. Its initial snapshot
+includes visible predictions. Subsequent `IActorDelta` values contain
+complete `upserted` rows and `deleted` references for the net change.
+One delivery can span several originals and finals. An empty delta can
+still advance progress, allocate a command or deliver its resolution.
+Other Sessions see the shared rows. Private command evidence goes only
+to the originating Session or an attachment recovering an exact original.
+
+If a subscriber falls behind, the Node can capture another local snapshot
+from its current projection and retained command evidence. It needs no
+additional local delta history or new Actor enrollment. See
+[ordered installation and recovery](/handbook/sessions-and-synchronization#install-a-node-view-without-duplicating-optimism).

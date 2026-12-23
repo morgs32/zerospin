@@ -43,6 +43,12 @@ export function makeMigratableNodeDatabase(props: {
       }
       await verifyCurrentTables(db);
     },
+    /*
+     * AggregateNode and ServiceNode open the command store before rebuilding views.
+     * 1. Keep rebuildable table names separate from durable command storage.
+     * 2. Verify the existing producer or provision a new one under the lease.
+     * 3. Commit each pending step with its ledger entry and SQLite version.
+     */
     async initializeSchema(
       db: SqliteRemoteDatabase,
       options: {
@@ -53,6 +59,7 @@ export function makeMigratableNodeDatabase(props: {
         initializeProducer(): Promise<void>;
       },
     ) {
+      // 1 — A later cache rebuild can drop and recreate every read table.
       if (
         options.readTables?.some(read =>
           current.some(
@@ -63,6 +70,9 @@ export function makeMigratableNodeDatabase(props: {
         throw makeZerospinError('node-storage-upgrade-schema-mismatch');
       }
       const migrations = await history();
+
+      // 2 — A newer or unrecognized file may hold unsent work. Only initialize
+      // a missing store when the caller has authorized creation.
       // The owning Node holds the exclusive lease across these transactions.
       const state = await options.transaction(async () => {
         const [version] = await db.values<[number]>(sql`PRAGMA user_version`);
@@ -99,6 +109,9 @@ export function makeMigratableNodeDatabase(props: {
         await verifyCurrentTables(db);
         return undefined;
       });
+
+      // 3 — A compatible reader can resume from the last committed step offline.
+      // These SQL changes must preserve pending inputs and producer progress.
       for (const migration of state?.pending ?? []) {
         await options.transaction(async () => {
           for (const statement of migration.sql) {

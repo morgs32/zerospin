@@ -1,5 +1,7 @@
 import * as sdk from '@zerospin/sdk';
 
+import { ShoppingProvidersLive } from '../../ShoppingProvidersLive';
+
 import { userActorV1 } from './actors/userActorV1';
 import { addReleaseCartItemV2 } from './contracts/addReleaseCartItemV2';
 import { addToCartV1 } from './contracts/addToCartV1';
@@ -19,11 +21,10 @@ import { purchaseV1 } from './models/purchase/PurchaseV1';
 import { purchaseItemV1 } from './models/purchaseItem/PurchaseItemV1';
 import { userAggregate } from './userAggregate';
 import { userAggregateReleaseV2 } from './userAggregateReleaseV2';
-import { userLayer } from './userLayer';
 
 export const userAggregateReleaseV3 = sdk.makeAggregateRelease(userAggregate, {
   version: 3,
-  layer: userLayer,
+  layer: ShoppingProvidersLive,
   rebuildFrom: userAggregateReleaseV2,
   system: {
     addToCart: addToCartV1,

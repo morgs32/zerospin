@@ -5,10 +5,10 @@ import SQLite3
 final class SQLiteHost {
   final class Connection {
     let handle: OpaquePointer
-    var tables: Set<String> = []
-    var committedTables: Set<String> = []
+    var writes: [String: Int] = [:]
+    var committedWrites: [String: Int] = [:]
     var committed = false
-    var savepoints: [(name: String, tables: Set<String>)] = []
+    var savepoints: [(name: String, writes: [String: Int])] = []
     var compiling: StatementMetadata?
     init(_ handle: OpaquePointer) { self.handle = handle }
   }
@@ -68,7 +68,7 @@ final class SQLiteHost {
     {
       applySavepoint(action, connection: connection)
     }
-    collectCommittedTables(connection)
+    collectCommittedWrites(connection)
     try checked(code, connection.handle)
     return code
   }
@@ -77,7 +77,7 @@ final class SQLiteHost {
     _ action: (operation: String, name: String), connection: Connection
   ) {
     if action.operation == "BEGIN" {
-      connection.savepoints.append((action.name, connection.tables))
+      connection.savepoints.append((action.name, connection.writes))
       return
     }
     guard let index = connection.savepoints.lastIndex(where: { saved in
@@ -86,17 +86,17 @@ final class SQLiteHost {
       }
     }) else { return }
     if action.operation == "ROLLBACK" {
-      connection.tables = connection.savepoints[index].tables
+      connection.writes = connection.savepoints[index].writes
       connection.savepoints.removeSubrange((index + 1)...)
     } else if action.operation == "RELEASE" {
       connection.savepoints.removeSubrange(index...)
     }
   }
 
-  private func collectCommittedTables(_ connection: Connection) {
+  private func collectCommittedWrites(_ connection: Connection) {
     if connection.committed, sqlite3_get_autocommit(connection.handle) != 0 {
-      connection.committedTables.formUnion(connection.tables)
-      connection.tables.removeAll()
+      connection.committedWrites.merge(connection.writes, uniquingKeysWith: +)
+      connection.writes.removeAll()
       connection.savepoints.removeAll()
       connection.committed = false
     }
@@ -104,15 +104,20 @@ final class SQLiteHost {
 
   private func finalize(_ statement: Statement) throws -> Int32 {
     let code = sqlite3_finalize(statement.handle)
-    collectCommittedTables(statement.connection)
+    collectCommittedWrites(statement.connection)
     try checked(code, statement.connection.handle)
     return code
   }
 
-  /// Capture all durable files while the executor holds the directory lease.
-  /// Open SQLite databases are copied with SQLite's backup API, including
-  /// committed WAL content, while the executor queue excludes runtime writes.
+  /*
+   * The executor queue excludes writes while SystemRuntime captures leased storage.
+   * 1. Check for active statements, transactions and unexpected databases.
+   * 2. Match open handles to durable files in this directory.
+   * 3. Capture complete databases and preserve the other stable files.
+   */
   func captureStorage() throws -> [SystemStorageFile] {
+
+    // 1 — Capture only between operations, when every connection has settled.
     guard statements.values.allSatisfy({ sqlite3_stmt_busy($0.handle) == 0 }) else {
       throw HostError.message("Cannot capture System storage while a SQLite cursor is active")
     }
@@ -136,6 +141,7 @@ final class SQLiteHost {
       openDatabases[url.lastPathComponent] = handle
     }
 
+    // 2 — Every open on-disk database must be represented in the snapshot.
     let files = FileManager.default
     let entries = try files.contentsOfDirectory(
       at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
@@ -148,6 +154,8 @@ final class SQLiteHost {
     try files.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? files.removeItem(at: scratch) }
 
+    // 3 — SQLite backup includes committed WAL content. Copying an open database's
+    // sidecars too would pair that snapshot with the serving runtime's journal.
     var result: [SystemStorageFile] = []
     for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
       let values = try entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
@@ -280,8 +288,8 @@ final class SQLiteHost {
         handle,
         { pointer, _, _, table, _ in
           if let pointer, let table {
-            Unmanaged<Connection>.fromOpaque(pointer).takeUnretainedValue().tables.insert(
-              String(cString: table))
+            let connection = Unmanaged<Connection>.fromOpaque(pointer).takeUnretainedValue()
+            connection.writes[String(cString: table), default: 0] += 1
           }
         }, pointer)
       sqlite3_commit_hook(
@@ -298,7 +306,7 @@ final class SQLiteHost {
           if let pointer {
             let value = Unmanaged<Connection>.fromOpaque(pointer).takeUnretainedValue()
             value.committed = false
-            value.tables.removeAll()
+            value.writes.removeAll()
             value.savepoints.removeAll()
           }
         }, pointer)
@@ -401,11 +409,10 @@ final class SQLiteHost {
       return ["tables": Array(tables)]
     case "changes": return Int(connection.map { sqlite3_changes($0.handle) } ?? 0)
     case "flush":
-      guard let connection else { return [String]() }
+      guard let connection else { return [String: Int]() }
       guard sqlite3_get_autocommit(connection.handle) != 0 else { return NSNull() }
-      let tables = Array(connection.committedTables)
-      connection.committedTables.removeAll()
-      return tables
+      defer { connection.committedWrites.removeAll() }
+      return connection.committedWrites
     case "close":
       guard let connection = databases[id] else { return NSNull() }
       try checked(sqlite3_close(connection.handle))

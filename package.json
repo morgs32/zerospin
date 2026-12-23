@@ -35,6 +35,7 @@
     "@zerospin/cli": "workspace:*",
     "@zerospin/core": "workspace:*",
     "@zerospin/error": "workspace:*",
+    "@zerospin/live-query": "workspace:*",
     "@zerospin/react": "workspace:*",
     "@zerospin/sdk": "workspace:*",
     "@zerospin/shapes": "workspace:*",
@@ -97,7 +98,7 @@
   "nx": {
     "namedInputs": {
       "tests": [
-        "{workspaceRoot}/scripts/run-tests.mjs",
+        "{workspaceRoot}/scripts/*.mjs",
         "{workspaceRoot}/tests/**/*.ts",
         "{workspaceRoot}/packages/core/tests/**/*.ts",
         "{workspaceRoot}/packages/error/tests/**/*.ts",
@@ -119,6 +120,7 @@
         "{workspaceRoot}/examples/tic-tac-toe/package.json",
         "{workspaceRoot}/examples/tic-tac-toe/vite.config.ts",
         "{workspaceRoot}/examples/team-chatroom/src/zerospin/**/*.ts",
+        "{workspaceRoot}/examples/team-chatroom/tests/**/*.ts",
         "{workspaceRoot}/examples/team-chatroom/package.json",
         "{workspaceRoot}/examples/shopping/src/zerospin/**/*.ts",
         "{workspaceRoot}/examples/shopping/src/cloudflare-workers.d.ts",
@@ -139,6 +141,17 @@
       ]
     },
     "targets": {
+      "test-storybooks": {
+        "dependsOn": [
+          {
+            "target": "build-storybook",
+            "projects": [
+              "*"
+            ]
+          }
+        ],
+        "command": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless devtools.zerospin bun test tests/storybooks.spec.mjs"
+      },
       "test": {
         "executor": "nx:run-commands",
         "cache": true,

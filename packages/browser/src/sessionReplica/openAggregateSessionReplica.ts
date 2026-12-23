@@ -10,7 +10,6 @@ import type {
   ISessionId,
 } from '@zerospin/core/aggregateSession/types';
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
-import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
 import type { ISessionExecution } from '@zerospin/core/sessionExecution/types';
@@ -161,8 +160,6 @@ export const openAggregateSessionReplica = Effect.fn(
         ? null
         : connection.stagedCommandAttachment(nodeId);
     },
-    retainCoordinates: (records: readonly INodeRetention[]) =>
-      receiver.retainCoordinates(records),
     isActive: () =>
       current() &&
       session.store.getState().nodeState?.blockedWork !== true &&
@@ -255,9 +252,11 @@ export const openAggregateSessionReplica = Effect.fn(
   );
   return {
     ...receiver,
-    pendingCommands: () => [
-      ...readPending().map(row => execution.runSync(prepareCommand(row))),
-      ...(recovery?.pendingCommands() ?? []),
+    pendingCommands: journal => [
+      ...receiver
+        .readSubscriptionRows()
+        .map(row => execution.runSync(prepareCommand(row))),
+      ...(recovery?.prepareSubscriptionCommands(journal) ?? []),
     ],
     connectionFailed: failure => {
       if (current()) sharedWorkerConnectionFailed(failure);

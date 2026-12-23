@@ -73,6 +73,7 @@ import { asc } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
 import { readReleaseApi } from '../readReleaseApi.js';
@@ -80,9 +81,14 @@ import { readReleaseApi } from '../readReleaseApi.js';
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
+import {
+  checkSessionAccess,
+  prepareSessionAccess,
+} from './checkSessionAccess/checkSessionAccess.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
+import { makeSessionAccessCheck } from './makeSessionAccessCheck.js';
 import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
@@ -97,24 +103,20 @@ const aggregateVersionRepoMigratableDORepoConfig = makeMigratableDORepoConfig({
   migrations: [],
   ...aggregateVersionRepoName,
   /*
-   * 1. Resolve the authored aggregate by DO name key.
-   * 2. Select the listed aggregateVersion definition.
-   * 3. Build the resolved DB config from that version's models.
+   * Resolve the physical Repo’s own release before opening its resources.
+   * Combining model sets across versions could change this database’s schema.
    */
   dbConfig: Effect.fn('AggregateVersionRepo.dbConfig')(function* ({ key }) {
-    // 1 — system.aggregates[key.aggregateName] or throw
     const aggregateRegistry = yield* getByKeyOrThrow({
       record: requireAuthoredWorkerConfig().system.aggregates,
       key: key.aggregateName,
       recordKind: 'aggregates',
     });
-    // 2 — select the listed version; fail if it is unsupported
     const aggregateRelease = yield* getByKeyOrThrow({
       record: aggregateRegistry.releases,
       key: key.aggregateVersion,
       recordKind: 'listed versions',
     });
-    // 3 — combine the selected models with the Repo-owned metadata tables
     return makeResourceDbConfig({
       otherTables: aggregateVersionRepoDbConfig.tables,
       models: aggregateRelease.models,
@@ -232,6 +234,12 @@ export class AggregateVersionRepo
     );
   }
 
+  readonly #checkSessionAccess = makeSessionAccessCheck({
+    db: this.db,
+    aggregateRelease: this.#getRelease(),
+    aggregateId: this.key.aggregateId,
+  });
+
   readonly #execution = Effect.runSync(Semaphore.make(1));
   readonly #aggregateVersionChainOutbox: IWorkerOutboxQueue<
     'aggregateVersionChainOutbox',
@@ -297,6 +305,8 @@ export class AggregateVersionRepo
           const materialized = readAggregateMaterializationHead(
             this.db,
           ).aggregateIndex;
+          // Catch-up must retry an unpublished prefix even after resources commit.
+          // AggregateChain can compact as soon as it receives this acknowledgement.
           const pending = this.db
             .select({
               aggregateIndex:
@@ -322,13 +332,13 @@ export class AggregateVersionRepo
           source,
         ) =>
           Effect.gen({ self: this }, function* () {
-            yield* this.#aggregateVersionChainOutbox.producerLease;
             yield* replayCommands({
               source,
               rows,
               db: this.db,
               key: this.key,
               execution: this.#execution,
+              commitWithRecovery: this.repoAlarms.commitWithRecovery,
               prepareReplayPayload: this.prepareReplayPayload,
             }).pipe(
               Effect.provideService(AggregateChains, {
@@ -337,16 +347,13 @@ export class AggregateVersionRepo
               Effect.provideService(AggregateVersionChains, {
                 getRepo: getAggregateVersionChain,
               }),
-              Effect.ensuring(
-                this.#aggregateVersionChainOutbox.wake().pipe(Effect.exit),
-              ),
             );
             const throughIndex = rows.at(-1)?.aggregateIndex;
             // AggregateChain compacts only after replay has reached the VersionChain.
             if (throughIndex !== undefined) {
               yield* this.#aggregateVersionChainOutbox.drain(throughIndex);
             }
-          }).pipe(Effect.scoped),
+          }),
       }).pipe(
         Effect.provideService(AggregateChains, {
           getRepo: getAggregateChain,
@@ -364,7 +371,7 @@ export class AggregateVersionRepo
     return Effect.runSync(Effect.failCause(exit.cause));
   }
 
-  /** Arm retained output recovery and commit the captured finalized prefix before opening. */
+  /** Commit the captured finalized prefix before opening. */
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
       const aggregateRelease =
@@ -374,15 +381,13 @@ export class AggregateVersionRepo
         aggregateRelease?.branchFrom !== undefined ||
         aggregateRelease?.rebuildFrom !== undefined
       ) {
-        if (aggregateRelease.rebuildFrom !== undefined) {
-          yield* this.#aggregateVersionChainOutbox.producerLease;
-        }
         yield* initializeAggregatePredecessor({
           storage: this.ctx.storage,
           db: this.db,
           key: this.key,
           aggregateRelease,
           execution: this.#execution,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
           prepareReplayPayload: this.prepareReplayPayload,
           publishThrough: index =>
             this.#aggregateVersionChainOutbox.drain(index),
@@ -396,13 +401,7 @@ export class AggregateVersionRepo
         );
       }
       yield* catchupMaterialization({ repo: this, key: this.key });
-      yield* this.#invocations.recover;
-    }).pipe(
-      Effect.scoped,
-      Effect.ensuring(
-        this.#aggregateVersionChainOutbox.wake().pipe(Effect.exit),
-      ),
-    );
+    }).pipe(Effect.scoped);
   }
 
   readonly #finalizeCommandSubscriber: IOriginalCommandSubscriber =
@@ -414,27 +413,23 @@ export class AggregateVersionRepo
       receive: (
         rows: Parameters<typeof finalizeCommandRows>[0]['rows'],
       ): IOriginalCommandProgram =>
-        Effect.gen({ self: this }, function* () {
-          yield* this.#aggregateVersionChainOutbox.producerLease;
-          return yield* finalizeCommandRows({
-            rows,
-            db: this.db,
-            key: this.key,
-            execution: this.#execution,
-            replayThrough: index =>
-              this.replayCommandsFanoutSubscriber(this.key).catchup(index),
-          }).pipe(
-            Effect.provideService(AggregateChains, {
-              getRepo: getAggregateChain,
-            }),
-            Effect.provideService(AggregateVersionChains, {
-              getRepo: acquisition => getAggregateVersionChain(acquisition),
-            }),
-            Effect.ensuring(
-              this.#aggregateVersionChainOutbox.wake().pipe(Effect.exit),
-            ),
-          );
-        }).pipe(Effect.scoped),
+        finalizeCommandRows({
+          rows,
+          checkSessionAccess: this.#checkSessionAccess,
+          db: this.db,
+          key: this.key,
+          execution: this.#execution,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+          replayThrough: index =>
+            this.replayCommandsFanoutSubscriber(this.key).catchup(index),
+        }).pipe(
+          Effect.provideService(AggregateChains, {
+            getRepo: getAggregateChain,
+          }),
+          Effect.provideService(AggregateVersionChains, {
+            getRepo: getAggregateVersionChain,
+          }),
+        ),
     });
 
   get finalizeCommandSubscriber(): IOriginalCommandSubscriber {
@@ -478,7 +473,7 @@ export class AggregateVersionRepo
         if (!release) {
           return yield* makeZerospinError('aggregate-version-unsupported');
         }
-        return yield* Effect.try({
+        const page = yield* Effect.try({
           try: () => readPage(this.db, release, cursor, minimumAggregateIndex),
           catch: error =>
             ensureZerospinError({
@@ -486,6 +481,14 @@ export class AggregateVersionRepo
               error,
             }),
         });
+        // Branch import verifies this checkpoint against published history. Projection
+        // enrollment reads resources without a branch floor and can proceed immediately.
+        if (minimumAggregateIndex !== undefined && page.checkpoint !== null) {
+          yield* this.#aggregateVersionChainOutbox.drain(
+            page.checkpoint.caughtUpThrough,
+          );
+        }
+        return page;
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -524,10 +527,18 @@ export class AggregateVersionRepo
     return Object.keys(this.#getRelease().api);
   }
 
-  readReleaseApi(method: string, input: unknown) {
+  /** Named access reads catch up through a finalized prefix inside the pin. */
+  readReleaseApi(method: string, input: unknown, freshness?: 'finalized') {
+    if (freshness !== undefined) {
+      Schema.decodeUnknownSync(Schema.Literal('finalized'))(freshness);
+    }
     return readReleaseApi(
       {
         pinnedReads: this.#pinnedReads,
+        catchup:
+          freshness === 'finalized'
+            ? catchupMaterialization({ repo: this, key: this.key })
+            : undefined,
         release: this.#getRelease(),
         db: this.db,
         storage: this.ctx.storage,
@@ -553,11 +564,41 @@ export class AggregateVersionRepo
     );
   }
 
-  /*
-   * 1. Bind this DO's aggregate identity and release into the authorize props.
-   * 2. Run AggregateVersionRepo.authorizeAggregateSession on this db.
-   * 3. makeWorkerRpcEnvelope the Effect result at the Durable Object boundary.
-   */
+  /** Pull one fixed finalized prefix before evaluating access, without forcing pending originals. */
+  async checkSessionAccess(props: { actorName: string; userId: string }) {
+    const subject = Schema.decodeUnknownResult(
+      Schema.Struct({
+        actorName: Schema.NonEmptyString,
+        userId: Schema.NonEmptyString,
+      }),
+    )(props, { onExcessProperty: 'error' });
+    if (subject._tag === 'Failure') {
+      return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        Effect.fail(subject.failure).pipe(
+          mapParseError({
+            code: 'session-access-subject-invalid',
+            prefix: 'Invalid Aggregate Actor access subject',
+          }),
+          makeWorkerRpcEnvelope,
+        ),
+      );
+    }
+    return this.#pinnedReads.run('checkSessionAccess', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        makeWorkerRpcEnvelope(
+          checkSessionAccess({
+            repo: this,
+            key: this.key,
+            db: this.db,
+            subject: subject.success,
+            evaluate: this.#checkSessionAccess,
+          }),
+        ),
+      ),
+    );
+  }
+
+  /** Run the Actor authorizer with verified claims before checking current access. */
   async authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
@@ -569,22 +610,25 @@ export class AggregateVersionRepo
     >
   > {
     const { sessionName, claims, aggregateSessionLock } = props;
-    // 1 — retain only session input; aggregate identity comes from this Repo
-    // 2 — authorizeAggregateSession(...)
-    // 3 — authoredReleaseRepoRuntime.managedRuntime.runPromise(...pipe(makeWorkerRpcEnvelope))
+    const actor =
+      this.#getRelease().actors[aggregateSessionLock.origin.actorName];
+    // A protected authorizer can read local membership before issuing its own commands.
+    const prepare = actor?.sessionAccess
+      ? prepareSessionAccess({ repo: this, key: this.key })
+      : Effect.void;
     return this.#pinnedReads.run('authorizeAggregateSession', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        authorizeAggregateSession({
-          executeSystemAggregateCommand,
-          sessionName,
-          claims,
-          aggregateSessionLock,
-          db: this.db,
-          systemId: this.key.systemId,
-          aggregateId: this.key.aggregateId,
-          aggregateName: this.key.aggregateName,
-          aggregateVersion: this.key.aggregateVersion,
-        }).pipe(
+        prepare.pipe(
+          Effect.andThen(
+            authorizeAggregateSession({
+              executeSystemAggregateCommand,
+              sessionName,
+              claims,
+              aggregateSessionLock,
+              db: this.db,
+              ...this.key,
+            }),
+          ),
           Effect.provideService(AggregateVersionChains, {
             getRepo: getAggregateVersionChain,
           }),

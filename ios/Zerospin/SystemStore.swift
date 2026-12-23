@@ -475,7 +475,15 @@ private struct ConsoleState {
     }
   }
 
+  /*
+   * Install one missing System from a verified CloudKit revision.
+   * 1. Check installation and package identity.
+   * 2. Reconstruct and open the staged store.
+   * 3. Confirm the same account and revision before installing.
+   */
   private func restore(_ backup: SystemBackup, revision: SystemBackupRevision, account: String) async throws {
+
+    // 1 — Preserve the single installation per repository even across different IDs.
     let id = backup.installation.systemId
     try validateSystemId(id)
     let path = try repositoryPath(backup.installation.repository).lowercased()
@@ -487,6 +495,9 @@ private struct ConsoleState {
     let package = try SystemPackage(data: backup.package)
     guard package.digest == backup.installation.packageDigest else { throw StoreError.message("Backup package identity does not match.") }
     _ = try await SystemRuntime.inspect(package)
+
+    // 2 — Startup may recover pending commands. Both its writes and any failure
+    // must remain isolated from the installed Systems.
     try createDirectory(stage)
     let stageStorage = stage.appendingPathComponent("storage", isDirectory: true)
     try createDirectory(stageStorage)
@@ -505,6 +516,8 @@ private struct ConsoleState {
       systemId: id, requireExistingStorage: true)
     await candidate.dispose()
     try Data().write(to: stage.appendingPathComponent("backup-needed"), options: .atomic)
+
+    // 3 — The remote copy may have changed while the candidate was open.
     try await cloud.requireAccount(account)
     guard try await cloud.revision(systemId: id, account: account) == revision else {
       throw StoreError.message("The iCloud backup changed during restoration. Retry to restore the newer backup.")
@@ -605,7 +618,16 @@ private struct ConsoleState {
     startUpload(id)
   }
 
+  /*
+   * Serialize backup publication for this installation without delaying execution.
+   * 1. Claim one pending capture and its marker.
+   * 2. Reconcile a lost upload reply against durable revision evidence.
+   * 3. Publish conditionally and verify the exact revision.
+   * 4. Clear only covered work or keep the latest snapshot for retry.
+   */
   private func startUpload(_ id: String) {
+
+    // 1 — Captures arriving during an upload stay queued for the next pass.
     guard uploadTasks[id] == nil, cloudUsable,
       !files.fileExists(atPath: conflictMarker(id).path),
       files.fileExists(atPath: baselineFile(id).path) else { return }
@@ -619,6 +641,9 @@ private struct ConsoleState {
             throw StoreError.message("The original iCloud account binding is missing.")
           }
           try await cloud.requireAccount(account)
+
+          // 2 — A newer remote record could be another device's write. Require our
+          // saved sequence and digest before advancing the local baseline.
           var expected = try readBaseline(id)
           let remote = try await cloud.revision(systemId: id, account: account)
           if remote != expected, let remote,
@@ -630,6 +655,8 @@ private struct ConsoleState {
             try? removeVerifiedRevisions(id, through: remote.sequence)
             expected = remote
           }
+
+          // 3 — SystemBackupStore enforces the expected revision during the save.
           try await cloud.upload(backup, account: account, expectedRevision: expected)
           let revision = SystemBackupRevision(sequence: backup.snapshot.installation.backupSequence, digest: backup.digest)
           guard try await cloud.revision(systemId: id, account: account) == revision else {
@@ -637,6 +664,8 @@ private struct ConsoleState {
           }
           try writeBaseline(revision, id: id)
           try? removeVerifiedRevisions(id, through: revision.sequence)
+
+          // 4 — A newer capture request can exist before its upload has been queued.
           let latest = try loadInstallation(from: directory(id))
           let currentMarker = try? String(contentsOf: pendingMarker(id), encoding: .utf8)
           if pendingBackups[id] == nil && latest.backupSequence == backup.snapshot.installation.backupSequence

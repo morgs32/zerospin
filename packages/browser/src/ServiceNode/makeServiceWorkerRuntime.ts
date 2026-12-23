@@ -27,6 +27,7 @@ import {
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
 import {
+  nodeAttachmentFailure,
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
@@ -43,7 +44,7 @@ import { makeServiceNodeBaseline } from './makeServiceNodeBaseline.ts';
 import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import {
   recoverServiceTabJournal,
-  type IServiceNodeUpgradeJournal,
+  type IServiceTabJournal,
 } from './recoverServiceTabJournal.ts';
 import { ServiceBrowserSessionApi } from './ServiceBrowserSessionApi.ts';
 import { serviceNodeNetwork } from './serviceNodeNetwork.ts';
@@ -152,7 +153,7 @@ export function makeServiceWorkerRuntime(props: {
       },
       getAdmission: () => Promise<ICredentialsAdmission>,
       signal: AbortSignal,
-      journalBootstrap?: IServiceNodeUpgradeJournal,
+      journalBootstrap?: IServiceTabJournal,
     ) {
       if (closing || signal.aborted) {
         throw makeZerospinError('node-tab-detached');
@@ -544,7 +545,17 @@ export function makeServiceWorkerRuntime(props: {
                 throw makeZerospinError('node-authentication-cancelled');
               }
             };
+
+            /*
+             * Repair a live ServiceNode while its owner still holds the namespace lease.
+             * 1. Stop delivery and obtain fresh proof for the same identity.
+             * 2. Distinguish a verified history replacement from a missing producer.
+             * 3. Fence attachments and request a baseline for the retained producer.
+             * 4. Reconcile originals first and bound any lossy fallback.
+             * 5. Release publication after synchronization or unwind the reset.
+             */
             const recover = async () => {
+              // 1 — Invalidate old socket callbacks before accepting another snapshot.
               assertRecovering();
               console.info(
                 'Connected Node recovery: synchronization repair started',
@@ -579,6 +590,9 @@ export function makeServiceWorkerRuntime(props: {
                 true,
                 authenticated.developmentHistory,
               );
+
+              // 2 — A verified local clean opens a separate file. Missing registration
+              // alone cannot authorize abandoning the queued originals.
               const nextStorageId = selected?.storageId ?? null;
               if (nextStorageId !== openedStorageId) {
                 // Discovery has committed the successor. No read from the old SQLite file is needed.
@@ -607,6 +621,8 @@ export function makeServiceWorkerRuntime(props: {
                 return true;
               }
               if (missingProducer) throw failure;
+
+              // 3 — Revoke in-flight views and await the attached replicas before repair.
               let releaseReset = await node.prepareReset(lifetime.signal, true);
               try {
                 let retainedNodeId: string | undefined;
@@ -663,6 +679,8 @@ export function makeServiceWorkerRuntime(props: {
                   }
                 };
                 try {
+                  // 4 — Reuse the producer and push order whenever possible. Only eligible
+                  // production failures allow a fresh producer after another reset fence.
                   if (retainedNodeId === undefined) {
                     throw makeZerospinError('node-metadata-missing');
                   }
@@ -704,6 +722,9 @@ export function makeServiceWorkerRuntime(props: {
                   lossWarningPending = true;
                   await synchronizeReplacement(fresh.identity);
                 }
+
+                // 5 — A successful restart lets subscribers install the replacement view.
+                // The finally path also releases a failed attempt's pause.
                 await releaseReset(true);
                 console.info('Connected Node recovery: ready');
                 notifyRecovery();
@@ -988,20 +1009,6 @@ export function makeServiceWorkerRuntime(props: {
           verified = undefined;
         }
         await check();
-        if (journalBootstrap !== undefined) {
-          await recoverServiceTabJournal({
-            node: current.node,
-            identity: definition.identity,
-            journal: journalBootstrap,
-            signal,
-            assertCurrent: () => {
-              assertCurrent();
-              if (owner !== current || recovery !== undefined) {
-                throw makeZerospinError('node-tab-detached');
-              }
-            },
-          });
-        }
         assertCurrent();
         if (online) await current.synchronization.enable();
         assertCurrent();
@@ -1040,7 +1047,7 @@ export function makeServiceWorkerRuntime(props: {
             );
           }
         });
-        const publish = async () => {
+        const publish = async (releaseStartup: () => void) => {
           if (recovery !== undefined) {
             await awaitConnectionStep(recovery, signal);
           }
@@ -1058,6 +1065,31 @@ export function makeServiceWorkerRuntime(props: {
             await awaitConnectionStep(recovery, signal);
           }
           assertCurrent();
+          // Synchronization may replace the producer. Once startup settles, a
+          // slow tab reading its journal must not hold up other attachments.
+          releaseStartup();
+          if (journalBootstrap !== undefined) {
+            const { metadata } = await awaitConnectionStep(
+              current.node.synchronizationProgress(),
+              signal,
+            );
+            await recoverServiceTabJournal({
+              node: current.node,
+              synchronization: current.synchronization,
+              nodeId: metadata.nodeId,
+              claims: definition.identity.claims,
+              journal: journalBootstrap,
+              checkSelection: check,
+              signal,
+              assertCurrent: () => {
+                assertCurrent();
+                if (attachment.isDetached() || recovery !== undefined) {
+                  throw makeZerospinError('node-tab-detached');
+                }
+              },
+            });
+            await check();
+          }
           const api = new ServiceBrowserSessionApi(
             current.node,
             current.synchronization,
@@ -1084,7 +1116,7 @@ export function makeServiceWorkerRuntime(props: {
       getAdmission: () => Promise<ICredentialsAdmission>,
       recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
       signal?: AbortSignal,
-      journalBootstrap?: IServiceNodeUpgradeJournal,
+      journalBootstrap?: IServiceTabJournal,
     ) => {
       const joiningAttempt = recovery !== undefined || attaching > 0;
       if (input.newSessionAttempt && !joiningAttempt) recoveryAttempted = false;
@@ -1132,16 +1164,14 @@ export function makeServiceWorkerRuntime(props: {
                 .catch(() => undefined);
               return opening;
             },
-            catch: cause => {
-              if (isZerospinError(cause) && !('scope' in cause)) return cause;
-              return attachmentFailure(cause);
-            },
+            catch: nodeAttachmentFailure,
           });
           return yield* prepared.synchronize.pipe(
             Effect.flatMap(() =>
               Effect.tryPromise({
-                try: () => (publishingAttachment = prepared.publish()),
-                catch: attachmentFailure,
+                try: () =>
+                  (publishingAttachment = prepared.publish(completed.resolve)),
+                catch: nodeAttachmentFailure,
               }),
             ),
           );

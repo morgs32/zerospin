@@ -1,80 +1,48 @@
 import { describe, expect, it } from '@effect/vitest';
-import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeAggregatePendingReader } from '@zerospin/browser/sessionReplica/makeAggregatePendingReader';
 import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
-import { SessionSubmissionSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { encodeCommand } from '@zerospin/core/contracts/encodeCommand';
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
-import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
-import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
+import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
-import type { ISessionFailureReport } from '@zerospin/core/sessionFailure/types';
 import type { ISystem } from '@zerospin/core/system/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import { makeTelemetryCollector, TelemetryCollector } from '@zerospin/logger';
-import { CuidFactory, primitives } from '@zerospin/shapes';
+import { CuidFactory } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
-import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import {
+  allocation,
+  baseline,
+  changedBinding,
+  failure,
+  incrementContract,
+  invalidSnapshots,
+  member,
+  memberClaims,
+  memberFields,
+  models,
+  observeReplica,
+  openReplicaDb,
+  resolution,
+  snapshot,
+} from './replicaFixture.ts';
 
-const counterV1 = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  {
-    version: 1,
-    attributes: { amount: primitives.integer() },
-    indexes: [],
-  },
-);
-const models = { counter: counterV1 };
 const increment = makeAggregateContractRelease(
   defineAggregateContract('increment'),
-  {
-    version: 1,
-    payload: {},
-    result: Schema.Number,
-    models: {
-      counter: {
-        model: models.counter,
-        fields: ['createdAt', 'updatedAt', 'amount'],
-      },
-    },
-    operations: { update: counterV1.operations.update },
-    program: Effect.fn('aggregateReplicaIncrement.program')(function* ({
-      db,
-      operations,
-    }) {
-      const row = yield* db.findFirst(counterV1, {
-        where: { id: { eq: 'cnt_owned' } },
-      });
-      if (row === undefined) {
-        throw new Error('Missing seeded counter');
-      }
-      yield* operations.update({
-        resourceId: row.id,
-        attributes: { amount: row.amount + 1 },
-      });
-      return row.amount + 1;
-    }),
-  },
+  incrementContract,
 );
 const release = makeAggregateRelease(defineAggregate({ name: 'account' }), {
   version: 1,
@@ -83,92 +51,62 @@ const release = makeAggregateRelease(defineAggregate({ name: 'account' }), {
   actors: {},
 });
 const definition = makeAggregateSessionDefinition<ISystem>()({
-  systemName: 'replica',
+  ...member,
   aggregateName: release.name,
   aggregateVersion: release.version,
-  actorName: 'member',
-  actorVersion: 1,
-  sessionName: 'member',
-  claimsSchema: Schema.Struct({
-    aggregateId: Schema.String,
-    memberId: Schema.String,
-    authorization: Schema.Struct({ role: Schema.String }),
-  }),
-  models: release.models,
+  claimsSchema: Schema.Struct({ aggregateId: Schema.String, ...memberFields }),
+  models,
   contracts: release.contracts,
 });
-const admittedClaims = {
-  aggregateId: 'account',
-  memberId: 'member',
-  authorization: { role: 'reader' },
+const claims = { ...memberClaims, aggregateId: 'account' };
+const initial: Extract<IAggregateNodeDelivery, { _tag: 'Snapshot' }> = {
+  ...snapshot,
+  identity: {
+    ...snapshot.identity,
+    aggregateName: release.name,
+    aggregateVersion: release.version,
+    aggregateId: 'account',
+    claims: structuredClone(claims),
+  },
+  state: { ...snapshot.state, authentication: 'remembered' },
+  metadata: { ...snapshot.metadata, aggregateId: 'account', aggregateIndex: 0 },
 };
-const baseline = {
-  modelName: 'counter',
-  version: 1,
-  id: 'cnt_owned',
-  createdAt: new Date('2026-10-26T00:00:00.000Z'),
-  updatedAt: new Date('2026-10-26T00:00:00.000Z'),
-  amount: 0,
+const { identity, metadata, state } = initial;
+const command = { contractName: 'increment', contract: increment, payload: {} };
+const final = {
+  ...initial,
+  nodeIndex: 2,
+  pushIndex: 1,
+  outcomeIndex: 1,
+  metadata: {
+    ...metadata,
+    aggregateIndex: 1,
+    dispositionChainHash: '1'.repeat(64),
+    admittedThroughPushIndex: 1,
+  },
+  commandCoverage: [
+    { ...allocation, resolution: { ...resolution, aggregateIndex: 1 } },
+  ],
 };
-const privateFailure = {
-  _tag: 'ZerospinError' as const,
-  code: 'aggregate-command-denied',
-  message: 'The originating command failed',
-  status: 403,
-  extra: { reason: 'private' },
-};
-const sessionId = 'sesn_replica' as const;
 
-function initialView(amount = 0): IAggregateNodeSnapshot {
-  return {
-    identity: {
-      apiUrl: 'https://replica.example',
-      publishableKey: 'pub_replica',
-      systemName: definition.systemName,
-      aggregateName: definition.aggregateName,
-      aggregateVersion: definition.aggregateVersion,
-      aggregateId: 'account',
-      actorName: definition.actorName,
-      actorVersion: definition.actorVersion,
-      sessionName: definition.sessionName,
-      claims: structuredClone(admittedClaims),
-      definitionHash: 'replica',
-    },
-    state: {
-      localAvailability: 'available',
-      authentication: 'remembered',
-      synchronization: 'online',
-      blockedWork: false,
-      admissionRejection: null,
-      failure: null,
-    },
-    metadata: {
-      nodeId: 'node_owned',
-      aggregateId: 'account',
-      sessionKey: 'replica',
-      admittedThroughPushIndex: 0,
-      aggregateIndex: 0,
-      dispositionChainHash: '0'.repeat(64),
-      pushPaused: false,
-    },
-    nodeIndex: 0,
-    pushIndex: 0,
-    outcomeIndex: 0,
-    resources: [{ ...baseline, amount }],
-    commandCoverage: [],
-  };
-}
-
-/** Provision one actual replica/session; each scenario owns its callbacks and views. */
 function openFixture() {
   return Effect.gen(function* () {
-    const opened = yield* openTestDb(models);
-    const dbConfig = makeResourceDbConfig({
+    const { dbConfig, db } = yield* openReplicaDb(
+      aggregateSessionRepoDbConfig.tables,
+    );
+    const replica = {
+      definition,
       models,
-      otherTables: aggregateSessionRepoDbConfig.tables,
+      dbConfig,
+      db,
+      lock: makeAggregateSessionSpec(definition).aggregateSessionLock,
+      readPending: makeAggregatePendingReader({ db }),
+    };
+    const readStorage = () => ({
+      commands: db.select().from(dbConfig.schema.commands).all(),
+      metadata: db.select().from(dbConfig.schema.sessionMetadata).all(),
+      resources: db.select().from(models.counter.drizzleSchema).all(),
     });
-    const db = makeSqliteDrizzle(opened.db.$client, dbConfig);
-    yield* provisionDb({ db, definition: dbConfig.definition });
     const context = Context.make(CuidFactory, () =>
       Effect.succeed('owned'),
     ).pipe(
@@ -179,112 +117,137 @@ function openFixture() {
       runSync: Effect.runSyncWith(context),
       runPromise: Effect.runPromiseWith(context),
     };
-    const controller = new AbortController();
-    const current = () => !controller.signal.aborted;
     const session = makeAggregateSession({
       sessionDefinition: definition,
       execution,
-      onTerminalFailure: () => controller.abort(),
+      onTerminalFailure: (): void => owned.controller.abort(),
     });
-    const replica = {
-      definition,
-      models,
-      lock: makeAggregateSessionSpec(definition).aggregateSessionLock,
-      dbConfig,
-      db,
-      readPending: makeAggregatePendingReader({ db }),
-    };
-    const originatingCommands = new Map<string, string>();
-    const reports: ISessionFailureReport[] = [];
-    let reportProbe: ((report: ISessionFailureReport) => void) | undefined;
-    const reportFailure = (report: ISessionFailureReport) => {
-      reportProbe?.(report);
-      reports.push(report);
-      session.reportFailure(report);
-    };
-    const observer = makeSessionFailureObserver({
-      isCurrent: current,
-      originatingCommands,
-      reportFailure,
-      recognizeFailure: (name, failure) =>
-        execution.runSync(resolveSessionFailure(definition, name, failure)),
+    const attach = Effect.gen(function* () {
+      const observed = observeReplica({
+        pendingCount: () => replica.readPending(true).length,
+        reportFailure: session.reportFailure,
+        recognizeFailure: (name, failure) =>
+          execution.runSync(resolveSessionFailure(definition, name, failure)),
+      });
+      const receiver = yield* makeAggregateReplicaReceiver({
+        session,
+        replica,
+        execution,
+        boundClaims: claims,
+        ...observed.bindings,
+      });
+      return { ...observed, receiver };
     });
-    const outboxEvents: string[] = [];
-    const stagedCommandOutbox = {
-      pendingCount: () => replica.readPending(true).length,
-      refresh: () => {
-        outboxEvents.push('refresh');
-      },
-      wake: () => {
-        outboxEvents.push('wake');
-      },
-      reset: () => {
-        outboxEvents.push('reset');
-      },
-    };
-    const authenticated: Readonly<Record<string, unknown>>[] = [];
-    let claimsHook = (_claims: Readonly<Record<string, unknown>>) => undefined;
-    const receiver = yield* makeAggregateReplicaReceiver({
-      session,
-      sessionId,
-      replica,
-      execution,
-      stagedCommandOutbox,
-      originatingCommands,
-      observer,
-      current,
-      boundClaims: admittedClaims,
-      onAuthenticatedClaims: claims => {
-        authenticated.push(structuredClone(claims));
-        claimsHook(claims);
-      },
-    });
-    const readStorage = () => [
-      db.select().from(dbConfig.schema.commands).all(),
-      db.select().from(dbConfig.schema.sessionMetadata).all(),
-      db.select().from(counterV1.drizzleSchema).all(),
-    ];
+    const owned = yield* attach;
     return {
-      session,
-      replica,
-      execution,
-      controller,
-      receiver,
-      observer,
-      originatingCommands,
-      reports,
-      authenticated,
-      outboxEvents,
+      ...owned,
+      attach,
+      db,
       readStorage,
-      reportFailure,
-      setClaimsHook: (
-        hook: (claims: Readonly<Record<string, unknown>>) => undefined,
-      ) => {
-        claimsHook = hook;
-      },
-      setReportProbe: (probe: (report: ISessionFailureReport) => void) => {
-        reportProbe = probe;
-      },
+      getState: session.store.getState,
+      execution,
     };
   });
 }
 
-describe('Aggregate browser replica claims, notifications and lifetimes', () => {
+describe('Aggregate browser replica', () => {
+  const conflict = 'session-snapshot-identity-conflict';
+  for (const [field, changed, code] of [
+    ...invalidSnapshots(initial),
+    [
+      'aggregateName',
+      { identity: { ...identity, aggregateName: 'other' } },
+      conflict,
+    ],
+    [
+      'aggregateVersion',
+      { identity: { ...identity, aggregateVersion: 2 } },
+      conflict,
+    ],
+    [
+      'aggregateId',
+      { identity: { ...identity, aggregateId: 'other' } },
+      conflict,
+    ],
+    [
+      'aggregateIndex',
+      { metadata: { ...metadata, aggregateIndex: null } },
+      'node-execution-checkpoint-invalid',
+    ],
+  ] as const) {
+    it.effect(
+      `rejects ${field} before publishing claims or installing a view`,
+      () =>
+        Effect.gen(function* () {
+          const {
+            receiver,
+            readStorage,
+            getState,
+            authenticated,
+            reports,
+            outbox,
+          } = yield* openFixture();
+          const before = readStorage();
+          const store = getState();
+          const input = Object.assign(structuredClone(initial), changed);
+          expect(() => receiver.view(input)).toThrow(
+            expect.objectContaining({ code }),
+          );
+          expect(readStorage()).toEqual(before);
+          expect(getState()).toBe(store);
+          expect([authenticated, reports, outbox]).toEqual([[], [], []]);
+        }),
+    );
+  }
+
+  it.effect.each(changedBinding)(
+    'isolates callback mutations and rejects a new $field',
+    ({ changed }) =>
+      Effect.gen(function* () {
+        const {
+          receiver,
+          readStorage,
+          getState,
+          authenticated,
+          hooks,
+          reports,
+          outbox,
+        } = yield* openFixture();
+        hooks.claims = admitted =>
+          Object.assign(admitted, { memberId: 'callback-only' });
+        receiver.view(initial);
+        expect(identity.claims).toEqual(claims);
+        expect(getState().initialized?.claims).toEqual(claims);
+        expect(receiver.getIdentity().claims).toEqual(claims);
+        const before = readStorage();
+        const store = getState();
+        expect(() =>
+          receiver.view({
+            ...initial,
+            identity: { ...identity, ...changed },
+            resources: [{ ...baseline, amount: 999 }],
+          }),
+        ).toThrow(expect.objectContaining({ code: conflict }));
+        expect(readStorage()).toEqual(before);
+        expect(getState()).toBe(store);
+        expect(authenticated).toEqual([claims]);
+        expect(outbox).toEqual(['wake']);
+        expect(reports).toEqual([]);
+      }),
+  );
+
   it.effect('keeps the local view available on a pre-admission rejection', () =>
     Effect.gen(function* () {
-      const fixture = yield* openFixture();
-      const initial = initialView();
-      yield* Effect.sync(() => fixture.receiver.view(initial));
+      const { receiver, originatingCommands, getState, reports, controller } =
+        yield* openFixture();
+      receiver.view(initial);
       const submission = { sessionId: 'sesn_owned', sessionIndex: 1 } as const;
-      fixture.originatingCommands.set(
-        sessionSubmissionKey(submission),
-        'increment',
-      );
+      originatingCommands.set(sessionSubmissionKey(submission), 'increment');
       const failure = yield* encodeError(
         makeZerospinError('node-push-blocked'),
       );
-      fixture.receiver.state({
-        ...initial.state,
+      receiver.state({
+        ...state,
         synchronization: 'blocked',
         blockedWork: true,
         admissionRejection: {
@@ -294,457 +257,278 @@ describe('Aggregate browser replica claims, notifications and lifetimes', () => 
         },
         failure,
       });
-      expect(fixture.session.store.getState().status).toBe('ready');
-      expect(fixture.session.store.getState().initialized).not.toBeNull();
-      expect(fixture.controller.signal.aborted).toBe(false);
-      expect(fixture.reports).toMatchObject([{ origin: 'command' }]);
+      expect(getState().status).toBe('ready');
+      expect(getState().initialized).not.toBeNull();
+      expect(getState().nodeState?.admissionRejection).toBeNull();
+      expect(controller.signal.aborted).toBe(false);
+      expect(reports).toMatchObject([
+        { origin: 'command', error: { code: 'node-push-blocked' } },
+      ]);
+      expect(originatingCommands.size).toBe(0);
     }),
   );
+
+  // 1. Repair in place. 2. Replace a producer with settled and pending work.
   it.effect(
-    'preserves pending work through same-producer repair and reports possible loss without failing',
+    'preserves pending work on repair and waits for replacement readiness before reopening',
     () =>
       Effect.gen(function* () {
-        const fixture = yield* openFixture();
-        const { receiver, session, replica, execution } = fixture;
-        const initial = initialView();
-        yield* Effect.sync(() => receiver.view(initial));
-        const initialized = session.store.getState().initialized;
-        if (initialized === null) throw new Error('Expected ready replica');
+        const {
+          receiver,
+          db,
+          execution,
+          getState,
+          readStorage,
+          originatingCommands,
+          reports,
+        } = yield* openFixture();
+        receiver.view(initial);
         const staged = execution.runSync(
-          stageAggregateSessionCommandTx(replica.db, {
-            initialized,
-            contractName: 'increment',
-            contract: increment,
-            payload: {},
+          stageAggregateSessionCommandTx(db, {
+            ...command,
+            initialized: getState().initialized!,
           }),
         );
-        fixture.originatingCommands.set(
-          sessionSubmissionKey(staged),
-          'increment',
-        );
-        const originals = replica.db
-          .select()
-          .from(replica.dbConfig.schema.commands)
-          .all();
+        const key = sessionSubmissionKey(staged);
+        originatingCommands.set(key, 'increment');
+        // 1 — Keep this producer and its original command.
+        const originals = readStorage().commands;
         yield* Effect.promise(() => receiver.reset({ preservePending: true }));
-        expect(session.store.getState().initialized).toBeNull();
-        yield* Effect.sync(() => receiver.view(initial));
-        yield* Effect.sync(() => receiver.attachmentReady());
-        expect(
-          replica.db.select().from(replica.dbConfig.schema.commands).all(),
-        ).toEqual(originals);
-        expect(fixture.originatingCommands.size).toBe(1);
-        expect(fixture.reports).toEqual([]);
+        expect(receiver.readSubscriptionRows()).toEqual(originals);
+        expect(getState().initialized).toBeNull();
+        receiver.view(initial);
+        receiver.attachmentReady();
+        expect(readStorage().commands).toEqual(originals);
+        expect(originatingCommands.get(key)).toBe('increment');
+        expect(reports).toEqual([]);
         receiver.recoveryWarning({
           error: new Error('Unreadable local history'),
         });
-        expect(session.store.getState()).toMatchObject({
+        expect(getState()).toMatchObject({
           status: 'ready',
           failure: { code: 'node-recovery-work-unconfirmed' },
         });
-        expect(fixture.reports).toMatchObject([{ origin: 'recovery' }]);
+        expect(reports).toMatchObject([{ origin: 'recovery' }]);
+
+        // 2 — Settle one command and leave another pending before replacement.
+        receiver.view(final);
+        const pending = execution.runSync(
+          stageAggregateSessionCommandTx(db, {
+            ...command,
+            initialized: getState().initialized!,
+          }),
+        );
+        originatingCommands.set(sessionSubmissionKey(pending), 'increment');
+        const previous = readStorage();
+        expect(previous.commands).toMatchObject([
+          { sessionIndex: 1, aggregateIndex: 1 },
+          { sessionIndex: 2, aggregateIndex: null },
+        ]);
+        yield* Effect.promise(() => receiver.reset({ preservePending: false }));
+        expect(receiver.readSubscriptionRows()).toEqual([]);
+        expect(readStorage()).toEqual(previous);
+        expect(originatingCommands.size).toBe(0);
+        receiver.view({
+          ...initial,
+          metadata: { ...metadata, nodeId: 'node_replacement' },
+          state: { ...state, synchronization: 'offline' },
+        });
+        expect(getState().initialized).toBeNull();
+        expect(readStorage()).toMatchObject({
+          commands: [],
+          metadata: [{ aggregateIndex: 0, afterNodeIndex: 0 }],
+          resources: [{ amount: 0 }],
+        });
+        receiver.attachmentReady();
+        expect(getState().initialized).not.toBeNull();
+        expect(getState()).toMatchObject({
+          status: 'ready',
+          aggregateIndex: 0,
+          nodeState: { nodeId: 'node_replacement', synchronization: 'offline' },
+        });
       }),
   );
 
+  // 1. Settle and replay an owned failure. 2. Settle an inherited command.
   it.effect(
-    'binds admitted claims before mutation and reports only originating failures after commit',
+    'reports a private failure once after commit and skips an inherited command',
     () =>
       Effect.gen(function* () {
-        const fixture = yield* openFixture();
-        const { receiver, session, replica, execution, readStorage } = fixture;
-        const initial = initialView();
-        const beforeClaims = readStorage();
-        const beforeStore = session.store.getState();
-        const mismatch = yield* Effect.try({
-          try: () =>
-            receiver.view({
-              ...initial,
-              identity: {
-                ...initial.identity,
-                claims: {
-                  ...admittedClaims,
-                  authorization: { role: 'writer' },
-                },
-              },
-              resources: [{ ...baseline, amount: 999 }],
-            }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(mismatch)) {
-          throw new Error('Expected admitted-claims mismatch');
-        }
-        expect(Cause.squash(mismatch.cause)).toMatchObject({
-          code: 'session-claims-mismatch',
-        });
-        expect(readStorage()).toEqual(beforeClaims);
-        expect(session.store.getState()).toBe(beforeStore);
-        expect(fixture.authenticated).toEqual([]);
-        expect(fixture.outboxEvents).toEqual([]);
-        expect(fixture.reports).toEqual([]);
-
-        // This notification may mutate its own payload; it cannot rewrite admitted authority.
-        fixture.setClaimsHook(claims => {
-          Object.assign(claims, { memberId: 'observer-mutation' });
-          return undefined;
-        });
-        yield* Effect.sync(() => receiver.view(initial));
-        expect(initial.identity.claims).toEqual(admittedClaims);
-        expect(session.store.getState().initialized?.claims).toEqual(
-          admittedClaims,
-        );
-        expect(receiver.getIdentity().claims).toEqual(admittedClaims);
-        fixture.setClaimsHook(() => undefined);
-        const beforeIdentity = readStorage();
-        const boundStore = session.store.getState();
-        const outboxBeforeIdentity = [...fixture.outboxEvents];
-        const conflict = yield* Effect.try({
-          try: () =>
-            receiver.view({
-              ...initial,
-              identity: {
-                ...initial.identity,
-                definitionHash: 'another-definition',
-              },
-              resources: [{ ...baseline, amount: 999 }],
-            }),
-          catch: error => error,
-        }).pipe(Effect.exit);
-        if (Exit.isSuccess(conflict)) {
-          throw new Error('Expected immutable bound identity conflict');
-        }
-        expect(Cause.squash(conflict.cause)).toMatchObject({
-          code: 'session-snapshot-identity-conflict',
-        });
-        expect(readStorage()).toEqual(beforeIdentity);
-        expect(session.store.getState()).toBe(boundStore);
-        expect(fixture.outboxEvents).toEqual(outboxBeforeIdentity);
-
-        const initialized = session.store.getState().initialized;
-        if (initialized === null) {
-          throw new Error('Expected initialized Aggregate replica');
-        }
+        const {
+          receiver,
+          db,
+          execution,
+          getState,
+          readStorage,
+          originatingCommands,
+          reports,
+          hooks,
+        } = yield* openFixture();
+        receiver.view(initial);
         const staged = execution.runSync(
-          stageAggregateSessionCommandTx(replica.db, {
-            initialized,
-            contractName: 'increment',
-            contract: increment,
-            payload: {},
+          stageAggregateSessionCommandTx(db, {
+            ...command,
+            initialized: getState().initialized!,
           }),
         );
-        const submission = Schema.encodeSync(SessionSubmissionSchema)(
-          execution.runSync(
-            encodeCommand({ contract: increment, command: staged }),
-          ),
-        );
-        const key = sessionSubmissionKey(submission);
-        fixture.originatingCommands.set(key, 'increment');
-        yield* receiver.retainCoordinates([
-          {
-            sessionId: submission.sessionId,
-            sessionIndex: submission.sessionIndex,
-            nodeId: 'node_owned',
-            nodeIndex: 1,
-            pushIndex: 1,
-          },
-        ]);
-        const original = replica.db
-          .select()
-          .from(replica.dbConfig.schema.commands)
-          .get()!;
-        const finalized: IAggregateNodeSnapshot = {
-          ...initial,
-          nodeIndex: 2,
-          pushIndex: 1,
-          outcomeIndex: 1,
-          metadata: {
-            ...initial.metadata,
-            aggregateIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            admittedThroughPushIndex: 1,
-          },
-          commandCoverage: [
-            {
-              sessionId: submission.sessionId,
-              sessionIndex: submission.sessionIndex,
-              commandName: 'increment',
-              nodeId: 'node_owned',
-              nodeIndex: 1,
-              pushIndex: 1,
-              resolution: {
-                id: 'cmd_counter_assigned',
-                commandName: 'increment',
-                aggregateIndex: 1,
-                failure: privateFailure,
-              },
-            },
-          ],
-        };
-        fixture.setReportProbe(report => {
-          // A separate transaction starts only after installation has committed.
-          replica.db.run(sql`BEGIN IMMEDIATE`);
-          replica.db.run(sql`ROLLBACK`);
-          expect(report.origin).toBe('command');
-          expect(
-            replica.db.select().from(replica.dbConfig.schema.commands).all(),
-          ).toEqual([
+        originatingCommands.set(sessionSubmissionKey(staged), 'increment');
+        const [original] = readStorage().commands;
+        // 1 — The failure callback must observe committed state.
+        hooks.report = () => {
+          // Opening a transaction proves the installer has committed.
+          db.run(sql`BEGIN IMMEDIATE`);
+          db.run(sql`ROLLBACK`);
+          const committed = readStorage();
+          expect(committed.commands).toEqual([
             {
               ...original,
+              nodeId: 'node_replica',
+              nodeIndex: 1,
+              pushIndex: 1,
               aggregateIndex: 1,
               inverseOperations: null,
-              failure: JSON.stringify(privateFailure),
+              failure: JSON.stringify(failure),
             },
           ]);
-          expect(
-            replica.db
-              .select()
-              .from(replica.dbConfig.schema.sessionMetadata)
-              .get(),
-          ).toMatchObject({ aggregateIndex: 1, afterNodeIndex: 2 });
-          expect(
-            replica.db.select().from(counterV1.drizzleSchema).get(),
-          ).toMatchObject({ amount: 0 });
-          expect(session.store.getState()).toMatchObject({
+          expect(committed.metadata).toMatchObject([
+            { aggregateIndex: 1, afterNodeIndex: 2 },
+          ]);
+          expect(committed.resources).toMatchObject([{ amount: 0 }]);
+          expect(getState()).toMatchObject({
             status: 'ready',
             aggregateIndex: 1,
             nodeState: { outcomeIndex: 1 },
           });
-        });
-        yield* Effect.sync(() => receiver.view(finalized));
-        expect(fixture.reports).toHaveLength(1);
-        expect(fixture.reports[0]).toMatchObject({
-          origin: 'command',
-          error: { code: privateFailure.code },
-        });
-        expect(fixture.originatingCommands.has(key)).toBe(false);
-        expect(session.store.getState().status).toBe('ready');
+        };
+        receiver.view(final);
+        expect(reports).toMatchObject([
+          { origin: 'command', error: { code: failure.code } },
+        ]);
+        expect(originatingCommands.size).toBe(0);
         const settled = readStorage();
-        yield* Effect.sync(() => receiver.view(finalized));
+        receiver.view(final);
         expect(readStorage()).toEqual(settled);
-        expect(fixture.reports).toHaveLength(1);
-        yield* receiver.retainCoordinates([
+        expect(reports).toHaveLength(1);
+
+        // 2 — Only the originating lifetime owns a report.
+        const inherited = execution.runSync(
+          stageAggregateSessionCommandTx(db, {
+            ...command,
+            initialized: getState().initialized!,
+          }),
+        );
+        receiver.view({
+          ...initial,
+          nodeIndex: 4,
+          pushIndex: 2,
+          outcomeIndex: 2,
+          metadata: {
+            ...metadata,
+            aggregateIndex: 2,
+            dispositionChainHash: '2'.repeat(64),
+            admittedThroughPushIndex: 2,
+          },
+          commandCoverage: [
+            {
+              ...allocation,
+              sessionIndex: inherited.sessionIndex,
+              nodeIndex: 3,
+              pushIndex: 2,
+              resolution: { ...resolution, aggregateIndex: 2 },
+            },
+          ],
+        });
+        expect(reports).toHaveLength(1);
+        expect(readStorage().commands).toMatchObject([
+          { aggregateIndex: 1 },
           {
-            sessionId: submission.sessionId,
-            sessionIndex: submission.sessionIndex,
-            nodeId: 'node_owned',
-            nodeIndex: 1,
-            pushIndex: 1,
+            sessionIndex: inherited.sessionIndex,
+            aggregateIndex: 2,
+            inverseOperations: null,
           },
         ]);
-        yield* Effect.sync(() => receiver.view(finalized));
-        expect(fixture.originatingCommands.size).toBe(0);
-        expect(fixture.reports).toHaveLength(1);
-
-        // A retained local row inherited by this lifetime is not an originating command.
-        const currentInitialized = session.store.getState().initialized;
-        if (currentInitialized === null) {
-          throw new Error('Expected usable Aggregate replica');
-        }
-        const inherited = execution.runSync(
-          stageAggregateSessionCommandTx(replica.db, {
-            initialized: currentInitialized,
-            contractName: 'increment',
-            contract: increment,
-            payload: {},
-          }),
-        );
-        const inheritedSubmission = Schema.encodeSync(SessionSubmissionSchema)(
-          execution.runSync(
-            encodeCommand({ contract: increment, command: inherited }),
-          ),
-        );
-        yield* Effect.sync(() =>
-          receiver.view({
-            ...finalized,
-            nodeIndex: 4,
-            pushIndex: 2,
-            outcomeIndex: 2,
-            metadata: {
-              ...finalized.metadata,
-              aggregateIndex: 2,
-              dispositionChainHash: '2'.repeat(64),
-              admittedThroughPushIndex: 2,
-            },
-            commandCoverage: [
-              {
-                sessionId: inheritedSubmission.sessionId,
-                sessionIndex: inheritedSubmission.sessionIndex,
-                commandName: 'increment',
-                nodeId: 'node_owned',
-                nodeIndex: 3,
-                pushIndex: 2,
-                resolution: {
-                  id: 'cmd_counter_assigned',
-                  commandName: 'increment',
-                  aggregateIndex: 2,
-                  failure: privateFailure,
-                },
-              },
-            ],
-          }),
-        );
-        expect(fixture.reports).toHaveLength(1);
-        expect(
-          replica.db.select().from(replica.dbConfig.schema.commands).all(),
-        ).toHaveLength(2);
-        expect(
-          replica.db
-            .select()
-            .from(replica.dbConfig.schema.commands)
-            .all()
-            .find(row => row.sessionIndex === inherited.sessionIndex),
-        ).toMatchObject({ aggregateIndex: 2, inverseOperations: null });
-
-        yield* Effect.promise(() => receiver.reset());
-        yield* Effect.sync(() =>
-          receiver.view({
-            ...initial,
-            metadata: { ...initial.metadata, nodeId: 'node_replacement' },
-            state: { ...initial.state, synchronization: 'offline' },
-          }),
-        );
-        expect(session.store.getState().initialized).toBeNull();
-        yield* Effect.sync(() => receiver.attachmentReady());
-        expect(session.store.getState().initialized).not.toBeNull();
-        expect(session.store.getState()).toMatchObject({
-          status: 'ready',
-          aggregateIndex: 0,
-          nodeState: {
-            nodeId: 'node_replacement',
-            synchronization: 'offline',
-          },
-        });
-        expect(readStorage()[0]).toEqual([]);
       }),
   );
 
+  // 1. Retire during claims publication. 2. Deliver late work after replacement.
   it.effect(
-    'retires before installation when the claims callback closes the lifetime and fences old handlers',
+    'blocks installation on retirement in the claims callback and fences stale handlers',
     () =>
       Effect.gen(function* () {
-        const fixture = yield* openFixture();
-        const { receiver, session, replica, execution, readStorage } = fixture;
-        const initial = initialView();
-        yield* Effect.sync(() => receiver.view(initial));
-        const initialized = session.store.getState().initialized;
-        if (initialized === null) {
-          throw new Error('Expected initialized Aggregate replica');
-        }
-        const staged = execution.runSync(
-          stageAggregateSessionCommandTx(replica.db, {
-            initialized,
-            contractName: 'increment',
-            contract: increment,
-            payload: {},
-          }),
-        );
-        const submission = Schema.encodeSync(SessionSubmissionSchema)(
-          execution.runSync(
-            encodeCommand({ contract: increment, command: staged }),
-          ),
-        );
-        const key = sessionSubmissionKey(submission);
-        fixture.originatingCommands.set(key, 'increment');
-        fixture.setClaimsHook(() => {
-          fixture.controller.abort();
-          return undefined;
-        });
-        const beforeRetirement = readStorage();
-        const beforeStore = session.store.getState();
-        const beforeOutbox = [...fixture.outboxEvents];
-        yield* Effect.sync(() =>
-          receiver.view({
-            ...initial,
-            nodeIndex: 1,
-            metadata: {
-              ...initial.metadata,
-              aggregateIndex: 1,
-              dispositionChainHash: '1'.repeat(64),
-            },
-            resources: [{ ...baseline, amount: 5 }],
-          }),
-        );
-        expect(fixture.controller.signal.aborted).toBe(true);
-        expect(readStorage()).toEqual(beforeRetirement);
-        expect(session.store.getState()).toBe(beforeStore);
-        expect(fixture.outboxEvents).toEqual(beforeOutbox);
-        expect(fixture.reports).toEqual([]);
-
-        const replacementController = new AbortController();
-        const replacementCommands = new Map<string, string>();
-        const replacementEvents: string[] = [];
-        const replacementObserver = makeSessionFailureObserver({
-          isCurrent: () => !replacementController.signal.aborted,
-          originatingCommands: replacementCommands,
-          reportFailure: fixture.reportFailure,
-          recognizeFailure: (name, failure) =>
-            execution.runSync(resolveSessionFailure(definition, name, failure)),
-        });
-        const replacement = yield* makeAggregateReplicaReceiver({
-          session,
-          sessionId,
-          replica,
+        const {
+          receiver,
+          db,
           execution,
-          stagedCommandOutbox: {
-            pendingCount: () => replica.readPending(true).length,
-            refresh: () => {
-              replacementEvents.push('refresh');
-            },
-            wake: () => {
-              replacementEvents.push('wake');
-            },
-            reset: () => {
-              replacementEvents.push('reset');
-            },
-          },
-          originatingCommands: replacementCommands,
-          observer: replacementObserver,
-          current: () => !replacementController.signal.aborted,
-          boundClaims: admittedClaims,
-        });
-        const replacementView: IAggregateNodeSnapshot = {
-          ...initialView(7),
-          identity: { ...initial.identity, definitionHash: 'replacement' },
-          metadata: { ...initial.metadata, nodeId: 'node_replacement' },
-        };
-        yield* Effect.sync(() => replacement.view(replacementView));
-        expect(
-          replica.db.select().from(counterV1.drizzleSchema).get(),
-        ).toMatchObject({ amount: 8 });
-        const replacedStorage = readStorage();
-        const replacedStore = session.store.getState();
-        const authenticatedBeforeStale = [...fixture.authenticated];
-        const newEventsBeforeStale = [...replacementEvents];
-        yield* Effect.promise(() => receiver.reset());
-        yield* Effect.sync(() =>
-          receiver.view({
-            ...initial,
-            nodeIndex: 2,
-            metadata: {
-              ...initial.metadata,
-              aggregateIndex: 2,
-              dispositionChainHash: '2'.repeat(64),
-            },
-            resources: [{ ...baseline, amount: 999 }],
+          getState,
+          readStorage,
+          originatingCommands,
+          controller,
+          reports,
+          hooks,
+          outbox,
+          authenticated,
+          attach,
+        } = yield* openFixture();
+        receiver.view(initial);
+        const staged = execution.runSync(
+          stageAggregateSessionCommandTx(db, {
+            ...command,
+            initialized: getState().initialized!,
           }),
         );
-        receiver.state({ ...initial.state, blockedWork: true });
-        yield* receiver.retainCoordinates([
-          {
-            sessionId: submission.sessionId,
-            sessionIndex: submission.sessionIndex,
-            nodeId: 'node_owned',
-            nodeIndex: 1,
-            pushIndex: 1,
+        const key = sessionSubmissionKey(staged);
+        originatingCommands.set(key, 'increment');
+        // 1 — Terminate between validation and installation.
+        hooks.claims = () => controller.abort();
+        const before = readStorage();
+        const store = getState();
+        receiver.view({
+          ...initial,
+          nodeIndex: 1,
+          metadata: {
+            ...metadata,
+            aggregateIndex: 1,
+            dispositionChainHash: '1'.repeat(64),
           },
-        ]);
-        yield* Effect.sync(() => receiver.attachmentReady());
-        expect(readStorage()).toEqual(replacedStorage);
-        expect(session.store.getState()).toBe(replacedStore);
-        expect(fixture.authenticated).toEqual(authenticatedBeforeStale);
-        expect(fixture.originatingCommands.get(key)).toBe('increment');
-        expect(fixture.outboxEvents).toEqual(beforeOutbox);
-        expect(replacementEvents).toEqual(newEventsBeforeStale);
-        expect(fixture.reports).toEqual([]);
+          resources: [{ ...baseline, amount: 5 }],
+        });
+        expect(controller.signal.aborted).toBe(true);
+        expect(readStorage()).toEqual(before);
+        expect(getState()).toBe(store);
+        expect(outbox).toEqual(['wake']);
+        expect(reports).toEqual([]);
+
+        // 2 — Observe the new replica while invoking retired handlers.
+        const replacement = yield* attach;
+        replacement.receiver.view({
+          ...initial,
+          resources: [{ ...baseline, amount: 7 }],
+          identity: { ...identity, definitionHash: 'replacement' },
+          metadata: { ...metadata, nodeId: 'node_replacement' },
+        });
+        const replaced = readStorage();
+        const replacedStore = getState();
+        expect(replaced.resources).toMatchObject([{ amount: 8 }]);
+        yield* Effect.promise(() => receiver.reset());
+        receiver.view({
+          ...initial,
+          nodeIndex: 2,
+          metadata: {
+            ...metadata,
+            aggregateIndex: 2,
+            dispositionChainHash: '2'.repeat(64),
+          },
+          resources: [{ ...baseline, amount: 999 }],
+        });
+        receiver.state({ ...state, blockedWork: true });
+        receiver.attachmentReady();
+        expect(readStorage()).toEqual(replaced);
+        expect(getState()).toBe(replacedStore);
+        expect(authenticated).toEqual([claims, claims]);
+        expect(originatingCommands.get(key)).toBe('increment');
+        expect(outbox).toEqual(['wake']);
+        expect(replacement.outbox).toEqual(['wake']);
+        expect(reports).toEqual([]);
       }),
   );
 });

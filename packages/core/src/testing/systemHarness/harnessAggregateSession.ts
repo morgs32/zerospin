@@ -10,8 +10,10 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
+import { checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
 import { resolveAggregateAuthorizationCommand } from '../../aggregateActor/resolveAggregateAuthorizationCommand.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
+import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import type { IAggregateContracts, ICommand } from '../../contracts/types.ts';
@@ -46,6 +48,7 @@ export interface IHarnessAggregateSession<
       claims: Readonly<Record<string, unknown>>;
     };
     readonly contracts: CONTRACTS;
+    readonly access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
     readonly executor: IHarnessExecutor;
     readonly context: Context.Context<unknown>;
     pushIndex: number;
@@ -60,7 +63,7 @@ export type IOpenHarnessAggregateSessionProps<
   claims: NoInfer<D['claimsSchema']['Type']>;
 };
 
-function validateSessionGrants<D extends IAggregateSessionDefinition>(
+function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
   definition: D,
   release: IAnyAggregateRelease,
   actor: IAnyAggregateRelease['actors'][string],
@@ -104,6 +107,7 @@ export const openHarnessAggregateSession = Effect.fn(
 )(function* <D extends IAggregateSessionDefinition>(
   props: IOpenHarnessAggregateSessionProps<D> & {
     system: ISystem;
+    readAggregateApi: IAggregateApiRead;
     stores: Effect.Success<ReturnType<typeof makeHarnessStores>>;
     executor: IHarnessExecutor;
     provideReleaseLayer: ReturnType<typeof makeOwnerReleaseLayerProvider>;
@@ -113,8 +117,16 @@ export const openHarnessAggregateSession = Effect.fn(
   IAnyError,
   unknown
 > {
-  const { definition, aggregateId, claims } = props;
-  const { executor, system, stores, provideReleaseLayer } = props;
+  const {
+    definition,
+    aggregateId,
+    claims,
+    executor,
+    system,
+    stores,
+    provideReleaseLayer,
+    readAggregateApi,
+  } = props;
   const {
     aggregateName,
     aggregateVersion,
@@ -134,7 +146,11 @@ export const openHarnessAggregateSession = Effect.fn(
   ) {
     return yield* makeZerospinError('actor-capability-mismatch');
   }
-  const contracts = yield* validateSessionGrants(definition, release, actor);
+  const contracts = yield* validateSessionCapabilities(
+    definition,
+    release,
+    actor,
+  );
   const parseClaims = mapParseError({
     code: 'authorization-claims-invalid',
     prefix: 'Invalid Actor claims',
@@ -184,6 +200,19 @@ export const openHarnessAggregateSession = Effect.fn(
     }),
   );
 
+  let access;
+  if (actor.sessionAccess) {
+    access = checkAggregateSessionAccess({
+      sessionAccess: actor.sessionAccess,
+      userId: actorClaims.userId,
+      aggregateId,
+      db: makeContractReadDb({ db: store.db, models: release.models }),
+      readAggregateApi,
+    });
+    if (!(yield* access)) {
+      return yield* makeZerospinError('session-access-revoked');
+    }
+  }
   const nextNodeId = yield* MonotonicFactory;
   const actorCommandFields = {
     ...owner,
@@ -197,6 +226,7 @@ export const openHarnessAggregateSession = Effect.fn(
   return {
     [admitted]: {
       actorCommandFields,
+      access,
       contracts,
       context,
       executor,
@@ -226,6 +256,10 @@ export function executeAggregateSessionCommand<
       return yield* makeZerospinError('system-harness-command-forbidden');
     }
     const decoded = yield* validateCurrentPayload(contract, payload);
+    const { access } = binding;
+    if (access && !(yield* access)) {
+      return yield* makeZerospinError('session-access-revoked');
+    }
     const execution = yield* binding.executor.execute({
       ...binding.actorCommandFields,
       id: binding.executor.assignCommandId(binding.actorCommandFields),

@@ -14,7 +14,7 @@ import {
 } from '../../projection/hostedAgentOperations.js';
 import {
   installationPrefix,
-  type IAgentInstallation,
+  type IPendingAgentInstallation,
 } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
@@ -58,14 +58,22 @@ const initializeNode = Effect.fn('SystemRepo.initializeNode')(
   },
 );
 
-/** Finish the installations frozen by catalog selection and release each predecessor subscription for cleanup. */
+/*
+ * SystemRepo waits for the Agent Nodes selected at registration. A lost
+ * activation reply leaves work here for the next initialization.
+ *
+ * 1. Capture the installations for this SystemSpec.
+ * 2. Initialize each Node at its stable address.
+ * 3. Release predecessor subscriptions after activation.
+ * 4. Report failures and any work added during the calls.
+ */
 export const initializeAgentNodes = Effect.fn(
   'SystemRepo.initializeAgentNodes',
 )(function* (props: {
   systemId: string;
   db: IDb<typeof systemRepoDbConfig>;
   kv: DurableObjectStorage['kv'];
-  recoveryRegistry: Pick<IRecoveryRegistry, 'hold'>;
+  recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
   retryFailed?: boolean;
   system: ISystemSpec;
 }) {
@@ -77,14 +85,18 @@ export const initializeAgentNodes = Effect.fn(
     retryFailed = false,
     recoveryRegistry,
   } = props;
+
+  // 1 — An old deployment must leave the new selection intact.
   const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
   yield* checkCurrentSelection;
-  const pending = Array.from(
-    kv.list<IAgentInstallation>({ prefix: installationPrefix }),
+  const pending = new Map(
+    kv.list<IPendingAgentInstallation>({ prefix: installationPrefix }),
   );
+
+  // 2 — Versions bind the installation. Changing one reuses the same Node.
   const errors = yield* Effect.forEach(
     pending,
-    ([key, installation]) =>
+    ([key, { retryFailed: requested, ...installation }]) =>
       Effect.gen(function* () {
         const { agentName, agentVersion } = installation;
         const service = 'serviceName' in installation;
@@ -101,32 +113,40 @@ export const initializeAgentNodes = Effect.fn(
                 agentName,
               },
           binding,
-          retryFailed,
+          retryFailed: retryFailed || requested === true,
           checkCurrentSelection,
         });
         if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
-        yield* checkCurrentSelection;
-        const retireSubscriptions = db.transaction(tx => {
-          const retired = acknowledgeAgentRetirements(
-            tx,
-            installation,
-            agentVersion - 1,
-            kv,
-          );
-          kv.delete(key);
-          return retired;
-        });
-        if (retireSubscriptions) {
-          yield* recoveryRegistry.hold('retireAgentSubscriptions');
-        }
+
+        // 3 — Recheck after the RPC. Clearing the work and allowing cleanup must agree.
+        yield* checkCurrentSelection.pipe(
+          Effect.map(() =>
+            db.transaction(tx => {
+              acknowledgeAgentRetirements(
+                tx,
+                installation,
+                agentVersion - 1,
+                kv,
+              );
+              kv.delete(key);
+            }),
+          ),
+          recoveryRegistry.commitWithRecovery,
+        );
         return null;
       }).pipe(Effect.exit),
     { concurrency: 8 },
   );
+
+  // 4 — A recorded wake error needs an explicit retry. RPC failures propagate.
   const failures: string[] = [];
   for (const result of errors) {
     if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
     if (result.value !== null) failures.push(result.value);
   }
-  return failures;
+  // An equal registration can enqueue a later Aggregate while these RPCs are in flight.
+  const covered = Array.from(kv.list({ prefix: installationPrefix })).every(
+    ([key]) => pending.has(key),
+  );
+  return { failures, covered };
 });

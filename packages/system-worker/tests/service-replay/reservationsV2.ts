@@ -1,4 +1,5 @@
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
+import type { IContractExtensionIdentity } from '@zerospin/core/contracts/types';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import * as Effect from 'effect/Effect';
 
@@ -15,12 +16,18 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 import { reservationWorkV1 } from '../declarations/services/reservationWorkV1.ts';
 
-export const reservationWorkExtensionInputs: Array<{
-  commandId: string;
-  kind: 'actor' | 'agent' | 'system';
-  hasNestedCommand: boolean;
-  payload: unknown;
-}> = [];
+export const extensionInputs: unknown[] = [];
+export function observeExtensionInput(
+  input: IContractExtensionIdentity & { payload: unknown },
+) {
+  const { commandId, kind, payload } = input;
+  extensionInputs.push({
+    commandId,
+    kind,
+    payload,
+    hasNestedCommand: 'command' in input,
+  });
+}
 
 export const reservationsV2 = makeServiceRelease(reservationService, {
   version: 2,
@@ -37,13 +44,8 @@ export const reservationsV2 = makeServiceRelease(reservationService, {
           record: recordReservationWorkDefinitionV1.externalOperation,
         },
         program: Effect.fn(function* (input) {
-          const { commandId, kind, operations, payload } = input;
-          reservationWorkExtensionInputs.push({
-            commandId,
-            kind,
-            hasNestedCommand: 'command' in input,
-            payload,
-          });
+          const { operations, payload } = input;
+          observeExtensionInput(input);
           yield* operations.record({
             payload: { reservationId: payload.reservationId },
           });
@@ -66,7 +68,7 @@ export function observeReplayFixture(request: Request): Response | undefined {
   if (new URL(request.url).pathname === replayEvaluationsPath) {
     return Response.json({
       evaluations: reservationWorkEvaluations,
-      extensionInputs: reservationWorkExtensionInputs,
+      extensionInputs,
     });
   }
 }

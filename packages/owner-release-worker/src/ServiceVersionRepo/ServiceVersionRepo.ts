@@ -188,8 +188,6 @@ export class ServiceVersionRepo
   override onRepoStartup() {
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
-      Effect.andThen(this.#invocations.recover),
-      Effect.ensuring(this.#serviceVersionChainOutbox.wake().pipe(Effect.exit)),
     );
   }
   readonly #serviceVersionChainOutbox: IWorkerOutboxQueue<
@@ -246,28 +244,23 @@ export class ServiceVersionRepo
       receive: (
         rows: Parameters<typeof executeCommandRows>[0]['rows'],
       ): IOriginalCommandProgram =>
-        Effect.gen({ self: this }, function* () {
-          yield* this.#serviceVersionChainOutbox.producerLease;
-          return yield* executeCommandRows({
-            rows,
-            db: this.db,
-            builds: this.builds,
-            key: this.key,
-            execution: this.#execution,
-            replayThrough: index =>
-              this.replayCommandsFanoutSubscriber(this.key).catchup(index),
-          }).pipe(
-            Effect.provideService(ServiceChains, {
-              getRepo: getServiceChain,
-            }),
-            Effect.provideService(ServiceVersionChains, {
-              getRepo: getServiceVersionChain,
-            }),
-            Effect.ensuring(
-              this.#serviceVersionChainOutbox.wake().pipe(Effect.exit),
-            ),
-          );
-        }).pipe(Effect.scoped),
+        executeCommandRows({
+          rows,
+          db: this.db,
+          builds: this.builds,
+          key: this.key,
+          execution: this.#execution,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+          replayThrough: index =>
+            this.replayCommandsFanoutSubscriber(this.key).catchup(index),
+        }).pipe(
+          Effect.provideService(ServiceChains, {
+            getRepo: getServiceChain,
+          }),
+          Effect.provideService(ServiceVersionChains, {
+            getRepo: getServiceVersionChain,
+          }),
+        ),
     });
 
   get executeCommandSubscriber(): IOriginalCommandSubscriber {
@@ -303,7 +296,8 @@ export class ServiceVersionRepo
           source,
         ) =>
           Effect.gen({ self: this }, function* () {
-            yield* this.#serviceVersionChainOutbox.producerLease;
+            // Enrollment can skip a rebuild prefix in ordinary fanout. Pull
+            // the missing positions before applying a pushed suffix.
             const first = rows[0];
             if (
               source === 'push' &&
@@ -322,6 +316,7 @@ export class ServiceVersionRepo
               db: this.db,
               key: this.key,
               execution: this.#execution,
+              commitWithRecovery: this.repoAlarms.commitWithRecovery,
               rows,
             }).pipe(
               Effect.provideService(ServiceChains, {
@@ -330,15 +325,14 @@ export class ServiceVersionRepo
               Effect.provideService(ServiceVersionChains, {
                 getRepo: getServiceVersionChain,
               }),
-              Effect.ensuring(
-                this.#serviceVersionChainOutbox.wake().pipe(Effect.exit),
-              ),
             );
             const throughIndex = rows.at(-1)?.serviceIndex;
+            // Only a push acknowledges publication to ServiceChain. A pull
+            // can finish at the local materialization head.
             if (source === 'push' && throughIndex !== undefined) {
               yield* this.#serviceVersionChainOutbox.drain(throughIndex);
             }
-          }).pipe(Effect.scoped),
+          }),
       }).pipe(
         Effect.provideService(ServiceChains, {
           getRepo: getServiceChain,
@@ -401,11 +395,19 @@ export class ServiceVersionRepo
         if (!release) {
           return yield* makeZerospinError('service-version-unsupported');
         }
-        return yield* Effect.try({
+        const page = yield* Effect.try({
           try: () => readPage(this.db, release, cursor, minimumServiceIndex),
           catch: error =>
             ensureZerospinError({ code: 'service-branch-page-failed', error }),
         });
+        // Branch import verifies this checkpoint against published history. Projection
+        // enrollment reads resources without a branch floor and can proceed immediately.
+        if (minimumServiceIndex !== undefined && page.checkpoint !== null) {
+          yield* this.#serviceVersionChainOutbox.drain(
+            page.checkpoint.caughtUpThrough,
+          );
+        }
+        return page;
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

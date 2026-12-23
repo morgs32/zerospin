@@ -1,8 +1,13 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import {
+  actorSocketAccessCodes,
+  isActorSocketAccessReason,
+} from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import { System } from '@zerospin/core/system/System';
 import type { ISystem } from '@zerospin/core/system/types';
 import type { IErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 import {
@@ -13,6 +18,7 @@ import {
 } from 'partyserver';
 
 import type { AggregateActorHistory } from '../AggregateActorVersionChain/AggregateActorHistory.js';
+import { requireProjectionSessionAccess } from '../AggregateChain/sessionAccess.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateProjectionBroadcast } from '../aggregateProjection/types.js';
 import { filterAggregateBrowserCommand } from '../filterAggregateBrowserCommand/filterAggregateBrowserCommand.js';
@@ -22,7 +28,10 @@ import type {
   IAggregateAgentExposedPublication,
   IAggregateExposedPublication,
 } from './aggregateExposedPublication.js';
-import type { IAggregateSessionConnectionState } from './connectionState.js';
+import {
+  sameActorAttachment,
+  type IAggregateSessionConnectionState,
+} from './connectionState.js';
 import { disposeConnection } from './disposeConnection.js';
 import {
   getBrowserCommands,
@@ -47,6 +56,7 @@ export class AggregateSessionChain {
   readonly actorHistory: AggregateActorHistory;
   readonly key: Extract<IAggregateProjectionKey, { actorName: string }>;
   readonly system: ISystem;
+  readonly getConnection: Server['getConnection'];
   readonly getConnections: Server['getConnections'];
 
   constructor(props: {
@@ -54,52 +64,110 @@ export class AggregateSessionChain {
     db: IDb;
     key: Extract<IAggregateProjectionKey, { actorName: string }>;
     system: ISystem;
+    getConnection: Server['getConnection'];
     getConnections: Server['getConnections'];
   }) {
-    const { db, key, system, getConnections } = props;
+    const { db, key, system, actorHistory, getConnections, getConnection } =
+      props;
 
     this.db = db;
-    this.actorHistory = props.actorHistory;
+    this.actorHistory = actorHistory;
     this.key = key;
     this.system = system;
     this.getConnections = getConnections;
+    this.getConnection = getConnection;
   }
 
-  /** Publish only committed output. A failed send affects its connection, never the retained acknowledgement. */
-  broadcast(rows: readonly IAggregateProjectionBroadcast[]): void {
-    for (const { output, commandResolution } of rows) {
-      for (const connection of this.getConnections<IAggregateSessionConnectionState>()) {
-        try {
-          const state = connection.state;
-          if (state === null) continue;
-          const capabilities = Effect.runSync(
-            readAggregateConnectionCapabilities({
+  private isCurrent(
+    connection: Connection<IAggregateSessionConnectionState>,
+    admission: IAggregateSessionConnectionState | null,
+  ) {
+    return (
+      connection.readyState === 1 &&
+      this.getConnection(connection.id) === connection &&
+      (admission === null
+        ? connection.state === null
+        : sameActorAttachment(admission, connection.state))
+    );
+  }
+
+  /*
+   * Deliver committed Aggregate publications to authorized live sockets.
+   * Failure on one connection cannot undo history or interrupt another.
+   *
+   * 1. Revalidate the socket, its attachment and retained capabilities.
+   * 2. Enforce order across concurrent publication and replay.
+   * 3. Filter each output and record its delivery.
+   * 4. Dispose a failed connection independently.
+   */
+  broadcast(
+    rows: readonly IAggregateProjectionBroadcast[],
+    connections: readonly {
+      connection: Connection<IAggregateSessionConnectionState>;
+      admission: IAggregateSessionConnectionState;
+    }[],
+    refusal: keyof typeof actorSocketAccessCodes | undefined,
+  ): void {
+    for (const { connection, admission } of connections) {
+      try {
+        // 1 — Never apply an earlier check to a replacement or a new resume.
+        const state = connection.state;
+        if (state?.phase !== 'live' || !this.isCurrent(connection, admission)) {
+          continue;
+        }
+        const capabilities = Effect.runSync(
+          readAggregateConnectionCapabilities({
+            db: this.db,
+            key: this.key,
+            connectionId: connection.id,
+            admission: state,
+          }).pipe(Effect.provideService(System, this.system)),
+        );
+        if (capabilities === null) {
+          try {
+            connection.send(
+              JSON.stringify({
+                type: 'state-required',
+                reason: 'connection-state-invalid',
+              }),
+            );
+          } finally {
+            disposeConnection({
               db: this.db,
               key: this.key,
-              connectionId: connection.id,
-              admission: state,
-            }).pipe(Effect.provideService(System, this.system)),
-          );
-          if (capabilities === null) {
-            try {
-              connection.send(
-                JSON.stringify({
-                  type: 'state-required',
-                  reason: 'connection-state-invalid',
-                }),
-              );
-            } finally {
-              disposeConnection({
-                db: this.db,
-                key: this.key,
-                connection,
-                code: 4003,
-                reason: 'state-required',
-              });
-            }
-            continue;
+              connection,
+              code: 4003,
+              reason: 'state-required',
+            });
           }
-          if (state?.phase !== 'live') continue;
+          continue;
+        }
+        if (refusal) {
+          disposeConnection({
+            db: this.db,
+            key: this.key,
+            connection,
+            code: actorSocketAccessCodes[refusal],
+            reason: refusal,
+          });
+          continue;
+        }
+
+        // 2 — Skip publications already delivered by replay. A gap needs a new resume.
+        let deliveredThrough = state.deliveredThrough;
+        for (const { output, commandResolution } of rows) {
+          if (output.aggregateIndex <= deliveredThrough) continue;
+          if (output.aggregateIndex !== deliveredThrough + 1) {
+            disposeConnection({
+              db: this.db,
+              key: this.key,
+              connection,
+              code: 1011,
+              reason: 'aggregate-session-replay-required',
+            });
+            break;
+          }
+          // 3 — Sessions sharing a projection need separate private results.
           const ownsCompletion =
             commandResolution !== null &&
             isEqual(commandResolution.claims, state.claims) &&
@@ -112,39 +180,92 @@ export class AggregateSessionChain {
                 ...output,
                 failure: ownsCompletion ? output.failure : null,
               },
-              ...(ownsCompletion && { pushIndex: commandResolution.pushIndex }),
+              ...(ownsCompletion && {
+                pushIndex: commandResolution.pushIndex,
+              }),
             }),
           );
           connection.send(
             JSON.stringify({ type: 'commands', commands: [delivered] }),
           );
+          deliveredThrough = output.aggregateIndex;
+        }
+        if (
+          connection.readyState === 1 &&
+          deliveredThrough !== state.deliveredThrough
+        ) {
+          connection.setState({ ...state, deliveredThrough });
+        }
+        // 4 — A failed send leaves the retained page available for recovery.
+      } catch {
+        try {
+          disposeConnection({
+            db: this.db,
+            key: this.key,
+            connection,
+            code: 1011,
+            reason: 'aggregate-session-command-send-failed',
+          });
         } catch {
-          try {
-            disposeConnection({
-              db: this.db,
-              key: this.key,
-              connection,
-              code: 1011,
-              reason: 'aggregate-session-command-send-failed',
-            });
-          } catch {
-            /* Connection disposal is already outside business commit. */
-          }
+          /* Connection disposal is already outside business commit. */
         }
       }
     }
   }
 
+  /*
+   * AggregateActorVersionChain retains selected history before checking
+   * which connections may see the new batch.
+   *
+   * 1. Commit fresh publications.
+   * 2. Check the fixed batch once for this Actor and verified user.
+   * 3. Release it only to the same live attachments.
+   */
   appendExposedCommands(props: {
     sourceKey: IAggregateProjectionKey;
     commands: readonly (
       | IAggregateExposedPublication
       | IAggregateAgentExposedPublication
     )[];
-  }) {
+  }): Effect.Effect<
+    void,
+    Effect.Error<ReturnType<AggregateActorHistory['appendExposedCommands']>>
+  > {
     return Effect.gen({ self: this }, function* () {
+      // 1 — A covered retry has nothing left to broadcast.
       const rows = yield* this.actorHistory.appendExposedCommands(props);
-      this.broadcast(rows);
+      if (rows.length === 0) return;
+      const connections = [];
+      for (const connection of this.getConnections<IAggregateSessionConnectionState>()) {
+        const admission = connection.state;
+        if (admission?.phase === 'live') {
+          connections.push({ connection, admission });
+        }
+      }
+      if (!connections.length) return;
+
+      // 2 — All sockets here share one release, Actor and verified user.
+      const check = yield* requireProjectionSessionAccess({
+        system: this.system,
+        key: this.key,
+      }).pipe(Effect.exit);
+
+      // 3 — An outage closes the affected connections for retry without undoing publication.
+      const reason =
+        check._tag === 'Failure' && check.cause.reasons.length === 1
+          ? check.cause.reasons[0]
+          : undefined;
+      this.broadcast(
+        rows,
+        connections,
+        check._tag === 'Success'
+          ? undefined
+          : reason &&
+              Cause.isFailReason(reason) &&
+              reason.error.code === 'session-access-revoked'
+            ? 'session-access-revoked'
+            : 'session-access-unavailable',
+      );
     });
   }
 
@@ -166,11 +287,8 @@ export class AggregateSessionChain {
   }
 
   /*
-   * Session reconnects and snapshot publication checks read the retained ActorVAC
-   * log. This reader returns a bounded ordered union of missing executions and
-   * owned results, with independent cursors, plus the current publication tip.
-   *
-   * 1. Run the bound domain operation.
+   * Reconnects may need private results that precede the public cursor.
+   * Read both streams from the history bound to this Actor and user.
    */
   getBrowserCommands(
     props: Omit<IAggregateExecutionReplayProps, 'db' | 'key' | 'history'>,
@@ -189,7 +307,6 @@ export class AggregateSessionChain {
       'db' | 'key' | 'history'
     >,
   ) {
-    // 1 — read the bounded log with the instance-bound database
     return getBrowserCommands({
       ...props,
       db: this.db,
@@ -198,18 +315,11 @@ export class AggregateSessionChain {
     });
   }
 
-  /*
-   * The aggregate definition log accepts SystemRepo-forwarded upgrade context.
-   * It checks the lock's actor against its bound key and initializes a
-   * connection awaiting the client resume cursor.
-   *
-   * 1. Run the bound domain operation.
-   */
+  /* Bind the forwarded Actor lock before accepting the Node's resume cursors. */
   onConnect(
     connection: Connection<IAggregateSessionConnectionState>,
     context: ConnectionContext,
   ) {
-    // 1 — run onConnect with the instance-bound dependencies
     return onConnect({
       connection,
       request: context.request,
@@ -219,42 +329,43 @@ export class AggregateSessionChain {
   }
 
   onClose(connection: Connection): void {
+    const current = this.getConnection(connection.id);
+    if (current && current !== connection) return;
     disposeConnection({ db: this.db, key: this.key, connection });
   }
 
   onError(connection: Connection, error: unknown) {
     return Effect.logError('Aggregate socket failed', error).pipe(
       Effect.ensuring(
-        Effect.sync(() =>
+        Effect.sync(() => {
+          const current = this.getConnection(connection.id);
+          if (current && current !== connection) return;
           disposeConnection({
             db: this.db,
             key: this.key,
             connection,
             code: 1011,
             reason: 'aggregate-session-socket-error',
-          }),
-        ),
+          });
+        }),
       ),
     );
   }
 
   /*
-   * The aggregate definition log admits unchanged commands only on its validated live
-   * socket and returns admission receipts alongside selected delivery.
-   * It handles the initial resume message by replaying missing executions and
-   * owned results in one ordered stream before marking the connection live.
-   * Invalid state or an unavailable cursor requests a fresh snapshot and closes
-   * the socket.
-   *
-   * 1. Run the bound domain operation.
+   * Dispatch resume or push according to the socket phase. Access failures
+   * keep their own close reason so the Node can distinguish a retryable
+   * outage from revocation or an invalid replay cursor.
    */
   onMessage(
     connection: Connection<IAggregateSessionConnectionState>,
     message: WSMessage,
   ): Effect.Effect<void, never, never> {
-    // 1 — run onMessage with the instance-bound dependencies
+    const admission = connection.state;
+    const isCurrent = () => this.isCurrent(connection, admission);
     return onMessage({
       connection,
+      isCurrent,
       message,
       db: this.db,
       key: this.key,
@@ -262,10 +373,25 @@ export class AggregateSessionChain {
     }).pipe(
       Effect.provideService(System, this.system),
       Effect.provide(AggregateProjectionReposLive),
+      Effect.catch(error => {
+        if (!isCurrent()) return Effect.void;
+        const reason = error.code;
+        if (!isActorSocketAccessReason(reason)) return Effect.fail(error);
+        return Effect.sync(() =>
+          disposeConnection({
+            db: this.db,
+            key: this.key,
+            connection,
+            code: actorSocketAccessCodes[reason],
+            reason,
+          }),
+        );
+      }),
       Effect.catchCause(cause =>
         Effect.logError('Aggregate socket synchronization failed', cause).pipe(
           Effect.andThen(
             Effect.sync(() => {
+              if (!isCurrent()) return;
               try {
                 connection.send(
                   JSON.stringify({
@@ -288,7 +414,10 @@ export class AggregateSessionChain {
       ),
       Effect.ensuring(
         Effect.sync(() => {
-          if (connection.readyState !== 1) {
+          if (
+            connection.readyState !== 1 &&
+            this.getConnection(connection.id) === connection
+          ) {
             this.onClose(connection);
           }
         }),

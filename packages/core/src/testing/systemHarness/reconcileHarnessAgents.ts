@@ -7,8 +7,6 @@ import * as Exit from 'effect/Exit';
 import * as Scope from 'effect/Scope';
 
 import type { IAgentRelease } from '../../agent/AgentReleaseSchema.ts';
-import { getSelectedAggregateAgentReleases } from '../../agent/getSelectedAggregateAgentReleases.ts';
-import { getSelectedServiceAgentReleases } from '../../agent/getSelectedServiceAgentReleases.ts';
 import {
   AgentWakeDeadlineError,
   makeAgentViewMaterialization,
@@ -50,13 +48,14 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
     }
   >();
   function definitions(store: IHarnessStore) {
-    const selected =
-      store.kind === 'aggregate'
-        ? getSelectedAggregateAgentReleases(system)
-        : getSelectedServiceAgentReleases(system);
-    return selected
-      .filter(binding => binding.release === store.release)
-      .map(binding => binding.agent);
+    const { name, version } = store.release;
+    return store.kind === 'aggregate'
+      ? Object.values(system.aggregates[name]?.agents ?? {}).filter(
+          agent => agent.aggregateVersion === version,
+        )
+      : Object.values(system.services[name]?.agents ?? {}).filter(
+          agent => agent.serviceVersion === version,
+        );
   }
   const resources = (store: IHarnessStore, agent: IAgentRelease) =>
     readSelectedResources({
@@ -250,7 +249,7 @@ export const makeHarnessAgents = Effect.fn('makeHarnessAgents')(function* (
     ) => {
       confirmations.set(store, {
         command,
-        remaining: new Set(definitions(store)),
+        remaining: new Set<IAgentRelease>(definitions(store)),
       });
     },
     catchUp,

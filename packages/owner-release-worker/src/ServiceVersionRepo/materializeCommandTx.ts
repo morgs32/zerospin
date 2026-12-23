@@ -3,6 +3,7 @@ import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
@@ -14,7 +15,14 @@ import { readServiceOccurrenceTx } from './utils/readServiceOccurrenceTx.js';
 import { restoreEvaluatedCommandTx } from './utils/restoreEvaluatedCommandTx.js';
 import { retainEvaluatedCommandTx } from './utils/retainEvaluatedCommandTx.js';
 
-/** Execute one ordered occurrence and commit its output, outcome and progress atomically. */
+/**
+ * ServiceVersionRepo commits resource writes, the materialization head and
+ * the complete pending ServiceVersionChain publication in one transaction.
+ *
+ * 1. Verify the next position and recover retained output.
+ * 2. Determine the release-local result.
+ * 3. Retain publication with progress.
+ */
 const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
   function* (
     tx: ITx<
@@ -38,6 +46,9 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     ),
   ) {
     const { row, serviceRelease, key, mode, retainedCommand } = props;
+
+    // 1 — Reconstruction applies only saved model operations at the recorded
+    // time. Re-evaluating could produce a different result or repeat work.
     const occurrence = yield* readServiceOccurrenceTx(tx, row, key, mode);
     if (occurrence === undefined) return;
     if (mode === 'replay' && retainedCommand !== null) {
@@ -47,6 +58,9 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
         retainedCommand,
       });
     }
+
+    // 2 — The evaluation savepoint can roll back a refusal while the outer
+    // transaction retains the failure and advances through this position.
     const execution = yield* executeServiceOccurrence(
       tx,
       occurrence,
@@ -54,14 +68,22 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
       mode,
       props.preparedReplayInput,
     );
+
+    // 3 — An advanced cursor without the complete evaluated command would
+    // leave no way to publish after a restart.
     const command = yield* makeEvaluatedServiceCommand(occurrence, execution);
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );
 
-export function materializeCommandTx(...args: Parameters<typeof materialize>) {
-  const [, props] = args;
-  const program = materialize(...args);
+export function materializeCommandTx(
+  db: Parameters<typeof materialize>[0],
+  props: Parameters<typeof materialize>[1] & {
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
+  },
+) {
+  // Acquire the authored Layer outside the Repo scheduling permit.
+  const program = props.commitWithRecovery(materialize(db, props));
   if (
     props.row.payload === null ||
     (props.mode === 'replay' && props.retainedCommand !== null)

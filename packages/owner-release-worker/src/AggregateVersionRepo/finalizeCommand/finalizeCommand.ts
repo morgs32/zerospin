@@ -7,11 +7,13 @@ import { makeZerospinError } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
+import type { makeSessionAccessCheck } from '../makeSessionAccessCheck.js';
 import { readEvaluatedCommand } from '../readEvaluatedCommand/readEvaluatedCommand.js';
 import type { replayCommand } from '../replayCommands/replayCommand.js';
 import type { replayCommandsFanoutSubscriber } from '../replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -25,7 +27,16 @@ type IReplaySubscriber = Effect.Success<
   >
 >;
 
-/** Recover committed originals before catch-up; resolve fresh execution under the permit. */
+/**
+ * AggregateVersionRepo returns the evaluated original to AggregateChain through
+ * finalizeCommandSubscriber. A lost reply can leave this release ahead of the Chain.
+ *
+ * 1. Validate the addressed original.
+ * 2. Recover an already committed result.
+ * 3. Replay through the predecessor.
+ * 4. Recheck progress and protected access before materializing.
+ * 5. Return the committed command or recover the racing result.
+ */
 export const finalizeCommand = Effect.fn(
   'AggregateVersionRepo.finalizeCommand',
 )(function* (props: {
@@ -37,10 +48,22 @@ export const finalizeCommand = Effect.fn(
     aggregateVersion: number;
   };
   command: IAdmittedAggregateCommand;
+  checkSessionAccess: ReturnType<typeof makeSessionAccessCheck>;
   execution: Semaphore.Semaphore;
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
 }) {
-  const { db, key, command, execution, replayThrough } = props;
+  const {
+    db,
+    key,
+    command,
+    execution,
+    commitWithRecovery,
+    replayThrough,
+    checkSessionAccess,
+  } = props;
+
+  // 1 — Only this Aggregate instance and release may execute the pending input.
   if (
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId
@@ -66,6 +89,9 @@ export const finalizeCommand = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-original-delivery-invalid');
   }
+
+  // 2 — Look up the exact output before resolving any current declarations.
+  // A missing result cannot justify running the program again.
   if (
     command.aggregateIndex <=
     readAggregateMaterializationHead(db).aggregateIndex
@@ -77,17 +103,22 @@ export const finalizeCommand = Effect.fn(
       aggregateIndex: command.aggregateIndex,
     });
   }
+
+  // 3 — Catch-up takes the same execution permit. Await it before entering
+  // the critical section and leave this pending position to the original.
   yield* Effect.promise(() => replayThrough(command.aggregateIndex - 1)).pipe(
     Effect.flatMap(readRpcEnvelope),
   );
   const context: Context.Context<unknown> = yield* Effect.context<unknown>();
+
+  // 4 — Another delivery may have committed during catch-up. Only a fresh
+  // original needs current authority. An interrupted attempt must check again.
   const committed = yield* execution.withPermits(1)(
     Effect.gen(function* () {
-      if (
-        command.aggregateIndex <=
-        readAggregateMaterializationHead(db).aggregateIndex
-      ) {
-        return;
+      const { aggregateIndex } = readAggregateMaterializationHead(db);
+      if (command.aggregateIndex <= aggregateIndex) return;
+      if (command.aggregateIndex !== aggregateIndex + 1) {
+        return yield* makeZerospinError('aggregate-execution-gap');
       }
       const system = yield* System;
       const registry = yield* getByKeyOrThrow({
@@ -100,15 +131,33 @@ export const finalizeCommand = Effect.fn(
         key: key.aggregateVersion,
         recordKind: 'listed versions',
       });
+      let accessGranted = true;
+      if (
+        command.kind === 'actor' &&
+        aggregateRelease.actors[command.actorName]?.sessionAccess
+      ) {
+        const { actorName, claims } = command;
+        const userId = claims.userId;
+        if (typeof userId !== 'string' || !userId) {
+          return yield* makeZerospinError(
+            'aggregate-original-delivery-invalid',
+          );
+        }
+        accessGranted = yield* checkSessionAccess({ actorName, userId });
+      }
       return yield* materializeCommandTx(db, {
+        accessGranted,
         row: command,
+        commitWithRecovery,
         aggregateRelease,
         key,
         mode: 'original',
       }).pipe(Effect.provideContext(context));
     }),
   );
-  // Publication can already have deleted the local outbox. Recovery RPC stays outside the permit.
+
+  // 5 — Publication may have removed the outbox row. Read AggregateVersionChain
+  // outside the permit if the local result has already moved.
   if (committed === undefined) {
     return yield* readEvaluatedCommand({
       db,

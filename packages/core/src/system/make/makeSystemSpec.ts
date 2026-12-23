@@ -1,7 +1,5 @@
 import { isEqual, mapValues } from 'es-toolkit';
 
-import type { IAgentReleaseSpec } from '../../agent/AgentReleaseSpecSchema.ts';
-import { getSelectedAgentReleases } from '../../agent/getAgentRelease.ts';
 import type {
   IAggregateAgentRelease,
   IServiceAgentRelease,
@@ -115,36 +113,27 @@ export function projectModelAndContractVersions<CONTRACT>(
   };
 }
 
-function compileOwnerFacts(
+function compileOwnerFacts<
+  AGENT extends IAggregateAgentRelease | IServiceAgentRelease,
+>(
   releases: Readonly<Record<number, IAnyAggregateRelease | IAnyServiceRelease>>,
-  agents: Readonly<
-    Record<
-      string,
-      {
-        releases: Readonly<
-          Record<number, IAggregateAgentRelease | IServiceAgentRelease>
-        >;
-      }
-    >
-  >,
-  ownerVersion: (
-    agent: IAggregateAgentRelease | IServiceAgentRelease,
-  ) => number,
+  agents: Readonly<Record<string, AGENT>> | undefined,
+  ownerVersion: (agent: AGENT) => number,
 ) {
-  const agentVersions: Record<
+  const actorVersions: Record<
     string,
-    Record<number, IAgentReleaseSpec>
+    Record<number, IActorSpec>
   > = Object.create(null);
-  mapValues(agents, registry =>
-    mapValues(registry.releases, agent => {
+  mapValues(releases, release =>
+    mapValues(release.actors, actor =>
       registerVersion(
-        agentVersions,
-        agent.agentName,
-        agent.agentVersion,
-        makeAgentReleaseSpec(agent, ownerVersion(agent)),
-        'Agent',
-      );
-    }),
+        actorVersions,
+        actor.name,
+        actor.version,
+        makeActorSpec(actor),
+        'Actor',
+      ),
+    ),
   );
   return {
     ...projectModelAndContractVersions(
@@ -152,94 +141,55 @@ function compileOwnerFacts(
       collectContracts(releases),
       makeContractSpec,
     ),
-    agentVersions: projectVersionRegistry(agentVersions),
+    actorVersions: projectVersionRegistry(actorVersions),
+    agentVersions: projectSortedRecord(agents ?? {}, agent => ({
+      [agent.agentVersion]: makeAgentReleaseSpec(agent, ownerVersion(agent)),
+    })),
   };
+}
+
+/** Only owners with an installation participate in Agent deployment. */
+function projectAgentInstallations<AGENT, INSTALLATION>(
+  owners: Readonly<
+    Record<string, { agents?: Readonly<Record<string, AGENT>> }>
+  >,
+  project: (agent: AGENT) => INSTALLATION,
+) {
+  const installations: Record<
+    string,
+    Record<string, INSTALLATION>
+  > = Object.create(null);
+  mapValues(owners, ({ agents }, name) => {
+    if (agents && Object.keys(agents).length > 0) {
+      installations[name] = projectSortedRecord(agents, project);
+    }
+  });
+  return projectSortedRecord(installations, nodes => nodes);
 }
 
 export function makeSystemSpec(props: { system: ISystem }): ISystemSpec {
   const { system } = props;
   const body = {
     systemName: system.name,
-    aggregateAgents: projectSortedRecord(system.aggregateAgents, nodes =>
-      projectSortedRecord(getSelectedAgentReleases(nodes), agent => ({
-        agentVersion: agent.agentVersion,
-        aggregateVersion: agent.aggregateVersion,
-      })),
+    aggregateAgents: projectAgentInstallations(system.aggregates, agent => ({
+      agentVersion: agent.agentVersion,
+      aggregateVersion: agent.aggregateVersion,
+    })),
+    serviceAgents: projectAgentInstallations(system.services, agent => ({
+      agentVersion: agent.agentVersion,
+      serviceVersion: agent.serviceVersion,
+    })),
+    aggregates: projectSortedRecord(
+      system.aggregates,
+      ({ releases, agents }) => ({
+        releases: projectSortedRecord(releases, makeAggregateSpec),
+        ...compileOwnerFacts(releases, agents, agent => agent.aggregateVersion),
+      }),
     ),
-    serviceAgents: projectSortedRecord(system.serviceAgents, nodes =>
-      projectSortedRecord(getSelectedAgentReleases(nodes), agent => ({
-        agentVersion: agent.agentVersion,
-        serviceVersion: agent.serviceVersion,
-      })),
-    ),
-    aggregates: projectSortedRecord(system.aggregates, (owner, name) => {
-      const agents = system.aggregateAgents[name] ?? {};
-      const versions = new Map<object, number>(
-        Object.values(agents).flatMap(registry =>
-          Object.values(registry.releases).map(
-            agent => [agent, agent.aggregateVersion] as const,
-          ),
-        ),
-      );
-      const actorVersions: Record<
-        string,
-        Record<number, IActorSpec>
-      > = Object.create(null);
-      mapValues(owner.releases, release =>
-        mapValues(release.actors, actor =>
-          registerVersion(
-            actorVersions,
-            actor.name,
-            actor.version,
-            makeActorSpec(actor),
-            'Aggregate Actor',
-          ),
-        ),
-      );
-      return {
-        releases: projectSortedRecord(owner.releases, makeAggregateSpec),
-        ...compileOwnerFacts(
-          owner.releases,
-          agents,
-          agent => versions.get(agent)!,
-        ),
-        actorVersions: projectVersionRegistry(actorVersions),
-      };
-    }),
-    services: projectSortedRecord(system.services, (owner, name) => {
-      const agents = system.serviceAgents[name] ?? {};
-      const versions = new Map<object, number>(
-        Object.values(agents).flatMap(registry =>
-          Object.values(registry.releases).map(
-            agent => [agent, agent.serviceVersion] as const,
-          ),
-        ),
-      );
-      const actorVersions: Record<
-        string,
-        Record<number, IActorSpec>
-      > = Object.create(null);
-      mapValues(owner.releases, release =>
-        mapValues(release.actors, actor =>
-          registerVersion(
-            actorVersions,
-            actor.name,
-            actor.version,
-            makeActorSpec(actor),
-            'Service Actor',
-          ),
-        ),
-      );
-      return {
-        releases: projectSortedRecord(owner.releases, makeServiceSpec),
-        ...compileOwnerFacts(
-          owner.releases,
-          agents,
-          agent => versions.get(agent)!,
-        ),
-        actorVersions: projectVersionRegistry(actorVersions),
-      };
-    }),
+    services: projectSortedRecord(system.services, ({ releases, agents }) => ({
+      releases: projectSortedRecord(releases, makeServiceSpec),
+      ...compileOwnerFacts(releases, agents, agent => agent.serviceVersion),
+    })),
   };
   return { ...body, hash: hashSystemSpec(body) };
 }

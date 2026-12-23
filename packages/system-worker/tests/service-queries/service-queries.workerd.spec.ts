@@ -8,12 +8,11 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeTelemetryCollector, makeTelemetryLayer } from '@zerospin/logger';
 import * as serviceQuery from '@zerospin/owner-release-worker/ServiceVersionRepo/executeServiceQuery/executeServiceQuery';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { runInDurableObject } from 'cloudflare:test';
+import { reset, runInDurableObject } from 'cloudflare:test';
 import { env, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
@@ -25,126 +24,123 @@ import { reservationsV1 } from './reservationsV1.ts';
 import { reservationsV2 } from './reservationsV2.ts';
 import { system } from './system.ts';
 
-it('reads declared ServiceVersionRepo rows through native queries and rejects an undeclared model', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
-  expect((await systemRepo.initialize()).result._tag).toBe('Success');
+const auditor = {
+  actorName: 'auditor',
+  actorVersion: 1,
+  userId: 'one',
+  modelName: 'reservation',
+  id: 'rsv_queries',
+};
+const release = { serviceName: 'reservations', serviceVersion: 1 };
+const repoName = `svr_${getInstanceSystemId()}/reservations/1`;
+const queries = makeQueryDbVersion({ models: reservationsV1.models });
+const selection = queries.findFirst(reservation, {
+  columns: { id: true, expiresAt: true, createdAt: true },
+  where: { id: { eq: 'rsv_queries' } },
+});
+const query = prepareReadQuery(selection).request;
+const notes = {
+  where: { notes: { id: { eq: 'rnt_rsv_with_note' } } },
+  columns: { id: true },
+} as const;
+const filterRead = prepareReadQuery(
+  queries.findMany(reservation, notes),
+).request;
 
-  const source = env.SERVICE_CHAIN.getByName(
-    `sc_${getInstanceSystemId()}/reservations`,
-  );
-  const repo = env.SERVICE_VERSION_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/1`,
-  );
-  expect(
-    (
-      await source.admitFromServiceChain({
-        source: {
-          systemId: getInstanceSystemId(),
-          serviceName: 'reservations',
-        },
-        position: { sourceIndex: 1, operationIndex: 0 },
-        command: {
-          commandName: 'createReservation',
-          contractVersion: 1,
-          payload: JSON.stringify({
-            reservationId: 'rsv_queries',
-            expiresAt: 60_000,
-          }),
-          serviceName: 'reservations',
-          serviceVersion: 1,
-          kind: 'system',
-        },
-      })
-    ).result._tag,
-  ).toBe('Success');
-  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+let catalog: ReturnType<typeof env.SYSTEM_REPO.getByName>;
+let repo: ReturnType<typeof env.SERVICE_VERSION_REPO.getByName>;
 
-  const resources = makeDrizzleSchemaFromTable(reservation.table);
+beforeEach(async () => {
+  await reset();
+  catalog = env.SYSTEM_REPO.getByName('system');
+  repo = env.SERVICE_VERSION_REPO.getByName(repoName);
+  await Effect.runPromise(
+    readRpcEnvelope(
+      await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }),
+    ),
+  );
+});
+
+async function openNativeApi() {
+  await Effect.runPromise(readRpcEnvelope(await catalog.initialize()));
+  return getNativeSystemApi(getInstanceSystemId());
+}
+
+const active = async () =>
+  Effect.runPromise(
+    readRpcEnvelope(await catalog.reconcileReleaseUse(release)),
+  );
+
+it('decodes committed Service rows, projected columns and missing results through native queries', async () => {
+  const api = await openNativeApi();
+  const outcome = await Effect.runPromise(
+    api.executeServiceCommand(reservationsV1, {
+      contractName: 'createReservation',
+      payload: { reservationId: 'rsv_queries', expiresAt: 60_000 },
+    }),
+  );
+  expect(outcome.result._tag).toBe('Success');
   const stored = await runInDurableObject(repo, ({ db }) =>
-    db.select().from(resources).all(),
+    db.select().from(reservation.drizzleSchema).all(),
   );
   expect(stored).toMatchObject([{ id: 'rsv_queries', expiresAt: 60_000 }]);
 
-  const queries = makeQueryDbVersion({ models: reservationsV1.models });
-  const selection = queries.findMany(reservation, {
-    columns: { id: true, expiresAt: true, createdAt: true },
-  });
-  const api = getNativeSystemApi(getInstanceSystemId());
-  expect(
-    await Effect.runPromise(
-      api
-        .executeServiceQuery({
-          serviceName: 'reservations',
-          serviceVersion: 3,
-          query: selection,
-        })
-        .pipe(Effect.flip),
-    ),
-  ).toMatchObject({ code: 'listed versions-not-found' });
   const collector = makeTelemetryCollector();
-  const rows = await Effect.runPromise(
+  const row = await Effect.runPromise(
     api
-      .executeServiceQuery({
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        query: selection,
-      })
+      .executeServiceQuery({ ...release, query: selection })
       .pipe(
         Effect.withSpan('serviceQueries.readReservations'),
         Effect.provide(makeTelemetryLayer(collector)),
       ),
   );
-  expect(rows).toEqual(
-    stored.map(({ id, expiresAt, createdAt }) => ({
-      id,
-      expiresAt,
-      createdAt: new Date(createdAt),
-    })),
-  );
+  expect(row).toEqual({
+    id: 'rsv_queries',
+    expiresAt: 60_000,
+    createdAt: new Date(stored[0]!.createdAt),
+  });
   expect(collector.flush().links.length).toBeGreaterThan(0);
+
+  const missing = { where: { id: { eq: 'rsv_missing' } } } as const;
   expect(
     await Effect.runPromise(
       api.executeServiceQuery({
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        query: queries.findFirst(reservation, {
-          where: { id: { eq: 'rsv_missing' } },
-        }),
+        ...release,
+        query: queries.findFirst(reservation, missing),
       }),
     ),
   ).toBeUndefined();
-  expect(
-    await Effect.runPromise(
-      api.executeServiceQuery({
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        query: queries.findMany(reservation, {
-          where: { id: { eq: 'rsv_missing' } },
-        }),
-      }),
-    ),
-  ).toEqual([]);
-  expect(
-    (
-      await runInDurableObject(repo, instance =>
-        instance.executeServiceQuery({
-          ...prepareReadQuery(selection).request,
-          modelName: 'undeclared',
-        }),
-      )
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'service-query-execution-failed' },
+});
+
+it.each([
+  ['a different model', { modelName: 'reservationNote' }],
+  ['a different ID', { id: 'rsv_missing' }],
+] as const)('withholds a selected Actor resource for %s', async (_, change) => {
+  const api = await openNativeApi();
+  const outcome = await Effect.runPromise(
+    api.executeServiceCommand(reservationsV1, {
+      contractName: 'createReservation',
+      payload: { reservationId: 'rsv_queries', expiresAt: 60_000 },
+    }),
+  );
+  expect(outcome.result._tag).toBe('Success');
+
+  await runInDurableObject(repo, async instance => {
+    const selected = await instance.readActorResource(auditor);
+    expect(selected.result).toMatchObject({
+      _tag: 'Success',
+      success: { id: auditor.id, modelName: auditor.modelName },
+    });
+    const { result } = await instance.readActorResource({
+      ...auditor,
+      ...change,
+    });
+    expect(result).toEqual({ _tag: 'Success', success: null });
   });
-  const ref = {
-    serviceName: reservationsV2.name,
-    serviceVersion: reservationsV2.version,
-  };
+});
+
+it('reads notes only from the release that created them', async () => {
+  const api = await openNativeApi();
   const outcome = await Effect.runPromise(
     api.executeServiceCommand(reservationsV2, {
       contractName: 'createReservation',
@@ -152,105 +148,122 @@ it('reads declared ServiceVersionRepo rows through native queries and rejects an
     }),
   );
   expect(outcome.result._tag).toBe('Success');
-
-  // Only release 2 creates a note. Release 1 also declares an unrelated model.
-  const options = {
-    where: { notes: { id: { eq: 'rnt_rsv_with_note' } } },
-    columns: { id: true },
-  } as const;
-  const query = queries.findMany(reservation, {
-    ...options,
-    with: { notes: { columns: { id: true } } },
-  });
-  expect(
-    await Effect.runPromise(
-      api.executeServiceQuery({ ...ref, serviceVersion: 1, query }),
-    ),
-  ).toEqual([]);
-  expect(
-    await Effect.runPromise(api.executeServiceQuery({ ...ref, query })),
-  ).toEqual([{ id: 'rsv_with_note', notes: [{ id: 'rnt_rsv_with_note' }] }]);
-
-  const filterRead = prepareReadQuery(
-    queries.findMany(reservation, options),
-  ).request;
   expect(Object.keys(filterRead.models).sort()).toEqual([
     'reservation',
     'reservationNote',
   ]);
+  const withNotes = queries.findMany(reservation, {
+    ...notes,
+    with: { notes: { columns: { id: true } } },
+  });
+  expect(
+    await Effect.runPromise(
+      api.executeServiceQuery({ ...release, query: withNotes }),
+    ),
+  ).toEqual([]);
+  expect(
+    await Effect.runPromise(
+      api.executeServiceQuery({
+        ...release,
+        serviceVersion: 2,
+        query: withNotes,
+      }),
+    ),
+  ).toEqual([{ id: 'rsv_with_note', notes: [{ id: 'rnt_rsv_with_note' }] }]);
+});
+
+it.each([
+  ['Service', { serviceName: 'unknown' }, 'services-not-found'],
+  ['version', { serviceVersion: 3 }, 'listed versions-not-found'],
+] as const)(
+  'refuses an unlisted %s before dispatching the query',
+  async (_, change, code) => {
+    const api = await openNativeApi();
+    using execute = vi.spyOn(
+      ServiceVersionRepo.prototype,
+      'executeServiceQuery',
+    );
+    const exit = await Effect.runPromise(
+      api
+        .executeServiceQuery({ ...release, ...change, query: selection })
+        .pipe(Effect.exit),
+    );
+    expect(exit).toMatchObject({
+      _tag: 'Failure',
+      cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
+    });
+    expect(execute).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ['unknown root', { modelName: 'undeclared' }],
+  [
+    'unknown declaration',
+    { models: { ...query.models, undeclared: query.models.reservation! } },
+  ],
+  ['missing root', { models: {} }],
+  [
+    'changed root',
+    { models: { reservation: { ...query.models.reservation!, version: 2 } } },
+  ],
+  ['missing filter model', { config: filterRead.config }],
+  ['missing included model', { config: { with: { notes: true } } }],
+  ['unused model', { models: filterRead.models }],
+  [
+    'changed filter model',
+    {
+      ...filterRead,
+      models: {
+        ...filterRead.models,
+        reservationNote: { ...filterRead.models.reservationNote!, version: 2 },
+      },
+    },
+  ],
+  ['raw', { config: { raw: 'unsupported' } }],
+  ['unknown column', { config: { columns: { secret: true } } }],
+  ['unknown relation', { config: { with: { secret: true } } }],
+  ['unknown filter', { config: { where: { secret: true } } }],
+  ['unsupported operator', { config: { where: { id: { ilike: 'rsv%' } } } }],
+] as const)('refuses %s before preparing a Service read', async (_, change) => {
   await runInDurableObject(repo, async instance => {
     using prepare = vi.spyOn(instance.db._.session, 'prepareQuery');
-    for (const invalid of [
-      {
-        ...filterRead,
-        models: {
-          ...filterRead.models,
-          reservationNote: {
-            ...filterRead.models.reservationNote!,
-            version: 2,
-          },
-        },
-      },
-      {
-        ...prepareReadQuery(selection).request,
-        config: { raw: 'unsupported' },
-      },
-      {
-        ...prepareReadQuery(selection).request,
-        config: { where: { id: { ilike: 'rsv%' } } },
-      },
-    ]) {
-      expect(
-        (await instance.executeServiceQuery(invalid)).result,
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'service-query-execution-failed' },
-      });
-    }
+    const { result } = await instance.executeServiceQuery({
+      ...query,
+      ...change,
+    });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-query-execution-failed' },
+    });
     expect(
       prepare.mock.calls.filter(([, , , method]) => method === 'values'),
     ).toEqual([]);
   });
-  expect(
-    await Effect.runPromise(
-      api.executeServiceQuery({
-        ...ref,
-        serviceVersion: 1,
-        query: queries.findFirst(reservation, {
-          where: { id: { eq: 'rsv_queries' } },
-          columns: { expiresAt: true },
-        }),
-      }),
-    ),
-  ).toEqual({ expiresAt: 60_000 });
 });
 
-async function openReservationReads() {
-  const catalog = env.SYSTEM_REPO.getByName('system');
-  await Effect.runPromise(
-    readRpcEnvelope(
-      await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }),
-    ),
-  );
-  const release = { serviceName: 'reservations', serviceVersion: 1 };
-  const repoName = `svr_${getInstanceSystemId()}/reservations/1`;
-  const repo = env.SERVICE_VERSION_REPO.getByName(repoName);
-  const db = makeQueryDbVersion({ models: { reservation } });
-  const query = prepareReadQuery(db.findMany(reservation)).request;
-  const active = () =>
-    catalog
-      .reconcileReleaseUse(release)
-      .then(reply => Effect.runPromise(readRpcEnvelope(reply)));
-  return { catalog, release, repoName, repo, query, active };
-}
+it.each([
+  { actorName: 'operator', actorVersion: 1 },
+  { actorName: 'auditor', actorVersion: 2 },
+])(
+  'refuses an unknown Service Actor $actorName@$actorVersion before selecting rows',
+  async change => {
+    using select = vi.spyOn(actorResources, 'readServiceResources');
+    const { result } = await repo.readActorResource({ ...auditor, ...change });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'actor-version-unsupported' },
+    });
+    expect(select).not.toHaveBeenCalled();
+  },
+);
+
+const executeQuery = serviceQuery.executeServiceQuery;
+const holdQuery =
+  (gate: Promise<void>) => (props: Parameters<typeof executeQuery>[0]) =>
+    Effect.promise(() => gate).pipe(Effect.andThen(executeQuery(props)));
 
 it('routes a hosted query to the exact Service release without transferring a Repo', async () => {
-  const catalog = env.SYSTEM_REPO.getByName('system');
-  await Effect.runPromise(
-    readRpcEnvelope(
-      await catalog.registerSystemSpec({ spec: makeSystemSpec({ system }) }),
-    ),
-  );
   const release = {
     serviceName: reservationsV2.name,
     serviceVersion: reservationsV2.version,
@@ -296,23 +309,13 @@ it('routes a hosted query to the exact Service release without transferring a Re
 });
 
 it('keeps one registration for two overlapping pinned reads until the last returns', async () => {
-  const { release, repoName, repo, query, active } =
-    await openReservationReads();
-  const executeQuery = serviceQuery.executeServiceQuery;
+  // 1. Hold both reads inside the same Repo.
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
   using queryCalls = vi
     .spyOn(serviceQuery, 'executeServiceQuery')
-    .mockImplementationOnce(props =>
-      Effect.promise(() => first.promise).pipe(
-        Effect.andThen(executeQuery(props)),
-      ),
-    )
-    .mockImplementationOnce(props =>
-      Effect.promise(() => second.promise).pipe(
-        Effect.andThen(executeQuery(props)),
-      ),
-    );
+    .mockImplementationOnce(holdQuery(first.promise))
+    .mockImplementationOnce(holdQuery(second.promise));
   const firstRead = runInDurableObject(repo, instance =>
     instance.executeServiceQuery(query),
   );
@@ -334,6 +337,7 @@ it('keeps one registration for two overlapping pinned reads until the last retur
         reads: [{ method: 'executeServiceQuery', count: 2 }],
       },
     ]);
+    // 2. Completing one read must leave the other registered.
     first.resolve();
     expect((await firstRead).result._tag).toBe('Success');
     expect(await active()).toEqual([
@@ -344,6 +348,7 @@ it('keeps one registration for two overlapping pinned reads until the last retur
     second.resolve();
   }
   expect((await secondRead).result._tag).toBe('Success');
+  // 3. Releasing the last read removes the need to inspect this owner.
   using inspectAfterRelease = vi.spyOn(
     ServiceVersionRepo.prototype,
     'inspectPinnedReads',
@@ -353,22 +358,27 @@ it('keeps one registration for two overlapping pinned reads until the last retur
 });
 
 it('fences delayed cleanup and keeps an unreachable read owner identifiable', async () => {
-  const { catalog, release, repoName, repo, query, active } =
-    await openReservationReads();
-  const executeQuery = serviceQuery.executeServiceQuery;
   using queryCall = vi
     .spyOn(serviceQuery, 'executeServiceQuery')
     .mockReturnValueOnce(Effect.never);
+  // 1. Lose the read owner while it holds an identifiable registration.
   const interrupted = runInDurableObject(repo, instance =>
     instance.executeServiceQuery(query),
   );
-  const rejectedRead = expect(interrupted).rejects.toThrow();
+  const rejectedRead = expect(interrupted).rejects.toThrow('Interrupted read');
   await expect.poll(() => queryCall.mock.calls.length).toBe(1);
   const [live] = await active();
   if (!live || live.status !== 'active') {
     throw new Error('Expected the running read registration');
   }
   const { reads: _reads, status: _status, ...previous } = live;
+  expect(previous).toMatchObject({
+    release,
+    repoName,
+    repoType: 'ServiceVersionRepo',
+    durableObjectId: repo.id.toString(),
+  });
+  const inspect = ServiceVersionRepo.prototype.inspectPinnedReads;
   using inspection = vi
     .spyOn(ServiceVersionRepo.prototype, 'inspectPinnedReads')
     .mockRejectedValueOnce(new Error('Owner offline'));
@@ -377,37 +387,31 @@ it('fences delayed cleanup and keeps an unreachable read owner identifiable', as
     runInDurableObject(repo, (_instance, state) =>
       state.abort('Interrupted read'),
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow('Interrupted read');
   await rejectedRead;
 
+  // 2. Delay the empty inspection reply until a replacement read is active.
   let examined = false;
   const sendReply = Promise.withResolvers<void>();
-  inspection.mockRestore();
-  const inspect = ServiceVersionRepo.prototype.inspectPinnedReads;
-  using _delayedInspection = vi
-    .spyOn(ServiceVersionRepo.prototype, 'inspectPinnedReads')
-    .mockImplementationOnce(
-      async function (this: ServiceVersionRepo, registrationId) {
-        const reply = await inspect.call(this, registrationId);
-        examined = true;
-        await sendReply.promise;
-        return reply;
-      },
-    );
+  inspection.mockImplementationOnce(
+    async function (this: ServiceVersionRepo, registrationId) {
+      const reply = await inspect.call(this, registrationId);
+      examined = true;
+      await sendReply.promise;
+      return reply;
+    },
+  );
   const pendingCleanup = active();
   await expect.poll(() => examined).toBe(true);
   const complete = Promise.withResolvers<void>();
-  queryCall.mockImplementationOnce(props =>
-    Effect.promise(() => complete.promise).pipe(
-      Effect.andThen(executeQuery(props)),
-    ),
-  );
+  queryCall.mockImplementationOnce(holdQuery(complete.promise));
   const read = runInDurableObject(
     env.SERVICE_VERSION_REPO.getByName(repoName),
     instance => instance.executeServiceQuery(query),
   );
   await expect.poll(() => queryCall.mock.calls.length).toBe(2);
   try {
+    // 3. Neither stale cleanup nor explicit release can remove the replacement.
     sendReply.resolve();
     expect(await pendingCleanup).toEqual([]);
     expect((await catalog.releaseReleaseUse(previous)).result._tag).toBe(
@@ -415,10 +419,7 @@ it('fences delayed cleanup and keeps an unreachable read owner identifiable', as
     );
     expect(await active()).toEqual([
       {
-        release,
-        repoName,
-        repoType: 'ServiceVersionRepo',
-        durableObjectId: previous.durableObjectId,
+        ...previous,
         registrationId: expect.not.stringMatching(previous.registrationId),
         status: 'active',
         reads: [{ method: 'executeServiceQuery', count: 1 }],
@@ -433,7 +434,6 @@ it('fences delayed cleanup and keeps an unreachable read owner identifiable', as
 });
 
 it('protects reads and authorization on an issued Service access handle through the execution semaphore', async () => {
-  const { catalog, release, repo, repoName } = await openReservationReads();
   const access = await new ServiceApi({
     systemName: system.name,
     ...release,
@@ -465,6 +465,7 @@ it('protects reads and authorization on an issued Service access handle through 
         Effect.andThen(select(...args)),
       ),
     );
+  // 1. Hold the execution permit and queue a read and authorization behind it.
   const first = access.readResource(resource);
   try {
     await expect.poll(() => selection.mock.calls.length).toBe(1);
@@ -491,6 +492,7 @@ it('protects reads and authorization on an issued Service access handle through 
         },
       });
     expect(selection).toHaveBeenCalledTimes(1);
+    // 2. Let the three registered calls finish before retiring the release.
     finish.resolve();
     expect((await first).result).toEqual({ _tag: 'Success', success: null });
     expect((await second).result).toEqual({ _tag: 'Success', success: null });
@@ -502,6 +504,7 @@ it('protects reads and authorization on an issued Service access handle through 
     _tag: 'Success',
     success: { status: 'retired', release },
   });
+  // 3. Both capabilities on the issued handle must now refuse access.
   const retired = {
     _tag: 'Failure',
     failure: { code: 'owner-release-retired' },

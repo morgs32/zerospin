@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { Button } from '@base-ui/react/button';
 import { Input } from '@base-ui/react/input';
@@ -9,8 +9,8 @@ import {
   SessionProvider,
   SessionReady,
   useConnectedAggregateSession,
-  useSession,
   useLiveQuery,
+  useSession,
 } from '@zerospin/react';
 import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
@@ -19,6 +19,7 @@ import * as Redacted from 'effect/Redacted';
 import * as Schema from 'effect/Schema';
 
 import { asset } from './assets/asset';
+// oxlint-disable-next-line import/default -- Vite generates the URL module.
 import sharedWorkerUrl from './avatar.worker?sharedworker&url';
 import { avatarSession } from './avatarSession';
 import { avatarId, avatarV1 } from './avatarV1';
@@ -28,6 +29,7 @@ import './username.css';
 
 function Profile() {
   const session = useSession(avatarSession);
+  const usernameId = useId();
   const { data: user } = useLiveQuery({
     session,
     query: db => db.findFirst(userV1, { where: { id: { eq: userId } } }),
@@ -47,8 +49,9 @@ function Profile() {
         method: 'PUT',
         body: upload.file,
       });
-      if (!result.ok)
+      if (!result.ok) {
         throw new Error((await result.text()) || 'Upload failed.');
+      }
       setMessage('Photo saved.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Upload failed.');
@@ -72,17 +75,21 @@ function Profile() {
         onSubmit={event => {
           event.preventDefault();
           const name = new FormData(event.currentTarget).get('username');
-          if (typeof name === 'string')
+          if (typeof name === 'string') {
             sdk.stageAggregateSessionCommand({
               session,
               contractName: 'updateUsername',
               payload: { username: name.trim() || null },
             });
+          }
         }}
       >
-        <label>
-          Username <Input name="username" defaultValue={user.username ?? ''} />
-        </label>
+        <label htmlFor={usernameId}>Username</label>{' '}
+        <Input
+          id={usernameId}
+          name="username"
+          defaultValue={user.username ?? ''}
+        />
         <Button type="submit">Save</Button>
       </form>
       <label>
@@ -112,7 +119,7 @@ function Profile() {
 const layer = Layer.mergeAll(
   Layer.succeed(
     sdk.ZerospinApiUrl,
-    new URL('/username-system', location.origin).href,
+    new URL('/username-system', window.location.origin).href,
   ),
   Layer.succeed(sdk.PublishableKey, Redacted.make('pk_dev')),
 );
@@ -156,5 +163,7 @@ const meta = {
   title: 'Username/Avatar',
   component: AvatarStory,
 } satisfies Meta<typeof AvatarStory>;
+
+// oxlint-disable-next-line import/no-default-export -- Storybook reads the default export.
 export default meta;
 export const Connected: StoryObj<typeof meta> = {};

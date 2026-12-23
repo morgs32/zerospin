@@ -36,6 +36,7 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
+import type { IHostedDeploymentAttempt } from '../hostedDeploymentAttempt.js';
 import { preflightRepoStorage } from '../makeMigratableDORepo/initializeMigratableSchema.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
@@ -115,6 +116,7 @@ import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissi
 import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
+  type IOwnerInitialization,
 } from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
 
@@ -395,43 +397,64 @@ export class SystemRepo extends SystemRepoBase {
     super(ctx, workerEnv);
     this.recoveryRegistry.register(
       'retireAgentSubscriptions',
-      Effect.gen({ self: this }, function* () {
-        if (!hasPendingAgentSubscriptionCleanup(this.db)) {
-          return yield* this.recoveryRegistry.release(
-            'retireAgentSubscriptions',
-          );
-        }
-        yield* this.recoveryRegistry.hold('retireAgentSubscriptions');
-        yield* retireAgentSubscriptions(this.db, this.key.systemId);
-        if (!hasPendingAgentSubscriptionCleanup(this.db)) {
-          yield* this.recoveryRegistry.release('retireAgentSubscriptions');
-        }
-      }),
+      retireAgentSubscriptions(this.db, this.key.systemId),
+      () => hasPendingAgentSubscriptionCleanup(this.db),
     );
-    const scheduleAcceptedOwners = initializeOwners({
-      recoveryRegistry: this.recoveryRegistry,
-      systemId: this.key.systemId,
-      db: this.db,
-      kv: this.ctx.storage.kv,
-    });
-
     this.recoveryRegistry.register(
       'initializeOwners',
       Effect.gen({ self: this }, function* () {
-        if (!this.ctx.storage.kv.get(PENDING_OWNER_INITIALIZATION)) {
-          return yield* this.recoveryRegistry.release('initializeOwners');
+        const pending = this.ctx.storage.kv.get<IOwnerInitialization>(
+          PENDING_OWNER_INITIALIZATION,
+        );
+        if (!pending) return;
+        const { hosted } = pending;
+        if (hosted) {
+          yield* Effect.promise(() => this.#awaitHostedReadiness(hosted));
+          return;
         }
-        yield* this.recoveryRegistry.hold('initializeOwners');
-        yield* scheduleAcceptedOwners;
-      }).pipe(
-        Effect.mapError(error =>
-          makeZerospinError({
-            code: 'owner-initialization-failed',
-            cause: String(error),
-          }),
-        ),
-      ),
+        // A candidate can be registered before Cloudflare assigns its executable.
+        if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) return;
+        const system = this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
+          ? undefined
+          : readExecutingSystemSpec();
+        if (system && system.hash !== pending.hash) return;
+        yield* initializeOwners({
+          ...(system && { system }),
+          recoveryRegistry: this.recoveryRegistry,
+          systemId: this.key.systemId,
+          db: this.db,
+          kv: this.ctx.storage.kv,
+        });
+      }),
+      () => this.ctx.storage.kv.get(PENDING_OWNER_INITIALIZATION) !== undefined,
     );
+  }
+
+  // An alarm and the deployment RPC can observe the same pending catalog.
+  // Join only that attempt so a stalled predecessor never blocks its replacement.
+  readonly #hostedReadiness = new Map<string, Promise<readonly string[]>>();
+
+  #awaitHostedReadiness(
+    attempt: IHostedDeploymentAttempt,
+    system?: ISystemSpec,
+    retryFailed = false,
+  ) {
+    const key = JSON.stringify([attempt.acceptanceOrder, attempt.attemptId]);
+    const running = this.#hostedReadiness.get(key);
+    if (running) return running;
+    const readiness = runWorkerPromise(
+      initializeOwners({
+        systemId: this.key.systemId,
+        db: this.db,
+        kv: this.ctx.storage.kv,
+        recoveryRegistry: this.recoveryRegistry,
+        ...(system ? { system } : {}),
+        attempt,
+        retryFailed,
+      }),
+    ).finally(() => this.#hostedReadiness.delete(key));
+    this.#hostedReadiness.set(key, readiness);
+    return readiness;
   }
 
   /** Mark the storage layouts established by this runtime. */
@@ -552,19 +575,15 @@ export class SystemRepo extends SystemRepoBase {
       db: this.db,
       kv: this.ctx.storage.kv,
       systemId: this.key.systemId,
-      scheduleRecovery: () =>
-        runWorkerPromise(this.recoveryRegistry.hold('initializeOwners')),
-      awaitReadiness: (system, retryFailed) =>
-        runWorkerPromise(
-          initializeOwners({
-            systemId: this.key.systemId,
-            db: this.db,
-            kv: this.ctx.storage.kv,
-            recoveryRegistry: this.recoveryRegistry,
-            system,
-            retryFailed,
-          }),
+      // Keep the validated cutover current through the alarm write and synchronous commit.
+      commitWithRecovery: persist =>
+        this.ctx.blockConcurrencyWhile(() =>
+          runWorkerPromise(
+            Effect.sync(persist).pipe(this.repoAlarms.commitWithRecovery),
+          ),
         ),
+      awaitReadiness: (system, retryFailed, attempt) =>
+        this.#awaitHostedReadiness(attempt, system, retryFailed),
     });
   }
 
@@ -588,8 +607,7 @@ export class SystemRepo extends SystemRepoBase {
           spec,
           ownerReleases,
           kv: this.ctx.storage.kv,
-          scheduleRecovery: () =>
-            this.recoveryRegistry.hold('initializeOwners'),
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
         }).pipe(effect => makeWorkerRpcEnvelope(effect)),
       ),
     );

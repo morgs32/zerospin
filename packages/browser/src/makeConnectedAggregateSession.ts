@@ -30,7 +30,7 @@ import {
   subscribeConnectedUser,
   type IConnectedUserBinding,
 } from './connectedUser.ts';
-import { makeSessionLifecycle } from './makeSessionLifecycle';
+import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
 import { openAggregateSessionReplica } from './sessionReplica/openAggregateSessionReplica.ts';
 import type { ISessionRuntimeServices } from './sessionRuntime.ts';
 
@@ -65,6 +65,7 @@ export function makeConnectedAggregateSession<
   readonly systemName: D['systemName'];
   readonly claimsSchema: D['claimsSchema'];
   initialize(options?: IBrowserSessionInitializeOptions): Promise<void>;
+  getLocalStorageWriter(): <T>(write: () => Promise<T>) => Promise<T>;
   dispose(): Promise<void>;
 } {
   const {
@@ -105,6 +106,9 @@ export function makeConnectedAggregateSession<
     infrastructure: Layer.empty,
     onDispose: () => coreSession.release(),
   });
+  let activeConnection:
+    | ReturnType<typeof makeConnectedAggregateConnection>
+    | undefined;
   let unsubscribe: (() => void) | undefined;
   let authenticatedClaims: Readonly<Record<string, unknown>> | undefined;
   let registeredSessionId: ISessionId | null = null;
@@ -200,8 +204,9 @@ export function makeConnectedAggregateSession<
             userId: connectedUser.userId,
             revision: connectedUser.revision,
             offline: connectedUser.getCredentials === undefined,
+            // Disposal still needs this user-bound callback after session execution aborts.
             getAdmission: () =>
-              execution.runPromise(
+              Effect.runPromise(
                 Effect.suspend(
                   () =>
                     connectedUser.getCredentials?.() ??
@@ -232,6 +237,7 @@ export function makeConnectedAggregateSession<
               lock: makeAggregateSessionSpec(definition).aggregateSessionLock,
             },
           });
+          activeConnection = connection;
           const replica = yield* openAggregateSessionReplica({
             session: coreSession,
             sessionId,
@@ -316,6 +322,12 @@ export function makeConnectedAggregateSession<
     systemName,
     claimsSchema,
     initialize,
+    getLocalStorageWriter() {
+      if (!activeConnection || !coreSession.store.getState().initialized) {
+        throw makeZerospinError('node-tab-detached');
+      }
+      return activeConnection.getLocalStorageWriter();
+    },
     dispose,
   });
 }

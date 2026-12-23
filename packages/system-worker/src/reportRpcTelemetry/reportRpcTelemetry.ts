@@ -6,7 +6,14 @@ import * as Schema from 'effect/Schema';
 import { makeRpcTraceLink } from '../makeRpcApi/makeRpcTraceLink.js';
 import type { WorkerTelemetry } from '../WorkerTelemetry/WorkerTelemetry.js';
 
-/** Export the source-owned records before encoding the original complete Exit. */
+/**
+ * The RPC boundary exports this invocation's own records. Imported history remains
+ * available to inspectors without being sent to the exporter again.
+ *
+ * 1. Link a matching local root to the caller.
+ * 2. Attempt optional delivery.
+ * 3. Attach available coordinates.
+ */
 export function reportRpcTelemetry<A, E>(props: {
   capture: ITelemetryCapture<A, E>;
   methodName?: string;
@@ -15,6 +22,8 @@ export function reportRpcTelemetry<A, E>(props: {
 }) {
   return Effect.gen(function* () {
     const { capture, methodName, request, emit } = props;
+
+    // 1 — Only a matching method root can supply the receiving span for the link.
     const root = capture.ownTelemetry.spans.findLast(
       span =>
         span.parentSpanId === null &&
@@ -31,6 +40,9 @@ export function reportRpcTelemetry<A, E>(props: {
             ...capture.ownTelemetry,
             links: [...capture.ownTelemetry.links, link],
           };
+
+    // 2 — Exporter failure must leave the original Exit intact. Encode that Exit
+    // with the complete local inspection history.
     const backendTrace =
       emit === undefined
         ? null
@@ -38,6 +50,9 @@ export function reportRpcTelemetry<A, E>(props: {
             emit({ batch, ...(root === undefined ? {} : { root }) }),
           ).pipe(Effect.catchCause(() => Effect.succeed(null)));
     const envelope = yield* encodeRpcExit(capture.exit, capture.telemetry);
+
+    // 3 — Preserve an existing backend trace so an outer forwarding call cannot
+    // hide the original failure site.
     const result = envelope.result;
     if (
       backendTrace === null ||

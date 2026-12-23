@@ -11,7 +11,6 @@ import {
   GENESIS_EXECUTED_PREIMAGE,
   hashDispositionChain,
 } from '@zerospin/core/contracts/dispositionChainHash';
-import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
@@ -172,6 +171,14 @@ export function makeStandaloneWorkerRuntime(props: {
         ),
       );
     });
+
+  /*
+   * Serialize new attachments and resets for the Standalone storage partition.
+   * 1. Recompute the path and lock before joining the storage owner.
+   * 2. Open one execution runtime and validate retained history on first use.
+   * 3. Recheck an unreadable live document after fencing its clients.
+   * 4. Apply an explicit reset and bind the resulting producer.
+   */
   const attach = (
     request: typeof StandaloneAttachmentSchema.Type,
   ): Promise<IStandaloneSessionAttachment> => {
@@ -184,6 +191,8 @@ export function makeStandaloneWorkerRuntime(props: {
         if (cleanupFailures.length > 0) throw cleanupFailures[0];
       };
       assertCurrent();
+
+      // 1 — Two valid attachments can share a path without sharing all claims.
       const { sessionDefinition } = execution;
       if (sessionDefinition.sessionName !== request.sessionName) {
         throw makeZerospinError('standalone-session-definition-missing');
@@ -246,6 +255,9 @@ export function makeStandaloneWorkerRuntime(props: {
           resolvedThrough: 0,
         };
       };
+
+      // 2 — The same worker layer supplies authoritative execution and prediction.
+      // The tab's runtime cannot outlive its document.
       const replacedStorage = owner === undefined && request.reset === true;
       if (owner === undefined) {
         const appLayer =
@@ -319,7 +331,9 @@ export function makeStandaloneWorkerRuntime(props: {
             await node.assertStandaloneRetainedCommands();
             if (
               (fresh && !request.reset) ||
-              !hasAggregateNodeCheckpoint((await node.snapshot()).metadata)
+              !hasAggregateNodeCheckpoint(
+                (await node.synchronizationProgress()).metadata,
+              )
             ) {
               await node.initializeBaseline(await baseline());
             }
@@ -380,15 +394,7 @@ export function makeStandaloneWorkerRuntime(props: {
                 drainStandaloneCommands({
                   sessionDefinition: ownedSessionDefinition,
                   db: storage.db,
-                  withContractReads: program =>
-                    view.evaluate(tx =>
-                      program(
-                        makeContractReadDb({
-                          db: tx,
-                          models: ownedSessionDefinition.models,
-                        }),
-                      ).pipe(Effect.scoped),
-                    ),
+                  withContractReads: view.withContractReads,
                   aggregateId,
                   node,
                   manual,
@@ -410,6 +416,8 @@ export function makeStandaloneWorkerRuntime(props: {
           throw error;
         }
       }
+
+      // 3 — The opt-in discard path must preserve a document another client repaired.
       const currentOwner = owner;
       const readCurrent = async () => {
         await currentOwner.node.assertStandaloneRecoveryIdentity();
@@ -461,16 +469,20 @@ export function makeStandaloneWorkerRuntime(props: {
       ) {
         throw makeZerospinError('standalone-storage-identity-mismatch');
       }
+
+      // 4 — An existing owner needs peer acknowledgements before rotating nodeId.
+      let boundNodeId = snapshot.metadata.nodeId;
       if (request.reset && !replacedStorage) {
         const release = await owner.node.prepareReset(lifetime.signal);
         try {
           await owner.node.reset(await baseline());
           await release(true);
+          boundNodeId = (await owner.node.synchronizationProgress()).metadata
+            .nodeId;
         } finally {
           await release();
         }
       }
-      const boundNodeId = (await owner.node.snapshot()).metadata.nodeId;
       assertCurrent();
       if (recovered && request.reset !== true) notifyRecovery();
       void drain().catch(() => undefined);

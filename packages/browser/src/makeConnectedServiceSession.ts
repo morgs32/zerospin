@@ -28,7 +28,7 @@ import {
   subscribeConnectedUser,
   type IConnectedUserBinding,
 } from './connectedUser.ts';
-import { makeSessionLifecycle } from './makeSessionLifecycle';
+import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
 import { makeConnectedServiceConnection } from './ServiceNode/makeConnectedServiceConnection.ts';
 import { openServiceSessionReplica } from './sessionReplica/openServiceSessionReplica.ts';
 import type { ISessionRuntimeServices } from './sessionRuntime.ts';

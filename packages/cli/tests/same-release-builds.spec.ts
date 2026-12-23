@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  mkdtemp,
+  copyFile,
+  mkdtempDisposable,
   readdir,
-  readFile,
   realpath,
-  rm,
   writeFile,
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -18,34 +17,51 @@ import {
   getOwnerReleaseBindingName,
   SYSTEM_WORKER_STORAGE_LAYOUT,
 } from '@zerospin/core/system/ownerReleaseDeployment';
+import { mapValues } from 'es-toolkit';
 import { build } from 'esbuild';
-import { expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { compileWorker } from '../dist/deploy/compileWorker.js';
-import type { ILoadedOwnerRelease } from '../dist/deploy/loadReleaseSources.js';
+import type {
+  ILoadedAgentRelease,
+  ILoadedOwnerRelease,
+} from '../dist/deploy/loadReleaseSources.js';
 import type { prepareOwnerReleaseWranglerConfig } from '../dist/deploy/utils/writeOwnerReleaseEntrypoint.js';
 
-const fixture = new URL('./fixtures/same-release/', import.meta.url);
-const resolveDir = fileURLToPath(fixture);
+const resolveDir = fileURLToPath(
+  new URL('./fixtures/same-release/', import.meta.url),
+);
 const wrangler = createRequire(import.meta.url).resolve('wrangler');
 const { Miniflare, convertV4MiniflareOptions } =
   createRequire(wrangler)('miniflare');
 const service = { serviceName: 'reservations', serviceVersion: 1 };
 const inventory = { serviceName: 'inventory', serviceVersion: 1 };
-const customerUrl = 'https://customer.invalid/systems/sys_patch/ins_patch';
-const headers = { Authorization: 'Bearer customer-fixture' };
-const common = {
-  modules: true,
-  compatibilityDate: '2026-10-19',
-  compatibilityFlags: ['nodejs_compat'],
-};
 
-async function bundle(
-  contents: string,
-  modules: Readonly<Record<string, string>> = {},
+function workerOptions(workers: object[], resourcePersistencePath?: string) {
+  return convertV4MiniflareOptions({
+    resourcePersistencePath,
+    workers: workers.map(worker => ({
+      modules: true,
+      compatibilityDate: '2026-10-19',
+      compatibilityFlags: ['nodejs_compat'],
+      ...worker,
+    })),
+  });
+}
+
+async function writeModules(
+  directory: string,
+  sources: Record<string, string>,
 ) {
-  const result = await build({
-    stdin: { contents, loader: 'js', resolveDir },
+  const writes = mapValues(sources, (source, file) =>
+    writeFile(join(directory, file), source),
+  );
+  await Promise.all(Object.values(writes));
+}
+
+async function bundle(entrypoint: string) {
+  const { outputFiles } = await build({
+    entryPoints: [entrypoint],
     write: false,
     bundle: true,
     format: 'esm',
@@ -53,45 +69,23 @@ async function bundle(
     target: 'es2022',
     conditions: ['workerd', 'worker'],
     external: ['node:*', 'cloudflare:*'],
-    plugins: [
-      {
-        name: 'retained-customer-artifacts',
-        setup(builder) {
-          builder.onResolve(
-            {
-              filter: /^(original-artifact|patched-artifact|retained-builds)$/,
-            },
-            args => ({ path: args.path, namespace: 'release-input' }),
-          );
-          builder.onLoad({ filter: /.*/, namespace: 'release-input' }, args => {
-            const contents = modules[args.path];
-            if (contents === undefined) {
-              throw new Error('Missing artifact ' + args.path);
-            }
-            return { contents, loader: 'js', resolveDir };
-          });
-        },
-      },
-    ],
   });
-  return result.outputFiles[0]!.text;
+  return outputFiles[0]!.text;
 }
 
-it('compares the registered Node export with the declaration loaded by each packaged owner', async () => {
-  const directory = await mkdtemp(join(resolveDir, '.declarations-'));
+async function packageOwners() {
+  await using workspace = await mkdtempDisposable(
+    join(resolveDir, '.declarations-'),
+  );
+  const directory = workspace.path;
   const configPath = join(directory, 'zerospin.config.ts');
   const require = createRequire(import.meta.url);
-  try {
-    await writeFile(
-      join(directory, 'checkout.mjs'),
-      `
+  await writeModules(directory, {
+    'checkout.mjs': `
       import * as sdk from '@zerospin/sdk';
       export const checkout = sdk.makeAggregateRelease(sdk.defineAggregate({ name: 'checkout' }), { version: 1, actors: {}, models: {} });
     `,
-    );
-    await writeFile(
-      join(directory, 'reservations.mjs'),
-      `
+    'reservations.mjs': `
       import * as sdk from '@zerospin/sdk';
       const reservation = sdk.makeModelVersion(sdk.defineModel({ name: 'reservation', abbreviation: 'rsv' }), {
         version: 1, attributes: {
@@ -103,34 +97,41 @@ it('compares the registered Node export with the declaration loaded by each pack
         version: 1, models: { reservation },
       });
     `,
-    );
-    await writeFile(
-      join(directory, 'system.ts'),
-      `
+    'agents.mjs': `
       import * as sdk from '@zerospin/sdk';
+      export const remindersV2 = sdk.makeAggregateAgentRelease({
+        aggregateName: 'checkout', aggregateVersion: 1, agentName: 'reminders', agentVersion: 2,
+        db: sdk.makeQueryDbVersion({ models: {} }), selections: {}, contracts: {},
+      });
+      export const expiryV3 = sdk.makeServiceAgentRelease({
+        serviceName: 'reservations', serviceVersion: 1, agentName: 'expiry', agentVersion: 3,
+        db: sdk.makeQueryDbVersion({ models: {} }), selections: {}, contracts: {},
+      });
+    `,
+    'system.ts': `
+      import * as sdk from '@zerospin/sdk';
+      import { remindersV2, expiryV3 } from './agents.mjs';
       import { checkout } from './checkout.mjs';
       import { reservations } from './reservations.mjs';
       export const system = sdk.makeSystem({
-        name: 'comparison', aggregates: { checkout: { releases: { 1: checkout } } },
-        services: { reservations: { releases: { 1: reservations }} },
+        name: 'comparison',
+        aggregates: { checkout: { releases: { 1: checkout }, agents: { reminders: remindersV2 } } },
+        services: { reservations: { releases: { 1: reservations }, agents: { expiry: expiryV3 } } },
       });
     `,
-    );
-    await writeFile(
-      configPath,
-      `
+    'zerospin.config.ts': `
       import * as sdk from '@zerospin/sdk';
       import { system } from './system';
       export default sdk.makeConfig({ system });
     `,
-    );
-    // Run the ordinary CLI module loader in Node, outside Vitest's module graph.
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `
+  });
+  // Run the ordinary CLI module loader in Node, outside Vitest's module graph.
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
       import * as NodeFileSystem from '@effect/platform-node-shared/NodeFileSystem';
       import * as NodePath from '@effect/platform-node-shared/NodePath';
       import * as Effect from 'effect/Effect';
@@ -139,7 +140,7 @@ it('compares the registered Node export with the declaration loaded by each pack
       import { makeWranglerConfig } from ${JSON.stringify(new URL('../dist/makeWranglerConfig.js', import.meta.url).href)};
       import { loadZerospinProject } from ${JSON.stringify(new URL('../dist/deploy/loadZerospinConfigFn.js', import.meta.url).href)};
       import { prepareOwnerReleaseWranglerConfig } from ${JSON.stringify(new URL('../dist/deploy/utils/writeOwnerReleaseEntrypoint.js', import.meta.url).href)};
-      const { config, ownerReleases } = await Effect.runPromise(
+      const { config, ownerReleases, agentReleases } = await Effect.runPromise(
         loadZerospinProject({ cwd: process.cwd(), resolveReleaseSources: true }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))),
       );
       const systemSpec = makeSystemSpec({ system: config.system });
@@ -154,141 +155,202 @@ it('compares the registered Node export with the declaration loaded by each pack
             : ${JSON.stringify(require.resolve('@zerospin/owner-release-worker/ServiceReleaseWorker'))},
         }),
       })));
-      console.log(JSON.stringify({ systemSpec, workers }));
+      console.log(JSON.stringify({ systemSpec, workers, agentReleases }));
     `,
-      ],
-      { cwd: directory },
-    );
-    const {
-      systemSpec,
-      workers,
-    }: {
-      systemSpec: { hash: string };
-      workers: {
-        loaded: ILoadedOwnerRelease;
-        worker: Awaited<ReturnType<typeof prepareOwnerReleaseWranglerConfig>>;
-      }[];
-    } = JSON.parse(stdout);
-    expect(workers.map(({ loaded }) => loaded.release)).toEqual([
-      { aggregateName: 'checkout', aggregateVersion: 1 },
-      { serviceName: 'reservations', serviceVersion: 1 },
+    ],
+    { cwd: directory },
+  );
+  const loaded: {
+    systemSpec: { hash: string };
+    agentReleases: ILoadedAgentRelease[];
+    workers: {
+      loaded: ILoadedOwnerRelease;
+      worker: Awaited<ReturnType<typeof prepareOwnerReleaseWranglerConfig>>;
+    }[];
+  } = JSON.parse(stdout);
+  const catalog = { className: 'Catalog', useSQLite: true };
+  const owners = [];
+  for (const { worker } of loaded.workers) {
+    const script = await bundle(worker.main);
+    owners.push({
+      name: worker.name,
+      script,
+      durableObjects: { SYSTEM_REPO: { ...catalog, scriptName: 'probe' } },
+      bindings: {
+        ...worker.vars,
+        ZEROSPIN_VERSION_METADATA: { id: 'new-build' },
+      },
+    });
+  }
+  const flare = new Miniflare(
+    workerOptions([
+      {
+        name: 'probe',
+        durableObjects: { SYSTEM_REPO: catalog },
+        script:
+          "import { DurableObject } from 'cloudflare:workers'; export class Catalog extends DurableObject {}",
+        serviceBindings: {
+          CHECKOUT: owners[0]!.name,
+          RESERVATIONS: owners[1]!.name,
+        },
+      },
+      ...owners,
+    ]),
+  );
+  try {
+    const { SYSTEM_REPO, CHECKOUT, RESERVATIONS } =
+      await flare.getBindings('probe');
+    const systemId =
+      'sys_' + (await SYSTEM_REPO.idFromName('system')).toString();
+    const deployment = {
+      systemId,
+      specHash: loaded.systemSpec.hash,
+      versionId: 'new-build',
+    };
+    return {
+      flare,
+      CHECKOUT,
+      RESERVATIONS,
+      deployment,
+      ...loaded,
+      owners,
+      files: await readdir(directory),
+    };
+  } catch (error) {
+    await flare.dispose();
+    throw error;
+  }
+}
+
+describe('packaged owners', () => {
+  const checkout = { aggregateName: 'checkout', aggregateVersion: 1 };
+  let packaged: Awaited<ReturnType<typeof packageOwners>>;
+  beforeAll(async () => {
+    packaged = await packageOwners();
+    return () => packaged.flare.dispose();
+  }, 60_000);
+
+  it('resolves the registered owner and Agent exports in Node', () => {
+    expect(packaged.workers.map(({ loaded }) => loaded.release)).toEqual([
+      checkout,
+      service,
     ]);
-    for (const { loaded, worker } of workers) {
-      const aggregate = 'aggregateName' in loaded.release;
-      const { outputFiles } = await build({
-        entryPoints: [worker.main],
-        bundle: true,
-        write: false,
-        format: 'esm',
-        platform: 'browser',
-        target: 'es2022',
-        conditions: ['workerd', 'worker'],
-        external: ['cloudflare:*', 'node:*'],
-      });
-      const script = outputFiles[0]!.text;
+    expect(packaged.agentReleases).toMatchObject([
+      {
+        release: { ...checkout, agentName: 'reminders', agentVersion: 2 },
+        source: { exportName: 'remindersV2' },
+      },
+      {
+        release: { ...service, agentName: 'expiry', agentVersion: 3 },
+        source: { exportName: 'expiryV3' },
+      },
+    ]);
+  });
+
+  it('keeps declarations and the System hash out of Worker artifacts', () => {
+    const { files, owners, workers, systemSpec } = packaged;
+    expect(files.filter(file => file.endsWith('.txt'))).toEqual([]);
+    for (const [index, { script }] of owners.entries()) {
       expect(script).not.toContain(systemSpec.hash);
-      expect(script).not.toContain(JSON.stringify(systemSpec));
-      expect(script).not.toContain(JSON.stringify(JSON.stringify(systemSpec)));
-      expect(script).not.toContain(JSON.stringify(loaded.releaseSpec));
-      expect(script).not.toContain(
-        JSON.stringify(JSON.stringify(loaded.releaseSpec)),
-      );
-      const flare = new Miniflare(
-        convertV4MiniflareOptions({
-          workers: [
-            {
-              ...common,
-              name: 'probe',
-              durableObjects: {
-                SYSTEM_REPO: { className: 'Catalog', useSQLite: true },
-              },
-              script:
-                "import { DurableObject } from 'cloudflare:workers'; export class Catalog extends DurableObject {} export default { async fetch(request, env) { return Response.json(await env.OWNER.getOwnerReleaseDeclaration()); } }",
-              serviceBindings: { OWNER: worker.name },
-            },
-            {
-              ...common,
-              name: worker.name,
-              durableObjects: {
-                SYSTEM_REPO: {
-                  className: 'Catalog',
-                  scriptName: 'probe',
-                  useSQLite: true,
-                },
-              },
-              script,
-              bindings: {
-                ...worker.vars,
-                ZEROSPIN_VERSION_METADATA: { id: 'new-build' },
-              },
-            },
-          ],
-        }),
-      );
-      try {
-        const result = await (
-          await flare.dispatchFetch('https://probe.invalid')
-        ).json();
-        expect(result.identity).toEqual({
-          systemId:
-            'sys_' +
-            (
-              await (
-                await flare.getBindings('probe')
-              ).SYSTEM_REPO.idFromName('system')
-            ).toString(),
-          release: loaded.release,
-          specHash: systemSpec.hash,
-          versionId: 'new-build',
-        });
-        if (aggregate) {
-          expect(result.releaseSpec).toEqual(loaded.releaseSpec);
-        } else {
-          expect(JSON.stringify(loaded.releaseSpec)).not.toContain('"venue"');
-          expect(JSON.stringify(result.releaseSpec)).toContain('"venue"');
-          expect(result.releaseSpec).not.toEqual(loaded.releaseSpec);
-        }
-      } finally {
-        await flare.dispose();
+      for (const declaration of [
+        systemSpec,
+        workers[index]!.loaded.releaseSpec,
+      ]) {
+        const json = JSON.stringify(declaration);
+        expect(script).not.toContain(json);
+        expect(script).not.toContain(JSON.stringify(json));
       }
     }
-    expect(
-      (await readdir(directory)).filter(file => file.endsWith('.txt')),
-    ).toEqual([]);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}, 60_000);
+  });
 
-it('retains a live Service build for in-flight work while queued work starts on its accepted patch', async () => {
-  // Keep the exact bytes for each authored build. The second bundle embeds the original artifact again.
-  const source = await readFile(new URL('bookings.mjs', fixture), 'utf8');
-  const artifacts = await Promise.all(
-    [false, true].map(async patched => {
-      const { outputFiles } = await build({
-        stdin: { contents: source, resolveDir },
-        write: false,
-        bundle: true,
-        packages: 'external',
-        format: 'esm',
-        target: 'es2022',
-        minifySyntax: true,
-        define: { 'globalThis.PATCHED': String(patched) },
-        external: ['cloudflare:*'],
-      });
-      const code = outputFiles[0]!.text;
-      return { code, id: createHash('sha256').update(code).digest('hex') };
-    }),
+  it('loads the registered Aggregate declaration', async () => {
+    const { CHECKOUT, deployment, workers } = packaged;
+    const aggregate = await CHECKOUT.getOwnerReleaseDeclaration();
+    expect(aggregate.identity).toEqual({ ...deployment, release: checkout });
+    expect(aggregate.releaseSpec).toEqual(workers[0]!.loaded.releaseSpec);
+  });
+
+  it.each([
+    { field: 'systemId', changed: { systemId: 'other' } },
+    { field: 'aggregateName', changed: { aggregateName: 'other' } },
+    { field: 'aggregateVersion', changed: { aggregateVersion: 2 } },
+  ])(
+    'refuses an AggregateVersionRepo with a different $field',
+    async ({ changed }) => {
+      const { systemId } = packaged.deployment;
+      const key = { systemId, ...checkout, aggregateId: 'one', ...changed };
+      await expect(async () =>
+        packaged.CHECKOUT.awaitAggregateStartup(key),
+      ).rejects.toThrow(
+        'AggregateVersionRepo must belong to this System and owner release',
+      );
+    },
   );
-  const first = artifacts[0]!;
-  const second = artifacts[1]!;
-  expect(first.id).not.toBe(second.id);
-  const baseline = { 'original-artifact': first.code };
-  const specSource = await bundle(
+
+  it('loads the Service declaration with its workerd-only field', async () => {
+    const { RESERVATIONS, deployment, workers } = packaged;
+    const reservation = await RESERVATIONS.getOwnerReleaseDeclaration();
+    expect(reservation.identity).toEqual({ ...deployment, release: service });
+    expect(JSON.stringify(workers[1]!.loaded.releaseSpec)).not.toContain(
+      '"venue"',
+    );
+    expect(JSON.stringify(reservation.releaseSpec)).toContain('"venue"');
+  });
+
+  it.each([
+    { field: 'systemId', changed: { systemId: 'other' } },
+    { field: 'serviceName', changed: { serviceName: 'other' } },
+    { field: 'serviceVersion', changed: { serviceVersion: 2 } },
+  ])(
+    'refuses a ServiceVersionRepo with a different $field',
+    async ({ changed }) => {
+      const { systemId } = packaged.deployment;
+      const key = { systemId, ...service, ...changed };
+      await expect(async () =>
+        packaged.RESERVATIONS.awaitServiceStartup(key),
+      ).rejects.toThrow(
+        'ServiceVersionRepo must belong to this System and owner release',
+      );
+    },
+  );
+});
+
+// 1. Hold Alice’s continuation with Bob queued. 2. Interrupt execution before patch acceptance.
+// 3. Lose Bob’s acknowledgement and recover both builds. 4. Replay on a cold alarm.
+// 5. Block retirement during active reads, then enforce read and replay limits.
+it('retains a live Service build for in-flight work while queued work starts on its accepted patch', async () => {
+  await using artifacts = await mkdtempDisposable(
+    join(resolveDir, '.artifacts-'),
+  );
+  const directory = artifacts.path;
+  const ownerModule = join(directory, 'owner.mjs');
+  await copyFile(join(resolveDir, 'owner.mjs'), ownerModule);
+  async function buildArtifact(name: string, patched: boolean) {
+    const { outputFiles } = await build({
+      entryPoints: [join(resolveDir, 'bookings.mjs')],
+      write: false,
+      bundle: true,
+      packages: 'external',
+      format: 'esm',
+      target: 'es2022',
+      minifySyntax: true,
+      define: { 'globalThis.PATCHED': String(patched) },
+      external: ['cloudflare:*'],
+    });
+    const code = outputFiles[0]!.contents;
+    await writeFile(join(directory, name), code);
+    return createHash('sha256').update(code).digest('hex');
+  }
+  const first = await buildArtifact('original.mjs', false);
+  const second = await buildArtifact('patched.mjs', true);
+  expect(first).not.toBe(second);
+  const specModule = join(directory, 'spec.mjs');
+  await writeFile(
+    specModule,
     `
     import * as sdk from '@zerospin/sdk';
     import { makeQueryDbVersion, prepareReadQuery } from '@zerospin/core/models/make/makeQueryDbVersion';
-    import { inventory, reservations, reservation, hold } from 'original-artifact';
+    import { inventory, reservations, reservation, hold } from './original.mjs';
     const spec = sdk.makeSystemSpec({ system: sdk.makeSystem({
       name: 'compatible-patch', aggregates: {}, services: {
         reservations: { releases: { 1: reservations }},
@@ -302,59 +364,49 @@ it('retains a live Service build for in-flight work while queued work starts on 
       query: prepareReadQuery(makeQueryDbVersion({ models: { reservation } }).findMany(reservation)).request,
     }); } };
   `,
-    baseline,
   );
+  const sqlite = (className: string) => ({ className, useSQLite: true });
+  const root = { SYSTEM_REPO: sqlite('SystemRepo') };
   const compiler = new Miniflare(
-    convertV4MiniflareOptions({
-      workers: [
-        {
-          ...common,
-          name: 'stable',
-          script: specSource,
-          durableObjects: {
-            SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
-          },
-        },
-      ],
-    }),
+    workerOptions([
+      {
+        name: 'stable',
+        script: await bundle(specModule),
+        durableObjects: root,
+      },
+    ]),
   );
-  const definitions = await (async () => {
-    try {
-      return await (
-        await compiler.dispatchFetch('https://build.invalid')
-      ).json();
-    } finally {
-      await compiler.dispose();
-    }
-  })();
-  const { spec, reservationTable, holdTable, systemId } = definitions;
-  const ownerSource = await readFile(new URL('owner.mjs', fixture), 'utf8');
-  const original = await bundle(ownerSource, {
-    ...baseline,
-    'retained-builds': `import { reservations } from 'original-artifact'; export const retained = { "${first.id}": reservations };`,
-  });
-  const patched = await bundle(ownerSource, {
-    ...baseline,
-    'patched-artifact': second.code,
-    'retained-builds': `
-      import { reservations as first } from 'original-artifact';
-      import { reservations as second } from 'patched-artifact';
-      export const retained = { "${first.id}": first, "${second.id}": second };
-    `,
-  });
-  expect(original).not.toContain(second.id);
+  const { spec, reservationTable, holdTable, systemId, query } = await compiler
+    .dispatchFetch('https://build.invalid')
+    .then((response: Response) => response.json())
+    .finally(() => compiler.dispose());
+
+  // The second bundle imports the original artifact without rebuilding it.
+  const retained = join(directory, 'retained.mjs');
+  const originalImport =
+    "import { reservations as first } from './original.mjs';";
+  await writeFile(
+    retained,
+    `${originalImport} export const retained = { "${first}": first };`,
+  );
+  const original = await bundle(ownerModule);
+  await writeFile(
+    retained,
+    `
+    ${originalImport}
+    import { reservations as second } from './patched.mjs';
+    export const retained = { "${first}": first, "${second}": second };
+  `,
+  );
+  const patched = await bundle(ownerModule);
+  expect(original).not.toContain(second);
   const pins = [service, inventory].map(release => ({
     systemId,
     release,
     versionId: release.serviceName + '-upload-1',
     specHash: spec.hash,
   }));
-  const physical = { systemId, specHash: spec.hash };
-  const root = {
-    SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
-    SERVICE_CHAIN: { className: 'ServiceChain', useSQLite: true },
-  };
-  const storage = await mkdtemp(
+  await using storage = await mkdtempDisposable(
     join(await realpath(tmpdir()), 'zerospin-compatible-patch-'),
   );
   let startThrough = 1;
@@ -384,21 +436,20 @@ it('retains a live Service build for in-flight work while queued work starts on 
     }
     return new Response(null, { status: 204 });
   };
+  const shared = {
+    ZEROSPIN_SYSTEM_NAME: spec.systemName,
+    ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
+    ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
+  };
   const stable = {
-    ...common,
     name: 'stable',
-    script: await bundle(
-      await readFile(new URL('stable.mjs', fixture), 'utf8'),
-    ),
-    durableObjects: root,
+    script: await bundle(join(resolveDir, 'stable.mjs')),
+    durableObjects: { ...root, SERVICE_CHAIN: sqlite('ServiceChain') },
     bindings: {
-      ZEROSPIN_SYSTEM_NAME: spec.systemName,
-      ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
-      ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
+      ...shared,
       ZEROSPIN_VERSION_METADATA: { id: 'stable' },
       ZEROSPIN_HOSTED_SERVICE_BUILDS: true,
       SNAPSHOT: { spec, ownerReleases: pins },
-      RESERVATION_TABLE: reservationTable,
     },
     serviceBindings: {
       FAULTS: faults,
@@ -408,29 +459,17 @@ it('retains a live Service build for in-flight work while queued work starts on 
     },
   };
   const owners = pins.map(pin => ({
-    ...common,
     name: pin.release.serviceName,
     script: original,
     durableObjects: {
-      SERVICE_VERSION_REPO: {
-        className: 'ServiceVersionRepo',
-        useSQLite: true,
-      },
-      SERVICE_VERSION_CHAIN: {
-        className: 'ServiceVersionChain',
-        useSQLite: true,
-      },
-      SERVICE_VERSION_ARCHIVE: {
-        className: 'ServiceVersionArchive',
-        useSQLite: true,
-      },
+      SERVICE_VERSION_REPO: sqlite('ServiceVersionRepo'),
+      SERVICE_VERSION_CHAIN: sqlite('ServiceVersionChain'),
+      SERVICE_VERSION_ARCHIVE: sqlite('ServiceVersionArchive'),
     },
     bindings: {
+      ...shared,
       ZEROSPIN_OWNER_RELEASE: pin.release,
       ZEROSPIN_VERSION_METADATA: { id: pin.versionId },
-      ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
-      ZEROSPIN_SYSTEM_NAME: spec.systemName,
-      ZEROSPIN_SYSTEM_SPEC_HASH: spec.hash,
       FAIL_BOOKING: true,
     },
     serviceBindings: {
@@ -450,13 +489,12 @@ it('retains a live Service build for in-flight work while queued work starts on 
         : {}),
     },
   }));
-  const options = () =>
-    convertV4MiniflareOptions({
-      resourcePersistencePath: storage,
-      workers: [stable, ...owners],
-    });
+  const reservations = owners[0]!;
+  const options = (...additional: object[]) =>
+    workerOptions([stable, ...owners, ...additional], storage.path);
   let flare = new Miniflare(options());
   const bindings = () => flare.getBindings('stable');
+  const table = { tableName: reservationTable };
   const catalog = async () =>
     (await bindings()).SYSTEM_REPO.getByName('system');
   const chain = async (name = 'reservations') =>
@@ -467,168 +505,165 @@ it('retains a live Service build for in-flight work while queued work starts on 
     );
   const probe = async () =>
     (await bindings()).RESERVATIONS.getOwnerReleaseDeclaration();
-  const assignment = async (serviceIndex: number) =>
-    (
-      await (
-        await catalog()
-      ).getServiceExecutionBuild({ ...service, serviceIndex })
-    ).result.success;
-  const admit = async (id: string) => {
-    const response = await flare.dispatchFetch(customerUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ reservationId: id, checkIn: 1000, nights: 2 }),
-    });
-    const admission = await response.json();
-    expect(admission).toMatchObject({ _tag: 'Success' });
-    return admission.success.serviceIndex;
+  const projectionName = `svr_${systemId}/reservations/1`;
+  const repoId = async (worker: string) => {
+    const { SERVICE_VERSION_REPO } = await flare.getBindings(worker);
+    return (await SERVICE_VERSION_REPO.idFromName(projectionName)).toString();
   };
-  const rows = async () =>
-    (await (await flare.dispatchFetch(customerUrl, { headers })).json()).success
-      .rows;
+  const assignment = async (serviceIndex: number) => {
+    const db = await catalog();
+    return (await db.getServiceExecutionBuild({ ...service, serviceIndex }))
+      .result.success;
+  };
+  const rows = async () => {
+    const { RESERVATIONS } = await bindings();
+    const { result } = await RESERVATIONS.getServiceVersionRepoTableRows(
+      { systemId, ...service },
+      table,
+    );
+    return result.success.rows;
+  };
+  const registrations = async (repoType: string) => {
+    const db = await catalog();
+    return (await db.getRepoRegistrations({ repoType })).result.success;
+  };
   const holds = async () =>
     (await (await repo('inventory')).getRepoTableRows({ tableName: holdTable }))
       .result.success.rows;
   const poll = { timeout: 15000, interval: 100 };
 
   try {
-    const { identity: one, releaseSpec: originalDeclaration } = await probe();
+    // 1. Alice starts on the original build before the remaining commands queue.
+    const { identity: originalIdentity, releaseSpec: originalDeclaration } =
+      await probe();
     const retiredRoute = await (
       await bindings()
     ).RESERVATIONS.fetch('https://executor.invalid/__zerospin/owner-release');
     expect(retiredRoute.status).toBe(404);
-    expect(one).toEqual({
-      ...physical,
-      release: service,
-      versionId: pins[0]!.versionId,
+    expect(originalIdentity).toEqual(pins[0]);
+    const initial = await catalog();
+    const registration = await initial.registerSystemSpec({
+      spec,
+      ownerReleases: pins,
     });
-    expect(
-      (
-        await (
-          await catalog()
-        ).registerSystemSpec({ spec, ownerReleases: pins })
-      ).result._tag,
-    ).toBe('Success');
-    expect(
-      (
-        await (
-          await catalog()
-        ).acceptServiceBuild({
-          ...service,
-          specHash: spec.hash,
-          buildId: first.id,
-          previousBuildId: null,
-        })
-      ).result.success,
-    ).toBe(first.id);
-    expect(await admit('rsv_alice')).toBe(1);
+    expect(registration.result._tag).toBe('Success');
+    const accepted = await initial.acceptServiceBuild({
+      ...service,
+      specHash: spec.hash,
+      buildId: first,
+      previousBuildId: null,
+    });
+    expect(accepted.result.success).toBe(first);
+    const bookings = await chain();
+    const book = {
+      kind: 'system',
+      ...service,
+      commandName: 'Book',
+      contractVersion: 1,
+    };
+    const stay = { checkIn: 1000, nights: 2 };
+    const alice = await bookings.admitDirectSystemCommand({
+      command: {
+        ...book,
+        payload: JSON.stringify({ ...stay, reservationId: 'rsv_alice' }),
+      },
+    });
+    expect(alice.result.success.serviceIndex).toBe(1);
     await expect.poll(holds, poll).toHaveLength(1);
     await expect.poll(() => heldReplies, poll).toBeGreaterThan(0);
-    expect(await rows()).toEqual([
-      expect.objectContaining({
-        id: 'rsv_alice',
-        expiresAt: 7201000,
-        bookedBy: 'original',
-        mappedBy: 'pending',
-      }),
-    ]);
-    // One ordered Chain. Admit the staging write ahead of Bob so it can start first.
-    expect(await admit('rsv_staging')).toBe(2);
-    expect(await admit('rsv_rollback')).toBe(3);
-    expect(await admit('rsv_bob')).toBe(4);
+    const originalBooking = { expiresAt: 7201000, bookedBy: 'original' };
+    const aliceRow = { ...originalBooking, id: 'rsv_alice' };
+    expect(await rows()).toMatchObject([{ ...aliceRow, mappedBy: 'pending' }]);
+    const queue = ['rsv_staging', 'rsv_rollback', 'rsv_bob'];
+    for (const [index, reservationId] of queue.entries()) {
+      const { result } = await bookings.admitDirectSystemCommand({
+        command: {
+          ...book,
+          payload: JSON.stringify({ ...stay, reservationId }),
+        },
+      });
+      expect(result.success.serviceIndex).toBe(index + 2);
+    }
     expect(await assignment(4)).toBeNull();
-    const ns = (await flare.getBindings('reservations')).SERVICE_VERSION_REPO;
-    const repoId = (
-      await ns.idFromName(`svr_${systemId}/reservations/1`)
-    ).toString();
-
-    owners[0]!.script = patched;
-    owners[0]!.bindings.ZEROSPIN_VERSION_METADATA = {
+    const bob = { serviceIndex: 4 };
+    const admitted = (await bookings.getServiceCommand(bob)).result.success;
+    const canonicalId = await repoId('reservations');
+    // 2. The new upload still executes the accepted original until publication.
+    reservations.script = patched;
+    reservations.bindings.ZEROSPIN_VERSION_METADATA = {
       id: 'reservations-upload-2',
     };
     await flare.setOptions(options());
-    const { identity: two, releaseSpec: patchedDeclaration } = await probe();
+    const { identity: patchedIdentity, releaseSpec: patchedDeclaration } =
+      await probe();
     expect(patchedDeclaration).toEqual(originalDeclaration);
-    expect(two).toEqual({
-      ...physical,
-      release: service,
+    expect(patchedIdentity).toEqual({
+      ...pins[0],
       versionId: 'reservations-upload-2',
     });
-    expect(
-      (
-        await (
-          await flare.getBindings('reservations')
-        ).SERVICE_VERSION_REPO.idFromName(`svr_${systemId}/reservations/1`)
-      ).toString(),
-    ).toBe(repoId);
+    expect(await repoId('reservations')).toBe(canonicalId);
     expect(await rows()).toHaveLength(1);
     startThrough = 3;
-    await (await chain()).executeCommandsThrough(2);
-    await expect.poll(rows, poll).toContainEqual(
-      expect.objectContaining({
-        id: 'rsv_staging',
-        expiresAt: 7201000,
-        bookedBy: 'original',
-      }),
-    );
-    const failed = await (await chain()).executeCommandsThrough(3);
-    expect(failed.result._tag).toBe('Failure');
-    expect(await assignment(3)).toBe(first.id);
-    expect(await rows()).toHaveLength(2);
+    const staged = await chain();
+    await staged.executeCommandsThrough(2);
+    await expect
+      .poll(rows, poll)
+      .toContainEqual(
+        expect.objectContaining({ ...originalBooking, id: 'rsv_staging' }),
+      );
+    const beforeRollback = await rows();
+    const failed = await staged.executeCommandsThrough(3);
+    expect(failed.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-original-execution-defect' },
+    });
+    expect(await assignment(3)).toBe(first);
+    expect(beforeRollback).toHaveLength(2);
+    expect(await rows()).toEqual(beforeRollback);
     expect(await assignment(4)).toBeNull();
 
     const publish = {
       ...service,
-      specHash: two.specHash,
-      buildId: second.id,
-      previousBuildId: first.id,
+      specHash: patchedIdentity.specHash,
+      buildId: second,
+      previousBuildId: first,
     };
-    expect(
-      (await (await catalog()).acceptServiceBuild(publish)).result.success,
-    ).toBe(second.id);
-    expect(
-      (await (await catalog()).acceptServiceBuild(publish)).result.success,
-    ).toBe(second.id);
+    const db = await catalog();
+    expect((await db.acceptServiceBuild(publish)).result.success).toBe(second);
+    expect((await db.acceptServiceBuild(publish)).result.success).toBe(second);
     await flare.dispose();
-    owners[0]!.bindings.FAIL_BOOKING = false;
+    reservations.bindings.FAIL_BOOKING = false;
     startThrough = Number.MAX_SAFE_INTEGER;
     flare = new Miniflare(options());
-    // Owner history publishes independently of the lost Chain acknowledgement.
+    // 3. Owner history publishes independently of the lost Chain acknowledgement.
     await expect.poll(() => lostAcks, poll).toBeGreaterThan(0);
     const history = (
       await flare.getBindings('reservations')
     ).SERVICE_VERSION_CHAIN.getByName(`svc_${systemId}/reservations/1`);
     const committed = async () =>
-      (await history.getEvaluatedCommand({ serviceIndex: 4 })).result;
-    await expect
-      .poll(committed, poll)
-      .toMatchObject({ _tag: 'Success', success: { serviceIndex: 4 } });
-    const bob = await committed();
-    expect(bob).toMatchObject({
-      _tag: 'Success',
-      success: { serviceIndex: 4, outcome: { result: { _tag: 'Success' } } },
+      (await history.getEvaluatedCommand(bob)).result.success;
+    await expect.poll(committed, poll).toMatchObject({
+      ...bob,
+      id: admitted.id,
+      outcome: { result: { _tag: 'Success' } },
     });
-    expect(
-      (await (await chain()).getServiceCommand({ serviceIndex: 4 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { id: bob.success.id, outcome: null },
+    const evaluated = await committed();
+    const pending = await (await chain()).getServiceCommand(bob);
+    expect(pending.result.success).toMatchObject({
+      id: evaluated.id,
+      outcome: null,
     });
-    expect(await assignment(4)).toBe(second.id);
-    expect(await rows()).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: 'rsv_rollback',
-          bookedBy: 'original',
-          expiresAt: 7201000,
-        }),
-        expect.objectContaining({
-          id: 'rsv_bob',
-          bookedBy: 'corrected',
-          expiresAt: 172801000,
-        }),
-      ]),
+    expect(await assignment(4)).toBe(second);
+    const corrected = {
+      id: 'rsv_bob',
+      bookedBy: 'corrected',
+      expiresAt: 172801000,
+    };
+    const afterPatch = await rows();
+    expect(afterPatch).toContainEqual(
+      expect.objectContaining({ ...originalBooking, id: 'rsv_rollback' }),
     );
+    expect(afterPatch).toContainEqual(expect.objectContaining(corrected));
 
     await flare.dispose();
     dropAck = false;
@@ -638,87 +673,58 @@ it('retains a live Service build for in-flight work while queued work starts on 
     expect((await source.executeCommandsThrough(4)).result._tag).toBe(
       'Success',
     );
-    expect(
-      (await source.getServiceCommand({ serviceIndex: 4 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { id: bob.success.id, outcome: bob.success.outcome },
+    const finalized = await source.getServiceCommand(bob);
+    expect(finalized.result.success).toMatchObject({
+      id: evaluated.id,
+      outcome: evaluated.outcome,
     });
-    expect(
-      (
-        await (
-          await repo('reservations')
-        ).awaitEvaluatedCommand({ serviceIndex: 4 })
-      ).result,
-    ).toEqual(bob);
-    await expect.poll(rows, poll).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: 'rsv_alice',
-          bookedBy: 'original',
-          mappedBy: 'original',
-        }),
-        expect.objectContaining({
-          id: 'rsv_bob',
-          bookedBy: 'corrected',
-          mappedBy: 'corrected',
-        }),
-      ]),
+    const current = await repo('reservations');
+    expect((await current.awaitEvaluatedCommand(bob)).result.success).toEqual(
+      evaluated,
     );
-    expect(await rows()).toHaveLength(4);
+    await expect
+      .poll(rows, poll)
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ ...aliceRow, mappedBy: 'original' }),
+          expect.objectContaining({ ...corrected, mappedBy: 'corrected' }),
+        ]),
+      );
+    const publishedRows = await rows();
+    expect(publishedRows).toHaveLength(4);
     expect(await holds()).toHaveLength(2);
     const writable = await flare.getBindings('reservations');
     expect(writable.SYSTEM_REPO).toBeUndefined();
     expect(writable.SERVICE_CHAIN).toBeUndefined();
-    const archiveRegistrations = await (
-      await catalog()
-    ).getRepoRegistrations({
-      repoType: 'ServiceVersionArchive',
-    });
-    expect(archiveRegistrations.result.success).toContainEqual(
+    expect(await registrations('ServiceVersionArchive')).toContainEqual(
       expect.objectContaining({ repoName: `sva_${systemId}/reservations/1/1` }),
     );
-    expect(
-      (await source.getServiceCommand({ serviceIndex: 5 })).result.success
-        .commandName,
-    ).toBe('completeBooking');
-    expect(
-      (await source.getServiceCommand({ serviceIndex: 6 })).result.success
-        .commandName,
-    ).toBe('completeBooking');
+    for (const serviceIndex of [5, 6]) {
+      const { result } = await source.getServiceCommand({ serviceIndex });
+      expect(result.success.commandName).toBe('completeBooking');
+    }
     expect(
       (await source.getServiceCommand({ serviceIndex: 7 })).result.success,
     ).toBeNull();
+    const stock = await chain('inventory');
     expect(
-      (await (await chain('inventory')).getServiceCommand({ serviceIndex: 3 }))
-        .result.success,
+      (await stock.getServiceCommand({ serviceIndex: 3 })).result.success,
     ).toBeNull();
 
-    // A separately named projection has only its own namespace, release-local retained
-    // history and a platform-scoped issuer. No StableWorker route can wake this object.
-    const publishedRows = (
-      await (
-        await repo('reservations')
-      ).getRepoTableRows({ tableName: reservationTable })
-    ).result.success.rows;
+    // 4. The cold projection has a separate namespace and a read-only replay issuer.
     const replayScope = { systemId, ...service, throughIndex: 0 };
     let alarmReceipts = 0;
     const projection = {
-      ...common,
       name: 'cold-reservations',
       script: patched,
       durableObjects: {
-        SERVICE_VERSION_REPO: {
-          className: 'ServiceVersionRepo',
-          useSQLite: true,
-        },
+        SERVICE_VERSION_REPO: sqlite('ServiceVersionRepo'),
         SERVICE_VERSION_CHAIN: {
-          className: 'ServiceVersionChain',
+          ...sqlite('ServiceVersionChain'),
           scriptName: 'reservations',
-          useSQLite: true,
         },
       },
-      bindings: owners[0]!.bindings,
+      bindings: reservations.bindings,
       serviceBindings: {
         ZEROSPIN_HOSTED_RELEASE_RPC: {
           name: 'stable',
@@ -731,34 +737,22 @@ it('retains a live Service build for in-flight work while queued work starts on 
         },
       },
     };
-    const withProjection = () =>
-      convertV4MiniflareOptions({
-        resourcePersistencePath: storage,
-        workers: [stable, ...owners, projection],
-      });
     await flare.dispose();
-    flare = new Miniflare(withProjection());
-    const projectionName = 'svr_' + systemId + '/reservations/1';
+    flare = new Miniflare(options(projection));
     const cold = (
       await flare.getBindings('cold-reservations')
     ).SERVICE_VERSION_REPO.getByName(projectionName);
-    expect(
-      (await cold.getRepoTableRows({ tableName: reservationTable })).result
-        .success.rows,
-    ).toEqual([]);
-    const registrations = () =>
-      catalog().then(db =>
-        db.getRepoRegistrations({ repoType: 'ServiceVersionRepo' }),
-      );
+    expect((await cold.getRepoTableRows(table)).result.success.rows).toEqual(
+      [],
+    );
     const originalRegistration = expect.objectContaining({
       repoName: projectionName,
       tableNames: expect.arrayContaining([reservationTable]),
     });
-    expect((await registrations()).result.success).toContainEqual(
+    expect(await registrations('ServiceVersionRepo')).toContainEqual(
       originalRegistration,
     );
-    // Other deployments can register the same logical repoName during recovery.
-    // Only the cold projection has the read-only issuer observed by this counter.
+    // The issuer distinguishes the cold projection from other registrations under this name.
     const coldRegistrations = async () =>
       (
         await flare.getBindings('cold-reservations')
@@ -767,40 +761,37 @@ it('retains a live Service build for in-flight work while queued work starts on 
     await cold.scheduleAlarmForProof(Date.now() + 2500);
     await flare.dispose();
 
-    // Only the alarm can signal the observer. Registration and bounded replay finish
-    // inside the actual Repo's startup gate before its native recovery handler returns.
+    // Only the alarm signals the observer after registration and bounded replay.
     expect(alarmReceipts).toBe(0);
     replayScope.throughIndex = 6;
-    flare = new Miniflare(withProjection());
+    flare = new Miniflare(options(projection));
     await flare.ready;
     await expect.poll(() => alarmReceipts, poll).toBeGreaterThan(0);
     expect(await coldRegistrations()).toBeGreaterThan(0);
-    expect((await registrations()).result.success).toContainEqual(
+    expect(await registrations('ServiceVersionRepo')).toContainEqual(
       originalRegistration,
     );
     const scoped = await flare.getBindings('cold-reservations');
     const recovered = scoped.SERVICE_VERSION_REPO.getByName(projectionName);
     expect(
-      (await recovered.getRepoTableRows({ tableName: reservationTable })).result
-        .success.rows,
+      (await recovered.getRepoTableRows(table)).result.success.rows,
     ).toEqual(publishedRows);
     expect(scoped.SYSTEM_REPO).toBeUndefined();
     expect(scoped.SERVICE_CHAIN).toBeUndefined();
     const canonical = await repo('reservations');
-    const coldId = (
-      await scoped.SERVICE_VERSION_REPO.idFromName(projectionName)
-    ).toString();
-    expect(coldId).not.toBe(repoId);
+    const coldId = await repoId('cold-reservations');
+    expect(coldId).not.toBe(canonicalId);
+    // 5. Both projections must finish reading before retirement.
     holdReadGrants = true;
     const reads = Promise.all([
-      canonical.executeServiceQuery(definitions.query),
-      recovered.executeServiceQuery(definitions.query),
+      canonical.executeServiceQuery(query),
+      recovered.executeServiceQuery(query),
     ]);
     const systemRepo = await catalog();
     try {
       await expect
         .poll(() => heldReadGrants, poll)
-        .toEqual(new Set([repoId, coldId]));
+        .toEqual(new Set([canonicalId, coldId]));
       const { result } = await systemRepo.retireRelease(service);
       const owner = {
         release: service,
@@ -816,7 +807,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
           blockers: expect.arrayContaining([
             {
               ...owner,
-              durableObjectId: repoId,
+              durableObjectId: canonicalId,
               status: 'active',
               reads: [{ method: 'executeServiceQuery', count: 1 }],
             },
@@ -837,7 +828,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     });
     for (const projection of [canonical, recovered]) {
       expect(
-        (await projection.executeServiceQuery(definitions.query)).result,
+        (await projection.executeServiceQuery(query)).result,
       ).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'owner-release-retired' },
@@ -847,9 +838,9 @@ it('retains a live Service build for in-flight work while queued work starts on 
       systemId,
       serviceName: 'reservations',
     });
-    await expect(
-      Promise.resolve().then(() => subscriber.subscribe(7)),
-    ).rejects.toThrow('Page outside release replay boundary');
+    await expect(async () => subscriber.subscribe(7)).rejects.toThrow(
+      'Page outside release replay boundary',
+    );
     const capability = await scoped.ZEROSPIN_HOSTED_RELEASE_RPC.getReleaseRpc({
       systemId: 'other',
       serviceName: 'inventory',
@@ -858,52 +849,44 @@ it('retains a live Service build for in-flight work while queued work starts on 
     expect(page.result.success.rows).toMatchObject([
       { serviceName: 'reservations', serviceIndex: 1 },
     ]);
-    await expect(
-      Promise.resolve().then(() => capability.readReplayPage(0, 7)),
-    ).rejects.toThrow('Page outside release replay boundary');
-    await expect(
-      Promise.resolve().then(() => capability.registerSystemSpec({ spec })),
-    ).rejects.toThrow();
+    await expect(async () => capability.readReplayPage(0, 7)).rejects.toThrow(
+      'Page outside release replay boundary',
+    );
+    await expect(async () =>
+      capability.registerSystemSpec({ spec }),
+    ).rejects.toThrow('registerSystemSpec');
   } finally {
     await flare.dispose();
-    await rm(storage, { recursive: true, force: true });
   }
 }, 90000);
 
-it('compiles only the selected initializer through shared-module and barrel exports', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'zerospin-selected-agent-'));
-  try {
-    const source = join(directory, 'agents.mjs');
-    const entrypoint = join(directory, 'worker.mjs');
-    await writeFile(
-      source,
-      [
-        'export const previous = globalThis.declareRelease("inactive release initializer");',
-        'export const active = globalThis.declareRelease("active release initializer");',
-      ].join('\n'),
-    );
-    const barrel = join(directory, 'barrel.mjs');
-    await writeFile(
-      join(directory, 'index.mjs'),
-      'export * from "./agents.mjs";',
-    );
-    await writeFile(
-      barrel,
-      'import { previous } from "./index.mjs"; export { previous as first }; export { active as current } from "./index.mjs";',
-    );
-    await writeFile(entrypoint, 'export { current } from "./barrel.mjs";');
-    const javascript = await compileWorker({
-      projectDirectory: directory,
-      entrypoint,
-      workerName: 'selected-agent',
-      agentSources: ['current', 'first'].map(exportName => ({
-        modulePath: barrel,
-        exportName,
-      })),
-    });
-    expect(javascript).toContain('active release initializer');
-    expect(javascript).not.toContain('inactive release initializer');
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+it('isolates the two Agent Workers when their declarations share a module and barrel exports', async () => {
+  await using workspace = await mkdtempDisposable(
+    join(tmpdir(), 'zerospin-selected-agent-'),
+  );
+  const directory = workspace.path;
+  await writeModules(directory, {
+    'agents.mjs': `
+      export const reminders = globalThis.declareRelease("reminders initializer");
+      export const expiry = globalThis.declareRelease("expiry initializer");
+    `,
+    'index.mjs': 'export * from "./agents.mjs";',
+    'barrel.mjs': `
+      import { reminders } from "./index.mjs";
+      export { reminders as remindersV2 };
+      export { expiry as expiryV3 } from "./index.mjs";
+    `,
+    'worker.mjs': 'export { expiryV3 } from "./barrel.mjs";',
+  });
+  const javascript = await compileWorker({
+    projectDirectory: directory,
+    entrypoint: join(directory, 'worker.mjs'),
+    workerName: 'selected-agent',
+    agentSources: ['expiryV3', 'remindersV2'].map(exportName => ({
+      modulePath: join(directory, 'barrel.mjs'),
+      exportName,
+    })),
+  });
+  expect(javascript).toContain('expiry initializer');
+  expect(javascript).not.toContain('reminders initializer');
 });

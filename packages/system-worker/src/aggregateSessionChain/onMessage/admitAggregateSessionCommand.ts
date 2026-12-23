@@ -49,7 +49,9 @@ export const admitAggregateSessionCommand = makeFn(
   const chains = yield* AggregateChains;
   const chain = yield* chains.getRepo({ key });
   const acknowledgements = yield* Effect.promise(() =>
-    chain.admitFromAggregateNode({ commands: [command] }),
+    chain.admitFromAggregateNode({
+      commands: [command],
+    }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   const acknowledgement = acknowledgements[0];
   if (acknowledgements.length !== 1 || acknowledgement === undefined) {

@@ -1,5 +1,10 @@
 # Zerospin
 
+Start with the [Handbook](docs/content/handbook/overview.md) for System concepts
+and runtime workflows, the [quickstart](docs/content/guides/quickstart.md)
+for a runnable example, or the [SDK reference](docs/content/reference/sdk.md)
+for public declarations. See [the docs app](docs/README.md) for local preview.
+
 ## Vendor
 
 `vendor/` contains external repositories vendored with `git subtree`. Consumer
@@ -10,7 +15,7 @@ origin of record is this README:
 | `vendor/effect` | `https://github.com/Effect-TS/effect.git` | `main` |
 
 Shared code-shape guidance is provided by the globally installed `$use-morgs32-wiki-patterns`
-skill. `wiki/` is first-party Zerospin-domain guidance (not a subtree).
+skill. [Contributor guidance](AGENTS.md) covers Zerospin-specific rules.
 
 ## Structure
 
@@ -132,8 +137,13 @@ then commit them together.
 On a push to `main`, GitHub Actions tests each commit that introduces a
 group version and retains that commit's tarballs and SHA-512 integrities
 in the CI run. After required CI passes, it uploads the exact tarballs under
-the reusable `alpha-pending` tag. In an empty project it installs the exact SDK and CLI from
-public npm, imports `makeSystem` and runs the installed `zerospin --help`.
+the reusable `alpha-pending` tag. It downloads every package from the tarball
+URL advertised by npm and checks the bytes against the retained SHA-512
+integrity. If a version or tarball is still unavailable, CI waits 30 seconds
+between retries, up to 30 times. An integrity mismatch stops verification
+immediately. Once every download passes, CI installs the exact SDK and CLI
+from public npm in an empty project, imports `makeSystem` and runs the
+installed `zerospin --help`.
 Successful verification enables the serialized promotion job. npm updates
 one package at a time. The job reads all `alpha` tags before changing any
 and confirms them afterward. Each new release reuses `alpha-pending`.
@@ -338,8 +348,8 @@ origins on the shared port-443 proxy. Earlier-origin browser stores remain
 untouched; this hard cutover performs no browser-data migration.
 
 The [developer documentation](https://docs.zerospin.localhost/) runs in
-[the docs app](docs/README.md), with articles in `docs/content/`. Runtime
-implementation workflows live in [wiki/architecture](wiki/architecture/AuthoredSystem.md).
+[the docs app](docs/README.md), with articles in `docs/content/`. Follow [a command through the runtime](docs/content/handbook/command-lifecycle.md)
+or start with [the Handbook](docs/content/handbook/overview.md).
 Run package and example tasks through Nx, for example `pnpm nx run docs:dev`,
 `pnpm nx run shopping:dev` or `pnpm nx run tic-tac-toe:ts`.
 
@@ -404,9 +414,8 @@ Export runs outside domain SQL, with a bounded lifetime. Diagnostic conversion,
 credentials, transport and cleanup failures preserve the original domain result
 and complete Cause. A transport response does not prove provider persistence or
 indexing. Diagnostics have no SQLite fallback. Actor authentication, claims
-validation and authorization run without durable audit writes. The retired
-SystemLogRepo audit is not replaced by an equivalent hosted durability guarantee;
-[ADR 017](wiki/adrs/017-admission-without-durable-audit.md) records that decision.
+validation and authorization run without durable audit writes. Optional telemetry
+provides diagnostics without guaranteeing an audit record for each attempt.
 
 ### Local telemetry
 
@@ -478,45 +487,16 @@ function BackendErrorReference({ error }: { error: unknown }) {
 }
 ```
 
-## Browser persistence reset
+## Storage recovery and rollout
 
-Plan 056 starts a new browser-persistence epoch. If Zerospin reports
-`browser-persistence-reset-required`, close every Zerospin page for that origin
-and confirm its Zerospin SharedWorker has stopped. Then run this in DevTools for
-that same origin:
+An offline browser can hold the only copy of a pending command. Preserve
+the journal and the database while investigating. Check the
+[connected session recovery procedure](docs/content/handbook/failures-and-recovery.md#connected-session-recovery)
+and [Node upgrade policy](docs/content/reference/browser.md#connected-browser-storage-upgrades)
+before considering a reset.
 
-```js
-for (const { name } of await indexedDB.databases()) {
-  if (
-    name?.startsWith('/zerospin/') ||
-    name?.startsWith('zerospin/') ||
-    name?.startsWith('zerospin:')
-  ) {
-    await new Promise((resolve, reject) => {
-      const request = indexedDB.deleteDatabase(name);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
-      request.onblocked = () =>
-        reject(new Error(`Close every old Zerospin page and worker: ${name}`));
-    });
-  }
-}
-
-for (const key of Object.keys(localStorage)) {
-  if (key.startsWith('zerospin:')) localStorage.removeItem(key);
-}
-```
-
-Reload and authenticate again. This deletes only origin-local IndexedDB
-databases whose names begin with `/zerospin/`, `zerospin/` or `zerospin:`
-(including discovery databases), and `localStorage` keys beginning with `zerospin:`. It does not reset remote/server state or unrelated origin
-storage.
-
-## Production Durable Object cutover
-
-The first deployment that consolidates lifecycle state into
-`SystemRepo(systemId)` requires a fresh remote Worker lifecycle. Reset the
-existing pre-cutover Worker or deploy under a new Worker name before running
-`zerospin deploy`. `--clean` starts a detached, predecessor-free
-generation inside SystemRepo; it does not reset Cloudflare's Durable Object
-class-migration history.
+For a deployment that changes Durable Object storage, follow the
+[read-only preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout).
+Local development cleanup has no effect on a deployed Worker's class
+migration history. Changing Worker identity, replacing storage and resetting
+data each require an explicit decision.

@@ -44,43 +44,70 @@ Its type-only exports include `IAggregateId`, `IInferResource`, `IInferCommandPa
 
 These six functions are exported by both `@zerospin/sdk/browser` and `@zerospin/react`:
 
-| Export                            | Inputs                               | Return and boundary                                                                                                             |
-| --------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `stageAggregateSessionCommand`    | `{ session, contractName, payload }` | Synchronous `IResult` containing the ID-less Session submission and typed `stagingOutcome.result`; success commits tab optimism |
-| `validateAggregateSessionCommand` | Same inputs                          | Synchronous `IResult<void, ...>`; evaluates guard/program without retention, writes, or consuming real command/resource IDs     |
-| `makeAggregateSessionModelId`     | `{ session, model }`                 | Typed prefixed resource ID, synchronously generated through the initialized session                                             |
-| `stageServiceSessionCommand`      | `{ session, contractName, payload }` | `IResult<...>`; synchronously commits the local journal and optimism before background handoff                                  |
-| `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>`; rehearses the bound program without retaining its operations                                  |
-| `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                                                 |
+| Export                            | Inputs                               | Return and boundary                                                                               |
+| --------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `stageAggregateSessionCommand`    | `{ session, contractName, payload }` | Synchronous `IResult` with the Session submission and typed `stagingOutcome.result` on success    |
+| `validateAggregateSessionCommand` | Same inputs                          | Synchronous `IResult<void, ...>` from a rehearsal that consumes no real IDs and retains no writes |
+| `makeAggregateSessionModelId`     | `{ session, model }`                 | Typed prefixed resource ID, synchronously generated through the initialized session               |
+| `stageServiceSessionCommand`      | `{ session, contractName, payload }` | Synchronous `IResult` with the Session submission and typed `stagingOutcome.result` on success    |
+| `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>` from a rehearsal that retains no operations                      |
+| `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                   |
 
 Standalone sessions use the Aggregate helpers. Agent projections and Nodes run on the backend. Automatic Agent commands are recorded by authored callbacks and delivered by AggregateAgentNodeRepo or ServiceAgentNodeRepo to canonical command execution.
 
-Successful staging returns `sessionId`, `sessionIndex`, immutable input and `stagingOutcome`. It has no canonical `id`. Background handoff records the Node coordinates. For a connected Session, AggregateChain or ServiceChain assigns the canonical ID on first admission, and the Session keeps its optimistic overlay until a covering Node view installs. Treat canonical command IDs as opaque strings.
+Successful staging commits the original command, local changes and inverses
+in the Session replica. Read `success.sessionId`, `success.sessionIndex` and
+`success.stagingOutcome` for the local submission and its result and completion
+time. The submission preserves the input and has no canonical `id`.
+AggregateChain or ServiceChain assigns that ID on first connected admission.
+Treat command IDs as opaque strings.
 
-Validation success is a rehearsal against the present projection. It neither reserves a resource nor proves the server will admit/execute the later command. Expected validation failures remain silent; staging refusals return recognized failures and update `store.failure` without stopping the session. Unexpected defects report terminal session failures and can escape by throwing even from a synchronous validation or aggregate staging call. The browser owner retains the error and blocks execution; `SessionReady` throws the recorded error to the nearest app error boundary. This is separate from a declared `Failure` result.
+Validation rehearses the command against the current projection. It reserves
+no resources and cannot guarantee admission or execution. Expected validation
+failures remain silent. Declared staging refusals return `Failure` and update
+`store.failure` without stopping the Session. Unexpected defects can throw
+even on a synchronous call. The Session retains the terminal error, blocks
+execution and lets `SessionReady` throw the error to the nearest error boundary.
 
-Generate IDs with the actual `model` declaration, not a string `modelName`. ID helpers throw/fail through session execution when readiness is unavailable. Keep a generated ID stable across retry of an intended resource creation.
+Generate resource IDs with the actual `model` declaration. The ID helpers
+require a ready Session. Keep a generated ID stable across retries of the
+same creation.
 
-Aggregate and service staging return synchronous `IResult` values. Declared refusals return `Failure`; unexpected defects terminate the session and may throw. Local success does not guarantee worker persistence, authoritative server finalization or external completion. Read [the synchronization boundaries](/handbook/sessions-and-synchronization#know-what-success-means).
+### What survives a reload
 
-Connected commands already retained by the Node, and original commands successfully
-written to the browser journal, survive an ordinary document reload into a
-supported runtime with the same exact authored binding. Recovery belongs to the
-session; it requires no HTTP service worker, Vite plugin, or application shutdown
-protocol. Browser journal writes remain best effort, so in-memory staging success
-alone does not prove a persistent browser write succeeded. Unsaved form fields
-and unfinished uploads remain the application's responsibility.
+A browser journal write is best effort and follows the replica commit. Closing
+the document before either journal persistence or Node retention can lose an
+edit. A supported runtime can recover connected originals from either store
+under the same authenticated binding and producer. Recovery requires no
+HTTP service worker, Vite plugin or shutdown hook. An unavailable connection
+preserves work for retry. [Definitive Actor denial](/handbook/actors-and-authorization#handle-revocation-and-outages)
+retires the affected binding. Unsaved form fields and unfinished uploads remain
+the application's responsibility.
 
-AggregateNode and ServiceNode consume selected command history with
-`failure: PublicFailure | null`, selected deltas and `aggregateIndex` or
-`serviceIndex` with `dispositionChainHash`. Attached sessions receive complete
-Node views and compact applicable same-ID resolutions. An originating command's
-nonnull final position settles local optimism even when no selected rows changed
-and private `failure` is null. A null failure alone proves neither resolution
-nor canonical success. Private refusal disclosure requires the exact originating
-identity, full Actor claims, Node and session. Canonical
-`outcome: { result: Success | Failure, finalizedAt }` remains in Chain history;
-`stagingOutcome.result` remains the original local program result.
+Only an installed subscription snapshot or delta records the matching
+`nodeId`, `nodeIndex` and `pushIndex` in the Session and permits journal
+cleanup. Submission can return before or after installation. A gap or
+subscriber overflow causes a fresh snapshot with outstanding command coverage.
+An earlier snapshot that lacks an allocation cannot clear the original.
+See [staging through execution](/handbook/sessions-and-synchronization#know-what-success-means).
+
+### Read connected progress
+
+| Field                                                         | Meaning                                                                    |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `nodeState.uncertainHandoffs`                                 | Number of pending local originals still missing installed Node coordinates |
+| `nodeState.admittedThroughPushIndex`                          | Producer prefix known to have reached Chain admission                      |
+| `nodeState.outcomeIndex`                                      | Contiguous producer prefix with matching retained finals                   |
+| `aggregateIndex` or `serviceIndex` and `dispositionChainHash` | Installed selected-resource checkpoint                                     |
+
+A matching final position can resolve an original even when no selected rows
+changed. A null `failure` alone proves neither resolution nor execution success.
+The selected command carries `failure: PublicFailure | null`. Private refusal
+disclosure requires the originating identity, full Actor claims, Node and
+Session binding. AggregateVersionChain or ServiceVersionChain retains each
+release's evaluated command and its `outcome: { result: Success | Failure, finalizedAt }`.
+AggregateChain or ServiceChain independently records the original execution's
+`outcome`. The Session preserves the original `stagingOutcome.result`. See [selected history](/handbook/selected-views#from-selected-history-to-a-session).
 
 ## Session definitions
 
@@ -90,23 +117,26 @@ A definition factory validates and captures executable declarations; it does not
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker         |
 | `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `aggregateAgents` with its exact Aggregate name/version   |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `serviceAgents` with its exact Service name/version       |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `aggregates[name].agents` under the Agent name            |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `services[name].agents` under the Agent name              |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
 Concrete aggregate, service and standalone constructors receive a pure session definition, an application layer and a bundler SharedWorker URL as separate props. The application worker registers that same pure session definition with its independent execution layer and SQLite WASM asset. Each connected or standalone constructor requires `sharedWorkerUrl`: the `?sharedworker&url` import.
 
-Connected initialization opens the SharedWorker before authenticated identity discovery. The SharedWorker validates the request against its registered declaration, authenticates each attachment independently, and selects its Node database using the full claims returned with the WebSocket ticket. A new Node connection waits for actor readiness on that socket. A fresh Node installs its selected snapshot and resumes on the same socket. A retained Node resumes from its existing checkpoint with its producer and pending commands intact. Connected routing names the module SharedWorker from the complete declaration/backend request, plus the requested aggregate ID for Aggregate sessions. Its authenticated database identity remains separate from that routing name: connected storage and discovery use the complete `sessionKey`, independently of the compiled SharedWorker version. Executable artifact/version checks remain exact. Standalone keeps its existing authored storage partition.
+A connected worker verifies every attachment separately before selecting the Node.
+[Session hosts and storage](/handbook/session-hosts#open-a-connected-browser-session)
+explains identity, database ownership and resuming a saved checkpoint.
 
 Backend API URL and publishable key come from the browser Layer; publishable keys use `Redacted.make(value)`. Secret keys belong on the server.
 
+### Agent wake rules
+
 An Agent release binds one exact owner name
 and version and declares its view, ordinary contract grants and callbacks.
-Register it with `makeSystem({ aggregateAgents, serviceAgents })`, for example
-`serviceAgents: { promotion: { reservations: { releases: { 1: reservationsAgentV1 }, active: 1 } } }`.
-Omit `active` to stop the Agent Node's automation.
-The owner's `canonical` history selection remains independent. Agent grants use
+In [`makeSystem`](/handbook/releases-and-systems#register-agents), add
+`agents: { reservations: reservationsAgentV1 }` alongside `releases` on the
+`promotion` Service. The same structure applies to Aggregates. Agent grants use
 the Agent's own identity and require owner-declared claims-free ordinary contracts.
 
 Registering a SystemSpec records the selected Agent version as used. If initialization
@@ -159,6 +189,10 @@ const agent = makeServiceAgentRelease({
 });
 ```
 
+The Node runs due wakes from its committed schedule. A cancellation that the Node has already applied prevents the callback. A cancellation still in transit can race the alarm. In the example, the `releaseUncommittedReservation` contract must check that the reservation is still uncommitted and that `expectedExpiresAt` matches the current deadline before releasing it.
+
+When an attempt is required, call `stageCommand` even if a local settings row suggests skipping it. A successful `onWake` consumes the occurrence even when it stages nothing. Editing a related row without changing the deadline preserves that consumed state. Removal or a `null` deadline cancels a pending wake. A different timestamp, or a return from `null`, schedules a new occurrence.
+
 ### Wire the executable SharedWorker
 
 Export one pure session definition per defining file and import that same object
@@ -182,6 +216,45 @@ Supply a `layer` there when its checked replay needs application services. The
 tab's constructor receives its own application `layer` and the executable
 `?sharedworker&url` import; the domain definition contains neither. See
 [the Tic Tac Toe worker](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/game.node.worker.ts).
+
+### Remove application files after Actor denial
+
+Register `onAggregateAccessDenied` in the connected Aggregate's SharedWorker.
+For example, a mailbox with separate mail and settings Actors can put the
+following callback in the mail entrypoint. Here `files.removeMailbox` deletes
+the matching IndexedDB records in one transaction and tolerates a retry.
+
+```ts
+makeSharedWorker({
+  sqliteWasmUrl,
+  sessionDefinition: mailSession,
+  async onAggregateAccessDenied({ userId, aggregateId }) {
+    await files.removeMailbox({ userId, mailboxId: aggregateId });
+  },
+});
+```
+
+The callback receives `apiUrl`, `systemName`, `aggregateName`, `aggregateVersion`,
+`aggregateId`, `actorName`, `actorVersion`, `sessionName`, `userId` and the retired
+local `storageGeneration`. Keep the callback scoped to that selection. A
+settings denial must leave ordinary mail and its files available.
+
+Capture a writer from the initialized connected Aggregate session **before**
+starting an upload. Keep network I/O outside the writer. A late callback cannot
+enter the write after disposal, a user switch, retirement or replacement of the
+Node's producer. Let the returned promise settle only after the local transaction
+commits.
+
+```ts
+const write = session.getLocalStorageWriter();
+const result = await upload(file);
+await write(() => files.recordUpload(result));
+```
+
+The writer shares a Web Lock with [local cleanup](/handbook/session-hosts#retire-a-denied-aggregate-node).
+Cleanup waits for writes that have already started. Production repair also
+waits for them before replacing the producer. Only writes made through this
+API have that ordering guarantee.
 
 ## Diagnose SharedWorker startup
 
@@ -352,7 +425,7 @@ After an automatic replacement succeeds and its new snapshot validates, affected
 live connections receive the nonterminal `standalone-state-reset` notice through
 the session store with `origin: 'recovery'`. React's existing `onFailure` observer
 receives the same notice, including when cold initialization resets storage before
-the page has a snapshot subscription. This covers opt-in retained-state recovery and existing
+the page has a Node subscription. This covers opt-in retained-state recovery and existing
 incompatible-storage replacement. Its message is: “Your saved local document could
 not be restored and was reset to its initial state.”
 
@@ -393,8 +466,14 @@ Applications acquire no connected `reset()` API. See
 
 ### Connected browser storage upgrades
 
+The current-access release changes Aggregate discovery records and tab journal
+keys, including for Actors without a session access check. Finish pending
+work with the previous runtime before switching. Start the new runtime in a
+fresh development profile. It does not convert those records or clear the
+old profile automatically.
+
 Connected Aggregate and Service Nodes keep the original commands, producer identity,
-admission position and retained outcomes in SQLite. A resource table is a local
+admission position and selected finals in SQLite. A resource table is a local
 copy of what the authenticated Actor can read. Changing its columns, indexes or
 materialization logic rebuilds the affected copy under the Node's storage lease.
 The Node replays from a retained snapshot and contiguous history, commits the
@@ -403,18 +482,17 @@ A pending offline move stays visible once. If the Node lacks a suitable source,
 it keeps the commands and asks for an authenticated snapshot on reconnect.
 
 The command-storage format changes when its durable representation changes.
-The Node verifies the actual command schema and the immutable migration ledger.
-It recognizes both Aggregate formats shipped as SQLite version 24. An outstanding
-predecessor or upload requirement that the current runtime cannot execute blocks
-adoption and leaves the original intact. Unknown formats and changed authored
-bindings also preserve the previous queue. Each meaning-preserving SQL change commits locally
-with its ledger entry, including when pending work is offline or explicitly
-paused. The same original is eligible for delivery on reconnect when pushing
-is enabled. Framework authors edit the current Drizzle tables and append
+The Node verifies the command schema and immutable migration ledger.
+An unsupported earlier format, a newer format or an inconsistent migration
+record blocks opening the database. A changed authored binding selects its
+own storage. Each supported SQL step must preserve the original command and
+any outstanding prerequisites. It commits with its ledger entry even when
+pending work is offline or paused. Delivery resumes from saved progress when
+pushing is enabled. Framework authors edit the current Drizzle tables and append
 `{ id, name, sql }` to the family’s `aggregateNodeDatabase` or
 `serviceNodeDatabase` declaration. Existing applications use the same worker entry.
 
-Discovery uses `zerospin:aggregate:discovery` or `zerospin:service:discovery`.
+Discovery uses the `zerospin:connected-user` IndexedDB database.
 The original SQLite file is scoped by the exact authenticated session key.
 On local development endpoints, the authenticated ticket identifies the
 accepted System history. An ordinary restart reuses the same file and producer.
@@ -422,8 +500,9 @@ When `zerospin dev --clean` explicitly replaced a previously verified history,
 discovery selects a separate SQLite namespace before opening the old file. While
 the CLI is starting, the browser retries ticket issuance until the local
 System accepts its spec. The new producer starts from the fresh authenticated
-baseline. Old files and tab journals remain associated with their original history. Missing proof or a missing
-producer preserves that work and reports the failure.
+baseline. Old files and tab journals remain associated with their original
+history. If proof or a producer is missing, discovery preserves that work and
+reports the failure.
 
 Distinct runtimes contend for one lease per binding. An attachment that times
 out reports `node-storage-owner-busy`. After the other owner releases the lease,
@@ -432,6 +511,11 @@ remain a separate, explicit cutover. Standalone and Native sessions have their
 own storage lifecycles.
 
 ## Lifecycle and failure reporting
+
+Session telemetry collection is synchronous. The store coalesces snapshot
+publication into a microtask. `flushOwn()` drains produced records synchronously
+and `flush()` returns and clears the complete buffer. A pending publication reads
+the latest buffer, so a flush cannot resurrect records.
 
 The same store publishes `status` and `failure: IZerospinError | null`:
 

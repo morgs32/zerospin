@@ -15,8 +15,12 @@ const bundle = {
     systemName: 'shopping',
     aggregates: {},
     services: {},
-    aggregateAgents: {},
-    serviceAgents: {},
+    aggregateAgents: {
+      account: { notify: { aggregateVersion: 1, agentVersion: 4 } },
+    },
+    serviceAgents: {
+      orders: { expiry: { serviceVersion: 2, agentVersion: 3 } },
+    },
     hash: 'a'.repeat(64),
   },
   modules: [],
@@ -33,8 +37,8 @@ afterEach(() => {
 
 it.each([
   [undefined, 'https://api.zerospin.dev/deploy'],
-  ['http://localhost:9010', 'http://localhost:9010/deploy'],
-  ['http://localhost:9010/', 'http://localhost:9010/deploy'],
+  ['https://example.test/api', 'https://example.test/api/deploy'],
+  ['https://example.test/api/', 'https://example.test/api/deploy'],
 ])(
   'submits the authenticated bundle using Cloud base %s',
   async (base, endpoint) => {
@@ -50,6 +54,8 @@ it.each([
       ).toBe(true);
       expect(request.headers.get('Idempotency-Key')).toBe(attemptId);
       expect(request.url).toBe(endpoint);
+      expect(request.method).toBe('POST');
+      expect(request.redirect).toBe('manual');
       const body = await request.text();
       expect(body === JSON.stringify(bundle)).toBe(true);
       return Response.json({
@@ -158,63 +164,6 @@ it.each([
     );
   },
 );
-
-it('identifies failed Agent installations from the submitted selections without printing provider errors', async () => {
-  const secret = 'sk_' + randomBytes(32).toString('hex');
-  const service = {
-    serviceName: 'orders',
-    serviceVersion: 2,
-    agentName: 'expiry',
-    agentVersion: 3,
-  };
-  const aggregate = {
-    aggregateName: 'account',
-    aggregateVersion: 1,
-    aggregateId: 'acc_123',
-    agentName: 'notify',
-    agentVersion: 4,
-  };
-  const detail = [
-    service,
-    aggregate,
-    { ...aggregate, aggregateId: secret },
-    { ...aggregate, aggregateId: 'acc_123\nforged message' },
-    { ...aggregate, aggregateVersion: 2 },
-    { ...service, agentVersion: 4 },
-    { ...service, agentName: 'unknown' },
-  ]
-    .map(identity => JSON.stringify(identity) + ': Bearer ' + secret)
-    .join('\n');
-  vi.stubGlobal('fetch', async () => new Response(detail, { status: 409 }));
-  const systemSpec = {
-    ...bundle.systemSpec,
-    serviceAgents: {
-      orders: { expiry: { serviceVersion: 2, agentVersion: 3 } },
-    },
-    aggregateAgents: {
-      account: { notify: { aggregateVersion: 1, agentVersion: 4 } },
-    },
-  };
-  await expect(
-    sendCloudBundle(
-      getCloudDeployUrl(),
-      { ...bundle, systemSpec },
-      secret,
-      randomUUID(),
-    ),
-  ).rejects.toThrow(
-    new Error(
-      [
-        'Could not install Agent expiry@3 on Service orders@2.',
-        'Could not install Agent notify@4 on Aggregate account@1 (acc_123).',
-        'Could not install Agent notify@4 on Aggregate account@1.',
-      ].join('\n'),
-    ),
-  );
-  await expect(
-    sendCloudBundle(getCloudDeployUrl(), bundle, secret, randomUUID()),
-  ).rejects.toThrow(new Error('Cloud bundle submission failed with HTTP 409.'));
-});
 
 it.each([
   {},
@@ -481,4 +430,70 @@ it('rejects a mismatched digest on final confirmation', async () => {
     sendCloudBundle(getCloudDeployUrl(), bundle, 'sk_test', attemptId),
   ).rejects.toThrow('digest mismatch');
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+const secret = 'private-token';
+const service = {
+  serviceName: 'orders',
+  serviceVersion: 2,
+  agentName: 'expiry',
+  agentVersion: 3,
+};
+const aggregate = {
+  aggregateName: 'account',
+  aggregateVersion: 1,
+  aggregateId: 'acc_123',
+  agentName: 'notify',
+  agentVersion: 4,
+};
+
+const longest = 'a'.repeat(128);
+const notify = 'Could not install Agent notify@4 on Aggregate account@1';
+const hidden = 'Cloud bundle submission failed with HTTP 409.';
+const masked = notify + '.';
+it.each([
+  ['Service name', [{ ...service, serviceName: 'other' }], hidden],
+  ['Service version', [{ ...service, serviceVersion: 3 }], hidden],
+  ['Service Agent name', [{ ...service, agentName: 'other' }], hidden],
+  ['Service Agent version', [{ ...service, agentVersion: 4 }], hidden],
+  ['Aggregate name', [{ ...aggregate, aggregateName: 'other' }], hidden],
+  ['Aggregate version', [{ ...aggregate, aggregateVersion: 2 }], hidden],
+  ['Aggregate Agent name', [{ ...aggregate, agentName: 'other' }], hidden],
+  ['Aggregate Agent version', [{ ...aggregate, agentVersion: 5 }], hidden],
+  ['empty ID', [{ ...aggregate, aggregateId: '' }], hidden],
+  ['extra field', [{ ...aggregate, secret }], hidden],
+  ['overlong ID', [{ ...aggregate, aggregateId: longest + 'a' }], masked],
+  ['multiline ID', [{ ...aggregate, aggregateId: 'a\nforged' }], masked],
+  ['invalid prefix', [{ ...aggregate, aggregateId: '-bad' }], masked],
+  ['private key', [{ ...aggregate, aggregateId: 'xSk_key' }], masked],
+  ['public key', [{ ...aggregate, aggregateId: 'pk_key' }], masked],
+  ['bearer', [{ ...aggregate, aggregateId: 'BeArEr' }], masked],
+  ['secret', [{ ...aggregate, aggregateId: 'id-' + secret }], masked],
+  [
+    'mixed and repeated selections',
+    [
+      service,
+      service,
+      { ...service, agentVersion: 4 },
+      aggregate,
+      { ...aggregate, aggregateId: longest },
+    ],
+    [
+      'Could not install Agent expiry@3 on Service orders@2.',
+      notify + ' (acc_123).',
+      notify + ' (' + longest + ').',
+    ].join('\n'),
+  ],
+])('filters Agent failures by %s', async (_, identities, message) => {
+  const detail = identities
+    .map(identity => JSON.stringify(identity) + ': Bearer ' + secret)
+    .join('\n');
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(detail, { status: 409 }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(
+    sendCloudBundle(getCloudDeployUrl(), bundle, secret, randomUUID()),
+  ).rejects.toMatchObject({ message });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

@@ -49,6 +49,12 @@ parent command’s outcome when those evaluations finish. Disconnecting ends the
 caller’s wait. The Chain continues to deliver outstanding assignments, and
 the version repo continues outstanding invocations.
 
+The Chain dispatches consecutive assignments for each pinned release. Its
+dispatch row can be deleted when the VersionRepo commits the assignment and
+its enqueue cursor together. That acknowledgement proves durable transfer.
+It says nothing about whether the provider has run. A gap stops that release's
+dispatch. A repeated covered index returns the committed cursor.
+
 The pinned AggregateVersionRepo or ServiceVersionRepo starts the invocation at each new `enqueueIndex`. Its alarm skips a
 request already running in that activation. After a restart it repeats an
 unfinished request with the frozen payload, rebuilds a continuation from a
@@ -131,6 +137,22 @@ reuse remote business idempotency keys across uncertain retries. Its recorded
 continuation returns to the originating owner; provider evidence grants no authority
 to bypass another owner's command rules.
 
+### Why a reservation outlives a checkout attempt
+
+In Shopping, the User Aggregate owns the shopper's intent to apply a
+promotion. The Promotion Service owns capacity, expiry and redemption.
+A read-only shopper session displays that Service decision. Seeing the
+reservation change never starts payment.
+
+An uncommitted hold can expire. After the Service commits it to a particular
+Purchase, a lost payment reply must leave the allocation in place until
+reconciliation. Otherwise a second shopper could consume the same capacity.
+A decline releases it. A redemption continues to count toward the lifetime
+limit. A cancellation that arrives before a reserve records a released row
+so a delayed request cannot reopen that ID. Follow the
+[checkout example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release)
+to see where the continuation checks the Purchase identity.
+
 ## Access an app-owned R2 bucket from a Team release
 
 The Team Chatroom app owns the personal upload POST and private attachment GET. The Team release’s external `request` copies a sender’s original into a Team attachment in the same bucket. The operation payload carries the verified sender ID, original asset ID and stable Team attachment identity recorded by `sendMessage`. The deployment supplies storage access.
@@ -163,7 +185,7 @@ The native destination lookup is `await env.PUBLIC_FILES.head(teamAttachmentKey)
 
 ### Customer bucket in Zerospin Cloud
 
-When the Team release runs in Zerospin’s Cloudflare account and the bucket lives in the customer’s account, the release can call the customer’s R2 S3 endpoint directly. The customer creates an R2 access key pair with **Object Read & Write** permission limited to their media bucket. The proposed Cloud flow stores it on the selected Zerospin Instance and grants it to the Team release. Each Instance can point the same release at its own bucket. [R2 credential setup](https://developers.cloudflare.com/r2/get-started/s3/)
+When the Team release runs in Zerospin’s Cloudflare account and the bucket lives in the customer’s account, the release can call the customer’s R2 S3 endpoint directly. The customer creates an R2 access key pair with **Object Read & Write** permission limited to their media bucket. The Team release needs the endpoint and bucket for the addressed Instance, plus the key pair as Worker secrets. [R2 credential setup](https://developers.cloudflare.com/r2/get-started/s3/)
 
 | Example binding        | Customer supplies                  | Team release receives |
 | ---------------------- | ---------------------------------- | --------------------- |
@@ -172,7 +194,7 @@ When the Team release runs in Zerospin’s Cloudflare account and the bucket liv
 | `R2_ACCESS_KEY_ID`     | R2 access key ID                   | Worker secret         |
 | `R2_SECRET_ACCESS_KEY` | R2 secret access key               | Worker secret         |
 
-Customer-managed Instance secrets and per-release grants are planned Cloud features. The release bundle declares the binding names. At deployment, Cloud resolves the values for that Instance and installs the secret bindings on the authorized release Worker. `ZEROSPIN_SECRET_KEY` authenticates calls to Zerospin. R2 authenticates the outbound storage calls with its own key pair. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+The example assumes the Team release Worker already has these bindings. Keep secret values out of the bundle, browser and operation payload. The `ownsOriginal` grant authorizes a read from the User Aggregate. It supplies no storage credentials. `ZEROSPIN_SECRET_KEY` authenticates calls to Zerospin. R2 authenticates the outbound storage calls with its own key pair. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ```ts
 import { AwsClient } from 'aws4fetch';
@@ -206,7 +228,7 @@ Its request reads a typed Marketplace product selection and derives a quote outs
 
 Payment uncertainty is different: a provider may have charged before its response was lost. Record `needs_reconciliation` and retain the cart lock. A paid result clears the matching cart items and updates the same purchase atomically; decline leaves the cart editable. The UI observes that retained purchase through its cart query.
 
-Read the [ordinary Shopping checkout](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/checkoutV1.ts) and [quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/getExternalPurchaseQuoteV1.ts). Neither the local staging result nor the quotation command's completion represents a completed payment.
+Read the [ordinary Shopping checkout](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/checkoutV1.ts) and [quotation continuation](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts). Neither the local staging result nor the quotation command's completion represents a completed payment.
 
 ## Register declarations explicitly
 

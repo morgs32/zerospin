@@ -61,7 +61,7 @@ replacement, and clean up that temporary output. This detects observed concurren
 changes; it does not lock editors or guarantee exclusion against concurrent writes.
 
 No application configuration, credentials, runtime, storage, or network service
-is loaded. The command does not change canonical selections or release
+is loaded. The command does not change predecessor declarations or release
 registrations, install hooks, or configure Intent, Nx, or Graft. Keep Intent's
 skill discovery/loading guidance alongside this literal rule block.
 
@@ -222,7 +222,7 @@ use the secret issued for your Instance. The CLI waits for readiness and
 prints the serving deployment ID. To change an accepted owner build, add
 a new release. Cloud supports adding Agents and rejects replacement or removal.
 
-For self-hosted Cloudflare deployments, the CLI loads the authored config and deploys a private Worker for each newly registered Aggregate or Service release. It stages a version of the stable Worker with the new service bindings and carries forward earlier release bindings from the serving version. Before promotion it checks that the stable candidate retains the Aggregate and Service Chain namespace IDs and can call each new release Worker through its own binding. The probe verifies the System, owner release, and deployed Worker version.
+For self-hosted Cloudflare deployments, the CLI loads the authored config and deploys a private Worker for each newly registered Aggregate or Service release. It stages a version of the stable Worker with the new service bindings and carries forward earlier release bindings from the serving version. It verifies the promoted candidate’s namespace identities and calls each new release Worker through its own binding before accepting the SystemSpec. The probe verifies the System, owner release, and deployed Worker version.
 
 On a fresh installation the CLI first creates the stable Worker and Chain
 namespaces with ingress closed. After promotion it checks the executing
@@ -237,10 +237,8 @@ ordinary alarms do not retry it. Fix the wake rule, then reload dev
 or deploy again. Retry captures a fresh selected view and rebuilds pending wakes
 without replaying historical callbacks.
 
-For development and self-hosting, change an Agent’s behavior by declaring a
-new Agent release and setting its registry’s
-`active` version to that release when you are ready to replace the installation.
-Registering an inactive release leaves the current installation in place.
+In development and self-hosting, replace its entry in the Aggregate or Service's
+`agents` map with a higher Agent version. Remove the entry to retire the Agent.
 Redeploying the same selected release and owner binding preserves pending
 deliveries and consumed wakes. Replacing or removing the installation
 permanently abandons its outstanding command deliveries. Commands already

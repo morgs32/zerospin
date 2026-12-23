@@ -4,6 +4,7 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { requireSessionAccess } from '../../AggregateChain/sessionAccess.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
 import { Initialized } from '../Initialized.js';
@@ -42,6 +43,7 @@ export const getBrowserCommands = rpcMethod({
           'The requested version is not available through this capability',
       });
     }
+    yield* requireSessionAccess(authResults);
     const chains = yield* AggregateActorVersionChains;
     const chain = yield* chains.getRepo({
       key: {
@@ -54,7 +56,7 @@ export const getBrowserCommands = rpcMethod({
         userId: authResults.claims.userId,
       },
     });
-    return yield* Effect.promise(() =>
+    const page = yield* Effect.promise(() =>
       chain.getBrowserCommands({
         afterAggregateIndex,
         definition: {
@@ -65,10 +67,9 @@ export const getBrowserCommands = rpcMethod({
           modelNames: Object.keys(authResults.aggregateSessionLock.models),
         },
       }),
-    ).pipe(
-      Effect.flatMap(envelope => readRpcEnvelope(envelope)),
-      Effect.map(page => ({ tip: page.tip, commands: page.commands })),
-    );
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    yield* requireSessionAccess(authResults);
+    return { tip: page.tip, commands: page.commands };
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),

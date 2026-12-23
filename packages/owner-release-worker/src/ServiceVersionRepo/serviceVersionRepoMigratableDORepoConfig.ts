@@ -17,9 +17,6 @@ import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
  * ServiceVersionRepo activation resolves its resource schema from the
  * physical Repo key. Name metadata stays independent of the Repo class so
  * upstream lookups can share the contract without loading its RPC dependencies.
- *
- * 1. Resolve the service from the Repo key.
- * 2. Build owner resources and progress tables.
  */
 export const serviceVersionRepoMigratableDORepoConfig: IMigratableDORepoConfig<
   Parameters<typeof serviceVersionRepoNameUtils.makeName>[0],
@@ -30,7 +27,6 @@ export const serviceVersionRepoMigratableDORepoConfig: IMigratableDORepoConfig<
   ...serviceVersionRepoName,
   dbConfig: Effect.fn('ServiceVersionRepo.dbConfig')(function* ({ key }) {
     const system = yield* System;
-    // 1 — reject a serviceName absent from the authored System
     const serviceRelease =
       system.services[key.serviceName]?.releases[key.serviceVersion];
     if (serviceRelease === undefined) {
@@ -42,7 +38,6 @@ export const serviceVersionRepoMigratableDORepoConfig: IMigratableDORepoConfig<
       );
     }
 
-    // 2 — supply exactly the service-owned models
     return makeResourceDbConfig({
       otherTables: {
         ...serviceVersionRepoDbConfig.tables,

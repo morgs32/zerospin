@@ -14,6 +14,7 @@ import { checkExecutableReleaseDependencies } from '../retireRelease/readExecuta
 import {
   PENDING_OWNER_INITIALIZATION,
   systemRepoDbConfig,
+  type IOwnerInitialization,
 } from '../systemRepoDbConfig.js';
 
 import {
@@ -23,7 +24,10 @@ import {
 import { checkAgentSelections } from './checkAgentSelections.js';
 import { checkSystemSpecCompatibility } from './checkSystemSpecCompatibility.js';
 import { readAcceptedSystemSpecs } from './readAcceptedSystemSpecs.js';
-import { recordAgentInstallations } from './recordAgentInstallations.js';
+import {
+  recordAgentInstallations,
+  retryFailedAggregateInstallations,
+} from './recordAgentInstallations.js';
 import { recordAgentRetirements } from './recordAgentRetirements.js';
 
 /** Compare all immutable facts before retaining one complete accepted SystemSpec. */
@@ -135,12 +139,17 @@ export const writeSystemSpecRegistration = Effect.fn(
       },
     })
     .run();
-  kv.put(PENDING_OWNER_INITIALIZATION, spec.hash);
 });
 
 export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
-  function* (...args: Parameters<typeof writeSystemSpecRegistration>) {
-    yield* checkExecutableReleaseDependencies(args[2].spec, args[1]);
-    yield* writeSystemSpecRegistration(...args);
+  function* (
+    ...[tx, kv, registration]: Parameters<typeof writeSystemSpecRegistration>
+  ) {
+    yield* checkExecutableReleaseDependencies(registration.spec, kv);
+    yield* writeSystemSpecRegistration(tx, kv, registration);
+    kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
+      hash: registration.spec.hash,
+    });
+    retryFailedAggregateInstallations(kv, registration.spec);
   },
 );

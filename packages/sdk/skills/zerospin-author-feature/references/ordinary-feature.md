@@ -114,7 +114,4 @@ coherence. Behavioral success is one creation; a repeated or unauthorized
 creation must refuse without applying a mutation. Compilation alone does not
 prove that behavior.
 
-Source basis: SDK `36.0.0`;
-`examples/tic-tac-toe/src/gameV1.ts`, `contracts/createGameV1.ts`,
-`humanActorV1.ts`, `gameAggregateReleaseV1.ts`, `gameSessionDefinition.ts`, and
-`packages/system-worker/src/AggregateVersionRepo/utils/evaluateAggregateCommand.ts`.
+See the Handbook on [contracts and operations](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/contracts-and-operations.md).

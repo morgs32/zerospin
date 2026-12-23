@@ -9,6 +9,7 @@ import type { IAnyError } from '@zerospin/error';
 import type { Layer } from 'effect';
 
 import type {
+  IManagedSession,
   ISessionObservers,
   ISessionOptions,
 } from './managedSession/types.js';
@@ -24,7 +25,7 @@ export function useConnectedAggregateSession<
     Omit<IConnectedAggregateSessionInputs<D, L>, 'connectedUser'>
   >,
   observers?: ISessionObservers,
-) {
+): IManagedSession<ReturnType<typeof makeConnectedAggregateSession<D, L>>> {
   const inputs = useConnectedSessionOptions(options, observers);
   return useManagedSession({
     definition,

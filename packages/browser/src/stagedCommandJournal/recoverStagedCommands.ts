@@ -1,5 +1,4 @@
 import {
-  NodeRetentionSchema,
   type INodeCommandCoverage,
   type INodeRetention,
 } from '@zerospin/core/Node/NodeCommandCoverage';
@@ -9,15 +8,18 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Cause from 'effect/Cause';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
 import { nodeRpcErrorFor } from '../Node/nodeRpcErrorFor.ts';
 import type { IStagedCommandAttachment } from '../outbox/makeSessionCommandHandoff.ts';
 
-import { makeRecoveredCommandCoverage } from './makeRecoveredCommandCoverage.ts';
+import {
+  makeRecoveredCommandCoverage,
+  type IRecoveryCheckpoint,
+} from './makeRecoveredCommandCoverage.ts';
 import { makeStagedCommandJournal } from './makeStagedCommandJournal.ts';
+import type { ITabJournalSnapshot } from './tabJournal.ts';
 
 type IOriginalCommand = {
   sessionId: string;
@@ -69,6 +71,7 @@ export function recoverStagedCommands<
   } = props;
   const makeScope = (key: string, nodeId: string) => ({
     nodeId,
+    identityKey: key,
     journal: makeStagedCommandJournal({
       prefix,
       identityKey: key,
@@ -81,26 +84,33 @@ export function recoverStagedCommands<
     }),
     pending: new Map<string, COMMAND>(),
     interests: new Map<string, COMMAND>(),
+    submitted: new Map<string, () => boolean>(),
     scanned: false,
   });
   let scope: ReturnType<typeof makeScope> | undefined;
   const bind = (nodeId: string) => {
     const key = identityKey();
     if (key === undefined) return undefined;
-    if (scope === undefined || scope.nodeId !== nodeId) {
+    if (
+      scope === undefined ||
+      scope.nodeId !== nodeId ||
+      scope.identityKey !== key
+    ) {
       scope = makeScope(key, nodeId);
     }
     // Capture the original Node incarnation rather than a later mutable binding.
-    const journal = scope.journal;
-    return (command: COMMAND) => journal.write(command);
+    const selected = scope;
+    return (command: COMMAND) => {
+      if (scope === selected && identityKey() === key) {
+        selected.pending.set(sessionSubmissionKey(command), command);
+        selected.journal.write(command);
+      }
+    };
   };
   const retainInScope = (
     selected: ReturnType<typeof makeScope>,
     record: INodeRetention,
   ) => {
-    if (record.nodeId !== selected.nodeId) {
-      throw makeZerospinError('session-staged-coordinate-conflict');
-    }
     const key = sessionSubmissionKey(record);
     const command = selected.interests.get(key);
     if (command !== undefined) {
@@ -112,49 +122,56 @@ export function recoverStagedCommands<
         pushIndex: record.pushIndex,
       });
     }
-    selected.journal.remove(record);
+    const original = selected.pending.get(key);
+    if (original) selected.journal.remove(original);
     selected.pending.delete(key);
+    selected.submitted.delete(key);
   };
-  const acknowledge = (records: readonly INodeRetention[]) => {
-    const selected = scope;
-    if (selected === undefined) return;
-    for (const record of records) retainInScope(selected, record);
-  };
-  const partition = (
-    coverage: readonly INodeCommandCoverage<RESOLUTION>[],
-    checkpoint: {
-      nodeIndex: number;
-      checkpointIndex: number;
-    },
-  ) => {
-    const selected = scope;
-    if (selected === undefined) {
+  const partition = Effect.fn('partitionStagedCommandCoverage')(
+    function* (props: {
+      coverage: readonly INodeCommandCoverage<RESOLUTION>[];
+      checkpoint: IRecoveryCheckpoint;
+    }) {
+      const { coverage, checkpoint } = props;
+      const selected = scope;
+      if (selected === undefined) {
+        return {
+          current: coverage,
+          commit() {
+            // A replica without a journal has no recovery metadata to commit.
+          },
+        };
+      }
+      const validated = yield* selected.coverage.validate({
+        coverage,
+        checkpoint: { ...checkpoint, sessionId },
+      });
       return {
-        current: coverage,
+        current: validated.current,
         commit() {
-          // A replica without a journal has no recovery metadata to commit.
+          if (scope !== selected) return;
+          validated.commit();
+          for (const entry of coverage) {
+            if (entry.nodeId === null) continue;
+            retainInScope(selected, entry);
+            if (entry.resolution !== null) {
+              selected.interests.delete(sessionSubmissionKey(entry));
+            }
+          }
         },
       };
-    }
-    const validated = selected.coverage.validate(coverage, {
-      sessionId,
-      ...checkpoint,
-    });
-    return {
-      current: validated.current,
-      commit() {
-        validated.commit();
-        for (const entry of coverage) {
-          if (entry.nodeId === null) continue;
-          retainInScope(selected, entry);
-          if (entry.resolution !== null) {
-            selected.interests.delete(sessionSubmissionKey(entry));
-          }
-        }
-      },
-    };
-  };
+    },
+  );
+
+  /*
+   * Deliver older sessions' originals to this Node alongside normal live handoff.
+   * 1. Serialize recovery for sibling replicas sharing this journal.
+   * 2. Scan older submissions in per-session order.
+   * 3. Keep submitted originals until the Session installs coverage.
+   * 4. Isolate refused sessions and release the journal on every exit.
+   */
   const drain = Effect.gen(function* () {
+    // 1 — The Node still deduplicates competing recoveries in other tabs.
     const selected = scope;
     if (selected === undefined || !isActive()) return;
     for (;;) {
@@ -171,36 +188,43 @@ export function recoverStagedCommands<
       }),
       () =>
         Effect.gen(function* () {
-          if (!selected.scanned) {
-            selected.scanned = true;
-            const commands = selected.journal
-              .read()
-              .filter(command => command.sessionId !== sessionId);
-            commands.sort(
-              (left, right) =>
-                left.sessionId.localeCompare(right.sessionId) ||
-                left.sessionIndex - right.sessionIndex,
-            );
-            for (const command of commands) {
-              selected.pending.set(sessionSubmissionKey(command), command);
-            }
-          }
+          // 2 — The live session already owns its SQL outbox. Only import other sessions.
           const deferredSessions = new Set<string>();
+          if (!selected.scanned) {
+            for (const command of selected.journal.read()) {
+              if (command.sessionId === sessionId) continue;
+              const key = sessionSubmissionKey(command);
+              if (selected.interests.get(key)?.nodeId != null) continue;
+              if (!selected.coverage.register(command)) {
+                // Keep the original interest. A changed input cannot replace it.
+                deferredSessions.add(command.sessionId);
+                continue;
+              }
+              selected.pending.set(key, command);
+            }
+            selected.scanned = true;
+          }
           const active = () => scope === selected && isActive();
+
+          // 3 — A covering view may race the transport in either direction.
+          let attached: IStagedCommandAttachment<COMMAND> | null = null;
+          const unsent = (command: COMMAND) =>
+            command.sessionId !== sessionId &&
+            !deferredSessions.has(command.sessionId) &&
+            !selected.submitted.get(sessionSubmissionKey(command))?.();
           const delivery = makeOutboxDelivery({
             name: 'stagedCommandOutbox',
             retryTransport: isBrowserOffline,
             isActive: active,
-            hasPending: () => selected.pending.size > 0,
+            hasPending: () => [...selected.pending.values()].some(unsent),
             readPage: () =>
               [...selected.pending.values()]
-                .filter(command => !deferredSessions.has(command.sessionId))
+                .filter(unsent)
                 .slice(0, 1)
                 .map(row => ({ row, index: row.sessionIndex })),
             prepare: rows =>
               Effect.sync(() => {
                 for (const command of rows) {
-                  selected.coverage.register(command);
                   const key = sessionSubmissionKey(command);
                   if (!selected.interests.has(key)) {
                     selected.interests.set(key, structuredClone(command));
@@ -212,7 +236,7 @@ export function recoverStagedCommands<
             subscriber: () =>
               Effect.tryPromise({
                 try: async signal => {
-                  const attached = attachment(selected.nodeId);
+                  attached = attachment(selected.nodeId);
                   if (attached === null) {
                     throw makeZerospinError('node-connection-unavailable');
                   }
@@ -230,7 +254,6 @@ export function recoverStagedCommands<
                     releaseSubscriber(subscriber);
                     throw makeZerospinError('outbox-source-inactive');
                   }
-                  receiptCurrent = () => active() && attached.isCurrent();
                   return subscriber;
                 },
                 catch: nodeRpcErrorFor([
@@ -239,28 +262,18 @@ export function recoverStagedCommands<
                 ]),
               }),
             release: releaseSubscriber,
-            acknowledge: (page, input: readonly INodeRetention[]) =>
-              Effect.sync(() => {
-                if (!receiptCurrent()) {
-                  throw makeZerospinError('outbox-source-inactive');
-                }
-                const records = Schema.decodeUnknownSync(
-                  Schema.Array(NodeRetentionSchema),
-                )(input);
-                const command = page[0]?.row;
-                const record = records[0];
-                if (
-                  command === undefined ||
-                  record === undefined ||
-                  records.length !== 1 ||
-                  record.sessionId !== command.sessionId ||
-                  record.sessionIndex !== command.sessionIndex
-                ) {
-                  throw makeZerospinError('node-retention-reply-invalid');
-                }
-                selected.coverage.retain(record);
-                acknowledge(records);
-              }),
+            acknowledge: Effect.fn('recordRecoveredSubmission')(function* (
+              page: readonly { row: COMMAND; index: number }[],
+            ) {
+              const submission = attached;
+              if (!submission?.isCurrent()) {
+                return yield* makeZerospinError('outbox-source-inactive');
+              }
+              const key = sessionSubmissionKey(page[0]!.row);
+              if (selected.pending.has(key)) {
+                selected.submitted.set(key, () => submission.isCurrent());
+              }
+            }),
             recordFailure: page =>
               Effect.sync(() => {
                 for (const entry of page) {
@@ -268,13 +281,9 @@ export function recoverStagedCommands<
                 }
               }),
           });
-          let receiptCurrent = () => false;
-          while (
-            active() &&
-            [...selected.pending.values()].some(
-              command => !deferredSessions.has(command.sessionId),
-            )
-          ) {
+
+          // 4 — Continue with independent sessions even if one cannot be delivered.
+          while (active() && [...selected.pending.values()].some(unsent)) {
             // A refused old session must not block live handoff or other old sessions.
             yield* delivery.drain().pipe(Effect.catch(() => Effect.void));
           }
@@ -292,7 +301,6 @@ export function recoverStagedCommands<
   );
   return {
     bind,
-    acknowledge,
     partition,
     drain,
     journalChanged: (key: string | null) => {
@@ -306,10 +314,37 @@ export function recoverStagedCommands<
       scope.scanned = false;
       return true;
     },
-    pendingCommands: (): readonly COMMAND[] =>
-      scope === undefined ? [] : [...scope.interests.values()],
+    prepareSubscriptionCommands(
+      journal?: ITabJournalSnapshot<COMMAND>,
+    ): readonly COMMAND[] {
+      // Register the bootstrap originals before subscribing. An exact retry may
+      // never produce a later delta, so the first snapshot must cover it.
+      if (journal) {
+        const { nodeId, commands } = journal;
+        const key = identityKey();
+        if (key === undefined) throw makeZerospinError('node-tab-detached');
+        if (scope && (scope.nodeId !== nodeId || scope.identityKey !== key)) {
+          throw makeZerospinError('node-epoch-changed');
+        }
+        scope ??= makeScope(key, nodeId);
+        for (const command of commands) {
+          if (command.sessionId === sessionId) continue;
+          if (!scope.coverage.register(command)) {
+            throw makeZerospinError('node-command-input-conflict');
+          }
+          const position = sessionSubmissionKey(command);
+          scope.pending.set(position, command);
+          if (!scope.interests.has(position)) {
+            scope.interests.set(position, command);
+          }
+          originating(command);
+        }
+      }
+      return scope === undefined ? [] : [...scope.interests.values()];
+    },
     reset: (options?: { preservePending?: boolean }) => {
       if (options?.preservePending === true) {
+        scope?.submitted.clear();
         scope?.coverage.resetResolutions();
       } else {
         scope = undefined;

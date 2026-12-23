@@ -284,11 +284,7 @@ export function pinnedStableConfig() {
       aggregates: {
         checkout: {
           releases: { 1: stableOlderRelease, 2: pinnedNewerRelease },
-        },
-      },
-      aggregateAgents: {
-        checkout: {
-          'payment-reviewer': { releases: { 1: paymentReviewer }, active: 1 },
+          agents: { 'payment-reviewer': paymentReviewer },
         },
       },
       services: { reservations },

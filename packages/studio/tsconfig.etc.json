@@ -1,11 +1,12 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "rootDir": ".",
+    "rootDir": "..",
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
   "include": [
+    "../storybook/previewBuild.ts",
     "vite.config.ts",
     ".storybook/**/*.ts",
     "stories/**/*.tsx",

@@ -10,7 +10,14 @@ import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
 import type { IServiceConnectionState } from '../connectionState.js';
 import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 
-/** Claim before admission suspension, verify the acknowledged Node position, and release on every exit. */
+/*
+ * A Service socket forwards one ID-less push at a time. Admission by
+ * ServiceChain is independent of the later selected command.
+ *
+ * 1. Claim the live socket.
+ * 2. Check identity and the selected contract before admission.
+ * 3. Reply and release only the outstanding claim.
+ */
 export const admitServiceSocketCommand = Effect.fn(
   'ServiceSession.admitSocketCommand',
 )(function* (props: {
@@ -23,6 +30,8 @@ export const admitServiceSocketCommand = Effect.fn(
   >['command'];
 }) {
   const { connection, key, contractVersions, command } = props;
+
+  // 1 — Claim synchronously so another push cannot overlap this one.
   const state = connection.state;
   if (
     state?.phase !== 'live' ||
@@ -37,6 +46,8 @@ export const admitServiceSocketCommand = Effect.fn(
     connection.state?.phase === 'live' &&
     connection.state.admissionPushIndex === command.pushIndex &&
     connection.state.nodeId === state.nodeId;
+
+  // 2 — The Node and verified claims must still describe this connection.
   const result = yield* Effect.gen(function* () {
     const { kind, nodeId, sessionName } = command;
     if (
@@ -64,6 +75,8 @@ export const admitServiceSocketCommand = Effect.fn(
     return acknowledgement;
   }).pipe(
     encodeRpcOutcome,
+
+    // 3 — The socket may have closed while ServiceChain handled the push.
     Effect.tap(result =>
       Effect.sync(() => {
         if (!ownsClaim()) {

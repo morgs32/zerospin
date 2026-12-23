@@ -14,7 +14,9 @@ export function makeServiceNodeOptimisticView(props: {
   runSync<A, E>(program: Effect.Effect<A, E, unknown>): A;
 }) {
   const { sessionDefinition, runSync, openMemory } = props;
-  return makeNodeOptimisticView<IServiceNodeCommand>({
+  return makeNodeOptimisticView<
+    Extract<IServiceNodeCommand, { nodeId: string }>
+  >({
     models: sessionDefinition.models,
     runSync,
     openMemory,

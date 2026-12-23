@@ -63,6 +63,7 @@ export interface IAggregateVersionRepo {
   readReleaseApi(
     method: string,
     input: unknown,
+    freshness?: 'finalized',
   ): ReturnType<IReleaseApiMethods[string]>;
   replayCommands(
     delivery: IFanoutDelivery<IAdmittedAggregateCommand>,
@@ -92,13 +93,17 @@ export interface IAggregateVersionRepo {
   getRepoTableRows(props: {
     tableName: string;
   }): Promise<IRpcEnvelope<IRepoTableData, IZerospinErrorJson>>;
+  checkSessionAccess(props: {
+    actorName: string;
+    userId: string;
+  }): Promise<IRpcEnvelope<number | null, IZerospinErrorJson>>;
   authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
     aggregateSessionLock: IAggregateSessionLock;
   }): Promise<
     IRpcEnvelope<
-      { aggregateSessionLock: IAggregateSessionLock },
+      { aggregateSessionLock: IAggregateSessionLock; sessionAccess: boolean },
       IZerospinErrorJson
     >
   >;

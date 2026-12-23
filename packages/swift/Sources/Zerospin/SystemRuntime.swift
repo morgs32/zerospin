@@ -167,7 +167,12 @@ public struct SystemStorageFile: Sendable {
     else { throw HostError.message("System package initialization does not match the supported host interface") }
   }
 
-  /// Run candidate startup against an isolated copy before touching an existing store.
+  /*
+   * Validate a candidate against a disposable copy while retaining the original lease.
+   * 1. Exclude live writers and copy the complete directory.
+   * 2. Initialize the copy with networking disabled.
+   * 3. Transfer the source lease on success or release it on failure.
+   */
   private static func preflightExisting(
     package: SystemPackage, storageDirectory: URL, systemId: String
   ) async throws -> Int32 {
@@ -175,6 +180,8 @@ public struct SystemStorageFile: Sendable {
     guard FileManager.default.fileExists(atPath: storageDirectory.path, isDirectory: &isDirectory),
       isDirectory.boolValue
     else { throw HostError.message("Existing System storage is missing") }
+
+    // 1 — Even a read-only SQLite open can create sidecars in the source.
     let lockPath = storageDirectory.appendingPathComponent(".runtime.lock").path
     let lease = Darwin.open(lockPath, O_RDONLY)
     guard lease >= 0 else { throw HostError.message("Existing System storage ownership lock is missing") }
@@ -192,12 +199,17 @@ public struct SystemStorageFile: Sendable {
       try? FileManager.default.removeItem(at: directory)
       throw error
     }
+
+    // 2 — Startup can drain pending commands. Its writes belong only to the copy.
     let executor = JavaScriptExecutor(directory: directory, networkEnabled: false)
     do {
       try await executor.load(bundle: package.bundle) { _ in }
       let initialization = try await executor.invoke(
         "initialize", arguments: arguments(["systemId": systemId, "requireExistingStorage": true]),
         global: "ZerospinSystem")
+
+      // 3 — Keep the source locked across validation and activation so the serving
+      // executor opens the same state that passed preflight.
       try validateInitialization(initialization, package: package)
       _ = try? await executor.invoke("dispose", global: "ZerospinSystem")
       await executor.dispose()

@@ -82,6 +82,16 @@ function Editor() {
 ```
 
 The example's application imports and presentation modules are supplied by the host. There is no separate UI declaration module.
+Disabling `useConnectedAggregateSession` disposes its attachment, even if a
+second tab keeps the same Node open. A list change alone preserves local work.
+A definitive [Actor denial](/handbook/session-hosts#retire-a-denied-aggregate-node)
+ends that session. `SessionReady` reports the failure to the error boundary.
+After access returns, reopen the selection with a new session. Put application
+file cleanup in [the Aggregate SharedWorker](/reference/browser#remove-application-files-after-actor-denial).
+Before an upload, capture `getLocalStorageWriter()` from the ready
+`useConnectedAggregateSession` handle's `session`. Use that writer when the
+upload finishes so an old callback cannot write into a reopened mailbox.
+
 `SessionProvider` publishes the managed handle without acquiring another lifetime
 or gating its children. Public content stays mounted while initialization,
 identity replacement or recovery changes the session. Nest providers for
@@ -195,9 +205,14 @@ inputs in `key`. An optional read succeeds with `undefined` for a missing row. U
 | `data`       | The query's typed result; `findFirst` may return `undefined`, while `findMany` returns rows |
 | `updatedAt`  | Time of the latest successful query read, when available                                    |
 
-Put changing query inputs in `key`; plain arrays/records are compared by their contents, so rebuilding a simple key with the same values does not create a different subscription. Browser and native SQLite drivers automatically record every table the query reads, including nested relations, joins, subqueries and views, even when the result is empty. Only committed changes to those tables cause a reread; savepoint rollback discards its notifications. A query reading no tables does not rerun on table changes. Do not poll the projection in an interval or mirror it into a second state store.
+Put changing query inputs in `key`. Plain arrays and records compare by
+value. Each successful run replaces its dependencies with the reads it
+executed, including empty results. Committed changes matching the old or
+new row rerun equality-filtered reads synchronously. Ranges and relations
+watch the participating models. A branch returning
+`Effect.succeed([])` without executing a read watches nothing.
 
-Call the hook inside `SessionReady` after reading its Session with `useSession(definition)`. Each successful run replaces the watched tables. The hook passes a null key to the callback. An uncaught typed failure or authored exception reaches the nearest React error boundary as the original value. A failed committed reread stores that value and notifies React to throw on the next render. Sibling components keep using the same Session.
+Call the hook inside `SessionReady` after reading its Session with `useSession(definition)`. The hook passes a null key to the callback. An uncaught typed failure or authored exception reaches the nearest React error boundary as the original value. A failed committed reread stores that value and notifies React to throw on the next render. Sibling components keep using the same Session.
 
 [The query guide](/guides/query-data) expands this into lists, detail selection, and reactive state after writes. [The hook source](https://github.com/morgs32/zerospin/blob/main/packages/react/src/useLiveQuery.ts) documents the aggregate/service overloads.
 

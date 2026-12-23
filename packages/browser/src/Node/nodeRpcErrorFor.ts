@@ -12,6 +12,13 @@ import {
   NodeStorageUpgradeFailureSchema,
 } from './NodeErrors.ts';
 
+// Attachment can surface a typed failure from authentication, synchronization,
+// or a journal retry. Preserve the original code through both startup phases.
+export function nodeAttachmentFailure(cause: unknown) {
+  if (isZerospinError(cause) && !('scope' in cause)) return cause;
+  throw cause;
+}
+
 /** Preserve declared RPC failures; an unexpected rejection remains a defect. */
 export function nodeRpcErrorFor<const CODE extends string>(
   codes: readonly [CODE, ...CODE[]],
@@ -67,6 +74,10 @@ export function nodeRpcErrorFor<const CODE extends string>(
   };
 }
 export const snapshotFailureCodes = [
+  'session-access-revoked',
+  'session-access-unavailable',
+  'actor-initializing',
+  'session-claims-mismatch',
   ...nodeStorageUpgradeFailureCodes,
   'node-read-tables-snapshot-required',
   'node-development-history-mismatch',

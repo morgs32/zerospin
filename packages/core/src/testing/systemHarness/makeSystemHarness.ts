@@ -12,13 +12,12 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import * as Semaphore from 'effect/Semaphore';
 
-import { getSelectedServiceAgentReleases } from '../../agent/getSelectedServiceAgentReleases.ts';
+import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import { buildCommandContinuation } from '../../contracts/buildCommandContinuation.ts';
 import {
   UnknownAggregateCommandSchema,
   UnknownServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
-import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts';
 import { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import type { ReadDescription } from '../../models/make/makeQueryDbVersion.ts';
@@ -35,6 +34,7 @@ import type {
 import { openHarnessAggregateSession } from './harnessAggregateSession.ts';
 import { makeHarnessExecutor } from './makeHarnessExecutor.ts';
 import { makeHarnessStores } from './makeHarnessStores.ts';
+import { readHarnessReleaseApi } from './readHarnessReleaseApi.ts';
 import { makeHarnessAgents } from './reconcileHarnessAgents.ts';
 import { runHarnessExternal } from './runHarnessExternal.ts';
 import type {
@@ -100,8 +100,37 @@ export function makeSystemHarness(
         return Effect.void;
       });
 
+    const readAggregateApi: IAggregateApiRead = (
+      _alias,
+      release,
+      aggregateId,
+      name,
+      input,
+    ) =>
+      Effect.gen(function* () {
+        const store = yield* stores.forAggregate({
+          aggregateName: release.name,
+          aggregateVersion: release.version,
+          aggregateId,
+        });
+        if (store.release !== release) {
+          return yield* makeZerospinError('system-harness-owner-unregistered');
+        }
+        const method = release.api[name];
+        if (!method) {
+          return yield* makeZerospinError('aggregate-api-method-unavailable');
+        }
+        return yield* readHarnessReleaseApi({ store, method, input });
+      }).pipe(
+        Effect.mapError(error =>
+          ensureZerospinError({ code: 'aggregate-api-read-failed', error }),
+        ),
+        Effect.provide(context),
+      );
+
     const executor = makeHarnessExecutor({
       system,
+      readAggregateApi,
       stores,
       queue,
       countExecution,
@@ -186,7 +215,7 @@ export function makeSystemHarness(
             makeZerospinError('system-harness-command-invalid'),
           ),
         );
-        const execution = yield* executor.execute(command);
+        const execution = yield* executor.execute(command, 'push');
         if (Exit.isFailure(execution.exit)) {
           return yield* Effect.failCause(execution.exit.cause);
         }
@@ -208,13 +237,7 @@ export function makeSystemHarness(
         if (!method) {
           return yield* makeZerospinError('service-api-method-unavailable');
         }
-        const args = Schema.decodeUnknownSync(method.input)(input);
-        const exit = store.db.transaction(tx => {
-          const reader = makeContractReadDb({ db: tx, models: release.models });
-          return Effect.runSyncExit(method.execute(reader, args));
-        });
-        if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
-        return exit.value;
+        return yield* readHarnessReleaseApi({ store, method, input });
       }).pipe(
         Effect.mapError(error =>
           ensureZerospinError({ code: 'service-api-read-failed', error }),
@@ -227,11 +250,10 @@ export function makeSystemHarness(
         .withPermits(1)(
           Effect.gen(function* () {
             flushExecutions = 0;
-            for (const { release } of getSelectedServiceAgentReleases(system)) {
-              yield* stores.forService({
-                serviceName: release.name,
-                serviceVersion: release.version,
-              });
+            for (const service of Object.values(system.services)) {
+              for (const agent of Object.values(service.agents ?? {})) {
+                yield* stores.forService(agent);
+              }
             }
             while (true) {
               while (queue.length > 0) {
@@ -313,6 +335,7 @@ export function makeSystemHarness(
         openHarnessAggregateSession({
           ...input,
           system,
+          readAggregateApi,
           executor,
           stores,
           provideReleaseLayer,

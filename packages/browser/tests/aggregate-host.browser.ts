@@ -30,6 +30,7 @@ import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/ty
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import type { INodeStream, INodeSubscriber } from '@zerospin/core/Node/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { isZerospinError } from '@zerospin/error';
@@ -78,6 +79,44 @@ export const increment = makeAggregateContractRelease(
     }),
   },
 );
+const createCounter = makeAggregateContractRelease(
+  defineAggregateContract('createCounter'),
+  {
+    version: 1,
+    payload: {},
+    result: Schema.Number,
+    operations: { create: counter.operations.create },
+    program: Effect.fn('aggregateHost.createCounter')(function* (props) {
+      const { operations } = props;
+      yield* operations.create({
+        resourceId: 'cnt_host',
+        attributes: { amount: 1 },
+      });
+      return 1;
+    }),
+  },
+);
+const createCounters = makeAggregateContractRelease(
+  defineAggregateContract('createCounters'),
+  {
+    version: 1,
+    payload: { offset: primitives.integer() },
+    result: Schema.Number,
+    operations: { create: counter.operations.create },
+    program: Effect.fn('aggregateHostCreateCounters.program')(
+      function* (props) {
+        const { payload, operations } = props;
+        for (let i = payload.offset; i < payload.offset + 128; i++) {
+          yield* operations.create({
+            resourceId: `cnt_extra${i}`,
+            attributes: { amount: 1 },
+          });
+        }
+        return 128;
+      },
+    ),
+  },
+);
 export const definition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'hostVerification',
   aggregateName: 'account',
@@ -91,10 +130,126 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
     memberId: Schema.String,
   }),
   models,
-  contracts: { increment },
+  contracts: { createCounter, increment, createCounters },
 });
 export const sqliteWasmUrl = new URL('../dist/sqlite.wasm', import.meta.url)
   .href;
+
+/** Only the dedicated worker for this run delays calls, outside the Node's SQL gate. */
+export function installHandoffBarriers<STREAM extends INodeStream>(node: {
+  accept(
+    command: STREAM['command'],
+    nodeId?: string,
+    check?: () => void,
+  ): ReturnType<AggregateNode['accept']>;
+  subscribe(
+    subscriber: INodeSubscriber<STREAM>,
+    signal?: AbortSignal,
+  ): ReturnType<AggregateNode['subscribe']>;
+}) {
+  const scenario = new URL(globalThis.location.href).searchParams;
+  const id = scenario.get('handoff');
+  if (!id) return;
+  const channel = new BroadcastChannel(id);
+  const restart = scenario.get('restart');
+  const workerId = crypto.randomUUID();
+  let writer: string | undefined;
+  const gates = new Map(
+    ['first', 'second', 'return', 'third', 'install'].map(
+      key => [key, Promise.withResolvers<void>()] as const,
+    ),
+  );
+  channel.onmessage = event => gates.get(event.data)?.resolve();
+  const { accept, subscribe } = node;
+  node.accept = async function (command, ...args) {
+    channel.postMessage(command.sessionIndex);
+    if (restart === 'cross-tab') {
+      const allocation = await accept.call(this, command, ...args);
+      if (command.sessionId === writer && command.sessionIndex === 1) {
+        await gates.get('return')?.promise;
+      }
+      return allocation;
+    }
+    if (restart === 'journal' && writer !== undefined) {
+      channel.postMessage('journal');
+      await gates.get('first')?.promise;
+    }
+    if (command.sessionIndex === 3) await gates.get('third')?.promise;
+    const allocation = await accept.call(this, command, ...args);
+    if (command.sessionIndex === 2) {
+      channel.postMessage('retained');
+      await gates.get('return')?.promise;
+    }
+    return allocation;
+  };
+  node.subscribe = function (subscriber, signal) {
+    writer ??= subscriber.sessionId;
+    return subscribe.call(
+      this,
+      {
+        ...subscriber,
+        async view(delivery) {
+          if (restart === 'cross-tab') {
+            if (subscriber.sessionId !== writer) {
+              return subscriber.view(delivery);
+            }
+            if (delivery._tag === 'Snapshot') {
+              if (delivery.nodeIndex === 0) return subscriber.view(delivery);
+              try {
+                return await subscriber.view(delivery);
+              } finally {
+                channel.postMessage('writerSnapshotReturned');
+              }
+            }
+            if (delivery.nodeIndex === 3 && delivery.delta.upserted.length) {
+              return subscriber.view({ ...delivery, afterNodeIndex: 0 });
+            }
+            const result = await subscriber.view(delivery);
+            if (delivery.commandCoverage.length) {
+              channel.postMessage(
+                delivery.nodeIndex === 1
+                  ? 'writerFirstInstalled'
+                  : 'peerOriginalInstalled',
+              );
+            }
+            return result;
+          }
+          if (restart && delivery._tag === 'Snapshot') {
+            channel.postMessage({
+              workerId,
+              nodeId: delivery.metadata.nodeId,
+              positions: delivery.commandCoverage.map(entry => [
+                entry.nodeIndex,
+                entry.pushIndex,
+              ]),
+            });
+            if (delivery.nodeIndex > 0) await gates.get('install')?.promise;
+            if (restart === 'invalid') {
+              return subscriber.view({
+                ...delivery,
+                metadata: {
+                  ...delivery.metadata,
+                  // Reach the installer's progress check after journal partitioning.
+                  admittedThroughPushIndex: delivery.pushIndex + 1,
+                },
+              });
+            }
+          }
+          if (delivery._tag !== 'Delta' || !delivery.commandCoverage.length) {
+            return subscriber.view(delivery);
+          }
+          const step = ['first', 'second', 'third'][delivery.nodeIndex - 1];
+          if (step === 'first') channel.postMessage('held');
+          if (step) await gates.get(step)?.promise;
+          const installed = await subscriber.view(delivery);
+          if (installed !== 'gap') channel.postMessage(step);
+          return installed;
+        },
+      },
+      signal,
+    );
+  };
+}
 
 export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'standalone',
@@ -110,7 +265,8 @@ export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
 
 export async function prepare(
   runId: string,
-  apiUrl = 'https://plan234-host.invalid',
+  apiUrl = `https://plan283-production-host-${runId}.invalid`,
+  seedCounter = true,
 ) {
   const aggregateId = `host-${runId}`;
   const claims = { aggregateId, userId: runId, memberId: runId };
@@ -166,16 +322,18 @@ export async function prepare(
       aggregateIndex: 0,
       dispositionChainHash: '0'.repeat(64),
       resolvedThrough: 0,
-      resources: [
-        {
-          modelName: 'counter',
-          version: 1,
-          id: 'cnt_host',
-          amount: 0,
-          createdAt: new Date('2026-10-27T00:00:00.000Z'),
-          updatedAt: new Date('2026-10-27T00:00:00.000Z'),
-        },
-      ],
+      resources: seedCounter
+        ? [
+            {
+              modelName: 'counter',
+              version: 1,
+              id: 'cnt_host',
+              amount: 0,
+              createdAt: new Date('2026-10-27T00:00:00.000Z'),
+              updatedAt: new Date('2026-10-27T00:00:00.000Z'),
+            },
+          ]
+        : [],
     });
     await node.setPushPaused(true);
     nodeId = (await node.snapshot()).metadata.nodeId;
@@ -184,6 +342,7 @@ export async function prepare(
       claims,
       aggregateId,
       revision,
+      0,
     );
   } finally {
     await closeNodeStorageOwner({
@@ -209,6 +368,7 @@ export async function prepare(
       userId: claims.userId,
       revision,
       offline: true,
+      storageGeneration: 0,
     },
   };
 }
@@ -218,12 +378,17 @@ export type IAggregateHostPrepared = Awaited<ReturnType<typeof prepare>>;
 /** Give only a newly seeded fixture an unsupported, nonzero schema stamp. */
 export async function prepareAggregateSchemaRefusal(uniqueRunId: string) {
   const prepared = await prepare(uniqueRunId);
-  const lease = makeNodeNamespaceLease(prepared.namespace);
+  await stampNewerSchema(prepared.namespace);
+  return prepared;
+}
+
+export async function stampNewerSchema(namespace: string) {
+  const lease = makeNodeNamespaceLease(namespace);
   let storage: Awaited<ReturnType<typeof openWaSqliteNodeStorage>> | undefined;
   try {
     await lease.ready;
     storage = await openWaSqliteNodeStorage({
-      namespace: prepared.namespace,
+      namespace,
       sqliteWasmUrl,
       create: false,
     });
@@ -234,7 +399,6 @@ export async function prepareAggregateSchemaRefusal(uniqueRunId: string) {
       namespace: lease,
     });
   }
-  return prepared;
 }
 
 export function input(
@@ -384,6 +548,9 @@ export type IHostRecoveryEvent = {
 };
 
 export type IHostBackendObservation = {
+  initializeActor?: boolean;
+  accessFailure?(): Promise<string | undefined>;
+  accessUnavailable?(): boolean;
   record(event: Omit<IHostRecoveryEvent, 'worker'>): void;
   historyReplaced(): boolean;
   raceRegistration(): boolean;
@@ -408,6 +575,7 @@ export function installHostRecoveryTransport(props: {
   const cleans = new Set<string>();
   const stoppedBackends = new Set<string>();
   const startupReplies = new Map<string, number>();
+  const heldAccessTickets = new Set<string>();
   const ticketHolds = new Map<
     string,
     ReturnType<typeof Promise.withResolvers<void>>
@@ -464,6 +632,7 @@ export function installHostRecoveryTransport(props: {
         } else if (control.value.type === 'release-tickets') {
           ticketHolds.get(label)?.resolve();
           ticketHolds.delete(label);
+          heldAccessTickets.delete(label);
         } else if (
           control.value.type === 'replace-history' &&
           label.startsWith('plan283-dev-reset-live-')
@@ -473,6 +642,15 @@ export function installHostRecoveryTransport(props: {
           record(url, { type: 'history-replaced' });
           for (const socket of activeSockets) {
             if (new URL(socket.url).pathname.includes(label)) socket.close();
+          }
+        } else if (
+          control.value.type === 'drop-socket' &&
+          label.startsWith('plan283-production-access-recovery-')
+        ) {
+          for (const socket of activeSockets) {
+            if (new URL(socket.url).hostname === label) {
+              socket.close(1011, 'session-access-unavailable');
+            }
           }
         } else if (label.split('-')[2] === 'live') {
           for (const socket of activeSockets) {
@@ -492,6 +670,9 @@ export function installHostRecoveryTransport(props: {
       url.hostname === 'zerospin.qrk.localhost'
         ? (url.pathname.split('/')[2] ?? '')
         : url.hostname;
+    if (label.startsWith('plan283-production-access-http-')) {
+      return new Response('session-access-revoked', { status: 403 });
+    }
     if (stoppedBackends.delete(label)) {
       // The CLI has stopped its old server and has not bound the replacement listener yet.
       record(url, { type: 'backend-unreachable' });
@@ -499,7 +680,7 @@ export function installHostRecoveryTransport(props: {
     }
     if (
       label.startsWith('plan283-production-upgrade-') &&
-      (await (await caches.open('zerospin-test-offline')).match(url.origin))
+      (await migrationOffline(url.origin))
     ) {
       throw new TypeError('Failed to fetch');
     }
@@ -507,7 +688,34 @@ export function installHostRecoveryTransport(props: {
       ? newHttpBatchRpcResponse(
           request,
           gateway(url, {
+            initializeActor: label.includes('-access-open-'),
+            accessFailure: async () => {
+              if (
+                label.startsWith('plan283-production-access-recovery-') &&
+                resumes.get(label) === 2 &&
+                startupReplies.has(label)
+              ) {
+                return 'session-access-revoked';
+              }
+              if (!label.includes('-access-')) return;
+              const state = await (
+                await caches.open('zerospin-actor-check')
+              ).match(url.href);
+              return state?.text();
+            },
             record: event => record(url, event),
+            accessUnavailable: () => {
+              if (
+                !label.startsWith('plan283-production-access-recovery-') ||
+                resumes.get(label) !== 2 ||
+                startupReplies.has(label)
+              ) {
+                return false;
+              }
+              startupReplies.set(label, 1);
+              record(url, { type: 'access-unavailable' });
+              return true;
+            },
             systemStarting: () => {
               if (
                 !label.startsWith('plan283-dev-reset-') ||
@@ -525,8 +733,17 @@ export function installHostRecoveryTransport(props: {
             raceRegistration: () => label.startsWith('plan283-dev-reset-live-'),
             historyReplaced: () =>
               !label.startsWith('plan283-dev-reset-live-') || cleans.has(label),
-            waitForTicket: () =>
-              ticketHolds.get(label)?.promise ?? Promise.resolve(),
+            waitForTicket: async () => {
+              const hold = ticketHolds.get(label);
+              if (!hold) return;
+              if (label.includes('-access-')) {
+                // Hold the obsolete response only. A second check can retire and reopen.
+                if (heldAccessTickets.has(label)) return;
+                heldAccessTickets.add(label);
+                record(url, { type: 'answer-held' });
+              }
+              await hold.promise;
+            },
           }),
         )
       : originalFetch(input, init);
@@ -560,6 +777,11 @@ export function installHostRecoveryTransport(props: {
         if (this.readyState !== 0) return;
         this.readyState = 1;
         this.dispatchEvent(new Event('open'));
+        if (
+          new URL(url).hostname.startsWith('plan283-production-access-socket-')
+        ) {
+          return this.close(4003, 'session-access-revoked');
+        }
         this.dispatchEvent(
           new MessageEvent('message', {
             data: JSON.stringify({ type: 'ready' }),
@@ -568,11 +790,13 @@ export function installHostRecoveryTransport(props: {
       });
     }
 
-    close() {
+    close(code = 0, reason = '') {
       activeSockets.delete(this);
       if (this.readyState === 3) return;
       this.readyState = 3;
-      queueMicrotask(() => this.dispatchEvent(new CloseEvent('close')));
+      queueMicrotask(() =>
+        this.dispatchEvent(new CloseEvent('close', { code, reason })),
+      );
     }
 
     accept(): void {
@@ -649,8 +873,19 @@ export function installHostRecoveryTransport(props: {
           type: 'resume',
           ...(message.nodeId === undefined ? {} : { nodeId: message.nodeId }),
         });
+        if (label.startsWith('plan283-production-access-replay-')) {
+          return this.close(4003, 'session-access-revoked');
+        }
+        if (label.startsWith('plan283-production-access-interrupted-')) return;
         const mode = label.split('-')[2];
         const reject =
+          (new URL(globalThis.location.href).searchParams.get('restart') ===
+            'replace' &&
+            count <= 2) ||
+          (label.startsWith('plan283-production-access-recovery-') &&
+            count === 2) ||
+          (label.startsWith('plan283-production-live-access-') &&
+            count === 2) ||
           mode === 'bounded' ||
           (mode === 'retry' && count <= 3) ||
           (mode === 'preserve' && count === 1);
@@ -768,7 +1003,14 @@ export function observeHostRecovery(apiUrl: string) {
   return {
     events,
     allEvents,
-    waitFor(predicate: () => boolean) {
+    async waitForResumes(minimum: number) {
+      // BroadcastChannel may deliver the last resume after initialize settles.
+      const count = () =>
+        events.filter(event => event.type === 'resume').length;
+      await this.waitFor(() => count() >= minimum);
+      return count();
+    },
+    waitFor(predicate: () => boolean, timeoutMs = 10_000) {
       if (predicate()) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
@@ -779,7 +1021,7 @@ export function observeHostRecovery(apiUrl: string) {
                 JSON.stringify(events),
             ),
           );
-        }, 10000);
+        }, timeoutMs);
         const notify = () => {
           if (!predicate()) return;
           clearTimeout(timeout);
@@ -795,7 +1037,7 @@ export function observeHostRecovery(apiUrl: string) {
   };
 }
 
-const previousDevHistory = {
+export const previousDevHistory = {
   systemId: 'host-fixture',
   id: '5db721d1-a567-4ff7-8274-0f55a03a16e2',
   replaced: [],
@@ -832,50 +1074,61 @@ export function hostCommandAssignments(authoredName: string) {
   };
 }
 
-export function installAggregateRecoveryBackend(
-  finalize: boolean | 'retry-final' = false,
-) {
-  const registered = new Set<string>();
-  let registrationRaced = false;
-  const nextCleanHistory = {
-    ...cleanDevHistory,
-    id: '0df14e4a-77e3-4c3b-839d-d673d9b6c40a',
-    replaced: [...cleanDevHistory.replaced, cleanDevHistory.id],
-  };
-  class Session extends RpcTarget {
-    constructor(
-      readonly claims: typeof definition.claimsSchema.Type,
-      readonly environment: 'dev' | 'production',
-      readonly observation: IHostBackendObservation,
-      readonly localReset: boolean,
-    ) {
-      super();
-    }
+export function waitForHostClose(namespace: string) {
+  return navigator.locks.request(
+    `${namespace}:lifetime`,
+    { mode: 'exclusive', signal: AbortSignal.timeout(10000) },
+    () => undefined,
+  );
+}
 
-    registerNode(input: {
-      args: readonly [
-        { nodeId: string; create: boolean; developmentHistoryId?: string },
-      ];
-    }) {
-      const { nodeId, create } = input.args[0];
+export type IHostRegistration = {
+  nodeId: string;
+  create: boolean;
+  developmentHistoryId?: string;
+};
+
+type IHostSession = {
+  observation: IHostBackendObservation;
+  localReset: boolean;
+};
+
+export function makeHostHistory() {
+  const registered = new Set<string>();
+  let current = cleanDevHistory;
+  return {
+    metadata(session: IHostSession) {
+      const { observation, localReset } = session;
+      return localReset
+        ? {
+            developmentHistory: observation.historyReplaced()
+              ? current
+              : previousDevHistory,
+          }
+        : {};
+    },
+    register(session: IHostSession, registration: IHostRegistration) {
+      const { observation, localReset } = session;
+      const { nodeId, create, developmentHistoryId } = registration;
+      // A second clean can win after the successor snapshot but before registration.
       if (
         create &&
-        !registrationRaced &&
-        this.observation.raceRegistration() &&
-        input.args[0].developmentHistoryId === cleanDevHistory.id
+        current === cleanDevHistory &&
+        observation.raceRegistration() &&
+        developmentHistoryId === current.id
       ) {
-        // The first successor snapshot was valid, then a second clean won before registration.
-        registrationRaced = true;
+        current = {
+          ...cleanDevHistory,
+          id: '0df14e4a-77e3-4c3b-839d-d673d9b6c40a',
+          replaced: [...cleanDevHistory.replaced, cleanDevHistory.id],
+        };
         registered.clear();
-        this.observation.record({ type: 'registration-raced', nodeId });
+        observation.record({ type: 'registration-raced', nodeId });
       }
-      const currentHistory = registrationRaced
-        ? nextCleanHistory
-        : cleanDevHistory;
       if (
-        this.localReset &&
-        this.observation.historyReplaced() &&
-        input.args[0].developmentHistoryId !== currentHistory.id
+        localReset &&
+        observation.historyReplaced() &&
+        developmentHistoryId !== current.id
       ) {
         return {
           link: null,
@@ -892,50 +1145,77 @@ export function installAggregateRecoveryBackend(
           },
         };
       }
-      this.observation.record({
+      observation.record({
         type: create ? 'register-new' : 'register-existing',
         nodeId,
       });
-      if (
-        this.localReset &&
-        create &&
-        input.args[0].developmentHistoryId === currentHistory.id
-      ) {
+      if (localReset && create && developmentHistoryId === current.id) {
         registered.add(nodeId);
       }
       return {
         link: null,
         result: {
           _tag: 'Success' as const,
-          success: !this.localReset
+          success: !localReset
             ? 'not-local'
-            : !this.observation.historyReplaced() || registered.has(nodeId)
+            : !observation.historyReplaced() || registered.has(nodeId)
               ? 'registered'
               : 'missing',
         },
       };
+    },
+  };
+}
+
+export function installAggregateRecoveryBackend(finalize = false) {
+  const history = makeHostHistory();
+  let firstSnapshot = true;
+  class Session extends RpcTarget {
+    constructor(
+      readonly claims: typeof definition.claimsSchema.Type,
+      readonly environment: 'dev' | 'production',
+      readonly observation: IHostBackendObservation,
+      readonly localReset: boolean,
+    ) {
+      super();
     }
 
-    async getSnapshot(input: { args: readonly [{ nodeId: string | null }] }) {
+    registerNode(input: { args: readonly [IHostRegistration] }) {
+      return history.register(this, input.args[0]);
+    }
+
+    async getSnapshot(input: { args: readonly [{ nodeId: string }] }) {
+      if (!input.args[0].nodeId) {
+        throw new Error('Snapshot must bind the producer before resume');
+      }
       this.observation.record({
         type: 'snapshot',
         nodeId: input.args[0].nodeId,
       });
+      if (this.observation.initializeActor && firstSnapshot) {
+        firstSnapshot = false;
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure',
+            failure: {
+              _tag: 'ZerospinError',
+              code: 'actor-initializing',
+              message: 'Actor is initializing',
+              status: 503,
+              cause: null,
+              extra: null,
+            },
+          },
+        };
+      }
       return {
         link: null,
         result: {
           _tag: 'Success',
           success: {
             environment: this.environment,
-            ...(this.localReset
-              ? {
-                  developmentHistory: this.observation.historyReplaced()
-                    ? registrationRaced
-                      ? nextCleanHistory
-                      : cleanDevHistory
-                    : previousDevHistory,
-                }
-              : {}),
+            ...history.metadata(this),
             aggregateId: this.claims.aggregateId,
             aggregateName: definition.aggregateName,
             aggregateVersion: definition.aggregateVersion,
@@ -962,17 +1242,43 @@ export function installAggregateRecoveryBackend(
     }
 
     async createWebSocketTicket() {
+      const refusal = await this.observation.accessFailure?.();
       this.observation.record({ type: 'ticket' });
       await this.observation.waitForTicket();
-      if (this.localReset && this.observation.systemStarting()) {
+      if (refusal) {
+        this.observation.record({ type: refusal });
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure',
+            failure: {
+              _tag: 'ZerospinError',
+              code: refusal,
+              message: refusal,
+              status: null,
+              cause: null,
+              extra: null,
+            },
+          },
+        };
+      }
+      const unavailable = this.observation.accessUnavailable?.();
+      if (
+        unavailable ||
+        (this.localReset && this.observation.systemStarting())
+      ) {
         return {
           link: null,
           result: {
             _tag: 'Failure' as const,
             failure: {
               _tag: 'ZerospinError',
-              code: 'node-development-system-starting',
-              message: 'The local development System is starting.',
+              code: unavailable
+                ? 'session-access-unavailable'
+                : 'node-development-system-starting',
+              message: unavailable
+                ? 'Access check unavailable.'
+                : 'The local development System is starting.',
               status: 503,
               cause: null,
               extra: null,
@@ -988,15 +1294,7 @@ export function installAggregateRecoveryBackend(
             ticket: 'fixture',
             claims: this.claims,
             environment: this.environment,
-            ...(this.localReset
-              ? {
-                  developmentHistory: this.observation.historyReplaced()
-                    ? registrationRaced
-                      ? nextCleanHistory
-                      : cleanDevHistory
-                    : previousDevHistory,
-                }
-              : {}),
+            ...history.metadata(this),
             aggregateId: this.claims.aggregateId,
           },
         },
@@ -1059,13 +1357,8 @@ export function installAggregateRecoveryBackend(
       return new Aggregate(this.environment, this.observation, this.localReset);
     }
   }
-  const committed = new Map<
-    string,
-    { nodeId: string; pushIndex: number; final: Record<string, unknown> }
-  >();
   const assignmentFor = hostCommandAssignments(definition.aggregateName);
-  let resumeCount = 0;
-  const restore = installHostRecoveryTransport({
+  return installHostRecoveryTransport({
     gateway: (url, observation) =>
       new Gateway(
         url.hostname.includes('-dev-') ||
@@ -1078,29 +1371,6 @@ export function installAggregateRecoveryBackend(
       ),
     reply(message) {
       if (message.type === 'resume') {
-        resumeCount += 1;
-        if (finalize === 'retry-final' && resumeCount > 1) {
-          const selected = Array.from(
-            committed.values(),
-            ({ nodeId, final, pushIndex }) =>
-              nodeId === message.nodeId ? { ...final, pushIndex } : final,
-          );
-          return [
-            // A replayed final is an exact retry, not a second execution.
-            {
-              type: 'commands',
-              commands: [...selected, ...selected],
-            },
-            {
-              type: 'replay-complete',
-              aggregateIndex: committed.size,
-              dispositionChainHash: committed.size
-                .toString(16)
-                .padStart(64, '0'),
-              outcomeIndex: committed.size,
-            },
-          ];
-        }
         return {
           type: 'replay-complete',
           aggregateIndex: finalize ? (message.aggregateIndex ?? 0) : 0,
@@ -1143,20 +1413,13 @@ export function installAggregateRecoveryBackend(
           deleted: [],
         },
       };
-      if (finalize && !committed.has(id)) {
-        committed.set(id, {
-          nodeId: command.nodeId,
-          pushIndex: command.pushIndex,
-          final,
-        });
-      }
       return [
         {
           type: 'aggregateCommandAdmission',
           admission: { _tag: 'Admitted', id },
           pushIndex: command.pushIndex,
         },
-        ...(finalize === true || (finalize === 'retry-final' && resumeCount > 1)
+        ...(finalize
           ? [
               {
                 type: 'commands',
@@ -1167,7 +1430,6 @@ export function installAggregateRecoveryBackend(
       ];
     },
   });
-  return Object.assign(restore, { committedCount: () => committed.size });
 }
 
 /** Seed only a fresh fixture, then damage its schema or retain one original for recovery. */
@@ -1226,7 +1488,7 @@ export async function prepareAggregateRecovery(
     if (mode === 'reset' || mode === 'unreadable' || mode === 'fallback') {
       makeStagedCommandJournal({
         prefix: 'aggregate',
-        identityKey: prepared.key,
+        identityKey: prepared.key + '.0',
         nodeId: prepared.nodeId,
         decode: Schema.decodeUnknownSync(AggregateNodeCommandSchema),
       }).write(input(prepared, 2));
@@ -1240,6 +1502,7 @@ export async function prepareAggregateRecovery(
         prepared.claims,
         prepared.aggregateId,
         prepared.revision,
+        0,
         previousDevHistory,
       );
     }
@@ -1325,10 +1588,13 @@ export async function verifyLiveHostClean(props: {
     ),
   );
   await cleanLiveHost(prepared, props.wasm);
-  await observed.waitFor(() =>
-    observed.events.some(
-      event => event.type === 'resume' && event.nodeId !== oldNodeId,
-    ),
+  // Socket close, one unreachable backend and two startup responses each schedule a 3 s retry.
+  await observed.waitFor(
+    () =>
+      observed.events.some(
+        event => event.type === 'resume' && event.nodeId !== oldNodeId,
+      ),
+    20_000,
   );
   await new Promise<void>((resolve, reject) => {
     const check = () => {
@@ -1709,9 +1975,9 @@ export async function verifyBrowserStorageUpgrade(props: {
   let old: IMigrationHost | undefined;
   let current: IMigrationHost | undefined;
   try {
+    await offline.put(backend, new Response('offline'));
     old = await props.old();
     await old.setPushPaused(true);
-    await offline.put(backend, new Response('offline'));
     await old.retain();
     const written = await old.snapshot();
     if (
@@ -1859,11 +2125,20 @@ export async function verifyBrowserStorageUpgrade(props: {
   }
 }
 
+// Use the same offline interval for the tab's admission and the worker's fetches.
+export async function migrationOffline(apiUrl: string) {
+  const offline = await caches.open('zerospin-test-offline');
+  return (await offline.match(new URL(apiUrl).origin)) !== undefined;
+}
+
 export async function connectAggregateMigrationHost(
   prepared: IAggregateHostPrepared,
   workerUrl: string,
 ): Promise<IMigrationHost> {
-  const owner = await connect(prepared, workerUrl);
+  const owner = await connect(prepared, workerUrl, {
+    ...prepared.attachment,
+    offline: await migrationOffline(prepared.request.apiUrl),
+  });
   return {
     retain: () => owner.retain(),
     snapshot: () => owner.api.snapshot({ pendingCommands: [input(prepared)] }),

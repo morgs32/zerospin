@@ -1,555 +1,407 @@
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
-import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
-import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import { System } from '@zerospin/core/system/System';
-import { ContractError, makeZerospinError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
-import { primitives } from '@zerospin/shapes';
+import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import type { IServiceCommandOccurrence } from '../../src/ServiceChain/types.ts';
+import {
+  reservationWorkEvaluations,
+  resetReservationWorkEvaluations,
+} from '../declarations/contracts/performReservationWorkV1.ts';
+import {
+  recordReservationWorkRequests,
+  resetRecordReservationWork,
+} from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
+import { testIn } from '../workerdProject.ts';
 
+import { workAdapter } from './performReservationWorkV2.ts';
+import { reservationsV2 } from './reservationsV2.ts';
 import config, { system } from './system.ts';
 
+const runtime = config.managedRuntime;
+const it = testIn('service-adapter-failures');
+const testV1 = testIn('service-adapter-failures-v1');
+
+beforeEach(async () => {
+  resetReservationWorkEvaluations();
+  resetRecordReservationWork();
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const { result } = await catalog.registerSystemSpec({
+    spec: makeSystemSpec({ system }),
+  });
+  expect(result._tag).toBe('Success');
+});
 afterEach(() => reset());
 
+const repo = (version: number) =>
+  env.SERVICE_VERSION_REPO.getByName(
+    `svr_${getInstanceSystemId()}/reservations/${version}`,
+  );
+function readMaterialization({
+  db,
+  schema,
+}: Pick<ServiceVersionRepo, 'db' | 'schema'>) {
+  return {
+    resources: db.select().from(reservation.drizzleSchema).all(),
+    head: db.select().from(schema.materializationHead).all(),
+    changes: db.select().from(schema.resourceChangeIndex).all(),
+    outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
+  };
+}
+
+const reservationInput = {
+  reservationId: 'rsv_replay',
+  expiresAt: 60_000,
+} as const;
+const command = {
+  id: 'cmd_replay',
+  kind: 'system',
+  commandName: 'createReservation',
+  contractVersion: 1,
+  payload: JSON.stringify(reservationInput),
+  serviceName: 'reservations',
+  serviceVersion: 1,
+  serviceIndex: 1,
+  outcome: {
+    finalizedAt: new Date(1000),
+    result: { _tag: 'Success', success: null },
+  },
+} as const satisfies IServiceCommandOccurrence;
+const actor = {
+  kind: 'actor',
+  actorName: 'operator',
+  actorVersion: 1,
+  claims: { userId: 'one', department: 'billing' },
+  nodeId: 'node_replay',
+  sessionName: 'operator',
+  pushIndex: 1,
+} as const;
+const workPayload = { ...reservationInput, mode: 'success' } as const;
+const work = {
+  commandName: 'performReservationWork',
+  payload: JSON.stringify(workPayload),
+};
+const observation = {
+  commandName: 'recordReservationObservation',
+  payload: JSON.stringify({
+    reservationId: 'rsv_replay',
+    observation: 'Success',
+  }),
+};
+
+const unsupportedContract = { code: 'service-contract-unsupported' };
+const createRefused = { code: 'reservation-create-refused' };
+const guard = {
+  payload: JSON.stringify({ ...reservationInput, expiresAt: -1 }),
+};
+const program = {
+  payload: JSON.stringify({ ...reservationInput, expiresAt: -2 }),
+};
 it.each([
-  'missing',
-  'actor',
-  'lineage',
-  'source',
-  'payload',
-  'claims',
-  'provenance',
+  ['missing local contract', work, unsupportedContract],
+  ['missing local Actor grant', actor, unsupportedContract],
+  ['disconnected lineage', observation, unsupportedContract],
+  ['guard', guard, { ...createRefused, message: 'Guard refused replay' }],
+  [
+    'program',
+    program,
+    { ...createRefused, message: 'Destination refused reservation' },
+  ],
 ] as const)(
-  'retains Service support refusals and preserves unresolved replay failures: %s',
-  async scenario => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
-    const repo = env.SERVICE_VERSION_REPO.getByName(
-      `svr_${getInstanceSystemId()}/reservations/2`,
-    );
-    const actorCommand =
-      scenario === 'actor' ||
-      scenario === 'claims' ||
-      scenario === 'provenance';
-    const missingCommand =
-      scenario === 'missing' || scenario === 'source' || scenario === 'payload';
-    let programExecutions = 0;
-    const ordinarySource = makeServiceContractRelease(
-      defineServiceContract('replayCommand'),
-      {
-        version: scenario === 'lineage' ? 2 : 1,
-        payload: {},
-        program: () =>
-          Effect.sync(() => {
-            programExecutions += 1;
-          }),
-      },
-    );
-    const afterRefusal = makeServiceContractRelease(
-      defineServiceContract('afterRefusal'),
-      {
-        version: 1,
-        payload: {},
-        program: () => Effect.void,
-      },
-    );
-    const localContract = actorCommand
-      ? ordinarySource
-      : makeServiceContractRelease(defineServiceContract('replayCommand'), {
-          version: 1,
-          payload: {},
-          program: () =>
-            Effect.sync(() => {
-              programExecutions += 1;
-            }),
-        });
-    const declaredActor =
-      system.services.reservations.releases[1].actors.operator;
-    const actorProps = {
-      db: declaredActor.db,
-      authentication: declaredActor.authentication,
-      exposedModels: {},
-      selections: {},
-    } as const;
-    const sourceActor = makeServiceActorRelease(
-      { name: 'operator' },
-      {
-        ...actorProps,
-        version: 1,
-        contracts: { replayCommand: ordinarySource },
-      },
-    );
-    const localActor = makeServiceActorRelease(
-      { name: 'operator' },
-      {
-        ...actorProps,
-        version: 2,
-        contracts: {},
-      },
-    );
-    const sourceRelease = makeServiceRelease(
-      { name: 'reservations' },
-      {
-        version: 1,
-        models: { reservation },
-        actors: actorCommand ? { operator: sourceActor } : {},
-        system:
-          scenario === 'source'
-            ? { afterRefusal }
-            : { replayCommand: ordinarySource, afterRefusal },
-      },
-    );
-    const serviceRelease = makeServiceRelease(
-      { name: 'reservations' },
-      {
-        version: 2,
-        rebuildFrom: sourceRelease,
-        models: { reservation },
-        actors: actorCommand ? { operator: localActor } : {},
-        system: missingCommand
-          ? { afterRefusal }
-          : { replayCommand: localContract, afterRefusal },
-      },
-    );
-    const localSystem = makeSystem({
-      name: 'replay-resolution',
-      aggregates: {},
-      services: {
-        reservations: {
-          releases: { 1: sourceRelease, 2: serviceRelease },
-        },
-      },
-    });
-    const command: IServiceCommandOccurrence = {
-      id: 'cmd_replay',
-      commandName: 'replayCommand',
-      contractVersion: ordinarySource.version,
-      payload: scenario === 'payload' ? '{"unexpected":' : '{}',
-      serviceName: 'reservations',
-      serviceVersion: 1,
-      serviceIndex: 1,
-      ...(actorCommand
-        ? {
-            kind: 'actor',
-            actorName: 'operator',
-            actorVersion: scenario === 'provenance' ? 99 : 1,
-            claims: {
-              userId: scenario === 'claims' ? 42 : 'one',
-              department: 'billing',
-            },
-            nodeId: 'node_replay',
-            sessionName: 'operator',
-            pushIndex: 1,
-          }
-        : { kind: 'system' }),
-      outcome: {
-        finalizedAt: new Date(1_000),
-        result: { _tag: 'Success', success: null },
-      },
-    };
-    const exit = await runInDurableObject(repo, instance =>
-      config.managedRuntime.runPromise(
-        materializeCommandTx(instance.db, {
-          row: command,
-          serviceRelease,
-          key: instance.key,
-          mode: 'replay',
-          retainedCommand: null,
-        }).pipe(Effect.provideService(System, localSystem), Effect.exit),
-      ),
-    );
-    expect(programExecutions).toBe(0);
-    if (
-      scenario === 'missing' ||
-      scenario === 'actor' ||
-      scenario === 'lineage'
-    ) {
-      expect(Exit.isSuccess(exit)).toBe(true);
-      if (!Exit.isSuccess(exit) || exit.value === undefined) {
-        throw new Error('Support refusal was not retained');
-      }
-      const refused = exit.value;
+  'retains %s as a release-local refusal and continues replay',
+  async (_, change, failure) => {
+    await runInDurableObject(repo(2), async instance => {
+      const { db, key, repoAlarms } = instance;
+      const replay = {
+        key,
+        commitWithRecovery: repoAlarms.commitWithRecovery,
+        serviceRelease: reservationsV2,
+        mode: 'replay',
+        retainedCommand: null,
+      } as const;
+      const refused = await runtime.runPromise(
+        materializeCommandTx(db, { ...replay, row: { ...command, ...change } }),
+      );
       expect(refused).toMatchObject({
         operations: [],
         outcome: {
-          finalizedAt: command.outcome?.finalizedAt,
-          result: {
-            _tag: 'Failure',
-            failure: {
-              code: 'service-contract-unsupported',
-            },
-          },
+          finalizedAt: command.outcome.finalizedAt,
+          result: { _tag: 'Failure', failure },
         },
       });
-      await runInDurableObject(repo, async instance => {
-        expect(
-          instance.db.select().from(instance.schema.materializationHead).all(),
-        ).toMatchObject([
-          {
-            serviceIndex: 1,
-            dispositionChainHash: refused.dispositionChainHash,
+      expect(reservationWorkEvaluations).toBe(0);
+      expect(recordReservationWorkRequests).toEqual([]);
+      const { head, outbox, resources, changes } =
+        readMaterialization(instance);
+      expect(resources).toEqual([]);
+      expect(changes).toEqual([]);
+      expect(head).toMatchObject([
+        {
+          serviceIndex: 1,
+          dispositionChainHash: refused!.dispositionChainHash,
+        },
+      ]);
+      expect(outbox.map(row => JSON.parse(row.outcome))).toEqual([
+        JSON.parse(JSON.stringify(refused!.outcome)),
+      ]);
+      const next = await runtime.runPromise(
+        materializeCommandTx(db, {
+          ...replay,
+          row: {
+            ...command,
+            id: 'cmd_next',
+            serviceIndex: 2,
+            outcome: { ...command.outcome, finalizedAt: new Date(2000) },
           },
-        ]);
-        expect(
-          instance.db
-            .select()
-            .from(instance.schema.serviceVersionChainOutbox)
-            .all(),
-        ).toHaveLength(1);
-        const next: IServiceCommandOccurrence = {
-          id: 'cmd_after_refusal',
-          commandName: 'afterRefusal',
-          contractVersion: 1,
-          payload: '{}',
-          serviceName: 'reservations',
-          serviceVersion: 1,
-
-          serviceIndex: 2,
-          kind: 'system',
-          outcome: {
-            result: { _tag: 'Success', success: null },
-            finalizedAt: new Date(2_000),
-          },
-        };
-        const evaluated = await config.managedRuntime.runPromise(
-          materializeCommandTx(instance.db, {
-            row: next,
-            serviceRelease,
-            key: instance.key,
-            mode: 'replay',
-            retainedCommand: null,
-          }).pipe(Effect.provideService(System, localSystem)),
-        );
-        expect(evaluated?.outcome.result._tag).toBe('Success');
-        expect(
-          instance.db.select().from(instance.schema.materializationHead).all(),
-        ).toMatchObject([{ serviceIndex: 2 }]);
+        }),
+      );
+      expect(next?.outcome.result._tag).toBe('Success');
+      expect(readMaterialization(instance)).toMatchObject({
+        resources: [{ id: 'rsv_replay' }],
+        head: [{ serviceIndex: 2 }],
       });
-      return;
-    }
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      const reason = exit.cause.reasons[0];
-      expect(
-        reason !== undefined && Cause.isFailReason(reason)
-          ? reason.error
-          : undefined,
-      ).toMatchObject({
-        code:
-          scenario === 'source'
-            ? 'service-contract-version-unsupported'
-            : scenario === 'payload'
-              ? 'decode-command-payload-failed'
-              : scenario === 'claims'
-                ? 'service-command-claims-invalid'
-                : 'actor-version-unsupported',
-      });
-    }
-    expect(
-      await runInDurableObject(repo, ({ db, schema }) => ({
-        resources: db.all(sql`SELECT * FROM reservation`),
-        head: db.select().from(schema.materializationHead).all(),
-        outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
-      })),
-    ).toEqual({ resources: [], head: [], outbox: [] });
+    });
   },
 );
 
-it.each(['guard', 'program'] as const)(
-  'retains an evaluated Service %s refusal and advances replay',
-  async phase => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
-    const repo = env.SERVICE_VERSION_REPO.getByName(
-      `svr_${getInstanceSystemId()}/reservations/2`,
-    );
-    const sourceContract = makeServiceContractRelease(
-      defineServiceContract('refuseReplay'),
-      {
-        version: 1,
-        payload: {},
-        failures: { refused: ContractError.schema({ code: 'replay-refused' }) },
-        program: () => Effect.void,
-      },
-    );
-    const localContract = upgradeServiceContractRelease(sourceContract, {
-      version: 2,
-      guard: ({ failures }) =>
-        phase === 'guard'
-          ? failures.refused.make({ message: 'Guard refused replay' })
-          : Effect.void,
-      program: ({ failures }) =>
-        failures.refused.make({ message: 'Program refused replay' }),
-    });
-    const sourceRelease = makeServiceRelease(
-      { name: 'reservations' },
-      {
-        version: 1,
-        models: { reservation },
-        actors: {},
-        system: { refuseReplay: sourceContract },
-        external: {},
-      },
-    );
-    const serviceRelease = makeServiceRelease(
-      { name: 'reservations' },
-      {
-        version: 2,
-        rebuildFrom: sourceRelease,
-        models: { reservation },
-        actors: {},
-        system: { refuseReplay: localContract },
-        external: {},
-      },
-    );
-    const localSystem = makeSystem({
-      name: 'replay-refusals',
-      aggregates: {},
-      services: {
-        reservations: {
-          releases: { 1: sourceRelease, 2: serviceRelease },
-        },
-      },
-    });
-    const command: IServiceCommandOccurrence = {
-      id: 'cmd_refused',
-      commandName: 'refuseReplay',
-      contractVersion: 1,
-      payload: '{}',
-      serviceName: 'reservations',
-      serviceVersion: 1,
-      serviceIndex: 1,
-      kind: 'system',
-      outcome: {
-        finalizedAt: new Date(1_000),
-        result: { _tag: 'Success', success: null },
-      },
-    };
-    const result = await runInDurableObject(repo, instance =>
-      config.managedRuntime.runPromise(
+const prepared = {
+  _tag: 'Prepared',
+  sourceHasExtension: false,
+  sourcePayload: reservationInput,
+  adaptedPayload: command.payload,
+  actorClaims: null,
+} as const;
+const unsupported = { _tag: 'Unsupported' } as const;
+const invalidSource = 'service-contract-version-unsupported';
+const invalidActor = 'actor-version-unsupported';
+const invalidClaims = 'service-command-claims-invalid';
+const invalidPrepared = 'service-replay-prepared-input-invalid';
+const forged = { ...prepared, actorClaims: actor.claims };
+const claims = { ...actor, claims: { ...actor.claims, userId: 42 } };
+const excess = { ...actor, claims: { ...actor.claims, extra: true } };
+const external = { commandName: 'recordReservationWork' };
+
+it.each([
+  ['wrong Service', { serviceName: 'other' }, 'service-command-owner-mismatch'],
+  ['pending outcome', { outcome: null }, 'service-replay-command-pending'],
+  ['zero index', { serviceIndex: 0 }, 'service-execution-gap'],
+  ['fractional index', { serviceIndex: 1.5 }, 'service-execution-gap'],
+  ['missing predecessor', { serviceIndex: 2 }, 'service-execution-gap'],
+  ['empty session', { ...actor, sessionName: '' }, 'service-input-invalid'],
+  ['missing source', { commandName: 'unknown' }, invalidSource],
+  ['unknown source version', { contractVersion: 9 }, invalidSource],
+  ['bad payload', { ...work, payload: '{' }, 'decode-command-payload-failed'],
+  ['external contract', external, 'external-contract-kind-mismatch'],
+  [
+    'missing mapper failure',
+    { payload: null },
+    'service-command-payload-failure-missing',
+  ],
+  ['Actor name', { ...actor, actorName: 'auditor' }, invalidActor],
+  ['Actor version', { ...actor, actorVersion: 99 }, invalidActor],
+  [
+    'missing Actor grant',
+    { ...actor, ...observation },
+    'service-contract-lineage-unsupported',
+  ],
+  ['invalid claims', claims, invalidClaims],
+  ['excess claims', excess, invalidClaims],
+  ['absent prepared claims', actor, invalidPrepared, prepared],
+  ['unexpected prepared claims', {}, invalidPrepared, forged],
+  ['unsupported with no receiver', work, invalidPrepared, unsupported],
+  [
+    'unsupported at equal version',
+    { contractVersion: 2 },
+    invalidPrepared,
+    unsupported,
+  ],
+  ['unsupported at older version', {}, invalidPrepared, unsupported],
+] as const)(
+  'rejects replay before publication (%s)',
+  async (...[_, change, code, preparedReplayInput]) => {
+    await runInDurableObject(repo(2), async instance => {
+      const before = readMaterialization(instance);
+      const exit = await runtime.runPromise(
         materializeCommandTx(instance.db, {
-          row: command,
-          serviceRelease,
           key: instance.key,
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+          serviceRelease: reservationsV2,
+          row: { ...command, ...change },
           mode: 'replay',
           retainedCommand: null,
-        }).pipe(Effect.provideService(System, localSystem)),
-      ),
-    );
-    expect(result?.outcome.result).toMatchObject({
-      _tag: 'Failure',
-      failure: {
-        code: 'replay-refused',
-        message:
-          phase === 'guard' ? 'Guard refused replay' : 'Program refused replay',
-      },
+          preparedReplayInput,
+        }).pipe(Effect.exit),
+      );
+      expect(exit).toMatchObject({
+        _tag: 'Failure',
+        cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
+      });
+      expect(readMaterialization(instance)).toEqual(before);
+      expect(reservationWorkEvaluations).toBe(0);
+      expect(recordReservationWorkRequests).toEqual([]);
     });
-    expect(result?.operations).toEqual([]);
-    const state = await runInDurableObject(repo, ({ db, schema }) => ({
-      resources: db.all(sql`SELECT * FROM reservation`),
-      head: db.select().from(schema.materializationHead).all(),
-      outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
-    }));
-    expect(state.resources).toEqual([]);
-    expect(state.head).toMatchObject([{ serviceIndex: 1 }]);
-    expect(state.outbox.map(row => JSON.parse(row.outcome))).toEqual([
-      JSON.parse(JSON.stringify(result?.outcome)),
-    ]);
   },
 );
 
-for (const failure of [
-  'missing',
-  'failed',
-  'invalid',
-  'async',
-  'refused',
+it('rejects an original addressed to another release without committing', async () => {
+  await runInDurableObject(repo(2), async instance => {
+    const before = readMaterialization(instance);
+    const exit = await runtime.runPromise(
+      materializeCommandTx(instance.db, {
+        key: instance.key,
+        commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+        serviceRelease: reservationsV2,
+        row: { ...command, outcome: null },
+        mode: 'original',
+      }).pipe(Effect.exit),
+    );
+    expect(exit).toMatchObject({
+      _tag: 'Failure',
+      cause: {
+        reasons: [
+          {
+            _tag: 'Fail',
+            error: { code: 'service-original-version-mismatch' },
+          },
+        ],
+      },
+    });
+    expect(readMaterialization(instance)).toEqual(before);
+  });
+});
+
+const newer = { ...command, ...work, contractVersion: 2, serviceVersion: 2 };
+const original = {
+  mode: 'original',
+  row: { ...newer, serviceVersion: 1, outcome: null },
+} as const;
+const replay = { mode: 'replay', retainedCommand: null, row: newer } as const;
+const refused = Effect.succeed<typeof DownAdapterRefused>(DownAdapterRefused);
+const failures = [
+  [
+    'missing',
+    3,
+    Effect.die('Unexpected V2 adapter call'),
+    { _tag: 'Fail', error: { code: 'contract-payload-adapter-missing' } },
+  ],
+  [
+    'failed',
+    2,
+    Effect.fail(makeZerospinError('contract-down-adapter-refused')),
+    { _tag: 'Fail', error: { code: 'contract-payload-adapter-failed' } },
+  ],
+  [
+    'invalid output',
+    2,
+    Effect.succeed({ ...workPayload, expiresAt: 1.5 }),
+    {
+      _tag: 'Fail',
+      error: { code: 'contract-payload-adapter-output-invalid' },
+    },
+  ],
+  [
+    'suspending',
+    2,
+    Effect.promise(() => Promise.resolve(workPayload)),
+    { _tag: 'Die', defect: expect.toSatisfy(Cause.isAsyncFiberError) },
+  ],
+] as const;
+const originalFailures = [
+  ...failures,
+  [
+    'refused',
+    2,
+    refused,
+    { _tag: 'Fail', error: { code: 'contract-down-adapter-refused' } },
+  ],
+] as const;
+
+for (const [execution, cases] of [
+  [original, originalFailures],
+  [replay, failures],
 ] as const) {
-  it.each(['original', 'replay'] as const)(
-    `handles Service ${failure} payload adaptation during %s execution`,
-    async mode => {
-      const systemRepo = env.SYSTEM_REPO.getByName('system');
-      expect(
-        (
-          await systemRepo.registerSystemSpec({
-            spec: makeSystemSpec({ system }),
-          })
-        ).result._tag,
-      ).toBe('Success');
-      const repo = env.SERVICE_VERSION_REPO.getByName(
-        `svr_${getInstanceSystemId()}/reservations/1`,
-      );
-      let programExecutions = 0;
-      const contract = makeServiceContractRelease(
-        defineServiceContract('adaptPayload'),
-        {
-          version: 1,
-          payload: { value: primitives.integer() },
-          program: () =>
-            Effect.sync(() => {
-              programExecutions += 1;
-            }),
-        },
-      );
-      upgradeServiceContractRelease(contract, {
-        version: 2,
-        ...(failure === 'missing'
-          ? {}
-          : {
-              down: () =>
-                failure === 'refused'
-                  ? Effect.succeed(DownAdapterRefused)
-                  : failure === 'failed'
-                    ? Effect.fail(
-                        makeZerospinError('contract-down-adapter-refused'),
-                      )
-                    : failure === 'invalid'
-                      ? Effect.succeed({ value: 1.5 })
-                      : Effect.promise(() => Promise.resolve({ value: 0 })),
-            }),
-      });
-      const serviceRelease = makeServiceRelease(
-        { name: 'reservations' },
-        {
-          version: 1,
-          models: {},
-          actors: {},
-          system: { adaptPayload: contract },
-          external: {},
-        },
-      );
-      const localSystem = makeSystem({
-        name: 'adapter-failures',
-        aggregates: {},
-        services: {
-          reservations: { releases: { 1: serviceRelease } },
-        },
-      });
-      const command: IServiceCommandOccurrence = {
-        id: 'cmd_adapter',
-        commandName: 'adaptPayload',
-        contractVersion: 2,
-        payload: '{"value":0}',
-        serviceName: 'reservations',
-        serviceVersion: mode === 'replay' ? 2 : 1,
-        serviceIndex: 1,
-        kind: 'system',
-        outcome:
-          mode === 'replay'
-            ? {
-                finalizedAt: new Date(1_000),
-                result: { _tag: 'Success', success: null },
-              }
-            : null,
-      };
-      const exit = await runInDurableObject(repo, instance =>
-        config.managedRuntime.runPromise(
+  testV1.each(cases)(
+    `aborts ${execution.mode} execution on down adapter error (%s)`,
+    async (_, contractVersion, response, reason) => {
+      using _down = vi.spyOn(workAdapter, 'down').mockReturnValueOnce(response);
+      await runInDurableObject(repo(1), async instance => {
+        const before = readMaterialization(instance);
+        const exit = await runtime.runPromise(
           materializeCommandTx(instance.db, {
-            row: command,
-            serviceRelease,
             key: instance.key,
-            ...(mode === 'original'
-              ? { mode }
-              : { mode, retainedCommand: null }),
-          }).pipe(Effect.provideService(System, localSystem), Effect.exit),
-        ),
-      );
-      if (failure === 'refused' && mode === 'replay') {
-        if (!Exit.isSuccess(exit) || exit.value === undefined) {
-          expect.fail('Expected a retained release-local refusal');
-        }
-        expect(exit.value.outcome.result).toMatchObject({
-          _tag: 'Failure',
-          failure: { code: 'service-contract-unsupported' },
-        });
-        expect(exit.value.operations).toEqual([]);
-        expect(programExecutions).toBe(0);
-        const next = await runInDurableObject(repo, instance =>
-          config.managedRuntime.runPromise(
-            materializeCommandTx(instance.db, {
-              row: {
-                ...command,
-                id: 'cmd_after_refusal',
-                contractVersion: 1,
-                serviceIndex: 2,
-              },
-              serviceRelease,
-              key: instance.key,
-              mode: 'replay',
-              retainedCommand: null,
-            }).pipe(Effect.provideService(System, localSystem)),
-          ),
+            commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+            serviceRelease: reservationsV1,
+            ...execution,
+            row: { ...execution.row, contractVersion },
+          }).pipe(Effect.exit),
         );
-        expect(next?.outcome.result._tag).toBe('Success');
-        expect(programExecutions).toBe(1);
-        expect(
-          await runInDurableObject(repo, ({ db, schema }) =>
-            db.select().from(schema.materializationHead).all(),
-          ),
-        ).toMatchObject([{ serviceIndex: 2 }]);
-        return;
-      }
-      expect(Exit.isFailure(exit)).toBe(true);
-      if (Exit.isFailure(exit) && failure === 'async') {
-        expect(
-          exit.cause.reasons.some(
-            reason =>
-              Cause.isDieReason(reason) &&
-              Cause.isAsyncFiberError(reason.defect),
-          ),
-        ).toBe(true);
-      }
-      if (Exit.isFailure(exit) && failure !== 'async') {
-        const reason = exit.cause.reasons[0];
-        expect(
-          reason !== undefined && Cause.isFailReason(reason)
-            ? reason.error
-            : undefined,
-        ).toMatchObject({
-          code:
-            failure === 'refused'
-              ? 'contract-down-adapter-refused'
-              : failure === 'missing'
-                ? 'contract-payload-adapter-missing'
-                : failure === 'failed'
-                  ? 'contract-payload-adapter-failed'
-                  : 'contract-payload-adapter-output-invalid',
+        expect(exit).toMatchObject({
+          _tag: 'Failure',
+          cause: { reasons: [reason] },
         });
-      }
-      expect(programExecutions).toBe(0);
-      expect(
-        await runInDurableObject(repo, ({ db, schema }) => ({
-          head: db.select().from(schema.materializationHead).all(),
-          outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
-        })),
-      ).toEqual({ head: [], outbox: [] });
+        expect(reservationWorkEvaluations).toBe(0);
+        expect(recordReservationWorkRequests).toEqual([]);
+        expect(readMaterialization(instance)).toEqual(before);
+      });
     },
   );
 }
+
+testV1(
+  'retains an explicit down adapter refusal on replay and executes the next command',
+  async () => {
+    using down = vi.spyOn(workAdapter, 'down').mockReturnValueOnce(refused);
+    await runInDurableObject(repo(1), async instance => {
+      const { db, key, repoAlarms } = instance;
+      const props = {
+        key,
+        commitWithRecovery: repoAlarms.commitWithRecovery,
+        serviceRelease: reservationsV1,
+        ...replay,
+      };
+      const result = await runtime.runPromise(materializeCommandTx(db, props));
+      expect(down).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({
+        operations: [],
+        outcome: {
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'service-contract-unsupported' },
+          },
+        },
+      });
+      expect(reservationWorkEvaluations).toBe(0);
+      expect(readMaterialization(instance)).toMatchObject({
+        resources: [],
+        changes: [],
+        head: [{ serviceIndex: 1 }],
+      });
+      const next = await runtime.runPromise(
+        materializeCommandTx(db, {
+          ...props,
+          row: {
+            ...newer,
+            id: 'cmd_after_refusal',
+            serviceIndex: 2,
+            contractVersion: 1,
+          },
+        }),
+      );
+      expect(next?.outcome.result._tag).toBe('Success');
+      expect(reservationWorkEvaluations).toBe(1);
+      expect(readMaterialization(instance)).toMatchObject({
+        resources: [{ id: 'rsv_replay', expiresAt: 60_001 }],
+        head: [{ serviceIndex: 2 }],
+      });
+    });
+  },
+);

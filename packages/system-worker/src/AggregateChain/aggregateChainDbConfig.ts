@@ -7,6 +7,7 @@ import { makeTable, primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { agentNodeProducerDbConfig } from '../agentNodeProducer/agentNodeProducerDbConfig.js';
+import { recordedCommandProducerDbConfig } from '../commandOperations/recordedCommandProducer.js';
 
 export const aggregateChainDbConfig = makeDbConfig({
   tables: {
@@ -82,22 +83,7 @@ export const aggregateChainDbConfig = makeDbConfig({
         },
       ],
     }),
-    recordedCommandAdmissions: makeTable({
-      name: 'recordedCommandAdmissions',
-      shape: {
-        source: primitives.text(),
-        sourceIndex: primitives.integer(),
-        operationIndex: primitives.integer(),
-        destinationIndex: primitives.integer(),
-      },
-      indexes: [
-        {
-          name: 'recorded_command_source_position',
-          columns: ['source', 'sourceIndex', 'operationIndex'],
-          unique: true,
-        },
-      ],
-    }),
+    ...recordedCommandProducerDbConfig.tables,
     commandOperationOutbox: makeTable({
       name: 'commandOperationOutbox',
       shape: {

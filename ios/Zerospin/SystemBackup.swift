@@ -200,10 +200,18 @@ struct SystemBackupRevision: Codable, Equatable {
     return currentRevision
   }
 
+  /*
+   * Publish one installation's snapshot in its bound account's private zone.
+   * 1. Resolve the catalog and System record in the same zone.
+   * 2. Verify the remote revision or accept an exact retry.
+   * 3. Commit the asset with any new catalog entry and check both results.
+   */
   func upload(_ pending: PendingSystemBackup, account: String, expectedRevision: SystemBackupRevision?) async throws {
     guard let container else { throw BackupError.unavailable }
     try await requireAccount(account)
     let database = container.privateCloudDatabase
+
+    // 1 — Address every record to the bound account across asynchronous calls.
     let zoneID = CKRecordZone.ID(zoneName: "SystemBackups", ownerName: account)
     let catalogID = CKRecord.ID(recordName: "system-backup-catalog", zoneID: zoneID)
     let backup = pending.snapshot
@@ -234,6 +242,8 @@ struct SystemBackupRevision: Codable, Equatable {
       guard !alreadyPublished else { throw BackupError.invalidSnapshot }
       record = CKRecord(recordType: "SystemBackup", recordID: recordID)
     }
+
+    // 2 — The same sequence with a different digest is a conflict.
     let remoteRevision = currentRevision
     let pendingRevision = SystemBackupRevision(sequence: backup.installation.backupSequence, digest: pending.digest)
     // A successful save whose response was lost is safe to retry verbatim.
@@ -258,6 +268,8 @@ struct SystemBackupRevision: Codable, Equatable {
     record["digest"] = pending.digest as NSString
     record["snapshot"] = CKAsset(fileURL: url)
     try await requireAccount(account)
+
+    // 3 — An initial save without its catalog entry would be undiscoverable.
     var recordsToSave = [record]
     if !alreadyPublished {
       ids.append(backup.installation.systemId)

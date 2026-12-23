@@ -14,7 +14,7 @@ import { validateContractModels } from '../../../declaration/validateActorContra
 import { validateModelVisibility } from '../../../declaration/validateModelVisibility.ts';
 import { getReleaseContinuationContracts } from '../../../declaration/validateReleaseContinuations.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
-import type { IAggregateAgents, IServiceAgents, ISystem } from '../../types.ts';
+import type { ISystem } from '../../types.ts';
 
 /** The type-only declaration named by each reference must match its registered owner's contract. */
 type ICheckedAgentRelease<
@@ -39,77 +39,49 @@ type ICheckedAgentRelease<
   : never;
 
 export type ICheckedAgentGrants<
-  REGISTRIES extends IAggregateAgents | IServiceAgents,
-  OWNERS,
+  OWNER,
+  IDENTITY,
   VERSION_FIELD extends 'aggregateVersion' | 'serviceVersion',
-> = {
-  [N in keyof REGISTRIES]: {
-    [A in keyof REGISTRIES[N]]: {
-      releases: {
-        [V in keyof REGISTRIES[N][A]['releases']]: ICheckedAgentRelease<
-          REGISTRIES[N][A]['releases'][V],
-          OWNERS[N & keyof OWNERS],
+> = OWNER extends { agents: infer AGENTS }
+  ? {
+      [A in keyof AGENTS]: IDENTITY & { agentName: A } & ICheckedAgentRelease<
+          AGENTS[A],
+          OWNER,
           VERSION_FIELD
         >;
-      };
-    };
-  };
-};
+    }
+  : never;
 
 /** Agent declarations bind an exact owner release without entering its immutable composition. */
 export function validateAgentReleases(system: ISystem): void {
-  mapValues(system.aggregateAgents, (agents, aggregateName) =>
-    mapValues(agents, (registry, agentName) => {
+  mapValues(system.aggregates, ({ agents, releases }, aggregateName) =>
+    mapValues(agents ?? {}, (agent, agentName) => {
+      const release = releases[agent.aggregateVersion];
       if (
-        registry.active !== undefined &&
-        registry.releases[registry.active] === undefined
+        agent.agentName !== agentName ||
+        agent.aggregateName !== aggregateName ||
+        release === undefined
       ) {
-        throw new Error('Selected Aggregate Agent is not registered');
-      }
-      mapValues(registry.releases, (agent, version) => {
-        if (
-          agent.agentName !== agentName ||
-          agent.agentVersion !== Number(version) ||
-          agent.aggregateName !== aggregateName ||
-          system.aggregates[aggregateName]?.releases[agent.aggregateVersion] ===
-            undefined
-        ) {
-          throw new Error(
-            'Aggregate Agent must bind its exact registered owner release',
-          );
-        }
-        validateSessionDefinition(
-          agent,
-          system.aggregates[aggregateName]!.releases[agent.aggregateVersion]!,
+        throw new Error(
+          'Aggregate Agent must bind its exact registered owner release',
         );
-      });
+      }
+      validateSessionDefinition(agent, release);
     }),
   );
-  mapValues(system.serviceAgents, (agents, serviceName) =>
-    mapValues(agents, (registry, agentName) => {
+  mapValues(system.services, ({ agents, releases }, serviceName) =>
+    mapValues(agents ?? {}, (agent, agentName) => {
+      const release = releases[agent.serviceVersion];
       if (
-        registry.active !== undefined &&
-        registry.releases[registry.active] === undefined
+        agent.agentName !== agentName ||
+        agent.serviceName !== serviceName ||
+        release === undefined
       ) {
-        throw new Error('Selected Service Agent is not registered');
-      }
-      mapValues(registry.releases, (agent, version) => {
-        if (
-          agent.agentName !== agentName ||
-          agent.agentVersion !== Number(version) ||
-          agent.serviceName !== serviceName ||
-          system.services[serviceName]?.releases[agent.serviceVersion] ===
-            undefined
-        ) {
-          throw new Error(
-            'Service Agent must bind its exact registered owner release',
-          );
-        }
-        validateSessionDefinition(
-          agent,
-          system.services[serviceName]!.releases[agent.serviceVersion]!,
+        throw new Error(
+          'Service Agent must bind its exact registered owner release',
         );
-      });
+      }
+      validateSessionDefinition(agent, release);
     }),
   );
 }

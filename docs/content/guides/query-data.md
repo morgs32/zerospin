@@ -90,9 +90,23 @@ Here `catalogSessionDefinition` is imported directly from `src/zerospin/catalogS
 
 ## Let committed data drive the UI
 
-The query observes committed SQLite table changes and reruns when relevant data changes. Aggregate optimism, confirmed server changes, rollback/rebase, and service projection updates can all change the local view. This removes the need to poll a server just to refresh data already synchronized into the session.
+`useLiveQuery` infers dependencies from the `db.findFirst`,
+`db.findFirstOrThrow` and `db.findMany` Effects that actually run. In
+`GameStatus`, a write to another game's row leaves the query alone. A
+missing game still records the ID filter, so inserting the requested game
+reruns the query. Each successful read replaces its dependencies, including
+when a different key or branch changes which reads run.
 
-SQLite automatically records the tables the query reads in browser and native sessions, including nested relations, joins, subqueries and views. An empty result still retains those dependencies. Changes to unrelated tables do not rerun the query, and writes rolled back to a savepoint do not trigger a reread. A successful reread replaces the watched tables with the ones read on that run. Returning `Effect.succeed([])` for a null currency key reads zero tables. Changing the currency key starts a new read.
+After the outer transaction commits, a match on either the old or new row
+reruns the query synchronously. That covers updates entering or leaving a
+filter, inserts and deletes. Equality filters can combine fields and use
+`AND`, `OR` and `NOT`. Ranges and relations watch the participating models
+more broadly. Rolled-back writes trigger no reread.
+
+When an Aggregate or Service session installs a complete Node view, it
+compares the previous visible rows with the rows visible after replaying
+uncovered local commands. Confirming an unchanged optimistic result causes
+no extra read. A refusal that changes a matching row updates the query.
 
 The returned `updatedAt` is a query update timestamp. For canonical execution, inspect the authoritative domain state your actor exposes; browser history supplies no complete command `outcome`. See [synchronization boundaries](/handbook/sessions-and-synchronization#know-what-success-means).
 

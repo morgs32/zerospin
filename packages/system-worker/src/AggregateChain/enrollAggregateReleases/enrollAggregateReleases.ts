@@ -18,8 +18,6 @@ export const enrollAggregateReleases = Effect.fn(
   recoveryRegistry: IRecoveryRegistry;
 }) {
   const { db, key, recoveryRegistry, listedReleases } = props;
-  yield* recoveryRegistry.hold('replayCommandsFanout');
-  yield* recoveryRegistry.hold('initializeAggregateBranches');
   const system = yield* getSystemSpec(key.systemId);
   const releases = Object.values(
     system.aggregates[key.aggregateName]?.releases ?? {},
@@ -60,5 +58,5 @@ export const enrollAggregateReleases = Effect.fn(
         code: 'aggregate-replay-enrollment-failed',
         error,
       }),
-  });
+  }).pipe(recoveryRegistry.commitWithRecovery);
 });

@@ -28,7 +28,6 @@ export type IAgentStagedCommand = Omit<
   'pushIndex'
 >;
 
-/** Reconstruct the selected optimistic view, run the wake, and retain only the successful command inputs. */
 type IAgentWake<CONTRACTS extends IAnyContracts = IAnyContracts> = {
   tx: ITx;
   agent: IAgentRelease;
@@ -41,6 +40,15 @@ type IAgentWake<CONTRACTS extends IAnyContracts = IAnyContracts> = {
   enqueue(tx: ITx, command: IAgentStagedCommand): Effect.Effect<void, unknown>;
 };
 
+/*
+ * Build a temporary optimistic view for one pending occurrence. Only
+ * successful command inputs escape to the transaction that consumed it.
+ *
+ * 1. Replay existing predictions over the confirmed view.
+ * 2. Bind reads and staging to the current callback.
+ * 3. Run the program and handle eligible failures.
+ * 4. Discard speculative writes before queuing successful inputs.
+ */
 export function runAgentWake<CONTRACTS extends IAnyContracts>(
   props: IAgentWake<CONTRACTS>,
 ): Effect.Effect<
@@ -74,8 +82,7 @@ export function runAgentWake(props: IAgentWake) {
       tx: wakeTx,
       program: ({ tx }) =>
         Effect.gen(function* () {
-          // A newly confirmed command may invalidate a prediction. Its original
-          // delivery remains valid and the remaining predictions replay in order.
+          // 1 — A new confirmation may invalidate a prediction. Its frozen delivery survives.
           for (const previous of pending) {
             yield* evaluateSynchronousSavepoint({
               tx,
@@ -99,6 +106,8 @@ export function runAgentWake(props: IAgentWake) {
               }),
             );
           }
+
+          // 2 — Each stage gets a savepoint so a caught refusal preserves earlier stages.
           const invoke = (programTx: ITx, failure?: Cause.Cause<unknown>) =>
             Effect.gen(function* () {
               let open = true;
@@ -161,6 +170,9 @@ export function runAgentWake(props: IAgentWake) {
                 open = false;
               }
             });
+
+          // 3 — Discard the failed program’s stages before onFailure. Interruptions and
+          // storage errors must escape to the outer wake transaction.
           const program = yield* Effect.exit(
             withSavepoint({ tx, program: ({ tx }) => invoke(tx) }),
           );
@@ -181,6 +193,8 @@ export function runAgentWake(props: IAgentWake) {
             }
             yield* invoke(tx, program.cause);
           }
+
+          // 4 — Only this sentinel rolls back the temporary view while retaining stages.
           return yield* Effect.fail(discardProjection);
         }),
     }).pipe(

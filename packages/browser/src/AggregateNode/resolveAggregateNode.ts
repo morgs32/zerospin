@@ -31,9 +31,10 @@ export async function resolveAggregateNode(props: {
     boundClaims,
     userId,
     revision,
+    offline,
     signal,
   } = props;
-  if (props.offline) {
+  if (offline) {
     const entry = await awaitConnectionStep(
       aggregateSessionDiscovery.find(request, aggregateId, revision),
       signal,
@@ -76,7 +77,7 @@ export async function resolveAggregateNode(props: {
   const ticket = await waitForDevelopmentSystem(
     request.apiUrl,
     signal,
-    () => BrowserRpc.run(network.ticketProgram()),
+    () => BrowserRpc.run(network.ticketProgram(userId)),
     { timeoutMs: 10_000 },
   );
   if (ticket.aggregateId !== aggregateId) {
@@ -86,9 +87,10 @@ export async function resolveAggregateNode(props: {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
   assertSessionClaims(boundClaims, ticket.claims);
-  const definition = await awaitConnectionStep(
-    makeAggregateNodeDefinition(request, ticket.claims, ticket.aggregateId),
-    signal,
+  const definition = await makeAggregateNodeDefinition(
+    request,
+    ticket.claims,
+    ticket.aggregateId,
   );
   return {
     request,

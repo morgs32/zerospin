@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 
 import * as Bun from 'bun';
 
@@ -7,14 +7,83 @@ import {
   ticTacToeOrigin,
 } from './serveBrowserFixture.mjs';
 
-test('retains a staged increment while the authoritative counter stays at zero', async () => {
-  const html = new URL('./dist/index.html', import.meta.url);
-  const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
-  await using _server = await serveBrowserFixture(
-    url,
-    'Aggregate host fixture',
-  );
-  await using view = new Bun.WebView({
+const html = new URL('./dist/index.html', import.meta.url);
+const url = new URL(`/@fs${html.pathname}`, ticTacToeOrigin);
+let server;
+beforeAll(async () => {
+  server = await serveBrowserFixture(url, 'Aggregate host fixture');
+}, 65_000);
+afterAll(async () => server?.[Symbol.asyncDispose]());
+
+/*
+ * 1. Stage two edits while both deliveries are held.
+ * 2. Move the transport return across both installs, checking the journal at each step.
+ */
+for (const domain of ['Aggregate', 'Service']) {
+  const open = `open${domain}Edits`;
+  for (const order of [
+    ['return', 'first', 'second'],
+    ['first', 'return', 'second'],
+    ['first', 'second', 'return'],
+  ]) {
+    test(`${domain} assigns positions and clears journals only on installation (${order.join(', ')})`, async () => {
+      await using view = await openHostPage();
+      await view.evaluate(
+        `driver.${open}().then(edits=>{globalThis.edits=edits})`,
+      );
+      try {
+        // 1 — Neither delivery can install while B is submitted.
+        for (const [contractName, expected] of [
+          ['createCounter', 1],
+          ['increment', 2],
+        ]) {
+          expect(
+            await view.evaluate(
+              `edits.stage({session: edits.session, contractName:"${contractName}", payload:{}}).success.stagingOutcome.result`,
+            ),
+          ).toBe(expected);
+          await view.evaluate(
+            `edits.wait("${expected === 1 ? 'held' : 'retained'}")`,
+          );
+        }
+        let through = 0;
+        let staged = 2;
+
+        // 2 — C reaching the Node proves B's transport return was processed.
+        // Hold C before retention so that B always installs separately.
+        for (const step of ['staged', ...order, 'third']) {
+          if (step === 'return') {
+            expect(
+              await view.evaluate(
+                'edits.stage({session: edits.session, contractName:"increment", payload:{}}).success.stagingOutcome.result',
+              ),
+            ).toBe(3);
+            staged = 3;
+          } else if (step !== 'staged') {
+            through++;
+          }
+          if (step !== 'staged') {
+            await view.evaluate(`edits.release("${step}")`);
+          }
+          const indices = Array.from({ length: staged }, (_, i) => i + 1);
+          expect(await view.evaluate('edits.read()')).toEqual({
+            status: 'ready',
+            amount: staged,
+            uncertainHandoffs: staged - through,
+            positions: indices.map(i => (i <= through ? [i, i] : [null, null])),
+            journal: indices.slice(through),
+            handoffs: indices,
+          });
+        }
+      } finally {
+        await view.evaluate('edits.close()');
+      }
+    }, 45_000);
+  }
+}
+
+async function openHostPage() {
+  const view = new Bun.WebView({
     backend: {
       type: 'chrome',
       url: false,
@@ -22,20 +91,499 @@ test('retains a staged increment while the authoritative counter stays at zero',
     },
     console,
   });
-  using _deadline = setTimeout(() => view.close(), 25_000);
   await view.navigate(url.href);
-  const { commands, resources } = await view.evaluate(
-    'import("./aggregate-host.driver.js").then(driver => driver.retainIncrement())',
+  await view.evaluate(
+    'import("./aggregate-host.driver.js").then(driver=>{globalThis.driver=driver})',
+  );
+  return view;
+}
+
+/*
+ * 1. Hold the writer's first delivery and transport while its peer overflows the queue.
+ * 2. Have the peer recover a new edit after overflow, then release the delivery.
+ * 3. Inject a separate gap, then verify both tabs install the next ordinary edit.
+ */
+test('only the frozen tab recaptures on overflow and a later gap', async () => {
+  await using slow = await openHostPage();
+  await using fast = await openHostPage();
+  const prepared = await slow.evaluate(
+    'driver.openIsolationTab().then(tab=>{globalThis.tab=tab;return tab.prepared})',
+  );
+  expect(
+    await slow.evaluate(
+      'tab.stage({session:tab.session,contractName:"createCounter",payload:{}})._tag',
+    ),
+  ).toBe('Success');
+  await slow.evaluate('tab.held');
+  await fast.evaluate(
+    `driver.openIsolationTab(${JSON.stringify(prepared)}).then(tab=>{globalThis.tab=tab})`,
   );
 
-  expect(commands).toHaveLength(1);
-  const [nodeIndex, , , , pushIndex, commandName] = commands[0];
-  expect({ nodeIndex, pushIndex, commandName }).toEqual({
-    nodeIndex: 1,
-    pushIndex: 1,
-    commandName: 'increment',
-  });
-  expect(resources).toEqual([
-    ['cnt_host', expect.anything(), expect.anything(), 0],
+  // 1 — Each subsequent delivery fits individually,
+  // but the queued edit and two disjoint pages touch 1 + 128 + 128 rows.
+  for (const [index, contractName, payload] of [
+    [2, 'increment', {}],
+    [3, 'createCounters', { offset: 128 }],
+    [4, 'createCounters', { offset: 256 }],
+  ]) {
+    expect(
+      await fast.evaluate(
+        `tab.stage({session:tab.session,contractName:"${contractName}",payload:${JSON.stringify(payload)}})._tag`,
+      ),
+    ).toBe('Success');
+    await fast.evaluate(`tab.wait(${index})`);
+  }
+  expect(await fast.evaluate('tab.read()')).toEqual([257, 2]);
+  expect(await slow.evaluate('tab.read()')).toEqual([1, 1]);
+  expect(await slow.evaluate('tab.report()')).toEqual([
+    'held',
+    'fast snapshot 1',
   ]);
+
+  // 2 — The writer still cannot submit its second command. Its peer reads
+  // the journal while the writer has no live delta tail.
+  expect(
+    await slow.evaluate(
+      'tab.stage({session:tab.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+    ),
+  ).toBe(2);
+  await fast.evaluate('tab.wait(5)');
+  expect(await fast.evaluate('tab.read()')).toEqual([257, 3]);
+  await slow.evaluate('(tab.channel.postMessage("release"),tab.wait(5))');
+  expect(await slow.evaluate('tab.read()')).toEqual([257, 3]);
+
+  // 3 — An incorrect base on a single-row delta must independently recapture,
+  // then resume ordinary delivery on both tabs.
+  for (const index of [6, 7]) {
+    expect(
+      await fast.evaluate(
+        'tab.stage({session:tab.session,contractName:"increment",payload:{}})._tag',
+      ),
+    ).toBe('Success');
+    for (const view of [fast, slow]) {
+      await view.evaluate(`tab.wait(${index})`);
+      expect(await view.evaluate('tab.read()')).toEqual([257, index - 2]);
+    }
+  }
+  expect(await slow.evaluate('tab.report()')).toEqual([
+    'held',
+    'fast snapshot 1',
+    'slow snapshot 5',
+    'gap',
+    'slow snapshot 6',
+  ]);
+  await slow.evaluate('tab.channel.postMessage("return")');
+  for (const view of [fast, slow]) await view.evaluate('tab.session.dispose()');
 }, 90_000);
+
+for (const domain of ['Aggregate', 'Service']) {
+  /*
+   * 1. Hold the first transport after retention and stage a second edit.
+   * 2. Recover that edit in a peer and install its allocation in the writer.
+   * 3. Force a gap on the writer and check both positions after recapture.
+   */
+  test(`${domain} keeps the writer's allocations through a gap after peer recovery`, async () => {
+    const open = `open${domain}Edits`;
+    await using writer = await openHostPage();
+    await using peer = await openHostPage();
+    const prepared = await writer.evaluate(
+      `driver.${open}("cross-tab").then(edits=>{globalThis.edits=edits;return edits.prepared})`,
+    );
+
+    // 1 — Install the first allocation, keeping its transport return on hold.
+    for (const index of [1, 2]) {
+      expect(
+        await writer.evaluate(
+          'edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+        ),
+      ).toBe(index);
+      if (index === 1) {
+        await writer.evaluate('edits.wait("writerFirstInstalled")');
+      }
+    }
+    expect(await writer.evaluate('edits.read()')).toMatchObject({
+      positions: [
+        [1, 1],
+        [null, null],
+      ],
+      journal: [2],
+      handoffs: [1],
+    });
+
+    // 2 — Only the peer can submit the second original from shared storage.
+    await peer.evaluate(
+      `driver.${open}("cross-tab",${JSON.stringify(prepared)}).then(edits=>{globalThis.edits=edits;return edits.install()})`,
+    );
+    await writer.evaluate('edits.wait("peerOriginalInstalled")');
+    expect(await writer.evaluate('edits.read()')).toMatchObject({
+      amount: 2,
+      positions: [
+        [1, 1],
+        [2, 2],
+      ],
+      journal: [],
+      handoffs: [1, 2],
+    });
+    expect(await peer.evaluate('edits.read()')).toMatchObject({
+      amount: 2,
+      positions: [],
+    });
+
+    // 3 — The peer's own edit forces a gap only on the writer's subscription.
+    expect(
+      await peer.evaluate(
+        'edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+      ),
+    ).toBe(3);
+    await writer.evaluate('edits.wait("writerSnapshotReturned")');
+    expect(
+      await writer.evaluate(
+        'edits.session.store.getState().failure?.code ?? null',
+      ),
+    ).toBeNull();
+    expect(await writer.evaluate('edits.read()')).toMatchObject({
+      status: 'ready',
+      amount: 3,
+      positions: [
+        [1, 1],
+        [2, 2],
+      ],
+      uncertainHandoffs: 0,
+    });
+    for (const view of [writer, peer]) await view.evaluate('edits.close()');
+  }, 45_000);
+}
+
+/*
+ * 1. Close the only client before retention or while its first Delta is held.
+ * 2. Wait for the namespace lease and inspect durable originals between workers.
+ * 3. Hold the new worker's first snapshot, then install it without another edit.
+ */
+for (const domain of ['Aggregate', 'Service']) {
+  const open = `open${domain}Edits`;
+  for (const restart of ['held', 'journal', 'replace', 'resident']) {
+    test(`${domain} preserves the original until installation after SharedWorker restart (${restart})`, async () => {
+      const barrier = restart === 'held' ? 'held' : 'journal';
+      // 1 — Keep the Chromium profile alive, with only one SharedWorker client.
+      await using next = await openHostPage();
+      let prepared, workerId, original;
+      {
+        await using first = await openHostPage();
+        await first.evaluate(
+          `driver.${open}("${barrier}").then(edits=>{globalThis.edits=edits})`,
+        );
+        prepared = await first.evaluate('edits.prepared');
+        workerId = await first.evaluate(
+          'edits.snapshot.then(view=>view.workerId)',
+        );
+        expect(
+          await first.evaluate(
+            'edits.stage({session: edits.session, contractName:"increment", payload:{}}).success.stagingOutcome.result',
+          ),
+        ).toBe(1);
+        await first.evaluate(`edits.wait("${barrier}")`);
+        original = await first.evaluate('edits.journal.read()');
+        expect(original).toMatchObject([
+          {
+            sessionIndex: 1,
+            commandName: 'increment',
+            nodeId: null,
+            pushIndex: null,
+          },
+        ]);
+      }
+
+      // 2 — Only the matching producer and Session can account for the entry.
+      const input = JSON.stringify(prepared);
+      const positions = `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`;
+      expect(await next.evaluate(positions)).toEqual(
+        barrier === 'held' ? [[1, 1]] : [],
+      );
+
+      if (barrier === 'held') {
+        // Reject the checkpoint after partitioning the allocation. A later
+        // attachment must still be able to recover exactly the same original.
+        await using rejected = await openHostPage();
+        await rejected.evaluate(
+          `driver.${open}("invalid",${input}).then(edits=>{globalThis.edits=edits;return edits.snapshot})`,
+        );
+        expect(
+          await rejected.evaluate(
+            'edits.install().then(()=>null,()=>edits.session.store.getState().failure?.code)',
+          ),
+        ).toBe('session-snapshot-checkpoint-conflict');
+        expect(await rejected.evaluate('edits.journal.read()')).toEqual(
+          original,
+        );
+        await rejected.evaluate('edits.close()');
+        expect(await next.evaluate(positions)).toEqual([[1, 1]]);
+      } else if (restart === 'journal') {
+        // Reopen the journal-only original from previously verified discovery.
+        await next.evaluate(
+          'void Object.defineProperty(navigator,"onLine",{value:false,configurable:true})',
+        );
+      }
+      // 3 — The transport return cannot retire even an already retained original.
+      const snapshot = await next.evaluate(
+        `driver.${open}("${restart}",${input}).then(edits=>{globalThis.edits=edits;return edits.snapshot})`,
+      );
+      expect(snapshot.workerId).not.toBe(workerId);
+      expect(await next.evaluate('edits.journal.read()')).toEqual(original);
+      if (restart === 'replace') {
+        expect(snapshot.nodeId).not.toBe(prepared.nodeId);
+        expect(snapshot.positions).toEqual([]);
+        await next.evaluate('edits.install()');
+        expect(await next.evaluate('edits.read()')).toMatchObject({
+          amount: 0,
+          handoffs: [],
+          journal: [1],
+        });
+        expect(await next.evaluate('edits.journal.read()')).toEqual(original);
+        await next.evaluate('edits.close()');
+        expect(await next.evaluate(positions)).toEqual([]);
+        return;
+      }
+      expect(snapshot.nodeId).toBe(prepared.nodeId);
+      expect(snapshot.positions).toEqual([[1, 1]]);
+      if (restart === 'resident') await next.evaluate('edits.pushed()');
+      await next.evaluate('edits.install()');
+      expect(await next.evaluate('edits.read()')).toEqual({
+        status: 'ready',
+        amount: 1,
+        uncertainHandoffs: 0,
+        positions: [],
+        journal: [],
+        handoffs: [1],
+      });
+      if (restart === 'journal') {
+        expect(
+          await next.evaluate(
+            'edits.session.store.getState().nodeState.synchronization',
+          ),
+        ).toBe('offline');
+        await next.evaluate('Reflect.deleteProperty(navigator,"onLine")');
+        await next.evaluate('edits.close()');
+        // A new online Session sees the shared counter without private coverage.
+        const online = await next.evaluate(
+          `driver.${open}("${restart}",${input}).then(edits=>{globalThis.edits=edits;return edits.snapshot})`,
+        );
+        expect(online.positions).toEqual([]);
+        await next.evaluate('edits.install()');
+        expect(
+          await next.evaluate(
+            'edits.session.store.getState().nodeState.synchronization',
+          ),
+        ).toBe('online');
+        expect(await next.evaluate('edits.read()')).toMatchObject({
+          amount: 1,
+          handoffs: [],
+          journal: [],
+        });
+      }
+      await next.evaluate('edits.close()');
+      expect(await next.evaluate(positions)).toEqual([[1, 1]]);
+    }, 45_000);
+  }
+}
+
+for (const [phase, failure] of [
+  ['credentials', 'node-credentials-unavailable'],
+  ['http', 'session-failed'],
+]) {
+  test(`preserves offline access on an unverified refusal from ${phase}`, async () => {
+    await using view = await openHostPage();
+    expect(await view.evaluate(`driver.deniedAccess("${phase}")`)).toEqual({
+      failure,
+      retained: true,
+      offline: true,
+    });
+  }, 45_000);
+}
+for (const phase of ['socket', 'replay', 'recovery', 'interrupted']) {
+  test(`revokes offline access on Actor denial during ${phase}`, async () => {
+    await using view = await openHostPage();
+    expect(await view.evaluate(`driver.deniedAccess("${phase}")`)).toEqual({
+      failure: 'session-access-revoked',
+      offline: 'node-offline-identity-missing',
+      retained: false,
+    });
+  }, 45_000);
+}
+
+/*
+ * 1. Hold a durable edit in a second device profile while this device sees denial.
+ * 2. Restore access after cleanup and let the disconnected device resume.
+ */
+test('regrant resumes only the device that missed the Actor denial', async () => {
+  await using view = await openHostPage();
+  // 1 — Another Bun process owns an independent Chromium profile at the same origin.
+  const id = crypto.randomUUID();
+  const queued = Promise.withResolvers();
+  const device = Bun.spawn(
+    [
+      process.execPath,
+      new URL('./aggregate-host-device.mjs', import.meta.url).pathname,
+      url.href,
+      id,
+    ],
+    {
+      ipc: message => queued.resolve(message),
+      stderr: 'inherit',
+    },
+  );
+  try {
+    expect(await Promise.race([queued.promise, device.exited])).toBe('queued');
+    for (const development of [false, true]) {
+      const { userId, aggregateId, cleanup, commands, resources, ...result } =
+        await view.evaluate(`driver.regrant(${development},"${id}")`);
+      // The paused original was durable before denial, without an authoritative write.
+      expect(commands).toHaveLength(1);
+      const [nodeIndex, , , , pushIndex, commandName] = commands[0];
+      expect({ nodeIndex, pushIndex, commandName }).toEqual({
+        nodeIndex: 1,
+        pushIndex: 1,
+        commandName: 'increment',
+      });
+      expect(resources).toEqual([
+        ['cnt_host', expect.anything(), expect.anything(), 0],
+      ]);
+      expect(result).toEqual({
+        removed: true,
+        settings: true,
+        fresh: true,
+        snapshot: true,
+        resumed: true,
+        registered: development,
+        pushed: false,
+        selection: true,
+      });
+      expect(cleanup).toMatchObject({
+        userId,
+        aggregateId,
+        actorName: 'member',
+        sessionName: 'counter',
+        systemName: 'hostVerification',
+        aggregateName: 'account',
+      });
+    }
+    // 2 — Only the device that missed denial still owns its queued edit.
+    device.send('regranted');
+    expect(await device.exited).toBe(0);
+  } finally {
+    if (device.exitCode === null) device.kill();
+  }
+}, 90_000);
+
+/*
+ * 1. Keep the peer open while disposal cannot verify access.
+ * 2. Reopen and repeat with a definitive denial for the same Node.
+ */
+test('a peer survives an outage and loses only the revoked Node on disposal', async () => {
+  await using view = await openHostPage();
+  await using other = await openHostPage();
+  const prepared = await view.evaluate('driver.openTab()');
+  const input = JSON.stringify(prepared);
+  // 1 — Both tabs share the selected Node.
+  await other.evaluate(`driver.openTab(${input})`);
+  expect(
+    await view.evaluate(
+      `driver.disposeTab(${input},'session-access-unavailable')`,
+    ),
+  ).toMatchObject({
+    retained: true,
+    old: 'pending',
+    file: true,
+    otherFile: true,
+    selection: true,
+  });
+  expect(await other.evaluate('driver.readTab()')).toMatchObject({
+    status: 'ready',
+    nodeId: prepared.nodeId,
+  });
+  // 2 — Revocation must reach the still-open peer.
+  await view.evaluate(`driver.openTab(${input})`);
+  expect(
+    await view.evaluate(`driver.disposeTab(${input},'session-access-revoked')`),
+  ).toEqual({
+    retained: false,
+    old: null,
+    fresh: 'fresh',
+    selection: true,
+    lateWrite: false,
+    file: false,
+    otherFile: true,
+  });
+  expect(await other.evaluate('driver.readTab()')).toMatchObject({
+    status: 'failed',
+    failure: 'session-access-revoked',
+  });
+}, 45_000);
+
+for (const mode of ['preserve', 'reset', 'live-reset']) {
+  test(`Aggregate recovers its history (${mode})`, async () => {
+    await using view = await openHostPage();
+    expect(await view.evaluate(`driver.checkHistory("${mode}")`)).toBe(mode);
+  }, 45_000);
+}
+test('isolates proofs and rejects late and detached identities', async () => {
+  await using view = await openHostPage();
+  expect(await view.evaluate('driver.checkIdentity()')).toMatchObject({
+    independentProofs: true,
+    lateProofRejected: true,
+    detachedStorageUnopened: true,
+  });
+}, 45_000);
+
+test('checks both offline disposals independently', async () => {
+  await using view = await openHostPage();
+  expect(await view.evaluate('driver.offlinePeer()')).toEqual({
+    tickets: 2,
+    retained: false,
+    status: 'session-access-revoked',
+  });
+}, 45_000);
+
+test('unlinks only the matching user despite damaged discovery', async () => {
+  await using view = await openHostPage();
+  expect(await view.evaluate('driver.damagedDiscovery()')).toEqual({
+    storageError: 'node-discovery-incomplete',
+    entryError: 'node-discovery-incomplete',
+    aborted: 'node-discovery-incomplete',
+    preserved: true,
+    retained: false,
+    journal: null,
+    other: true,
+  });
+}, 45_000);
+
+test('refuses a delayed view after denial', async () => {
+  await using view = await openHostPage();
+  expect(await view.evaluate('driver.delayedView()')).toEqual({
+    failure: 'session-access-revoked',
+    initialized: false,
+    retained: false,
+  });
+}, 45_000);
+
+for (const phase of ['disposal', 'open', 'lock']) {
+  test(`fences a stale write when denial is delayed during ${phase}`, async () => {
+    await using view = await openHostPage();
+    expect(await view.evaluate(`driver.delayedDenial("${phase}")`)).toEqual({
+      retained: true,
+      status: 'ready',
+      staleWrite: false,
+      currentWrite: true,
+    });
+  }, 45_000);
+}
+for (const answer of ['denied', 'allowed', 'changed-user']) {
+  test(`fences a late Actor answer (${answer})`, async () => {
+    await using view = await openHostPage();
+    expect(await view.evaluate(`driver.lateResponse("${answer}")`)).toEqual({
+      ready: false,
+      retained: true,
+      replaced: answer !== 'changed-user',
+      cleanup: answer !== 'changed-user',
+    });
+  }, 45_000);
+}

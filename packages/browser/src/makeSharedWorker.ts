@@ -3,6 +3,7 @@ import type { IServiceSessionDefinition } from '@zerospin/core/serviceSession/ty
 import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
+import type { IAggregateAccessCleanup } from './AggregateNode/aggregateSessionDiscovery.ts';
 import { makeAggregateSharedWorker } from './AggregateNode/makeAggregateSharedWorker.ts';
 import { reportWorkerConnectionFailure } from './Node/makeWorkerConnectionDiagnostics.ts';
 import type {
@@ -21,14 +22,13 @@ function isServiceSessionDefinition(
 
 /** One worker entry runs the single session selected by its name. */
 export function makeSharedWorker<
-  const E extends INodeExecution<
-    IAggregateSessionDefinition | IServiceSessionDefinition
-  >,
+  const D extends IAggregateSessionDefinition | IServiceSessionDefinition,
 >(
   props: {
     sqliteWasmUrl: string;
-  } & E &
-    IAssertNodeExecutions<readonly [NoInfer<E>]>[0],
+    onAggregateAccessDenied?: IAggregateAccessCleanup;
+  } & INodeExecution<D> &
+    IAssertNodeExecutions<readonly [INodeExecution<NoInfer<D>>]>[0],
 ) {
   const { sqliteWasmUrl, sessionDefinition, layer } = props;
   const error = (event: ErrorEvent) => {
@@ -89,6 +89,7 @@ export function makeSharedWorker<
         ...input,
         routingKey: parsed.routingKey,
         execution: aggregateExecution,
+        onAggregateAccessDenied: props.onAggregateAccessDenied,
       });
       return () => {
         stopObserving();

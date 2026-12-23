@@ -6,20 +6,22 @@ import { isEqual } from 'es-toolkit';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
+export interface IAggregateNodeRegistration {
+  nodeId: string;
+  aggregateVersion: number;
+  sessionName: string;
+  actorName: string;
+  actorVersion: number;
+  claims: Readonly<Record<string, unknown>>;
+  create: boolean;
+}
+
 /** Register a fresh producer or verify an existing producer without advancing it. */
 export const registerAggregateNodeTx = makeTx(
   'AggregateChain.registerAggregateNodeTx',
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
-  props: {
-    nodeId: string;
-    aggregateVersion: number;
-    sessionName: string;
-    actorName: string;
-    actorVersion: number;
-    claims: Readonly<Record<string, unknown>>;
-    create: boolean;
-  },
+  props: IAggregateNodeRegistration,
 ) {
   const {
     nodeId,
@@ -30,8 +32,11 @@ export const registerAggregateNodeTx = makeTx(
     claims,
     create,
   } = props;
-  const table = aggregateChainDbConfig.schema.nodeProducers;
-  const row = tx.select().from(table).where(eq(table.nodeId, nodeId)).get();
+  const row = tx
+    .select()
+    .from(aggregateChainDbConfig.schema.nodeProducers)
+    .where(eq(aggregateChainDbConfig.schema.nodeProducers.nodeId, nodeId))
+    .get();
   if (row !== undefined) {
     const saved =
       yield* aggregateChainDbConfig.tables.nodeProducers.decodeRow(row);
@@ -59,6 +64,6 @@ export const registerAggregateNodeTx = makeTx(
       claims,
     },
   );
-  tx.insert(table).values(producer).run();
+  tx.insert(aggregateChainDbConfig.schema.nodeProducers).values(producer).run();
   return true;
 });

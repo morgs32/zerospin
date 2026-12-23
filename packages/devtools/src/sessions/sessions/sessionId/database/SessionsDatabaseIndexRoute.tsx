@@ -1,6 +1,6 @@
 import { Navigate, useParams } from 'react-router';
 
-import { useAggregateSession, useServiceSession } from '../useSession';
+import { useAggregateSession, useServiceSession } from '../useSession.js';
 
 export function SessionsDatabaseIndexRoute() {
   const aggregateSession = useAggregateSession();

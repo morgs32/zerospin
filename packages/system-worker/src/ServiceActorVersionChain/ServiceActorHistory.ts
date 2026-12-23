@@ -138,6 +138,7 @@ export class ServiceActorHistory {
         singletonId: archiveFanoutSubscribers.singletonId,
       },
       subscriberIndexColumn: archiveFanoutSubscribers.acknowledgedServiceIndex,
+      readTip: () => this.readHead().serviceIndex,
       readPage: page => {
         const head = this.readHead();
         if (page.maxIndex === 0 || page.afterIndex >= head.serviceIndex) {
@@ -157,6 +158,8 @@ export class ServiceActorHistory {
           })),
         );
       },
+      // Move the private resolutions with their public rows only when the
+      // Archive owns both. A Node acknowledgement cannot release this history.
       acknowledge: (tx, _identity, throughIndex) => {
         tx.delete(commandResolutions)
           .where(lte(commandResolutions.serviceIndex, throughIndex))
@@ -258,12 +261,21 @@ export class ServiceActorHistory {
     });
   }
 
+  /*
+   * Relocate a Service Actor page while preserving private completions.
+   * A lost reply can repeat a prefix even after a range split.
+   *
+   * 1. Offer only the rows in the current range.
+   * 2. Record a split at a verified full Archive head.
+   * 3. Advance the offset after successful delivery.
+   */
   #deliverArchivePage(
     rows: readonly IServiceExposedPublication[],
   ): Effect.Effect<void, IServiceActorHistoryError> {
     return Effect.gen({ self: this }, function* () {
       let offset = 0;
       while (offset < rows.length) {
+        // 1 — Resolve the range again because a prior attempt may have split it.
         const first = rows[offset]!;
         const range = this.#range(first.serviceIndex);
         const commands = rows
@@ -286,6 +298,7 @@ export class ServiceActorHistory {
           result._tag === 'Failure' &&
           result.error.code === 'service-actor-version-archive-full'
         ) {
+          // 2 — Retry at the same offset so the split cannot skip a publication.
           const { lastServiceIndex } = yield* Schema.decodeUnknownEffect(
             Schema.Struct({
               lastServiceIndex: Schema.Number.check(
@@ -315,6 +328,8 @@ export class ServiceActorHistory {
           );
           continue;
         }
+
+        // 3 — The fanout acknowledgement waits for the entire page.
         if (result._tag === 'Failure') return yield* Effect.fail(result.error);
         offset += commands.length;
       }
@@ -480,24 +495,29 @@ export class ServiceActorHistory {
           return yield* makeZerospinError('exposed-command-index-gap');
         }
       }
-      yield* this.archiveFanout.producerLease;
       return yield* appendExposedCommands(this.props.db, {
         ...props,
         key: this.props.key,
         commands,
-      });
-    }).pipe(
-      Effect.ensuring(this.archiveFanout.wake().pipe(Effect.exit)),
-      Effect.scoped,
-    );
+      }).pipe(this.props.recoveryRegistry.commitWithRecovery);
+    });
   }
 
+  /*
+   * Prove the private Service push prefix for a Node without disclosing or
+   * decoding the corresponding public deltas.
+   *
+   * 1. Validate the Actor, public bound and private offset.
+   * 2. Collect the local and archived resolution summaries.
+   * 3. Check every fragment and the requested offset.
+   */
   getResolvedThrough(props: {
     owner: IServiceOutcomeOwner;
     afterOutcomeIndex: number;
     throughServiceIndex: number;
   }): Effect.Effect<number, IServiceActorHistoryError> {
     return Effect.gen({ self: this }, function* () {
+      // 1 — A snapshot without a Node can only start at zero private progress.
       const { afterOutcomeIndex, throughServiceIndex } = props;
       const owner: IServiceOutcomeOwner = {
         actorName: props.owner.actorName,
@@ -531,6 +551,8 @@ export class ServiceActorHistory {
         return 0;
       }
       const captured = this.#capture();
+
+      // 2 — Capture local rows before any remote read can race Archive pruning.
       const local = readServiceActorResolutionSummary(this.props.db, {
         owner,
         throughServiceIndex,
@@ -551,6 +573,8 @@ export class ServiceActorHistory {
           ).pipe(Effect.flatMap(readRpcEnvelope)),
         );
       }
+
+      // 3 — Even rows before the supplied offset must belong to this exact session.
       summaries.push(local);
       let resolvedThrough = 0;
       for (const summary of summaries) {

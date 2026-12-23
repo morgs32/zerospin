@@ -1,0 +1,146 @@
+---
+title: How a System starts and recovers
+description: Follow an authored System through deployment, catalog acceptance, Repo activation and recovery after interruption.
+order: 17
+---
+
+## From declarations to an executable release
+
+An **Instance** is a deployment of a System with its own data and bindings.
+A release version identifies authored behavior. A Worker version identifies
+deployed code. The same portable description can be produced by two builds
+with different callback bodies, so a deployment needs both identities.
+
+1. `makeSystem` checks declarations, release predecessors, commands, read
+   dependencies, Actors, model ownership and Agents. After validation it
+   finalizes the contract lineages the releases can reach.
+2. `makeSystemSpec` projects those declarations into a portable snapshot.
+   Each owner has its own version registries. A release selects exact versions
+   from that owner. The [snapshot hash](/handbook/releases-and-systems#accept-the-complete-systemspec)
+   covers portable facts. Executable callbacks, credentials and Effect Layers
+   stay out of the snapshot.
+3. The CLI resolves named release imports. The framework SystemWorker
+   routes calls and owns the catalog and Chains. An owner release Worker
+   supplies its executable declarations and materialization. Each selected
+   Agent has its own Worker. A **pin** binds a release to the deployed
+   executable that must handle its work, including recovery.
+
+## What deployment success means
+
+**Development.** `devFn` loads the project, opens the development workspace
+and starts the local runtime. `initializeDevelopmentSystem` acquires SystemApi,
+calls `acceptSystemSpec` and then `initialize`. A listening process alone
+does not establish readiness. Restarting normally reuses the local history.
+A [seed program](/reference/cli#run-a-named-seed-program) runs separately
+through SystemApi. Each submitted command has its own transaction, so a late
+failure can leave earlier commands committed.
+
+**Self-hosted.** `deployWranglerFn` reconciles saved bootstrap and traffic
+records with the serving deployment. A first deployment establishes a
+bootstrap Worker with public ingress closed. On an existing deployment,
+`verifyServingSystem` calls `SystemApi.preflightDeployment` before preparing
+new releases. An incompatible declaration, storage layout or unexplained
+change of serving version stops the rollout.
+
+The CLI prepares release bindings, stages the SystemWorker and promotes the
+candidate. `verifySystemWorkerCandidate` checks the promoted version and
+bindings before `acceptSystemSpec`. The CLI waits for SystemRepo to run that
+version, activates the staged Agents and calls `initialize`. It rechecks
+the serving deployment and Agents before reporting success. First deployment
+also verifies public ingress. After interruption, retain the deployment
+records and [resume from the same project](/guides/develop-and-deploy#deploy-the-backend-then-connect-the-frontend).
+A traffic change can already have happened when readiness fails.
+
+**Hosted.** `deployCloud` sends the snapshot and compiled modules with one
+attempt ID. A transport retry uses the same bytes and ID. The CLI checks the
+returned digest and the installation result. In SystemRepo, `hostedDeployment`
+distinguishes the accepted attempt from the last serving deployment. It
+checks retained owner builds and Agent selections, makes verified pins
+available for registration and waits for owner readiness. Before recording
+success it rechecks the attempt, acceptance order, current hash and exact
+pins. For a hosted change, `initializeServices` sends the complete release
+membership to `ServiceChain.enrollServiceReleases` even on a warm Chain.
+The reply must identify the same attempt and order. Startup waits for the
+selected ServiceVersionRepos to reach the finalized prefix each captured
+at startup. Later commands cannot extend that wait.
+
+A repeated attempt can recover its recorded result. An older attempt
+cannot replace a newer serving decision.
+
+## What the catalog commits
+
+`SystemRepo.registerSystemSpec` decodes the supplied snapshot and recomputes
+its hash. `prepareSystemSpecRegistration` compares immutable facts with prior
+accepted snapshots and checks name reservations, Worker pins, executable
+dependencies and Agent selections. Reusing a version with different facts
+is a conflict even if an intervening deployment omitted it.
+
+`registerSystemSpecTx` saves the new snapshot when needed, updates the current
+hash, records Agent installations and retirements and marks owner initialization
+pending. Losing the reply after commit leaves enough information to resume.
+Repeating the current hash can retry a failed installation without creating
+another snapshot. `initializeOwners` rechecks the selection after remote calls
+and clears only the pending request it covered. See
+[Agent initialization](/handbook/checkpointed-agent-initialization).
+
+## How a Repo opens its database
+
+A **Repo** here is a Durable Object responsible for a particular database.
+`getRepo` resolves a named stub. The receiving object owns activation.
+For example, two releases of the same Aggregate instance address different
+VersionRepos even though they share an AggregateChain.
+
+1. `makeDORepo` parses the physical name and binds the database definition
+   for that key. The activation gate waits for derived fields. SystemRepo
+   can defer activation for a read-only catalog check.
+2. Before registration can change the catalog, `preflightRepoStorage` checks
+   the migration ledger and expected source tables. Child registration
+   checks the applicable deployment or Agent installation. A mismatch stops
+   startup before applying schema changes.
+3. `initializeMigratableSchema` rechecks the source. Empty storage gets the
+   current graph and its represented migration history together. Existing
+   storage must have an exact prefix of migration IDs and definition
+   checksums. Each pending SQL step commits with its stamp. The physical
+   schema is validated separately because a ledger alone cannot prove which
+   tables exist.
+4. `storage.sync()` confirms each step before proceeding. A later constructor
+   failure can then resume at the confirmed prefix. The Repo confirms any
+   first bootstrap before `onRepoStartup` resumes owner work. Unsupported
+   storage stops activation and requires a separate migration or cutover
+   decision. Never infer a reset from a failed startup.
+
+## Why work resumes after eviction
+
+A Repo has one physical alarm. `makeRecoveryRegistry` attaches delivery
+drains. `makeWakeRegistry` contributes Agent deadlines and installation work.
+The SQL rows and cursors tell a new activation what remains to do.
+
+A producer calls `repoAlarms.commitWithRecovery`. Under the scheduling permit
+it arms the alarm **before** the transaction. Failure to arm prevents the
+commit. A rollback may leave an empty pass, which is safe. Reversing the order
+could strand a committed delivery if the object stopped between the writes.
+
+The alarm protects a later pass, checks attached sources and schedules the
+next deadline under the same permit. Only then does it launch independent
+drains and run due wakes. A busy delivery keeps its place. Retryable failures
+leave unacknowledged work pending. Recovery resumes from the last committed
+step after a delay. A continuation content conflict pauses that delivery
+for inspection. The alarm can retire when no work remains. A producer racing that decision must acquire
+the same permit, so the idle pass cannot erase the producer's new alarm.
+
+## Retire an executable safely
+
+A release can still be needed by a pinned read, an unfinished command,
+an external invocation or another executable declaration. `SystemRepo.retireRelease`
+checks the accepted release and reconciles registered uses with their owners.
+An unreachable owner or a different physical object cannot prove the old
+registration is idle. Both block retirement. Admission stays open during
+these inspections. A final synchronous transaction rechecks registrations and executable dependencies. A newly observed use
+requires another inspection. Blockers leave the release available. Otherwise
+the retirement marker prevents new grants, and retrying returns the retired
+result. Retained declarations still support historical comparisons.
+
+For rollout steps see [versioning and deployment](/handbook/versioning-and-deployment).
+For a command that committed before interruption, follow
+[publication and replay](/handbook/version-history) or
+[external invocation recovery](/handbook/external-work#foreground-execution-and-alarm-recovery).

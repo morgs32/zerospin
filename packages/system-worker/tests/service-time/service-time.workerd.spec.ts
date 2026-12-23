@@ -8,21 +8,26 @@ import { System } from '@zerospin/core/system/System';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import type { IServiceVersionRepoInstance } from '@zerospin/owner-release-worker/VersionRepos';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as Exit from 'effect/Exit';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import type { IServiceCommandOccurrence } from '../../src/ServiceChain/types.ts';
 import type { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
+import { evaluationClock } from '../command-evaluation-clock/evaluationClock.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { testIn } from '../workerdProject.ts';
 
-import { evaluationTimes, resetEvaluationTimes } from './observeTimeV2.ts';
+import { evaluation } from './observeTimeV2.ts';
 import { system } from './system.ts';
+
+const it = testIn('service-time');
+const testReplayClock = testIn('service-time-replay-clock');
 
 declare global {
   namespace Cloudflare {
@@ -33,8 +38,14 @@ declare global {
   }
 }
 
-beforeEach(() => {
-  resetEvaluationTimes();
+beforeEach(async () => {
+  evaluation.times.length = 0;
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
+  expect(
+    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
+      .result._tag,
+  ).toBe('Success');
+  expect((await systemRepo.initialize()).result._tag).toBe('Success');
 });
 
 afterEach(async () => {
@@ -42,31 +53,55 @@ afterEach(async () => {
   await reset();
 });
 
-it('replays expired reservations at their original time while queries and new commands use current time', async () => {
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
-  expect((await systemRepo.initialize()).result._tag).toBe('Success');
-  const source = env.SERVICE_CHAIN.getByName(
-    `sc_${getInstanceSystemId()}/reservations`,
-  );
+it('replays reservations at their original time but refuses new ones at expiry', async () => {
+  const systemId = getInstanceSystemId();
+  const source = env.SERVICE_CHAIN.getByName(`sc_${systemId}/reservations`);
   const repo = env.SERVICE_VERSION_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/1`,
+    `svr_${systemId}/reservations/1`,
+  );
+  const history = env.SERVICE_VERSION_CHAIN.getByName(
+    `svc_${systemId}/reservations/1`,
   );
   const parallel = env.TIMED_REPLAY_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/2`,
+    `svr_${systemId}/reservations/2`,
   );
   const parallelHistory = env.TIMED_REPLAY_HISTORY.getByName(
-    `svc_${getInstanceSystemId()}/reservations/2`,
+    `svc_${systemId}/reservations/2`,
   );
-  const resources = makeDrizzleSchemaFromTable(reservation.table);
+  const readRows = () =>
+    runInDurableObject(repo, ({ db }) =>
+      db.select().from(reservation.drizzleSchema).all(),
+    );
   const queries = makeQueryDbVersion({ models: { reservation } });
+  const all = prepareReadQuery(queries.findMany(reservation));
+  const active = () =>
+    prepareReadQuery(
+      queries.findMany(reservation, {
+        where: { expiresAt: { gt: Date.now() } },
+      }),
+    );
+  async function readReservations(
+    owner: typeof repo | typeof parallel,
+    query: typeof all,
+  ) {
+    const { result }: IRpcEnvelope<IReadQueryResult> =
+      await owner.executeServiceQuery(query.request);
+    if (result._tag === 'Failure') throw new Error(JSON.stringify(result));
+    return query.mapRows(result.success.rows);
+  }
+  const published = (
+    chain: typeof history | typeof parallelHistory,
+    serviceIndex: number,
+  ) =>
+    vi.waitUntil(async () => {
+      const { result } = await chain.getEvaluatedCommand({ serviceIndex });
+      if (result._tag === 'Failure') throw new Error(JSON.stringify(result));
+      return result.success;
+    });
+
   expect((await source.executeCommandsThrough(0)).result._tag).toBe('Success');
-  const now = Date.now() + 86_400_000;
-  const expiresAt = now + 1_000;
-  const afterExpiry = expiresAt + 1_000;
+  const now = Date.UTC(2040, 0, 1);
+  const expiresAt = now + 1;
   const liveTime = vi.spyOn(Date, 'now').mockReturnValue(now);
   const command = {
     commandName: 'createTimedReservation',
@@ -76,30 +111,12 @@ it('replays expired reservations at their original time while queries and new co
     serviceVersion: 1,
     kind: 'system' as const,
   };
-  const evaluated = async (input: typeof command, serviceIndex: number) => {
-    const { result: admission } = await source.admitDirectSystemCommand({
-      command: input,
-    });
-    if (admission._tag !== 'Success') expect.fail(JSON.stringify(admission));
-    expect(admission.success.serviceIndex).toBe(serviceIndex);
-    expect(
-      (await source.executeCommandsThrough(serviceIndex)).result._tag,
-    ).toBe('Success');
-    const history = env.SERVICE_VERSION_CHAIN.getByName(
-      `svc_${getInstanceSystemId()}/reservations/1`,
-    );
-    await expect
-      .poll(() => history.getEvaluatedCommand({ serviceIndex }))
-      .toMatchObject({
-        result: { _tag: 'Success', success: { id: admission.success.id } },
-      });
-    const { result } = await history.getEvaluatedCommand({ serviceIndex });
-    if (result._tag !== 'Success' || result.success === null) {
-      expect.fail(JSON.stringify(result));
-    }
-    return result.success;
-  };
-  const original = await evaluated(command, 1);
+  const { result: first } = await source.admitDirectSystemCommand({ command });
+  if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
+  expect(first.success.serviceIndex).toBe(1);
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  const original = await published(history, 1);
+  expect(original.id).toBe(first.success.id);
   expect(original.outcome).toEqual({
     finalizedAt: new Date(now),
     result: {
@@ -110,9 +127,7 @@ it('replays expired reservations at their original time while queries and new co
       },
     },
   });
-  const committed = await runInDurableObject(repo, ({ db }) =>
-    db.select().from(resources).all(),
-  );
+  const committed = await readRows();
   expect(committed).toEqual([
     {
       id: 'rsv_before',
@@ -121,109 +136,110 @@ it('replays expired reservations at their original time while queries and new co
       updatedAt: new Date(now),
     },
   ]);
-  const beforeQuery = prepareReadQuery(
-    queries.findMany(reservation, {
-      where: { expiresAt: { gt: Date.now() } },
-    }),
-  );
-  const before = await runInDurableObject(repo, instance =>
-    instance.executeServiceQuery(beforeQuery.request),
-  );
-  if (before.result._tag !== 'Success') {
-    throw new Error('Reservation query failed');
-  }
-  expect(beforeQuery.mapRows(before.result.success.rows)).toMatchObject([
-    { id: 'rsv_before' },
-  ]);
+  expect(await readReservations(repo, active())).toEqual(committed);
 
-  liveTime.mockReturnValue(afterExpiry);
+  liveTime.mockReturnValue(expiresAt);
   await evictDurableObject(repo);
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
-  expect(
-    await runInDurableObject(repo, ({ db }) =>
-      db.select().from(resources).all(),
-    ),
-  ).toEqual(committed);
-  const afterQuery = prepareReadQuery(
-    queries.findMany(reservation, {
-      where: { expiresAt: { gt: Date.now() } },
-    }),
-  );
-  const after = await runInDurableObject(repo, instance =>
-    instance.executeServiceQuery(afterQuery.request),
-  );
-  if (after.result._tag !== 'Success') {
-    throw new Error('Reservation query failed');
-  }
-  expect(afterQuery.mapRows(after.result.success.rows)).toEqual([]);
-  const expiredCommand = {
-    ...command,
-    payload: JSON.stringify({ reservationId: 'rsv_after', expiresAt }),
-  };
-  const expired = await evaluated(expiredCommand, 2);
+  expect(await readRows()).toEqual(committed);
+  expect(await readReservations(repo, active())).toEqual([]);
+
+  const { result: second } = await source.admitDirectSystemCommand({
+    command: {
+      ...command,
+      payload: JSON.stringify({ reservationId: 'rsv_after', expiresAt }),
+    },
+  });
+  if (second._tag === 'Failure') expect.fail(JSON.stringify(second));
+  expect(second.success.serviceIndex).toBe(2);
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
+  const expired = await published(history, 2);
+  expect(expired.id).toBe(second.success.id);
   expect(expired.outcome).toMatchObject({
-    finalizedAt: new Date(afterExpiry),
+    finalizedAt: new Date(expiresAt),
     result: { _tag: 'Failure', failure: { code: 'reservation-expired' } },
   });
   expect(expired.operations).toEqual([]);
+  expect(await readRows()).toEqual(committed);
+
   using replay = await parallel.replayCommandsFanoutSubscriber({
-    systemId: getInstanceSystemId(),
+    systemId,
     serviceName: 'reservations',
   });
   expect((await replay.catchup()).result._tag).toBe('Success');
-  await expect
-    .poll(() => parallelHistory.getEvaluatedCommand({ serviceIndex: 2 }))
-    .toMatchObject({
-      result: { _tag: 'Success', success: expired },
-    });
-  expect(
-    (await parallelHistory.getEvaluatedCommand({ serviceIndex: 1 })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: original,
-  });
-  const allQuery = prepareReadQuery(queries.findMany(reservation));
-  const readReplayedRows = async () => {
-    const { result }: IRpcEnvelope<IReadQueryResult> =
-      await parallel.executeServiceQuery(allQuery.request);
-    if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
-    return allQuery.mapRows(result.success.rows);
-  };
-  expect(await readReplayedRows()).toEqual(committed);
-  const parallelQuery: IRpcEnvelope<IReadQueryResult> =
-    await parallel.executeServiceQuery(afterQuery.request);
-  if (parallelQuery.result._tag !== 'Success') {
-    throw new Error('Reservation query failed');
-  }
-  expect(afterQuery.mapRows(parallelQuery.result.success.rows)).toEqual([]);
+  expect(await published(parallelHistory, 2)).toEqual(expired);
+  expect(await published(parallelHistory, 1)).toEqual(original);
+  expect(await readReservations(parallel, all)).toEqual(committed);
+  expect(await readReservations(parallel, active())).toEqual([]);
   expect((await replay.catchup()).result._tag).toBe('Success');
-  expect(await readReplayedRows()).toEqual(committed);
+  expect(await readReservations(parallel, all)).toEqual(committed);
 }, 20_000);
 
-it.each(['original', 'replay'] as const)(
+const clockInput = {
+  id: 'cmd_time',
+  commandName: 'observeTime',
+  serviceName: 'reservations',
+  serviceIndex: 1,
+  kind: 'system',
+  payload: '{}',
+} as const;
+const fresh = { mode: 'original' } as const;
+const replayInput = { mode: 'replay', retainedCommand: null } as const;
+testReplayClock.each([
+  [{ serviceName: 'other' }, 'service-command-owner-mismatch', fresh],
+  [{ serviceVersion: 1 }, 'service-original-version-mismatch', fresh],
+  [{ serviceVersion: 1 }, 'service-replay-command-pending', replayInput],
+  [{ serviceIndex: 0 }, 'service-execution-gap', fresh],
+  [{ serviceIndex: 1.5 }, 'service-execution-gap', fresh],
+  [{ serviceIndex: 2 }, 'service-execution-gap', fresh],
+  [{ contractVersion: 0 }, 'service-input-invalid', fresh],
+  [{ payload: null }, 'service-command-payload-failure-missing', fresh],
+] as const)(
+  'rejects Service materialization with %j (%s)',
+  async (changed, code, input) => {
+    const repo = env.SERVICE_VERSION_REPO.getByName(
+      `svr_${getInstanceSystemId()}/reservations/2`,
+    );
+    await runInDurableObject(repo, async ({ db, schema, key, repoAlarms }) => {
+      const read = () => ({
+        head: db.select().from(schema.materializationHead).all(),
+        outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
+        reservations: db.select().from(reservation.drizzleSchema).all(),
+      });
+      const before = read();
+      const exit =
+        await requireAuthoredWorkerConfig().managedRuntime.runPromise(
+          materializeCommandTx(db, {
+            ...input,
+            key,
+            commitWithRecovery: repoAlarms.commitWithRecovery,
+            serviceRelease: system.services.reservations.releases[2],
+            row: {
+              ...clockInput,
+              contractVersion: 2,
+              serviceVersion: 2,
+              outcome: null,
+              ...changed,
+            },
+          }).pipe(Effect.provideService(System, system), Effect.exit),
+        );
+      expect(Exit.findError(exit)).toMatchObject({ success: { code } });
+      expect(evaluation.times).toEqual([]);
+      expect(read()).toEqual(before);
+    });
+  },
+);
+
+testReplayClock.each(['original', 'replay'] as const)(
   'freezes Service evaluation at finalizedAt during %s evaluation',
   async mode => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
-    expect((await systemRepo.initialize()).result._tag).toBe('Success');
     const repo = env.SERVICE_VERSION_REPO.getByName(
       `svr_${getInstanceSystemId()}/reservations/2`,
     );
     const occurrence: IServiceCommandOccurrence = {
-      id: 'cmd_time',
-      commandName: 'observeTime',
+      ...clockInput,
       contractVersion: mode === 'original' ? 2 : 1,
-      payload: '{}',
-      serviceName: 'reservations',
       serviceVersion: mode === 'original' ? 2 : 1,
-      serviceIndex: 1,
-      kind: 'system',
       outcome:
         mode === 'original'
           ? null
@@ -232,48 +248,36 @@ it.each(['original', 'replay'] as const)(
               result: { _tag: 'Success', success: 1_000 },
             },
     };
-    const firstObservation = evaluationTimes.length;
-    let wallTime = mode === 'original' ? 1_000 : 90_000;
+    const wallTime = mode === 'original' ? 1_000 : 90_000;
     const evaluated = await runInDurableObject(repo, instance =>
       requireAuthoredWorkerConfig().managedRuntime.runPromise(
         Clock.clockWith(liveClock =>
           Effect.gen(function* () {
             const command = yield* materializeCommandTx(instance.db, {
+              commitWithRecovery: instance.repoAlarms.commitWithRecovery,
               row: occurrence,
               serviceRelease: system.services.reservations.releases[2],
               key: instance.key,
-              ...(mode === 'original'
-                ? { mode: 'original' as const }
-                : { mode: 'replay' as const, retainedCommand: null }),
+              ...(mode === 'original' ? fresh : replayInput),
             });
             return { command, liveTime: yield* Clock.currentTimeMillis };
           }).pipe(
             Effect.provideService(System, system),
-            Effect.provideService(Clock.Clock, {
-              ...liveClock,
-              currentTimeMillisUnsafe: () => wallTime,
-              currentTimeMillis: Effect.sync(() => {
-                const sampled = wallTime;
-                wallTime = 90_000;
-                return sampled;
-              }),
-              currentTimeNanosUnsafe: () => BigInt(wallTime) * 1_000_000n,
-              currentTimeNanos: Effect.sync(
-                () => BigInt(wallTime) * 1_000_000n,
-              ),
-            }),
+            Effect.provideService(
+              Clock.Clock,
+              evaluationClock(liveClock, wallTime, 90_000),
+            ),
           ),
         ),
       ),
     );
-    expect(evaluationTimes.slice(firstObservation)).toEqual([
+    expect(evaluation.times).toEqual([
       ...(mode === 'replay' ? [{ phase: 'adapter', millis: 1_000 }] : []),
       { phase: 'guard', millis: 1_000 },
       { phase: 'program', millis: 1_000 },
     ]);
     expect(evaluated.command).toMatchObject({
-      id: occurrence.id,
-      serviceVersion: occurrence.serviceVersion,
+      ...occurrence,
       outcome: {
         result: { _tag: 'Success', success: 1_000 },
         finalizedAt: new Date(1_000),

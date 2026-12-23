@@ -7,7 +7,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { aggregateVersionChainDbConfig } from '../AggregateVersionChain/aggregateVersionChainDbConfig.js';
-import type { IFanoutQueue } from '../makeFanoutQueue/makeFanoutQueue.js';
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
 import type { serviceVersionChainDbConfig } from '../ServiceVersionChain/serviceVersionChainDbConfig.js';
 
@@ -48,12 +48,18 @@ function matches(
   );
 }
 
+/*
+ * SystemRepo can retire a subscription while an enrollment RPC is in flight.
+ * Record the retired version and delete its cursor in the same transaction
+ * so a late import cannot start delivery to a replaced Agent.
+ */
 export const retireAgentSubscription = Effect.fn('retireAgentSubscription')(
   function* (
     db: IDb,
     retirements: IRetirements,
     subscribers: ISubscribers,
     input: IAgentSubscription,
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'],
   ) {
     const agent = yield* Schema.decodeUnknownEffect(AgentSubscription)(input, {
       onExcessProperty: 'error',
@@ -63,10 +69,12 @@ export const retireAgentSubscription = Effect.fn('retireAgentSubscription')(
         prefix: 'Invalid Agent subscription',
       }),
     );
-    db.transaction(tx => {
-      tx.insert(retirements).values(agent).onConflictDoNothing().run();
-      tx.delete(subscribers).where(matches(subscribers, agent)).run();
-    });
+    yield* Effect.sync(() =>
+      db.transaction(tx => {
+        tx.insert(retirements).values(agent).onConflictDoNothing().run();
+        tx.delete(subscribers).where(matches(subscribers, agent)).run();
+      }),
+    ).pipe(commitWithRecovery);
   },
 );
 
@@ -76,7 +84,7 @@ export const enrollAgentFromImportedCheckpoint = Effect.fn(
 )(function* (props: {
   db: IDb;
   retirements: IRetirements;
-  fanout: Pick<IFanoutQueue, 'wake' | 'producerLease'>;
+  commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   enrollment: typeof ImportedAgentEnrollment.Type;
   insert: (tx: ITx, agent: IAgentSubscription, index: number) => void;
 }) {
@@ -88,25 +96,25 @@ export const enrollAgentFromImportedCheckpoint = Effect.fn(
       prefix: 'Invalid Agent enrollment',
     }),
   );
-  yield* props.fanout.producerLease;
-  const retired = props.db.transaction(tx => {
-    if (
-      tx
-        .select()
-        .from(props.retirements)
-        .where(matches(props.retirements, agent))
-        .get()
-    ) {
-      return true;
-    }
-    props.insert(tx, agent, checkpoint.caughtUpThrough);
-    return false;
-  });
+  const retired = yield* Effect.sync(() =>
+    props.db.transaction(tx => {
+      if (
+        tx
+          .select()
+          .from(props.retirements)
+          .where(matches(props.retirements, agent))
+          .get()
+      ) {
+        return true;
+      }
+      props.insert(tx, agent, checkpoint.caughtUpThrough);
+      return false;
+    }),
+  ).pipe(props.commitWithRecovery);
   if (retired) {
     return yield* makeZerospinError({
       code: 'fanout-subscriber-unavailable',
       message: 'Agent projection subscription has permanently retired',
     });
   }
-  yield* props.fanout.wake();
-}, Effect.scoped);
+});

@@ -104,7 +104,8 @@ async function catalog() {
         systemId: 'system',
         spec,
         ownerReleases: [],
-        scheduleRecovery,
+        commitWithRecovery: effect =>
+          scheduleRecovery().pipe(Effect.andThen(effect)),
       }),
     preflight: (candidate: ISystemSpec) =>
       preflightAcceptedSystemSpec({

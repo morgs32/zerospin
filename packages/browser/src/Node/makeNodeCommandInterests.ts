@@ -1,12 +1,11 @@
 import { assertSameNodeCommand } from '@zerospin/core/Node/assertSameNodeCommand';
 import type {
   INodeCommandCoverage,
-  INodeRetention,
   NodeCommandAllocationSchema,
 } from '@zerospin/core/Node/NodeCommandCoverage';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 
-/** Attachment-local interests retain exact commands across lost retention replies. */
+/** Attachment-local interests retain exact commands until installation of their resolutions. */
 export function makeNodeCommandInterests<
   COMMAND extends typeof NodeCommandAllocationSchema.Type & {
     sessionId: string;
@@ -16,36 +15,37 @@ export function makeNodeCommandInterests<
   const commands = new Map<string, COMMAND>();
   return {
     add(inputs: readonly COMMAND[]) {
+      const additions = new Map<string, COMMAND>();
       for (const command of inputs) {
         const key = sessionSubmissionKey(command);
-        const previous = commands.get(key);
+        const previous = additions.get(key) ?? commands.get(key);
         if (previous !== undefined) {
           assertSameNodeCommand(previous, command);
         }
         if (previous === undefined || command.nodeId !== null) {
-          commands.set(key, command);
+          additions.set(key, command);
         }
       }
+      for (const [key, command] of additions) commands.set(key, command);
     },
-    retained(retentions: readonly INodeRetention[]) {
-      for (const retention of retentions) {
-        const key = sessionSubmissionKey(retention);
+    rejected(command: COMMAND) {
+      const key = sessionSubmissionKey(command);
+      // An older request or an installed allocation still owns its interest.
+      if (commands.get(key) === command) commands.delete(key);
+    },
+    installed(coverage: readonly INodeCommandCoverage<unknown>[]) {
+      for (const entry of coverage) {
+        const key = sessionSubmissionKey(entry);
         const command = commands.get(key);
-        if (command !== undefined) {
+        if (entry.resolution !== null) {
+          commands.delete(key);
+        } else if (command && entry.nodeId !== null) {
           commands.set(key, {
             ...command,
-            id: null,
-            nodeId: retention.nodeId,
-            nodeIndex: retention.nodeIndex,
-            pushIndex: retention.pushIndex,
+            nodeId: entry.nodeId,
+            nodeIndex: entry.nodeIndex,
+            pushIndex: entry.pushIndex,
           });
-        }
-      }
-    },
-    acknowledge(coverage: readonly INodeCommandCoverage<unknown>[]) {
-      for (const entry of coverage) {
-        if (entry.resolution !== null) {
-          commands.delete(sessionSubmissionKey(entry));
         }
       }
     },

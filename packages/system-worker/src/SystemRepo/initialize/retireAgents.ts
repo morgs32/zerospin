@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import { AggregateChain } from '../../AggregateChain/AggregateChain.js';
+import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
   getAggregateVersionChain,
   getServiceVersionChain,
@@ -46,41 +47,37 @@ export function acknowledgeAgentRetirements(
   throughVersion: number,
   kv: DurableObjectStorage['kv'],
 ) {
-  const retired =
-    'aggregateName' in installation
-      ? tx
-          .update(aggregates)
-          .set({ admissionRetired: true })
-          .where(
-            and(
-              eq(aggregates.aggregateName, installation.aggregateName),
-              eq(aggregates.aggregateId, installation.aggregateId),
-              eq(aggregates.agentName, installation.agentName),
-              eq(aggregates.admissionRetired, false),
-              lte(aggregates.agentVersion, throughVersion),
-            ),
-          )
-          .returning()
-          .all()
-      : tx
-          .update(services)
-          .set({ admissionRetired: true })
-          .where(
-            and(
-              eq(services.serviceName, installation.serviceName),
-              eq(services.agentName, installation.agentName),
-              eq(services.admissionRetired, false),
-              lte(services.agentVersion, throughVersion),
-            ),
-          )
-          .returning()
-          .all();
+  if ('aggregateName' in installation) {
+    tx.update(aggregates)
+      .set({ admissionRetired: true })
+      .where(
+        and(
+          eq(aggregates.aggregateName, installation.aggregateName),
+          eq(aggregates.aggregateId, installation.aggregateId),
+          eq(aggregates.agentName, installation.agentName),
+          eq(aggregates.admissionRetired, false),
+          lte(aggregates.agentVersion, throughVersion),
+        ),
+      )
+      .run();
+  } else {
+    tx.update(services)
+      .set({ admissionRetired: true })
+      .where(
+        and(
+          eq(services.serviceName, installation.serviceName),
+          eq(services.agentName, installation.agentName),
+          eq(services.admissionRetired, false),
+          lte(services.agentVersion, throughVersion),
+        ),
+      )
+      .run();
+  }
   const key = removalKey(installation);
   const removedVersion = kv.get<number>(key);
   if (removedVersion !== undefined && removedVersion <= throughVersion) {
     kv.delete(key);
   }
-  return retired.length > 0;
 }
 
 export function hasPendingAgentSubscriptionCleanup(
@@ -102,6 +99,14 @@ export function hasPendingAgentSubscriptionCleanup(
   );
 }
 
+/*
+ * An Agent removal must block late pushes even if its Node never wakes.
+ * SystemRepo obtains that guarantee from each root Chain.
+ *
+ * 1. Find the highest version to retire at each address.
+ * 2. Close admission through that version.
+ * 3. Allow cleanup of the old subscriptions.
+ */
 export const retireAgentProducers = Effect.fn(
   'SystemRepo.retireAgentProducers',
 )(function* (props: {
@@ -109,10 +114,11 @@ export const retireAgentProducers = Effect.fn(
   systemId: string;
   kv: DurableObjectStorage['kv'];
   system: ISystemSpec;
+  recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
-  const { db, systemId, kv, system } = props;
-  // Removing a stalled replacement fences it and its predecessor in one Chain transaction.
-  // Keep an unacknowledged removal even if a later catalog re-adds the Agent.
+  const { db, systemId, kv, system, recoveryRegistry } = props;
+
+  // 1 — A later catalog can re-add the Agent before the removal is acknowledged.
   const removals = new Map<string, IAgentInstallation>();
   const pending = [
     ...db
@@ -137,6 +143,8 @@ export const retireAgentProducers = Effect.fn(
       removals.set(key, row);
     }
   }
+
+  // 2 — Retiring a stalled replacement also blocks its predecessor.
   for (const row of removals.values()) {
     const { agentName, agentVersion } = row;
     const chain =
@@ -154,12 +162,20 @@ export const retireAgentProducers = Effect.fn(
     yield* Effect.promise(() =>
       chain.retireAgentVersion({ agentName, agentVersion }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    db.transaction(tx =>
-      acknowledgeAgentRetirements(tx, row, agentVersion, kv),
-    );
+
+    // 3 — A lost reply retries retirement. Preserve any newer removal.
+    yield* Effect.sync(() =>
+      db.transaction(tx =>
+        acknowledgeAgentRetirements(tx, row, agentVersion, kv),
+      ),
+    ).pipe(recoveryRegistry.commitWithRecovery);
   }
 });
 
+/*
+ * Once admission closes, release each exact owner VersionChain cursor.
+ * A failure leaves that row for recovery without delaying other removals.
+ */
 export const retireAgentSubscriptions = Effect.fn(
   'SystemRepo.retireAgentSubscriptions',
 )(function* (db: IDb<typeof systemRepoDbConfig>, systemId: string) {

@@ -1,10 +1,7 @@
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
-import type {
-  IServiceNodeSnapshot,
-  ServiceNode,
-} from '@zerospin/core/ServiceNode/ServiceNode';
+import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
   ensureZerospinError,
   isZerospinError,
@@ -38,11 +35,11 @@ import { makeServiceSharedWorkerName } from '../sharedWorkerNames.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
 
 import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
-import {
-  makeServiceNodeUpgradeJournal,
-  type IServiceNodeUpgradeJournal,
-} from './recoverServiceTabJournal.ts';
-import type { IServiceBrowserSessionApi } from './ServiceBrowserSessionApi.ts';
+import { makeServiceTabJournal } from './recoverServiceTabJournal.ts';
+import type {
+  IServiceBrowserSessionApi,
+  IServiceBrowserSink,
+} from './ServiceBrowserSessionApi.ts';
 import {
   makeServiceSharedWorkerRoutingKey,
   type IServiceNodeRequest,
@@ -77,6 +74,7 @@ export function makeConnectedServiceConnection(props: {
   start(replica: IServiceReplica): Effect.Effect<void, IAnyError, Scope.Scope>;
 } {
   const {
+    sessionId,
     signal,
     retryConnection,
     diagnostics,
@@ -103,14 +101,11 @@ export function makeConnectedServiceConnection(props: {
   let recoveryCallback: RpcStub<
     (error: IZerospinErrorJson) => Promise<void>
   > | null = null;
-  let journalBootstrap: RpcStub<IServiceNodeUpgradeJournal> | null = null;
   let attachmentAvailable = false;
   let api: RpcStub<ServiceSharedWorkerApi> | null = null;
   let node: RpcStub<IServiceBrowserSessionApi> | null = null;
   let releasePort = () => {};
-  let callback: RpcStub<
-    Required<Parameters<ServiceNode['subscribe']>[1]>
-  > | null = null;
+  let callback: RpcStub<IServiceBrowserSink> | null = null;
   let generation = 0;
   let opening: Promise<void> | null = null;
   let lifetime: AbortController | null = null;
@@ -137,8 +132,6 @@ export function makeConnectedServiceConnection(props: {
     attempt(() => callback?.[Symbol.dispose]());
     attempt(() => recoveryCallback?.[Symbol.dispose]());
     recoveryCallback = null;
-    attempt(() => journalBootstrap?.[Symbol.dispose]());
-    journalBootstrap = null;
     callback = null;
     const closeNode = node;
     node = null;
@@ -161,7 +154,17 @@ export function makeConnectedServiceConnection(props: {
     releaseWorker();
     return undefined;
   };
+
+  /*
+   * Bind this tab's Service replica to one live SharedWorker attachment.
+   * 1. Reserve a connection generation and retire stale callbacks.
+   * 2. Verify the executable before sharing credentials.
+   * 3. Attach with the tab's identity and journal reader.
+   * 4. Subscribe and install a current Node view before enabling handoff.
+   * 5. Classify startup errors only for the generation that still owns the tab.
+   */
   const open = (replacingHistory = false): Promise<void> => {
+    // 1 — Concurrent starts share the same open. A retired connection cannot publish.
     if (signedOut) return Promise.reject(makeZerospinError('node-signed-out'));
     if (namespaceLost) {
       return Promise.reject(makeZerospinError('node-connection-unavailable'));
@@ -212,7 +215,6 @@ export function makeConnectedServiceConnection(props: {
       let retired = false;
       let replacementAnnounced = false;
       let awaitingReplacementReady = false;
-      let deliveryEpoch = 0;
       let minimumDeliveryGeneration = 0;
       const lost = (event?: unknown) => {
         if (disposed || generation !== current || broken || retired) return;
@@ -264,6 +266,9 @@ export function makeConnectedServiceConnection(props: {
         retired = true;
         clearTimeout(startupTimeout);
       };
+
+      // 2 — The document lock tracks this port's lifetime. RPC readiness also
+      // has to identify the exact worker artifact and version.
       const acquired = await acquireWorkerPort({
         sharedWorkerUrl,
         name,
@@ -298,6 +303,8 @@ export function makeConnectedServiceConnection(props: {
       startup.complete('worker.validate');
       // The ready worker owns authentication and socket deadlines during attachment.
       clearTimeout(startupTimeout);
+
+      // 3 — Keep old journal entries with their original producer across a clean.
       recoveryCallback = new RpcStub(async (error: IZerospinErrorJson) => {
         if (disposed || signedOut || generation !== current || broken) {
           return;
@@ -320,9 +327,10 @@ export function makeConnectedServiceConnection(props: {
         }
         replica.recoveryWarning({ error });
       });
-      journalBootstrap = makeServiceNodeUpgradeJournal({
+      const journal = makeServiceTabJournal({
         request,
-        boundClaims,
+        userId,
+        boundClaims: verifiedClaims,
         isCurrent: () =>
           !disposed &&
           !signedOut &&
@@ -347,11 +355,11 @@ export function makeConnectedServiceConnection(props: {
             },
             admission,
             recoveryCallback,
-            journalBootstrap,
+            journal.reader,
           )
           .catch(restoreRpcError),
         signal,
-      );
+      ).finally(() => journal.reader[Symbol.dispose]());
       startup.complete('node.attachment');
       startup.step('replica.delivery');
       if (disposed || signedOut || generation !== current || broken) {
@@ -360,58 +368,56 @@ export function makeConnectedServiceConnection(props: {
       }
       node = attached;
       attachingSharedWorker = false;
-      const receive = new RpcStub({
-        reset: async (options?: {
-          preservePending?: boolean;
-          generation?: number;
-        }) => {
-          if (disposed || signedOut || generation !== current || broken) return;
+
+      // 4 — Capture the delivery epoch across identity validation. Only a view
+      // for this login and the current generation can make the replica usable.
+      const active = () =>
+        !disposed &&
+        !signedOut &&
+        generation === current &&
+        !broken &&
+        !retired &&
+        !signal.aborted;
+      const recovered = journal.snapshot(selectedKey, nodeEpoch);
+      selectedKey = recovered.sessionKey;
+      nodeEpoch = recovered.nodeId;
+      const receive = new RpcStub<IServiceBrowserSink>({
+        reset: async options => {
+          if (!active() || options.generation <= minimumDeliveryGeneration) {
+            return;
+          }
           attachmentAvailable = false;
           replacementAnnounced = true;
-          minimumDeliveryGeneration =
-            options?.generation ?? minimumDeliveryGeneration + 1;
+          minimumDeliveryGeneration = options.generation;
           nodeGeneration += 1;
           awaitingReplacementReady = true;
-          deliveryEpoch += 1;
           await replica.reset(options);
         },
-        view: async (
-          snapshot: IServiceNodeSnapshot,
-          deliveryGeneration = 0,
-        ) => {
-          if (disposed || signedOut || generation !== current || broken) return;
-          if (deliveryGeneration < minimumDeliveryGeneration) return;
-          const receivedEpoch = deliveryEpoch;
+        view: async delivery => {
+          const currentDelivery = () =>
+            active() && delivery.generation >= minimumDeliveryGeneration;
+          if (!currentDelivery()) return;
+          let gap = false;
           try {
             const definition = await makeServiceNodeDefinition(
               request,
-              snapshot.identity.claims,
+              delivery.identity.claims,
             );
-            if (!isEqual(snapshot.identity, definition.identity)) {
+            if (!isEqual(delivery.identity, definition.identity)) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
-            assertSessionClaims(boundClaims, snapshot.identity.claims);
-            if (snapshot.identity.claims.userId !== userId) {
+            assertSessionClaims(boundClaims, delivery.identity.claims);
+            if (delivery.identity.claims.userId !== userId) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             const key = await sessionKey(definition.identity);
             await withConnectedUserRevision(revision, () => {
-              if (
-                disposed ||
-                signedOut ||
-                generation !== current ||
-                broken ||
-                receivedEpoch !== deliveryEpoch ||
-                deliveryGeneration < minimumDeliveryGeneration
-              ) {
-                return;
-              }
-              if (selectedKey !== undefined && selectedKey !== key) {
+              if (!currentDelivery()) return;
+              if (selectedKey !== key) {
                 throw makeZerospinError(
                   'node-authentication-identity-mismatch',
                 );
               }
-              selectedKey = key;
               verifiedClaims = definition.identity.claims;
               if (lifetime === null) {
                 lifetime = new AbortController();
@@ -439,22 +445,24 @@ export function makeConnectedServiceConnection(props: {
               if (
                 !replacementAnnounced &&
                 nodeEpoch !== undefined &&
-                nodeEpoch !== snapshot.metadata.nodeId
+                nodeEpoch !== delivery.metadata.nodeId
               ) {
                 const error = makeZerospinError('node-epoch-changed');
                 startup.fail({ reason: 'exception', error });
                 onProtocolFailure(error);
                 throw error;
               }
-              nodeEpoch = snapshot.metadata.nodeId;
-              replica.view(snapshot);
+              nodeEpoch = delivery.metadata.nodeId;
+              if (replica.view(delivery) === 'gap') {
+                gap = true;
+                return;
+              }
               replacementAnnounced = false;
-              lastState = snapshot.state;
-              replica.state(snapshot.state);
+              lastState = delivery.state;
               if (
                 awaitingReplacementReady &&
-                snapshot.state.synchronization === 'online' &&
-                !snapshot.state.blockedWork
+                delivery.state.synchronization === 'online' &&
+                !delivery.state.blockedWork
               ) {
                 awaitingReplacementReady = false;
                 attachmentAvailable = true;
@@ -462,78 +470,39 @@ export function makeConnectedServiceConnection(props: {
               }
               ready.resolve();
             });
+            return gap ? 'gap' : undefined;
           } catch (error) {
-            if (receivedEpoch !== deliveryEpoch) return;
-            if (
-              !disposed &&
-              !signedOut &&
-              generation === current &&
-              !broken &&
-              !retired &&
-              !signal.aborted
-            ) {
-              startup.fail({ reason: 'exception', error });
-            }
+            if (!currentDelivery()) return;
+            startup.fail({ reason: 'exception', error });
             onProtocolFailure(error);
             ready.reject(error);
             lost();
             throw error;
           }
         },
-        state: async (
-          received: Parameters<
-            Parameters<ServiceNode['subscribe']>[1]['state']
-          >[0],
-          deliveryGeneration = 0,
-        ) => {
-          if (disposed || generation !== current) return;
-          if (received.authentication === 'signed-out') {
-            signedOut = true;
-            attachmentAvailable = false;
-            lastState = received;
-            replica.state(received);
-            return;
-          }
-          await withConnectedUserRevision(revision, () => {
-            if (
-              disposed ||
-              signedOut ||
-              generation !== current ||
-              broken ||
-              deliveryGeneration < minimumDeliveryGeneration
-            ) {
-              return;
-            }
-            if (
-              !replacementAnnounced &&
-              nodeEpoch !== undefined &&
-              received.nodeId !== nodeEpoch
-            ) {
-              return;
-            }
-            if (replacementAnnounced && received.failure === null) return;
-            lastState = received;
-            replica.state(received);
-            if (
-              awaitingReplacementReady &&
-              !replacementAnnounced &&
-              received.synchronization === 'online' &&
-              !received.blockedWork
-            ) {
-              awaitingReplacementReady = false;
-              attachmentAvailable = true;
-              replica.attachmentReady();
-            }
-          });
+        state: async received => {
+          if (!active() || received.authentication !== 'signed-out') return;
+          signedOut = true;
+          attachmentAvailable = false;
+          lastState = received;
+          replica.state(received);
+        },
+        failed: async () => {
+          if (!active()) return;
+          const error = makeZerospinError('node-subscription-failed');
+          onProtocolFailure(error);
+          ready.reject(error);
+          lost();
         },
       });
+      replica.beginAttachment();
       callback = receive;
       await awaitConnectionStep(
         attached
           .subscribe(
             {
-              sessionId: props.sessionId,
-              pendingCommands: replica.pendingCommands(),
+              sessionId,
+              pendingCommands: replica.pendingCommands(recovered),
             },
             receive,
           )
@@ -568,6 +537,8 @@ export function makeConnectedServiceConnection(props: {
         throw error;
       },
     );
+
+    // 5 — A late failure must never close a successor's port or withdraw its view.
     opening = work;
     void work
       .catch(error => {

@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#avatar-api": "./src/avatarApi.ts"
+  },
   "scripts": {
     "zerospin:dev": "node ../../scripts/prepare-example-signing-key.mjs && zerospin dev --port 12041",
     "storybook": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless username.zerospin pnpm run storybook:app",

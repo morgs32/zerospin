@@ -34,10 +34,14 @@ version in its own defining file and import it directly. Keep actor selections
 inside the actor declaration. Avoid declaration barrels, configurable fixture
 factories and a shared all-purpose System.
 
-Keep scenario-specific declarations, instrumentation, provider controls and
-helpers beside their spec. Reset mutable controls explicitly. Keep assertions
-and meaningful lifecycle sequencing visible in the spec; extract helpers only
-when they own a focused responsibility. Node specs need no `system.ts`.
+Apply the [recovery examples](../../../tests/README.md#choosing-recovery-cases)
+within each owning isolate. Share local setup, clocks, fault controls and
+Drizzle reads when they reduce repetition. Reset mutable controls explicitly.
+Keep command creation, direct execute, push and send calls, fault timing and
+assertions in the spec. Use deterministic barriers for races. Keep independent
+Worker and wiring failures even when they return the same code. Verify that
+authorization failures prevent writes, disclosure and dispatch at the relevant
+boundary. Node specs need no `system.ts`.
 
 ## Runtime discovery
 

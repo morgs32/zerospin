@@ -74,74 +74,78 @@ export function evaluateServiceSessionCommandTx(
     props: IProps,
   ) {
     const { tx, definition, contract, payload, claims } = props;
-    const evaluation = Effect.gen(function* () {
-      if (!isOrdinaryContract(contract)) {
-        return yield* makeZerospinError('external-contract-kind-mismatch');
-      }
-      const command = yield* encodeCommand({
-        contract,
-        command: {
-          commandName: contract.commandName,
-          contractVersion: contract.version,
-          payload,
-          claims: yield* Schema.encodeEffect(definition.claimsSchema)(
-            claims,
-          ).pipe(
-            mapParseError({
-              code: 'service-session-claims-invalid',
-              prefix: 'Invalid service session claims',
-            }),
-          ),
-          serviceName: definition.serviceName,
-          kind: 'actor',
-          actorName: definition.actorName,
-          actorVersion: definition.actorVersion,
-          sessionName: definition.sessionName,
-        },
-      });
-      const decodedPayload = yield* decodeAndAdaptPayload(contract, {
-        command,
-      });
-      const invocation = yield* prepareServiceInvocation({
-        contract,
-        command: { ...command, payload: decodedPayload },
-        claims,
-      });
-      const made = yield* evaluatePreparedContract(
-        invocation,
-        makeContractReadDb({ db: tx, models: definition.models }),
-      );
-      const encodedResult = yield* encodeContractResult(contract, made.result);
-      const result = yield* resolveContractResult(contract, {
-        ...command,
-        result: encodedResult,
-      });
-      const completedAt = new Date().toISOString();
-      const inverseOperations = yield* applyOptimisticOperationsTx({
-        tx,
-        operations: made.operations,
-        operationsSchema: contract.operationsSchema,
-        appliedAt: new Date(completedAt),
-      });
-      return {
-        command: {
-          ...command,
-          stagingOutcome: {
-            result: encodedResult,
-            completedAt,
-          },
-        },
-        result,
-        inverseOperations,
-      };
-    }).pipe(
-      Effect.catch(failure =>
-        encodeFailure(contract, failure).pipe(Effect.flatMap(Effect.fail)),
-      ),
-    );
     return yield* evaluateSynchronousSavepoint({
       tx,
-      program: () => Effect.scoped(evaluation),
+      program: ({ tx }) =>
+        Effect.gen(function* () {
+          if (!isOrdinaryContract(contract)) {
+            return yield* makeZerospinError('external-contract-kind-mismatch');
+          }
+          const command = yield* encodeCommand({
+            contract,
+            command: {
+              commandName: contract.commandName,
+              contractVersion: contract.version,
+              payload,
+              claims: yield* Schema.encodeEffect(definition.claimsSchema)(
+                claims,
+              ).pipe(
+                mapParseError({
+                  code: 'service-session-claims-invalid',
+                  prefix: 'Invalid service session claims',
+                }),
+              ),
+              serviceName: definition.serviceName,
+              kind: 'actor',
+              actorName: definition.actorName,
+              actorVersion: definition.actorVersion,
+              sessionName: definition.sessionName,
+            },
+          });
+          const decodedPayload = yield* decodeAndAdaptPayload(contract, {
+            command,
+          });
+          const invocation = yield* prepareServiceInvocation({
+            contract,
+            command: { ...command, payload: decodedPayload },
+            claims,
+          });
+          const made = yield* evaluatePreparedContract(
+            invocation,
+            makeContractReadDb({ db: tx, models: definition.models }),
+          );
+          const encodedResult = yield* encodeContractResult(
+            contract,
+            made.result,
+          );
+          const result = yield* resolveContractResult(contract, {
+            ...command,
+            result: encodedResult,
+          });
+          const completedAt = new Date().toISOString();
+          const inverseOperations = yield* applyOptimisticOperationsTx({
+            tx,
+            operations: made.operations,
+            operationsSchema: contract.operationsSchema,
+            appliedAt: new Date(completedAt),
+          });
+          return {
+            command: {
+              ...command,
+              stagingOutcome: {
+                result: encodedResult,
+                completedAt,
+              },
+            },
+            result,
+            inverseOperations,
+          };
+        }).pipe(
+          Effect.catch(failure =>
+            encodeFailure(contract, failure).pipe(Effect.flatMap(Effect.fail)),
+          ),
+          Effect.scoped,
+        ),
     });
   })(props);
 }

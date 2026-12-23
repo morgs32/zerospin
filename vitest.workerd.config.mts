@@ -92,7 +92,31 @@ function aggregateRelease(
   return { release: { aggregateName, aggregateVersion }, source, exportName };
 }
 
-const alarmDispatcher = serviceRelease(
+const agentAccountV1 = aggregateRelease(
+  'agent-account',
+  1,
+  '../declarations/aggregates/agentAccountV1.ts',
+  'agentAccountV1',
+);
+const agentReservationsV1 = serviceRelease(
+  'agent-reservations',
+  1,
+  '../declarations/services/agentReservationsV1.ts',
+  'agentReservationsV1',
+);
+const sharedAccountV1 = aggregateRelease(
+  'account',
+  1,
+  '../declarations/aggregates/accountV1.ts',
+  'accountV1',
+);
+const sharedReservationsV1 = serviceRelease(
+  'reservations',
+  1,
+  '../declarations/services/reservationsV1.ts',
+  'reservationsV1',
+);
+const dispatcherV1 = serviceRelease(
   'dispatcher',
   1,
   '../declarations/services/dispatcherV1.ts',
@@ -113,19 +137,14 @@ const nativeReservations = serviceRelease(
 );
 const nativeReleases = [
   nativeAccount,
+  aggregateRelease('account', 2, 'accountV2.ts', 'accountV2'),
+  aggregateRelease('mailbox', 1, 'mailboxV1.ts', 'mailboxV1'),
+  aggregateRelease('mailbox', 2, 'mailboxV2.ts', 'mailboxV2'),
+  aggregateRelease('organization', 1, 'organizationV1.ts', 'organizationV1'),
+  aggregateRelease('organization', 2, 'organizationV2.ts', 'organizationV2'),
   nativeReservations,
-  aggregateRelease(
-    'agent-account',
-    1,
-    '../declarations/aggregates/agentAccountV1.ts',
-    'agentAccountV1',
-  ),
-  serviceRelease(
-    'agent-reservations',
-    1,
-    '../declarations/services/agentReservationsV1.ts',
-    'agentReservationsV1',
-  ),
+  agentAccountV1,
+  agentReservationsV1,
 ];
 const adapterAccountV1 = aggregateRelease(
   'account',
@@ -164,12 +183,6 @@ const aggregateAdapterReleases = [
   gameV2,
   gameV3,
 ];
-const aggregateHistoryRelease = aggregateRelease(
-  'account',
-  1,
-  '../declarations/aggregates/accountV1.ts',
-  'accountV1',
-);
 const aggregateTimeRelease = (version: number) =>
   aggregateRelease('account', version, 'system.ts', 'accountV' + version);
 const aggregateTimeReleases = [1, 2, 3, 4, 5, 6, 7].map(aggregateTimeRelease);
@@ -203,18 +216,6 @@ const replayParallelRelease = serviceRelease(
   'reservationsV2',
 );
 const replayReleases = [materializationRelease, replayParallelRelease];
-const historyRelease = serviceRelease(
-  'reservations',
-  1,
-  '../declarations/services/reservationsV1.ts',
-  'reservationsV1',
-);
-const lifecycleAggregate = aggregateRelease(
-  'account',
-  1,
-  '../declarations/aggregates/accountV1.ts',
-  'accountV1',
-);
 const lifecycleService = serviceRelease(
   'reservations',
   1,
@@ -222,42 +223,21 @@ const lifecycleService = serviceRelease(
   'reservationsV1',
 );
 const lifecycleReleases = [
-  lifecycleAggregate,
+  sharedAccountV1,
   lifecycleService,
-  aggregateRelease(
-    'agent-account',
-    1,
-    '../declarations/aggregates/agentAccountV1.ts',
-    'agentAccountV1',
-  ),
+  agentAccountV1,
   serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
-  serviceRelease(
-    'agent-reservations',
-    1,
-    '../declarations/services/agentReservationsV1.ts',
-    'agentReservationsV1',
-  ),
-  serviceRelease(
-    'dispatcher',
-    1,
-    '../declarations/services/dispatcherV1.ts',
-    'dispatcherV1',
-  ),
+  agentReservationsV1,
+  dispatcherV1,
 ];
 
-const serviceAdapterV1 = serviceRelease(
-  'reservations',
-  1,
-  '../declarations/services/reservationsV1.ts',
-  'reservationsV1',
-);
 const serviceAdapterV2 = serviceRelease(
   'reservations',
   2,
   'reservationsV2.ts',
   'reservationsV2',
 );
-const serviceAdapterReleases = [serviceAdapterV1, serviceAdapterV2];
+const serviceAdapterReleases = [sharedReservationsV1, serviceAdapterV2];
 const publicationReleases = [
   queryRelease,
   serviceRelease('reservations', 2, 'reservationsV2.ts', 'reservationsV2'),
@@ -286,23 +266,12 @@ const subscriberHistoryV2 = serviceRelease(
   'reservationsV2',
 );
 const subscriberHistoryReleases = [subscriberHistoryV1, subscriberHistoryV2];
-const projectionService = serviceRelease(
-  'reservations',
-  1,
-  '../declarations/services/reservationsV1.ts',
-  'reservationsV1',
-);
 const projectionReleases = [
   aggregateRelease('account', 1, 'accountV1.ts', 'accountV1'),
-  projectionService,
+  sharedReservationsV1,
 ];
 const splitAgentReleases = [
-  serviceRelease(
-    'agent-reservations',
-    1,
-    '../declarations/services/agentReservationsV1.ts',
-    'agentReservationsV1',
-  ),
+  agentReservationsV1,
   serviceRelease(
     'agent-reservations',
     2,
@@ -311,12 +280,7 @@ const splitAgentReleases = [
   ),
 ];
 const aggregateAgentReleases = [
-  aggregateRelease(
-    'agent-account',
-    1,
-    '../declarations/aggregates/agentAccountV1.ts',
-    'agentAccountV1',
-  ),
+  agentAccountV1,
   aggregateRelease('agent-account', 2, 'agentAccountV2.ts', 'agentAccountV2'),
 ];
 const fixturePlacements: Readonly<
@@ -359,11 +323,11 @@ const fixturePlacements: Readonly<
     runner: gameV3.release,
   },
   'aggregate-history-fanout': {
-    releases: [aggregateHistoryRelease],
-    runner: aggregateHistoryRelease.release,
+    releases: [sharedAccountV1],
+    runner: sharedAccountV1.release,
   },
   'aggregate-history-fanout-root': {
-    releases: [aggregateHistoryRelease],
+    releases: [sharedAccountV1],
     runner: 'system',
   },
   'service-time': {
@@ -400,8 +364,8 @@ const fixturePlacements: Readonly<
     runner: queryRelease.release,
   },
   'alarm-registries': {
-    releases: [alarmDispatcher],
-    runner: alarmDispatcher.release,
+    releases: [dispatcherV1],
+    runner: dispatcherV1.release,
   },
   'agent-node-service': { releases: splitAgentReleases, runner: 'agent' },
   'agent-node-service-split': {
@@ -411,7 +375,7 @@ const fixturePlacements: Readonly<
   'agent-node-aggregate': { releases: aggregateAgentReleases, runner: 'agent' },
   'service-projections': {
     releases: projectionReleases,
-    runner: projectionService.release,
+    runner: sharedReservationsV1.release,
   },
   'service-projections-agent': {
     releases: projectionReleases,
@@ -423,7 +387,7 @@ const fixturePlacements: Readonly<
   },
   'service-adapter-failures-v1': {
     releases: serviceAdapterReleases,
-    runner: serviceAdapterV1.release,
+    runner: sharedReservationsV1.release,
   },
   'service-replay': {
     releases: replayReleases,
@@ -463,8 +427,8 @@ const fixturePlacements: Readonly<
     runner: subscriberHistoryV2.release,
   },
   'service-history-fanout': {
-    releases: [historyRelease],
-    runner: historyRelease.release,
+    releases: [sharedReservationsV1],
+    runner: sharedReservationsV1.release,
   },
   'chain-command-delivery': {
     releases: [
@@ -483,7 +447,7 @@ const fixturePlacements: Readonly<
   'retire-recorded-command': {
     releases: [
       serviceRelease('dispatcher', 2, 'dispatcherV2.ts', 'dispatcherV2'),
-      historyRelease,
+      sharedReservationsV1,
     ],
     runner: 'system',
   },
@@ -497,13 +461,16 @@ const fixturePlacements: Readonly<
   },
   'repo-lifecycle-aggregate': {
     releases: lifecycleReleases,
-    runner: lifecycleAggregate.release,
+    runner: sharedAccountV1.release,
   },
   'repo-lifecycle-service': {
     releases: lifecycleReleases,
     runner: lifecycleService.release,
   },
-  'service-command-admission': { releases: [historyRelease], runner: 'system' },
+  'service-command-admission': {
+    releases: [sharedReservationsV1],
+    runner: 'system',
+  },
   'retained-command-admission': {
     releases: [
       ...retirementReleases.map(source => ({
@@ -511,7 +478,7 @@ const fixturePlacements: Readonly<
         retained: true as const,
       })),
       aggregateRelease('account', 3, 'accountV3.ts', 'accountV3'),
-      { ...historyRelease, retained: true },
+      { ...sharedReservationsV1, retained: true },
       serviceRelease(
         'reservations',
         2,
@@ -522,7 +489,7 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'service-external-settlement': {
-    releases: [historyRelease],
+    releases: [sharedReservationsV1],
     runner: 'system',
   },
   'service-external-delivery': {
@@ -658,90 +625,25 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     ],
     'service-history-subscribers': ['service-history-subscribers-v2'],
     'service-projections': ['service-projections-agent'],
-    'service-publication': [
-      'service-publication-v1',
-      'service-publication-pinned',
-    ],
+    'service-publication': ['service-publication-v1'],
     'service-replay': ['service-replay-historical'],
     'service-time': ['service-time-replay-clock'],
   };
 
-const isolateTestPatterns: Readonly<Record<string, RegExp | undefined>> = {
-  'agent-node-service-split':
-    /Agent wake delivery|retains one hosted admission receipt/u,
-  'aggregate-adapter-account-v1':
-    /holds Aggregate release work|records the ordinary continuation|payload adaptation during|rejects unavailable Aggregate invocation input/u,
-  'aggregate-adapter-account-v2':
-    /retains Aggregate support refusals|retains an evaluated Aggregate/u,
-  'aggregate-adapter-failures': /Aggregate external operation outbox/u,
-  'aggregate-adapter-failures-pinned':
-    /across independently pinned Aggregate owner Workers/u,
-  'aggregate-adapter-game-finished': /saves finished Games/u,
-  'aggregate-adapter-game-replay': /replays saved Game positions/u,
-  'aggregate-history-fanout':
-    /^(?!.*initializes AggregateChain with one progress table).*$/u,
-  'aggregate-history-fanout-root':
-    /initializes AggregateChain with one progress table/u,
-  'aggregate-time':
-    /initializes simultaneous branches|finishes an original addressed/u,
-  'aggregate-time-v2':
-    /recovers interrupted branch publication|freezes Aggregate adapters|publishes an inherited Aggregate checkpoint|resumes a partially imported Aggregate branch|bounds Aggregate resource pages/u,
-  'aggregate-time-v3': /applies a server extension/u,
-  'aggregate-time-v4':
-    /replays an originating extension|replays only extensions/u,
-  'aggregate-time-v5': /allows replay to succeed/u,
-  'aggregate-time-v6':
-    /evaluates both declared extensions|decodes source JSON once/u,
-  'native-system-api':
-    /reports escaping|reports a native|Native typed SystemApi/u,
-  'native-system-api-aggregate':
-    /executes the declared Service read|denies an owner release without a private Aggregate API grant|forwards retained Aggregate Actor admissions|imports an updated Aggregate resource|preserves authenticated Aggregate identity|preserves actual authorization command backpressure/u,
-  'native-system-api-service':
-    /authenticates Service credentials|reads an Aggregate release through the private Instance router/u,
-  'repo-lifecycle':
-    /^(?!.*(?:AggregateVersionRepo construction failure|PartyServer Actor alarm)).*$/u,
-  'repo-lifecycle-aggregate': /AggregateVersionRepo construction failure/,
-  'repo-lifecycle-service': /PartyServer Actor alarm/,
-  'service-adapter-failures':
-    /retains Service support refusals|retains an evaluated Service/u,
-  'service-adapter-failures-v1': /payload adaptation during/u,
-  'service-external-delivery-pinned':
-    /across independently pinned Service releases/u,
-  'service-history-subscribers':
-    /^(?!.*(?:materializes a separate release view|starts future release projections)).*$/u,
-  'service-history-subscribers-v2':
-    /materializes a separate release view|starts future release projections/u,
-  'service-projections': /^(?!.*agent projection commits resources).*$/u,
-  'service-projections-agent': /agent projection commits resources/u,
-  'service-publication':
-    /^(?!.*retries a lost publication reply after ServiceVersionRepo eviction).*$/u,
-  'service-publication-pinned': /pinned/iu,
-  'service-publication-v1':
-    /retries a lost publication reply after ServiceVersionRepo eviction/u,
-  'service-replay': /restores remote retained output/u,
-  'service-replay-historical': /materializes retained V1/u,
-  'service-time': /replays expired reservations/u,
-  'service-time-replay-clock': /freezes Service evaluation/u,
-};
-
 export const workerdProjects = specPaths.flatMap(specPath => {
   const name = basename(specPath, '.workerd.spec.ts');
-  return [name, ...(projectVariants[name] ?? [])].map(project =>
-    workerdProject(specPath, project),
-  );
+  const projects = [name, ...(projectVariants[name] ?? [])];
+  return projects.map(project => workerdProject(specPath, project, projects));
 });
 
-function workerdProject(specPath: string, name: string) {
+function workerdProject(specPath: string, name: string, projects: string[]) {
   const configPath = join(dirname(specPath), 'system.ts');
   if (!existsSync(configPath)) {
     throw new Error(`Missing Workerd System: ${configPath}`);
   }
   const placement = fixturePlacements[name];
-  const pattern = isolateTestPatterns[name];
   const pinnedAggregate = name === 'aggregate-adapter-failures-pinned';
-  const pinnedService =
-    name === 'service-external-delivery-pinned' ||
-    name === 'service-publication-pinned';
+  const pinnedService = name === 'service-external-delivery-pinned';
   if (placement === undefined && !pinnedAggregate && !pinnedService) {
     throw new Error('Missing Workerd owner placement for ' + name);
   }
@@ -821,7 +723,7 @@ function workerdProject(specPath: string, name: string) {
       // Fetch modules individually: the pool expands Vitest's warm graph into one WebSocket frame.
       fsModuleCache: false,
       include: [specPath],
-      ...(pattern === undefined ? {} : { testNamePattern: pattern }),
+      provide: { workerd: { name, projects } },
     },
   });
 }
@@ -911,6 +813,7 @@ async function makeFixturePlacement(
     "import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';",
     `const fixture = ${snapshot}; configureFixtureSnapshot(JSON.stringify({ ...fixture, ownerReleases: fixture.ownerReleases.map(pin => ({ ...pin, systemId: getInstanceSystemId() })) }));`,
   ].join('\n');
+  // Separate Miniflare storage isolates the long disconnect case's idle release archives.
   const externalDelivery =
     project === 'service-external-delivery' ||
     project === 'service-external-delivery-disconnect';
@@ -945,13 +848,6 @@ async function makeFixturePlacement(
     ...common,
     bindings: {
       ...bindings,
-      // Separate Miniflare storage keeps the long disconnect case's idle release archives isolated.
-      ...(externalDelivery && {
-        EXTERNAL_DELIVERY_SCENARIO:
-          project === 'service-external-delivery-disconnect'
-            ? 'disconnect'
-            : 'delivery',
-      }),
       ...(fileSessions && {
         ...fileSessions.clerk,
         TEST_CLERK_SESSIONS: fileSessions.sessions,
@@ -1031,7 +927,7 @@ async function makeFixturePlacement(
                   getOwnerReleaseWorkerName(
                     'test-system',
                     project === 'service-projections-agent'
-                      ? projectionService.release
+                      ? sharedReservationsV1.release
                       : splitAgentReleases[0]!.release,
                   ),
                 )
@@ -1197,9 +1093,6 @@ async function makeFixturePlacement(
               ...(pauseServiceOriginals
                 ? {
                     withOwnerFaults: true,
-                    pauseServicePublication:
-                      'serviceVersion' in owner.release &&
-                      owner.release.serviceVersion === 2,
                     pauseServiceOriginals: true,
                   }
                 : {}),
@@ -1833,17 +1726,15 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
     pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
     pinnedOwner(newer, newerRelease, newerScript, systemSpec.hash),
   ];
-  if (project === 'service-external-delivery-pinned') {
-    const { release, source, exportName } = externalDeliveryUsers;
-    const script = await bundlePinnedOwner({
-      configPath,
-      sourcePath: join(dirname(configPath), source),
-      exportName,
-      release,
-      host: olderHost,
-    });
-    owners.push(pinnedOwner('pinned-users', release, script, olderSpec.hash));
-  }
+  const { release, source, exportName } = externalDeliveryUsers;
+  const script = await bundlePinnedOwner({
+    configPath,
+    sourcePath: join(dirname(configPath), source),
+    exportName,
+    release,
+    host: olderHost,
+  });
+  owners.push(pinnedOwner('pinned-users', release, script, olderSpec.hash));
   const ownerReleases = owners.map(({ name, bindings }) => ({
     release: bindings.ZEROSPIN_OWNER_RELEASE,
     versionId: name,
@@ -1888,8 +1779,6 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       },
       r2Buckets: { BUCKET: 'BUCKET', PINNED_PROVIDER: bucket },
       serviceBindings: {
-        PINNED_OLDER_OWNER: older,
-        PINNED_NEWER_OWNER: newer,
         ...Object.fromEntries(
           ownerReleases.map(({ release, versionId }) => [
             getOwnerReleaseBindingName(release),
@@ -1927,7 +1816,6 @@ async function bundlePinnedOwner({
   });
   return bundleTestWorker({ contents }, configPath, undefined, {
     withOwnerFaults,
-    pauseServicePublication: 'serviceName' in release,
   });
 }
 
@@ -1973,7 +1861,6 @@ async function bundleTestWorker(
     withOwnerFaults?: boolean;
     pauseAggregateAgentRetirement?: boolean;
     evaluateConfig?: boolean;
-    pauseServicePublication?: boolean;
     pauseServiceOriginals?: boolean;
     observeServiceReplayFrom?: string;
     gateDestinationOutcome?: boolean;
@@ -2002,21 +1889,6 @@ async function bundleTestWorker(
                       throw new Error('pause subscription retirement');
                     }
                     return super.retireAgentSubscription(input);
-                  }
-                }
-              `
-                  : ''
-              }
-              ${
-                options?.pauseServicePublication
-                  ? `
-                import { ServiceVersionChain as ReleaseHistory } from 'pinned-owner';
-                export class ServiceVersionChain extends ReleaseHistory {
-                  async appendEvaluatedCommands(input) {
-                    if (await env.PINNED_PROVIDER.head('pause-service-publication')) {
-                      throw new Error('Pause ServiceVersionChain publication');
-                    }
-                    return super.appendEvaluatedCommands(input);
                   }
                 }
               `

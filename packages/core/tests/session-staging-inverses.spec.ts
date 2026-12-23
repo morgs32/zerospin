@@ -5,13 +5,15 @@ import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
-import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import type { IAggregateCommandSession } from '@zerospin/core/aggregateSession/types';
+import {
+  applyDeferredOperationTx,
+  applyOperationTx,
+} from '@zerospin/core/contracts/applyOperationTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
@@ -23,19 +25,21 @@ import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperat
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
-import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
-import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
-import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
-import { applyInverseOperationTx } from '@zerospin/core/models/applyInverseOperationTx';
+import {
+  subscribeToRowChanges,
+  type IRowChanges,
+} from '@zerospin/core/drizzle/rowChanges';
+import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
+import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
+import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
-import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
+import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
@@ -50,7 +54,7 @@ import type { ISystem } from '@zerospin/core/system/types';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { makeZerospinError } from '@zerospin/error';
 import { makeTelemetryCollector } from '@zerospin/logger';
-import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
+import { CuidFactory, primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
@@ -65,32 +69,16 @@ import { createStore } from 'zustand/vanilla';
 
 import { catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
+import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
-vi.mock(
-  '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3',
-  async importOriginal => {
-    const original = await importOriginal<{
-      makeInMemorySQLite3: typeof makeInMemorySQLite3;
-    }>();
-    const { readFileSync } = await import('node:fs');
-    const { default: SQLiteESMFactory } =
-      await import('@livestore/wa-sqlite/dist/wa-sqlite.mjs');
-    const wasmBinary = readFileSync(
-      new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
-    );
-    return {
-      makeInMemorySQLite3: () =>
-        original.makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary })),
-    };
-  },
-);
+import { openReplica } from './nodeDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
 const folderV1 = makeModelVersion(folder, {
   version: 1,
   attributes: { label: primitives.text() },
-  indexes: [],
+  indexes: [{ name: 'unique_folder_label', columns: ['label'], unique: true }],
 });
 const entryV1 = makeModelVersion(
   defineModel({ name: 'entry', abbreviation: 'ent' }),
@@ -127,16 +115,165 @@ const originalEntry = {
 };
 const genesisHash = '0'.repeat(64);
 
+describe('Committed model notifications', () => {
+  it.effect(
+    'matches only committed operations and widens ranges and relations to their models',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb(models);
+        const missing = makePredicateDependencies();
+        const range = makePredicateDependencies();
+        const relation = makePredicateDependencies();
+        const absent = yield* Effect.exit(
+          makeContractReadDb({
+            db,
+            models,
+            dependencies: missing,
+          }).findFirstOrThrow(folderV1, { where: { label: 'Bob' } }),
+        );
+        expect(Exit.findErrorOption(absent)).toMatchObject({
+          value: { code: 'row-not-found' },
+        });
+        yield* makeContractReadDb({ db, models, dependencies: range }).findMany(
+          folderV1,
+          { where: { label: { gt: 'Z' } } },
+        );
+        yield* makeContractReadDb({
+          db,
+          models,
+          dependencies: relation,
+        }).findMany(entryV1, { where: { folder: false } });
+
+        const rows: IRowChanges[] = [];
+        const tables = vi.fn();
+        const stopRows = subscribeToRowChanges(db, changes =>
+          rows.push(changes),
+        );
+        const stopTables = db.$client.subscribeToTableChanges(tables);
+        const operation = {
+          model: folderV1,
+          modelVersion: 1,
+          operationName: 'create',
+          resourceId: 'fld_one',
+          body: { attributes: { label: 'Bob' } },
+        } as const;
+        const write = makeTx('commitFolder')(function* (tx, rollback: boolean) {
+          const discarded = yield* Effect.exit(
+            withSavepoint({
+              tx,
+              program: ({ tx }) =>
+                Effect.gen(function* () {
+                  yield* applyOperationTx({
+                    tx,
+                    operation,
+                    appliedAt: createdAt,
+                  });
+                  return yield* Effect.fail('rollback-to-savepoint');
+                }),
+            }),
+          );
+          expect(Exit.findErrorOption(discarded)).toMatchObject({
+            value: 'rollback-to-savepoint',
+          });
+          yield* withSavepoint({
+            tx,
+            program: ({ tx }) =>
+              applyDeferredOperationTx({
+                tx,
+                operation: {
+                  ...operation,
+                  body: { attributes: { label: 'Carol' } },
+                },
+                appliedAt: createdAt,
+              }),
+          });
+          expect(rows).toHaveLength(0);
+          expect(tables).not.toHaveBeenCalled();
+          if (rollback) return yield* Effect.fail('rollback');
+        });
+        const rolledBack = yield* Effect.exit(write(db, true));
+        expect(Exit.findErrorOption(rolledBack)).toMatchObject({
+          value: 'rollback',
+        });
+        yield* write(db, false);
+        stopRows();
+        stopTables();
+        expect(tables).toHaveBeenCalledTimes(1);
+        expect(rows).toHaveLength(1);
+        expect(missing.matches(rows[0]!)).toBe(false);
+        expect(
+          missing.matches(new Map([['folder', [{ after: { label: 'Bob' } }]]])),
+        ).toBe(true);
+        expect(range.matches(rows[0]!)).toBe(true);
+        expect(relation.matches(rows[0]!)).toBe(true);
+      }),
+  );
+});
+
+const oldFolder = {
+  modelName: 'folder',
+  version: 1,
+  id: 'fld_old' as const,
+  label: 'Old',
+  createdAt,
+  updatedAt,
+};
+const newFolder = { ...oldFolder, id: 'fld_new' as const, label: 'New' };
+const move = {
+  resourceId: originalEntry.id,
+  property: 'folderId',
+  prevId: oldFolder.id,
+  nextId: newFolder.id,
+} as const;
+const withCuidFactory = Effect.provideService(CuidFactory, () =>
+  Effect.succeed('staging'),
+);
+
+function observeCodec() {
+  const calls = { encodes: 0, decodes: 0 };
+  const codec = Schema.String.pipe(
+    Schema.decodeTo(Schema.String, {
+      decode: SchemaGetter.transform(value => {
+        calls.decodes++;
+        return `${value}!`;
+      }),
+      encode: SchemaGetter.transform(value => {
+        calls.encodes++;
+        return value.slice(0, -1);
+      }),
+    }),
+  );
+  return { calls, codec };
+}
+
+const sessionId = 'sesn_entries';
+const member = {
+  actorName: 'member',
+  actorVersion: 1,
+  sessionName: 'entries',
+} as const;
+const aggregate = {
+  aggregateId: 'staging',
+  aggregateName: 'staging',
+  aggregateVersion: 1,
+} as const;
+const admitted = {
+  sessionId,
+  aggregateId: 'staging',
+  actorName: 'member',
+  actorVersion: 1,
+  claims: { aggregateId: 'staging' },
+} as const;
+const entriesSession = {
+  systemName: 'staging',
+  aggregateName: 'staging',
+  aggregateVersion: 1,
+  ...member,
+  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+  models,
+} as const;
+
 describe('StandaloneNode committed models and pending replay', () => {
-  const oldFolder = {
-    modelName: 'folder',
-    version: 1,
-    id: 'fld_old',
-    label: 'Old',
-    createdAt,
-    updatedAt,
-  };
-  const newFolder = { ...oldFolder, id: 'fld_new', label: 'New' };
   const removeFolder = makeAggregateContractRelease(
     defineAggregateContract('removeFolder'),
     {
@@ -149,46 +286,35 @@ describe('StandaloneNode committed models and pending replay', () => {
       program: Effect.fn('removeFolder')(function* ({ payload, operations }) {
         yield* operations.remove({ resourceId: 'fld_old' });
         if (payload.destination === 'new') {
-          yield* operations.move({
-            resourceId: originalEntry.id,
-            property: 'folderId',
-            prevId: 'fld_old',
-            nextId: 'fld_new',
-          });
+          yield* operations.move(move);
         }
       }),
     },
   );
   const definition = makeAggregateSessionDefinition<ISystem>()({
-    systemName: 'standalone',
-    aggregateName: 'draft',
-    aggregateVersion: 1,
-    actorName: 'guest',
-    actorVersion: 1,
-    sessionName: 'entries',
-    claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-    models,
+    ...entriesSession,
     contracts: { removeFolder },
   });
-  const openView = () =>
-    Effect.acquireRelease(
-      Effect.promise(() =>
-        makeStandaloneModelView({
-          sessionDefinition: definition,
-          openMemory: makeInMemorySQLite3,
-          runSync: Effect.runSyncWith(Context.empty()),
-        }),
-      ),
-      view => Effect.sync(() => view.close()),
-    );
+  const openView = Effect.acquireRelease(
+    Effect.promise(() =>
+      makeStandaloneModelView({
+        sessionDefinition: definition,
+        openMemory,
+        runSync: Effect.runSyncWith(Context.empty()),
+      }),
+    ),
+    view => Effect.sync(() => view.close()),
+  );
 
   it.effect('rejects suspension during authoritative evaluation', () =>
     Effect.gen(function* () {
-      const view = yield* openView();
-      const failure = yield* Effect.flip(
-        view.evaluate(() => Effect.promise(() => Promise.resolve(1))),
+      const view = yield* openView;
+      const exit = yield* Effect.exit(
+        view.withContractReads(() => Effect.promise(() => Promise.resolve(1))),
       );
-      expect(failure.code).toBe('program-must-be-synchronous');
+      expect(Exit.findErrorOption(exit)).toMatchObject({
+        value: { code: 'program-must-be-synchronous' },
+      });
     }),
   );
 
@@ -196,113 +322,75 @@ describe('StandaloneNode committed models and pending replay', () => {
     'preserves row selection across an update and a reload from the same rows',
     () =>
       Effect.gen(function* () {
-        const view = yield* openView();
-        view.replaceBaseline([oldFolder, newFolder]);
+        const view = yield* openView;
+        view.rebuild([oldFolder, newFolder], []);
         const first = () =>
-          view.evaluate(tx =>
-            makeContractReadDb({ db: tx, models }).findFirst(folderV1),
-          );
+          view.withContractReads(db => db.findFirst(folderV1));
         const renamed = { ...oldFolder, label: 'Renamed' };
-        view.applyCommitted({ upserted: [renamed], deleted: [] });
+        view.reconcile([{ upserted: [renamed], deleted: [] }], new Set());
         const warm = yield* first();
-        view.replaceBaseline([renamed, newFolder]);
+        view.rebuild([renamed, newFolder], []);
+        expect(warm).toBeDefined();
         expect(warm?.id).toBe((yield* first())?.id);
       }),
   );
 
   it.effect(
-    'checks deferred references on the complete prediction and rolls back both paths',
+    'refuses only the original with a missing reference and predicts the following move',
     () =>
       Effect.gen(function* () {
-        const view = yield* openView();
+        const view = yield* openView;
         const entry = yield* encodeRowAsResource(entryV1, originalEntry);
         const baseline = [oldFolder, newFolder, entry];
-        view.replaceBaseline(baseline);
-        const command = Schema.decodeUnknownSync(AggregateNodeCommandSchema)({
+        view.rebuild(baseline, []);
+        const command = {
+          ...member,
+          ...aggregate,
+          sessionId,
+          claims: admitted.claims,
           id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_entries',
+          nodeId: 'node_entries',
+          nodeIndex: 1,
+          pushIndex: 1,
           sessionIndex: 1,
           kind: 'actor',
-          aggregateId: 'draft',
-          aggregateName: 'draft',
-          aggregateVersion: 1,
-          actorName: 'guest',
-          actorVersion: 1,
-          sessionName: 'entries',
           commandName: 'removeFolder',
           contractVersion: 1,
-          claims: { aggregateId: 'draft' },
           payload: '{"destination":"new"}',
           stagingOutcome: {
             result: null,
             completedAt: updatedAt.toISOString(),
           },
+        } as const;
+        const refused = { ...command, payload: '{"destination":"missing"}' };
+        expect(view.append(refused)).toEqual({ upserted: [], deleted: [] });
+        expect(view.snapshot()).toEqual(baseline);
+        view.append({
+          ...command,
+          sessionIndex: 2,
+          pushIndex: 2,
+          nodeIndex: 2,
         });
-        const prediction = view.predict([command]);
-        expect(prediction.map(resource => resource.id)).toEqual([
-          newFolder.id,
-          entry.id,
+        const prediction = view.snapshot();
+        expect(prediction).toMatchObject([
+          { id: newFolder.id },
+          { id: entry.id, folderId: newFolder.id },
         ]);
-        expect(
-          prediction.find(resource => resource.id === entry.id)?.folderId,
-        ).toBe(newFolder.id);
-        expect(view.predict([])).toEqual(baseline);
-        expect(() =>
-          view.predict([{ ...command, payload: '{"destination":"missing"}' }]),
-        ).toThrow();
-        expect(view.predict([])).toEqual(baseline);
+        const committed = yield* view.withContractReads(db =>
+          db.findFirst(entryV1),
+        );
+        expect(committed?.folderId).toBe(oldFolder.id);
+        expect(view.snapshot()).toEqual(prediction);
+        expect(view.reconcile([], new Set([1]))).toEqual({
+          upserted: [],
+          deleted: [],
+        });
+        expect(view.snapshot()).toEqual(prediction);
       }),
   );
 });
 
-/** Provision one replica and its seed graph; each scenario owns its metadata and invocation. */
-function openReplica<TABLES extends IAnyTables>(tables: TABLES) {
-  return Effect.gen(function* () {
-    const opened = yield* openTestDb(models);
-    const config = makeResourceDbConfig({ models, otherTables: tables });
-    const db = makeSqliteDrizzle(opened.db.$client, config);
-    yield* provisionDb({ db, definition: config.definition });
-    yield* makeTx('seedStagingInverseGraph')(function* (tx) {
-      for (const parent of [
-        { id: 'fld_old' as const, label: 'Old folder', createdAt, updatedAt },
-        { id: 'fld_new' as const, label: 'New folder', createdAt, updatedAt },
-      ]) {
-        tx.insert(folderV1.drizzleSchema)
-          .values(yield* folderV1.table.encodeRow(parent))
-          .run();
-      }
-      tx.insert(entryV1.drizzleSchema)
-        .values(yield* entryV1.table.encodeRow(originalEntry))
-        .run();
-    })(db);
-    expect(db.values(sql`PRAGMA foreign_key_list("entry")`)).toHaveLength(1);
-    expect(
-      db
-        .values(sql`PRAGMA table_info("entry")`)
-        .map(column => column[1])
-        .sort(),
-    ).toEqual(['createdAt', 'details', 'folderId', 'id', 'note', 'updatedAt']);
-    const storedEntry = db.select().from(entryV1.drizzleSchema).get();
-    if (storedEntry === undefined) throw new Error('Expected seeded Entry row');
-    expect(
-      yield* encodeRowAsResource(
-        entryV1,
-        yield* entryV1.table.decodeRow(storedEntry),
-      ),
-    ).toEqual({
-      ...originalEntry,
-      details: JSON.stringify(originalEntry.details),
-      modelName: 'entry',
-      version: 1,
-    });
-    return db;
-  });
-}
-
-it('requires exact operation branches and accepts replay-only contract inventory', () => {
+describe('Aggregate operation inventory', () => {
   const aggregate = defineAggregate({ name: 'sender' });
   const service = defineService({ name: 'destination' });
   const receive = makeServiceContractRelease(defineServiceContract('receive'), {
@@ -325,139 +413,114 @@ it('requires exact operation branches and accepts replay-only contract inventory
       }),
     },
   });
-  expect(() =>
-    makeAggregateRelease(aggregate, {
-      version: 1,
-      system: { send },
-      actors: {},
-    }),
-  ).toThrow(/explicitly registered/);
-  const origin = makeAggregateRelease(aggregate, {
-    version: 1,
-    system: { send },
-    contracts: { followUp },
-    actors: {},
-  });
-  const successor = makeAggregateRelease(aggregate, {
-    version: 2,
-    branchFrom: origin,
-    contracts: { followUp: followUpV2 },
-    actors: {},
-  });
-  const spec = makeSystemSpec({
-    system: makeSystem({
-      name: 'operation-inventory',
-      aggregates: { sender: { releases: { 1: origin, 2: successor } } },
-      services: {
-        destination: {
-          releases: {
-            1: makeServiceRelease(service, {
-              version: 1,
-              models: {},
-              system: { receive },
-            }),
-          },
-        },
-      },
-    }),
-  });
-  expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
-  expect(spec.aggregates.sender!.releases[2]!.contracts).toEqual({
-    followUp: 2,
+  const sender = { version: 1, system: { send }, actors: {} } as const;
+  it('requires an explicitly registered continuation', () => {
+    expect(() => makeAggregateRelease(aggregate, sender)).toThrow(
+      /explicitly registered/,
+    );
   });
 
-  const invalid = structuredClone(spec);
-  Reflect.set(invalid.aggregates.sender!.releases[1]!.contracts, 'followUp', 2);
-  expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(invalid)).toThrow(
-    /Operation continuation must match an exact/,
-  );
+  it('accepts a replay-only successor but rejects a rewritten continuation', () => {
+    const origin = makeAggregateRelease(aggregate, {
+      ...sender,
+      contracts: { followUp },
+    });
+    const successor = makeAggregateRelease(aggregate, {
+      version: 2,
+      branchFrom: origin,
+      contracts: { followUp: followUpV2 },
+      actors: {},
+    });
+    const destination = makeServiceRelease(service, {
+      version: 1,
+      models: {},
+      system: { receive },
+    });
+    const spec = makeSystemSpec({
+      system: makeSystem({
+        name: 'operation-inventory',
+        aggregates: { sender: { releases: { 1: origin, 2: successor } } },
+        services: { destination: { releases: { 1: destination } } },
+      }),
+    });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    expect(spec.aggregates.sender!.releases[2]!.contracts).toEqual({
+      followUp: 2,
+    });
+
+    Reflect.set(spec.aggregates.sender!.releases[1]!.contracts, 'followUp', 2);
+    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+      /Operation continuation must match an exact/,
+    );
+  });
 });
 
-it('requires a predecessor on later Aggregate releases at both configuration boundaries', () => {
+describe('Aggregate predecessor validation', () => {
   const definition = defineAggregate({ name: 'lineage' });
-  const first = makeAggregateRelease(definition, {
-    version: 2,
-    models: { folder: folderV1 },
-    actors: {},
-  });
-  const disconnected = makeAggregateRelease(definition, {
-    version: 3,
-    models: { folder: folderV1 },
-    actors: {},
-  });
-  expect(() =>
-    makeSystem({
-      name: 'lineage',
-      aggregates: {
-        lineage: { releases: { 2: first, 3: disconnected } },
-      },
-    }),
-  ).toThrow('Aggregate lineage@3 must name a predecessor');
+  const props = { models: { folder: folderV1 }, actors: {} };
+  const first = makeAggregateRelease(definition, { ...props, version: 2 });
+  const successor = { ...props, version: 3, branchFrom: first } as const;
+  const name = 'lineage';
 
-  const second = makeAggregateRelease(definition, {
+  const missing = 'Aggregate lineage@3 must name a predecessor';
+  const incompatible = 'must bind the same model names and versions';
+  const disconnected = makeAggregateRelease(definition, {
+    ...props,
     version: 3,
-    branchFrom: first,
-    models: { folder: folderV1 },
-    actors: {},
   });
-  const spec = makeSystemSpec({
-    system: makeSystem({
-      name: 'lineage',
-      aggregates: {
-        lineage: { releases: { 2: first, 3: second } },
-      },
-    }),
-  });
-  expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
-  const incompatible = makeAggregateRelease(definition, {
-    version: 3,
-    branchFrom: first,
+  const mismatched = makeAggregateRelease(definition, {
+    ...successor,
     models: {},
-    actors: {},
   });
-  expect(() =>
-    makeSystem({
-      name: 'lineage',
-      aggregates: { lineage: { releases: { 2: first, 3: incompatible } } },
-    }),
-  ).toThrow('must bind the same model names and versions');
-  const changedBindings = structuredClone(spec);
-  Reflect.deleteProperty(
-    changedBindings.aggregates.lineage!.releases[3]!.models,
-    'folder',
-  );
-  expect(() =>
-    Schema.decodeUnknownSync(SystemSpecSchema)(changedBindings),
-  ).toThrow('must bind the same model names and versions');
-  Reflect.deleteProperty(spec.aggregates.lineage!.releases[3]!, 'branchFrom');
-  expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-    'Aggregate lineage@3 must name a predecessor',
-  );
+  for (const [reason, third, field] of [
+    [missing, disconnected, 'branchFrom'],
+    [incompatible, mismatched, 'folder'],
+  ] as const) {
+    it(`authored successor ${reason}`, () => {
+      const releases = { 2: first, 3: third };
+      expect(() =>
+        makeSystem({ name, aggregates: { lineage: { releases } } }),
+      ).toThrow(reason);
+    });
+    it(`serialized successor ${reason}`, () => {
+      const releases = {
+        2: first,
+        3: makeAggregateRelease(definition, successor),
+      };
+      const spec = makeSystemSpec({
+        system: makeSystem({ name, aggregates: { lineage: { releases } } }),
+      });
+      expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+      const serialized = spec.aggregates.lineage!.releases[3]!;
+      Reflect.deleteProperty(
+        field === 'folder' ? serialized.models : serialized,
+        field,
+      );
+      expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+        reason,
+      );
+    });
+  }
 });
 
 describe('Native transaction rehearsal', () => {
+  it.effect('discards successful writes', () =>
+    Effect.gen(function* () {
+      const { db } = yield* openTestDb(models);
+      const row = yield* folderV1.table.encodeRow(oldFolder);
+      yield* rehearse(db, tx =>
+        Effect.sync(() => tx.insert(folderV1.drizzleSchema).values(row).run()),
+      );
+      expect(db.select().from(folderV1.drizzleSchema).all()).toEqual([]);
+    }),
+  );
+
   it.effect(
-    'discards successful writes and preserves a complete rejected Cause',
+    'rolls back writes while preserving both reasons for rejection',
     () =>
       Effect.gen(function* () {
         const { db } = yield* openTestDb(models);
-        yield* rehearse(db, tx =>
-          Effect.gen(function* () {
-            tx.insert(folderV1.drizzleSchema)
-              .values(
-                yield* folderV1.table.encodeRow({
-                  id: 'fld_rehearsal',
-                  createdAt,
-                  updatedAt,
-                  label: 'temporary',
-                }),
-              )
-              .run();
-            return 'discarded';
-          }),
-        );
-        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual([]);
-
+        const row = yield* folderV1.table.encodeRow(oldFolder);
         const evaluationFailure = new Error('evaluation rejected');
         const cleanupDefect = new Error('cleanup defect');
         const rejectedCause = Cause.combine(
@@ -466,37 +529,19 @@ describe('Native transaction rehearsal', () => {
         );
         const rejected = yield* rehearse(db, tx =>
           Effect.gen(function* () {
-            tx.insert(folderV1.drizzleSchema)
-              .values(
-                yield* folderV1.table.encodeRow({
-                  id: 'fld_rehearsal',
-                  createdAt,
-                  updatedAt,
-                  label: 'temporary',
-                }),
-              )
-              .run();
+            tx.insert(folderV1.drizzleSchema).values(row).run();
             return yield* Effect.failCause(rejectedCause);
           }),
         ).pipe(Effect.exit);
-        if (Exit.isSuccess(rejected)) {
-          throw new Error('Expected rehearsal rejection');
-        }
-        expect(rejected.cause.reasons.map(reason => reason._tag)).toEqual([
-          'Fail',
-          'Die',
-        ]);
+        if (Exit.isSuccess(rejected)) throw new Error('Expected rejection');
         const [failure, defect] = rejected.cause.reasons;
-        if (
-          failure === undefined ||
-          defect === undefined ||
-          !Cause.isFailReason(failure) ||
-          !Cause.isDieReason(defect)
-        ) {
-          throw new Error('Expected the original failure and cleanup defect');
-        }
-        expect(failure.error).toBe(evaluationFailure);
-        expect(defect.defect).toBe(cleanupDefect);
+        expect(rejected.cause.reasons).toHaveLength(2);
+        expect(failure && Cause.isFailReason(failure) && failure.error).toBe(
+          evaluationFailure,
+        );
+        expect(defect && Cause.isDieReason(defect) && defect.defect).toBe(
+          cleanupDefect,
+        );
         expect(db.select().from(folderV1.drizzleSchema).all()).toEqual([]);
       }),
   );
@@ -539,785 +584,1031 @@ describe('Native transaction rehearsal', () => {
   );
 });
 
-describe('Staging rollback, retained delete/move inverses and allocation exhaustion', () => {
+const progress = {
+  lastSessionIndex: 0,
+  afterNodeIndex: 0,
+  dispositionChainHash: genesisHash,
+};
+const aggregateMetadata = {
+  ...progress,
+  sessionId,
+  aggregateIndex: 0,
+} as const;
+const lastIndex = Number.MAX_SAFE_INTEGER - 1;
+const invalid = 'session-index-invalid';
+const invalidPositions = [
+  ['missing metadata', [], 'session-metadata-missing'],
+  ['zero successor', [-1], invalid],
+  ['fractional successor', [0.5], invalid],
+  ['exhaustion', [lastIndex], invalid],
+  ['unsafe successor', [Number.MAX_SAFE_INTEGER], invalid],
+] as const;
+const moveThenDelete = {
+  version: 1,
+  models: {
+    folder: { model: folderV1, fields: ['label'] },
+    entry: { model: entryV1, fields: ['folderId'] },
+  },
+  operations: {
+    move: entryV1.operations.move,
+    remove: entryV1.operations.delete,
+  },
+} as const;
+const label = primitives.text({ defaultValue: 'untitled' });
+const expectedOriginal = {
+  id: null,
+  nodeId: null,
+  nodeIndex: null,
+  pushIndex: null,
+  kind: 'actor',
+  commandName: 'moveThenDelete',
+  contractVersion: 1,
+  ...member,
+  sessionId,
+  sessionIndex: lastIndex,
+};
+const movedEntry = {
+  ...originalEntry,
+  modelName: 'entry',
+  version: 1,
+  folderId: newFolder.id,
+};
+const entryIdentity = {
+  modelName: 'entry',
+  modelVersion: 1,
+  resourceId: originalEntry.id,
+};
+const expectedGuardRead = {
+  entry: { id: originalEntry.id, folderId: oldFolder.id },
+  folder: { id: oldFolder.id, label: 'Old' },
+  kind: 'actor',
+};
+
+function readGraph(db: ISqliteDrizzleDb) {
+  return {
+    folders: db.select().from(folderV1.drizzleSchema).all(),
+    entries: db.select().from(entryV1.drizzleSchema).all(),
+  };
+}
+
+function failJournalAfterCommit(db: ISqliteDrizzleDb) {
+  const events: string[] = [];
+  const stop = db.$client.subscribeToTableChanges(() => events.push('tables'));
+  const onCommandStaged = vi.fn<(original: unknown) => void>(() => {
+    db.$client.sqlite3.exec(db.$client.db, 'BEGIN IMMEDIATE; ROLLBACK;');
+    events.push('journal');
+    throw new Error('Journal unavailable');
+  });
+  return { events, stop, onCommandStaged };
+}
+
+describe('Aggregate Session staging', () => {
+  const { commands, sessionMetadata } = aggregateSessionRepoDbConfig.schema;
+  const read = (db: ISqliteDrizzleDb) => ({
+    ...readGraph(db),
+    commands: db.select().from(commands).all(),
+    metadata: db.select().from(sessionMetadata).all(),
+  });
+
+  const open = Effect.gen(function* () {
+    const db = yield* openReplica(models, aggregateSessionRepoDbConfig.tables);
+    const { codec, calls } = observeCodec();
+    const observations: unknown[] = [];
+    const contract = makeAggregateContractRelease(
+      defineAggregateContract('moveThenDelete'),
+      {
+        ...moveThenDelete,
+        payload: { label, token: primitives.json({ schema: codec }) },
+        guard: Effect.fn(function* ({ db, kind, payload }) {
+          observations.push({
+            kind,
+            payload,
+            ...calls,
+            entry: yield* db.findFirst(entryV1),
+            folder: yield* db.findFirst(folderV1, {
+              where: { id: oldFolder.id },
+            }),
+          });
+        }),
+        program: Effect.fn(function* ({ operations }) {
+          yield* operations.move(move);
+          yield* operations.remove({ resourceId: originalEntry.id });
+        }),
+      },
+    );
+    const sessionDefinition = makeAggregateSessionDefinition<ISystem>()({
+      ...entriesSession,
+      contracts: { moveThenDelete: contract },
+    });
+    for (const folder of [oldFolder, newFolder]) {
+      db.insert(folderV1.drizzleSchema)
+        .values(yield* folderV1.table.encodeRow(folder))
+        .run();
+    }
+    db.insert(entryV1.drizzleSchema)
+      .values(yield* entryV1.table.encodeRow(originalEntry))
+      .run();
+    return { db, sessionDefinition, observations, contract };
+  });
+
+  const openInitialized = Effect.gen(function* () {
+    const fixture = yield* open;
+    const { db, sessionDefinition } = fixture;
+    db.insert(sessionMetadata).values(aggregateMetadata).run();
+    const claims = { ...admitted.claims };
+    const initialized = yield* makeInitializedAggregateSession({
+      db,
+      sessionDefinition,
+      admitted: { ...admitted, claims },
+    });
+    return { ...fixture, initialized, claims };
+  });
+  const input = {
+    contractName: 'moveThenDelete',
+    payload: { token: 'value!' },
+  };
+  for (const [field, changed, code, metadata = [aggregateMetadata]] of [
+    ['missing metadata', {}, 'session-metadata-missing', []],
+    [
+      'Session ID',
+      { sessionId: 'sesn_other' },
+      'session-snapshot-identity-conflict',
+    ],
+    ['Actor name', { actorName: 'other' }, 'session-actor-mismatch'],
+    ['Actor version', { actorVersion: 2 }, 'session-actor-mismatch'],
+    ['claims', { claims: {} }, 'command-claims-invalid'],
+  ] as const) {
+    it.effect(`refuses initialization with invalid ${field}`, () =>
+      Effect.gen(function* () {
+        const { db, sessionDefinition } = yield* open;
+        for (const row of metadata) {
+          db.insert(sessionMetadata).values(row).run();
+        }
+        const before = read(db);
+        const refused = yield* makeInitializedAggregateSession({
+          db,
+          sessionDefinition,
+          admitted: { ...admitted, ...changed },
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
+        });
+        expect(read(db)).toEqual(before);
+      }),
+    );
+  }
+  it.effect.each([
+    { reason: 'absent', contract: undefined },
+    {
+      reason: 'substituted',
+      contract: makeAggregateContractRelease(
+        defineAggregateContract('moveThenDelete'),
+        { version: 1, payload: {} },
+      ),
+    },
+  ])('refuses the $reason contract before evaluation', ({ contract }) =>
+    Effect.gen(function* () {
+      const { db, initialized, observations } = yield* openInitialized;
+      const onCommandStaged = vi.fn();
+      const before = read(db);
+      const refused = yield* stageAggregateSessionCommandTx(db, {
+        initialized,
+        ...input,
+        contract,
+        onCommandStaged,
+      }).pipe(withCuidFactory, Effect.exit);
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'contract-not-found' },
+      });
+      expect(observations).toEqual([]);
+      expect(onCommandStaged).not.toHaveBeenCalled();
+      expect(read(db)).toEqual(before);
+    }),
+  );
+
+  for (const [reason, positions, code] of [
+    ...invalidPositions,
+    ['duplicate metadata', [0, 0], 'session-metadata-missing'],
+  ] as const) {
+    it.effect(`rolls back move and deletion on ${reason}`, () =>
+      Effect.gen(function* () {
+        const { db, contract, initialized, observations } =
+          yield* openInitialized;
+
+        db.delete(sessionMetadata).run();
+        for (const [i, lastSessionIndex] of positions.entries()) {
+          db.insert(sessionMetadata)
+            .values({
+              ...aggregateMetadata,
+              sessionId: i === 0 ? sessionId : 'sesn_extra',
+              lastSessionIndex,
+            })
+            .run();
+        }
+        const before = read(db);
+        const onCommandStaged = vi.fn();
+        const refused = yield* stageAggregateSessionCommandTx(db, {
+          initialized,
+          ...input,
+          contract,
+          onCommandStaged,
+        }).pipe(withCuidFactory, Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
+        });
+        expect(observations).toHaveLength(1);
+        expect(onCommandStaged).not.toHaveBeenCalled();
+        expect(read(db)).toEqual(before);
+      }),
+    );
+  }
   it.effect(
-    'aggregate rolls back staging, restores move/delete inverses and refuses exhausted allocation',
+    'retains both inverses after the last allocation and a failed journal write',
     () =>
       Effect.gen(function* () {
-        let encodes = 0;
-        let decodes = 0;
-        const codec = Schema.String.pipe(
-          Schema.decodeTo(Schema.String, {
-            decode: SchemaGetter.transform(value => {
-              decodes++;
-              return `${value}!`;
-            }),
-            encode: SchemaGetter.transform(value => {
-              encodes++;
-              return value.slice(0, -1);
-            }),
-          }),
-        );
-        const codecObservations: { encodes: number; decodes: number }[] = [];
-        const mutate = makeAggregateContractRelease(
-          defineAggregateContract('moveThenDelete'),
-          {
-            version: 1,
-            payload: {
-              label: primitives.text({ defaultValue: 'untitled' }),
-              token: primitives.json({ schema: codec }),
-            },
-            models: {
-              folder: {
-                model: models.folder,
-                fields: ['label'],
-              },
-              entry: {
-                model: models.entry,
-                fields: ['folderId'],
-              },
-            },
-            operations: {
-              move: entryV1.operations.move,
-              remove: entryV1.operations.delete,
-            },
-            guard: Effect.fn('aggregateMoveThenDelete.guard')(function* ({
-              db,
-              kind,
-              payload,
-            }) {
-              expect(payload).toEqual({ label: 'untitled', token: 'value!' });
-              expect(kind).toBe('actor');
-              codecObservations.push({ encodes, decodes });
-              const entry = yield* db.findFirst(entryV1, {
-                where: { id: { eq: originalEntry.id } },
-              });
-              expect(entry).toEqual({
-                id: originalEntry.id,
-                folderId: 'fld_old',
-              });
-              const folder = yield* db.findFirst(folderV1, {
-                where: { id: { eq: 'fld_old' } },
-              });
-              expect(folder).toEqual({ id: 'fld_old', label: 'Old folder' });
-            }),
-            program: Effect.fn('aggregateMoveThenDelete.program')(function* ({
-              operations,
-            }) {
-              yield* operations.move({
-                resourceId: originalEntry.id,
-                property: 'folderId',
-                prevId: 'fld_old',
-                nextId: 'fld_new',
-              });
-              yield* operations.remove({ resourceId: originalEntry.id });
-            }),
-          },
-        );
-        const release = makeAggregateRelease(
-          defineAggregate({ name: 'staging' }),
-          {
-            version: 1,
-            models,
-            system: { moveThenDelete: mutate },
-            actors: {},
-          },
-        );
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'staging',
-          aggregateName: release.name,
-          aggregateVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'entries',
-          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-          models: release.models,
-          contracts: release.contracts,
-        });
-        const db = yield* openReplica(aggregateSessionRepoDbConfig.tables);
-        const { commands, sessionMetadata } =
-          aggregateSessionRepoDbConfig.schema;
-        db.insert(sessionMetadata)
-          .values({
-            sessionId: 'sesn_entries',
-            lastSessionIndex: 0,
-            afterNodeIndex: 0,
-            aggregateIndex: 0,
-            dispositionChainHash: genesisHash,
-          })
+        const { db, contract, initialized, claims, observations } =
+          yield* openInitialized;
+        db.update(sessionMetadata)
+          .set({ lastSessionIndex: lastIndex - 1 })
           .run();
-        const initialized = yield* makeInitializedAggregateSession({
-          sessionDefinition: definition,
-          db,
-          admitted: {
-            sessionId: 'sesn_entries',
-            aggregateId: 'staging',
-            actorName: 'member',
-            actorVersion: 1,
-            claims: { aggregateId: 'staging' },
-          },
-        });
-        const beforeMetadata = db.select().from(sessionMetadata).all();
-        const beforeFolders = db.select().from(folderV1.drizzleSchema).all();
-        const beforeEntries = db.select().from(entryV1.drizzleSchema).all();
-        let callbackAfterCommit = false;
-        const onCommandStaged = vi.fn<(command: IAggregateNodeCommand) => void>(
-          () => {
-            db.$client.sqlite3.exec(
-              db.$client.db,
-              'BEGIN IMMEDIATE; ROLLBACK;',
-            );
-            callbackAfterCommit = true;
-            throw new Error('Journal unavailable');
-          },
-        );
-        let observerSawCallback: boolean | undefined;
-        const unsubscribe = db.$client.subscribeToTableChanges(() => {
-          observerSawCallback = callbackAfterCommit;
-        });
+        Reflect.set(claims, 'aggregateId', 'other');
+        Reflect.set(initialized.claims, 'aggregateId', 'other');
+        expect(initialized.claims).toEqual(admitted.claims);
+        Reflect.set(initialized.encodedClaims, 'aggregateId', 'other');
+        const before = readGraph(db);
+        const { events, stop, onCommandStaged } = failJournalAfterCommit(db);
         const staged = yield* stageAggregateSessionCommandTx(db, {
           initialized,
-          contractName: 'moveThenDelete',
-          contract: mutate,
-          payload: { token: 'value!' },
+          ...input,
+          contract,
           onCommandStaged,
-        }).pipe(
-          Effect.provideService(CuidFactory, () => Effect.succeed('mutate')),
-        );
-        unsubscribe();
-        expect(observerSawCallback).toBe(false);
-        const retainedRows = db.select().from(commands).all();
-        expect(retainedRows).toHaveLength(1);
+        }).pipe(withCuidFactory);
+        stop();
+        const payload = { label: 'untitled', token: 'value!' };
+        expect(observations).toEqual([
+          { ...expectedGuardRead, payload, encodes: 1, decodes: 1 },
+        ]);
+        expect(staged).toMatchObject({ sessionIndex: lastIndex, payload });
+        const rows = db.select().from(commands).all();
+        expect(rows).toHaveLength(1);
         const retained =
           yield* aggregateSessionRepoDbConfig.tables.commands.decodeRow(
-            retainedRows[0]!,
+            rows[0]!,
           );
-        expect(retained).toMatchObject({ sessionIndex: 1 });
+        const { completedAt, result } = retained.stagingOutcome;
+        expect(retained.sessionIndex).toBe(lastIndex);
         expect(JSON.parse(retained.payload)).toMatchObject({
           label: 'untitled',
         });
-        expect(codecObservations).toEqual([{ encodes: 1, decodes: 1 }]);
-        expect(staged.sessionIndex).toBe(1);
-        expect(staged.payload).toEqual({ label: 'untitled', token: 'value!' });
-        expect(callbackAfterCommit).toBe(true);
-        expect(onCommandStaged).toHaveBeenCalledTimes(1);
-        expect(onCommandStaged.mock.calls[0]?.[0]).toEqual({
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          kind: 'actor',
-          commandName: 'moveThenDelete',
-          contractVersion: 1,
-          payload: retainedRows[0]!.payload,
-          aggregateName: 'staging',
-          aggregateVersion: 1,
-          aggregateId: 'staging',
-          actorName: 'member',
-          actorVersion: 1,
-          claims: { aggregateId: 'staging' },
-          sessionName: 'entries',
-          sessionId: 'sesn_entries',
-          sessionIndex: 1,
-          stagingOutcome: {
-            result: retained.stagingOutcome.result,
-            completedAt: retained.stagingOutcome.completedAt.toISOString(),
-          },
+        expect(events).toEqual(['tables', 'journal']);
+        expect(onCommandStaged).toHaveBeenCalledExactlyOnceWith({
+          ...expectedOriginal,
+          ...aggregate,
+          claims: admitted.claims,
+          payload: retained.payload,
+          stagingOutcome: { result, completedAt: completedAt.toISOString() },
         });
-        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual([]);
         const inverses = retained.inverseOperations ?? [];
-        expect(inverses.map(inverse => inverse.operationName)).toEqual([
-          'move',
-          'delete',
-        ]);
-        const [move, remove] = inverses;
+        const [moved, deleted] = inverses;
         if (
-          move?.operationName !== 'move' ||
-          remove?.operationName !== 'delete'
+          moved?.operationName !== 'move' ||
+          deleted?.operationName !== 'delete'
         ) {
-          throw new Error('Expected retained move followed by delete inverse');
+          throw new Error('Expected move and delete');
         }
-        expect(move.previousUpdatedAt).toEqual(updatedAt);
+        expect(inverses).toMatchObject([
+          { ...entryIdentity, previousUpdatedAt: updatedAt },
+          entryIdentity,
+        ]);
         const codecs = operationCodecs(entryV1);
         expect(
           yield* Schema.decodeUnknownEffect(codecs.moveInverse)(
-            move.inverseOperation,
+            moved.inverseOperation,
           ),
-        ).toEqual({ property: 'folderId', prevId: 'fld_old' });
+        ).toEqual({ property: 'folderId', prevId: oldFolder.id });
         expect(
           yield* Schema.decodeUnknownEffect(codecs.deleteInverse)(
-            remove.inverseOperation,
+            deleted.inverseOperation,
           ),
         ).toEqual({
-          resource: {
-            ...originalEntry,
-            modelName: entryV1.modelName,
-            version: entryV1.version,
-            folderId: 'fld_new',
-            updatedAt: retained.stagingOutcome.completedAt,
+          resource: { ...movedEntry, updatedAt: completedAt },
+        });
+        expect(completedAt).not.toEqual(updatedAt);
+        expect(read(db)).toEqual({
+          ...before,
+          entries: [],
+          commands: rows,
+          metadata: [{ ...aggregateMetadata, lastSessionIndex: lastIndex }],
+        });
+        expect(db.values(sql`PRAGMA foreign_key_check`)).toEqual([]);
+      }),
+  );
+});
+
+describe('Service Session staging', () => {
+  const { commands, serviceSessionMetadata } =
+    serviceSessionRepoDbConfig.schema;
+  const claims = { userId: 'one' };
+  const service = {
+    ...member,
+    systemName: 'staging',
+    serviceName: 'staging',
+    serviceVersion: 1,
+  } as const;
+
+  const initial = {
+    _tag: 'Snapshot',
+    generation: 0,
+    identity: {
+      apiUrl: 'https://staging.example',
+      publishableKey: 'pub_staging',
+      ...service,
+      claims,
+      definitionHash: 'staging',
+    },
+    state: {
+      localAvailability: 'available',
+      authentication: 'remembered',
+      synchronization: 'offline',
+      blockedWork: false,
+      admissionRejection: null,
+      failure: null,
+    },
+    metadata: {
+      nodeId: 'node_staging',
+      sessionKey: 'staging',
+      admittedThroughPushIndex: 0,
+      pushPaused: false,
+      serviceIndex: 0,
+      dispositionChainHash: genesisHash,
+    },
+    nodeIndex: 0,
+    pushIndex: 0,
+    outcomeIndex: 0,
+    commandCoverage: [],
+    resources: [
+      oldFolder,
+      newFolder,
+      {
+        ...originalEntry,
+        details: JSON.stringify(originalEntry.details),
+        modelName: 'entry',
+        version: 1,
+      },
+    ],
+  } as const;
+  const deletion = {
+    ...initial,
+    _tag: 'Delta',
+    afterNodeIndex: 0,
+    nodeIndex: 1,
+    metadata: {
+      ...initial.metadata,
+      serviceIndex: 1,
+      dispositionChainHash: '1'.repeat(64),
+    },
+    delta: {
+      upserted: [],
+      deleted: [{ modelName: 'folder', id: 'fld_new' }],
+    },
+  } as const;
+
+  const open = Effect.gen(function* () {
+    const db = yield* openReplica(models, serviceSessionRepoDbConfig.tables);
+    const observations: unknown[] = [];
+    const contract = makeServiceContractRelease(
+      defineServiceContract('moveThenDelete'),
+      {
+        ...moveThenDelete,
+        payload: { label },
+        guard: Effect.fn(function* ({ db, kind, payload }) {
+          observations.push({
+            kind,
+            payload,
+            entry: yield* db.findFirst(entryV1),
+            folder: yield* db.findFirst(folderV1, {
+              where: { id: oldFolder.id },
+            }),
+          });
+        }),
+        program: Effect.fn(function* ({ db, operations }) {
+          const destination = yield* db.findFirst(folderV1, {
+            where: { id: newFolder.id },
+          });
+          if (!destination) return;
+          yield* operations.move(move);
+          yield* operations.remove({ resourceId: originalEntry.id });
+        }),
+      },
+    );
+    const definition = makeServiceSessionDefinition({
+      ...service,
+      models,
+      contracts: { moveThenDelete: contract },
+    });
+    return { db, definition, observations, contract };
+  });
+  const read = (db: ISqliteDrizzleDb) => ({
+    ...readGraph(db),
+    commands: db.select().from(commands).all(),
+    metadata: db.select().from(serviceSessionMetadata).all(),
+  });
+
+  for (const [reason, positions, code, providedClaims = claims] of [
+    ...invalidPositions,
+    ['duplicate metadata', [0, 0], 'session-metadata-ambiguous'],
+    ['invalid claims', [0], 'service-session-claims-invalid', {}],
+  ] as const) {
+    it.effect(`prevents staging on ${reason}`, () =>
+      Effect.gen(function* () {
+        const { db, definition, observations, contract } = yield* open;
+        for (const lastSessionIndex of positions) {
+          db.insert(serviceSessionMetadata)
+            .values({ ...progress, lastSessionIndex, serviceIndex: 0 })
+            .run();
+        }
+        const before = read(db);
+        const onCommandStaged = vi.fn();
+        const refused = yield* stageServiceSessionCommandTx({
+          db,
+          definition,
+          sessionId,
+          contract,
+          payload: {},
+          claims: providedClaims,
+          onCommandStaged,
+        }).pipe(withCuidFactory, Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
+        });
+        expect(observations).toEqual([]);
+        expect(onCommandStaged).not.toHaveBeenCalled();
+        expect(read(db)).toEqual(before);
+      }),
+    );
+  }
+  // 1. Move to the destination. 2. Delete it. 3. Restore it and replay under deferred references.
+  it.effect(
+    'keeps a Service move pending across a missing destination and a deferred parent deletion',
+    () =>
+      Effect.gen(function* () {
+        // 1 — The command uses the original destination even when it later disappears.
+        const relocate = makeServiceContractRelease(
+          defineServiceContract('relocate'),
+          {
+            version: 1,
+            payload: {},
+            models: { folder: { model: folderV1, fields: ['label'] } },
+            operations: {
+              move: entryV1.operations.move,
+              remove: folderV1.operations.delete,
+            },
+            program: Effect.fn(function* ({ db, operations }) {
+              const destination = yield* db.findFirst(folderV1, {
+                where: { id: 'fld_new' },
+              });
+              if (destination?.label === 'Consolidated') {
+                yield* operations.remove({ resourceId: 'fld_old' });
+              }
+              yield* operations.move(move);
+            }),
+          },
+        );
+        const definition = makeServiceSessionDefinition({
+          ...service,
+          models,
+          contracts: { relocate },
+        });
+        const db = yield* openReplica(
+          models,
+          serviceSessionRepoDbConfig.tables,
+        );
+        const replica = { db, definition, sessionId } as const;
+        const installed = yield* installServiceNodeView({
+          ...replica,
+          delivery: initial,
+        });
+        yield* stageServiceSessionCommandTx({
+          ...replica,
+          contract: relocate,
+          claims,
+          payload: {},
+        }).pipe(withCuidFactory);
+        const original = db.select().from(commands).get();
+        expect(readGraph(db).entries).toMatchObject([
+          { folderId: newFolder.id },
+        ]);
+        // 2 — The delivered deletion commits even though replay is refused.
+        const refused = yield* installServiceNodeView({
+          ...replica,
+          installed,
+          delivery: deletion,
+        });
+        if (refused === 'gap') throw new Error('Expected deletion');
+        expect(db.select().from(commands).all()).toEqual([
+          { ...original, inverseOperations: null },
+        ]);
+        expect(readGraph(db)).toMatchObject({
+          entries: [{ folderId: oldFolder.id }],
+          folders: [{ id: oldFolder.id }],
+        });
+        // 3 — Undo moves the entry back before restoring its old folder.
+        const restored = {
+          ...deletion,
+          afterNodeIndex: 1,
+          nodeIndex: 2,
+          metadata: {
+            ...initial.metadata,
+            serviceIndex: 2,
+            dispositionChainHash: '2'.repeat(64),
+          },
+          delta: {
+            upserted: [{ ...newFolder, label: 'Consolidated' }],
+            deleted: [],
+          },
+        };
+        const active = yield* installServiceNodeView({
+          ...replica,
+          installed: refused,
+          delivery: restored,
+        });
+        if (active === 'gap') throw new Error('Expected reactivation');
+        expect(readGraph(db)).toMatchObject({
+          entries: [{ folderId: newFolder.id }],
+          folders: [{ id: newFolder.id }],
+        });
+        expect(db.select().from(commands).get()?.inverseOperations).toBeTypeOf(
+          'string',
+        );
+        db.$client.sqlite3.exec(
+          db.$client.db,
+          `
+          CREATE TEMP TRIGGER keep_destination BEFORE DELETE ON folder
+          WHEN OLD.id = 'fld_new' BEGIN SELECT RAISE(ABORT, 'Unexpected parent removal'); END;
+        `,
+        );
+        const replayed = yield* installServiceNodeView({
+          ...replica,
+          installed: active,
+          delivery: {
+            ...restored,
+            afterNodeIndex: 2,
+            nodeIndex: 3,
+            metadata: {
+              ...initial.metadata,
+              serviceIndex: 3,
+              dispositionChainHash: '3'.repeat(64),
+            },
+            delta: {
+              upserted: [
+                oldFolder,
+                {
+                  ...restored.delta.upserted[0]!,
+                  updatedAt: new Date(updatedAt.getTime() + 1000),
+                },
+              ],
+              deleted: [],
+            },
           },
         });
-        expect(retained.stagingOutcome.completedAt).not.toEqual(updatedAt);
-        yield* makeTx('restoreAggregateStoredInverses')(function* (tx) {
-          for (const inverse of [...inverses].reverse()) {
-            yield* applyInverseOperationTx({
-              tx,
-              model: entryV1,
-              operation: inverse,
-            });
-          }
-        })(db);
-        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual(
-          beforeEntries,
-        );
-        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(
-          beforeFolders,
-        );
-        expect(db.select().from(commands).all()).toEqual(retainedRows);
-        expect(db.select().from(sessionMetadata).all()).toEqual(
-          beforeMetadata.map(row => ({ ...row, lastSessionIndex: 1 })),
-        );
-        expect(db.values(sql`PRAGMA foreign_key_check`)).toEqual([]);
-
-        // A retained safe position may leave no allocatable successor. Aggregate
-        // evaluates move/delete before allocating, so exhaustion must undo both.
-        db.update(sessionMetadata)
-          .set({ lastSessionIndex: Number.MAX_SAFE_INTEGER - 1 })
-          .run();
-        const exhaustedMetadata = db.select().from(sessionMetadata).all();
-        const exhaustedCommands = db.select().from(commands).all();
-        const exhausted = yield* stageAggregateSessionCommandTx(db, {
-          initialized,
-          contractName: 'moveThenDelete',
-          contract: mutate,
-          payload: { token: 'value!' },
-          onCommandStaged,
-        }).pipe(
-          Effect.provideService(CuidFactory, () => Effect.succeed('exhausted')),
-          Effect.exit,
-        );
-        if (Exit.isSuccess(exhausted)) {
-          throw new Error('Expected Aggregate session allocation exhaustion');
-        }
-        expect(Cause.squash(exhausted.cause)).toMatchObject({
-          code: 'session-index-invalid',
+        expect(replayed).toMatchObject({ afterNodeIndex: 3 });
+        expect(readGraph(db)).toMatchObject({
+          entries: [{ folderId: newFolder.id }],
+          folders: [{ id: newFolder.id }],
         });
-        expect(onCommandStaged).toHaveBeenCalledTimes(1);
-        expect(db.select().from(commands).all()).toEqual(exhaustedCommands);
-        expect(db.select().from(sessionMetadata).all()).toEqual(
-          exhaustedMetadata,
-        );
-        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(
-          beforeFolders,
-        );
-        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual(
-          beforeEntries,
-        );
       }),
   );
 
+  const invalidInverse = 'invalid-inverse-operation';
+  const required = 'operation-inverse-required';
+  for (const [field, index, changed, code] of [
+    ['model name', 1, { modelName: 'missing' }, 'node-resource-model-invalid'],
+    [
+      'model version',
+      1,
+      { modelVersion: 2 },
+      'unknown-applied-operation-model-version',
+    ],
+    ['resource prefix', 1, { resourceId: 'fld_old' }, invalidInverse],
+    ['deleted row ID', 1, { resourceId: 'ent_other' }, invalidInverse],
+    ['delete body', 1, { inverseOperation: 'null' }, required],
+    ['move body', 0, { inverseOperation: 'null' }, required],
+    [
+      'move property',
+      0,
+      { inverseOperation: '{"property":"note","prevId":"fld_old"}' },
+      invalidInverse,
+    ],
+  ] as const) {
+    it.effect(
+      `refuses a corrupt inverse ${field} without installing the delta`,
+      () =>
+        Effect.gen(function* () {
+          const { db, definition, contract } = yield* open;
+          const replica = { db, definition, sessionId } as const;
+          const installed = yield* installServiceNodeView({
+            ...replica,
+            delivery: initial,
+          });
+          yield* stageServiceSessionCommandTx({
+            ...replica,
+            contract,
+            claims,
+            payload: {},
+          }).pipe(withCuidFactory);
+          const row = db.select().from(commands).get()!;
+          const retained =
+            yield* serviceSessionRepoDbConfig.tables.commands.decodeRow(row);
+          const inverses = retained.inverseOperations!.map((operation, i) =>
+            i === index ? { ...operation, ...changed } : operation,
+          );
+          db.update(commands)
+            .set({ inverseOperations: JSON.stringify(inverses) })
+            .run();
+          const before = read(db);
+          const publish = vi.fn();
+          const stop = db.$client.subscribeToTableChanges(publish);
+          const refused = yield* installServiceNodeView({
+            ...replica,
+            installed,
+            delivery: deletion,
+          }).pipe(Effect.exit);
+          stop();
+          expect(Exit.findErrorOption(refused)).toMatchObject({
+            value: { code },
+          });
+          expect(read(db)).toEqual(before);
+          expect(publish).not.toHaveBeenCalled();
+        }),
+    );
+  }
+
   it.effect(
-    'service rolls back staging, restores move/delete inverses and refuses exhausted allocation',
+    'commits the last position, restores both inverses and transfers a successful no-op',
     () =>
       Effect.gen(function* () {
-        const mutate = makeServiceContractRelease(
-          defineServiceContract('moveThenDelete'),
-          {
-            version: 1,
-            payload: { label: primitives.text({ defaultValue: 'untitled' }) },
-            models: {
-              folder: {
-                model: models.folder,
-                fields: ['label'],
-              },
-              entry: {
-                model: models.entry,
-                fields: ['folderId'],
-              },
-            },
-            operations: {
-              move: entryV1.operations.move,
-              remove: entryV1.operations.delete,
-            },
-            guard: Effect.fn('serviceMoveThenDelete.guard')(function* ({
-              db,
-              kind,
-              payload,
-            }) {
-              expect(payload).toEqual({ label: 'untitled' });
-              expect(kind).toBe('actor');
-              const entry = yield* db.findFirst(entryV1, {
-                where: { id: { eq: originalEntry.id } },
-              });
-              expect(entry).toEqual({
-                id: originalEntry.id,
-                folderId: 'fld_old',
-              });
-              const folder = yield* db.findFirst(folderV1, {
-                where: { id: { eq: 'fld_old' } },
-              });
-              expect(folder).toEqual({ id: 'fld_old', label: 'Old folder' });
-            }),
-            program: Effect.fn('serviceMoveThenDelete.program')(function* ({
-              operations,
-            }) {
-              yield* operations.move({
-                resourceId: originalEntry.id,
-                property: 'folderId',
-                prevId: 'fld_old',
-                nextId: 'fld_new',
-              });
-              yield* operations.remove({ resourceId: originalEntry.id });
-            }),
-          },
-        );
-        const release = makeServiceRelease(defineService({ name: 'staging' }), {
-          version: 1,
-          models,
-          system: { moveThenDelete: mutate },
+        const { db, definition, observations, contract } = yield* open;
+        const replica = { db, definition, sessionId } as const;
+        const installed = yield* installServiceNodeView({
+          ...replica,
+          delivery: initial,
         });
-        const definition = makeServiceSessionDefinition({
-          systemName: 'staging',
-          serviceName: release.name,
-          serviceVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'entries',
-          claimsSchema: Schema.Struct({}),
-          models: release.models,
-          contracts: release.contracts,
-        });
-        const db = yield* openReplica(serviceSessionRepoDbConfig.tables);
-        const { commands, serviceSessionMetadata } =
-          serviceSessionRepoDbConfig.schema;
-        db.insert(serviceSessionMetadata)
-          .values({
-            lastSessionIndex: 0,
-            afterNodeIndex: 0,
-            serviceIndex: 0,
-            dispositionChainHash: genesisHash,
-          })
+        db.update(serviceSessionMetadata)
+          .set({ lastSessionIndex: lastIndex - 1 })
           .run();
-        const beforeMetadata = db.select().from(serviceSessionMetadata).all();
-        const beforeFolders = db.select().from(folderV1.drizzleSchema).all();
-        const beforeEntries = db.select().from(entryV1.drizzleSchema).all();
-        let callbackAfterCommit = false;
-        const onCommandStaged = vi.fn<(command: IServiceNodeCommand) => void>(
-          () => {
-            db.$client.sqlite3.exec(
-              db.$client.db,
-              'BEGIN IMMEDIATE; ROLLBACK;',
-            );
-            callbackAfterCommit = true;
-            throw new Error('Journal unavailable');
-          },
-        );
-        let observerSawCallback: boolean | undefined;
-        const unsubscribe = db.$client.subscribeToTableChanges(() => {
-          observerSawCallback = callbackAfterCommit;
-        });
+        const before = readGraph(db);
+        const { events, stop, onCommandStaged } = failJournalAfterCommit(db);
         const staged = yield* stageServiceSessionCommandTx({
-          sessionId: 'sesn_entries',
-          db,
-          definition,
-          contract: mutate,
+          ...replica,
+          contract,
+          claims,
           payload: {},
-          claims: {},
           onCommandStaged,
-        }).pipe(
-          Effect.provideService(CuidFactory, () => Effect.succeed('mutate')),
-        );
-        unsubscribe();
-        expect(observerSawCallback).toBe(false);
+        }).pipe(withCuidFactory);
+        stop();
+        const guardRead = {
+          ...expectedGuardRead,
+          payload: { label: 'untitled' },
+        };
+        expect(observations).toEqual([guardRead]);
         const retainedRows = db.select().from(commands).all();
         expect(retainedRows).toHaveLength(1);
         const retained =
           yield* serviceSessionRepoDbConfig.tables.commands.decodeRow(
             retainedRows[0]!,
           );
-        expect(retained).toMatchObject({ sessionIndex: 1 });
+        expect(retained.sessionIndex).toBe(lastIndex);
         expect(JSON.parse(retained.payload)).toEqual({});
-        expect(staged.command.sessionIndex).toBe(1);
-        expect(callbackAfterCommit).toBe(true);
-        expect(onCommandStaged).toHaveBeenCalledTimes(1);
-        expect(onCommandStaged.mock.calls[0]?.[0]).toEqual({
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          kind: 'actor',
-          commandName: 'moveThenDelete',
-          contractVersion: 1,
-          payload: retainedRows[0]!.payload,
+        const { completedAt, result } = retained.stagingOutcome;
+        expect(staged.command).toEqual({
+          ...expectedOriginal,
           serviceName: 'staging',
-          actorName: 'member',
-          actorVersion: 1,
-          claims: {},
-          sessionName: 'entries',
-          sessionId: 'sesn_entries',
-          sessionIndex: 1,
-          stagingOutcome: {
-            result: retained.stagingOutcome.result,
-            completedAt: retained.stagingOutcome.completedAt.toISOString(),
-          },
+          claims,
+          payload: retained.payload,
+          stagingOutcome: { result, completedAt: completedAt.toISOString() },
         });
-        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual([]);
-        const inverses = retained.inverseOperations ?? [];
-        expect(inverses.map(inverse => inverse.operationName)).toEqual([
-          'move',
-          'delete',
+        expect(events).toEqual(['tables', 'journal']);
+        expect(onCommandStaged).toHaveBeenCalledExactlyOnceWith(staged.command);
+        expect(readGraph(db).entries).toEqual([]);
+        expect(retained.inverseOperations).toMatchObject([
+          {
+            ...entryIdentity,
+            operationName: 'move',
+            previousUpdatedAt: updatedAt,
+          },
+          { ...entryIdentity, operationName: 'delete' },
         ]);
-        const [move, remove] = inverses;
-        if (
-          move?.operationName !== 'move' ||
-          remove?.operationName !== 'delete'
-        ) {
-          throw new Error('Expected retained move followed by delete inverse');
+        const deleted = retained.inverseOperations![1]!;
+        if (deleted.operationName !== 'delete') {
+          throw new Error('Expected retained delete');
         }
-        expect(move.previousUpdatedAt).toEqual(updatedAt);
-        const codecs = operationCodecs(entryV1);
         expect(
-          yield* Schema.decodeUnknownEffect(codecs.moveInverse)(
-            move.inverseOperation,
-          ),
-        ).toEqual({ property: 'folderId', prevId: 'fld_old' });
-        expect(
-          yield* Schema.decodeUnknownEffect(codecs.deleteInverse)(
-            remove.inverseOperation,
-          ),
+          yield* Schema.decodeUnknownEffect(
+            operationCodecs(entryV1).deleteInverse,
+          )(deleted.inverseOperation),
         ).toEqual({
-          resource: {
-            ...originalEntry,
-            modelName: entryV1.modelName,
-            version: entryV1.version,
-            folderId: 'fld_new',
-            updatedAt: retained.stagingOutcome.completedAt,
+          resource: { ...movedEntry, updatedAt: completedAt },
+        });
+        expect(completedAt).not.toEqual(updatedAt);
+        // Removing the destination restores both inverses before replaying a no-op.
+        const replayed = yield* installServiceNodeView({
+          ...replica,
+          installed,
+          delivery: deletion,
+        });
+        if (replayed === 'gap') throw new Error('Expected contiguous deletion');
+        expect(observations).toEqual([guardRead, guardRead]);
+        expect(readGraph(db)).toEqual({
+          ...before,
+          folders: before.folders.filter(row => row.id !== newFolder.id),
+        });
+        expect(db.select().from(commands).get()).toEqual({
+          ...retainedRows[0],
+          inverseOperations: '[]',
+        });
+        yield* installServiceNodeView({
+          ...replica,
+          installed: replayed,
+          delivery: {
+            ...deletion,
+            afterNodeIndex: 1,
+            nodeIndex: 2,
+            pushIndex: 1,
+            delta: { upserted: [], deleted: [] },
+            commandCoverage: [
+              {
+                sessionId: 'sesn_entries',
+                sessionIndex: lastIndex,
+                commandName: 'moveThenDelete',
+                nodeId: 'node_staging',
+                nodeIndex: 2,
+                pushIndex: 1,
+                resolution: null,
+              },
+            ],
           },
         });
-        expect(retained.stagingOutcome.completedAt).not.toEqual(updatedAt);
-        yield* makeTx('restoreServiceStoredInverses')(function* (tx) {
-          for (const inverse of [...inverses].reverse()) {
-            yield* applyInverseOperationTx({
-              tx,
-              model: entryV1,
-              operation: inverse,
-            });
-          }
-        })(db);
-        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual(
-          beforeEntries,
-        );
-        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(
-          beforeFolders,
-        );
-        expect(db.select().from(commands).all()).toEqual(retainedRows);
-        expect(db.select().from(serviceSessionMetadata).all()).toEqual(
-          beforeMetadata.map(row => ({ ...row, lastSessionIndex: 1 })),
-        );
-        expect(db.values(sql`PRAGMA foreign_key_check`)).toEqual([]);
-
-        // Service allocates before evaluation and must refuse the same exhausted
-        // retained position without changing any command, metadata or resource.
-        db.update(serviceSessionMetadata)
-          .set({ lastSessionIndex: Number.MAX_SAFE_INTEGER - 1 })
-          .run();
-        const exhaustedMetadata = db
-          .select()
-          .from(serviceSessionMetadata)
-          .all();
-        const exhaustedCommands = db.select().from(commands).all();
-        const exhausted = yield* stageServiceSessionCommandTx({
-          sessionId: 'sesn_origin',
-          db,
-          definition,
-          contract: mutate,
-          payload: {},
-          claims: {},
-          onCommandStaged,
-        }).pipe(
-          Effect.provideService(CuidFactory, () => Effect.succeed('exhausted')),
-          Effect.exit,
-        );
-        if (Exit.isSuccess(exhausted)) {
-          throw new Error('Expected Service session allocation exhaustion');
-        }
-        expect(Cause.squash(exhausted.cause)).toMatchObject({
-          code: 'session-index-invalid',
+        expect(db.select().from(commands).get()).toEqual({
+          ...retainedRows[0],
+          nodeId: 'node_staging',
+          nodeIndex: 2,
+          pushIndex: 1,
+          inverseOperations: null,
         });
-        expect(onCommandStaged).toHaveBeenCalledTimes(1);
-        expect(db.select().from(commands).all()).toEqual(exhaustedCommands);
-        expect(db.select().from(serviceSessionMetadata).all()).toEqual(
-          exhaustedMetadata,
-        );
-        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual(
-          beforeFolders,
-        );
-        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual(
-          beforeEntries,
-        );
+        expect(observations).toHaveLength(2);
+        expect(db.select().from(serviceSessionMetadata).get()).toEqual({
+          lastSessionIndex: lastIndex,
+          afterNodeIndex: 2,
+          serviceIndex: 1,
+          dispositionChainHash: '1'.repeat(64),
+        });
+        expect(db.values(sql`PRAGMA foreign_key_check`)).toEqual([]);
       }),
   );
 });
 
 describe('Session lifetime ownership', () => {
-  it.effect(
-    'fences reentrant disposal and joins work before resource cleanup',
-    () =>
-      Effect.promise(async () => {
-        const events: string[] = [];
-        const resourceClosing = Promise.withResolvers<void>();
-        const releaseResource = Promise.withResolvers<void>();
-        const workStarted = Promise.withResolvers<void>();
-        const onDispose = vi.fn<() => void>();
-        const lifetime = makeSessionLifetime({
-          runtime: ManagedRuntime.make(Layer.empty),
-          reportFailure: vi.fn(),
-          getFailure: () => null,
-          onDispose,
-        });
-        onDispose.mockImplementation(() => {
-          events.push('revoke');
-          expect(lifetime.dispose()).toBe(lifetime.closed);
-        });
-        await lifetime.initialize(() =>
-          Effect.addFinalizer(() =>
-            Effect.promise(async () => {
-              events.push('resource-start');
-              resourceClosing.resolve();
-              await releaseResource.promise;
-              events.push('resource-end');
-            }),
-          ),
-        );
-        expect(() => lifetime.initialize(() => Effect.void)).toThrow(
-          expect.objectContaining({ code: 'session-already-mounted' }),
-        );
-        const work = lifetime.runPromise(
-          Effect.gen(function* () {
-            workStarted.resolve();
-            yield* Effect.never;
-          }).pipe(
-            Effect.onExit(() =>
-              Effect.sync(() => {
-                expect(lifetime.signal.aborted).toBe(true);
-                events.push('work');
-              }),
-            ),
-          ),
-        );
-        void work.catch(() => undefined);
-        await workStarted.promise;
-        const disposal = lifetime.dispose();
-        expect(lifetime.signal.aborted).toBe(true);
-        expect(lifetime.dispose()).toBe(disposal);
-        expect(onDispose).toHaveBeenCalledTimes(1);
-        expect(() => lifetime.runSync(Effect.void)).toThrow(
-          expect.objectContaining({ code: 'session-initialization-canceled' }),
-        );
-        await resourceClosing.promise;
-        expect(events.slice(0, 2)).toEqual(
-          expect.arrayContaining(['revoke', 'work']),
-        );
-        expect(events.slice(2)).toEqual(['resource-start']);
-        releaseResource.resolve();
-        await disposal;
-        expect(events.slice(2)).toEqual(['resource-start', 'resource-end']);
-      }),
-  );
-
-  it.effect('joins asynchronous finalizers from a suspended runSync', () =>
-    Effect.promise(async () => {
-      const events: string[] = [];
-      const finalizing = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const lifetime = makeSessionLifetime({
-        runtime: ManagedRuntime.make(Layer.empty),
-        reportFailure: vi.fn(),
-        getFailure: () => null,
-        onDispose: () => {},
-      });
-      await lifetime.initialize(() =>
-        Effect.addFinalizer(() => Effect.sync(() => events.push('resource'))),
-      );
-      expect(() =>
-        lifetime.runSync(
-          Effect.gen(function* () {
-            yield* Effect.addFinalizer(() =>
-              Effect.promise(async () => {
-                finalizing.resolve();
-                await release.promise;
-                events.push('execution');
-              }),
-            );
-            yield* Effect.never;
-          }).pipe(Effect.scoped),
-        ),
-      ).toThrow();
-      await finalizing.promise;
-      const disposal = lifetime.dispose();
-      expect(events).toEqual([]);
-      release.resolve();
-      await disposal;
-      expect(events).toEqual(['execution', 'resource']);
-    }),
-  );
-
-  it.effect(
-    'preserves the startup failure while independently reporting cleanup failure',
-    () =>
-      Effect.promise(async () => {
-        const startupFailure = makeZerospinError(
-          'node-authentication-rejected',
-        );
-        const cleanupFailure = new Error('resource cleanup failed');
-        const store = createStore<ISessionLifecycleState>(() => ({
-          status: 'idle',
-          failure: null,
-        }));
-        const reportFailure = makeSessionFailureReporter({
-          store,
-          onTerminalFailure: () => lifetime.retire(),
-        });
-        const lifetime = makeSessionLifetime({
-          runtime: ManagedRuntime.make(Layer.empty),
-          reportFailure,
-          getFailure: () => store.getState().failure,
-          onDispose: () => {},
-        });
-        const initialization = lifetime.initialize(() =>
-          Effect.gen(function* () {
-            yield* Effect.addFinalizer(() => Effect.die(cleanupFailure));
-            return yield* startupFailure;
+  function lifetimeFixture(onDispose: () => void = () => {}) {
+    return makeSessionLifetime({
+      runtime: ManagedRuntime.make(Layer.empty),
+      reportFailure: vi.fn(),
+      getFailure: () => null,
+      onDispose,
+    });
+  }
+  it('joins canceled work before cleanup and fences reentrant disposal', async () => {
+    const events: string[] = [];
+    const resourceClosing = Promise.withResolvers<void>();
+    const releaseResource = Promise.withResolvers<void>();
+    const workStarted = Promise.withResolvers<void>();
+    const onDispose = vi.fn<() => void>();
+    const lifetime = lifetimeFixture(onDispose);
+    onDispose.mockImplementation(() => {
+      events.push('revoke');
+      expect(lifetime.dispose()).toBe(lifetime.closed);
+    });
+    await lifetime.initialize(() =>
+      Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          events.push('resource-start');
+          resourceClosing.resolve();
+          await releaseResource.promise;
+          events.push('resource-end');
+        }),
+      ),
+    );
+    expect(() => lifetime.initialize(() => Effect.void)).toThrow(
+      expect.objectContaining({ code: 'session-already-mounted' }),
+    );
+    const work = lifetime.runPromise(
+      Effect.gen(function* () {
+        workStarted.resolve();
+        yield* Effect.never;
+      }).pipe(
+        Effect.onExit(() =>
+          Effect.sync(() => {
+            expect(lifetime.signal.aborted).toBe(true);
+            events.push('work');
           }),
-        );
-        await expect(initialization).rejects.toMatchObject({
-          code: startupFailure.code,
-        });
-        await expect(lifetime.dispose()).rejects.toBe(cleanupFailure);
-        expect(store.getState().failure?.code).toBe(startupFailure.code);
-      }),
-  );
+        ),
+      ),
+    );
+    void work.catch(() => undefined);
+    await workStarted.promise;
+    const disposal = lifetime.dispose();
+    expect(lifetime.signal.aborted).toBe(true);
+    expect(lifetime.dispose()).toBe(disposal);
+    expect(onDispose).toHaveBeenCalledTimes(1);
+    expect(() => lifetime.runSync(Effect.void)).toThrow(
+      expect.objectContaining({ code: 'session-initialization-canceled' }),
+    );
+    await resourceClosing.promise;
+    expect(events.slice(0, 2)).toEqual(
+      expect.arrayContaining(['revoke', 'work']),
+    );
+    expect(events.slice(2)).toEqual(['resource-start']);
+    releaseResource.resolve();
+    await disposal;
+    expect(events.slice(2)).toEqual(['resource-start', 'resource-end']);
+  });
 
-  it.effect(
-    'cancels queued replacement and refuses replacement after failed cleanup',
-    () =>
-      Effect.promise(async () => {
-        const store = createStore<ISessionLifecycleState>(() => ({
-          status: 'idle',
-          failure: null,
-        }));
-        const lifecycle = makeSessionLifecycle({
-          layer: undefined,
-          infrastructure: Layer.empty,
-          store,
-          telemetryCollector: makeTelemetryCollector(),
-          reportFailure: vi.fn(),
-          onDispose: () => {},
-        });
-        const cleaning = Promise.withResolvers<void>();
-        const release = Promise.withResolvers<void>();
-        await lifecycle.initialize(() =>
-          Effect.addFinalizer(() =>
+  it('joins asynchronous finalizers from suspended runSync', async () => {
+    const events: string[] = [];
+    const finalizing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const lifetime = lifetimeFixture();
+    await lifetime.initialize(() =>
+      Effect.addFinalizer(() => Effect.sync(() => events.push('resource'))),
+    );
+    expect(() =>
+      lifetime.runSync(
+        Effect.gen(function* () {
+          yield* Effect.addFinalizer(() =>
             Effect.promise(async () => {
-              cleaning.resolve();
+              finalizing.resolve();
               await release.promise;
-            }),
-          ),
-        );
-        const closing = lifecycle.dispose();
-        const replacementStarted = vi.fn();
-        const replacement = lifecycle.initialize(() =>
-          Effect.sync(replacementStarted),
-        );
-        void replacement.catch(() => undefined);
-        await cleaning.promise;
-        expect(replacementStarted).not.toHaveBeenCalled();
-        expect(lifecycle.dispose()).toBe(closing);
-        await expect(replacement).rejects.toMatchObject({
-          code: 'session-initialization-canceled',
-        });
-        release.resolve();
-        await closing;
-        const cleanupFailure = new Error('cannot release resource');
-        await lifecycle.initialize(() =>
-          Effect.addFinalizer(() => Effect.die(cleanupFailure)),
-        );
-        const failedClosing = lifecycle.dispose();
-        const refusedReplacement = lifecycle.initialize(() =>
-          Effect.sync(replacementStarted),
-        );
-        await expect(failedClosing).rejects.toBe(cleanupFailure);
-        await expect(refusedReplacement).rejects.toBe(cleanupFailure);
-        expect(replacementStarted).not.toHaveBeenCalled();
-      }),
-  );
-
-  it.effect(
-    'does not republish initializing after bootstrap disposes its lifetime',
-    () =>
-      Effect.promise(async () => {
-        const store = createStore<ISessionLifecycleState>(() => ({
-          status: 'idle',
-          failure: null,
-        }));
-        const lifecycle = makeSessionLifecycle({
-          layer: undefined,
-          infrastructure: Layer.empty,
-          store,
-          telemetryCollector: makeTelemetryCollector(),
-          reportFailure: vi.fn(),
-          onDispose: () => {},
-        });
-        lifecycle.runSync(Effect.void);
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const initializing = lifecycle.initialize(() =>
-            Effect.sync(() => {
-              void lifecycle.dispose();
+              events.push('execution');
             }),
           );
-          await expect(initializing).rejects.toMatchObject({
-            code: 'session-initialization-canceled',
-          });
-          expect(store.getState().status).toBe('disposed');
-          await lifecycle.dispose();
-        }
+          yield* Effect.never;
+        }).pipe(Effect.scoped),
+      ),
+    ).toThrow(expect.toSatisfy(Cause.isAsyncFiberError));
+    await finalizing.promise;
+    const disposal = lifetime.dispose();
+    expect(events).toEqual([]);
+    release.resolve();
+    await disposal;
+    expect(events).toEqual(['execution', 'resource']);
+  });
+  const idleStore = () =>
+    createStore<ISessionLifecycleState>(() => ({
+      status: 'idle',
+      failure: null,
+    }));
+  it('reports cleanup failure separately from startup failure', async () => {
+    const startupFailure = makeZerospinError('node-authentication-rejected');
+    const cleanupFailure = new Error('resource cleanup failed');
+    const store = idleStore();
+    const reportFailure = makeSessionFailureReporter({
+      store,
+      onTerminalFailure: () => lifetime.retire(),
+    });
+    const lifetime = makeSessionLifetime({
+      runtime: ManagedRuntime.make(Layer.empty),
+      reportFailure,
+      getFailure: () => store.getState().failure,
+      onDispose: () => {},
+    });
+    const initialization = lifetime.initialize(() =>
+      Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Effect.die(cleanupFailure));
+        return yield* startupFailure;
       }),
-  );
+    );
+    await expect(initialization).rejects.toMatchObject({
+      code: startupFailure.code,
+    });
+    await expect(lifetime.dispose()).rejects.toBe(cleanupFailure);
+    expect(store.getState().failure?.code).toBe(startupFailure.code);
+  });
+  function lifecycleFixture() {
+    const store = idleStore();
+    const lifecycle = makeSessionLifecycle({
+      layer: undefined,
+      infrastructure: Layer.empty,
+      store,
+      telemetryCollector: makeTelemetryCollector(),
+      reportFailure: vi.fn(),
+      onDispose: () => {},
+    });
+    return { store, lifecycle };
+  }
 
-  it.effect('reinitializes Mock replicas after complete disposal', () =>
-    Effect.promise(async () => {
-      const aggregate = makeMockAggregateSession({
-        definition: gameSessionDefinition,
-        claims: {
-          userId: 'player',
-          aggregateId: 'game-lifetime',
-          instanceId: 'game_lifetime',
-        },
+  it('cancels a queued replacement', async () => {
+    const { lifecycle } = lifecycleFixture();
+    const cleaning = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await lifecycle.initialize(() =>
+      Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          cleaning.resolve();
+          await release.promise;
+        }),
+      ),
+    );
+    const closing = lifecycle.dispose();
+    const replacementStarted = vi.fn();
+    const replacement = lifecycle.initialize(() =>
+      Effect.sync(replacementStarted),
+    );
+    void replacement.catch(() => undefined);
+    await cleaning.promise;
+    expect(replacementStarted).not.toHaveBeenCalled();
+    expect(lifecycle.dispose()).toBe(closing);
+    await expect(replacement).rejects.toMatchObject({
+      code: 'session-initialization-canceled',
+    });
+    release.resolve();
+    await closing;
+  });
+
+  it('refuses replacement after failed cleanup', async () => {
+    const { lifecycle } = lifecycleFixture();
+    const replacementStarted = vi.fn();
+    const cleanupFailure = new Error('cannot release resource');
+    await lifecycle.initialize(() =>
+      Effect.addFinalizer(() => Effect.die(cleanupFailure)),
+    );
+    const failedClosing = lifecycle.dispose();
+    const refusedReplacement = lifecycle.initialize(() =>
+      Effect.sync(replacementStarted),
+    );
+    await expect(failedClosing).rejects.toBe(cleanupFailure);
+    await expect(refusedReplacement).rejects.toBe(cleanupFailure);
+    expect(replacementStarted).not.toHaveBeenCalled();
+  });
+
+  it('keeps disposed status when bootstrap cancels its lifetime', async () => {
+    const { store, lifecycle } = lifecycleFixture();
+    lifecycle.runSync(Effect.void);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const initializing = lifecycle.initialize(() =>
+        Effect.sync(() => {
+          void lifecycle.dispose();
+        }),
+      );
+      await expect(initializing).rejects.toMatchObject({
+        code: 'session-initialization-canceled',
       });
-      const service = makeMockServiceSession({
-        definition: catalogSessionDefinition,
-        claims: Schema.decodeUnknownSync(catalogSessionDefinition.claimsSchema)(
-          {
-            userId: 'user_lifetime',
+      expect(store.getState().status).toBe('disposed');
+      await lifecycle.dispose();
+    }
+  });
+  it.each([
+    {
+      name: 'Aggregate',
+      open: () =>
+        makeMockAggregateSession({
+          definition: gameSessionDefinition,
+          claims: {
+            userId: 'player',
+            aggregateId: 'game-lifetime',
+            instanceId: 'game_lifetime',
           },
-        ),
-      });
+        }),
+    },
+    {
+      name: 'Service',
+      open: () =>
+        makeMockServiceSession({
+          definition: catalogSessionDefinition,
+          claims: Schema.decodeUnknownSync(
+            catalogSessionDefinition.claimsSchema,
+          )({
+            userId: 'user_lifetime',
+          }),
+        }),
+    },
+  ])(
+    'reinitializes a Mock $name replica after complete disposal',
+    async ({ open }) => {
+      allowOnlyLocalSqliteWasm();
+      const session = open();
       try {
-        for (const session of [aggregate, service]) {
-          await session.initialize();
-          const before = session.store.getState().initialized;
-          expect(before).not.toBeNull();
-          const disposed = session.dispose();
-          expect(session.store.getState().initialized).toBeNull();
-          await disposed;
-          await session.initialize();
-          expect(session.store.getState().initialized).not.toBeNull();
-          expect(session.store.getState().initialized).not.toBe(before);
-        }
+        await session.initialize();
+        const before = session.store.getState().initialized;
+        expect(before).not.toBeNull();
+        const disposed = session.dispose();
+        expect(session.store.getState().initialized).toBeNull();
+        await disposed;
+        await session.initialize();
+        expect(session.store.getState().initialized).not.toBeNull();
+        expect(session.store.getState().initialized).not.toBe(before);
       } finally {
-        await Promise.all([aggregate.dispose(), service.dispose()]);
+        await session.dispose();
       }
-    }),
+    },
   );
 });
 
@@ -1331,9 +1622,7 @@ const readGreeting = makeAggregateContractRelease(
     version: 1,
     payload: {},
     result: Schema.String,
-    program: Effect.fn('readGreeting.program')(function* () {
-      return yield* StagingGreeting;
-    }),
+    program: () => StagingGreeting,
   },
 );
 const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
@@ -1349,66 +1638,53 @@ const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
 });
 
 describe('Aggregate contract-only command session', () => {
-  it.effect('retains the unavailable and terminal failure behaviors', () =>
-    Effect.sync(() => {
-      const actual = makeMockAggregateSession({
-        definition: greetingSessionDefinition,
-        claims: { aggregateId: 'user_one' },
-        layer: Layer.succeed(StagingGreeting, 'hello'),
-      });
-      const session: IAggregateCommandSession<{
-        readGreeting: typeof readGreeting;
-      }> = actual;
-      const result = stageAggregateSessionCommand({
-        session,
-        contractName: 'readGreeting',
-        payload: {},
-      });
-      expect(result).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'aggregate-session-not-ready' },
-      });
-      expect(actual.store.getState().failure?.code).toBe(
-        'aggregate-session-not-ready',
-      );
-      const failure = makeZerospinError('node-authentication-rejected');
-      actual.store.setState({ status: 'failed', failure });
-      expect(() =>
-        stageAggregateSessionCommand({
-          session,
-          contractName: 'readGreeting',
-          payload: {},
-        }),
-      ).toThrow(failure);
-    }),
-  );
+  function greetingSession() {
+    const actual = makeMockAggregateSession({
+      definition: greetingSessionDefinition,
+      claims: { aggregateId: 'user_one' },
+      layer: Layer.succeed(StagingGreeting, 'hello'),
+    });
+    const session: IAggregateCommandSession<{
+      readGreeting: typeof readGreeting;
+    }> = actual;
+    return { actual, session };
+  }
+  const greeting = { contractName: 'readGreeting', payload: {} } as const;
+  it('refuses staging before initialization', () => {
+    const { actual, session } = greetingSession();
+    const result = stageAggregateSessionCommand({ session, ...greeting });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-session-not-ready' },
+    });
+    expect(actual.store.getState().failure?.code).toBe(
+      'aggregate-session-not-ready',
+    );
+  });
 
-  it.effect('runs a contract using its custom Effect service', () =>
-    Effect.promise(async () => {
-      const actual = makeMockAggregateSession({
-        definition: greetingSessionDefinition,
-        claims: { aggregateId: 'user_one' },
-        layer: Layer.succeed(StagingGreeting, 'hello'),
+  it('throws the terminal Session failure on staging', () => {
+    const { actual, session } = greetingSession();
+    const failure = makeZerospinError('node-authentication-rejected');
+    actual.store.setState({ status: 'failed', failure });
+    expect(() =>
+      stageAggregateSessionCommand({ session, ...greeting }),
+    ).toThrow(failure);
+  });
+
+  it('runs a contract with its custom Effect service', async () => {
+    allowOnlyLocalSqliteWasm();
+    const { actual, session } = greetingSession();
+    try {
+      await actual.initialize();
+      const result = stageAggregateSessionCommand({ session, ...greeting });
+      expect(result).toMatchObject({
+        _tag: 'Success',
+        success: { stagingOutcome: { result: 'hello' } },
       });
-      const session: IAggregateCommandSession<{
-        readGreeting: typeof readGreeting;
-      }> = actual;
-      try {
-        await actual.initialize();
-        const result = stageAggregateSessionCommand({
-          session,
-          contractName: 'readGreeting',
-          payload: {},
-        });
-        expect(result).toMatchObject({
-          _tag: 'Success',
-          success: { stagingOutcome: { result: 'hello' } },
-        });
-      } finally {
-        await actual.dispose();
-      }
-    }),
-  );
+    } finally {
+      await actual.dispose();
+    }
+  });
 });
 
 describe('Fresh harness commands', () => {
@@ -1451,281 +1727,238 @@ describe('Fresh harness commands', () => {
         }),
       });
       expect(acquisitions).toBe(0);
-      const invoke = (id: `cmd_${string}`, serviceVersion: number) =>
-        harness.push({
-          id,
-          kind: 'system',
-          serviceName: 'greeting',
-          serviceVersion,
-          commandName: 'greet',
-          contractVersion: 1,
-          payload: {},
-        });
-      expect(yield* invoke('cmd_greeting_first', 1)).toBe('first');
-      expect(yield* invoke('cmd_greeting_second', 2)).toBe('second');
-      expect(yield* invoke('cmd_greeting_first_again', 1)).toBe('first');
+      const input = {
+        kind: 'system',
+        serviceName: 'greeting',
+        commandName: 'greet',
+        contractVersion: 1,
+        payload: {},
+      } as const;
+      for (const [id, serviceVersion, expected] of [
+        ['cmd_greeting_first', 1, 'first'],
+        ['cmd_greeting_second', 2, 'second'],
+        ['cmd_greeting_first_again', 1, 'first'],
+      ] as const) {
+        expect(yield* harness.push({ ...input, id, serviceVersion })).toBe(
+          expected,
+        );
+      }
       expect(acquisitions).toBe(1);
-    }).pipe(
-      Effect.provideService(CuidFactory, () => Effect.succeed('greeting')),
-    ),
+    }).pipe(withCuidFactory),
   );
 
+  function commandsFixture() {
+    const observed: unknown[] = [];
+    const { codec, calls } = observeCodec();
+    const payload = {
+      label,
+      weight: primitives.integer({ defaultValue: 1 }),
+      details: primitives.json({
+        schema: Schema.Struct({
+          count: Schema.Number.check(Schema.isGreaterThan(0)),
+        }),
+      }),
+      token: primitives.json({ schema: codec }),
+    };
+    const aggregateCommand = makeAggregateContractRelease(
+      defineAggregateContract('create'),
+      {
+        version: 1,
+        payload,
+        guard: Effect.fn(function* ({ kind, payload }) {
+          observed.push([kind, payload, { ...calls }]);
+        }),
+        program: Effect.fn(function* ({ kind, payload }) {
+          observed.push([kind, payload]);
+        }),
+      },
+    );
+    const extension = makeAggregateContractExtension(aggregateCommand, {
+      models: {},
+      operations: {},
+      program: Effect.fn(function* ({ commandId, kind, payload }) {
+        observed.push([commandId, kind, payload]);
+      }),
+    });
+    const aggregate = makeAggregateRelease(
+      defineAggregate({ name: 'staging' }),
+      {
+        version: 1,
+        models: {},
+        actors: {},
+        system: { create: aggregateCommand },
+        extensions: { create: extension },
+      },
+    );
+    const serviceCommand = makeServiceContractRelease(
+      defineServiceContract('create'),
+      {
+        version: 1,
+        payload,
+        guard: Effect.fn(function* ({ kind, payload }) {
+          observed.push([kind, payload]);
+        }),
+        program: Effect.fn(function* ({ kind, payload }) {
+          observed.push([kind, payload]);
+        }),
+      },
+    );
+    const service = makeServiceRelease(
+      defineService({ name: 'staging-service' }),
+      {
+        version: 1,
+        models: {},
+        system: { create: serviceCommand },
+      },
+    );
+    const system = makeSystem({
+      name: 'staging',
+      aggregates: { staging: { releases: { 1: aggregate } } },
+      services: {
+        'staging-service': { releases: { 1: service } },
+      },
+    });
+    return { aggregateCommand, serviceCommand, system, observed, calls };
+  }
+  const payload = { details: { count: 1 }, token: 'value!' };
+  const decoded = { ...payload, label: 'untitled', weight: 1 };
+  const base = {
+    commandName: 'create',
+    contractVersion: 1,
+    kind: 'system',
+    payload,
+  } as const;
+  const origin = { ...base, ...aggregate };
+  const destination = {
+    ...base,
+    serviceName: 'staging-service',
+    serviceVersion: 1,
+  };
+
   it.effect(
-    'decodes defaults for callbacks and preserves JSON validation errors',
+    'decodes Aggregate defaults and token once before guard, program and extension',
     () =>
       Effect.gen(function* () {
-        const observed: unknown[] = [];
-        const payload = {
-          label: primitives.text({ defaultValue: 'untitled' }),
-          weight: primitives.integer({ defaultValue: 1 }),
-          details: primitives.json({
-            schema: Schema.Struct({
-              count: Schema.Number.check(Schema.isGreaterThan(0)),
-            }),
-          }),
-        };
-        const aggregateCommand = makeAggregateContractRelease(
-          defineAggregateContract('create'),
-          {
-            version: 1,
-            payload,
-            guard: Effect.fn(function* ({ kind, payload }) {
-              observed.push([kind, payload]);
-            }),
-            program: Effect.fn(function* ({ kind, payload }) {
-              observed.push([kind, payload]);
-            }),
-          },
-        );
-        const extension = makeAggregateContractExtension(aggregateCommand, {
-          models: {},
-          operations: {},
-          program: Effect.fn(function* ({ commandId, kind, payload }) {
-            observed.push([commandId, kind, payload]);
-          }),
-        });
-        const aggregate = makeAggregateRelease(
-          defineAggregate({ name: 'staging' }),
-          {
-            version: 1,
-            models: {},
-            actors: {},
-            system: { create: aggregateCommand },
-            extensions: { create: extension },
-          },
-        );
-        const serviceCommand = makeServiceContractRelease(
-          defineServiceContract('create'),
-          {
-            version: 1,
-            payload,
-            guard: Effect.fn(function* ({ kind, payload }) {
-              observed.push([kind, payload]);
-            }),
-            program: Effect.fn(function* ({ kind, payload }) {
-              observed.push([kind, payload]);
-            }),
-          },
-        );
-        const service = makeServiceRelease(
-          defineService({ name: 'staging-service' }),
-          {
-            version: 1,
-            models: {},
-            system: { create: serviceCommand },
-          },
-        );
-        const system = makeSystem({
-          name: 'staging',
-          aggregates: { staging: { releases: { 1: aggregate } } },
-          services: {
-            'staging-service': { releases: { 1: service } },
-          },
-        });
+        const { system, observed } = commandsFixture();
         const harness = yield* makeSystemHarness({ system });
-        const base = {
-          commandName: 'create',
-          contractVersion: 1,
-          kind: 'system' as const,
-          payload: { details: { count: 1 } },
-        };
-        yield* harness.push({
-          ...base,
-          id: 'cmd_default_aggregate',
-          aggregateName: 'staging',
-          aggregateVersion: 1,
-          aggregateId: 'one',
-        });
-        yield* harness.push({
-          ...base,
-          id: 'cmd_default_service',
-          serviceName: 'staging-service',
-          serviceVersion: 1,
-        });
-        const decoded = { label: 'untitled', weight: 1, details: { count: 1 } };
+        yield* harness.push({ ...origin, id: 'cmd_default_aggregate' });
         expect(observed).toEqual([
-          ['system', decoded],
+          ['system', decoded, { encodes: 1, decodes: 1 }],
           ['system', decoded],
           ['cmd_default_aggregate', 'system', decoded],
-          ['system', decoded],
-          ['system', decoded],
         ]);
-        const invalid = yield* Effect.exit(
-          harness.push({
-            ...base,
-            id: 'cmd_invalid_json',
-            aggregateName: 'staging',
-            aggregateVersion: 1,
-            aggregateId: 'one',
-            payload: { details: { count: 0 } },
-          }),
-        );
-        if (Exit.isSuccess(invalid)) {
-          throw new Error('Expected invalid JSON payload');
-        }
-        expect(Cause.squash(invalid.cause)).toMatchObject({
-          code: 'encode-command-payload-failed',
-        });
-        const invalidScalar = yield* Effect.exit(
-          harness.push({
-            ...base,
-            id: 'cmd_invalid_scalar',
-            aggregateName: 'staging',
-            aggregateVersion: 1,
-            aggregateId: 'one',
-            payload: { ...base.payload, weight: 1.5 },
-          }),
-        );
-        if (Exit.isSuccess(invalidScalar)) {
-          throw new Error('Expected invalid integer payload');
-        }
-        expect(Cause.squash(invalidScalar.cause)).toMatchObject({
-          code: 'encode-command-payload-failed',
-        });
-        const invalidPayload = {
-          label: 'untitled',
-          weight: 1,
-          details: { count: 0 },
-        };
-        const directAggregate = yield* Effect.exit(
-          prepareAggregateInvocation({
-            contract: aggregateCommand,
-            claims: null,
-            command: {
-              ...base,
-              payload: invalidPayload,
-              id: 'cmd_direct_aggregate',
-              aggregateName: 'staging',
-              aggregateVersion: 1,
-              aggregateId: 'one',
-            },
-          }),
-        );
-        const directService = yield* Effect.exit(
-          prepareServiceInvocation({
-            contract: serviceCommand,
-            claims: null,
-            command: {
-              ...base,
-              payload: invalidPayload,
-              id: 'cmd_direct_service',
-              serviceName: 'staging-service',
-              serviceVersion: 1,
-            },
-          }),
-        );
-        if (Exit.isSuccess(directAggregate) || Exit.isSuccess(directService)) {
-          throw new Error('Expected direct invalid JSON payload');
-        }
-        expect(Cause.squash(directAggregate.cause)).toMatchObject({
-          code: 'encode-command-json-payload-field-failed',
-        });
-        expect(Cause.squash(directService.cause)).toMatchObject({
-          code: 'encode-command-json-payload-field-failed',
-        });
-      }).pipe(
-        Effect.provideService(CuidFactory, () => Effect.succeed('fresh')),
-      ),
+      }).pipe(withCuidFactory),
   );
-  it.effect(
-    'does not rerun a decoded JSON codec in harness or server preparation',
-    () =>
+  it.effect('decodes Service defaults before guard and program', () =>
+    Effect.gen(function* () {
+      const { system, observed } = commandsFixture();
+      const harness = yield* makeSystemHarness({ system });
+      yield* harness.push({ ...destination, id: 'cmd_default_service' });
+      expect(observed).toEqual([
+        ['system', decoded],
+        ['system', decoded],
+      ]);
+    }).pipe(withCuidFactory),
+  );
+
+  it.effect('preserves a decoded JSON token through server preparation', () =>
+    Effect.gen(function* () {
+      const { aggregateCommand, calls } = commandsFixture();
+      const prepared = yield* prepareAggregateInvocation({
+        contract: aggregateCommand,
+        command: {
+          ...origin,
+          payload: decoded,
+          id: 'cmd_direct_aggregate',
+        },
+        claims: null,
+      });
+      expect(prepared.command.payload).toEqual(decoded);
+      expect(calls).toEqual({ encodes: 0, decodes: 0 });
+    }),
+  );
+
+  it.effect.each([
+    { field: 'JSON count', changed: { details: { count: 0 } } },
+    { field: 'integer weight', changed: { weight: 1.5 } },
+  ])('refuses invalid $field before invoking callbacks', ({ changed }) =>
+    Effect.gen(function* () {
+      const { system, observed } = commandsFixture();
+      const harness = yield* makeSystemHarness({ system });
+      const refused = yield* harness
+        .push({
+          ...origin,
+          id: 'cmd_invalid',
+          payload: { ...payload, ...changed },
+        })
+        .pipe(Effect.exit);
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'encode-command-payload-failed' },
+      });
+      expect(observed).toEqual([]);
+    }).pipe(withCuidFactory),
+  );
+
+  const invalidPayload = { ...decoded, details: { count: 0 } };
+  const invalidInvocations = [
+    ['name', { commandName: 'other' }, 'contract-command-name-mismatch'],
+    ['version', { contractVersion: 2 }, 'contract-payload-version-unsupported'],
+    [
+      'JSON payload',
+      { payload: invalidPayload },
+      'encode-command-json-payload-field-failed',
+    ],
+  ] as const;
+  for (const [field, changed, code] of [
+    ...invalidInvocations,
+    ['empty ID', { aggregateId: '' }, 'contract-aggregate-id-required'],
+  ] as const) {
+    it.effect(`refuses invalid Aggregate ${field}`, () =>
       Effect.gen(function* () {
-        let encodes = 0;
-        let decodes = 0;
-        const codec = Schema.String.pipe(
-          Schema.decodeTo(Schema.String, {
-            decode: SchemaGetter.transform(value => {
-              decodes++;
-              return `${value}!`;
-            }),
-            encode: SchemaGetter.transform(value => {
-              encodes++;
-              return value.slice(0, -1);
-            }),
-          }),
-        );
-        const observations: unknown[] = [];
-        const contract = makeAggregateContractRelease(
-          defineAggregateContract('observeCodec'),
-          {
-            version: 1,
-            payload: { content: primitives.json({ schema: codec }) },
-            guard: Effect.fn(function* ({ kind, payload }) {
-              observations.push({
-                encodes,
-                decodes,
-                kind,
-                payload,
-              });
-            }),
-            program: () => Effect.void,
-          },
-        );
-        const aggregate = makeAggregateRelease(
-          defineAggregate({ name: 'codec' }),
-          {
-            version: 1,
-            models: {},
-            actors: {},
-            system: { observeCodec: contract },
-          },
-        );
-        const system = makeSystem({
-          name: 'codec',
-          aggregates: { codec: { releases: { 1: aggregate } } },
-          services: {},
-        });
+        const { aggregateCommand } = commandsFixture();
         const command = {
-          id: 'cmd_codec' as const,
-          commandName: 'observeCodec',
-          contractVersion: 1,
-          kind: 'system' as const,
-          aggregateName: 'codec',
-          aggregateVersion: 1,
-          aggregateId: 'one',
-          payload: { content: 'value!' },
+          ...origin,
+          id: 'cmd_direct_aggregate' as const,
+          payload: decoded,
+          ...changed,
         };
-        const harness = yield* makeSystemHarness({ system });
-        yield* harness.push(command);
-        expect(observations).toEqual([
-          {
-            encodes: 1,
-            decodes: 1,
-            kind: 'system',
-            payload: { content: 'value!' },
-          },
-        ]);
-        const before = { encodes, decodes };
-        const prepared = yield* prepareAggregateInvocation({
-          contract,
+        const refused = yield* prepareAggregateInvocation({
+          contract: aggregateCommand,
           command,
           claims: null,
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
         });
-        expect(prepared.command.payload).toEqual({ content: 'value!' });
-        expect({ encodes, decodes }).toEqual(before);
-      }).pipe(
-        Effect.provideService(CuidFactory, () => Effect.succeed('codec')),
-      ),
-  );
+      }),
+    );
+  }
+  for (const [field, changed, code] of [
+    ...invalidInvocations,
+    [
+      'Aggregate ID',
+      { aggregateId: 'one' },
+      'contract-service-aggregate-id-forbidden',
+    ],
+  ] as const) {
+    it.effect(`refuses invalid Service ${field}`, () =>
+      Effect.gen(function* () {
+        const { serviceCommand } = commandsFixture();
+        const command = {
+          ...destination,
+          id: 'cmd_direct_service' as const,
+          payload: decoded,
+          ...changed,
+        };
+        const refused = yield* prepareServiceInvocation({
+          contract: serviceCommand,
+          command,
+          claims: null,
+        }).pipe(Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
+        });
+      }),
+    );
+  }
 });

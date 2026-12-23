@@ -1,4 +1,4 @@
-import { isNotNull } from 'drizzle-orm';
+import { gt } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
@@ -14,6 +14,7 @@ export async function readAggregateNodeOutcomeIndex(
   db: SqliteRemoteDatabase,
   nodeTables: IAggregateNodeTables = aggregateNodeTables,
   standaloneNodeId?: string,
+  afterPushIndex = 0,
 ) {
   const aggregateNodeCommands = nodeTables.commands;
   const submissions = await db
@@ -32,9 +33,9 @@ export async function readAggregateNodeOutcomeIndex(
       }),
     })
     .from(aggregateNodeCommands)
-    .where(isNotNull(aggregateNodeCommands.pushIndex))
+    .where(gt(aggregateNodeCommands.pushIndex, afterPushIndex))
     .orderBy(aggregateNodeCommands.pushIndex);
-  let outcomeIndex = 0;
+  let outcomeIndex = afterPushIndex;
   for (const submission of submissions) {
     if (submission.pushIndex !== outcomeIndex + 1 || !submission.completed) {
       break;

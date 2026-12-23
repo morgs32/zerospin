@@ -1,4 +1,9 @@
-import { makeZerospinError, type IAnyError } from '@zerospin/error';
+import {
+  encodeError,
+  makeZerospinError,
+  mapParseError,
+  type IAnyError,
+} from '@zerospin/error';
 import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
@@ -7,6 +12,8 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
+import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import type {
   IExternalOperationPosition,
@@ -19,7 +26,9 @@ import type {
 } from '../../contracts/ContinuationPayloadSchema.ts';
 import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
+import { encodePayload } from '../../contracts/encodePayload.ts';
 import { encodeBusinessFailure } from '../../contracts/failureCodec.ts';
+import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type {
   IAggregateCommand,
@@ -31,8 +40,8 @@ import type { makeOwnerReleaseLayerProvider } from '../../execution/provideRelea
 import type { ISystem } from '../../system/types.ts';
 
 import {
-  encodeHarnessCommand,
   executeHarnessCommand,
+  resolveHarnessPrincipal,
 } from './executeHarnessCommand.ts';
 import type { IHarnessStore, IQueuedHarnessWork } from './executionTypes.ts';
 import type { makeHarnessStores } from './makeHarnessStores.ts';
@@ -62,13 +71,22 @@ const commandKey = (store: IHarnessStore, id: ISystemHarnessCommand['id']) =>
 /** Own command identity, local outcomes and completion after model commitment. */
 export function makeHarnessExecutor(props: {
   system: ISystem;
+  readAggregateApi: IAggregateApiRead;
   agents: Effect.Success<ReturnType<typeof makeHarnessAgents>>;
   stores: Effect.Success<ReturnType<typeof makeHarnessStores>>;
   queue: IQueuedHarnessWork[];
   countExecution: (invocation: string) => Effect.Effect<void, IAnyError>;
   provideReleaseLayer: ReturnType<typeof makeOwnerReleaseLayerProvider>;
 }) {
-  const { system, stores, queue, countExecution } = props;
+  const {
+    system,
+    stores,
+    queue,
+    countExecution,
+    readAggregateApi,
+    agents,
+    provideReleaseLayer,
+  } = props;
   const cache = new Map<string, IHarnessExecution>();
   const lastUuidByChain = new Map<string, string>();
   const assignCommandId = (
@@ -89,27 +107,29 @@ export function makeHarnessExecutor(props: {
     return `cmd_${name}_${uuid}`;
   };
 
-  const executeAtStore = Effect.fn('systemHarness.execute')(function* (
-    store: IHarnessStore,
-    inputCommand: ISystemHarnessCommand,
-    framework = false,
-  ) {
-    const contract = store.release.contracts[inputCommand.commandName];
-    if (contract === undefined) {
-      return yield* makeZerospinError('system-harness-contract-unregistered');
-    }
-    if (contract.version !== inputCommand.contractVersion) {
-      return yield* makeZerospinError('contract-payload-version-unsupported');
-    }
-    yield* props.agents
+  const executeAtStore = Effect.fn('systemHarness.execute')(function* (props: {
+    store: IHarnessStore;
+    inputCommand: ISystemHarnessCommand;
+    principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
+    access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
+  }) {
+    const { store, inputCommand, principal, access } = props;
+    const { contract } = principal;
+    yield* agents
       .initialize([store])
       .pipe(
         Effect.mapError(() =>
           makeZerospinError('system-harness-agent-initialization-failed'),
         ),
       );
-    yield* props.agents.catchUp(store);
-    const encoded = yield* encodeHarnessCommand(store, inputCommand);
+    yield* agents.catchUp(store);
+    const encoded = {
+      ...inputCommand,
+      payload: yield* encodePayload(contract, {
+        version: inputCommand.contractVersion,
+        payload: inputCommand.payload,
+      }),
+    };
     const command = {
       ...inputCommand,
       payload: yield* decodeAndAdaptPayload(contract, {
@@ -131,32 +151,35 @@ export function makeHarnessExecutor(props: {
         );
       }
       if (previous.outcome.result._tag === 'Success') {
-        const entry = store.release.contracts[command.commandName];
-        if (entry === undefined) {
-          return yield* makeZerospinError(
-            'system-harness-contract-unregistered',
-          );
-        }
         const value =
-          entry.result === undefined
+          contract.result === undefined
             ? undefined
-            : yield* Schema.decodeUnknownEffect(entry.result)(
+            : yield* Schema.decodeUnknownEffect(contract.result)(
                 previous.outcome.result.success,
               ).pipe(
                 Effect.updateContext<never, never>(() => Context.empty()),
-                Effect.mapError(() =>
-                  makeZerospinError('contract-result-decode-failed'),
-                ),
+                mapParseError({
+                  code: 'contract-result-decode-failed',
+                  prefix: 'Invalid retained contract result',
+                }),
               );
         return { ...previous, exit: Exit.succeed(value) };
       }
       return previous;
     }
     yield* countExecution(command.commandName);
-    const exit = yield* props.provideReleaseLayer(
-      store.release,
-      Effect.exit(executeHarnessCommand({ system, store, command, framework })),
-    );
+    // Under the store permit, a denial finalizes this original without running
+    // its program. An unavailable policy leaves no outcome and can be retried.
+    const denied =
+      access && !(yield* access)
+        ? makeZerospinError('session-access-revoked')
+        : undefined;
+    const exit = denied
+      ? Exit.fail(denied)
+      : yield* provideReleaseLayer(
+          store.release,
+          Effect.exit(executeHarnessCommand({ store, command, principal })),
+        );
     const finalizedAt = new Date(yield* Clock.currentTimeMillis);
     let outcome: ICommandOutcome;
     let resultExit: IHarnessExecution['exit'];
@@ -167,6 +190,12 @@ export function makeHarnessExecutor(props: {
       };
       resultExit = Exit.succeed(exit.value.value);
       queue.push(...exit.value.work);
+    } else if (denied) {
+      outcome = {
+        result: { _tag: 'Failure', failure: yield* encodeError(denied) },
+        finalizedAt,
+      };
+      resultExit = exit;
     } else {
       const reason = exit.cause.reasons[0];
       if (
@@ -179,11 +208,7 @@ export function makeHarnessExecutor(props: {
       ) {
         return yield* Effect.failCause(exit.cause);
       }
-      const entry = store.release.contracts[command.commandName];
-      if (entry === undefined) {
-        return yield* Effect.failCause(exit.cause);
-      }
-      const failure = yield* encodeBusinessFailure(entry, reason.error);
+      const failure = yield* encodeBusinessFailure(contract, reason.error);
       outcome = { result: { _tag: 'Failure', failure }, finalizedAt };
       resultExit = Exit.failCause(exit.cause);
     }
@@ -193,17 +218,65 @@ export function makeHarnessExecutor(props: {
       outcome: structuredClone(outcome),
     };
     cache.set(key, execution);
-    props.agents.retainConfirmation(store, command);
-    yield* props.agents.catchUp(store);
+    agents.retainConfirmation(store, command);
+    yield* agents.catchUp(store);
     return execution;
   });
 
-  const execute = (command: ISystemHarnessCommand, framework = false) =>
+  const execute = (
+    command: ISystemHarnessCommand,
+    source: 'original' | 'push' | 'continuation' = 'original',
+  ) =>
     Effect.gen(function* () {
       const store = yield* stores.forCommand(command);
-      // Keep the owner outcome and its Agent confirmations ordered across pushes, retries and wake scans.
+      const principal = yield* resolveHarnessPrincipal({
+        store,
+        command,
+        system,
+        framework: source === 'continuation',
+      });
+      const { actor, claims } = principal;
+      let access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
+      if (
+        store.kind === 'aggregate' &&
+        actor?.kind === 'aggregate' &&
+        actor.sessionAccess
+      ) {
+        if (!claims?.userId) {
+          return yield* makeZerospinError('command-claims-unsupported');
+        }
+        access = checkAggregateSessionAccess({
+          sessionAccess: actor.sessionAccess,
+          aggregateId: store.aggregateId,
+          userId: claims.userId,
+          db: makeContractReadDb({
+            db: store.db,
+            models: store.release.models,
+          }),
+          readAggregateApi,
+        });
+      }
+      // Session admission already checked access before assigning pushIndex.
+      if (
+        source === 'push' &&
+        access &&
+        !cache.has(commandKey(store, command.id)) &&
+        !(yield* access)
+      ) {
+        return yield* makeZerospinError('session-access-revoked');
+      }
+
+      // The policy read can be interrupted. Keep the owner outcome and its
+      // Agent confirmations together once execution starts.
       return yield* store.execution.withPermits(1)(
-        executeAtStore(store, command, framework).pipe(Effect.uninterruptible),
+        Effect.uninterruptibleMask(restore =>
+          executeAtStore({
+            store,
+            inputCommand: command,
+            principal,
+            access: access && restore(access),
+          }),
+        ),
       );
     });
 
@@ -261,7 +334,7 @@ export function makeHarnessExecutor(props: {
       if (payload !== null) {
         return yield* execute(
           yield* decodeCommand({ ...command, payload }),
-          true,
+          'continuation',
         );
       }
 

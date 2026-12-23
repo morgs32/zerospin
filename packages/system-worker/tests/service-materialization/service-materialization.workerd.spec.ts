@@ -1,12 +1,9 @@
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
-import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
-import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { makeZerospinError } from '@zerospin/error';
 import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
-import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -17,12 +14,17 @@ import {
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
 
 import {
   importBranchPage,
   readBranchImport,
 } from '../../src/resourceBranch/importBranchPage.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import {
+  advanceDispositionChainHash,
+  genesisDispositionChainHash,
+} from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import {
   reservationWorkEvaluations,
@@ -30,6 +32,7 @@ import {
 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
+import { itemV1 } from './itemV1.ts';
 import { system } from './system.ts';
 
 declare global {
@@ -40,56 +43,57 @@ declare global {
   }
 }
 
-beforeEach(() => {
-  resetReservationWorkEvaluations();
-});
-
-const resources = makeDrizzleSchemaFromTable(reservation.table);
+let repo: ReturnType<typeof env.MATERIALIZATION_TEST_REPO.getByName>;
+let source: ReturnType<typeof env.SERVICE_CHAIN.getByName>;
+let history: ReturnType<typeof env.SERVICE_VERSION_CHAIN.getByName>;
+const work = {
+  commandName: 'performReservationWork',
+  contractVersion: 1,
+  serviceName: 'reservations',
+  serviceVersion: 1,
+  kind: 'system',
+} as const;
 
 beforeEach(async () => {
+  resetReservationWorkEvaluations();
   await reset();
+  const name = `${getInstanceSystemId()}/reservations`;
+  source = env.SERVICE_CHAIN.getByName(`sc_${name}`);
+  repo = env.MATERIALIZATION_TEST_REPO.getByName(`svr_${name}/1`);
+  history = env.SERVICE_VERSION_CHAIN.getByName(`svc_${name}/1`);
   const systemRepo = env.SYSTEM_REPO.getByName('system');
-  expect(
-    (await systemRepo.registerSystemSpec({ spec: makeSystemSpec({ system }) }))
-      .result._tag,
-  ).toBe('Success');
+  const spec = makeSystemSpec({ system });
+  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+    'Success',
+  );
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
 });
 afterEach(() => vi.restoreAllMocks());
 
-const serviceChain = () =>
-  env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/reservations`);
-
-async function admitWork(
-  reservationId: string,
-  mode: 'success' | 'noop' | 'failure' | 'rejectExtension',
-) {
-  const { result } = await serviceChain().admitDirectSystemCommand({
-    command: {
-      commandName: 'performReservationWork',
-      contractVersion: 1,
-      payload: JSON.stringify({ reservationId, expiresAt: 60_000, mode }),
-      serviceName: 'reservations',
-      serviceVersion: 1,
-      kind: 'system',
-    },
-  });
-  if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
-  return { ...result.success, outcome: null };
+const empty = { resources: [], changes: [], head: [], outbox: [] };
+const mismatch = {
+  _tag: 'Failure',
+  failure: { code: 'service-command-identity-mismatch' },
+};
+function readMaterialization() {
+  return runInDurableObject(repo, ({ db, schema }) => ({
+    resources: db.select().from(reservation.drizzleSchema).all(),
+    head: db.select().from(schema.materializationHead).all(),
+    changes: db.select().from(schema.resourceChangeIndex).all(),
+    outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
+  }));
 }
 
-it('commits resources, checkpoint and complete output together, then recovers the original command locally or from history', async () => {
-  const repo = env.MATERIALIZATION_TEST_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/1`,
-  );
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
+// 1. Abort publication staging. 2. Recover locally. 3. Recover from history.
+it('rolls back a failed output insert and recovers the same command before and after publication', async () => {
+  const unavailable = Effect.fail(makeZerospinError('publication-unavailable'));
   const publication = vi
     .spyOn(ServiceVersionChain.prototype, 'appendEvaluatedCommands')
-    .mockRejectedValue(new Error('Publication unavailable before commit'));
+    .mockResolvedValue(
+      await Effect.runPromise(makeWorkerRpcEnvelope(unavailable)),
+    );
   using subscriber = await repo.executeCommandSubscriber;
-  // Admit through the root Chain while this test controls each owner delivery.
+  // 1 — Pause automatic delivery before injecting the insert failure.
   vi.spyOn(
     ServiceVersionRepo.prototype,
     'executeCommandSubscriber',
@@ -97,13 +101,20 @@ it('commits resources, checkpoint and complete output together, then recovers th
   ).mockImplementation(() => {
     throw new Error('Original delivery paused');
   });
-  const command = await admitWork('rsv_atomic', 'success');
-  const readbackKey = 'service-materialization/command-read';
-  await serviceChain().getServiceCommand({
-    serviceIndex: command.serviceIndex,
+  const payload = {
+    reservationId: 'rsv_atomic',
+    expiresAt: 60_000,
+    mode: 'success',
+  };
+  const { result: admission } = await source.admitDirectSystemCommand({
+    command: { ...work, payload: JSON.stringify(payload) },
   });
-  const observedRead = await env.BUCKET.get(readbackKey);
-  expect(await observedRead?.text()).toBe(String(command.serviceIndex));
+  assert(admission._tag === 'Success');
+  const command = { ...admission.success, outcome: null };
+  const position = { serviceIndex: 1 };
+  const readbackKey = 'service-materialization/command-read';
+  await source.getServiceCommand(position);
+  expect(await (await env.BUCKET.get(readbackKey))?.text()).toBe('1');
   await env.BUCKET.delete(readbackKey);
 
   await runInDurableObject(repo, ({ db }) => {
@@ -111,174 +122,144 @@ it('commits resources, checkpoint and complete output together, then recovers th
       sql`CREATE TRIGGER reject_pending_output BEFORE INSERT ON serviceVersionChainOutbox BEGIN SELECT RAISE(ABORT, 'pending-output-unavailable'); END`,
     );
   });
-  expect(await subscriber.receive([command])).toMatchObject({
-    result: {
-      _tag: 'Failure',
-      failure: { code: 'service-original-execution-defect' },
-    },
-    telemetry: {
-      spans: expect.arrayContaining([
-        expect.objectContaining({
-          name: 'ServiceVersionRepo.retainEvaluatedCommandTx',
-          status: 'error',
-          attributes: expect.objectContaining({
-            'error.cause': expect.stringContaining(
-              'pending-output-unavailable',
-            ),
-          }),
-        }),
-      ]),
-    },
+  const failed = await subscriber.receive([command]);
+  expect(failed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-original-execution-defect' },
   });
-  expect(
-    await runInDurableObject(repo, ({ db, schema }) => ({
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-      outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
-    })),
-  ).toEqual({ resources: [], head: [], outbox: [] });
+  const span = failed.telemetry.spans.find(
+    entry => entry.name === 'ServiceVersionRepo.retainEvaluatedCommandTx',
+  );
+  expect(span?.status).toBe('error');
+  expect(span?.attributes?.['error.cause']).toContain(
+    'pending-output-unavailable',
+  );
+  expect(await readMaterialization()).toEqual(empty);
   expect(await env.BUCKET.head(readbackKey)).toBeNull();
   await runInDurableObject(repo, ({ db }) => {
     db.run(sql`DROP TRIGGER reject_pending_output`);
   });
 
-  const result = (await subscriber.receive([command])).result;
-  if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
-  const evaluated = result.success[0];
-  if (evaluated === undefined) {
-    expect.fail('Expected complete evaluated command');
-  }
+  // 2 — Publication is still unavailable.
+  const { result } = await subscriber.receive([command]);
+  assert(result._tag === 'Success');
+  const [evaluated] = result.success;
+  assert.isDefined(evaluated);
   expect(evaluated).toMatchObject({
     ...command,
     outcome: { result: { _tag: 'Success' } },
+    operations: [
+      { operationName: 'create', operationIndex: 0 },
+      { operationName: 'external', operationIndex: 1 },
+      { operationName: 'update', operationIndex: 2 },
+    ],
   });
-  expect(
-    evaluated.operations.map(({ operationName, operationIndex }) => [
-      operationName,
-      operationIndex,
-    ]),
-  ).toEqual([
-    ['create', 0],
-    ['external', 1],
-    ['update', 2],
-  ]);
   const evaluations = reservationWorkEvaluations;
-  expect((await subscriber.receive([command])).result).toEqual(result);
-  expect(
-    (await subscriber.receive([{ ...command, payload: '{"mismatch":true}' }]))
-      .result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'service-command-identity-mismatch' },
+  const pending = await readMaterialization();
+  expect(pending).toMatchObject({
+    resources: [{ id: 'rsv_atomic', expiresAt: 60_001 }],
+    head: [
+      { serviceIndex: 1, dispositionChainHash: evaluated.dispositionChainHash },
+    ],
+    changes: [{ resourceId: 'rsv_atomic', lastIndex: 1 }],
+    outbox: [{ id: command.id, serviceIndex: 1 }],
   });
-  expect(reservationWorkEvaluations).toBe(evaluations);
-
-  const pending = await runInDurableObject(repo, ({ db, schema }) => ({
-    resources: db.select().from(resources).all(),
-    head: db.select().from(schema.materializationHead).all(),
-    outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
-  }));
-  expect(pending.resources).toMatchObject([
-    { id: 'rsv_atomic', expiresAt: 60_001 },
-  ]);
-  expect(pending.head).toMatchObject([{ serviceIndex: 1 }]);
-  expect(pending.outbox).toHaveLength(1);
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.commands).all(),
-    ),
-  ).toEqual([]);
-
-  publication.mockRestore();
-  await runDurableObjectAlarm(repo);
-  await expect
-    .poll(() =>
-      runInDurableObject(repo, ({ db, schema }) =>
-        db.select().from(schema.serviceVersionChainOutbox).all(),
-      ),
-    )
-    .toEqual([]);
   expect((await subscriber.receive([command])).result).toEqual(result);
+  const changed = { ...command, payload: '{}' };
+  expect((await subscriber.receive([changed])).result).toMatchObject(mismatch);
+  expect(await readMaterialization()).toEqual(pending);
+
+  // Observe automatic publication before the branch read can trigger its own drain.
+  await expect
+    .poll(() => publication, { timeout: 5_000 })
+    .toHaveBeenCalledWith({ commands: [evaluated] });
+  // Projection enrollment can read the resources. A branch also needs published history.
+  const ready = { success: { checkpoint: { caughtUpThrough: 1 } } };
+  expect((await repo.readPage(null)).result).toMatchObject(ready);
+  expect((await repo.readPage(null, 0)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'publication-unavailable' },
+  });
+  expect((await history.getEvaluatedCommand(position)).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+
+  // 3 — The outbox drains before the next retry.
+  publication.mockRestore();
+  await expect
+    .poll(readMaterialization, { timeout: 5_000 })
+    .toEqual({ ...pending, outbox: [] });
+  expect((await subscriber.receive([command])).result).toEqual(result);
+  expect((await repo.readPage(null, 0)).result).toMatchObject(ready);
   expect(reservationWorkEvaluations).toBe(evaluations);
   expect(await env.BUCKET.head(readbackKey)).toBeNull();
-  expect(
-    (
-      await history.appendEvaluatedCommands({
-        commands: [{ ...evaluated, payload: '{"mismatch":true}' }],
-      })
-    ).result,
-  ).toMatchObject({
+  const commands = [{ ...evaluated, payload: changed.payload }];
+  const conflict = await history.appendEvaluatedCommands({ commands });
+  expect(conflict.result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'service-evaluated-command-mismatch' },
   });
-  expect(
-    (
-      await history.getEvaluatedCommand({
-        serviceIndex: evaluated.serviceIndex,
-      })
-    ).result,
-  ).toEqual({ _tag: 'Success', success: evaluated });
+  expect((await history.getEvaluatedCommand(position)).result).toEqual({
+    _tag: 'Success',
+    success: evaluated,
+  });
 });
 
-it('retains noop and failure outcomes without model changes', async () => {
-  const source = serviceChain();
-  const repo = env.MATERIALIZATION_TEST_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/1`,
-  );
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
-  const noop = await admitWork('rsv_noop', 'noop');
-  const failure = await admitWork('rsv_failure', 'rejectExtension');
-  expect(
-    (await source.executeCommandsThrough(failure.serviceIndex)).result,
-  ).toEqual({ _tag: 'Success', success: undefined });
-
+// 1. Retain both outcomes. 2. Wait for replay. 3. Rebuild and verify identity.
+it('retains noop and extension refusal without effects and restores both positions from history', async () => {
+  // 1 — Neither command should change resources.
+  const commands = [];
+  for (const mode of ['noop', 'rejectExtension']) {
+    const payload = { reservationId: `rsv_${mode}`, expiresAt: 60_000, mode };
+    const command = { ...work, payload: JSON.stringify(payload) };
+    const { result } = await source.admitDirectSystemCommand({ command });
+    assert(result._tag === 'Success');
+    commands.push({ ...result.success, outcome: null });
+  }
+  expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   using subscriber = await repo.executeCommandSubscriber;
   const evaluated = [];
-  for (const command of [noop, failure]) {
+  for (const command of commands) {
     const { result } = await subscriber.receive([command]);
-    if (result._tag !== 'Success' || result.success[0] === undefined) {
-      expect.fail(JSON.stringify(result));
-    }
-    const output = result.success[0];
+    assert(result._tag === 'Success');
+    const [output] = result.success;
+    assert.isDefined(output);
     evaluated.push(output);
-    expect(
-      (await source.getServiceCommand({ serviceIndex: command.serviceIndex }))
-        .result,
-    ).toEqual({
+    const { serviceIndex } = command;
+    const retained = await source.getServiceCommand({ serviceIndex });
+    expect(retained.result).toEqual({
       _tag: 'Success',
       success: { ...command, outcome: output.outcome },
     });
   }
-  expect(
-    evaluated.map(command => [command.outcome.result._tag, command.operations]),
-  ).toEqual([
-    ['Success', []],
-    ['Failure', []],
-  ]);
-  expect(
-    await runInDurableObject(repo, ({ db }) =>
-      db.select().from(resources).all(),
-    ),
-  ).toEqual([]);
-
+  expect(evaluated.map(row => row.operations)).toEqual([[], []]);
+  expect(evaluated[0]?.outcome.result._tag).toBe('Success');
+  expect(evaluated[1]?.outcome.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'reservation-work-refused' },
+  });
   await runDurableObjectAlarm(repo);
-  await expect
-    .poll(() =>
-      runInDurableObject(repo, ({ db, schema }) =>
-        db.select().from(schema.serviceVersionChainOutbox).all(),
-      ),
-    )
-    .toEqual([]);
-  expect(
-    (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
-  ).toEqual({
+  await expect.poll(readMaterialization).toMatchObject({
+    ...empty,
+    head: [{ serviceIndex: 2 }],
+  });
+  const page = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+  expect(page.result).toEqual({
     _tag: 'Success',
     success: { rows: evaluated, lastIndex: 2 },
   });
 
-  // Rebuild this release's checkpoint from both published results in one page.
+  // 2 — A late push could restore the checkpoint before the pull checks identity.
+  await source.onAlarm();
+  await expect
+    .poll(() => source.getRepoTableRows({ tableName: 'replaySubscribers' }))
+    .toMatchObject({
+      result: {
+        success: { rows: [{ serviceVersion: 1, acknowledgedServiceIndex: 2 }] },
+      },
+    });
+  // 3 — Rebuild from a single page after a mismatched pull.
   await runInDurableObject(repo, ({ db, schema }) => {
     db.delete(schema.materializationHead).run();
   });
@@ -286,111 +267,180 @@ it('retains noop and failure outcomes without model changes', async () => {
     systemId: getInstanceSystemId(),
     serviceName: 'reservations',
   });
-  const first = await history.getEvaluatedCommand({ serviceIndex: 1 });
-  if (first.result._tag !== 'Success' || first.result.success === null) {
-    expect.fail('Expected the first finalized command');
-  }
+  const [first] = evaluated;
+  assert.isDefined(first);
+  const changed = { ...first, payload: '{}' };
   vi.spyOn(
     ServiceVersionChain.prototype,
     'getEvaluatedCommand',
   ).mockResolvedValueOnce({
-    ...first,
-    result: {
-      _tag: 'Success',
-      success: { ...first.result.success, payload: '{"changed":true}' },
-    },
+    telemetry: page.telemetry,
+    result: { _tag: 'Success', success: changed },
   });
-  expect((await replay.catchup(2)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'service-command-identity-mismatch' },
-  });
+  expect((await replay.catchup(2)).result).toMatchObject(mismatch);
+  expect(await readMaterialization()).toEqual(empty);
 
   const restored = await replay.catchup(2);
   expect(restored.result._tag).toBe('Success');
-  expect(
-    restored.telemetry.spans.filter(
-      span => span.name === 'FanoutQueue.getPage',
-    ),
-  ).toHaveLength(1);
-  expect(
-    (
-      await replay.receive({
-        rows: [{ ...first.result.success, payload: '{"changed":true}' }],
-        lastIndex: 2,
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'service-command-identity-mismatch' },
+  const pages = restored.telemetry.spans.filter(
+    span => span.name === 'FanoutQueue.getPage',
+  );
+  expect(pages).toHaveLength(1);
+  const pushed = await replay.receive({ rows: [changed], lastIndex: 2 });
+  expect(pushed.result).toMatchObject(mismatch);
+  expect(await readMaterialization()).toMatchObject({
+    resources: [],
+    changes: [],
+    head: [{ serviceIndex: 2 }],
   });
 });
 
-it('resumes a split command page and installs its final resource identities and references', async () => {
-  const repo = env.MATERIALIZATION_TEST_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/1`,
-  );
-  const item = defineModel({ name: 'item', abbreviation: 'itm' });
-  const models = {
-    reservation,
-    item: makeModelVersion(item, {
-      version: 1,
-      attributes: {
-        label: primitives.text({ unique: true }),
-        parentId: modelRef({
-          model: item,
-          relation: 'parent',
-          inverse: 'children',
-          nullable: true,
-        }),
-      },
-      indexes: [],
-    }),
-  };
-  const {
-    definition,
-    schema: { item: items },
-  } = makeResourceDbConfig({ models });
-  const id = (n: number): `itm_${string}` =>
-    `itm_${String(n).padStart(2, '0')}`;
-  const live = (n: number, lastIndex = 90, label = String(n)) => ({
-    lastIndex,
+const published = {
+  ...work,
+  payload: '{"reservationId":"rsv_one","expiresAt":0,"mode":"noop"}',
+  id: 'cmd_one',
+  serviceIndex: 1,
+  outcome: {
+    result: { _tag: 'Success', success: null },
+    finalizedAt: new Date(0),
+  },
+  dispositionChainHash: 'a'.repeat(64),
+  operations: [],
+} as const;
+const valid = {
+  ...published,
+  dispositionChainHash: advanceDispositionChainHash({
+    previousDispositionChainHash: genesisDispositionChainHash(),
+    serviceIndex: published.serviceIndex,
+    commandId: published.id,
+    outcome: published.outcome,
+  }),
+};
+const third = { ...valid, id: 'cmd_three', serviceIndex: 3 } as const;
+const gap = 'service-execution-history-gap';
+const create = {
+  modelName: 'reservation',
+  modelVersion: 1,
+  resourceId: 'rsv_one',
+  operationName: 'create',
+  operationIndex: 0,
+  body: '{}',
+} as const;
+const early = {
+  operationName: 'external',
+  operationIndex: 0,
+  externalContractName: 'recordReservationWork',
+  externalContractVersion: 1,
+  payload: { reservationId: 'rsv_one' },
+} as const;
+const later = { ...early, operationIndex: 1 };
+const unbound = { ...early, externalContractName: 'other' };
+const newer = { ...early, externalContractVersion: 2 };
+const failure = {
+  _tag: 'ZerospinError',
+  code: 'refused',
+  message: 'Refused',
+  status: null,
+  extra: null,
+} as const;
+const rejected = {
+  ...published,
+  operations: [early],
+  outcome: { ...published.outcome, result: { _tag: 'Failure', failure } },
+} as const;
+const badBinding = 'external-operation-definition-unavailable';
+const badModel = 'service-evaluated-command-model-invalid';
+const badOperations = 'service-evaluated-command-operations-invalid';
+const badOwner = 'service-evaluated-command-owner-mismatch';
+const badOrder = 'service-evaluated-command-order-invalid';
+const unknown = { ...create, modelName: 'other' };
+const upgraded = { ...create, modelVersion: 2 };
+
+it.each([
+  ['owner', [{ ...published, serviceName: 'other' }], badOwner],
+  ['duplicate position', [published, published], badOrder],
+  ['gap', [{ ...published, serviceIndex: 2 }], gap],
+  ['gap after the first insert', [valid, third], gap],
+  ['dispositionChainHash', [published], 'service-evaluated-command-invalid'],
+  ['model', [{ ...published, operations: [unknown] }], badModel],
+  ['model version', [{ ...published, operations: [upgraded] }], badModel],
+  ['model body', [{ ...published, operations: [create] }], badOperations],
+  ['failure with operations', [rejected], badOperations],
+  ['duplicate', [{ ...published, operations: [early, early] }], badOperations],
+  ['reversed', [{ ...published, operations: [later, early] }], badOperations],
+  ['external name', [{ ...published, operations: [unbound] }], badBinding],
+  ['external version', [{ ...published, operations: [newer] }], badBinding],
+] as const)(
+  'refuses invalid publication %s without advancing history',
+  async (_, commands, code) => {
+    const { result } = await history.appendEvaluatedCommands({ commands });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    await runInDurableObject(history, ({ db, schema }) => {
+      expect(db.select().from(schema.commands).all()).toEqual([]);
+    });
+    const page = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+    expect(page.result).toEqual({
+      _tag: 'Success',
+      success: { rows: [], lastIndex: 0 },
+    });
+  },
+);
+
+const models = { reservation, item: itemV1 };
+const { definition } = makeResourceDbConfig({ models });
+const metadata = { version: 1, createdAt: new Date(0), updatedAt: new Date(0) };
+const id = (n: number): `itm_${string}` => `itm_${String(n).padStart(2, '0')}`;
+const live = (n: number, lastIndex = 90, label = String(n)) => ({
+  lastIndex,
+  modelName: 'item',
+  resourceId: id(n),
+  deleted: false as const,
+  resource: JSON.stringify({
+    id: id(n),
     modelName: 'item',
-    resourceId: id(n),
-    deleted: false as const,
-    resource: JSON.stringify({
-      id: id(n),
-      modelName: 'item',
-      version: 1,
-      createdAt: new Date(0),
-      updatedAt: new Date(0),
-      label,
-      parentId: n === 0 ? id(64) : null,
-    }),
+    ...metadata,
+    label,
+    parentId: n === 0 ? id(64) : null,
+  }),
+});
+
+it.each([
+  ['branch-model-missing', { modelName: 'unknown' }],
+  ['branch-resource-invalid', { resourceId: id(3) }],
+] as const)('rolls back staged rows on %s', async (code, changed) => {
+  await runInDurableObject(repo, ({ db, schema }) => {
+    const position = schema.materializationHead.serviceIndex;
+    const page = {
+      rows: [live(1), { ...live(2), ...changed }],
+      checkpoint: null,
+    };
+    expect(() =>
+      importBranchPage(db, models, null, page, position),
+    ).toThrowError(expect.objectContaining({ code }));
+    expect(readBranchImport(db).cursor).toBeNull();
   });
+  expect(await readMaterialization()).toEqual(empty);
+});
+
+// 1. Interrupt staging. 2. Install the final page. 3. Read back the tail.
+it('resumes a split command page and installs its final resource identities and references', async () => {
+  // 1 — The dependent row arrives before its parent.
   const first = {
     rows: Array.from({ length: 64 }, (_, i) => live(i)),
     checkpoint: null,
   };
-  await runInDurableObject(repo, ({ db, schema }) =>
-    importBranchPage(
-      db,
-      models,
-      null,
-      first,
-      schema.materializationHead.serviceIndex,
-    ),
-  );
+  await runInDurableObject(repo, ({ db, schema }) => {
+    const position = schema.materializationHead.serviceIndex;
+    importBranchPage(db, models, null, first, position);
+  });
   await evictDurableObject(repo);
   await runInDurableObject(repo, async ({ db, schema }, state) => {
     const { cursor } = readBranchImport(db);
-    expect(cursor).toEqual({
-      lastIndex: 90,
-      modelName: 'item',
-      resourceId: id(63),
-    });
+    const position = schema.materializationHead.serviceIndex;
+    const end = { lastIndex: 90, modelName: 'item', resourceId: id(63) };
+    expect(cursor).toEqual(end);
     await Effect.runPromise(provisionDb({ db, definition }));
-    // The missing parent is on the second page. A copied child's new label
-    // reuses a unique value released by a deletion, and command 105 touched no rows.
+    // 2 — Reuse a deleted label and advance past the last changed row.
     const final = {
       rows: [
         live(64),
@@ -402,11 +452,9 @@ it('resumes a split command page and installs its final resource identities and 
           deleted: false as const,
           resource: JSON.stringify({
             modelName: 'reservation',
-            version: 1,
             id: 'rsv_one',
             expiresAt: 0,
-            createdAt: new Date(0),
-            updatedAt: new Date(0),
+            ...metadata,
           }),
         },
         { ...live(1, 101), deleted: true as const, resource: null },
@@ -418,22 +466,11 @@ it('resumes a split command page and installs its final resource identities and 
         dispositionChainHash: 'a'.repeat(64),
       },
     };
-    importBranchPage(
-      db,
-      models,
-      cursor,
-      final,
-      schema.materializationHead.serviceIndex,
-    );
-    importBranchPage(
-      db,
-      models,
-      cursor,
-      final,
-      schema.materializationHead.serviceIndex,
-    );
-    expect(readBranchImport(db).checkpoint).toEqual(final.checkpoint);
-    const installed = db.select().from(items).all();
+    importBranchPage(db, models, cursor, final, position);
+    importBranchPage(db, models, cursor, final, position);
+    const progress = readBranchImport(db);
+    expect(progress.checkpoint).toEqual(final.checkpoint);
+    const installed = db.select().from(models.item.drizzleSchema).all();
     expect(installed).toHaveLength(65);
     expect(installed.find(row => row.id === id(0))).toMatchObject({
       label: '1',
@@ -443,45 +480,26 @@ it('resumes a split command page and installs its final resource identities and 
     expect(db.select().from(schema.serviceVersionChainOutbox).all()).toEqual(
       [],
     );
+    // 3 — Read the same tail across live rows and tombstones.
     const release = { ...system.services.reservations.releases[1], models };
     expect(readPage(db, release, null, 105).checkpoint).toBeNull();
     const queries = vi.spyOn(state.storage.sql, 'exec');
-    const tail = readPage(
-      db,
-      release,
-      { lastIndex: 90, modelName: 'item', resourceId: id(63) },
-      105,
+    const tail = readPage(db, release, cursor, 105);
+    expect(tail.rows).toMatchObject(
+      final.rows.map(({ resource: _resource, ...identity }) => identity),
     );
-    expect(tail.rows.map(row => [row.resourceId, row.deleted])).toEqual([
-      [id(64), false],
-      [id(65), false],
-      ['rsv_one', false],
-      [id(1), true],
-      [id(0), false],
-      [id(99), true],
-    ]);
     expect(tail.checkpoint).toEqual(final.checkpoint);
     expect(queries).toHaveBeenCalledTimes(3);
     queries.mockClear();
-    const markers = readPage(
-      db,
-      release,
-      { lastIndex: 103, modelName: 'item', resourceId: id(0) },
-      105,
-    );
-    expect(markers.rows).toMatchObject([
-      { resourceId: id(99), deleted: true, resource: null },
-    ]);
+    const changed = { lastIndex: 103, modelName: 'item', resourceId: id(0) };
+    const markers = readPage(db, release, changed, 105);
+    expect(markers.rows).toEqual([final.rows.at(-1)]);
     expect(queries).toHaveBeenCalledTimes(1);
     queries.mockClear();
-    expect(
-      readPage(
-        db,
-        release,
-        { lastIndex: 104, modelName: 'item', resourceId: id(99) },
-        105,
-      ),
-    ).toEqual({ rows: [], checkpoint: final.checkpoint });
+    expect(readPage(db, release, progress.cursor, 105)).toEqual({
+      rows: [],
+      checkpoint: final.checkpoint,
+    });
     expect(queries).toHaveBeenCalledTimes(1);
     queries.mockRestore();
   });

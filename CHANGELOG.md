@@ -1,3 +1,49 @@
+## 1.0.0-alpha.28
+
+Aggregate and Service Agent Nodes now decode pending commands when multiple wakes are due in one alarm. Each wake can see commands staged by earlier wakes before selected history arrives.
+
+## 1.0.0-alpha.27
+
+Subscribed Aggregate and Service Sessions now apply ordered changes from the Node after an initial snapshot. Live queries see the net change after pending edits replay. Calling `snapshot()` still reads the full replica.
+
+Before upgrading Connected Native, finish pending work on the previous runtime. If a replica lacks required model reference indexes, `preflightConnectedNativeStorage` reports `native-session-storage-reset-required` and leaves the files intact. Use a fresh storage directory in that case.
+
+## 1.0.0-alpha.26
+
+Change each Aggregate Actor’s `sessionAccess.check` to succeed with `void` when access is allowed. Yield `new SessionAccessDenied()` from `@zerospin/sdk` for an explicit denial and let other failures propagate.
+
+Remove dependencies on `grantId`. Register `onAggregateAccessDenied` in `makeSharedWorker` to clear application data on denial. Capture `session.getLocalStorageWriter()` before starting an upload so a late completion cannot restore cleared data. A device that stays offline through removal and regrant can resume its pending work under current access.
+
+Finish pending work on the previous runtime and run deployment preflight. The `current-aggregate-access-v1` SystemWorker layout requires empty affected backend storage. Use a fresh local `--state-dir` and browser profile to preserve the previous history.
+
+## 1.0.0-alpha.24
+
+Aggregate and Service Agent Nodes subscribe at the installed snapshot checkpoint. Alarms use the committed local view while selected changes arrive independently. A wake can run before a cancellation reaches the Node. Check the occurrence and current eligibility in the command contract at execution.
+
+This release requires the `subscribed-agent-nodes-v1` SystemWorker storage layout. Finish pending work on the previous runtime and use empty backend storage. For local development, choose a fresh `--state-dir` and browser profile to preserve the previous history. Existing backend layouts cannot be upgraded in place.
+
+## 1.0.0-alpha.23
+
+Replace each Aggregate Actor’s authorized-user list with `sessionAccess.check`. Return a stable `Date` for the verified user’s uninterrupted access period or `null` to deny access. Use a new timestamp on every regrant, including across releases. Declare exact same-Instance Aggregate releases under `sessionAccess.aggregateApis` when the check reads another Aggregate.
+
+Live queries now track equality filters on executed reads. Unrelated row changes and unchanged optimistic confirmations no longer rerun those queries.
+
+This release changes the fixed Aggregate storage layout. Run deployment preflight and use empty affected storage for the new layout. Existing layouts cannot be upgraded in place.
+
+## 1.0.0-alpha.22
+
+Aggregate Actors can declare `sessionAccess` to revoke live access across releases. The browser exposes a stable `grantId` for each uninterrupted period of access. After removal and regrant it clears the retired session and loads a fresh snapshot. Bind any application outbox to the grant.
+
+Declare the rule for the same Actor in every registered Aggregate release. This alpha changes the Aggregate runtime storage layout. Finish pending work on the old runtime and initialize fresh development storage before switching.
+
+## 1.0.0-alpha.21
+
+Fixed missing relative import extensions in Browser, React, and Devtools so Node.js can load the published ES modules during server rendering. Corrected the relative type import in Storybook’s generated declaration.
+
+## 1.0.0-alpha.20
+
+In `makeSystem`, move each Agent release from `aggregateAgents` or `serviceAgents` into its Aggregate or Service’s `agents` map alongside `releases`. Use the Agent release directly and remove its `{ releases, active }` wrapper.
+
 ## 1.0.0-alpha.19
 
 ## 1.0.0-alpha.18

@@ -3,7 +3,10 @@ import {
   OwnerReleaseSchema,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import { AggregateApiAddress } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
+import {
+  AggregateApiAddress,
+  type NamedAggregateApiAddress,
+} from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -11,6 +14,7 @@ import * as Schema from 'effect/Schema';
 import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
 import type { IEvaluatedAggregateCommand } from './AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
+import { readGrantedNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
 import type { IFanoutDelivery } from './makeFanoutQueue/makeFanoutQueue.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
 import {
@@ -106,6 +110,14 @@ export class InstanceRouter extends WorkerEntrypoint<
   Cloudflare.Env,
   IOwnerRelease
 > {
+  readNamedAggregateApi(
+    address: typeof NamedAggregateApiAddress.Type,
+    method: string,
+    input: unknown,
+  ) {
+    return readGrantedNamedAggregateApi(this.ctx.props, address, method, input);
+  }
+
   readAggregateApi(
     props: typeof AggregateApiAddress.Type,
     method: string,

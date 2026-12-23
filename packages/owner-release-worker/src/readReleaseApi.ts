@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema';
 
 interface IReleaseApiProps {
   pinnedReads: ReturnType<typeof makePinnedReads>;
+  catchup?: Effect.Effect<void, unknown> | undefined;
   release: { api: IReleaseApi; models: IAnyModels };
   db: Pick<IDb, 'query'>;
   storage: Pick<DurableObjectStorage, 'transactionSync'>;
@@ -15,7 +16,7 @@ interface IReleaseApiProps {
 
 /** Run one declared method against this materialization within its pinned read. */
 export async function readReleaseApi(
-  { release, pinnedReads, db, storage }: IReleaseApiProps,
+  { release, pinnedReads, catchup, db, storage }: IReleaseApiProps,
   name: string,
   input: unknown,
 ) {
@@ -24,8 +25,9 @@ export async function readReleaseApi(
   }
   const method = release.api[name]!;
   const args = Schema.decodeUnknownSync(method.input)(input);
-  const { result } = await pinnedReads.run(name, () =>
-    storage.transactionSync(() => {
+  const { result } = await pinnedReads.run(name, async () => {
+    if (catchup) await Effect.runPromise(catchup);
+    return storage.transactionSync(() => {
       const reader = makeContractReadDb({ db, models: release.models });
       const result = Effect.runSync(
         Effect.match(method.execute(reader, args), {
@@ -34,7 +36,7 @@ export async function readReleaseApi(
         }),
       );
       return { result };
-    }),
-  );
+    });
+  });
   return { result };
 }

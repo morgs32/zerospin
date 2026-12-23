@@ -15,7 +15,7 @@ import { Cause, Effect, Exit } from 'effect';
 import { isEqual } from 'es-toolkit';
 import { useStore } from 'zustand/react';
 
-import { SessionQueryError } from './SessionQueryError';
+import { SessionQueryError } from './SessionQueryError.js';
 
 type ILiveQuerySession<MODELS extends IAnyModels> = {
   readonly store: {
@@ -87,10 +87,10 @@ export function useLiveQuery<MODELS extends IAnyModels, KEY, A, E>(
             }),
       );
     }
-    const readDb = makeContractReadDb({ db, models });
     return makeLiveQuery({
       client: db.$client,
-      read: () => {
+      read: dependencies => {
+        const readDb = makeContractReadDb({ db, models, dependencies });
         const program =
           'key' in props ? props.query(readDb, props.key) : props.query(readDb);
         const exit = runSynchronousExit(program, Effect.runSyncExit);

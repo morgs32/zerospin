@@ -1,24 +1,20 @@
 import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import {
+  ActorError,
+  AggregateError,
+  ContractError,
   encodeError,
   matchZerospinErrorCode,
   recognizeZerospinError,
-  ContractError,
   ZerospinError,
 } from '@zerospin/error';
-import * as Effect from 'effect/Effect';
-import * as Result from 'effect/Result';
-import * as Schema from 'effect/Schema';
+import { Effect, Schema } from 'effect';
 
 const TimeoutError = ZerospinError.schema({
   code: 'test-backend-timeout',
   message: 'Backend is not responding.',
   extra: Schema.Struct({
-    timeoutMs: Schema.Number.check(
-      Schema.isFinite(),
-      Schema.isInt(),
-      Schema.isGreaterThan(0),
-    ),
+    timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
 });
 const UnavailableError = ZerospinError.schema({
@@ -26,23 +22,23 @@ const UnavailableError = ZerospinError.schema({
   message: 'No session is available.',
 });
 const FailureSchema = Schema.Union([TimeoutError, UnavailableError]);
+const wire = {
+  _tag: 'ZerospinError',
+  code: 'test-backend-timeout',
+  message: 'Backend is not responding.',
+  status: null,
+  extra: { timeoutMs: 10_000 },
+};
 
-describe('schema-backed framework errors', () => {
+describe('framework diagnostics', () => {
   it.effect(
-    'preserves typed diagnostics through construction, codecs and public encoding',
+    'round trips typed diagnostics without leaking a private cause',
     () =>
       Effect.gen(function* () {
         const failure = TimeoutError.make({
-          cause: 'private backend cause',
+          cause: 'private',
           extra: { timeoutMs: 10_000 },
         });
-        const wire = {
-          _tag: 'ZerospinError',
-          code: 'test-backend-timeout',
-          message: 'Backend is not responding.',
-          status: null,
-          extra: { timeoutMs: 10_000 },
-        };
         expect(failure.toJson()).toEqual(wire);
         expect(Schema.encodeSync(TimeoutError)(failure)).toEqual(wire);
         expect(Schema.decodeUnknownSync(TimeoutError)(wire).toJson()).toEqual(
@@ -53,104 +49,122 @@ describe('schema-backed framework errors', () => {
         if (encoded.code !== 'error-serialization-failed') {
           expectTypeOf(encoded.extra.timeoutMs).toEqualTypeOf<number>();
         }
-        expect(UnavailableError.make().extra).toBeNull();
-        expect(
-          UnavailableError.make({ message: 'Session detached.' }).message,
-        ).toBe('Session detached.');
-
-        const recognized = recognizeZerospinError(FailureSchema, encoded);
-        expect(
-          matchZerospinErrorCode({
-            failure: recognized,
-            onMatch: {
-              'test-backend-timeout': error => {
-                expectTypeOf(error.extra.timeoutMs).toEqualTypeOf<number>();
-                return error.extra.timeoutMs;
-              },
+        const matched = matchZerospinErrorCode({
+          failure: recognizeZerospinError(FailureSchema, encoded),
+          onMatch: {
+            'test-backend-timeout': error => {
+              expectTypeOf(error.extra.timeoutMs).toEqualTypeOf<number>();
+              return error.extra.timeoutMs;
             },
-            onUnknown: () => -1,
-          }),
-        ).toBe(10_000);
+          },
+          onUnknown: () => -1,
+        });
+        expect(matched).toBe(10_000);
       }),
   );
 
-  it.effect(
-    'rejects invalid diagnostics and never recognizes malformed known wire failures',
-    () =>
-      Effect.sync(() => {
-        expect(() => Reflect.apply(TimeoutError.make, undefined, [])).toThrow();
-        expect(() =>
-          Reflect.apply(TimeoutError.make, undefined, [
-            { extra: { timeoutMs: 'ten seconds' } },
-          ]),
-        ).toThrow();
-        const malformed = {
-          ...TimeoutError.make({ extra: { timeoutMs: 10_000 } }).toJson(),
-          extra: { timeoutMs: -1 },
-        };
-        expect(
-          Result.isFailure(Schema.decodeUnknownResult(TimeoutError)(malformed)),
-        ).toBe(true);
-        expect(
-          matchZerospinErrorCode({
-            failure: recognizeZerospinError(FailureSchema, malformed),
-            onMatch: { 'test-backend-timeout': () => 'recognized' },
-            onUnknown: () => 'unknown',
-          }),
-        ).toBe('unknown');
+  it('defaults missing diagnostics to null and permits a message override', () => {
+    expect(UnavailableError.make().extra).toBeNull();
+    expect(UnavailableError.make({ message: 'Detached' }).message).toBe(
+      'Detached',
+    );
+  });
+
+  it.each([
+    { args: [], issue: 'Expected object' },
+    { args: [{ extra: { timeoutMs: 'slow' } }], issue: 'timeoutMs' },
+  ])('rejects invalid diagnostic arguments $args', ({ args, issue }) => {
+    expect(() => Reflect.apply(TimeoutError.make, undefined, args)).toThrow(
+      issue,
+    );
+  });
+
+  it.each([
+    { changed: { extra: { timeoutMs: -1 } }, issue: 'timeoutMs' },
+    { changed: { scope: 'contract' }, issue: 'scope' },
+    { changed: { extra: { ...wire.extra, admin: true } }, issue: 'admin' },
+  ])('refuses malformed $issue for a known code', ({ changed, issue }) => {
+    const malformed = { ...wire, ...changed };
+    expect(() =>
+      Schema.decodeUnknownSync(TimeoutError, { onExcessProperty: 'error' })(
+        malformed,
+      ),
+    ).toThrow(issue);
+    const failure = recognizeZerospinError(FailureSchema, malformed);
+    expect(
+      matchZerospinErrorCode({
+        failure,
+        onMatch: { 'test-backend-timeout': () => true },
+        onUnknown: () => false,
       }),
+    ).toBe(false);
+  });
+
+  it.effect('strips nested private details from objects and arrays', () =>
+    Effect.gen(function* () {
+      const ContextError = ZerospinError.schema({
+        code: 'context',
+        extra: Schema.Struct({ context: Schema.Json }),
+      });
+      const nested = { cause: 'secret', stack: 'secret', detail: 'safe' };
+      const failure = ContextError.make({
+        cause: 'secret',
+        extra: { context: [nested, nested] },
+      });
+      const encoded = yield* encodeError(failure);
+      expect(encoded).toEqual({
+        _tag: 'ZerospinError',
+        code: 'context',
+        message: 'context',
+        status: null,
+        extra: { context: [{ detail: 'safe' }, { detail: 'safe' }] },
+      });
+      expect(failure.toJson()).toEqual(encoded);
+    }),
   );
 
-  it.effect(
-    'redacts framework diagnostics, rejects unsafe JSON and preserves scoped codecs',
-    () =>
+  const cycle: unknown[] = [];
+  cycle.push(cycle);
+  it.effect.each([
+    { kind: 'class instance', value: new Date(0) },
+    { kind: 'cycle', value: cycle },
+    { kind: 'nonfinite number', value: Infinity },
+  ])('withholds an unsafe $kind', ({ value }) =>
+    Effect.gen(function* () {
+      const Unsafe = ZerospinError.schema({
+        code: 'unsafe',
+        extra: Schema.Struct({ value: Schema.Unknown }),
+      });
+      expect(yield* encodeError(Unsafe.make({ extra: { value } }))).toEqual({
+        _tag: 'ZerospinError',
+        code: 'error-serialization-failed',
+        message: 'The error could not be serialized.',
+        status: null,
+        extra: null,
+      });
+    }),
+  );
+});
+
+describe('scoped errors', () => {
+  const missing = {
+    code: 'missing',
+    extra: Schema.Struct({ id: Schema.String }),
+  } as const;
+  it.effect.each([
+    { scope: 'contract', codec: ContractError.schema(missing) },
+    { scope: 'actor', codec: ActorError.schema(missing) },
+    { scope: 'aggregate', codec: AggregateError.schema(missing) },
+  ])(
+    'retains the $scope codec and rejects a missing scope',
+    ({ scope, codec }) =>
       Effect.gen(function* () {
-        const ContextError = ZerospinError.schema({
-          code: 'test-context',
-          extra: Schema.Struct({
-            context: Schema.Record(Schema.String, Schema.Json),
-          }),
-        });
-        const failure = ContextError.make({
-          cause: 'private cause',
-          extra: {
-            context: {
-              detail: 'safe',
-              nested: { cause: 'secret', stack: 'secret', detail: 'retained' },
-            },
-          },
-        });
+        const failure = codec.make({ extra: { id: 'row_one' } });
         const encoded = yield* encodeError(failure);
-        expect(encoded).toEqual({
-          _tag: 'ZerospinError',
-          code: 'test-context',
-          message: 'test-context',
-          status: null,
-          extra: {
-            context: { detail: 'safe', nested: { detail: 'retained' } },
-          },
-        });
-        expect(failure.toJson()).toEqual(encoded);
-
-        const UnsafeError = ZerospinError.schema({
-          code: 'test-unsafe',
-          extra: Schema.Struct({ value: Schema.Unknown }),
-        });
-        expect(
-          (yield* encodeError(
-            UnsafeError.make({ extra: { value: new Date() } }),
-          )).code,
-        ).toBe('error-serialization-failed');
-
-        const MissingError = ContractError.schema({
-          code: 'test-missing',
-          extra: Schema.Struct({ id: Schema.String }),
-        });
-        const scoped = MissingError.make({ extra: { id: 'row_one' } });
-        expect(yield* encodeError(scoped)).toEqual(scoped.toJson());
-        expect(
-          Schema.decodeUnknownSync(MissingError)(scoped.toJson()).scope,
-        ).toBe('contract');
+        expect(encoded).toEqual(failure.toJson());
+        const decode = Schema.decodeUnknownSync(codec);
+        expect(decode(encoded).scope).toBe(scope);
+        expect(() => decode({ ...encoded, scope: undefined })).toThrow('scope');
       }),
   );
 });

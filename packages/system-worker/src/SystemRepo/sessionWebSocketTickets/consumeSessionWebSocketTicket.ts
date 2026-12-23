@@ -12,7 +12,14 @@ import {
   type ISessionFamily,
 } from './SessionAdmissionSchema.js';
 
-/** Spend one matching-family credential before decoding or forwarding; every later failure leaves it burned. */
+/**
+ * SystemRepo.handleFetch must obtain a saved admission at most once, even if two
+ * socket upgrades present the same ticket.
+ *
+ * 1. Derive the lookup key.
+ * 2. Claim the row with a single delete.
+ * 3. Check the spent admission.
+ */
 export const consumeSessionWebSocketTicket = Effect.fn(
   'SystemRepo.consumeSessionWebSocketTicket',
 )(function* (props: {
@@ -30,9 +37,15 @@ export const consumeSessionWebSocketTicket = Effect.fn(
           : 'service-session-websocket-ticket-invalid',
       message: 'Session WebSocket ticket is invalid or expired',
     });
+
+  // 1 — Malformed input has no storage lookup. Only the digest is needed to locate
+  // the admission.
   if (!/^[A-Za-z0-9_-]{43}$/u.test(ticket)) return yield* invalid();
   const ticketHash = yield* hashSessionTicket(ticket);
   const table = systemRepoDbConfig.schema.sessionWebSocketTickets;
+
+  // 2 — DELETE RETURNING makes one caller the winner. A request on the other
+  // family’s route cannot consume this ticket.
   const row = db
     .delete(table)
     .where(
@@ -44,6 +57,9 @@ export const consumeSessionWebSocketTicket = Effect.fn(
     .returning()
     .get();
   if (row === undefined) return yield* invalid();
+
+  // 3 — An expired or unreadable row stays spent. Returning an admission requires
+  // both a live deadline and consistent family information.
   const decodedSessionWebSocketTicket = yield* Schema.decodeUnknownEffect(
     systemRepoDbConfig.tables.sessionWebSocketTickets.codec,
   )(row, { onExcessProperty: 'error' }).pipe(

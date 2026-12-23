@@ -1,7 +1,10 @@
+import { it } from '@effect/vitest';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import { expect, it, vi } from 'vitest';
+import * as Exit from 'effect/Exit';
+import * as Result from 'effect/Result';
+import { describe, expect, vi } from 'vitest';
 
 import {
   aggregateCommandProducer,
@@ -23,85 +26,132 @@ const command = {
   contractVersion: 1,
   payload: '{}',
 } as const;
+
+const source = {
+  systemId: key.systemId,
+  aggregateName: 'cart',
+  aggregateId: 'cart_1',
+};
 const position = { sourceIndex: 7, operationIndex: 0 };
-
-it('rejects invalid recorded deliveries before requesting fresh admission', async () => {
-  const db = await Effect.runPromise(
-    makeProvisionedInMemorySqljsDb({ dbConfig: serviceChainDbConfig }),
-  );
-  const source = {
-    systemId: key.systemId,
-    aggregateName: 'cart',
-    aggregateId: 'cart_1',
-  };
-  const delivery = { source, position, command };
-  const unavailable = makeZerospinError(
-    'command-admission-release-unavailable',
-  );
-  const validateFresh = vi.fn(() => Effect.fail(unavailable));
-  for (const [input, code] of [
-    [
-      { ...delivery, command: { ...command, id: 'invalid' } },
-      'service-produced-command-invalid',
-    ],
-    [
-      { ...delivery, position: { ...position, sourceIndex: 0 } },
-      'service-command-producer-invalid',
-    ],
-    [
-      { ...delivery, source: { ...source, systemId: 'other' } },
-      'service-command-producer-mismatch',
-    ],
-  ] as const) {
-    const error = await Effect.runPromise(
-      prepareRecordedServiceDelivery(
-        db,
-        key,
-        aggregateCommandProducer,
-        input,
-        validateFresh,
-      ).pipe(Effect.flip),
-    );
-    expect(error).toMatchObject({ code });
-  }
-  expect(validateFresh).not.toHaveBeenCalled();
-  const error = await Effect.runPromise(
-    prepareRecordedServiceDelivery(
-      db,
-      key,
-      aggregateCommandProducer,
-      delivery,
-      validateFresh,
-    ).pipe(Effect.flip),
-  );
-  expect(error).toBe(unavailable);
-  expect(validateFresh).toHaveBeenCalledExactlyOnceWith(command);
+const openChain = makeProvisionedInMemorySqljsDb({
+  dbConfig: serviceChainDbConfig,
 });
+const unavailable = makeZerospinError('command-admission-release-unavailable');
+const checkpoints = serviceChainDbConfig.schema.recordedCommandCheckpoints;
 
-it('skips fresh release validation when the source operation already has a mapping', async () => {
-  const db = await Effect.runPromise(
-    makeProvisionedInMemorySqljsDb({ dbConfig: serviceChainDbConfig }),
+const unsafe = Number.MAX_SAFE_INTEGER + 1;
+
+describe('Recorded Service delivery', () => {
+  it.effect.each([
+    {
+      reason: 'assigned id',
+      command: { ...command, id: 'cmd_forged' },
+      code: 'service-produced-command-invalid',
+    },
+    {
+      reason: 'wrong system',
+      source: { ...source, systemId: 'other' },
+      code: 'service-command-producer-mismatch',
+    },
+    { reason: 'empty system', source: { ...source, systemId: '' } },
+    { reason: 'empty name', source: { ...source, aggregateName: '' } },
+    { reason: 'empty id', source: { ...source, aggregateId: '' } },
+    {
+      reason: 'ambiguous producer',
+      source: { ...source, serviceName: 'cart' },
+    },
+    { reason: 'zero source', position: { ...position, sourceIndex: 0 } },
+    {
+      reason: 'fractional source',
+      position: { ...position, sourceIndex: 1.5 },
+    },
+    { reason: 'unsafe source', position: { ...position, sourceIndex: unsafe } },
+    {
+      reason: 'negative operation',
+      position: { ...position, operationIndex: -1 },
+    },
+    {
+      reason: 'fractional operation',
+      position: { ...position, operationIndex: 0.5 },
+    },
+    {
+      reason: 'unsafe operation',
+      position: { ...position, operationIndex: unsafe },
+    },
+  ])(
+    'rejects $reason before requesting fresh admission',
+    ({ reason, code = 'service-command-producer-invalid', ...change }) =>
+      Effect.gen(function* () {
+        const db = yield* openChain;
+        const validate = vi.fn(() => Effect.fail(unavailable));
+        const delivery = { source, position, command, ...change };
+        const error = yield* Effect.exit(
+          prepareRecordedServiceDelivery(
+            db,
+            key,
+            aggregateCommandProducer,
+            delivery,
+            validate,
+          ),
+        );
+        expect(Exit.findError(error), reason).toMatchObject({
+          success: { code },
+        });
+        expect(validate).not.toHaveBeenCalled();
+        expect(db.select().from(checkpoints).all()).toEqual([]);
+      }),
   );
-  const source = { systemId: key.systemId, serviceName: 'checkout' };
-  db.insert(serviceChainDbConfig.schema.recordedCommandAdmissions)
-    .values({
-      source: serviceCommandProducer.address(source),
-      ...position,
-      destinationIndex: 9,
-    })
-    .run();
-  const validateFresh = vi.fn(() =>
-    Effect.fail(makeZerospinError('command-admission-release-unavailable')),
+
+  it.effect(
+    'requires a fresh grant only until a concurrent delivery commits',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openChain;
+        const source = { systemId: key.systemId, serviceName: 'checkout' };
+        const delivery = { source, position, command };
+        const validate = vi.fn(() => Effect.fail(unavailable));
+        const error = yield* Effect.exit(
+          prepareRecordedServiceDelivery(
+            db,
+            key,
+            serviceCommandProducer,
+            delivery,
+            validate,
+          ),
+        );
+        expect(Result.getOrThrow(Exit.findError(error))).toBe(unavailable);
+        expect(validate).toHaveBeenCalledExactlyOnceWith(command);
+        expect(db.select().from(checkpoints).all()).toEqual([]);
+
+        const checkpoint = {
+          source: serviceCommandProducer.address(source),
+          ...position,
+          destinationIndex: 9,
+        };
+        validate.mockImplementationOnce(() => {
+          db.insert(checkpoints).values(checkpoint).run();
+          return Effect.fail(unavailable);
+        });
+        const raced = yield* prepareRecordedServiceDelivery(
+          db,
+          key,
+          serviceCommandProducer,
+          delivery,
+          validate,
+        );
+        expect(raced.registered).toBeUndefined();
+        expect(validate).toHaveBeenCalledTimes(2);
+        validate.mockClear();
+        const retry = yield* prepareRecordedServiceDelivery(
+          db,
+          key,
+          serviceCommandProducer,
+          delivery,
+          validate,
+        );
+        expect(retry).toEqual(raced);
+        expect(validate).not.toHaveBeenCalled();
+        expect(db.select().from(checkpoints).all()).toEqual([checkpoint]);
+      }),
   );
-  const { registered } = await Effect.runPromise(
-    prepareRecordedServiceDelivery(
-      db,
-      key,
-      serviceCommandProducer,
-      { source, position, command },
-      validateFresh,
-    ),
-  );
-  expect(registered).toBeUndefined();
-  expect(validateFresh).not.toHaveBeenCalled();
 });

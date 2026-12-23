@@ -4,8 +4,12 @@ The docs app serves the developer documentation at <https://docs.zerospin.localh
 
 ## Content ownership
 
-`content/handbook/`, `content/guides/` and `content/reference/` explain public
-concepts, application authoring and API usage. Articles require nonempty `title`
+The Handbook explains concepts and runtime journeys for application developers
+and maintainers, including ownership, durable state, handoffs and recovery.
+Guides walk through tasks. Reference describes public APIs and configuration.
+Use flat lowercase hyphenated `.md` filenames under the corresponding
+`content/handbook/`, `content/guides/` or `content/reference/` directory.
+Articles require nonempty `title`
 and `description` plus numeric `order` frontmatter; the existing sections build
 navigation automatically. Link between articles with `/handbook/...`,
 `/guides/...` and `/reference/...` routes. `/docs` redirects to the quickstart.
@@ -13,10 +17,9 @@ navigation automatically. Link between articles with `/handbook/...`,
 Start with the [quickstart](content/guides/quickstart.md),
 [session concepts](content/handbook/sessions-and-synchronization.md) or
 [authored-behavior testing](content/guides/test-authored-behavior.md).
-Implementation ownership, SQL boundaries, transport and recovery belong in
-[wiki architecture](../wiki/architecture/AuthoredSystem.md). Source-module
-READMEs under `packages/*/src/` are consolidated there and in the docs app; do not
-recreate them. Package and operational test READMEs retain their own purpose.
+Keep implementation rationale next to the code and general documentation in
+these articles. Keep package, example and test READMEs focused on local setup
+and operation. Avoid module READMEs under `packages/*/src/`.
 
 ## Development
 

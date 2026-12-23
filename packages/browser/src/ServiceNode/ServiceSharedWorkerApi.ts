@@ -8,7 +8,7 @@ import { BrowserRpc } from '../Node/BrowserRpc.ts';
 
 import { attach } from './attach/attach.ts';
 import { ready } from './ready/ready.ts';
-import type { IServiceNodeUpgradeJournal } from './recoverServiceTabJournal.ts';
+import type { IServiceTabJournal } from './recoverServiceTabJournal.ts';
 import type {
   IServiceBrowserSessionApi,
   ServiceBrowserSessionApi,
@@ -31,7 +31,7 @@ export type IServiceSharedWorkerHost = {
     getAdmission: () => Promise<ICredentialsAdmission>,
     signal: AbortSignal,
     recoveryNotice?: (error: IZerospinErrorJson) => Promise<void>,
-    journalBootstrap?: IServiceNodeUpgradeJournal,
+    journalBootstrap?: IServiceTabJournal,
   ): Promise<ServiceBrowserSessionApi>;
 };
 
@@ -56,7 +56,7 @@ export class ServiceSharedWorkerApi extends RpcTarget {
     input: unknown,
     admission: RpcStub<() => Promise<ICredentialsAdmission>>,
     recoveryNotice?: RpcStub<(error: IZerospinErrorJson) => Promise<void>>,
-    journalBootstrap?: RpcStub<IServiceNodeUpgradeJournal>,
+    journalBootstrap?: RpcStub<IServiceTabJournal>,
   ): Promise<RpcStub<IServiceBrowserSessionApi>> {
     return BrowserRpc.run(
       Schema.decodeUnknownEffect(ServiceAttachmentSchema)(input, {

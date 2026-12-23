@@ -9,6 +9,7 @@ import {
 export type INodeAuthenticationResult<Verified> =
   | { status: 'verified'; value: Verified }
   | { status: 'rejected' }
+  | { status: 'denied'; error: unknown }
   | {
       status: 'unavailable';
       reason?: ReturnType<typeof NodeCredentialsTimeoutError.make>;
@@ -30,19 +31,24 @@ export function makeNodeAuthentication<
   const { identity, verify, timeoutMs = 5000 } = props;
   type IResult = INodeAuthenticationResult<Verified>;
   const providers = new Map<object, () => Promise<Admission>>();
-  const pending = new Map<
-    object,
-    { round: AbortController; response: Promise<IResult> }
-  >();
+  const pendingReconnects = new Set<object>();
+  const rounds = new Set<AbortController>();
   let generation = 0;
   let suspended = false;
-  let controller: AbortController | undefined;
   let attempt: Promise<Verified> | undefined;
 
+  /*
+   * Reconnect an already bound Node using the providers of its live attachments.
+   * 1. Fix the expected identity and cancellation boundary for this round.
+   * 2. Race available providers with separate credential deadlines.
+   * 3. Accept the first current proof of the complete identity.
+   */
   const runAttempt = async (
     round: AbortController,
     started: number,
+    pending?: Set<object>,
   ): Promise<Verified> => {
+    // 1 — A sign-out must cancel even a round still computing its key.
     const expected = await sessionKey(identity);
     if (round.signal.aborted) {
       throw makeZerospinError('node-authentication-cancelled');
@@ -87,53 +93,58 @@ export function makeNodeAuthentication<
           );
         }
       };
+
+      // 2 — Keep timed-out calls pending until they settle. Otherwise a frozen tab
+      // could accumulate a credential request on every retry.
       for (const [attachment, getAdmission] of providers) {
-        const retained = pending.get(attachment);
-        let response =
-          retained?.round === round
-            ? retained.response
-            : retained === undefined
-              ? undefined
-              : Promise.resolve<IResult>({ status: 'unavailable' });
-        if (response === undefined) {
-          const completion = Promise.withResolvers<IResult>();
-          response = completion.promise;
-          let expired = false;
-          const timer = setTimeout(() => {
-            timers.delete(timer);
-            expired = true;
-            completion.resolve({
-              status: 'unavailable',
-              reason: NodeCredentialsTimeoutError.make({
-                extra: { timeoutMs },
-              }),
-            });
-          }, timeoutMs);
-          timers.add(timer);
-          const work = Promise.resolve()
-            .then(getAdmission)
-            .then<IResult>(admission => {
-              clearTimeout(timer);
-              timers.delete(timer);
-              return expired || round.signal.aborted
-                ? { status: 'unavailable' }
-                : verify(admission, round.signal);
-            })
-            .catch((error): IResult => ({ status: 'failed', error }));
-          const entry = { round, response };
-          pending.set(attachment, entry);
-          void work.then(result => {
+        if (pending?.has(attachment)) {
+          unavailable();
+          continue;
+        }
+        pending?.add(attachment);
+        const completion = Promise.withResolvers<IResult>();
+        let expired = false;
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          expired = true;
+          completion.resolve({
+            status: 'unavailable',
+            reason: NodeCredentialsTimeoutError.make({
+              extra: { timeoutMs },
+            }),
+          });
+        }, timeoutMs);
+        timers.add(timer);
+        const work = Promise.resolve()
+          .then(getAdmission)
+          .then<IResult>(admission => {
             clearTimeout(timer);
             timers.delete(timer);
-            completion.resolve(result);
-            if (pending.get(attachment) === entry) pending.delete(attachment);
-          });
-        }
-        void response
+            return expired || round.signal.aborted
+              ? { status: 'unavailable' }
+              : verify(admission, round.signal);
+          })
+          .catch((error): IResult => ({ status: 'failed', error }));
+        void work.then(result => {
+          clearTimeout(timer);
+          timers.delete(timer);
+          completion.resolve(result);
+          pending?.delete(attachment);
+        });
+
+        // 3 — An attachment may leave while the verified identity is being hashed.
+        // Recheck both provider membership and generation after that wait.
+        void completion.promise
           .then(async result => {
             if (settled || started !== generation) return;
             if (!providers.has(attachment)) {
               unavailable();
+              return;
+            }
+            // Only verify can report a bound Actor decision. A credential callback
+            // that throws the same error code is still just a failed provider.
+            if (result.status === 'denied') {
+              fail(result.error);
               return;
             }
             if (result.status === 'verified') {
@@ -185,23 +196,37 @@ export function makeNodeAuthentication<
       }
       if (attempt !== undefined) return attempt;
       const round = new AbortController();
-      controller = round;
-      const current = runAttempt(round, generation);
+      rounds.add(round);
+      const current = runAttempt(round, generation, pendingReconnects);
       attempt = current;
       void current
         .finally(() => {
-          if (attempt === current) {
-            attempt = undefined;
-            controller = undefined;
-          }
+          rounds.delete(round);
+          if (attempt === current) attempt = undefined;
         })
         .catch(() => undefined);
       return current;
     },
+    async authenticateFresh(signal: AbortSignal) {
+      if (suspended) throw makeZerospinError('node-signed-out');
+      // A pending reconnect or disposal can predate revocation or repair.
+      // This caller needs an Actor decision made after its own check began.
+      const round = new AbortController();
+      const cancel = () => round.abort();
+      signal.addEventListener('abort', cancel, { once: true });
+      if (signal.aborted) cancel();
+      rounds.add(round);
+      try {
+        return await runAttempt(round, generation);
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        rounds.delete(round);
+      }
+    },
     clear() {
       suspended = true;
       generation += 1;
-      controller?.abort();
+      for (const round of rounds) round.abort();
       attempt = undefined;
     },
     async resume(resumedIdentity: unknown) {

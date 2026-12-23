@@ -18,7 +18,7 @@ or `serviceNodeDatabase` declaration. Each step must preserve original command
 identity, binding, meaning, order and producer progress. Run it locally under
 the Node lease and commit it with its migration record. If an older format has
 an outstanding prerequisite the new reader cannot honor, keep the original
-and report the blocker. [Offline migration policy](wiki/adrs/027-connected-browser-node-storage-upgrades.md)
+and report the blocker. [Connected storage](docs/content/reference/browser.md#connected-browser-storage-upgrades)
 
 Other changed fixed schemas continue to require empty affected storage unless
 a supported upgrade path is explicitly approved. Storage resets always require
@@ -30,7 +30,10 @@ candidate against retained declarations and the source storage expected by any
 migration using a read-only preflight. A rejection must report the conflict
 while the serving Worker and its storage stay usable. Run this check before
 DDL, ledger writes, catalog changes, or any candidate activation that can
-perform them. See [deployment preflight](wiki/patterns/system-worker/repo-lifecycle.md#check-deployment-compatibility-before-writes).
+perform them. Check both the retained catalog and physical layouts, including
+a declared owner that can open its first Chain during rollout. Recheck the
+reviewed source under the write guard. A reset is a separate decision.
+[Deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout)
 
 ## Zerospin parallel models
 
@@ -67,9 +70,8 @@ See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-mo
 
 - Name every authored TypeScript type alias and interface with `I` followed by a PascalCase name, such as `IPaymentsSession`. This includes local types, component props, inference helpers, type predicates, and test/story types. Preserve names required by external declaration merging and leave generated or third-party declarations unchanged. Generic type parameters, classes, and runtime values are not type aliases or interfaces.
 
-- ADRs exist for context and documentation, not as immutable design constraints. Reconsider their decisions from first principles when examining the architecture, and update or supersede them when the agreed design changes. Never preserve a design solely because an old ADR describes it.
-
-- In testing, always prefer concision over comprehensiveness: use the smallest set of meaningful tests that proves the required behavior and failure paths, rather than exhaustive coverage.
+- Keep [tests and fixtures concise](tests/README.md#choosing-recovery-cases). Use representative successes and failures for ordinary behavior. Cover every independent identity, authorization and data integrity guard and meaningful boundary. Check exact refusals and the absence of forbidden side effects.
+- Test shared behavior once at its owner. Keep distinct implementations, runtime wiring and failure windows independently runnable. Use named tables for inputs with the same actions and expectations. Keep a sequence together when later steps depend on earlier state. Share setup, fault controls and reads. Keep command creation, actions, fault timing and assertions visible in the test. Use deterministic barriers for races.
 
 - Method profiles (`*.profiles.ts`) contain exactly one representative success profile and one representative rejection profile when those outcomes exist. Keep canonical declarations, seed rows, and lazy setup returning the invocation in that file. Capture with `profileUtils.capture` and put outcome/span-tree inline snapshots in the sibling `*.profiles.spec.ts`. Captures retain the native Exit and Effect failure stacks; successful spans do not promise authored source fields. Use `--mode profile` for bounded, redacted argument/result snapshots. Do not catalogue every error code or input permutation.
 
@@ -93,11 +95,19 @@ See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-mo
 
 - When weighing a smaller change against a clearer data model or architecture, **always prioritize the clearer data model or architecture**.
 
-- Use `$use-morgs32-wiki-patterns` and the [local index](./wiki/patterns/index.md); local rules take precedence. Follow [scoped execution](../home/skills/use-morgs32-wiki-patterns/references/patterns/tooling/scoped-execution.md), reusing relevant context.
-- Use `$implement` for approved work and unfinished verification. Be concise and explicit about uncertainty; distinguish current code from intended architecture.
-- Resolve unsettled design choices through [grill-me](../home/skills/grill-me/SKILL.md); do not re-approve settled decisions. Record agreed work in Linear team MOR, keep domain terms in `wiki/glossary.md`, and record only qualifying decisions in `wiki/adrs/`.
-- Never add `ALLOWED_CAST` without explicit user authorization; ask if a necessary cast requires it.
-- Use `$to-spec` for the canonical Linear issue, `$to-tickets` for sub-issues, and `$implement` for verified completion. Keep wiki plans as historical records. Follow [to-spec](../home/skills/to-spec/SKILL.md#document-conventions) for repository document conventions, and [handoff](../home/skills/handoff/SKILL.md#destination-and-lifecycle) for handoffs. Keep governing ADRs in `wiki/adrs/`; mark a replaced ADR **Superseded** and link its successor. Move it to `wiki/archive/adrs/` only when it no longer governs anything and archival is wanted.
+- Use `$use-morgs32-wiki-patterns` and [scoped execution](../home/skills/use-morgs32-wiki-patterns/references/patterns/tooling/scoped-execution.md). These local rules take precedence.
+- Use `$grill-with-docs` for unsettled design questions. Keep proposals and their reasoning in conversation. Use `$to-spec` for agreed work in Linear team MOR, `$to-tickets` for slices and `$handoff` for a new thread. Keep verification with the issue or in chat for ad hoc work.
+- Use `$implement` for approved work, including cleanup and verification. Never add `ALLOWED_CAST` without explicit user authorization.
+
+## Runtime conventions
+
+- Name the exact owner, key fields and source of each identity. Distinguish authenticated facts from caller selections. Use separate Aggregate and Service methods. Keep the complete encoded command and provenance at boundaries where they are required.
+- Put one concrete versioned declaration or session definition in its own module. Keep versioned imports, name registry keys explicitly and list models at each use site. Build upgrades before `makeSystem` finalizes lineage. Resolve commands and models from the addressed release. Never merge unrelated registries to satisfy a lookup.
+- Decode unknown input once at each receiving boundary before side effects. Keep internal methods typed. Use `mapParseError` for schema failures. Declare capability methods with `rpcMethod` in same-named folders and expose them with `makeRpcApi`. Bind authenticated context through `Initialized`. Keep gateway and receiver documentation in sync. See [the Aggregate query boundary](packages/system-worker/src/SystemApi/executeAggregateQuery/executeAggregateQuery.ts).
+- Keep tracing at the named operation. Return the method's declared envelope for domain outcomes. Handle transport failure separately. In Ink commands let [ProcedureStepError](packages/cli/src/ProcedureStep/ProcedureStepError.tsx) set the exit code and [ProcedureNextStep](packages/cli/src/ProcedureStep/ProcedureNextStep.ts) render the next step only on success.
+- Keep physical names in the owner’s name codec. Resolve stubs via the Repo’s lookup. Persist the exact prefixed name where delivery requires it. Define each database config once and use table-owned codecs for storage. Never store canonical byte copies in SQL or replace them with a fingerprint without examining the reader and the invariant. Use [the admission transaction](packages/system-worker/src/AggregateChain/admitFromAggregateNode/admitFromAggregateNode.ts) for producer progress.
+- Read directly from the database. Use `makeTx` for writes that must commit together and `withSavepoint` for partial rollback. Keep network work outside synchronous transactions. Append immutable migrations with their expected source tables. Preserve the [activation and recovery order](docs/content/handbook/system-runtime.md).
+- Arm recovery through `repoAlarms.commitWithRecovery` before producing durable work. Attach drains to the Repo's recovery registry and Agent deadlines to its wake registry. A retry must keep the exact unacknowledged work. Keep cooldowns in memory and derive remaining work from stored progress.
 
 ## Existing local development URLs
 
@@ -119,24 +129,28 @@ See each example’s `AGENTS.md` for its development URLs and sign-in routes.
 
 ## Documentation ownership
 
-- The docs app's `docs/content/{handbook,guides,reference}/` owns developer concepts, public API usage and examples. Extend its existing sections and navigation.
-- `wiki/architecture/` owns runtime workflows, component ownership, transactions, retained history, delivery and recovery, including all system-worker internals. Source comments retain local implementation reasoning.
-- Do not create `packages/*/src/**/README.md`. Consolidate source-module explanations in the docs app or architecture. Keep package-purpose, example and operational test READMEs in their existing roles.
-- Plans, handoffs, ADRs and dated reviews retain status, decisions and historical evidence. Repair live documentation links; use commit-pinned source links when historical meaning depends on removed documentation.
+- The [docs app](docs/README.md) serves application developers and maintainers. Explain architecture, vocabulary, guarantees, handoffs and recovery once in the Handbook. Put tasks in Guides and public APIs and configuration in Reference.
+- Update affected articles and links during implementation. Use `$annotate` for local ordering, rationale and transaction boundaries. Verify against current source and tests. Keep private material, issue history and speculative designs out of published docs.
+- Keep package, example and test READMEs focused on their distinct operational purpose. Do not create source-module READMEs.
 
 ## Ideal method shape
 
-**This is the best method shape we can hope for: simple, tidy, compact, and readable from top to bottom. Strive toward it in all our methods.** Establish the inputs, call focused procedures in a clear order, and return the result:
+Make the sequence easy to follow from top to bottom. For example,
+[`makeSystem`](packages/core/src/system/make/makeSystem/makeSystem.ts)
+checks the complete composition before it finalizes any contract lineage.
+Its validation steps read in order.
 
 ```ts
 const system = decodeSystemProps(props);
+validateDeclarationMetadata(system);
 validateReleaseRegistries(system);
-validateContractRegistries(system);
-validateMappedContracts(system);
+validateAggregateContractVersions(system);
+validateServiceContractVersions(system);
+validateCommandOperations(system);
+validatePinnedApiReads(system);
 validateActorVersions(system);
 validateServiceModelOwnership(system);
-validateAgentSessionReleases(system);
-return system;
+validateAgentReleases(system);
 ```
 
 Let the parent method read as a short list of named domain steps. Each called procedure should own a cohesive responsibility, with a name that makes its work obvious. Keep transaction boundaries and required sequencing intact. This is an ideal worth striving toward, not a line-count quota: extract meaningful work, avoid forwarding wrappers, and keep simple operations inline when that is clearer.

@@ -13,13 +13,23 @@ import {
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 
-/** Retain the original outcome with complete pending command deliveries and external requests atomically. */
+/**
+ * AggregateChain acknowledges finalizeCommandOutbox here. AggregateVersionChain
+ * retains complete release output independently of this original outcome.
+ *
+ * 1. Check the single reply against the admitted command.
+ * 2. Resolve retries and require the next finalized position.
+ * 3. Validate the result and operation order.
+ * 4. Advance the prefix and enqueue outgoing work together.
+ */
 export function recordOriginalCommandOutcomeTx(
   db: IDb,
   indices: readonly number[],
   evaluatedCommands: readonly IEvaluatedAggregateCommand[],
   key: { aggregateId: string; aggregateName: string },
 ) {
+  // 1 — Compare the entire input, including provenance. A matching position
+  // alone cannot authorize work from another command.
   const decodedEvaluatedCommands = Schema.decodeUnknownSync(
     Schema.Array(Schema.toType(EvaluatedAggregateCommandSchema)),
   )(evaluatedCommands, { onExcessProperty: 'error' });
@@ -65,6 +75,9 @@ export function recordOriginalCommandOutcomeTx(
     if (!isEqual(admittedInput, evaluatedInput)) {
       throw makeZerospinError('aggregate-original-receipt-identity-mismatch');
     }
+
+    // 2 — Delivery may already have consumed pending work. Recreating it
+    // on an equal outcome could dispatch the same operation twice.
     if (originalOutcome !== null) {
       if (!isEqual(originalOutcome, command.outcome)) {
         throw makeZerospinError('aggregate-original-output-mismatch');
@@ -74,6 +87,9 @@ export function recordOriginalCommandOutcomeTx(
     if (progress.finalizedThroughIndex !== command.aggregateIndex - 1) {
       throw makeZerospinError('aggregate-original-predecessor-pending');
     }
+
+    // 3 — A rejected command cannot emit work. Successful operations keep
+    // their authored positions across model writes and deliveries.
     if (
       command.payload === null &&
       (input.payloadFailure === undefined ||
@@ -98,6 +114,9 @@ export function recordOriginalCommandOutcomeTx(
       }
       previous = operation.operationIndex;
     }
+
+    // 4 — Replay can see this outcome as soon as the transaction commits.
+    // The command and external queues must then own every pending operation.
     tx.update(commands)
       .set({
         outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(

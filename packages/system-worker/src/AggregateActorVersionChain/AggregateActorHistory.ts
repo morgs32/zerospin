@@ -132,6 +132,7 @@ const initializeActorCheckpoint = makeTx(
 
 /** Actor history owns archival and fixed-prefix reads; sockets retain only admission state. */
 export class AggregateActorHistory {
+  readonly #commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   readonly db: IDb;
   readonly key: IAggregateActorHistoryKey;
   readonly archiveFanout: IFanoutDeliveryQueue<
@@ -147,6 +148,7 @@ export class AggregateActorHistory {
     managedRuntime: ManagedRuntime.ManagedRuntime<never, unknown>;
     background: (promise: Promise<unknown>) => void;
   }) {
+    this.#commitWithRecovery = props.recoveryRegistry.commitWithRecovery;
     this.db = props.db;
     this.key = props.key;
     this.archiveFanout = makeArchiveFanoutQueue({
@@ -163,6 +165,7 @@ export class AggregateActorHistory {
       },
       subscriberIndexColumn:
         archiveFanoutSubscribers.acknowledgedAggregateIndex,
+      readTip: () => this.readHead().aggregateIndex,
       readPage: page =>
         Effect.sync(() => {
           const head = this.readHead().aggregateIndex;
@@ -189,6 +192,8 @@ export class AggregateActorHistory {
             lastIndex: head,
           };
         }),
+      // Only the Archive acknowledgement permits moving both halves of this
+      // prefix out of local storage. A browser cursor says nothing about it.
       acknowledge: (tx, _identity, through) => {
         tx.delete(commandResolutions)
           .where(lte(commandResolutions.aggregateIndex, through))
@@ -290,6 +295,14 @@ export class AggregateActorHistory {
     });
   }
 
+  /*
+   * The archive fanout cursor covers a page only after every participating
+   * Archive has retained its public commands and private resolutions.
+   *
+   * 1. Send the portion in the current Archive range.
+   * 2. On capacity refusal, establish the next range.
+   * 3. Advance within the page after acknowledgement.
+   */
   #deliver(
     delivery: IFanoutDelivery<IAggregateExposedPublication>,
   ): Effect.Effect<void, IAggregateActorHistoryError> {
@@ -301,6 +314,7 @@ export class AggregateActorHistory {
       }
       let remaining = delivery.rows;
       while (remaining.length > 0) {
+        // 1 — A retry may already have recorded a split for this page.
         const first = remaining[0]!;
         const range = this.#range(first.aggregateIndex);
         const commands = remaining.filter(
@@ -315,6 +329,8 @@ export class AggregateActorHistory {
           if (result.failure.code !== 'aggregate-actor-version-archive-full') {
             return yield* Effect.fail(result.failure);
           }
+
+          // 2 — Trust only a validated Archive head. Retry the same rows across the split.
           const { lastAggregateIndex } = yield* Schema.decodeUnknownEffect(
             Schema.Struct({
               lastAggregateIndex: Schema.Number.check(
@@ -346,6 +362,8 @@ export class AggregateActorHistory {
           );
           continue;
         }
+
+        // 3 — An interruption before the full page returns repeats its earlier pairs.
         remaining = remaining.slice(commands.length);
       }
     });
@@ -515,6 +533,14 @@ export class AggregateActorHistory {
     });
   }
 
+  /*
+   * Prove how many of this Node's pushes have results in the captured
+   * Aggregate prefix. A public checkpoint alone cannot establish progress.
+   *
+   * 1. Check the requested bound and Actor release.
+   * 2. Capture the local suffix before reading Archives.
+   * 3. Prove ownership and continuity across all fragments.
+   */
   getResolvedThrough(
     props: IAggregateResolutionRequest & {
       actorName: string;
@@ -522,6 +548,7 @@ export class AggregateActorHistory {
     },
   ): Effect.Effect<number, IAggregateActorHistoryError> {
     return Effect.gen({ self: this }, function* () {
+      // 1 — The import establishes the earliest resumable position.
       const first = this.#firstCheckpoint();
       if (
         !Number.isSafeInteger(props.throughAggregateIndex) ||
@@ -538,6 +565,8 @@ export class AggregateActorHistory {
       }
       const archivedThrough = this.#archivedThrough();
       const ranges = this.#ranges();
+
+      // 2 — Pruning can move rows while Archive RPCs are outstanding.
       const local = readLocalAggregateResolutionSummary(
         this.db,
         props,
@@ -563,6 +592,8 @@ export class AggregateActorHistory {
           ).pipe(Effect.flatMap(readRpcEnvelope)),
         );
       }
+
+      // 3 — A maximum push index can hide duplicates, gaps or another session’s results.
       fragments.push(local);
       if (fragments.some(fragment => fragment.mismatches > 0)) {
         return yield* makeZerospinError('node-recovery-caller-mismatch');
@@ -583,11 +614,20 @@ export class AggregateActorHistory {
     });
   }
 
+  /*
+   * Publish the bound projection's frozen output to Aggregate Actor history.
+   * Only freshly retained positions are eligible for live delivery.
+   *
+   * 1. Validate the source and ordered publications.
+   * 2. Append the contiguous suffix and its head together.
+   * 3. Return only fresh broadcasts to AggregateSessionChain.
+   */
   appendExposedCommands(props: {
     sourceKey: IAggregateProjectionKey;
     commands: readonly unknown[];
   }) {
     return Effect.gen({ self: this }, function* () {
+      // 1 — A projection cannot publish before its first resumable checkpoint.
       if (
         this.db
           .select()
@@ -614,7 +654,8 @@ export class AggregateActorHistory {
         }
         previous = command.aggregateIndex;
       }
-      yield* this.archiveFanout.producerLease;
+
+      // 2 — Only unarchived rows count against capacity. Covered retries need no Archive read.
       const fresh = yield* Effect.try({
         try: () =>
           this.db.transaction(tx => {
@@ -654,7 +695,9 @@ export class AggregateActorHistory {
           }),
         catch: error =>
           ensureZerospinError({ code: 'exposed-command-append-failed', error }),
-      });
+      }).pipe(this.#commitWithRecovery);
+
+      // 3 — A lost acknowledgement must not trigger a second broadcast.
       return fresh.map(publication => ({
         output: makeAggregateExposedCommand({
           ...publication,
@@ -662,9 +705,6 @@ export class AggregateActorHistory {
         }),
         commandResolution: publication.commandResolution,
       }));
-    }).pipe(
-      Effect.scoped,
-      Effect.ensuring(this.archiveFanout.wake().pipe(Effect.exit)),
-    );
+    });
   }
 }

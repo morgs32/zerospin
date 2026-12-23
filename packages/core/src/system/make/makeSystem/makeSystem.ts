@@ -4,9 +4,7 @@ import { mapValues } from 'es-toolkit';
 import type { IAggregateReleaseIdentity } from '../../../aggregate/types.ts';
 import { finalizeContractLineage } from '../../../contracts/make/constructContractRelease.ts';
 import type {
-  IAggregateAgents,
   IAggregateRegistryEntry,
-  IServiceAgents,
   IServiceRegistryEntry,
   ISystem,
 } from '../../types.ts';
@@ -44,8 +42,6 @@ export function makeSystem<
   SYSTEM_NAME extends string,
   const AGGREGATES extends Record<string, IAggregateRegistryEntry>,
   const SERVICES extends Record<string, IServiceRegistryEntry> = {},
-  const AGGREGATE_AGENT_NODES extends IAggregateAgents = {},
-  const SERVICE_AGENT_NODES extends IServiceAgents = {},
 >(props: {
   name: SYSTEM_NAME;
   aggregates: AGGREGATES & {
@@ -55,7 +51,15 @@ export function makeSystem<
         AGGREGATES[N]['releases'],
         NoInfer<SERVICES>
       >;
-    } & Record<Exclude<keyof AGGREGATES[N], 'releases'>, never>;
+      agents?: ICheckedAgentGrants<
+        NoInfer<AGGREGATES[N]>,
+        { aggregateName: N },
+        'aggregateVersion'
+      >;
+    } & Record<
+      Exclude<keyof AGGREGATES[N], keyof IAggregateRegistryEntry>,
+      never
+    >;
   };
   services?: SERVICES & {
     [N in keyof NoInfer<AGGREGATES> as string extends N ? never : N]?: never;
@@ -70,38 +74,42 @@ export function makeSystem<
           version: V extends number ? V : never;
         };
       };
-    } & Record<Exclude<keyof SERVICES[N], 'releases'>, never>;
+      agents?: ICheckedAgentGrants<
+        NoInfer<SERVICES[N]>,
+        { serviceName: N },
+        'serviceVersion'
+      >;
+    } & Record<Exclude<keyof SERVICES[N], keyof IServiceRegistryEntry>, never>;
   };
-  aggregateAgents?: AGGREGATE_AGENT_NODES &
-    ICheckedAgentGrants<
-      NoInfer<AGGREGATE_AGENT_NODES>,
-      NoInfer<AGGREGATES>,
-      'aggregateVersion'
-    >;
-  serviceAgents?: SERVICE_AGENT_NODES &
-    ICheckedAgentGrants<
-      NoInfer<SERVICE_AGENT_NODES>,
-      NoInfer<SERVICES>,
-      'serviceVersion'
-    >;
-}): ISystem<
-  AGGREGATES,
-  SERVICES,
-  SYSTEM_NAME,
-  AGGREGATE_AGENT_NODES,
-  SERVICE_AGENT_NODES
->;
+}): ISystem<AGGREGATES, SERVICES, SYSTEM_NAME>;
+/*
+ * makeSystem validates the executable graph before makeSystemSpec projects portable
+ * facts. A failed composition must leave the author's contract lineage open for
+ * correction.
+ *
+ * 1. Resolve declarations and release identities.
+ * 2. Check operations, grants and dependencies.
+ * 3. Finalize both families' contract lineages.
+ */
 export function makeSystem(props: unknown): ISystem {
+  // 1 — Validate owner registries first so version checks use the declarations
+  // reachable from this System.
   const system = decodeSystemProps(props);
   validateDeclarationMetadata(system);
   validateReleaseRegistries(system);
   validateAggregateContractVersions(system);
   validateServiceContractVersions(system);
+
+  // 2 — A valid version in isolation can still refer to an unregistered command,
+  // read method or model in this composition.
   validateCommandOperations(system);
   validatePinnedApiReads(system);
   validateActorVersions(system);
   validateServiceModelOwnership(system);
   validateAgentReleases(system);
+
+  // 3 — Complete all checks before sealing any lineage. A later upgrade would
+  // change the codecs reachable from an already composed System.
   mapValues(system.aggregates, releases =>
     mapValues(releases.releases, release =>
       mapValues(release.contracts, finalizeContractLineage),

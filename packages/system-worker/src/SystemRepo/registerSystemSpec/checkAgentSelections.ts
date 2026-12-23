@@ -7,7 +7,7 @@ type IAgentSelections = Readonly<
   Record<string, Readonly<Record<string, { readonly agentVersion: number }>>>
 >;
 
-/** Inactive declarations never consume a version. Only registered selections count. */
+/** Retained selections prevent a removed or replaced Agent version from running again. */
 export function highestSelectedAgentVersions(
   selections: readonly IAgentSelections[],
 ) {

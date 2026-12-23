@@ -1,91 +1,152 @@
 import * as Schema from 'effect/Schema';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { makeAggregateAgentRelease } from '../src/agent/makeAggregateAgentRelease.ts';
+import { makeServiceAgentRelease } from '../src/agent/makeServiceAgentRelease.ts';
 import { defineAggregate } from '../src/aggregate/defineAggregate.ts';
 import { makeAggregateRelease } from '../src/aggregate/make/makeAggregateRelease.ts';
 import { makeQueryDbVersion } from '../src/models/make/makeQueryDbVersion.ts';
 import { defineService } from '../src/service/defineService.ts';
+import { makeServiceRelease } from '../src/service/make/makeServiceRelease.ts';
 import { makeSystem } from '../src/system/make/makeSystem/makeSystem.ts';
 import { SystemSpecBodySchema } from '../src/system/SystemSpecSchema.ts';
 
-it('requires lowercase kebab-case when declaring a System, Aggregate, Service or Agent', () => {
-  const declarations = [
-    (name: string) => makeSystem({ name, aggregates: {} }),
-    (name: string) => defineAggregate({ name }),
-    (name: string) => defineService({ name }),
-    (agentName: string) =>
-      makeAggregateAgentRelease({
-        aggregateName: 'user',
-        aggregateVersion: 1,
-        agentName,
-        agentVersion: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: {},
-      }),
-  ];
-  for (const declare of declarations) {
-    expect(() => declare('purchase-history')).not.toThrow();
-    for (const invalid of [
-      'Purchase',
-      'purchase_history',
-      '',
-      '-edge',
-      'edge-',
-      'release--1',
-    ]) {
-      expect(() => declare(invalid)).toThrow(JSON.stringify(invalid));
-    }
-  }
+const agent = {
+  agentName: 'purchases',
+  agentVersion: 2,
+  db: makeQueryDbVersion({ models: {} }),
+  selections: {},
+  contracts: {},
+} as const;
+const owner = { aggregateName: 'user', aggregateVersion: 1 } as const;
+const user = makeAggregateRelease(defineAggregate({ name: 'user' }), {
+  version: 1,
+  actors: {},
 });
+const releases = { 1: user };
+const aggregates = { user: { releases } };
+const shop = { name: 'shop', aggregates };
+const collision =
+  'The authored name user identifies both an Aggregate and a Service';
 
-it('rejects malformed registry names in portable metadata, including empty registries', () => {
-  const spec = {
-    systemName: 'shopping',
-    aggregates: {},
-    services: {},
-    aggregateAgents: {},
-    serviceAgents: {},
-  };
-  const decode = Schema.decodeUnknownSync(SystemSpecBodySchema);
-  expect(() => decode({ ...spec, systemName: 'Shopping' })).toThrow('Shopping');
-  expect(() =>
-    decode({ ...spec, aggregateAgents: { 'Bad-Owner': {} } }),
-  ).toThrow('Bad-Owner');
-});
-
-it('requires distinct Aggregate and Service registry keys, including computed keys', () => {
-  const inventory = makeAggregateRelease(
-    defineAggregate({ name: 'inventory' }),
-    {
-      version: 1,
-      actors: {},
+describe('authored names', () => {
+  it.each(['Purchase', 'purchase_history', '', '-edge', 'edge-', 'release--1'])(
+    'rejects invalid System name %j',
+    name => {
+      expect(() => makeSystem({ name, aggregates: {} })).toThrow(
+        `Expected a lowercase kebab-case name, got ${JSON.stringify(name)}`,
+      );
     },
   );
-  const aggregates = { inventory: { releases: { 1: inventory } } };
-  const services = { inventory: { releases: {} } };
-  expect(() =>
-    makeSystem({
-      name: 'shop',
-      aggregates,
-      // @ts-expect-error An authored name can belong to only one family.
-      services,
-    }),
-  ).toThrow(/inventory.*Aggregate.*Service/);
-  const dynamicName: string = inventory.name;
-  expect(() =>
-    makeSystem({
-      name: 'shop',
-      aggregates,
-      services: { [dynamicName]: services.inventory },
-    }),
-  ).toThrow(/inventory.*Aggregate.*Service/);
-  expect(
-    makeSystem({
-      name: 'shop',
+
+  const name = 'purchase-history';
+  const invalid = 'Expected a lowercase kebab-case name, got "Purchase"';
+  it('checks Aggregate names', () => {
+    expect(defineAggregate({ name }).name).toBe(name);
+    expect(() => defineAggregate({ name: 'Purchase' })).toThrow(invalid);
+  });
+  it('checks Service names', () => {
+    expect(defineService({ name }).name).toBe(name);
+    expect(() => defineService({ name: 'Purchase' })).toThrow(invalid);
+  });
+  it('checks Agent names', () => {
+    const purchases = makeAggregateAgentRelease({
+      ...agent,
+      ...owner,
+      agentName: name,
+    });
+    expect(purchases.agentName).toBe(name);
+    expect(() =>
+      makeAggregateAgentRelease({ ...agent, ...owner, agentName: 'Purchase' }),
+    ).toThrow(invalid);
+  });
+
+  it.each([
+    { systemName: 'Bad-Name' },
+    { aggregateAgents: { 'Bad-Name': {} } },
+    { serviceAgents: { 'Bad-Name': {} } },
+  ])('checks registry names even with empty metadata %j', changed => {
+    const spec = {
+      systemName: 'shop',
+      aggregates: {},
+      services: {},
+      aggregateAgents: {},
+      serviceAgents: {},
+    };
+    expect(() =>
+      Schema.decodeUnknownSync(SystemSpecBodySchema)({ ...spec, ...changed }),
+    ).toThrow('Bad-Name');
+  });
+
+  it('rejects a literal name collision during compilation and composition', () => {
+    const services = { user: { releases: {} } };
+    // @ts-expect-error An authored name can belong to only one family.
+    expect(() => makeSystem({ ...shop, services })).toThrow(collision);
+  });
+  it('rejects the same collision through a computed name', () => {
+    const name: string = user.name;
+    const services = { [name]: { releases: {} } };
+    expect(() => makeSystem({ ...shop, services })).toThrow(collision);
+  });
+  it('permits distinct names in a kebab-case System', () => {
+    const system = makeSystem({
+      name,
       aggregates,
       services: { stock: { releases: {} } },
-    }).aggregates.inventory.releases[1],
-  ).toBe(inventory);
+    });
+    expect(system.aggregates.user.releases[1]).toBe(user);
+  });
+});
+
+describe('Agent registration', () => {
+  const aggregateError =
+    'Aggregate Agent must bind its exact registered owner release';
+  it('checks the Aggregate Agent key against the declaration', () => {
+    const orders = makeAggregateAgentRelease({ ...agent, ...owner });
+    const user = { releases, agents: { orders } };
+    // @ts-expect-error The registered name must be purchases.
+    expect(() => makeSystem({ name: 'shop', aggregates: { user } })).toThrow(
+      aggregateError,
+    );
+  });
+
+  it.each([{ aggregateName: 'other' }, { aggregateVersion: 2 }] as const)(
+    'refuses an Aggregate Agent bound to %j',
+    changed => {
+      const purchases = makeAggregateAgentRelease({
+        ...agent,
+        ...owner,
+        ...changed,
+      });
+      const user = { releases, agents: { purchases } };
+      // @ts-expect-error The Agent must bind user@1.
+      expect(() => makeSystem({ name: 'shop', aggregates: { user } })).toThrow(
+        aggregateError,
+      );
+    },
+  );
+
+  const stock = makeServiceRelease(
+    { name: 'stock' },
+    { version: 1, models: {} },
+  );
+  it.each([
+    { agentName: 'other' },
+    { serviceName: 'other' },
+    { serviceVersion: 2 },
+  ] as const)('refuses a Service Agent bound to %j', changed => {
+    const purchases = makeServiceAgentRelease({
+      ...agent,
+      serviceName: 'stock',
+      serviceVersion: 1,
+      ...changed,
+    });
+    const services = {
+      stock: { releases: { 1: stock }, agents: { purchases } },
+    };
+    // @ts-expect-error Only purchases bound to stock@1 may be registered here.
+    expect(() => makeSystem({ ...shop, services })).toThrow(
+      'Service Agent must bind its exact registered owner release',
+    );
+  });
 });

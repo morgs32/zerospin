@@ -42,7 +42,14 @@ const openBranch = Effect.fn('ServiceVersionRepo.openBranch')(function* (key: {
   };
 });
 
-/** Startup holds the Repo input gate until the inherited resources and history can serve reads. */
+/**
+ * ServiceVersionRepo keeps the startup gate closed until the imported resources
+ * and inherited history share one inclusive checkpoint.
+ *
+ * 1. Resume the import from durable progress.
+ * 2. Install the history boundary.
+ * 3. Acknowledge the inherited prefix.
+ */
 export const initializeServiceBranch = Effect.fn(
   'ServiceVersionRepo.initializeServiceBranch',
 )(function* (
@@ -50,6 +57,8 @@ export const initializeServiceBranch = Effect.fn(
   storage: Pick<DurableObjectStorage, 'sync'>,
   key: { systemId: string; serviceName: string; serviceVersion: number },
 ) {
+  // 1 — Reserve the branch floor before requesting the first page. A retry
+  // can resume either the resource stream or its final checkpoint.
   const release = (yield* System).services[key.serviceName]?.releases[
     key.serviceVersion
   ];
@@ -80,6 +89,9 @@ export const initializeServiceBranch = Effect.fn(
     progress = readBranchImport(db);
   }
   const checkpoint = progress.checkpoint;
+
+  // 2 — The last resource page fixes the index and hash. ServiceVersionChain
+  // checks both against published predecessor history.
   const history = yield* getLocalServiceVersionChain({ key });
   yield* Effect.promise(() =>
     history.initializeBranchHistory({
@@ -87,6 +99,9 @@ export const initializeServiceBranch = Effect.fn(
       dispositionChainHash: checkpoint.dispositionChainHash,
     }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
+
+  // 3 — Only now may ServiceChain release its compaction floor. A lost reply
+  // repeats this acknowledgement without importing resources again.
   yield* Effect.promise(() =>
     branch.acknowledgeServiceBranch(checkpoint.caughtUpThrough),
   ).pipe(Effect.flatMap(readRpcEnvelope));

@@ -7,7 +7,7 @@ import type {
   IDevtoolsAggregateSessionEntry,
   IDevtoolsServiceSessionEntry,
 } from '../../../../types.js';
-import { useAggregateSession, useServiceSession } from '../useSession';
+import { useAggregateSession, useServiceSession } from '../useSession.js';
 
 import { makeBrowserTracePresentation } from './makeBrowserTracePresentation.js';
 import { SessionTraceInspector } from './SessionTraceInspector.js';

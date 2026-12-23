@@ -1,6 +1,7 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
 import type {
   IAggregateActorClaimsSchema,
@@ -23,6 +24,7 @@ import {
 } from './make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
 import type {
   IAggregateActorAuthorization,
+  IAggregateActorSessionAccess,
   IAnyAggregateActorRelease,
 } from './types.ts';
 
@@ -38,6 +40,7 @@ const ChangesSchema = Schema.Struct({
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(Schema.Unknown),
   contracts: Schema.optionalKey(Schema.Unknown),
+  sessionAccess: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
 });
 
@@ -61,15 +64,18 @@ export function updateAggregateActorRelease<
     PREVIOUS['authorize'],
   AUTHORIZE_REQUIREMENTS = never,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
+  const DEPENDENCIES extends IAggregateApiDependencies = {},
+  const CHANGES extends object = {},
 >(
   previous: PREVIOUS,
-  changes: {
+  changes: CHANGES & {
     version: VERSION;
     authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
     db?: DB;
     exposedModels?: MODELS;
     selections?: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS;
+    sessionAccess?: IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>;
     authorize?: AUTHORIZE &
       IAggregateActorAuthorization<
         IAggregateActorClaimsSchema<
@@ -112,6 +118,9 @@ export function updateAggregateActorRelease<
   [CREDENTIALS] extends [never]
     ? PREVIOUS['authentication']['credentialsSchema']
     : CREDENTIALS,
+  'sessionAccess' extends keyof CHANGES
+    ? DEPENDENCIES
+    : NonNullable<NonNullable<PREVIOUS['sessionAccess']>['aggregateApis']>,
   AUTHORIZE
 >;
 export function updateAggregateActorRelease(
@@ -130,6 +139,7 @@ export function updateAggregateActorRelease(
       db: actor.db,
       exposedModels: actor.exposedModels,
       authentication: actor.authentication,
+      ...(actor.sessionAccess ? { sessionAccess: actor.sessionAccess } : {}),
       authorize: actor.authorize,
       ...fields,
       selections: merge(

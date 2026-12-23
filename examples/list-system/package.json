@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "package:ios": "zerospin package --platform ios",
+    "package:ios": "node ../../packages/cli/dist/cli.js package --platform ios",
     "storybook": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless list-system.zerospin pnpm run storybook:app",
     "storybook:app": "storybook dev --host 127.0.0.1 --port $PORT --no-open --exact-port",
     "build-storybook": "storybook build --output-dir dist/storybook",
@@ -42,6 +42,9 @@
   },
   "nx": {
     "targets": {
+      "package:ios": {
+        "dependsOn": ["^lib"]
+      },
       "test:stories": {
         "dependsOn": ["^lib"]
       },

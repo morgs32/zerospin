@@ -4,7 +4,14 @@ import * as Effect from 'effect/Effect';
 
 import type { IFanoutSubscriberOptions } from './fanoutSubscriberOptions.js';
 
-/** Pull through a fixed admission destination and re-read the durable cursor after each page. */
+/**
+ * The subscriber pulls through one inclusive boundary. Its owner commits
+ * these pages through the same receive operation used by live delivery.
+ *
+ * 1. Resume from committed progress.
+ * 2. Fix the destination and page toward it.
+ * 3. Measure progress after the receiver commits.
+ */
 export const runFanoutCatchup = <
   NAME extends string,
   SOURCE_KEY extends Readonly<Record<string, string | number | undefined>>,
@@ -39,6 +46,9 @@ export const runFanoutCatchup = <
           error,
         }),
     });
+
+    // 1 — A lost reply can leave this receiver ahead of the requested prefix.
+    // It can return without opening a source capability.
     let cursor = yield* currentIndex;
     if (index !== undefined && cursor >= index) return;
     const openReplayPage = props.openReplayPage;
@@ -52,6 +62,8 @@ export const runFanoutCatchup = <
       source,
       queue =>
         Effect.gen(function* () {
+          // 2 — Use the first observed tip only when the caller omitted a bound.
+          // Later arrivals must never prolong startup.
           let destination = index;
           for (;;) {
             const requestedCursor = cursor;
@@ -85,7 +97,8 @@ export const runFanoutCatchup = <
               );
             }
 
-            // 3 — the owner serializes and durably commits both pulled and pushed rows
+            // 3 — A push may have raced the pull. Reread the durable cursor and
+            // reject missing progress instead of requesting the same page again.
             yield* receive(delivery, 'pull');
             const committed = yield* currentIndex;
             if (committed >= destination) return;

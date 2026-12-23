@@ -4,10 +4,10 @@ import type {
   IDevtoolsAggregateSessionEntry,
   IDevtoolsServiceSessionEntry,
 } from '../../../../types.js';
-import { useLiveQueryOnDb } from '../../../../useLiveQueryOnDb';
-import { useAggregateSession, useServiceSession } from '../useSession';
+import { useLiveQueryOnDb } from '../../../../useLiveQueryOnDb.js';
+import { useAggregateSession, useServiceSession } from '../useSession.js';
 
-import { sessionsDatabaseTabStyles } from './sessionsDatabaseTabStyles';
+import { sessionsDatabaseTabStyles } from './sessionsDatabaseTabStyles.js';
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -51,6 +51,24 @@ export function validatePinnedApiReads(system: ISystem) {
           }
         }
       }
+      mapValues(release.actors, actor => {
+        if (actor.kind !== 'aggregate' || !actor.sessionAccess) return;
+        mapValues(
+          actor.sessionAccess.aggregateApis ?? {},
+          (provider, alias) => {
+            if (
+              !Object.hasOwn(system.aggregates, provider.name) ||
+              system.aggregates[provider.name]?.releases[provider.version] !==
+                provider ||
+              Object.keys(provider.api).length === 0
+            ) {
+              throw new Error(
+                `${release.name}@${release.version}.${actor.name}.sessionAccess.${alias} requires the exact ${provider.name}@${provider.version} release with a declared API`,
+              );
+            }
+          },
+        );
+      });
       mapValues(release.external, contract =>
         mapValues(
           contract.external?.serviceApis ?? {},

@@ -9,6 +9,7 @@ import type { ITelemetryBatch } from '@zerospin/logger';
 import { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 
+import { restoreRpcError } from '../../Node/publicRpcError.ts';
 import type { IAggregateBrowserSessionApi } from '../AggregateBrowserSessionApi.ts';
 import type {
   AggregateAttachmentSchema,
@@ -58,7 +59,6 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
   } catch {
     /* Notification loss cannot fail attachment. */
   }
-  const journal = journalBootstrap?.dup();
   let retained = false;
   return yield* Effect.gen(function* () {
     let observer: Parameters<IAggregateSharedWorkerHost['attach']>[3];
@@ -83,13 +83,26 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
       try: () =>
         runtime.attach(
           attachment,
-          () => Promise.resolve(provider()),
+          async () => {
+            try {
+              return await Promise.resolve(provider()).catch(restoreRpcError);
+            } catch (error) {
+              // Only the authenticated Actor RPC can report a definitive denial.
+              if (
+                isZerospinError(error) &&
+                error.code === 'session-access-revoked'
+              ) {
+                throw makeZerospinError('node-credentials-unavailable');
+              }
+              throw error;
+            }
+          },
           signal,
           observer,
           notice === undefined
             ? undefined
             : error => Promise.resolve(notice(error)),
-          journal,
+          journalBootstrap,
         ),
       catch: error => {
         if (isZerospinError(error) && !('scope' in error)) return error;
@@ -110,7 +123,6 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
       try {
         provider[Symbol.dispose]();
         notice?.[Symbol.dispose]();
-        journal?.[Symbol.dispose]();
       } finally {
         connections.delete(close);
       }
@@ -126,7 +138,6 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
           try {
             provider[Symbol.dispose]();
             notice?.[Symbol.dispose]();
-            journal?.[Symbol.dispose]();
           } finally {
             releaseTelemetry?.();
           }

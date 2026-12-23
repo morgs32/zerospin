@@ -24,9 +24,6 @@ declare namespace Cloudflare {
       | 'readExternalServiceApi'
     > &
       import('@zerospin/core/systemApi/IReleaseApiGatewayRpc').IInstanceAggregateApiBinding;
-    ZEROSPIN_SERVICE_AGENT_NOTIFY?: {
-      serviceHistoryAdvanced(serviceIndex: number): Promise<void>;
-    };
     ZEROSPIN_HOSTED_DEPLOYMENT_KEY?: string;
     ZEROSPIN_SYSTEM_ID?: import('@zerospin/core/system/types').ISystemId;
     ZEROSPIN_BUILD_SHA256?: string;

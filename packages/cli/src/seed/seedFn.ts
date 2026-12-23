@@ -17,11 +17,19 @@ import { createJiti } from 'jiti';
 import { jitiAliasesFromTsconfigPaths } from '../deploy/jitiAliasesFromTsconfigPaths.js';
 import { loadConfigFn } from '../deploy/loadConfigFn.js';
 
-/** Load and run one authored seed program; each command owns its transaction and outcome. */
+/**
+ * A seed program receives the administrative API. Each command owns its transaction
+ * and outcome, so a late failure can leave earlier commands committed.
+ *
+ * 1. Load the authored program.
+ * 2. Run it with the configured capability.
+ */
 export const seedFn = Effect.fn('seedFn')(function* (props: {
   filePath: string;
   cwd?: string;
 }): Effect.fn.Return<void, IAnyError, FileSystem.FileSystem | Path.Path> {
+  // 1 — Resolve imports from the caller's project and reject a missing named seeds
+  // export before contacting the System.
   const { cwd = process.cwd(), filePath } = props;
   const { zerospinSystemUrl, zerospinSecretKey } = yield* loadConfigFn(cwd);
   const path = yield* Path.Path;
@@ -76,6 +84,9 @@ export const seedFn = Effect.fn('seedFn')(function* (props: {
           }),
     ),
   );
+
+  // 2 — Obtain SystemApi through the gateway and distinguish submission failure
+  // from an invalid module. No batch rollback spans these calls.
   const rpc = yield* getApi<ISystemGatewayRpc>(zerospinSystemUrl)(gateway =>
     gateway.getSystemApi({ zerospinSecretKey }),
   );

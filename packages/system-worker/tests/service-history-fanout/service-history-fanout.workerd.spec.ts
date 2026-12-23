@@ -10,23 +10,82 @@ import {
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
+import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
 import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import type { IServiceProjectionSubscriber } from '../../src/serviceProjection/types.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
+import { serviceVersionArchiveNameUtils } from '../../src/ServiceVersionArchive/serviceVersionArchiveName.ts';
 import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
+import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
+import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
 import config, { system } from './system.ts';
+
+const release = {
+  systemId: getInstanceSystemId(),
+  serviceName: 'reservations',
+  serviceVersion: 1,
+};
+const actor = { ...release, actorName: 'operator', actorVersion: 1 };
+const actorFor = (userId: string) =>
+  env.SERVICE_ACTOR_VERSION_REPO.getByName(
+    Effect.runSync(
+      serviceActorVersionRepoNameUtils.makeName({ ...actor, userId }),
+    ),
+  );
+let history: ReturnType<typeof env.SERVICE_VERSION_CHAIN.getByName>;
+const resources = makeDrizzleSchemaFromTable(reservation.table);
+const projection = (repo: ReturnType<typeof actorFor>) =>
+  runInDurableObject(repo, ({ db, schema }) => ({
+    resources: db.select().from(resources).all(),
+    head: db.select().from(schema.materializationHead).all(),
+  }));
+const cursors = () =>
+  runInDurableObject(history, ({ db, schema }) => {
+    const table = schema.actorVersionRepoFanoutSubscribers;
+    return db.select().from(table).orderBy(table.userId).all();
+  });
+const alarm = () =>
+  runInDurableObject(history, (_, { storage }) => storage.getAlarm());
+const pending = () =>
+  runInDurableObject(history, ({ db, schema }) =>
+    db.select().from(schema.commands).all(),
+  );
+
+type IDelivery = Parameters<IServiceProjectionSubscriber['receive']>[0];
+function interceptActorDelivery(
+  handle: (
+    userId: string,
+    delivery: IDelivery,
+    receive: IServiceProjectionSubscriber['receive'],
+  ) => ReturnType<IServiceProjectionSubscriber['receive']>,
+) {
+  const open =
+    ServiceActorVersionRepo.prototype.actorVersionRepoFanoutSubscriber;
+  vi.spyOn(
+    ServiceActorVersionRepo.prototype,
+    'actorVersionRepoFanoutSubscriber',
+  ).mockImplementation(function (this: ServiceActorVersionRepo, source) {
+    const subscriber = open.call(this, source);
+    const receive = subscriber.receive.bind(subscriber);
+    const prototype: Pick<IServiceProjectionSubscriber, 'receive'> =
+      Object.getPrototypeOf(subscriber);
+    vi.spyOn(prototype, 'receive').mockImplementation(delivery =>
+      handle(this.key.userId, delivery, receive),
+    );
+    return subscriber;
+  });
+}
 
 beforeEach(async () => {
   await reset();
@@ -36,6 +95,9 @@ beforeEach(async () => {
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
+  history = env.SERVICE_VERSION_CHAIN.getByName(
+    Effect.runSync(serviceVersionChainNameUtils.makeName(release)),
+  );
 });
 
 afterEach(async () => {
@@ -43,17 +105,21 @@ afterEach(async () => {
   await reset();
 });
 
+const agents = () =>
+  runInDurableObject(history, ({ db, schema }) => {
+    const table = schema.agentVersionRepoFanoutSubscribers;
+    return db.select().from(table).orderBy(table.agentName).all();
+  });
 it('permanently retires only the exact Agent enrollment across eviction', async () => {
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
+  const active = await agents();
   const old = { agentName: 'expired', agentVersion: 1 };
   const selected = { ...old, agentVersion: 2 };
+  const other = { ...old, agentName: 'other' };
   const checkpoint = {
     caughtUpThrough: 121,
     dispositionChainHash: 'a'.repeat(64),
   };
-  for (const agent of [old, selected]) {
+  for (const agent of [old, selected, other]) {
     expect(
       (
         await history.enrollAgentFromImportedCheckpoint({
@@ -77,12 +143,43 @@ it('permanently retires only the exact Agent enrollment across eviction', async 
     _tag: 'Failure',
     failure: { code: 'fanout-subscriber-unavailable' },
   });
-  await runInDurableObject(history, ({ db, schema }) => {
-    expect(
-      db.select().from(schema.agentVersionRepoFanoutSubscribers).all(),
-    ).toEqual([{ ...selected, acknowledgedServiceIndex: 121 }]);
-  });
+  expect(await agents()).toEqual([
+    { ...selected, acknowledgedServiceIndex: 121 },
+    { ...other, acknowledgedServiceIndex: 121 },
+    ...active,
+  ]);
 });
+
+it.each([{ agentVersion: 0 }, { agentName: '' }, { serviceVersion: 2 }])(
+  'refuses a malformed Agent key %j before enrollment or retirement',
+  async change => {
+    const active = await agents();
+    const agent = { agentName: 'expired', agentVersion: 1, ...change };
+    expect(
+      (
+        await history.enrollAgentFromImportedCheckpoint({
+          ...agent,
+          checkpoint: {
+            caughtUpThrough: 0,
+            dispositionChainHash: genesisDispositionChainHash(),
+          },
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'fanout-subscriber-index-invalid' },
+    });
+    expect((await history.retireAgentSubscription(agent)).result).toMatchObject(
+      { _tag: 'Failure', failure: { code: 'repo-key-encode-failed' } },
+    );
+    expect(await agents()).toEqual(active);
+    await runInDurableObject(history, ({ db, schema }) => {
+      expect(db.select().from(schema.retiredAgentSubscriptions).all()).toEqual(
+        [],
+      );
+    });
+  },
+);
 
 it('restricts the Instance router to the bound release', async () => {
   const agent = { agentName: 'expired', agentVersion: 1 };
@@ -104,16 +201,46 @@ it('restricts the Instance router to the bound release', async () => {
   ).rejects.toThrow('Expected a bound Aggregate release');
 });
 
+const enrollment = {
+  actorName: 'operator',
+  actorVersion: 1,
+  userId: 'imported',
+  checkpoint: { caughtUpThrough: 246, dispositionChainHash: 'a'.repeat(64) },
+};
+it.each([{ actorName: 'unknown' }, { actorVersion: 2 }])(
+  'refuses an undeclared imported Actor %j',
+  async change => {
+    const { result } = await history.enrollActorFromImportedCheckpoint({
+      ...enrollment,
+      ...change,
+    });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'actor-version-unsupported' },
+    });
+    expect(await cursors()).toEqual([]);
+  },
+);
+it.each([
+  { caughtUpThrough: -1 },
+  { caughtUpThrough: 0.5 },
+  { caughtUpThrough: Number.MAX_SAFE_INTEGER },
+  { dispositionChainHash: 'a'.repeat(63) },
+  { dispositionChainHash: 'x'.repeat(64) },
+])('refuses an invalid imported checkpoint %j', async change => {
+  const checkpoint = { ...enrollment.checkpoint, ...change };
+  const { result } = await history.enrollActorFromImportedCheckpoint({
+    ...enrollment,
+    checkpoint,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'fanout-subscriber-index-invalid' },
+  });
+  expect(await cursors()).toEqual([]);
+});
+
 it('enrolls an imported actor ahead of publication without advancing Archive retention', async () => {
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
-  const enrollment = {
-    actorName: 'operator',
-    actorVersion: 1,
-    userId: 'imported',
-    checkpoint: { caughtUpThrough: 246, dispositionChainHash: 'a'.repeat(64) },
-  };
   expect(
     (await history.enrollActorFromImportedCheckpoint(enrollment)).result._tag,
   ).toBe('Success');
@@ -131,70 +258,34 @@ it('enrolls an imported actor ahead of publication without advancing Archive ret
 });
 
 it('retains history while subscribers acknowledge independently and a committed projection reply is lost', async () => {
-  const key = {
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-    serviceVersion: 1,
-  };
-  const actor = { ...key, actorName: 'operator', actorVersion: 1 };
-  let history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
-  const slow = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({
-        ...actor,
-        userId: 'slow',
-      }),
-    ),
-  );
-  const healthy = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({
-        ...actor,
-        userId: 'healthy',
-      }),
-    ),
-  );
-  await slow.getInitializationStatus();
-  await runDurableObjectAlarm(slow);
-  await healthy.getInitializationStatus();
-  await runDurableObjectAlarm(healthy);
-  const resources = makeDrizzleSchemaFromTable(reservation.table);
+  const slow = actorFor('slow');
+  const healthy = actorFor('healthy');
+  for (const repo of [slow, healthy]) {
+    await repo.getInitializationStatus();
+    await runDurableObjectAlarm(repo);
+    await expect
+      .poll(async () => (await repo.getInitializationStatus()).result)
+      .toMatchObject({ success: { status: 'ready' } });
+  }
+  const healthyReply = Promise.withResolvers<void>();
   let fault: 'before commit' | 'after commit' | null = 'before commit';
-  const attempts: {
-    userId: string;
-    delivery: Parameters<IServiceProjectionSubscriber['receive']>[0];
-  }[] = [];
-  const subscribe =
-    ServiceActorVersionRepo.prototype.actorVersionRepoFanoutSubscriber;
-  vi.spyOn(
-    ServiceActorVersionRepo.prototype,
-    'actorVersionRepoFanoutSubscriber',
-  ).mockImplementation(function (this: ServiceActorVersionRepo, sourceKey) {
-    const subscriber = subscribe.call(this, sourceKey);
-    const receive = subscriber.receive;
-    const userId = this.key.userId;
-    const subscriberPrototype: Pick<IServiceProjectionSubscriber, 'receive'> =
-      Object.getPrototypeOf(subscriber);
-    vi.spyOn(subscriberPrototype, 'receive').mockImplementation(
-      async (delivery: Parameters<typeof receive>[0]) => {
-        attempts.push({ userId, delivery });
-        if (userId === 'slow' && fault === 'before commit') {
-          throw new Error('Projection unavailable before commit');
-        }
-        const reply = await receive.call(subscriber, delivery);
-        if (
-          userId === 'slow' &&
-          fault === 'after commit' &&
-          reply.result._tag === 'Success'
-        ) {
-          throw new Error('Lost projection reply after durable commit');
-        }
-        return reply;
-      },
-    );
-    return subscriber;
+  const attempts: { userId: string; delivery: IDelivery }[] = [];
+  interceptActorDelivery(async (userId, delivery, receive) => {
+    attempts.push({ userId, delivery });
+    if (userId === 'healthy') {
+      await healthyReply.promise;
+    } else if (fault === 'before commit') {
+      throw new Error('Projection unavailable before commit');
+    }
+    const reply = await receive(delivery);
+    if (
+      userId === 'slow' &&
+      fault === 'after commit' &&
+      reply.result._tag === 'Success'
+    ) {
+      throw new Error('Lost projection reply after durable commit');
+    }
+    return reply;
   });
   const outcome: IEvaluatedServiceCommand['outcome'] = {
     result: { _tag: 'Success', success: null },
@@ -231,165 +322,76 @@ it('retains history while subscribers acknowledge independently and a committed 
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
-  expect(
-    Exit.isFailure(
-      await runInDurableObject(history, instance =>
+  await runDurableObjectAlarm(history);
+  // A failed recipient must release uncovered callers even if a sibling is still in flight.
+  try {
+    await expect.poll(() => attempts.length).toBe(2);
+    await expect(
+      runInDurableObject(history, instance =>
         config.managedRuntime.runPromise(
-          instance.actorVersionRepoFanout.drain().pipe(Effect.exit),
+          instance.actorVersionRepoFanout.drain(),
         ),
       ),
-    ),
-  ).toBe(true);
-  expect(
-    await runInDurableObject(slow, ({ db, schema }) => ({
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-    })),
-  ).toMatchObject({
+    ).rejects.toThrow('Projection unavailable before commit');
+  } finally {
+    healthyReply.resolve();
+  }
+  const held = [
+    { actorName: 'operator', userId: 'healthy', acknowledgedServiceIndex: 1 },
+    { actorName: 'operator', userId: 'slow', acknowledgedServiceIndex: 0 },
+  ];
+  await expect.poll(cursors).toEqual(held);
+  expect(await projection(slow)).toMatchObject({
     resources: [],
     head: [
       { serviceIndex: 0, dispositionChainHash: genesisDispositionChainHash() },
     ],
   });
-  const committed = await runInDurableObject(healthy, ({ db, schema }) => ({
-    resources: db.select().from(resources).all(),
-    head: db.select().from(schema.materializationHead).all(),
-  }));
+  const committed = await projection(healthy);
   expect(committed.resources).toMatchObject([
     { id: 'rsv_fanout', expiresAt: 60_000 },
   ]);
   expect(committed.head).toMatchObject([{ serviceIndex: 1 }]);
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db
-        .select()
-        .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
-        .all(),
-    ),
-  ).toEqual([
-    {
-      actorName: 'operator',
-      userId: 'healthy',
-      acknowledgedServiceIndex: 1,
-    },
-    { actorName: 'operator', userId: 'slow', acknowledgedServiceIndex: 0 },
-  ]);
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.archiveFanout.drain()),
   );
+  expect(await pending()).toEqual([]);
+  const retained = { _tag: 'Success', success: command };
   expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.commands).all(),
-    ),
-  ).toEqual([]);
-  const retained = (await history.getEvaluatedCommand({ serviceIndex: 1 }))
-    .result;
-  fault = 'after commit';
-  expect(
-    Exit.isFailure(
-      await runInDurableObject(history, instance =>
-        config.managedRuntime.runPromise(
-          instance.actorVersionRepoFanout.drain().pipe(Effect.exit),
-        ),
-      ),
-    ),
-  ).toBe(true);
-  expect(
-    await runInDurableObject(slow, ({ db, schema }) => ({
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-    })),
-  ).toEqual(committed);
-  expect(
-    await runInDurableObject(history, async ({ db, schema }, { storage }) => ({
-      cursors: db
-        .select()
-        .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
-        .all(),
-      alarm: await storage.getAlarm(),
-    })),
-  ).toMatchObject({
-    cursors: [{ acknowledgedServiceIndex: 1 }, { acknowledgedServiceIndex: 0 }],
-    alarm: expect.any(Number),
-  });
-  const slowAttempts = attempts.filter(
-    attempt => attempt.userId === 'slow',
-  ).length;
-  const healthyAttempts = attempts.filter(
-    attempt => attempt.userId === 'healthy',
-  ).length;
+    (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+  ).toEqual(retained);
+
   await evictDurableObject(history);
-  history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db
-        .select()
-        .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
-        .all(),
+  fault = 'after commit';
+  await expect(
+    runInDurableObject(history, instance =>
+      config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
     ),
-  ).toMatchObject([
-    { acknowledgedServiceIndex: 1 },
-    { acknowledgedServiceIndex: 0 },
-  ]);
+  ).rejects.toThrow('Lost projection reply after durable commit');
+  expect(await projection(slow)).toEqual(committed);
+  expect(await cursors()).toEqual(held);
+  expect(await alarm()).not.toBeNull();
+  const attempted = attempts.length;
+  await evictDurableObject(history);
+  expect(await cursors()).toEqual(held);
   fault = null;
   await runDurableObjectAlarm(history);
-  await expect
-    .poll(() =>
-      runInDurableObject(history, ({ db, schema }) =>
-        db
-          .select()
-          .from(schema.actorVersionRepoFanoutSubscribers)
-          .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
-          .all(),
-      ),
-    )
-    .toMatchObject([
-      { acknowledgedServiceIndex: 1 },
-      { acknowledgedServiceIndex: 1 },
-    ]);
+  const caughtUp = held.map(row => ({ ...row, acknowledgedServiceIndex: 1 }));
+  await expect.poll(cursors).toEqual(caughtUp);
+  expect(attempts.length).toBeGreaterThan(attempted);
   expect(
-    attempts.filter(attempt => attempt.userId === 'slow').length,
-  ).toBeGreaterThan(slowAttempts);
-  expect(attempts.filter(attempt => attempt.userId === 'healthy')).toHaveLength(
-    healthyAttempts,
-  );
+    attempts.slice(attempted).every(({ userId }) => userId === 'slow'),
+  ).toBe(true);
   expect(attempts.map(attempt => attempt.delivery)).toEqual(
     attempts.map(() => ({ rows: [command], lastIndex: 1 })),
   );
+  expect(await projection(slow)).toEqual(committed);
+  using fanout = await history.actorVersionRepoFanout;
   expect(
-    await runInDurableObject(slow, ({ db, schema }) => ({
-      resources: db.select().from(resources).all(),
-      head: db.select().from(schema.materializationHead).all(),
-    })),
-  ).toEqual(committed);
-  expect(
-    (
-      await runInDurableObject(history, instance =>
-        instance.actorVersionRepoFanout.subscribe({
-          ...actor,
-          userId: 'slow',
-          currentIndex: 0,
-        }),
-      )
-    ).result._tag,
+    (await fanout.subscribe({ ...actor, userId: 'slow', currentIndex: 0 }))
+      .result._tag,
   ).toBe('Success');
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db
-        .select()
-        .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
-        .all(),
-    ),
-  ).toMatchObject([
-    { acknowledgedServiceIndex: 1 },
-    { acknowledgedServiceIndex: 1 },
-  ]);
+  expect(await cursors()).toEqual(caughtUp);
   expect(
     (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
   ).toEqual(retained);
@@ -407,42 +409,32 @@ it('retains history while subscribers acknowledge independently and a committed 
     _tag: 'Failure',
     failure: { code: 'service-evaluated-command-mismatch' },
   });
+  expect(
+    (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+  ).toEqual(retained);
+  expect(await pending()).toEqual([]);
   await runInDurableObject(history, instance => instance.onAlarm());
-  await expect
-    .poll(() =>
-      runInDurableObject(history, (_, { storage }) => storage.getAlarm()),
-    )
-    .toBeNull();
+  await expect.poll(alarm).toBeNull();
 }, 20_000);
 
-it('bounds each drain, closes the enrollment gap and retains recovery while a producer is active', async () => {
-  const key = {
-    systemId: getInstanceSystemId(),
-    serviceName: 'reservations',
-    serviceVersion: 1,
-  };
-  const actor = { ...key, actorName: 'operator', actorVersion: 1 };
-  const history = env.SERVICE_VERSION_CHAIN.getByName(
-    `svc_${getInstanceSystemId()}/reservations/1`,
-  );
-  const slow = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({
-        ...actor,
-        userId: 'slow',
-      }),
-    ),
-  );
-  const late = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({
-        ...actor,
-        userId: 'late',
-      }),
-    ),
-  );
+it('recovers Archive delivery independently of a held Actor and catches up during enrollment', async () => {
+  const slow = actorFor('slow');
+  const late = actorFor('late');
   await slow.getInitializationStatus();
   await runDurableObjectAlarm(slow);
+  await expect
+    .poll(async () => (await slow.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
+  const agent = env.SERVICE_AGENT_VERSION_REPO.getByName(
+    Effect.runSync(
+      serviceAgentVersionRepoNameUtils.makeName({
+        ...release,
+        agentName: 'projection-reader',
+        agentVersion: 1,
+      }),
+    ),
+  );
+  expect((await agent.finishEnrollment()).result._tag).toBe('Success');
   const commands: IEvaluatedServiceCommand[] = [];
   let previousDispositionChainHash = genesisDispositionChainHash();
   for (let serviceIndex = 1; serviceIndex <= 67; serviceIndex++) {
@@ -472,83 +464,68 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     });
     previousDispositionChainHash = dispositionChainHash;
   }
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
   let releaseArchive: (() => void) | undefined;
   let blockArchive = true;
   let lostArchiveReplies = 0;
   const appendArchive = ServiceVersionArchive.prototype.appendEvaluatedCommands;
-  vi.spyOn(
-    ServiceVersionArchive.prototype,
-    'appendEvaluatedCommands',
-  ).mockImplementation(async function (this: ServiceVersionArchive, props) {
-    if (blockArchive && this.key.firstServiceIndex === 1) {
-      await new Promise<void>(resolve => {
-        releaseArchive = resolve;
-      });
-    }
-    if (
-      this.key.firstServiceIndex === 1 &&
-      (props.commands.at(-1)?.serviceIndex ?? 0) >= 66
-    ) {
-      return config.managedRuntime.runPromise(
-        makeWorkerRpcEnvelope(
-          Effect.fail(
-            makeZerospinError({
-              code: 'service-version-archive-full',
-              extra: { lastServiceIndex: 65 },
-            }),
+  const archiveSends = vi
+    .spyOn(ServiceVersionArchive.prototype, 'appendEvaluatedCommands')
+    .mockImplementation(async function (this: ServiceVersionArchive, props) {
+      if (blockArchive && this.key.firstServiceIndex === 1) {
+        await new Promise<void>(resolve => {
+          releaseArchive = resolve;
+        });
+      }
+      if (
+        this.key.firstServiceIndex === 1 &&
+        (props.commands.at(-1)?.serviceIndex ?? 0) >= 66
+      ) {
+        return config.managedRuntime.runPromise(
+          makeWorkerRpcEnvelope(
+            Effect.fail(
+              makeZerospinError({
+                code: 'service-version-archive-full',
+                extra: { lastServiceIndex: 65 },
+              }),
+            ),
           ),
-        ),
-      );
-    }
-    const reply = await appendArchive.call(this, props);
-    if (
-      this.key.firstServiceIndex === 1 &&
-      props.commands.some(command => command.serviceIndex === 65) &&
-      lostArchiveReplies === 0 &&
-      reply.result._tag === 'Success'
-    ) {
-      lostArchiveReplies += 1;
-      throw new Error('Lost Archive reply after command 65 committed');
+        );
+      }
+      const reply = await appendArchive.call(this, props);
+      if (
+        this.key.firstServiceIndex === 1 &&
+        props.commands.some(command => command.serviceIndex === 65) &&
+        lostArchiveReplies === 0 &&
+        reply.result._tag === 'Success'
+      ) {
+        lostArchiveReplies += 1;
+        throw new Error('Lost Archive reply after command 65 committed');
+      }
+      return reply;
+    });
+  const attempts: { userId: string; delivery: IDelivery }[] = [];
+  let releaseReply: (() => void) | undefined;
+  interceptActorDelivery(async (userId, delivery, receive) => {
+    attempts.push({ userId, delivery });
+    const reply = await receive(delivery);
+    if (userId === 'slow' && delivery.rows.at(-1)?.serviceIndex === 10) {
+      await new Promise<void>(resolve => {
+        releaseReply = resolve;
+      });
     }
     return reply;
   });
-  const attempts: {
-    userId: string;
-    delivery: Parameters<IServiceProjectionSubscriber['receive']>[0];
-  }[] = [];
-  let releaseReply: (() => void) | undefined;
-  const subscribe =
-    ServiceActorVersionRepo.prototype.actorVersionRepoFanoutSubscriber;
-  vi.spyOn(
-    ServiceActorVersionRepo.prototype,
-    'actorVersionRepoFanoutSubscriber',
-  ).mockImplementation(function (this: ServiceActorVersionRepo, sourceKey) {
-    const subscriber = subscribe.call(this, sourceKey);
-    const receive = subscriber.receive;
-    const userId = this.key.userId;
-    const subscriberPrototype: Pick<IServiceProjectionSubscriber, 'receive'> =
-      Object.getPrototypeOf(subscriber);
-    vi.spyOn(subscriberPrototype, 'receive').mockImplementation(
-      async (delivery: Parameters<typeof receive>[0]) => {
-        attempts.push({ userId, delivery });
-        const reply = await receive.call(subscriber, delivery);
-        if (userId === 'slow' && delivery.rows.at(-1)?.serviceIndex === 64) {
-          await new Promise<void>(resolve => {
-            releaseReply = resolve;
-          });
-        }
-        return reply;
-      },
-    );
-    return subscriber;
+  const firstPage = await history.appendEvaluatedCommands({
+    commands: commands.slice(0, 10),
   });
+  expect(firstPage.result._tag).toBe('Success');
+  await evictDurableObject(history);
   expect(
-    (
-      await history.appendEvaluatedCommands({
-        commands: commands.slice(0, 64),
-      })
-    ).result._tag,
-  ).toBe('Success');
+    (await history.getEvaluatedCommand({ serviceIndex: 10 })).result,
+  ).toMatchObject({ success: commands[9] });
+  expect(archiveSends).not.toHaveBeenCalled();
+  expect(await runDurableObjectAlarm(history)).toBe(true);
   await expect
     .poll(() => releaseReply !== undefined && releaseArchive !== undefined)
     .toBe(true);
@@ -565,12 +542,25 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     _tag: 'Success',
     success: commands[0],
   });
+  const next = await history.appendEvaluatedCommands({
+    commands: commands.slice(10, 11),
+  });
+  expect(next.result._tag).toBe('Success');
+  expect(await runDurableObjectAlarm(history)).toBe(true);
+  await expect
+    .poll(agents)
+    .toMatchObject([
+      { agentName: 'projection-reader', acknowledgedServiceIndex: 11 },
+    ]);
+  expect(archiveSends).toHaveBeenCalledTimes(1);
+  expect(attempts).toHaveLength(1);
+  const fill = await history.appendEvaluatedCommands({
+    commands: commands.slice(11, 64),
+  });
+  expect(fill.result._tag).toBe('Success');
+  const overflow = { commands: commands.slice(64, 65) };
   expect(
-    (
-      await history.appendEvaluatedCommands({
-        commands: commands.slice(64, 65),
-      })
-    ).result,
+    (await history.appendEvaluatedCommands(overflow)).result,
   ).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'service-version-archive-backlog-full' },
@@ -587,55 +577,46 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   blockArchive = false;
   await runInDurableObject(
     env.SERVICE_VERSION_ARCHIVE.getByName(
-      `sva_${getInstanceSystemId()}/reservations/1/1`,
+      Effect.runSync(
+        serviceVersionArchiveNameUtils.makeName({
+          ...release,
+          firstServiceIndex: 1,
+        }),
+      ),
     ),
     () => releaseArchive?.(),
   );
-  await runInDurableObject(history, instance =>
-    config.managedRuntime.runPromise(instance.archiveFanout.drain()),
-  );
-  expect(attempts.map(attempt => attempt.delivery.rows.length)).toEqual([64]);
-  expect(
-    await runInDurableObject(slow, ({ db, schema }) =>
-      db.select().from(schema.materializationHead).all(),
-    ),
-  ).toMatchObject([{ serviceIndex: 64 }]);
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
-    ),
-  ).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
-  expect(
-    (
-      await runInDurableObject(history, instance =>
-        instance.actorVersionRepoFanout.subscribe({
-          ...actor,
-          userId: 'slow',
-          currentIndex: 64,
-        }),
-      )
-    ).result._tag,
-  ).toBe('Success');
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.actorVersionRepoFanoutSubscribers).all(),
-    ),
-  ).toMatchObject([{ acknowledgedServiceIndex: 64 }]);
-  expect(
-    (
-      await history.appendEvaluatedCommands({
-        commands: commands.slice(64, 65),
-      })
-    ).result._tag,
-  ).toBe('Success');
+  // The Archive must drain the suffix without another alarm while the Actor waits.
+  await expect
+    .poll(() =>
+      runInDurableObject(
+        history,
+        ({ db, schema }) =>
+          db.select().from(schema.archiveFanoutSubscribers).get()
+            ?.acknowledgedServiceIndex,
+      ),
+    )
+    .toBe(64);
+  expect(attempts.map(attempt => attempt.delivery.rows.length)).toEqual([10]);
+  expect((await projection(slow)).head).toMatchObject([{ serviceIndex: 10 }]);
+  expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
+  {
+    using fanout = await history.actorVersionRepoFanout;
+    expect(
+      (await fanout.subscribe({ ...actor, userId: 'slow', currentIndex: 10 }))
+        .result._tag,
+    ).toBe('Success');
+  }
+  expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 10 }]);
+  const retry = await history.appendEvaluatedCommands(overflow);
+  expect(retry.result._tag).toBe('Success');
+  await runDurableObjectAlarm(history);
   await expect.poll(() => lostArchiveReplies).toBe(1);
-  expect(
-    (
-      await history.appendEvaluatedCommands({
-        commands: commands.slice(65, 66),
-      })
-    ).result._tag,
-  ).toBe('Success');
+  const rollover = await history.appendEvaluatedCommands({
+    commands: commands.slice(65, 66),
+  });
+  expect(rollover.result._tag).toBe('Success');
+  vi.mocked(Date.now).mockRestore();
   await runInDurableObject(slow, () => releaseReply?.());
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
@@ -645,37 +626,29 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
       attempt.delivery.rows.map(row => row.serviceIndex),
     ),
   ).toEqual(Array.from({ length: 66 }, (_, index) => index + 1));
-  expect(attempts[0]?.delivery.lastIndex).toBe(64);
+  expect(attempts[0]?.delivery.lastIndex).toBe(10);
   expect(
     attempts.slice(1).every(attempt => attempt.delivery.lastIndex === 66),
   ).toBe(true);
   expect(attempts.every(attempt => attempt.delivery.rows.length <= 64)).toBe(
     true,
   );
-  expect(
-    await runInDurableObject(slow, ({ db, schema }) =>
-      db.select().from(schema.materializationHead).all(),
-    ),
-  ).toMatchObject([{ serviceIndex: 66 }]);
+  expect((await projection(slow)).head).toMatchObject([{ serviceIndex: 66 }]);
   // This fanout scenario supplies evaluated commands directly. Its imported
   // page must describe the same no-op prefix as those 66 publications.
+  const checkpoint = {
+    caughtUpThrough: 66,
+    dispositionChainHash: commands[65]!.dispositionChainHash,
+  };
   const owner = env.SERVICE_VERSION_REPO.getByName(
-    `svr_${getInstanceSystemId()}/reservations/1`,
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(release)),
   );
   await runInDurableObject(owner, instance => {
     const prototype: Pick<typeof instance, 'readPage'> =
       Object.getPrototypeOf(instance);
     vi.spyOn(prototype, 'readPage').mockImplementation(() =>
       config.managedRuntime.runPromise(
-        makeWorkerRpcEnvelope(
-          Effect.succeed({
-            rows: [],
-            checkpoint: {
-              caughtUpThrough: 66,
-              dispositionChainHash: commands[65]!.dispositionChainHash,
-            },
-          }),
-        ),
+        makeWorkerRpcEnvelope(Effect.succeed({ rows: [], checkpoint })),
       ),
     );
   });
@@ -697,15 +670,14 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
   });
   await late.getInitializationStatus();
   await runDurableObjectAlarm(late);
+  await expect
+    .poll(async () => (await late.getInitializationStatus()).result)
+    .toMatchObject({ success: { status: 'ready' } });
   await runInDurableObject(history, instance =>
     config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
   );
   expect(appendedDuringEnrollment).toBe(true);
-  expect(
-    await runInDurableObject(late, ({ db, schema }) =>
-      db.select().from(schema.materializationHead).all(),
-    ),
-  ).toMatchObject([{ serviceIndex: 67 }]);
+  expect((await projection(late)).head).toMatchObject([{ serviceIndex: 67 }]);
   expect(
     attempts
       .filter(attempt => attempt.userId === 'late')
@@ -717,44 +689,27 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
         actorName: 'operator',
         userId: 'late',
         actorVersion: 1,
-        checkpoint: {
-          caughtUpThrough: 66,
-          dispositionChainHash: commands[65]!.dispositionChainHash,
-        },
+        checkpoint,
       })
     ).result._tag,
   ).toBe('Success');
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db
-        .select()
-        .from(schema.actorVersionRepoFanoutSubscribers)
-        .orderBy(schema.actorVersionRepoFanoutSubscribers.userId)
-        .all(),
-    ),
-  ).toMatchObject([
+  expect(await cursors()).toMatchObject([
     { userId: 'late', acknowledgedServiceIndex: 67 },
     { userId: 'slow', acknowledgedServiceIndex: 67 },
   ]);
-  await runInDurableObject(history, instance =>
-    config.managedRuntime.runPromise(instance.archiveFanout.drain()),
-  );
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.commands).all(),
-    ),
-  ).toEqual([]);
+  await evictDurableObject(history);
+  await runDurableObjectAlarm(history);
+  await expect.poll(pending).toEqual([]);
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
       db.select().from(schema.archives).all(),
     ),
   ).toEqual([{ firstServiceIndex: 1 }, { firstServiceIndex: 66 }]);
-  expect(
-    (await history.getEvaluatedCommand({ serviceIndex: 65 })).result,
-  ).toEqual({ _tag: 'Success', success: commands[64] });
-  expect(
-    (await history.getEvaluatedCommand({ serviceIndex: 66 })).result,
-  ).toEqual({ _tag: 'Success', success: commands[65] });
+  for (const serviceIndex of [65, 66]) {
+    expect(
+      (await history.getEvaluatedCommand({ serviceIndex })).result,
+    ).toEqual({ _tag: 'Success', success: commands[serviceIndex - 1] });
+  }
   await evictDurableObject(history);
   expect((await history.getInputCheckpoint()).result).toEqual({
     _tag: 'Success',
@@ -765,18 +720,6 @@ it('bounds each drain, closes the enrollment gap and retains recovery while a pr
     },
   });
   await runInDurableObject(history, async (instance, { storage }) => {
-    await config.managedRuntime.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* instance.actorVersionRepoFanout.producerLease;
-          yield* Effect.promise(() => instance.onAlarm());
-          expect(
-            yield* Effect.promise(() => storage.getAlarm()),
-          ).not.toBeNull();
-        }),
-      ),
-    );
-    expect(await storage.getAlarm()).not.toBeNull();
     await instance.onAlarm();
     expect(await storage.getAlarm()).toBeNull();
   });

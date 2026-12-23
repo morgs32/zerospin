@@ -43,15 +43,23 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
     E,
     R
   >;
-  subscribe(): Effect.Effect<void, E, R>;
-  catchup(): Effect.Effect<void, E, R>;
+  subscribe(currentIndex: number): Effect.Effect<void, E, R>;
   activateAgentVersion(agentVersion: number): Effect.Effect<void, E, R>;
   admit(delivery: IDelivery): Effect.Effect<void, E, R>;
 }) {
   const admit = props.admit.bind(props);
   const captureSnapshot = props.captureSnapshot.bind(props);
-  const { db, agentRelease, ownerRelease, wakeRegistry, subscribe, catchup } =
-    props;
+  const {
+    db,
+    agentRelease,
+    ownerRelease,
+    wakeRegistry,
+    subscribe,
+    installation,
+    checkInstallation,
+    activateAgentVersion,
+    aggregateId,
+  } = props;
   const source =
     agentRelease === undefined || ownerRelease === undefined
       ? undefined
@@ -164,16 +172,15 @@ export function makeAggregateAgentNodeRuntime<E, R>(props: {
       ),
   };
   return makeAgentNodeRuntime({
-    aggregateId: props.aggregateId,
-    installation: props.installation,
+    aggregateId,
+    installation,
     ownerRelease,
     db,
     agentRelease,
     wakeRegistry,
     subscribe,
-    catchup,
-    checkInstallation: props.checkInstallation,
-    activateAgentVersion: props.activateAgentVersion,
+    checkInstallation,
+    activateAgentVersion,
     source,
     storage,
     captureSnapshot: () =>

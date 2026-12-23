@@ -1,9 +1,7 @@
-import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import * as Schema from 'effect/Schema';
 import { expect, it, vi } from 'vitest';
 
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
@@ -33,64 +31,55 @@ it('holds the emitting release through frozen command delivery after parent comp
   using unavailable = vi
     .spyOn(ServiceChain.prototype, 'admitFromServiceChain')
     .mockRejectedValue(new Error('Reservations admission is unavailable'));
-  const parent = (
-    await source.admitDirectSystemCommand({
-      command: {
-        ...dispatcher,
-        kind: 'system',
-        commandName: 'dispatchReservation',
-        contractVersion: 1,
-        payload,
-      },
-    })
-  ).result;
+  const command = {
+    ...dispatcher,
+    kind: 'system' as const,
+    commandName: 'dispatchReservation',
+    contractVersion: 1,
+    payload,
+  };
+  const { result: parent } = await source.admitDirectSystemCommand({ command });
   if (parent._tag !== 'Success') expect.fail(JSON.stringify(parent));
   expect(parent.success.serviceIndex).toBe(1);
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   const recovery = { timeout: 10_000 };
+  const readSource = () =>
+    runInDurableObject(source, ({ db, schema }) => ({
+      compacted: db.select().from(schema.finalizedPosition).get()
+        ?.compactedThroughIndex,
+      parents: db.select().from(schema.commands).all(),
+      deliveries: db.select().from(schema.commandOperationOutbox).all(),
+    }));
   await expect
     .poll(async () => {
       await runDurableObjectAlarm(source);
-      return runInDurableObject(source, ({ db, schema }) =>
-        db.select().from(schema.finalizedPosition).get(),
-      );
+      return (await readSource()).compacted;
     }, recovery)
-    .toMatchObject({ compactedThroughIndex: 1 });
-  const { parents, deliveries } = await runInDurableObject(
-    source,
-    ({ db, schema }) => ({
-      parents: db.select().from(schema.commands).all(),
-      deliveries: db.select().from(schema.commandOperationOutbox).all(),
-    }),
-  );
+    .toBe(1);
+  const { parents, deliveries } = await readSource();
+  const position = { serviceIndex: 1, operationIndex: 0 };
   expect(parents).toEqual([]);
   expect(deliveries).toMatchObject([
-    {
-      serviceIndex: 1,
-      serviceVersion: 2,
-      operationIndex: 0,
-      destinationOutcome: null,
-    },
+    { ...position, serviceVersion: 2, destinationOutcome: null },
   ]);
-  const frozen = Schema.decodeUnknownSync(
-    Schema.fromJsonString(RecordedCommandSchema),
-  )(deliveries[0]!.command);
-  expect(frozen).toMatchObject({
+  const child = {
+    ...reservations,
+    commandName: 'createReservation',
+    contractVersion: 1,
+    kind: 'system',
+    payload,
+  };
+  expect(JSON.parse(deliveries[0]!.command)).toEqual({
     type: 'service',
-    command: {
-      ...reservations,
-      commandName: 'createReservation',
-      contractVersion: 1,
-    },
+    command: child,
   });
-  expect(frozen.continuation).toBeUndefined();
   await expect
     .poll(() => unavailable.mock.calls, recovery)
     .toContainEqual([
       {
         source: { systemId, serviceName: 'dispatcher' },
         position: { sourceIndex: 1, operationIndex: 0 },
-        command: frozen.command,
+        command: child,
       },
     ]);
   expect(
@@ -113,8 +102,7 @@ it('holds the emitting release through frozen command delivery after parent comp
           work: [
             {
               step: 'recorded-command-awaiting-destination-outcome',
-              operationIndex: 0,
-              serviceIndex: 1,
+              ...position,
             },
           ],
         },
@@ -145,9 +133,7 @@ it('holds the emitting release through frozen command delivery after parent comp
   await expect
     .poll(async () => {
       await runDurableObjectAlarm(source);
-      return runInDurableObject(source, ({ db, schema }) =>
-        db.select().from(schema.commandOperationOutbox).all(),
-      );
+      return (await readSource()).deliveries;
     }, recovery)
     .toEqual([]);
   await expect
@@ -159,7 +145,7 @@ it('holds the emitting release through frozen command delivery after parent comp
     .toMatchObject({
       _tag: 'Success',
       success: {
-        ...frozen.command,
+        ...child,
         serviceIndex: 1,
         outcome: { result: { _tag: 'Success' } },
       },

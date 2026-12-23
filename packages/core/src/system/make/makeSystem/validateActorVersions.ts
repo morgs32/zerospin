@@ -6,7 +6,20 @@ import type { ISystem } from '../../types.ts';
 export function validateActorVersions(system: ISystem): void {
   mapValues(system.aggregates, (aggregateRegistry, aggregateName) => {
     const actors = new Map<string, object>();
+    const protectedActors = new Set<string>();
+    for (const release of Object.values(aggregateRegistry.releases)) {
+      for (const actor of Object.values(release.actors)) {
+        if (actor.sessionAccess) protectedActors.add(actor.name);
+      }
+    }
     mapValues(aggregateRegistry.releases, aggregateRelease => {
+      for (const name of protectedActors) {
+        if (!aggregateRelease.actors[name]?.sessionAccess) {
+          throw new Error(
+            `Aggregate ${aggregateName} must declare sessionAccess for ${name} in every registered release`,
+          );
+        }
+      }
       mapValues(aggregateRelease.actors, (actor, actorName) => {
         if (actor.name !== actorName) {
           throw new Error(

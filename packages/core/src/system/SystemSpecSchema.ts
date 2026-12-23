@@ -207,11 +207,33 @@ function validateOwner(
       }
     });
   };
+  const protectedActors = new Set<string>();
   mapValues(owner.actorVersions, (versions, actorName) =>
     mapValues(versions, (actor, version) => {
       if (actor.name !== actorName || String(actor.version) !== version) {
         reject(
           `Actor ${ownerName}.${actorName}@${version} identity must match its registry`,
+        );
+      }
+      if (actor.sessionAccess) {
+        if (!Object.hasOwn(spec.aggregates, ownerName)) {
+          reject(
+            `Only an Aggregate Actor can declare sessionAccess: ${ownerName}.${actorName}`,
+          );
+        }
+        protectedActors.add(actorName);
+        mapValues(
+          actor.sessionAccess.aggregateApis,
+          ({ aggregateName, aggregateVersion }, alias) => {
+            const provider = Object.hasOwn(spec.aggregates, aggregateName)
+              ? spec.aggregates[aggregateName]?.releases[aggregateVersion]
+              : undefined;
+            if (!provider?.apiMethods?.length) {
+              reject(
+                `${ownerName}.${actorName}.sessionAccess.${alias} requires the API of ${aggregateName}@${aggregateVersion}`,
+              );
+            }
+          },
         );
       }
       validateContractReferences(
@@ -480,6 +502,17 @@ function validateOwner(
         validateContinuation(request.onFailure);
       }
     });
+    for (const name of protectedActors) {
+      const actorVersion = release.actors[name];
+      if (
+        actorVersion === undefined ||
+        !owner.actorVersions[name]?.[actorVersion]?.sessionAccess
+      ) {
+        reject(
+          `Aggregate ${ownerName} must declare sessionAccess for ${name} in every registered release`,
+        );
+      }
+    }
     mapValues(release.actors, (actorVersion, actorName) => {
       const actor = owner.actorVersions[actorName]?.[actorVersion];
       if (actor === undefined) {

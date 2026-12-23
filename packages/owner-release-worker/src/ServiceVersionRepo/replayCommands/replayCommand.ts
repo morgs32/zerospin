@@ -7,6 +7,7 @@ import {
   makeZerospinError,
   mapParseError,
 } from '@zerospin/error';
+import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import {
@@ -25,7 +26,15 @@ import { readEvaluatedCommand } from '../readEvaluatedCommand.js';
 import { readServiceMaterializationHead } from '../readServiceMaterializationHead.js';
 import { validateCommandIdentity } from '../validateCommandIdentity.js';
 
-/** Restore retained release output; only a fresh parallel release evaluates history anew. */
+/**
+ * ServiceVersionRepo consumes finalized input for one release. A retained result
+ * must reproduce this release’s state even if the authored program has changed.
+ *
+ * 1. Check finalization and local progress.
+ * 2. Look for this release’s previous output.
+ * 3. Prepare fresh input outside the execution permit.
+ * 4. Restore or evaluate, then verify the committed identity.
+ */
 export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
   function* (props: {
     db: IDb;
@@ -36,9 +45,13 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     };
     command: IServiceCommandOccurrence;
     execution: Semaphore.Semaphore;
+    commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     source: 'pull' | 'push';
   }) {
-    const { db, key, command, execution, source } = props;
+    const { db, key, command, execution, commitWithRecovery, source } = props;
+
+    // 1 — A redelivery below the head must agree with a saved command. The
+    // head alone cannot prove that the input at this position matches.
     if (command.outcome === null) {
       return yield* makeZerospinError('service-replay-command-pending');
     }
@@ -56,6 +69,9 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
       });
       return;
     }
+
+    // 2 — The original release already committed before the Chain finalized
+    // the input. A missing original is a history gap.
     const retainedCommand = yield* findEvaluatedCommand({
       db,
       key,
@@ -79,6 +95,9 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
       key: key.serviceVersion,
       recordKind: 'listed versions',
     });
+
+    // 3 — Fetch unavailable source declarations through the release boundary.
+    // A transport failure must leave the local cursor unchanged.
     let preparedReplayInput: IPreparedServiceReplayInput | undefined;
     const sourceRelease = registry.releases[command.serviceVersion];
     if (
@@ -135,9 +154,13 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
       );
     }
     const context: Context.Context<unknown> = yield* Effect.context<unknown>();
+
+    // 4 — materializeCommandTx rechecks the head under the permit. If a
+    // concurrent delivery won, compare its retained output after release.
     const committed = yield* execution.withPermits(1)(
       materializeCommandTx(db, {
         row: command,
+        commitWithRecovery,
         serviceRelease,
         key,
         mode: 'replay',

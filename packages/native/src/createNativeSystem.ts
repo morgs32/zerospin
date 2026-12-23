@@ -138,12 +138,10 @@ export function createNativeSystem(system: ISystem) {
   const aggregateNames = Object.keys(system.aggregates);
   if (
     aggregateNames.length !== 1 ||
-    Object.keys(system.services).length !== 0 ||
-    Object.keys(system.aggregateAgents).length !== 0 ||
-    Object.keys(system.serviceAgents).length !== 0
+    Object.keys(system.services).length !== 0
   ) {
     throw new Error(
-      'Native System requires exactly one Aggregate and no Services or Agents',
+      'Native System requires exactly one Aggregate and no Services',
     );
   }
   const aggregateName = aggregateNames[0]!;
@@ -152,6 +150,7 @@ export function createNativeSystem(system: ISystem) {
   if (
     release === undefined ||
     extraRelease !== undefined ||
+    Object.keys(registry.agents ?? {}).length !== 0 ||
     Object.keys(release.actors).length !== 0 ||
     Object.keys(release.external).length !== 0
   ) {
@@ -360,6 +359,14 @@ export function createNativeSystem(system: ISystem) {
     }
   }
 
+  /*
+   * Finish admitted work for this Aggregate before serving new commands.
+   * Chain, resources and Archive have separate SQLite commits.
+   * 1. Resume ordered execution from the Repo outbox or an unexecuted input.
+   * 2. Retain the original outcome and publish evaluated history.
+   * 3. Advance compaction before deleting the pending publication.
+   * 4. Reconcile deliveries left behind by a crash after compaction.
+   */
   function drain(aggregateId: string) {
     const value = openAggregate(aggregateId);
     const { chain, repo, archive } = value;
@@ -369,6 +376,9 @@ export function createNativeSystem(system: ISystem) {
       aggregateId,
       aggregateVersion,
     };
+
+    // 1 — A pending publication proves the model transaction committed.
+    // Re-evaluating it could apply a successful operation twice.
     const admittedRows = chain.db
       .select()
       .from(aggregateChainDbConfig.schema.commands)
@@ -392,6 +402,8 @@ export function createNativeSystem(system: ISystem) {
           run(
             materializeCommandTx(repo.db, {
               row: admittedCommand,
+              // Native recovery drains admitted commands synchronously on open.
+              commitWithRecovery: transaction => transaction,
               aggregateRelease: release!,
               key,
               mode: 'original',
@@ -439,6 +451,8 @@ export function createNativeSystem(system: ISystem) {
           'Native System command emitted an unsupported operation',
         );
       }
+
+      // 2 — If Archive append fails the Repo still owns a complete retry.
       recordOriginalCommandOutcomeTx(
         chain.db,
         [evaluatedCommand.aggregateIndex],
@@ -449,6 +463,8 @@ export function createNativeSystem(system: ISystem) {
         commands: [evaluatedCommand],
         firstAggregateIndex: 1,
       });
+
+      // 3 — Only archived positions can advance the subscriber and free Chain space.
       chain.db.transaction(tx => {
         tx.update(replaySubscribers)
           .set({ acknowledgedAggregateIndex: evaluatedCommand.aggregateIndex })
@@ -467,7 +483,9 @@ export function createNativeSystem(system: ISystem) {
         )
         .run();
     }
-    // A crash after publication but before delivery cleanup leaves an already-covered row.
+
+    // 4 — Require both compaction progress and a matching Archive append
+    // before removing a publication whose admitted input is no longer local.
     const pendingRows = repo.db
       .select()
       .from(aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox)
@@ -508,11 +526,20 @@ export function createNativeSystem(system: ISystem) {
 
   return {
     inspect: () => inspection,
+
+    /*
+     * SystemRuntime calls initialize for preflight and again on the serving store.
+     * 1. Check every registered Aggregate before opening the System for writes.
+     * 2. Provision and verify the installation identity.
+     * 3. Recover each Aggregate independently or close the partial acquisition.
+     */
     initialize(props: { systemId: string; requireExistingStorage: boolean }) {
       if (disposed || systemDb !== undefined) {
         throw new Error('System cannot be initialized twice');
       }
       Schema.decodeUnknownSync(makeAbbreviationIdSchema('sys'))(props.systemId);
+
+      // 1 — A missing file on an already provisioned Aggregate is not a new store.
       const exists = nativeSqliteExists('native_system');
       if (props.requireExistingStorage && !exists) {
         throw new Error('Native System storage is missing');
@@ -534,6 +561,9 @@ export function createNativeSystem(system: ISystem) {
           closeDb(retainedDb);
         }
       }
+
+      // 2 — Bind the SystemSpec and release so a different bundle cannot silently
+      // reuse the same installation with changed declarations.
       const opened = openDb('native_system', systemDbConfig);
       try {
         if (props.requireExistingStorage && opened.empty) {
@@ -560,6 +590,9 @@ export function createNativeSystem(system: ISystem) {
         }
         systemDb = opened;
         systemId = props.systemId;
+
+        // 3 — A missing application service blocks this Aggregate's next admission.
+        // Other Aggregate IDs can still drain their commands.
         const recoveryFailures: IAggregateRecoveryFailure[] = [];
         for (const row of opened.db
           .select()
@@ -584,11 +617,19 @@ export function createNativeSystem(system: ISystem) {
         throw error;
       }
     },
+
+    /*
+     * Run a System-granted command and return evidence from the local Archive.
+     * 1. Finish earlier work under the requested Aggregate ID.
+     * 2. Admit at the next Chain position and drain publication.
+     * 3. Pair the retained outcome with the current committed resources.
+     */
     execute(props: {
       aggregateId: string;
       commandName: string;
       payload: unknown;
     }) {
+      // 1 — An unresolved predecessor must block admission of another command.
       const contract = release!.system[props.commandName];
       if (contract === undefined) {
         throw new Error('Command is not granted to the System');
@@ -600,6 +641,8 @@ export function createNativeSystem(system: ISystem) {
         aggregateName,
         aggregateId: props.aggregateId,
       };
+
+      // 2 — Once admission commits a later initialization can finish execution.
       const admittedCommand = run(
         admitDirectSystemAggregateCommandTx(value.chain.db, {
           key,
@@ -616,6 +659,8 @@ export function createNativeSystem(system: ISystem) {
         }),
       );
       drain(props.aggregateId);
+
+      // 3 — A completed drain may already have compacted the admitted command.
       const archived = value.archive.db
         .select()
         .from(aggregateVersionArchiveDbConfig.schema.commands)

@@ -30,11 +30,129 @@ const session = await authenticatedActor.openSession({
 });
 ```
 
-Opening the session checks the session definition against the running Aggregate release and invokes the authored Actor's `authorize` policy. The returned session handle can read the shopper's snapshot.
+Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy. If the Actor declares `sessionAccess`, the Actor also checks current access for the verified user.
+
+For a Service, `ServiceAccessApi.authorize` passes the session lock, session
+name and verified claims to `ServiceVersionRepo.authorizeServiceSession`.
+Both families check the Actor name and version against the authenticated
+selection. The resulting session capability carries only the admitted
+model and contract selections. A supplied `expectedClaims` checks that the
+identity still matches. It cannot replace the verified claims.
 
 Tic-Tac-Toe authenticates a guest token and restricts the requested game to its creator. A new game has a fresh address and the same guest user.
 
 Connected browser Actors require credential verification. Standalone sessions use local claims.
+
+## Check ongoing Aggregate access
+
+Use `sessionAccess` on an Aggregate Actor when a user can lose access while
+a session is open. Declare it for that Actor in every registered release of
+the Aggregate. The required `check` Effect receives the verified `userId`,
+the addressed `aggregateId` and a read-only `db`. Keep membership private by
+reading the owner's model directly and leaving it out of `exposedModels`.
+
+For a Mailbox that owns one membership row per user, add this field to
+`makeAggregateActorRelease`. Here `mailboxMemberV1` is the owner's model
+and `Effect` comes from `effect`. Import `SessionAccessDenied` from
+`@zerospin/sdk`.
+
+```ts
+sessionAccess: {
+  check: Effect.fn(function* (props) {
+    const { db, userId } = props;
+    const member = yield* db.findFirst(mailboxMemberV1, {
+      where: { userId: { eq: userId } },
+    });
+    if (!member) return yield* new SessionAccessDenied();
+  }),
+},
+```
+
+Succeed with `void` to allow this operation. Fail with
+`new SessionAccessDenied()` only when the verified user has no access.
+Let other failures propagate so an outage withholds the operation and
+leaves pending work available for retry.
+
+### Read membership from another Aggregate
+
+If an Organization owns membership, declare its exact registered release
+under `sessionAccess.aggregateApis`. The example uses a Mailbox row with an
+`organizationId` and the Organization release's `canAccessMailbox` API.
+
+```ts
+sessionAccess: {
+  aggregateApis: { organization: organizationV1 },
+  check: Effect.fn(function* (props) {
+    const {
+      db,
+      aggregateId,
+      userId,
+      aggregateApis: { organization },
+    } = props;
+    const mailbox = yield* db.findFirst(mailboxModelV1);
+    if (!mailbox) return yield* new SessionAccessDenied();
+    const allowed = yield* organization(mailbox.organizationId).canAccessMailbox({
+      mailboxId: aggregateId,
+      userId,
+    });
+    if (!allowed) return yield* new SessionAccessDenied();
+  }),
+},
+```
+
+The alias exposes the release's full typed read-only API in the same
+Instance. Calling `organization(id)` and constructing the method Effect
+are local. Only yielding the Effect contacts the Organization. Pass the
+verified `userId` explicitly. Each call reads through the Organization's
+latest finalized command captured for that read. Pending commands can
+still be awaiting execution.
+
+Before reusing a local decision, `AggregateVersionRepo` catches up through
+the finalized position it captured. It tracks which local rows could
+affect the check, including rows that could start matching a query. A
+matching change or eviction discards the cached answer, including a denial.
+A check that executes a remote read runs again at the next protected
+operation because local changes cannot reveal a change in the Organization.
+
+### Open and resume a protected session
+
+1. `AggregateAccessApi.openSession` checks the authenticated selection and
+   claims, calls `AggregateVersionRepo.authorizeAggregateSession`, then
+   requires current access before issuing `AggregateSessionApi`.
+2. `AggregateSessionApi.getSnapshot` checks again before opening
+   `AggregateActorVersionRepo`. This prevents a retained capability from
+   enrolling a user after removal. The addressed `AggregateVersionRepo`
+   first catches up through a fixed finalized position. The snapshot must
+   reach at least that materialized index. A lagging projection reports
+   `actor-initializing`. For a protected snapshot with a `nodeId`,
+   `AggregateChain.registerNode` checks current access and binds that Node
+   to the Aggregate release, Actor, session and verified claims. Resume
+   verifies the same binding before reading history.
+3. `AggregateActorHistory.initializeCheckpoint` records the first imported
+   position and `dispositionChainHash`. This checkpoint is the earliest
+   replay position on every device for this user, Actor and Aggregate
+   release. A later snapshot on another device cannot move it.
+4. `SystemRepo` checks the user again when spending the WebSocket ticket.
+   `AggregateSessionChain` checks on resume and before switching to live
+   delivery. Each [snapshot, catch-up page or live batch](/handbook/selected-views)
+   is fixed before its release check. A delayed result applies only to
+   the same socket and attachment.
+
+### Handle revocation and outages
+
+An idle socket receives no immediate notification when another Aggregate
+changes membership. If a phone observes denial, a laptop that stayed
+offline through removal and restoration can still resume from its own
+checkpoint, including selected history from the interval. Each queued
+command must pass current access checks.
+
+`AggregateChain` checks admission. Before running an uncommitted original,
+`AggregateVersionRepo.finalizeCommand` checks again. An authorized attempt
+can finish. An interruption before commit requires another check on recovery.
+A denial at execution commits a failure with code `session-access-revoked`
+and no operations. An unavailable check leaves the admitted command pending
+and preserves order. After commit, recovery returns the saved `outcome`.
+Replay never repeats the original external dispatch.
 
 ## Selections define the projection
 

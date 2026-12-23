@@ -1,7 +1,3 @@
-import {
-  NodeRetentionSchema,
-  type INodeRetention,
-} from '@zerospin/core/Node/NodeCommandCoverage';
 import type { IOutboxQueue } from '@zerospin/core/outbox/IOutboxQueue';
 import type { IOutboxSubscriber } from '@zerospin/core/outbox/IOutboxSubscriber';
 import { makeOutboxDelivery } from '@zerospin/core/outbox/makeOutboxDelivery';
@@ -13,7 +9,6 @@ import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
-import * as Schema from 'effect/Schema';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
@@ -31,17 +26,18 @@ type IStagedCommandReceiveFailure = Extract<
 export type IStagedCommandAttachment<ROW> = {
   subscriber(): PromiseLike<
     IOutboxSubscriber<
-      IOutboxQueue<
-        'stagedCommandOutbox',
-        NoInfer<ROW>,
-        readonly INodeRetention[]
-      >,
+      IOutboxQueue<'stagedCommandOutbox', NoInfer<ROW>, void>,
       IStagedCommandReceiveFailure
     >
   >;
   isCurrent(): boolean;
 };
 
+/*
+ * A session's stagedCommandOutbox delivers one original at a time to the
+ * current Node attachment. Transport completion selects the next original.
+ * Only installed coverage retires a prediction and releases its waiters.
+ */
 export const makeSessionCommandHandoff = <
   STORED extends {
     commandName: string;
@@ -53,9 +49,6 @@ export const makeSessionCommandHandoff = <
   readPending(): readonly STORED[];
   prepare(row: STORED): Effect.Effect<ROW, IAnyError, R>;
   attachment(): IStagedCommandAttachment<NoInfer<ROW>> | null;
-  retainCoordinates(
-    receipt: readonly INodeRetention[],
-  ): Effect.Effect<void, unknown, R>;
   reportFailure: ISessionFailureReporter;
   isActive(): boolean;
   context: Context.Context<R>;
@@ -68,11 +61,11 @@ export const makeSessionCommandHandoff = <
     readPending,
     prepare,
     attachment: getAttachment,
-    retainCoordinates,
     isActive,
     context,
     originating,
     changed,
+    recover,
   } = props;
   return Effect.gen(function* () {
     const observed = new Set<number>();
@@ -80,28 +73,18 @@ export const makeSessionCommandHandoff = <
       number,
       Set<ReturnType<typeof Promise.withResolvers<void>>>
     >();
-    let revision = 0;
     let waking = Deferred.makeUnsafe<void>();
     let disposed = false;
-    let epoch = 0;
-    let selectedEpoch = 0;
-    let receiptCurrent = () => false;
+    let replaced = Deferred.makeUnsafe<void>();
+    let submittedThrough = 0;
+    let selected: IStagedCommandAttachment<ROW> | null = null;
     const active = () => !disposed && isActive();
-    const refresh = () => {
-      if (!active()) {
-        return;
-      }
-      const ids = new Set(readPending().map(row => row.sessionIndex));
-      for (const [id, listeners] of waiters) {
-        if (ids.has(id)) {
-          continue;
-        }
-        waiters.delete(id);
-        for (const listener of listeners) {
-          listener.resolve();
-        }
-      }
-      changed();
+    const installed = (sessionIndex: number) => {
+      observed.delete(sessionIndex);
+      const listeners = waiters.get(sessionIndex);
+      if (!listeners) return;
+      waiters.delete(sessionIndex);
+      for (const listener of listeners) listener.resolve();
     };
     const releaseSubscriber = (subscriber: object) => {
       if (Symbol.dispose in subscriber) {
@@ -113,13 +96,18 @@ export const makeSessionCommandHandoff = <
       name: 'stagedCommandOutbox',
       retryTransport: isBrowserOffline,
       isActive: active,
-      hasPending: () => readPending().length > 0,
+      hasPending: () =>
+        readPending().some(row => row.sessionIndex > submittedThrough),
       readPage: (throughIndex?: number) => {
-        selectedEpoch = epoch;
+        if (!selected?.isCurrent()) {
+          selected = getAttachment();
+          submittedThrough = 0;
+        }
         return readPending()
           .filter(
             row =>
-              throughIndex === undefined || row.sessionIndex <= throughIndex,
+              row.sessionIndex > submittedThrough &&
+              (throughIndex === undefined || row.sessionIndex <= throughIndex),
           )
           .slice(0, 1)
           .map(row => ({ row, index: row.sessionIndex }));
@@ -128,20 +116,18 @@ export const makeSessionCommandHandoff = <
       subscriber: () =>
         Effect.tryPromise({
           try: async signal => {
-            const sourceEpoch = selectedEpoch;
-            if (sourceEpoch !== epoch) {
+            const attachment = selected;
+            if (!attachment?.isCurrent()) {
               throw makeZerospinError('outbox-source-replaced');
-            }
-            const attachment = getAttachment();
-            if (attachment === null) {
-              throw makeZerospinError('node-connection-unavailable');
             }
             const acquiring = Promise.resolve(attachment.subscriber());
             try {
               const subscriber = await awaitConnectionStep(acquiring, signal);
-              receiptCurrent = () =>
-                active() && epoch === sourceEpoch && attachment.isCurrent();
-              if (!receiptCurrent()) {
+              if (
+                !active() ||
+                selected !== attachment ||
+                !attachment.isCurrent()
+              ) {
                 throw makeZerospinError('outbox-source-inactive');
               }
               return subscriber;
@@ -159,33 +145,14 @@ export const makeSessionCommandHandoff = <
           ]),
         }),
       release: releaseSubscriber,
-      acknowledge: (page, received: readonly INodeRetention[]) =>
+      // A successful transport advances only this attachment's send cursor.
+      // Installation may already have removed the row from readPending().
+      acknowledge: page =>
         Effect.gen(function* () {
-          if (!receiptCurrent()) {
+          if (!selected?.isCurrent()) {
             return yield* makeZerospinError('outbox-source-inactive');
           }
-          const receipt = Schema.decodeUnknownSync(
-            Schema.Array(NodeRetentionSchema),
-          )(received);
-          if (
-            receipt.length === 0 ||
-            receipt.some(
-              record =>
-                !page.some(
-                  entry => entry.row.sessionIndex === record.sessionIndex,
-                ),
-            )
-          ) {
-            return yield* makeZerospinError('node-retention-reply-invalid');
-          }
-          yield* retainCoordinates(receipt);
-          const ids = new Set(readPending().map(row => row.sessionIndex));
-          if (page.some(entry => ids.has(entry.row.sessionIndex))) {
-            return yield* makeZerospinError(
-              'node-retention-coordinates-not-recorded',
-            );
-          }
-          refresh();
+          submittedThrough = page[0]!.index;
         }),
     });
     const rejectPending = (error: unknown) => {
@@ -196,8 +163,16 @@ export const makeSessionCommandHandoff = <
       }
       waiters.clear();
     };
+
+    /*
+     * Keep journal recovery and live handoff in the same scoped delivery loop.
+     * 1. Wait for work on a usable attachment.
+     * 2. Recover earlier originals before draining the live replica.
+     * 3. Reject retired replies and propagate unexpected failures.
+     */
     const pump = Effect.gen(function* () {
       while (!disposed) {
+        // 1 — Replace the consumed signal before any later work can wake this loop.
         const ready = waking;
         yield* Deferred.await(ready);
         if (waking === ready) waking = Deferred.makeUnsafe<void>();
@@ -208,15 +183,26 @@ export const makeSessionCommandHandoff = <
         // A first view can stage commands before attachment subscription finishes.
         // Reconnection wakes this pump after the attachment becomes available.
         if (getAttachment() === null) continue;
-        const started = revision;
+
+        // 2 — Submit in order without waiting for Node coverage.
+        const attachmentReplaced = replaced;
         const exit = yield* Effect.exit(
-          Effect.gen(function* () {
-            yield* props.recover ?? Effect.void;
-            yield* delivery.drain();
-          }),
+          Effect.raceFirst(
+            Effect.fn('drainSessionCommandHandoff')(function* () {
+              if (recover) yield* recover;
+              yield* delivery.drain();
+            })(),
+            Deferred.await(attachmentReplaced),
+          ),
         );
-        // Reset retires the entire delivery, including transport and envelope failures.
-        if (!disposed && selectedEpoch !== epoch) continue;
+
+        // 3 — A failed old delivery cannot fail the replacement session.
+        if (
+          attachmentReplaced !== replaced ||
+          (selected && !selected.isCurrent())
+        ) {
+          continue;
+        }
         if (Exit.isFailure(exit)) {
           const failure = Cause.squash(exit.cause);
           const code =
@@ -246,16 +232,12 @@ export const makeSessionCommandHandoff = <
             return yield* Effect.failCause(exit.cause);
           }
         }
-        if (revision !== started && active()) {
-          Deferred.doneUnsafe(waking, Effect.void);
-        }
       }
     });
     const fiber = yield* Effect.forkScoped(pump.pipe(Effect.provide(context)));
     const dispose = Effect.gen(function* () {
       if (!disposed) {
         disposed = true;
-        epoch += 1;
         rejectPending(makeZerospinError('outbox-source-inactive'));
       }
       yield* Fiber.interrupt(fiber);
@@ -265,31 +247,27 @@ export const makeSessionCommandHandoff = <
       if (!active()) {
         return;
       }
-      for (const row of readPending()) {
+      const pending = readPending();
+      for (const row of pending) {
         if (observed.has(row.sessionIndex)) {
           continue;
         }
         observed.add(row.sessionIndex);
         originating(row);
       }
-      refresh();
-      if (readPending().length === 0) return;
-      wake();
+      changed();
+      if (pending.length) Deferred.doneUnsafe(waking, Effect.void);
     };
     const wake = () => {
-      if (
-        !active() ||
-        (readPending().length === 0 && props.recover === undefined)
-      ) {
-        return;
+      if (active() && (recover || readPending().length)) {
+        Deferred.doneUnsafe(waking, Effect.void);
       }
-      revision += 1;
-      Deferred.doneUnsafe(waking, Effect.void);
     };
 
     return {
       observe,
-      refresh,
+      installed,
+      rejectPending,
       wake,
       pendingCount: () => (disposed ? 0 : readPending().length),
       waitForRetention: (id: number) => {
@@ -306,7 +284,10 @@ export const makeSessionCommandHandoff = <
         return waiter.promise;
       },
       reset: () => {
-        epoch += 1;
+        Deferred.doneUnsafe(replaced, Effect.void);
+        replaced = Deferred.makeUnsafe<void>();
+        submittedThrough = 0;
+        selected = null;
         observed.clear();
         rejectPending(makeZerospinError('outbox-source-replaced'));
       },

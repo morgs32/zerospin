@@ -44,18 +44,10 @@ export function makeServiceAgentWorker({
       system: {
         name,
         aggregates: {},
-        aggregateAgents: {},
         services: {
           [serviceRelease.name]: {
             releases: { [serviceRelease.version]: serviceRelease },
-          },
-        },
-        serviceAgents: {
-          [serviceRelease.name]: {
-            [agentRelease.agentName]: {
-              active: agentRelease.agentVersion,
-              releases: { [agentRelease.agentVersion]: agentRelease },
-            },
+            agents: { [agentRelease.agentName]: agentRelease },
           },
         },
       },

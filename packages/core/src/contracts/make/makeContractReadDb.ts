@@ -1,5 +1,5 @@
 import { makeZerospinError } from '@zerospin/error';
-import { isAttributeDescriptor } from '@zerospin/shapes';
+import { isAttributeDescriptor, PrimitiveKind } from '@zerospin/shapes';
 import type { AnyRelation } from 'drizzle-orm';
 import type { BuildQueryResult, DBQueryConfig } from 'drizzle-orm/relations';
 import * as Effect from 'effect/Effect';
@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import type { IDb, IDrizzleRelationsFromModels } from '../../drizzle/types.ts';
+import type { IPredicateDependencies } from '../../models/reads/predicateDependencies.ts';
 import type { IAnyModels, IModel } from '../../models/types.ts';
 import {
   matchesReadModel,
@@ -230,6 +231,7 @@ export type IActorAuthorizationReadDb<M extends IReadModels> = IScopedReadDb<
 >;
 
 type IReadSource = {
+  dependencies?: IPredicateDependencies | undefined;
   read(
     model: IReadModel,
     options: Record<string, unknown>,
@@ -266,7 +268,11 @@ export function scopeContractReadDb(
       ] = modelName;
     }
   });
-  const check = (name: string, options: Record<string, unknown>) => {
+  const check = (
+    name: string,
+    options: Record<string, unknown>,
+    related?: Set<string>,
+  ) => {
     const config = models[name];
     if (config === undefined) {
       throw makeZerospinError('contract-read-model-out-of-scope');
@@ -315,17 +321,22 @@ export function scopeContractReadDb(
       mapValues(nested, (value, key) => {
         if (field === 'where' && ['AND', 'OR', 'NOT'].includes(key)) {
           for (const branch of Array.isArray(value) ? value : [value]) {
-            check(name, { where: branch });
+            check(name, { where: branch }, related);
           }
           return;
         }
         if (field === 'where' && Object.hasOwn(config.table.shape, key)) {
+          // Authored JSON codecs can map distinct decoded values to the same SQLite value.
+          if (config.table.shape[key]?.kind === PrimitiveKind.Json) {
+            related?.add(name);
+          }
           return;
         }
         const relation = relations[name]?.[key];
         if (relation === undefined) {
           throw makeZerospinError('contract-read-relation-out-of-scope');
         }
+        if (field === 'where' || value) related?.add(relation);
         if (value !== false && value !== undefined && value !== null) {
           check(
             relation,
@@ -334,6 +345,7 @@ export function scopeContractReadDb(
               : value === true
                 ? {}
                 : value,
+            related,
           );
         }
       });
@@ -448,7 +460,10 @@ export function scopeContractReadDb(
       if (!matchesReadModel(models[name], model)) {
         throw makeZerospinError('contract-read-model-out-of-scope');
       }
-      check(name, options);
+      const dependencies = 'read' in source ? source.dependencies : undefined;
+      const related = dependencies && new Set<string>();
+      check(name, options, related);
+      if (related) dependencies.record(name, options.where, related);
       const scopedOptions = limitOptions(name, options);
       let result: Effect.Effect<unknown>;
       if ('read' in source) {
@@ -485,11 +500,13 @@ export function scopeContractReadDb(
 export function makeContractReadDb<M extends IAnyModels>(props: {
   db: Readonly<Pick<IDb, 'query'>>;
   models: M;
+  dependencies?: IPredicateDependencies;
 }): IContractReadDb<M> {
-  const { db, models } = props;
+  const { db, models, dependencies } = props;
 
   return scopeContractReadDb(
     {
+      dependencies,
       read: (model, options, first) =>
         Effect.sync(() => {
           const query = db.query[model.modelName];

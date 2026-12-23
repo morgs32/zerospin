@@ -1,4 +1,3 @@
-import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as Effect from 'effect/Effect';
@@ -10,6 +9,10 @@ import {
   matchesHostedReleases,
   validateHostedBundleManifest,
 } from '../../hostedBundleManifest.js';
+import {
+  HostedDeploymentAttemptSchema,
+  type IHostedDeploymentAttempt,
+} from '../../hostedDeploymentAttempt.js';
 import {
   commitHostedCatalog,
   HostedReleasePinSchema,
@@ -35,12 +38,7 @@ const moduleIntent = Schema.Struct({
   release: HostedReleaseScopeSchema.fields.release,
   buildSha256: HostedReleaseScopeSchema.fields.buildSha256,
 });
-const attempt = {
-  attemptId: Schema.String.check(
-    Schema.isPattern(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu),
-  ),
-  acceptanceOrder: VersionSchema,
-};
+const attempt = HostedDeploymentAttemptSchema.fields;
 const candidate = {
   spec: SystemSpecSchema,
   modules: Schema.Array(moduleIntent),
@@ -213,13 +211,15 @@ export async function hostedDeployment(props: {
   db: IDb<typeof systemRepoDbConfig>;
   kv: IKv;
   systemId: string;
-  scheduleRecovery: () => Promise<void>;
+  commitWithRecovery: (persist: () => void) => Promise<void>;
   awaitReadiness: (
     spec: IBegin['spec'],
     retryFailed: boolean,
+    attempt: IHostedDeploymentAttempt,
   ) => Promise<readonly string[]>;
 }) {
-  const { db, kv, command, systemId, scheduleRecovery, awaitReadiness } = props;
+  const { db, kv, command, systemId, commitWithRecovery, awaitReadiness } =
+    props;
 
   const serving = readHostedServing(kv);
   const snapshot = () => ({
@@ -325,34 +325,38 @@ export async function hostedDeployment(props: {
   if (resuming && !sameSelection) throw new Error('hosted-deployment-conflict');
   const reused = !serving.activationPending && sameSelection;
   if (!resuming) {
-    if (serving.specHash !== spec.hash) await scheduleRecovery();
-    // Another attempt may have completed or registered a catalog while arming owner recovery.
-    const decided = completed();
-    if (decided) return decided;
-    const current = readHostedServing(kv);
-    if (current.activatingAttemptId) return { status: 'pending' } as const;
-    if (!isEqual(current, serving) || !isEqual(kv.get(pendingKey), pending)) {
-      return { status: 'retryPreparation' } as const;
-    }
-    // A failed activation may still have installed new immutable pins since begin.
+    // A failed activation may have installed new immutable pins since begin.
     const reason = checkHostedCandidate(db, kv, pending);
     if (reason) return fail(reason);
     const prepared = reused
       ? undefined
       : Effect.runSync(prepareHostedCatalog({ db, kv, systemId, spec, pins }));
-    db.transaction(tx => {
-      if (prepared) commitHostedCatalog(tx, kv, prepared);
-      if (!prepared?.registration) retryFailedAggregateInstallations(kv, spec);
-      kv.put<IServing>(servingKey, {
-        ...serving,
-        specHash: spec.hash,
-        activatingAttemptId: attemptId,
-        ...(!reused && { activationPending: true }),
-      });
-    });
+    // SystemRepo holds its input gate through the alarm write and catalog transaction.
+    await commitWithRecovery(() =>
+      db.transaction(tx => {
+        if (
+          !isEqual(readHostedServing(kv), serving) ||
+          !isEqual(kv.get(pendingKey), pending)
+        ) {
+          throw new Error('hosted-deployment-conflict');
+        }
+        const attempt = { attemptId, acceptanceOrder };
+        if (prepared) commitHostedCatalog(tx, kv, prepared, attempt);
+        retryFailedAggregateInstallations(kv, spec, attempt);
+        kv.put<IServing>(servingKey, {
+          ...serving,
+          specHash: spec.hash,
+          activatingAttemptId: attemptId,
+          ...(!reused && { activationPending: true }),
+        });
+      }),
+    );
   }
   // A lost acknowledgement leaves the exact selection resumable by the Organization.
-  const failures = await awaitReadiness(spec, !resuming);
+  const failures = await awaitReadiness(spec, !resuming, {
+    attemptId,
+    acceptanceOrder,
+  });
   return db.transaction(() => {
     const decided = completed();
     if (decided) return decided;

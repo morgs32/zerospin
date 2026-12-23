@@ -15,6 +15,8 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       awaitStartup: (...args) => worker.awaitAggregateStartup(key, ...args),
       executeAggregateQuery: (...args) =>
         worker.executeAggregateQuery(key, ...args),
+      checkSessionAccess: (...args) =>
+        worker.checkAggregateSessionAccess(key, ...args),
       authorizeAggregateSession: (...args) =>
         worker.authorizeAggregateSession(key, ...args),
       awaitEvaluatedCommand: (...args) =>
@@ -42,6 +44,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       IAggregateVersionRepo,
       | 'awaitStartup'
       | 'executeAggregateQuery'
+      | 'checkSessionAccess'
       | 'authorizeAggregateSession'
       | 'awaitEvaluatedCommand'
       | 'readPage'

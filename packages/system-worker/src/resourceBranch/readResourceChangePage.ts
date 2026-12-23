@@ -37,7 +37,14 @@ interface IMaterializationHead {
   genesisHash: () => string;
 }
 
-/** The change index, current resources and inclusive checkpoint share one transaction. */
+/**
+ * A predecessor returns current resources and deletions in change order.
+ * The last page binds the imported state to its inclusive command checkpoint.
+ *
+ * 1. Read changes and the head together.
+ * 2. Encode a bounded page in cursor order.
+ * 3. Attach the checkpoint only when the stream is exhausted.
+ */
 export function readResourceChangePage(
   db: IDb,
   models: IAnyModels,
@@ -46,6 +53,8 @@ export function readResourceChangePage(
   validateHead: (index: number, branchThrough: number | null) => void,
 ): IResourceBranchPage {
   return db.transaction(tx => {
+    // 1 — A resource can change again during import. Its newer index moves it
+    // past the previous cursor so the receiver can replace the staged copy.
     const { head, changes } = readChangeIndex(tx, cursor, materialization);
     validateHead(head.index, head.branchThrough);
     const candidates = changes.slice(0, 64);
@@ -64,6 +73,9 @@ export function readResourceChangePage(
       encoder.encode(JSON.stringify(value)).byteLength;
     // Include the page framing, commas, escaped resource JSON and cursor fields.
     let bytes = encodedBytes({ rows: [], checkpoint: null });
+
+    // 2 — Read live rows by model in this same transaction. Keep deletions in
+    // the stream so a later page can retire a previously staged resource.
     for (const change of candidates) {
       let row: IResourceBranchRow;
       if (change.deleted) {
@@ -91,7 +103,9 @@ export function readResourceChangePage(
       }
       rows.push(row);
     }
-    // A final row may fit with a null checkpoint. Send the checkpoint on the next page.
+
+    // 3 — A final row may fit with a null checkpoint. Send the checkpoint on
+    // the next page if it would otherwise exceed the byte budget.
     if (
       changes.length > 64 ||
       bytes + encodedBytes(checkpoint) - encodedBytes(null) > 1_048_576

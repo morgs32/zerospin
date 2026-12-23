@@ -59,7 +59,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
   ): Promise<IRpcEnvelope<A, E | IZerospinErrorJson>>;
   function run<A, E>(
     method: string,
-    read: () => IZerospinOutcome<A, E>,
+    read: () => IZerospinOutcome<A, E> | Promise<IZerospinOutcome<A, E>>,
   ): Promise<IZerospinOutcome<A, E | IZerospinErrorJson>>;
   async function run<A>(method: string, read: () => A | Promise<A>) {
     if (!active) {

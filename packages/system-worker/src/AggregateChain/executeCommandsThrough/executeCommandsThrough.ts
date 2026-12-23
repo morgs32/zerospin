@@ -39,7 +39,6 @@ export const executeCommandsThrough = makeFn(
   if (throughIndex > admittedTip) {
     return yield* makeZerospinError('aggregate-execution-index-unavailable');
   }
-  // Even an empty drain recovers original-delivery completion hooks.
   yield* finalizeCommandOutbox.drain(throughIndex);
   const finalized = db
     .select()

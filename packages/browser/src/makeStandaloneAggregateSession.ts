@@ -158,10 +158,28 @@ export function makeStandaloneAggregateSession<
           abbreviation: coreAbbreviations.session,
         });
         const connection = makeStandaloneAggregateConnection({
+          sessionId,
           key,
           attachment,
           signal,
           sharedWorkerUrl,
+          onControls: controls => {
+            if (signal.aborted) return;
+            zerospinDevtoolsStore.getState().addAggregateSession({
+              sessionId,
+              session,
+              getPushPaused: () =>
+                execution.runPromise(
+                  controls.getPushPaused.pipe(encodeRpcOutcome),
+                ),
+              setPushPaused: input =>
+                execution.runPromise(
+                  controls.setPushPaused(input).pipe(encodeRpcOutcome),
+                ),
+              pushNow: () =>
+                execution.runPromise(controls.pushNow.pipe(encodeRpcOutcome)),
+            });
+          },
           onProtocolFailure: error => {
             if (!signal.aborted) {
               session.reportFailure({ origin: 'session', error });
@@ -178,21 +196,6 @@ export function makeStandaloneAggregateSession<
           reportFailure: session.reportFailure,
         });
         yield* connection.start(replica);
-        if (signal.aborted) return;
-        zerospinDevtoolsStore.getState().addAggregateSession({
-          sessionId,
-          session,
-          getPushPaused: () =>
-            execution.runPromise(
-              connection.getPushPaused.pipe(encodeRpcOutcome),
-            ),
-          setPushPaused: input =>
-            execution.runPromise(
-              connection.setPushPaused(input).pipe(encodeRpcOutcome),
-            ),
-          pushNow: () =>
-            execution.runPromise(connection.pushNow.pipe(encodeRpcOutcome)),
-        });
       }),
     );
   const initialize = () => {

@@ -57,6 +57,21 @@ export function getReleaseDependencies(
       });
     }
   }
+  mapValues(declared.actors, (actorVersion, actorName) => {
+    const actor = owner.actorVersions[actorName]![actorVersion]!;
+    if (!actor.sessionAccess) return;
+    mapValues(actor.sessionAccess.aggregateApis, (release, alias) => {
+      const { declared: provider } = getDeclaredOwnerRelease(spec, release);
+      for (const method of provider.apiMethods!) {
+        dependencies.push({
+          caller: `${actorName}.sessionAccess.${alias}`,
+          binding: 'read',
+          release,
+          method,
+        });
+      }
+    });
+  });
   function addCommandOperations(
     caller: string,
     binding: 'extension' | 'command',

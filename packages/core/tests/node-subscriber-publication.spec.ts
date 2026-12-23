@@ -1,823 +1,646 @@
-import { readFileSync } from 'node:fs';
-
 import { describe, expect, it } from '@effect/vitest';
-import SQLiteESMFactory from '@livestore/wa-sqlite/dist/wa-sqlite.mjs';
-import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import {
-  AggregateNode,
-  type IAggregateNodeSnapshot,
-} from '@zerospin/core/AggregateNode/AggregateNode';
-import {
-  aggregateNodeCommands,
-  aggregateNodeMetadata,
-} from '@zerospin/core/AggregateNode/aggregateNodeTables';
-import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
-import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
-import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQLite3/makeInMemorySQLite3';
+import type { ISessionId } from '@zerospin/core/aggregateSession/types';
+import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
+import { makeNodeSubscriptions } from '@zerospin/core/Node/makeNodeSubscriptions';
 import type {
-  ISqliteClient,
-  ISqliteStatementParameter,
-} from '@zerospin/core/drizzle/types';
-import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
-import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
-import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
-import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
-import {
-  ServiceNode,
-  type IServiceNodeSnapshot,
-} from '@zerospin/core/ServiceNode/ServiceNode';
-import {
-  serviceNodeCommands,
-  serviceNodeMetadata,
-} from '@zerospin/core/ServiceNode/serviceNodeTables';
-import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
-import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
-import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
-import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
-import type { ISystem } from '@zerospin/core/system/types';
-import { primitives } from '@zerospin/shapes';
-import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
+  INodePublication,
+  IServiceNodeDelivery,
+  IServiceNodeStream,
+} from '@zerospin/core/Node/types';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
-import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
-import { openTestDb } from '../../../tests/support/openTestDb.ts';
+import {
+  assignedA,
+  assignedB,
+  baselineResource,
+} from './fixtures/recovery/counter.ts';
 
-const assignedA: `cmd_${string}` =
-  'cmd_account_019e0010-1234-7800-8000-000000000001';
-const counterV1 = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  {
-    version: 1,
-    attributes: { amount: primitives.integer() },
-    indexes: [],
+const actor = {
+  serviceName: 'account',
+  actorName: 'member',
+  actorVersion: 1,
+  sessionName: 'member',
+  claims: {},
+};
+const service: IServiceNodeStream['snapshot'] = {
+  identity: {
+    apiUrl: 'https://subscription.example',
+    publishableKey: 'pub_subscription',
+    systemName: 'subscription',
+    ...actor,
+    serviceVersion: 1,
+    definitionHash: 'subscription',
   },
-);
-const models = { counter: counterV1 };
-const wasmBinary = readFileSync(
-  new URL(import.meta.resolve('@livestore/wa-sqlite/dist/wa-sqlite.wasm')),
-);
-const openMemory = () =>
-  makeInMemorySQLite3(() => SQLiteESMFactory({ wasmBinary }));
-const baselineResource = {
-  modelName: 'counter',
-  version: 1,
-  id: 'cnt_shared',
-  amount: 0,
-  createdAt: new Date('2026-10-26T00:00:00.000Z'),
-  updatedAt: new Date('2026-10-26T00:00:00.000Z'),
+  state: {
+    localAvailability: 'available',
+    authentication: 'remembered',
+    synchronization: 'offline',
+    blockedWork: false,
+    admissionRejection: null,
+    failure: null,
+  },
+  metadata: {
+    nodeId: 'node_shared',
+    serviceIndex: 0,
+    sessionKey: 'subscription',
+    admittedThroughPushIndex: 0,
+    pushPaused: false,
+    dispositionChainHash: '0'.repeat(64),
+  },
+  nodeIndex: 0,
+  pushIndex: 0,
+  outcomeIndex: 0,
+  resources: [],
+  commandCoverage: [],
 };
-const privateFailure = {
-  _tag: 'ZerospinError' as const,
-  code: 'publication-rejected',
-  scope: 'contract' as const,
-  message: 'Private A failure',
-  status: null,
-  extra: { command: 'A' },
-};
 
-/** Adapt the existing synchronous SQLite client to the Node's async Drizzle owner. */
-function nodeDb(client: ISqliteClient) {
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[][]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown>[]>;
-  function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<(unknown[] | Record<string, unknown>)[]>;
-  async function execute(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ) {
-    const rows: (unknown[] | Record<string, unknown>)[] = [];
-    for (const statement of client.sqlite3.statements(client.db, query, {
-      unscoped: true,
-    })) {
-      try {
-        client.sqlite3.bind_collection(statement, parameters);
-        while (client.sqlite3.step(statement) === 100) {
-          const row = client.sqlite3.row(statement);
-          rows.push(
-            rowMode === 'object'
-              ? Object.fromEntries(
-                  client.sqlite3
-                    .column_names(statement)
-                    .map((name, index) => [name, row[index]]),
-                )
-              : row,
-          );
-        }
-      } finally {
-        client.sqlite3.finalize(statement);
-      }
-    }
-    return rows;
-  }
-
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array',
-  ): Promise<unknown[] | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode: 'object',
-  ): Promise<Record<string, unknown> | undefined>;
-  function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined>;
-  async function get(
-    query: string,
-    parameters: ISqliteStatementParameter[],
-    rowMode?: 'array' | 'object',
-  ): Promise<unknown[] | Record<string, unknown> | undefined> {
-    return (await execute(query, parameters, rowMode))[0];
-  }
-
-  return drizzle(
-    {
-      all: execute,
-      get,
-      run: async (query, parameters) => {
-        await execute(query, parameters);
-      },
+function controlledSource(
+  capture: (
+    requests: readonly IServiceNodeStream['command'][],
+  ) => Promise<IServiceNodeStream['snapshot']> = async () => service,
+) {
+  const unexpectedSql = async (): Promise<never> => {
+    throw new Error('Controlled commits do not execute SQL');
+  };
+  const gate = makeNodeSqlGate(
+    drizzle({ get: unexpectedSql, all: unexpectedSql, run: unexpectedSql }),
+    cause => {
+      throw cause;
     },
-    { codecs: durableSQLiteCodecs },
   );
+  return {
+    gate,
+    subscriptions: makeNodeSubscriptions<IServiceNodeStream>({ gate, capture }),
+  };
 }
 
-describe('Node subscriber publication and coalescing', () => {
-  it.effect(
-    'Aggregate publishes outside SQL and coalesces slow views without losing owned recovery',
-    () =>
-      Effect.gen(function* () {
-        const increment = makeAggregateContractRelease(
-          defineAggregateContract('increment'),
-          {
-            version: 1,
-            payload: {},
-            result: Schema.Number,
-            models: {
-              counter: {
-                model: models.counter,
-                fields: ['amount'],
-              },
-            },
-            operations: { update: counterV1.operations.update },
-            program: Effect.fn('AggregateIncrement.program')(function* ({
-              db,
-              operations,
-            }) {
-              const row = yield* db.findFirst(counterV1, {
-                where: { id: { eq: 'cnt_shared' } },
-              });
-              if (row === undefined) {
-                throw new Error('Missing seeded counter');
-              }
-              yield* operations.update({
-                resourceId: row.id,
-                attributes: { amount: row.amount + 1 },
-              });
-              return row.amount + 1;
-            }),
-          },
-        );
-        const release = makeAggregateRelease(
-          defineAggregate({ name: 'publication' }),
-          { version: 1, models, system: { increment }, actors: {} },
-        );
-        const definition = makeAggregateSessionDefinition<ISystem>()({
-          systemName: 'publication',
-          aggregateName: release.name,
-          aggregateVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'counter',
-          claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-          models: release.models,
-          contracts: release.contracts,
+const command = {
+  sessionId: 'sesn_journal',
+  sessionIndex: 1,
+  commandName: 'increment',
+  id: null,
+  nodeId: null,
+  nodeIndex: null,
+  pushIndex: null,
+  kind: 'actor',
+  contractVersion: 1,
+  ...actor,
+  payload: '{}',
+  stagingOutcome: { result: 1, completedAt: '2026-10-26T00:00:00.000Z' },
+} satisfies IServiceNodeStream['command'];
+const allocation = {
+  sessionId: command.sessionId,
+  sessionIndex: 1,
+  commandName: 'increment',
+  nodeId: 'node_shared',
+  nodeIndex: 1,
+  pushIndex: 1,
+};
+const resolution = {
+  id: assignedA,
+  commandName: 'increment',
+  serviceIndex: 1,
+  failure: null,
+} satisfies NonNullable<
+  IServiceNodeDelivery['commandCoverage'][number]['resolution']
+>;
+const change: INodePublication<IServiceNodeStream> = {
+  identity: service.identity,
+  state: service.state,
+  metadata: service.metadata,
+  afterNodeIndex: 0,
+  nodeIndex: 1,
+  pushIndex: 1,
+  outcomeIndex: 0,
+  delta: { upserted: [], deleted: [] },
+  evidence: [{ original: { ...command, ...allocation }, resolution: null }],
+};
+
+const absent = {
+  ...allocation,
+  nodeId: null,
+  nodeIndex: null,
+  pushIndex: null,
+  resolution: null,
+};
+const second = { ...allocation, sessionIndex: 2, nodeIndex: 2, pushIndex: 2 };
+const next = {
+  ...change,
+  afterNodeIndex: 1,
+  nodeIndex: 2,
+  pushIndex: 2,
+  evidence: [{ original: { ...command, ...second }, resolution: null }],
+};
+const final = {
+  ...change,
+  afterNodeIndex: 2,
+  nodeIndex: 3,
+  pushIndex: 2,
+  outcomeIndex: 1,
+  metadata: {
+    ...service.metadata,
+    serviceIndex: 1,
+    dispositionChainHash: '1'.repeat(64),
+    admittedThroughPushIndex: 2,
+  },
+  evidence: [{ original: { ...command, ...allocation }, resolution }],
+};
+
+function observer(
+  sessionId: ISessionId,
+  requests: IServiceNodeStream['command'][] = [],
+) {
+  const views: IServiceNodeDelivery[] = [];
+  let received = Promise.withResolvers<void>();
+  return {
+    sessionId,
+    requests: () => requests,
+    views,
+    async through(nodeIndex: number) {
+      while (views.at(-1)?.nodeIndex !== nodeIndex) await received.promise;
+    },
+    async view(delivery: IServiceNodeDelivery) {
+      views.push(delivery);
+      received.resolve();
+      received = Promise.withResolvers<void>();
+    },
+  };
+}
+
+function heldSubscriber(requests: IServiceNodeStream['command'][] = []) {
+  const slow = observer(command.sessionId, requests);
+  const release = Promise.withResolvers<void>();
+  return {
+    ...slow,
+    release: release.resolve,
+    async view(delivery: IServiceNodeDelivery) {
+      await slow.view(delivery);
+      await release.promise;
+    },
+  };
+}
+
+describe('Node subscriber publication', () => {
+  // 1. Freeze capture and queue a peer write. 2. Let only the peer finish. 3. Resume the held subscriber.
+  it('registers a contiguous tail under the SQL gate while a peer is still installing', async () => {
+    const capturing = Promise.withResolvers<void>();
+    const releaseCapture = Promise.withResolvers<void>();
+    const { subscriptions, gate } = controlledSource(async () => {
+      capturing.resolve();
+      await releaseCapture.promise;
+      return service;
+    });
+    const slow = heldSubscriber();
+    const fast = observer('sesn_fast');
+    // 1 — The SQL gate covers capture and registration together.
+    const attach = subscriptions.subscribe(slow);
+    await capturing.promise;
+    const other = subscriptions.subscribe(fast);
+    const metadata = {
+      ...service.metadata,
+      serviceIndex: 1,
+      dispositionChainHash: '1'.repeat(64),
+    };
+    const write = gate.run(async () => {
+      subscriptions.publish({
+        ...change,
+        metadata,
+        pushIndex: 0,
+        evidence: [],
+      });
+    });
+    // 2 — The peer can install while the first callback is held.
+    releaseCapture.resolve();
+    await other;
+    await write;
+    await fast.through(1);
+    expect(slow.views).toEqual([
+      { ...service, _tag: 'Snapshot', generation: 0 },
+    ]);
+    expect(fast.views).toMatchObject([
+      { _tag: 'Snapshot', nodeIndex: 0 },
+      {
+        _tag: 'Delta',
+        generation: 0,
+        afterNodeIndex: 0,
+        nodeIndex: 1,
+        metadata,
+        delta: change.delta,
+      },
+    ]);
+    // 3 — Both subscribers must see the same tail.
+    slow.release();
+    await attach;
+    await subscriptions.drainLocalTasks();
+    expect(slow.views).toEqual(fast.views);
+  });
+
+  // 1. Hold publication inside a commit. 2. Replay the same evidence with a public failure.
+  it('delivers recovery evidence only after commit and again on an exact retry', async () => {
+    const failure = {
+      _tag: 'ZerospinError',
+      code: 'refused',
+      message: 'Private',
+      status: null,
+      extra: null,
+    } satisfies NonNullable<IServiceNodeDelivery['state']['failure']>;
+    const state = {
+      ...service.state,
+      failure,
+      blockedWork: true,
+      admissionRejection: {
+        sessionId: command.sessionId,
+        sessionIndex: 1,
+        commandName: command.commandName,
+        failure,
+      },
+    };
+    const { subscriptions, gate } = controlledSource(async requests => ({
+      ...service,
+      state,
+      commandCoverage: requests.length ? [absent] : [],
+    }));
+    const recovering = observer('sesn_new', [command]);
+    const peer = observer('sesn_other');
+    const owner = observer(command.sessionId);
+    await subscriptions.subscribe(recovering);
+    await subscriptions.subscribe(peer);
+    await subscriptions.subscribe(owner);
+    const published = Promise.withResolvers<void>();
+    const releaseCommit = Promise.withResolvers<void>();
+    // 1 — No subscriber can install an uncommitted allocation.
+    const commit = gate.run(async () => {
+      subscriptions.publish({ ...change, state });
+      published.resolve();
+      await releaseCommit.promise;
+    });
+    await published.promise;
+    for (const { views } of [recovering, peer, owner]) {
+      expect(views).toHaveLength(1);
+    }
+    releaseCommit.resolve();
+    await commit;
+    await subscriptions.drainLocalTasks();
+    // 2 — Keep the private admission rejection with its Session.
+    const localFailure = {
+      ...failure,
+      code: 'unavailable',
+      message: 'Unavailable',
+    };
+    subscriptions.publish({
+      ...change,
+      afterNodeIndex: 1,
+      state: { ...state, localAvailability: 'failed', failure: localFailure },
+    });
+    await subscriptions.drainLocalTasks();
+    const retained = [{ ...allocation, resolution: null }];
+    expect(recovering.views.map(view => view.commandCoverage)).toEqual([
+      [absent],
+      retained,
+      retained,
+    ]);
+    expect(recovering.views[2]).toMatchObject({
+      afterNodeIndex: 1,
+      nodeIndex: 1,
+      delta: change.delta,
+    });
+    expect(peer.views.map(view => view.commandCoverage)).toEqual([[], [], []]);
+    expect(owner.views.slice(0, 2).map(view => view.state)).toEqual([
+      state,
+      state,
+    ]);
+    const blocked = { ...service.state, blockedWork: true };
+    for (const { views } of [peer, recovering]) {
+      expect(views.map(view => view.state)).toEqual([
+        blocked,
+        blocked,
+        { ...blocked, localAvailability: 'failed', failure: localFailure },
+      ]);
+    }
+  });
+
+  it('coalesces a held tail by row without losing an allocation or downgrading a final', async () => {
+    const { subscriptions } = controlledSource();
+    const slow = heldSubscriber();
+    const attach = subscriptions.subscribe(slow);
+    await slow.through(0);
+    const row = { ...baselineResource, amount: 1 };
+    const other = { ...row, id: 'cnt_other' };
+    const deleted = [{ modelName: 'counter', id: row.id }];
+    subscriptions.publish({
+      ...change,
+      delta: {
+        upserted: [row],
+        deleted: [{ modelName: other.modelName, id: other.id }],
+      },
+    });
+    subscriptions.publish({
+      ...next,
+      delta: { upserted: [{ ...row, amount: 2 }, other], deleted: [] },
+    });
+    subscriptions.publish({ ...final, delta: { upserted: [], deleted } });
+    subscriptions.publish({
+      ...final,
+      afterNodeIndex: 3,
+      evidence: change.evidence,
+    });
+    expect(slow.views).toHaveLength(1);
+    slow.release();
+    await attach;
+    await subscriptions.drainLocalTasks();
+    expect(slow.views).toMatchObject([
+      { _tag: 'Snapshot' },
+      {
+        _tag: 'Delta',
+        afterNodeIndex: 0,
+        nodeIndex: 3,
+        pushIndex: 2,
+        outcomeIndex: 1,
+        metadata: final.metadata,
+        delta: { upserted: [other], deleted },
+        commandCoverage: [
+          { ...allocation, resolution },
+          { ...second, resolution: null },
+        ],
+      },
+    ]);
+  });
+
+  it('recaptures all outstanding originals only for the subscriber exceeding 256 rows and evidence combined', async () => {
+    const requests: IServiceNodeStream['command'][] = [];
+    const captures: (readonly IServiceNodeStream['command'][])[] = [];
+    let snapshot = service;
+    const { subscriptions } = controlledSource(async pending => {
+      captures.push(pending);
+      return snapshot;
+    });
+    const slow = heldSubscriber(requests);
+    const fast = observer('sesn_other');
+    const attach = subscriptions.subscribe({
+      ...slow,
+      sessionId: 'sesn_recovering',
+    });
+    await slow.through(0);
+    await subscriptions.subscribe(fast);
+    // Only this subscriber requests the allocation, making exactly 257 entries.
+    requests.push(command);
+    const deleted = Array.from({ length: 256 }, (_, index) => ({
+      modelName: 'counter',
+      id: 'cnt_' + index,
+    }));
+    subscriptions.publish({ ...change, delta: { upserted: [], deleted } });
+    await fast.through(1);
+    expect(fast.views[1]).toMatchObject({ _tag: 'Delta', delta: { deleted } });
+    subscriptions.publish(next);
+    await fast.through(2);
+    // The journal adds two interests after overflow, before the recapture.
+    requests.push(
+      { ...command, sessionIndex: 2 },
+      { ...command, sessionIndex: 3 },
+    );
+    snapshot = {
+      ...service,
+      nodeIndex: 3,
+      pushIndex: 2,
+      outcomeIndex: 1,
+      metadata: final.metadata,
+      commandCoverage: [
+        { ...allocation, resolution },
+        { ...second, resolution: null },
+        { ...absent, sessionIndex: 3 },
+      ],
+    };
+    subscriptions.publish(final);
+    expect(slow.views).toHaveLength(1);
+    slow.release();
+    await attach;
+    await subscriptions.drainLocalTasks();
+    expect(captures).toEqual([[], [], requests]);
+    expect(slow.views[1]).toEqual({
+      ...snapshot,
+      _tag: 'Snapshot',
+      generation: 0,
+    });
+    expect(fast.views.map(view => view._tag)).toEqual([
+      'Snapshot',
+      'Delta',
+      'Delta',
+      'Delta',
+    ]);
+    expect(fast.views.every(view => !view.commandCoverage.length)).toBe(true);
+  });
+
+  it.each([
+    { cause: 'missed commit', start: 0, result: undefined, delivered: [] },
+    {
+      cause: 'installation gap',
+      start: 1,
+      result: 'gap',
+      delivered: [{ _tag: 'Delta', afterNodeIndex: 1, nodeIndex: 2 }],
+    },
+  ] as const)(
+    'recaptures only the subscriber with a $cause and resumes deltas',
+    async ({ start, result, delivered }) => {
+      let snapshot: IServiceNodeStream['snapshot'] = {
+        ...service,
+        nodeIndex: start,
+      };
+      const { subscriptions } = controlledSource(async () => snapshot);
+      const behind = observer('sesn_behind');
+      const current = observer('sesn_current');
+      await subscriptions.subscribe({
+        ...behind,
+        async view(delivery) {
+          await behind.view(delivery);
+          if (delivery._tag === 'Delta' && delivery.nodeIndex === 2) {
+            return result;
+          }
+          return;
+        },
+      });
+      snapshot = { ...service, nodeIndex: 1 };
+      await subscriptions.subscribe(current);
+      for (const nodeIndex of [2, 3]) {
+        snapshot = { ...service, nodeIndex };
+        subscriptions.publish({
+          ...change,
+          afterNodeIndex: nodeIndex - 1,
+          nodeIndex,
+          pushIndex: 0,
+          evidence: [],
         });
-        const storage = yield* openTestDb({});
-        const context = yield* Effect.context<never>();
-        const view = yield* Effect.promise(() =>
-          makeAggregateNodeOptimisticView({
-            sessionDefinition: definition,
-            openMemory,
-            runSync: Effect.runSyncWith(context),
-          }),
-        );
-        const node = new AggregateNode(
-          nodeDb(storage.db.$client),
-          {
-            identity: {
-              apiUrl: 'https://publication.example',
-              publishableKey: 'pub_publication',
-              systemName: definition.systemName,
-              aggregateName: definition.aggregateName,
-              aggregateVersion: definition.aggregateVersion,
-              aggregateId: 'publication',
-              actorName: definition.actorName,
-              actorVersion: definition.actorVersion,
-              sessionName: definition.sessionName,
-              claims: { aggregateId: 'publication' },
-              definitionHash: 'publication',
-            },
-            lock: makeAggregateSessionLock(definition),
-          },
-          view,
-          definition,
-        );
-        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
-        yield* Effect.promise(() => node.initialize());
-        yield* Effect.promise(() =>
-          node.initializeBaseline({
-            aggregateIndex: 0,
-            dispositionChainHash: '0'.repeat(64),
-            resolvedThrough: 0,
-            resources: [baselineResource],
-          }),
-        );
-        const commandA = {
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_publication' as const,
-          sessionIndex: 1,
-          commandName: 'increment',
-          contractVersion: 1,
-          payload: '{}',
-          kind: 'actor' as const,
-          aggregateName: definition.aggregateName,
-          aggregateVersion: definition.aggregateVersion,
-          aggregateId: 'publication',
-          actorName: definition.actorName,
-          actorVersion: definition.actorVersion,
-          sessionName: definition.sessionName,
-          claims: { aggregateId: 'publication' },
-          stagingOutcome: {
-            result: 1,
-            completedAt: '2026-10-26T01:00:00.000Z',
-          },
-        } satisfies IAggregateNodeCommand;
-        const commandB = {
-          ...commandA,
-          sessionIndex: 2,
-          stagingOutcome: {
-            result: 2,
-            completedAt: '2026-10-26T01:00:01.000Z',
-          },
-        };
-        let interests: IAggregateNodeCommand[] = [commandA];
-        const slowViews: IAggregateNodeSnapshot[] = [];
-        const initialReentrant =
-          Promise.withResolvers<IAggregateNodeSnapshot>();
-        const initialRetention = Promise.withResolvers<INodeRetention>();
-        const slowEntered = Promise.withResolvers<IAggregateNodeSnapshot>();
-        const releaseSlow = Promise.withResolvers<void>();
-        const coalesced = Promise.withResolvers<IAggregateNodeSnapshot>();
-        const withNewInterest = Promise.withResolvers<IAggregateNodeSnapshot>();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => releaseSlow.resolve()),
-        );
-        let held = false;
-        const detachSlow = yield* Effect.promise(() =>
-          node.subscribe(
-            {},
-            {
-              state: async () => {},
-              view: async snapshot => {
-                slowViews.push(snapshot);
-                if (snapshot.nodeIndex === 0) {
-                  // Both calls reenter the Node while its initial view callback is active.
-                  initialReentrant.resolve(await node.snapshot());
-                  initialRetention.resolve(await node.accept(commandA));
-                } else if (snapshot.nodeIndex === 1 && !held) {
-                  held = true;
-                  slowEntered.resolve(snapshot);
-                  await releaseSlow.promise;
-                } else if (
-                  snapshot.nodeIndex === 4 &&
-                  snapshot.commandCoverage.length === 1
-                ) {
-                  coalesced.resolve(snapshot);
-                } else if (
-                  snapshot.nodeIndex === 4 &&
-                  snapshot.commandCoverage.length === 2
-                ) {
-                  withNewInterest.resolve(snapshot);
-                }
-              },
-            },
-            () => interests,
-          ),
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(detachSlow));
-        expect(
-          yield* Effect.promise(() => initialReentrant.promise),
-        ).toMatchObject({
-          nodeIndex: 0,
-          resources: [{ amount: 0 }],
-        });
-        const retainedA = yield* Effect.promise(() => initialRetention.promise);
-        const heldView = yield* Effect.promise(() => slowEntered.promise);
-        expect(slowViews[0]).toMatchObject({
-          nodeIndex: 0,
-          resources: [{ amount: 0 }],
-          commandCoverage: [
-            {
-              sessionId: commandA.sessionId,
-              sessionIndex: commandA.sessionIndex,
-              pushIndex: null,
-              nodeId: null,
-              nodeIndex: null,
-              resolution: null,
-            },
-          ],
-        });
-        expect(heldView).toMatchObject({
-          nodeIndex: 1,
-          resources: [{ amount: 1 }],
-          commandCoverage: [
-            {
-              sessionId: commandA.sessionId,
-              sessionIndex: commandA.sessionIndex,
-              pushIndex: retainedA.pushIndex,
-              nodeId: retainedA.nodeId,
-              nodeIndex: 1,
-              resolution: null,
-            },
-          ],
-        });
-        const fastLatest = Promise.withResolvers<IAggregateNodeSnapshot>();
-        const fastViews: IAggregateNodeSnapshot[] = [];
-        const detachFast = yield* Effect.promise(() =>
-          node.subscribe(
-            {},
-            {
-              state: async () => {},
-              view: async snapshot => {
-                fastViews.push(snapshot);
-                if (snapshot.nodeIndex === 4) {
-                  fastLatest.resolve(snapshot);
-                }
-              },
-            },
-          ),
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(detachFast));
-        expect(fastViews[0]).toMatchObject({
-          nodeIndex: 1,
-          resources: [{ amount: 1 }],
-          commandCoverage: [],
-        });
-        // Acceptance and another subscriber keep progressing while the first callback is held.
-        const retainedB = yield* Effect.promise(() => node.accept(commandB));
-        yield* Effect.promise(() =>
-          node.receiveCommand({
-            pushIndex: retainedA.pushIndex,
-            id: assignedA,
-            commandName: 'increment',
-            aggregateIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            failure: privateFailure,
-            delta: { upserted: [], deleted: [] },
-          }),
-        );
-        yield* Effect.promise(() =>
-          node.receiveCommand({
-            id: 'cmd_foreign',
-            commandName: 'foreignChange',
-            aggregateIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
-            delta: {
-              upserted: [{ ...baselineResource, amount: 20 }],
-              deleted: [],
-            },
-          }),
-        );
-        expect(yield* Effect.promise(() => fastLatest.promise)).toMatchObject({
-          nodeIndex: 4,
-          pushIndex: 2,
-          outcomeIndex: 1,
-          resources: [{ amount: 21 }],
-          commandCoverage: [],
-          metadata: { aggregateIndex: 2, admittedThroughPushIndex: 1 },
-        });
-        expect(slowViews.map(snapshot => snapshot.nodeIndex)).toEqual([0, 1]);
-        releaseSlow.resolve();
-        const latest = yield* Effect.promise(() => coalesced.promise);
-        expect(slowViews.map(snapshot => snapshot.nodeIndex)).toEqual([
-          0, 1, 4,
-        ]);
-        expect(latest).toMatchObject({
-          nodeIndex: 4,
-          pushIndex: 2,
-          outcomeIndex: 1,
-          resources: [{ amount: 21 }],
-          metadata: { aggregateIndex: 2, admittedThroughPushIndex: 1 },
-        });
-        expect(latest.commandCoverage).toEqual([
-          {
-            sessionId: commandA.sessionId,
-            sessionIndex: commandA.sessionIndex,
-            pushIndex: retainedA.pushIndex,
-            commandName: 'increment',
-            nodeId: retainedA.nodeId,
-            nodeIndex: 1,
-            resolution: {
-              id: assignedA,
-              commandName: 'increment',
-              aggregateIndex: 1,
-              failure: privateFailure,
-            },
-          },
-        ]);
-        const beforeRetry = yield* Effect.promise(() =>
-          Promise.all([
-            node.db.select().from(aggregateNodeCommands),
-            node.db.select().from(aggregateNodeMetadata),
-            node.db.select().from(counterV1.drizzleSchema),
-          ]),
-        );
-        // A new exact input interest can publish at an unchanged prefix after an idempotent retry.
-        interests = [...interests, commandB];
-        expect(yield* Effect.promise(() => node.accept(commandB))).toEqual(
-          retainedB,
-        );
-        const interested = yield* Effect.promise(() => withNewInterest.promise);
-        expect(interested.nodeIndex).toBe(4);
-        expect(interested.resources).toEqual(latest.resources);
-        expect(interested.commandCoverage).toEqual([
-          ...latest.commandCoverage,
-          {
-            sessionId: commandB.sessionId,
-            sessionIndex: commandB.sessionIndex,
-            pushIndex: retainedB.pushIndex,
-            commandName: 'increment',
-            nodeId: retainedB.nodeId,
-            nodeIndex: retainedB.nodeIndex,
-            resolution: null,
-          },
-        ]);
-        expect(slowViews.map(snapshot => snapshot.nodeIndex)).toEqual([
-          0, 1, 4, 4,
-        ]);
-        expect(
-          yield* Effect.promise(() =>
-            Promise.all([
-              node.db.select().from(aggregateNodeCommands),
-              node.db.select().from(aggregateNodeMetadata),
-              node.db.select().from(counterV1.drizzleSchema),
-            ]),
-          ),
-        ).toEqual(beforeRetry);
-      }),
+        await subscriptions.drainLocalTasks();
+      }
+      const resumed = { _tag: 'Delta', afterNodeIndex: 2, nodeIndex: 3 };
+      expect(behind.views).toMatchObject([
+        { _tag: 'Snapshot', nodeIndex: start },
+        ...delivered,
+        { _tag: 'Snapshot', nodeIndex: 2 },
+        resumed,
+      ]);
+      expect(current.views).toMatchObject([
+        { _tag: 'Snapshot', nodeIndex: 1 },
+        { _tag: 'Delta', afterNodeIndex: 1, nodeIndex: 2 },
+        resumed,
+      ]);
+    },
   );
 
-  it.effect(
-    'Service publishes outside SQL and coalesces slow views without losing owned recovery',
-    () =>
-      Effect.gen(function* () {
-        const increment = makeServiceContractRelease(
-          defineServiceContract('increment'),
-          {
-            version: 1,
-            payload: {},
-            result: Schema.Number,
-            models: {
-              counter: {
-                model: models.counter,
-                fields: ['amount'],
-              },
-            },
-            operations: { update: counterV1.operations.update },
-            program: Effect.fn('ServiceIncrement.program')(function* ({
-              db,
-              operations,
-            }) {
-              const row = yield* db.findFirst(counterV1, {
-                where: { id: { eq: 'cnt_shared' } },
-              });
-              if (row === undefined) {
-                throw new Error('Missing seeded counter');
-              }
-              yield* operations.update({
-                resourceId: row.id,
-                attributes: { amount: row.amount + 1 },
-              });
-              return row.amount + 1;
-            }),
-          },
-        );
-        const release = makeServiceRelease(
-          defineService({ name: 'publication' }),
-          { version: 1, models, system: { increment } },
-        );
-        const definition = makeServiceSessionDefinition({
-          systemName: 'publication',
-          serviceName: release.name,
-          serviceVersion: release.version,
-          actorName: 'member',
-          actorVersion: 1,
-          sessionName: 'counter',
-          claimsSchema: Schema.Struct({}),
-          models: release.models,
-          contracts: release.contracts,
-        });
-        const storage = yield* openTestDb({});
-        const context = yield* Effect.context<never>();
-        const view = yield* Effect.promise(() =>
-          makeServiceNodeOptimisticView({
-            sessionDefinition: definition,
-            openMemory,
-            runSync: Effect.runSyncWith(context),
-          }),
-        );
-        const node = new ServiceNode(
-          nodeDb(storage.db.$client),
-          {
-            identity: {
-              apiUrl: 'https://publication.example',
-              publishableKey: 'pub_publication',
-              systemName: definition.systemName,
-              serviceName: definition.serviceName,
-              serviceVersion: definition.serviceVersion,
-              actorName: definition.actorName,
-              actorVersion: definition.actorVersion,
-              sessionName: definition.sessionName,
-              claims: {},
-              definitionHash: 'publication',
-            },
-            lock: makeServiceSessionLock(definition),
-          },
-          view,
-          definition,
-        );
-        yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
-        yield* Effect.promise(() => node.initialize());
-        yield* Effect.promise(() =>
-          node.initializeBaseline({
-            serviceIndex: 0,
-            dispositionChainHash: '0'.repeat(64),
-            resolvedThrough: 0,
-            resources: [baselineResource],
-          }),
-        );
-        const commandA = {
-          id: null,
-          nodeId: null,
-          nodeIndex: null,
-          pushIndex: null,
-          sessionId: 'sesn_publication' as const,
-          sessionIndex: 1,
-          commandName: 'increment',
-          contractVersion: 1,
-          payload: '{}',
-          kind: 'actor' as const,
-          serviceName: definition.serviceName,
-          actorName: definition.actorName,
-          actorVersion: definition.actorVersion,
-          sessionName: definition.sessionName,
-          claims: {},
-          stagingOutcome: {
-            result: 1,
-            completedAt: '2026-10-26T01:00:00.000Z',
-          },
-        } satisfies IServiceNodeCommand;
-        const commandB = {
-          ...commandA,
-          sessionIndex: 2,
-          stagingOutcome: {
-            result: 2,
-            completedAt: '2026-10-26T01:00:01.000Z',
-          },
-        };
-        let interests: IServiceNodeCommand[] = [commandA];
-        const slowViews: IServiceNodeSnapshot[] = [];
-        const initialReentrant = Promise.withResolvers<IServiceNodeSnapshot>();
-        const initialRetention = Promise.withResolvers<INodeRetention>();
-        const slowEntered = Promise.withResolvers<IServiceNodeSnapshot>();
-        const releaseSlow = Promise.withResolvers<void>();
-        const coalesced = Promise.withResolvers<IServiceNodeSnapshot>();
-        const withNewInterest = Promise.withResolvers<IServiceNodeSnapshot>();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => releaseSlow.resolve()),
-        );
-        let held = false;
-        const detachSlow = yield* Effect.promise(() =>
-          node.subscribe(
-            {},
-            {
-              state: async () => {},
-              view: async snapshot => {
-                slowViews.push(snapshot);
-                if (snapshot.nodeIndex === 0) {
-                  // Both calls reenter the Node while its initial view callback is active.
-                  initialReentrant.resolve(await node.snapshot());
-                  initialRetention.resolve(await node.accept(commandA));
-                } else if (snapshot.nodeIndex === 1 && !held) {
-                  held = true;
-                  slowEntered.resolve(snapshot);
-                  await releaseSlow.promise;
-                } else if (
-                  snapshot.nodeIndex === 4 &&
-                  snapshot.commandCoverage.length === 1
-                ) {
-                  coalesced.resolve(snapshot);
-                } else if (
-                  snapshot.nodeIndex === 4 &&
-                  snapshot.commandCoverage.length === 2
-                ) {
-                  withNewInterest.resolve(snapshot);
-                }
-              },
-            },
-            () => interests,
-          ),
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(detachSlow));
-        expect(
-          yield* Effect.promise(() => initialReentrant.promise),
-        ).toMatchObject({
-          nodeIndex: 0,
-          resources: [{ amount: 0 }],
-        });
-        const retainedA = yield* Effect.promise(() => initialRetention.promise);
-        const heldView = yield* Effect.promise(() => slowEntered.promise);
-        expect(slowViews[0]).toMatchObject({
-          nodeIndex: 0,
-          resources: [{ amount: 0 }],
-          commandCoverage: [
-            {
-              sessionId: commandA.sessionId,
-              sessionIndex: commandA.sessionIndex,
-              pushIndex: null,
-              nodeId: null,
-              nodeIndex: null,
-              resolution: null,
-            },
-          ],
-        });
-        expect(heldView).toMatchObject({
-          nodeIndex: 1,
-          resources: [{ amount: 1 }],
-          commandCoverage: [
-            {
-              sessionId: commandA.sessionId,
-              sessionIndex: commandA.sessionIndex,
-              pushIndex: retainedA.pushIndex,
-              nodeId: retainedA.nodeId,
-              nodeIndex: 1,
-              resolution: null,
-            },
-          ],
-        });
-        const fastLatest = Promise.withResolvers<IServiceNodeSnapshot>();
-        const fastViews: IServiceNodeSnapshot[] = [];
-        const detachFast = yield* Effect.promise(() =>
-          node.subscribe(
-            {},
-            {
-              state: async () => {},
-              view: async snapshot => {
-                fastViews.push(snapshot);
-                if (snapshot.nodeIndex === 4) {
-                  fastLatest.resolve(snapshot);
-                }
-              },
-            },
-          ),
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(detachFast));
-        expect(fastViews[0]).toMatchObject({
-          nodeIndex: 1,
-          resources: [{ amount: 1 }],
-          commandCoverage: [],
-        });
-        // Acceptance and another subscriber keep progressing while the first callback is held.
-        const retainedB = yield* Effect.promise(() => node.accept(commandB));
-        yield* Effect.promise(() =>
-          node.receiveCommand({
-            pushIndex: retainedA.pushIndex,
-            id: assignedA,
-            commandName: 'increment',
-            serviceIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            failure: privateFailure,
-            delta: { upserted: [], deleted: [] },
-          }),
-        );
-        yield* Effect.promise(() =>
-          node.receiveCommand({
-            id: 'cmd_foreign',
-            commandName: 'foreignChange',
-            serviceIndex: 2,
-            dispositionChainHash: '2'.repeat(64),
-            failure: null,
-            delta: {
-              upserted: [{ ...baselineResource, amount: 20 }],
-              deleted: [],
-            },
-          }),
-        );
-        expect(yield* Effect.promise(() => fastLatest.promise)).toMatchObject({
-          nodeIndex: 4,
-          pushIndex: 2,
-          outcomeIndex: 1,
-          resources: [{ amount: 21 }],
-          commandCoverage: [],
-          metadata: { serviceIndex: 2, admittedThroughPushIndex: 1 },
-        });
-        expect(slowViews.map(snapshot => snapshot.nodeIndex)).toEqual([0, 1]);
-        releaseSlow.resolve();
-        const latest = yield* Effect.promise(() => coalesced.promise);
-        expect(slowViews.map(snapshot => snapshot.nodeIndex)).toEqual([
-          0, 1, 4,
-        ]);
-        expect(latest).toMatchObject({
-          nodeIndex: 4,
-          pushIndex: 2,
-          outcomeIndex: 1,
-          resources: [{ amount: 21 }],
-          metadata: { serviceIndex: 2, admittedThroughPushIndex: 1 },
-        });
-        expect(latest.commandCoverage).toEqual([
-          {
-            sessionId: commandA.sessionId,
-            sessionIndex: commandA.sessionIndex,
-            pushIndex: retainedA.pushIndex,
-            commandName: 'increment',
-            nodeId: retainedA.nodeId,
-            nodeIndex: 1,
-            resolution: {
-              id: assignedA,
-              commandName: 'increment',
-              serviceIndex: 1,
-              failure: privateFailure,
-            },
-          },
-        ]);
-        const beforeRetry = yield* Effect.promise(() =>
-          Promise.all([
-            node.db.select().from(serviceNodeCommands),
-            node.db.select().from(serviceNodeMetadata),
-            node.db.select().from(counterV1.drizzleSchema),
-          ]),
-        );
-        // A new exact input interest can publish at an unchanged prefix after an idempotent retry.
-        interests = [...interests, commandB];
-        expect(yield* Effect.promise(() => node.accept(commandB))).toEqual(
-          retainedB,
-        );
-        const interested = yield* Effect.promise(() => withNewInterest.promise);
-        expect(interested.nodeIndex).toBe(4);
-        expect(interested.resources).toEqual(latest.resources);
-        expect(interested.commandCoverage).toEqual([
-          ...latest.commandCoverage,
-          {
-            sessionId: commandB.sessionId,
-            sessionIndex: commandB.sessionIndex,
-            pushIndex: retainedB.pushIndex,
-            commandName: 'increment',
-            nodeId: retainedB.nodeId,
-            nodeIndex: retainedB.nodeIndex,
-            resolution: null,
-          },
-        ]);
-        expect(slowViews.map(snapshot => snapshot.nodeIndex)).toEqual([
-          0, 1, 4, 4,
-        ]);
-        expect(
-          yield* Effect.promise(() =>
-            Promise.all([
-              node.db.select().from(serviceNodeCommands),
-              node.db.select().from(serviceNodeMetadata),
-              node.db.select().from(counterV1.drizzleSchema),
-            ]),
-          ),
-        ).toEqual(beforeRetry);
+  it('recaptures a reversed publication without delivering the invalid delta', async () => {
+    const { subscriptions } = controlledSource(async () => ({
+      ...service,
+      nodeIndex: 1,
+    }));
+    const peer = observer('sesn_peer');
+    await subscriptions.subscribe(peer);
+    subscriptions.publish({ ...change, afterNodeIndex: 1, nodeIndex: 0 });
+    await subscriptions.drainLocalTasks();
+    expect(peer.views.map(view => view._tag)).toEqual(['Snapshot', 'Snapshot']);
+  });
+
+  it('refuses a gap on initial installation without attaching a live tail', async () => {
+    const { subscriptions } = controlledSource();
+    const peer = observer('sesn_peer');
+    await expect(
+      subscriptions.subscribe({
+        ...peer,
+        async view(delivery) {
+          await peer.view(delivery);
+          return 'gap' as const;
+        },
       }),
+    ).rejects.toMatchObject({ code: 'session-node-index-gap' });
+    subscriptions.publish(change);
+    await subscriptions.drainLocalTasks();
+    expect(peer.views.map(view => view._tag)).toEqual(['Snapshot']);
+  });
+
+  const partition = 'session-snapshot-pending-partition-invalid';
+  it.each([
+    {
+      fault: 'a duplicate request',
+      requests: [command, command],
+      coverage: [absent],
+      code: 'node-snapshot-pending-ids-invalid',
+    },
+    { fault: 'an omitted original', coverage: [] },
+    { fault: 'a repeated original', coverage: [absent, absent] },
+    {
+      fault: 'a different name',
+      coverage: [{ ...absent, commandName: 'other' }],
+    },
+    {
+      fault: 'a different Session',
+      coverage: [{ ...absent, sessionId: 'sesn_other' as const }],
+    },
+    { fault: 'a different index', coverage: [{ ...absent, sessionIndex: 2 }] },
+  ])(
+    'refuses $fault before disclosing a snapshot',
+    async ({ requests = [command], coverage, code = partition }) => {
+      const { subscriptions } = controlledSource(async () => ({
+        ...service,
+        commandCoverage: coverage,
+      }));
+      const peer = observer('sesn_recovery', requests);
+      await expect(subscriptions.subscribe(peer)).rejects.toMatchObject({
+        code,
+      });
+      expect(peer.views).toEqual([]);
+    },
   );
+
+  it('withdraws only the journal subscriber that requested a conflicting original', async () => {
+    const { subscriptions } = controlledSource(async requests => ({
+      ...service,
+      commandCoverage: requests.length ? [absent] : [],
+    }));
+    const recovering = observer('sesn_new', [{ ...command, payload: '[]' }]);
+    const peer = observer('sesn_observer');
+    const { closed } = await subscriptions.subscribe(recovering);
+    await subscriptions.subscribe(peer);
+    subscriptions.publish(change);
+    await expect(closed).resolves.toMatchObject({
+      _tag: 'Failed',
+      cause: { code: 'node-command-input-conflict' },
+    });
+    await subscriptions.drainLocalTasks();
+    subscriptions.publish(next);
+    await subscriptions.drainLocalTasks();
+    expect(peer.views.map(view => view.nodeIndex)).toEqual([0, 1, 2]);
+    expect(recovering.views).toMatchObject([
+      { _tag: 'Snapshot', nodeIndex: 0, commandCoverage: [absent] },
+    ]);
+  });
+
+  it.each([
+    { field: 'commandName', changed: { commandName: 'other' } },
+    { field: 'nodeId', changed: { nodeId: 'node_other' } },
+    { field: 'nodeIndex', changed: { nodeIndex: 2 } },
+    { field: 'pushIndex', changed: { pushIndex: 2 } },
+    {
+      field: 'resolution',
+      changed: {},
+      conflicting: { ...resolution, id: assignedB },
+    },
+  ])(
+    'refuses a conflicting queued $field before delivering the tail',
+    async ({ changed, conflicting = resolution }) => {
+      const { subscriptions } = controlledSource();
+      const slow = heldSubscriber();
+      const attach = subscriptions.subscribe(slow);
+      await slow.through(0);
+      const original = { ...command, ...allocation };
+      subscriptions.publish({
+        ...change,
+        evidence: [{ original, resolution }],
+      });
+      subscriptions.publish({
+        ...change,
+        afterNodeIndex: 1,
+        evidence: [
+          { original: { ...original, ...changed }, resolution: conflicting },
+        ],
+      });
+      await expect(attach).rejects.toMatchObject({
+        code: 'session-staged-coordinate-conflict',
+      });
+      slow.release();
+      await subscriptions.drainLocalTasks();
+      expect(slow.views.map(view => view._tag)).toEqual(['Snapshot']);
+    },
+  );
+
+  it('detaches before the frozen first installation finishes', async () => {
+    const { subscriptions } = controlledSource();
+    const slow = heldSubscriber();
+    const attachment = new AbortController();
+    const attached = subscriptions.subscribe(slow, attachment.signal);
+    await slow.through(0);
+    attachment.abort();
+    await expect(attached).rejects.toMatchObject({ code: 'node-tab-detached' });
+    await subscriptions.drainLocalTasks();
+    slow.release();
+  });
+
+  it('stops tracking originals when a preserving reset becomes destructive', async () => {
+    const { subscriptions } = controlledSource();
+    const tracked: IServiceNodeStream['command'][] = [];
+    const modes: boolean[] = [];
+    await subscriptions.subscribe({
+      ...observer(command.sessionId),
+      trackOwnCommand: input => tracked.push(input),
+      reset: async ({ preservePending }) => {
+        modes.push(preservePending);
+      },
+    });
+    await subscriptions.prepareReset(undefined, true);
+    subscriptions.trackOriginal(command);
+    subscriptions.trackOriginal({ ...command, sessionId: 'sesn_other' });
+    const resume = await subscriptions.prepareReset();
+    subscriptions.trackOriginal({ ...command, sessionIndex: 2 });
+    expect(modes).toEqual([true, false]);
+    expect(tracked).toEqual([command]);
+    resume();
+    await subscriptions.drainLocalTasks();
+  });
 });

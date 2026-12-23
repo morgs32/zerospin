@@ -27,6 +27,7 @@ import {
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
+import { actorSocketAccessFailure } from '../Node/openActorSocket.ts';
 import { shouldResetConnectedNode } from '../Node/shouldResetConnectedNode.ts';
 import { isDevelopmentSystemStarting } from '../Node/waitForDevelopmentSystem.ts';
 
@@ -40,6 +41,8 @@ type ITicketError = Effect.Error<
   ReturnType<ReturnType<typeof aggregateNodeNetwork>['ticketProgram']>
 >;
 const connectionFailure = nodeRpcErrorFor([
+  'node-discovery-incomplete',
+  'node-discovery-blocked',
   'node-signed-out',
   'node-synchronization-blocked',
   'node-authentication-rejected',
@@ -122,7 +125,7 @@ export class AggregateNodeSynchronization {
       | 'rejectAuthentication'
       | 'connectionState'
       | 'status'
-      | 'snapshot'
+      | 'synchronizationProgress'
       | 'nextPush'
       | 'admitted'
       | 'admissionRejected'
@@ -139,6 +142,7 @@ export class AggregateNodeSynchronization {
     readonly checkHistory?: (
       verified: IVerifiedAggregateAdmission,
     ) => Promise<void>,
+    readonly prepareAccessRevocation?: () => Promise<() => void>,
   ) {}
 
   async enable() {
@@ -203,11 +207,21 @@ export class AggregateNodeSynchronization {
       );
       this.attempt = attempt;
       const telemetry = this.telemetry?.enabled() ? this.telemetry : undefined;
-      const program = Effect.promise(async () => {
-        await previous?.stop();
+      let onAccessRevoked: (() => void) | undefined;
+      const program = Effect.tryPromise({
+        try: async () => {
+          await previous?.stop();
+          onAccessRevoked = await this.prepareAccessRevocation?.();
+        },
+        catch: connectionFailure,
       }).pipe(
         Effect.flatMap(() =>
-          this.connect(attempt, verified, telemetry !== undefined),
+          this.connect(
+            attempt,
+            onAccessRevoked,
+            verified,
+            telemetry !== undefined,
+          ),
         ),
       );
       const connecting = Effect.runPromiseExitWith(context)(
@@ -279,6 +293,7 @@ export class AggregateNodeSynchronization {
                   error instanceof Error && 'code' in error
                     ? String(error.code)
                     : null;
+                if (code === 'session-access-revoked') onAccessRevoked?.();
                 if (
                   code === 'node-authentication-rejected' ||
                   isNodeAdmissionRejected(error)
@@ -305,6 +320,7 @@ export class AggregateNodeSynchronization {
                 if (
                   !Cause.hasDies(cause) &&
                   (isDevelopmentSystemStarting(this.request.apiUrl, error) ||
+                    code === 'session-access-unavailable' ||
                     code === 'node-credentials-timeout' ||
                     code === 'node-authentication-unavailable' ||
                     (this.verifiedLocalHistory &&
@@ -344,8 +360,24 @@ export class AggregateNodeSynchronization {
     });
   }
 
+  private async verifyRegistration(
+    nodeId: string,
+    verified: IVerifiedAggregateAdmission,
+  ) {
+    const { admission, identity, developmentHistory } = verified;
+    const registration = await aggregateNodeNetwork(
+      this.request,
+      admission,
+      identity.claims,
+    ).register(nodeId, false, developmentHistory?.id);
+    if (registration === 'missing') {
+      throw makeZerospinError('node-producer-not-registered');
+    }
+  }
+
   private connect(
     attempt: ReturnType<typeof makeSocketAttempt>,
+    onAccessRevoked: (() => void) | undefined,
     admitted?: IVerifiedAggregateAdmission,
     diagnostics = false,
   ): Effect.Effect<void, IConnectionError> {
@@ -371,40 +403,30 @@ export class AggregateNodeSynchronization {
       });
       if (!attempt.active()) return;
       const before = yield* Effect.tryPromise({
-        try: () => this.node.snapshot({ authoritative: true }),
+        try: () => this.node.synchronizationProgress(),
         catch: connectionFailure,
       });
       this.connectingNodeId = before.metadata.nodeId;
       const { admission } = verified;
-      const registration = yield* Effect.tryPromise({
+      yield* Effect.tryPromise({
         try: () =>
           attempt.wait(
-            aggregateNodeNetwork(
-              this.request,
-              admission,
-              verified.identity.claims,
-            ).register(
-              before.metadata.nodeId,
-              false,
-              verified.developmentHistory?.id,
-            ),
+            this.verifyRegistration(before.metadata.nodeId, verified),
           ),
         catch: connectionFailure,
       });
-      if (registration === 'missing') {
-        return yield* makeZerospinError('node-producer-not-registered');
-      }
       const ticketProgram = aggregateNodeNetwork(
         this.request,
         admission,
         verified.identity.claims,
       ).ticketProgram();
-      const socketOrTicket =
-        verified.readySocket?.take() ??
-        verified.ticket ??
-        (yield* diagnostics
+      let socketOrTicket = verified.readySocket?.take() ?? verified.ticket;
+      if (socketOrTicket === undefined) {
+        const issued = yield* diagnostics
           ? ticketProgram.pipe(Effect.withSpan('node.websocket.ticket'))
-          : ticketProgram).ticket;
+          : ticketProgram;
+        socketOrTicket = issued.ticket;
+      }
       delete verified.ticket;
       if (!attempt.active()) {
         if (typeof socketOrTicket !== 'string') socketOrTicket.close();
@@ -418,6 +440,7 @@ export class AggregateNodeSynchronization {
         try: () =>
           this.openSocket(
             attempt,
+            onAccessRevoked,
             before,
             socketOrTicket,
             span === undefined
@@ -457,9 +480,18 @@ export class AggregateNodeSynchronization {
     }
   }
 
+  /*
+   * Restore the AggregateNode's selected history before allowing more pushes.
+   * 1. Tie the socket and its listeners to the current attempt.
+   * 2. Send the public checkpoint and private completion prefix together.
+   * 3. Process selected commands and admission replies in arrival order.
+   * 4. Verify replay completion against committed Node state.
+   * 5. Handle closure after all earlier frames.
+   */
   private async openSocket(
     attempt: ReturnType<typeof makeSocketAttempt>,
-    before: Awaited<ReturnType<AggregateNode['snapshot']>>,
+    onAccessRevoked: (() => void) | undefined,
+    before: Awaited<ReturnType<AggregateNode['synchronizationProgress']>>,
     socketOrTicket: WebSocket | string,
     recordStartup?: (
       phase: string,
@@ -468,6 +500,7 @@ export class AggregateNodeSynchronization {
       errorCode?: string,
     ) => void,
   ) {
+    // 1 — Reject an uninitialized baseline before opening the command stream.
     const checkpoint = before.metadata;
     if (!hasAggregateNodeCheckpoint(checkpoint)) {
       throw makeZerospinError('node-execution-checkpoint-invalid');
@@ -524,18 +557,25 @@ export class AggregateNodeSynchronization {
           void (async () => {
             await attempt.stop();
             if (this.stopped || generation !== this.generation) return;
-            try {
-              if (
-                shouldResetConnectedNode({
-                  failure: error,
-                  attempted: false,
-                }) &&
-                (await this.recover?.(error, before.metadata.nodeId))
-              ) {
-                return;
-              }
-            } catch (recoveryFailure) {
-              error = recoveryFailure;
+            if (
+              isZerospinError(error) &&
+              error.code === 'session-access-unavailable'
+            ) {
+              this.node.connectionState('offline', error);
+              this.scheduleRetry();
+              return;
+            }
+            if (
+              shouldResetConnectedNode({ failure: error, attempted: false }) &&
+              (await this.recover?.(error, before.metadata.nodeId))
+            ) {
+              return;
+            }
+            if (
+              isZerospinError(error) &&
+              error.code === 'session-access-revoked'
+            ) {
+              onAccessRevoked?.();
             }
             this.node.connectionState('blocked', error);
           })().catch(failure => this.node.connectionState('blocked', failure));
@@ -557,6 +597,8 @@ export class AggregateNodeSynchronization {
         }
         reject(makeZerospinError('node-authentication-cancelled'));
       });
+
+      // 2 — A current aggregateIndex can coexist with a missing private final.
       const sendResume = () => {
         if (resumed || !attempt.active()) return;
         resumed = true;
@@ -582,6 +624,9 @@ export class AggregateNodeSynchronization {
         opened = true;
         sendResume();
       }
+
+      // 3 — A selected command can identify a push first. Only the matching
+      // admission reply releases the outstanding socket request.
       listen('message', event => {
         void attempt
           .enqueue(async () => {
@@ -612,11 +657,11 @@ export class AggregateNodeSynchronization {
                 });
               }
               if (message.type === 'commands') {
-                for (const command of message.commands) {
-                  if (!attempt.active()) return;
-                  // The separate admission reply releases the in-flight push on this socket.
-                  await attempt.wait(this.node.receiveCommand(command));
-                }
+                if (!attempt.active() || message.commands.length === 0) return;
+                // Reconcile the whole message once. Only the admission reply releases the push.
+                await attempt.wait(
+                  this.node.receiveCommand(...message.commands),
+                );
                 return;
               }
               if (message.type === 'state-required') {
@@ -624,21 +669,9 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  const { admission } = verified;
-                  const registration = await attempt.wait(
-                    aggregateNodeNetwork(
-                      this.request,
-                      admission,
-                      verified.identity.claims,
-                    ).register(
-                      before.metadata.nodeId,
-                      false,
-                      verified.developmentHistory?.id,
-                    ),
+                  await attempt.wait(
+                    this.verifyRegistration(before.metadata.nodeId, verified),
                   );
-                  if (registration === 'missing') {
-                    throw makeZerospinError('node-producer-not-registered');
-                  }
                 }
                 const { type: _type, ...details } = message;
                 throw makeZerospinError({
@@ -677,21 +710,9 @@ export class AggregateNodeSynchronization {
                   const verified = await attempt.wait(
                     this.authentication.authenticate(),
                   );
-                  const { admission } = verified;
-                  const registration = await attempt.wait(
-                    aggregateNodeNetwork(
-                      this.request,
-                      admission,
-                      verified.identity.claims,
-                    ).register(
-                      before.metadata.nodeId,
-                      false,
-                      verified.developmentHistory?.id,
-                    ),
+                  await attempt.wait(
+                    this.verifyRegistration(before.metadata.nodeId, verified),
                   );
-                  if (registration === 'missing') {
-                    throw makeZerospinError('node-producer-not-registered');
-                  }
                 }
                 this.node.admissionRejected({
                   sessionId: pending.command.sessionId,
@@ -705,26 +726,14 @@ export class AggregateNodeSynchronization {
               } else if (message.type === 'aggregateCommandAdmission') {
                 const receipt = message;
                 const pending = this.pending;
-                const prefix = (
-                  await attempt.wait(
-                    this.node.snapshot({ authoritative: true }),
-                  )
-                ).metadata.admittedThroughPushIndex;
-                if (
-                  generation !== this.generation ||
-                  this.socket !== socket ||
-                  this.stopped
-                ) {
-                  return;
-                }
-                if (
-                  receipt.pushIndex > prefix &&
-                  (pending === null ||
-                    receipt.pushIndex !== pending.command.pushIndex)
-                ) {
-                  throw makeZerospinError({
-                    code: 'node-admission-reply-mismatch',
-                  });
+                if (pending?.command.pushIndex !== receipt.pushIndex) {
+                  const { metadata } = await attempt.wait(
+                    this.node.synchronizationProgress(),
+                  );
+                  if (!attempt.active() || this.socket !== socket) return;
+                  if (receipt.pushIndex > metadata.admittedThroughPushIndex) {
+                    throw makeZerospinError('node-admission-reply-mismatch');
+                  }
                 }
                 await attempt.wait(
                   this.node.admitted(
@@ -750,16 +759,17 @@ export class AggregateNodeSynchronization {
                   pending.resolve();
                 }
               } else if (message.type === 'replay-complete') {
-                const snapshot = await attempt.wait(
-                  this.node.snapshot({ authoritative: true }),
+                // 4 — Both cursors and the hash must agree before push() resumes.
+                const progress = await attempt.wait(
+                  this.node.synchronizationProgress(),
                 );
                 if (!attempt.active()) return;
                 if (
-                  !hasAggregateNodeCheckpoint(snapshot.metadata) ||
-                  snapshot.metadata.aggregateIndex !== message.aggregateIndex ||
-                  snapshot.metadata.dispositionChainHash !==
+                  !hasAggregateNodeCheckpoint(progress.metadata) ||
+                  progress.metadata.aggregateIndex !== message.aggregateIndex ||
+                  progress.metadata.dispositionChainHash !==
                     message.dispositionChainHash ||
-                  snapshot.outcomeIndex !== message.outcomeIndex
+                  progress.outcomeIndex !== message.outcomeIndex
                 ) {
                   throw makeZerospinError({ code: 'node-replay-incomplete' });
                 }
@@ -784,12 +794,19 @@ export class AggregateNodeSynchronization {
           })
           .catch(fail);
       });
+
+      // 5 — Preserve any access refusal ahead of a generic close event.
       listen('error', () => socket.close());
       listen('close', event => {
         // Earlier frames determine the protocol failure before transport closure.
         void attempt
           .enqueue(async () => {
             if (failed || this.stopped) return;
+            const accessFailure = actorSocketAccessFailure(event);
+            if (accessFailure) {
+              fail(accessFailure);
+              return;
+            }
             failed = true;
             clearTimeout(timeout);
             if (this.socket === socket) this.socket = null;
@@ -805,8 +822,13 @@ export class AggregateNodeSynchronization {
               this.scheduleRetry();
               return;
             }
+            // A failed upgrade hides the HTTP status. Recheck current access with
+            // a fresh ticket before resuming replay or pushing pending work.
+            const opaqueUpgrade = !opened && event.code === 1006;
             const error = makeZerospinError({
-              code: 'node-subscription-closed',
+              code: opaqueUpgrade
+                ? 'session-access-unavailable'
+                : 'node-subscription-closed',
               extra: {
                 endpoint,
                 phase: live ? 'live' : opened ? 'replaying' : 'connecting',
@@ -842,10 +864,18 @@ export class AggregateNodeSynchronization {
     return BrowserRpc.run(this.pushProgram(manual));
   }
 
+  /*
+   * Serialize AggregateNode submissions over the live Actor socket.
+   * 1. Join an active push or resume synchronization.
+   * 2. Read one eligible original at a time.
+   * 3. Wait for its admission reply before advancing.
+   * 4. Share this run's result and release only its own cancellation handle.
+   */
   pushProgram(
     manual = false,
   ): Effect.Effect<{ status: 'empty' | 'pushed' }, IPushError> {
     return Effect.suspend(() => {
+      // 1 — The socket has one pending admission slot shared by attached tabs.
       if (this.pushing !== null) {
         const pushing = this.pushing;
         return Effect.promise(() => pushing).pipe(
@@ -863,6 +893,9 @@ export class AggregateNodeSynchronization {
               for (;;) {
                 if (this.stopped) throw makeZerospinError('node-signed-out');
                 if (isBrowserOffline()) throw makeZerospinError('node-offline');
+
+                // 2 — Read from the durable producer after replay. A final might have
+                // arrived while the last connection was unavailable.
                 const command = await awaitConnectionStep(
                   this.node.nextPush(manual),
                   signal,
@@ -888,6 +921,8 @@ export class AggregateNodeSynchronization {
                   claims,
                   sessionName,
                 } = command;
+
+                // 3 — Timeout leaves the assignment uncertain. Retry the same pushIndex.
                 await new Promise<void>((resolve, reject) => {
                   const timeout = setTimeout(() => {
                     socket.close();
@@ -949,6 +984,8 @@ export class AggregateNodeSynchronization {
           }),
         ),
       );
+
+      // 4 — stop() owns cancellation even if the initiating tab goes away.
       const controller = new AbortController();
       this.pushController = controller;
       const pushing = Effect.runPromiseExit(program, {

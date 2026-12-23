@@ -22,7 +22,15 @@ import { prepareServiceOutput } from './prepareServiceOutput.js';
 import type { readServiceOccurrenceTx } from './readServiceOccurrenceTx.js';
 import { resolveServiceExecution } from './resolveServiceExecution.js';
 
-/** Roll back execution before choosing a retained refusal or an outer infrastructure failure. */
+/**
+ * ServiceVersionRepo evaluates one command inside the materialization transaction.
+ * The business savepoint covers both the contract and its extension.
+ *
+ * 1. Honor a recorded payload failure.
+ * 2. Resolve the contract and apply its ordered output.
+ * 3. Run the eligible extension on the resulting state.
+ * 4. Classify the result after the savepoint closes.
+ */
 export const executeServiceOccurrence = makeFn(
   'ServiceVersionRepo.executeServiceOccurrence',
 )(function* (
@@ -35,6 +43,9 @@ export const executeServiceOccurrence = makeFn(
   preparedReplayInput?: Parameters<typeof resolveServiceExecution>[2],
 ) {
   const { command } = occurrence;
+
+  // 1 — A continuation mapper can fail before producing input. Its saved
+  // failure determines this command without invoking the contract.
   if (command.payload === null) {
     if (command.payloadFailure === undefined) {
       return yield* makeZerospinError(
@@ -48,6 +59,9 @@ export const executeServiceOccurrence = makeFn(
         ReturnType<typeof resolveServiceExecution>
       >['executionContract']
     | undefined;
+
+  // 2 — Guard and program reads share the command transaction and clock.
+  // Only prepared model operations change resources here.
   const exit = yield* withSavepoint({
     tx,
     program: ({ tx: commandTx }) =>
@@ -75,6 +89,9 @@ export const executeServiceOccurrence = makeFn(
           output,
           occurrence,
         );
+
+        // 3 — The extension sees the base writes and continues their operation
+        // indexes. Replay cannot add an extension absent from the source.
         const extension = executionRelease.extensions[command.commandName];
         if (
           extension &&
@@ -114,6 +131,9 @@ export const executeServiceOccurrence = makeFn(
         withCommandEvaluationClock(program, occurrence.finalizedAt),
       ),
   }).pipe(Effect.exit);
+
+  // 4 — Propagate infrastructure failures to abort the entire transaction.
+  // A supported refusal can advance progress after all writes roll back.
   if (Exit.isSuccess(exit)) {
     return { kind: 'success' as const, ...exit.value };
   }

@@ -1,5 +1,5 @@
 import { makeZerospinError } from '@zerospin/error';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
@@ -9,37 +9,49 @@ import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
 import type { IAnyModels } from '../models/types.ts';
 import { applyNodeResourceDeltaTx } from '../Node/applyNodeResourceDeltaTx.ts';
+import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 import { ServiceExposedCommandSchema } from '../serviceSession/ServiceSessionWireSchema.ts';
 import type { IServiceExposedCommand } from '../serviceSession/types.ts';
 
 import { hasServiceNodeCheckpoint } from './hasServiceNodeCheckpoint.ts';
 import { readServiceNodeIndexes } from './readServiceNodeIndexes.ts';
 import { readServiceNodeMetadata } from './readServiceNodeMetadata.ts';
-import { readServiceFinalCommand } from './readServiceNodeRecord.ts';
+import {
+  readServiceFinalCommand,
+  readServiceNodeCommand,
+} from './readServiceNodeRecord.ts';
 import {
   serviceNodeTables,
   type IServiceNodeTables,
 } from './serviceNodeTables.ts';
+import type { IServiceNodeDefinition } from './types.ts';
 
-/** Retain one exact final command and advance selected resources and private producer progress atomically. */
+/*
+ * ServiceNode commits selected history and producer progress together.
+ * 1. Match private completion to the originating push.
+ * 2. Distinguish exact redelivery from conflicting history.
+ * 3. Append the final and advance only the covered checkpoints.
+ */
 export async function retainServiceFinalTx(props: {
   db: SqliteRemoteDatabase;
   nodeTables?: IServiceNodeTables;
+  definition: IServiceNodeDefinition;
   models: IAnyModels;
   tables: Record<string, SQLiteTable>;
   command: IServiceExposedCommand;
   applyDelta?: boolean;
 }) {
-  const nodeTables = props.nodeTables ?? serviceNodeTables;
-  const serviceNodeMetadata = nodeTables.metadata;
-  const serviceNodeCommands = nodeTables.commands;
   const {
+    nodeTables = serviceNodeTables,
+    definition,
     db,
     models,
     tables,
     applyDelta = true,
     command: inputCommand,
   } = props;
+  const serviceNodeMetadata = nodeTables.metadata;
+  const serviceNodeCommands = nodeTables.commands;
   const { pushIndex, ...command } = Schema.decodeUnknownSync(
     Schema.toType(ServiceExposedCommandSchema),
     { onExcessProperty: 'error' },
@@ -55,25 +67,60 @@ export async function retainServiceFinalTx(props: {
       code: 'node-execution-checkpoint-invalid',
     });
   }
-  if (pushIndex !== undefined) {
-    const [original] = await db
-      .select()
-      .from(serviceNodeCommands)
-      .where(eq(serviceNodeCommands.pushIndex, pushIndex));
-    if (
-      original === undefined ||
-      original.commandName !== command.commandName ||
-      (original.id !== null && original.id !== command.id)
-    ) {
-      throw makeZerospinError('node-outcome-conflict');
-    }
-    if (original.id === null) {
-      await db
-        .update(serviceNodeCommands)
-        .set({ id: command.id })
-        .where(eq(serviceNodeCommands.nodeIndex, original.nodeIndex));
-    }
+
+  // 1 — A connected final may be the first evidence of the Chain-assigned ID.
+  // Bind it in this transaction so replay can retire the right prediction.
+  const [row] = await db
+    .select()
+    .from(serviceNodeCommands)
+    .where(
+      pushIndex === undefined
+        ? and(
+            isNotNull(serviceNodeCommands.pushIndex),
+            eq(serviceNodeCommands.id, command.id),
+          )
+        : eq(serviceNodeCommands.pushIndex, pushIndex),
+    )
+    .limit(1);
+  if (
+    (pushIndex !== undefined && !row) ||
+    (row &&
+      (row.commandName !== command.commandName ||
+        (row.id !== null && row.id !== command.id)))
+  ) {
+    throw makeZerospinError('node-outcome-conflict');
   }
+  const binding = row?.id === null;
+  if (binding) {
+    await bindNodeCommandIdTx({
+      db,
+      commands: serviceNodeCommands,
+      nodeIndex: row.nodeIndex,
+      id: command.id,
+      conflict: 'node-outcome-conflict',
+    });
+  }
+  const original =
+    row &&
+    readServiceNodeCommand(
+      binding ? { ...row, id: command.id } : row,
+      metadata.nodeId,
+      definition,
+    );
+  if (original && original.id !== command.id) {
+    throw makeZerospinError('node-outcome-conflict');
+  }
+  const evidence = original && {
+    original,
+    resolution: {
+      id: command.id,
+      commandName: command.commandName,
+      serviceIndex: command.serviceIndex,
+      failure: command.failure,
+    },
+  };
+
+  // 2 — A duplicate must agree on the complete exposed command, including failure.
   const [retainedFinal] = await db
     .select()
     .from(serviceNodeCommands)
@@ -89,7 +136,15 @@ export async function retainServiceFinalTx(props: {
     if (!isEqual(retained, command)) {
       throw makeZerospinError({ code: 'node-outcome-conflict' });
     }
-    return false;
+    if (!binding) return;
+    // The selected final arrived before the producer association. Only the private gap is new.
+    await db.update(serviceNodeMetadata).set({
+      admittedThroughPushIndex: Math.max(
+        metadata.admittedThroughPushIndex,
+        original!.pushIndex,
+      ),
+    });
+    return { evidence, delta: undefined };
   }
   if (
     command.serviceIndex > metadata.serviceIndex + 1 ||
@@ -101,6 +156,9 @@ export async function retainServiceFinalTx(props: {
       extra: { expectedServiceIndex: metadata.serviceIndex + 1 },
     });
   }
+
+  // 3 — A historical final can close a private gap even when its resource
+  // changes are already present in a newer snapshot. Never reapply that delta.
   const indexes = await readServiceNodeIndexes(db, nodeTables);
   const nodeIndex = indexes.nodeIndex + 1;
   if (
@@ -132,7 +190,7 @@ export async function retainServiceFinalTx(props: {
   await db.update(serviceNodeMetadata).set({
     admittedThroughPushIndex: Math.max(
       metadata.admittedThroughPushIndex,
-      pushIndex ?? 0,
+      original?.pushIndex ?? 0,
     ),
     ...(command.serviceIndex > metadata.serviceIndex
       ? {
@@ -141,5 +199,9 @@ export async function retainServiceFinalTx(props: {
         }
       : {}),
   });
-  return true;
+  return {
+    evidence,
+    delta:
+      command.serviceIndex > metadata.serviceIndex ? command.delta : undefined,
+  };
 }

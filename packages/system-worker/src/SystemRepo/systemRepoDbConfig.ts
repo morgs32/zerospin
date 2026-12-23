@@ -1,12 +1,31 @@
+import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
+import { HostedDeploymentAttemptSchema } from '../hostedDeploymentAttempt.js';
+
 import { SessionAdmissionSchema } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 
 export const PENDING_OWNER_INITIALIZATION = 'pending-owner-initialization';
+
+export const OwnerInitializationSchema = Schema.Struct({
+  hash: Schema.NonEmptyString,
+  hosted: Schema.optionalKey(
+    Schema.Struct({
+      ...HostedDeploymentAttemptSchema.fields,
+      services: Schema.Array(
+        Schema.Struct({
+          serviceName: Schema.NonEmptyString,
+          startupVersions: Schema.Array(VersionSchema),
+        }),
+      ),
+    }),
+  ),
+});
+export type IOwnerInitialization = typeof OwnerInitializationSchema.Type;
 
 export const systemRepoDbConfig = makeDbConfig({
   tables: {
