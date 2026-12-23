@@ -1,9 +1,12 @@
+import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
-import { prefixId } from '@zerospin/sdk/browser';
 import { createServerClient } from '@zerospin/sdk/server';
 import { SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 // oxlint-disable-next-line eslint/no-restricted-imports -- Invoke Team Chatroom's app routes against its actual release Workers.
@@ -11,14 +14,13 @@ import {
   getTeamAttachment,
   uploadPersonalAsset,
 } from '../../../../examples/team-chatroom/src/server/attachments.ts';
-// oxlint-disable-next-line eslint/no-restricted-imports -- Simulate a late storage write for the same Team destination.
-import { attachments } from '../../../../examples/team-chatroom/src/zerospin/modules/attachments.ts';
+import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import { InstanceRouter } from '../../src/InstanceRouter.ts';
+import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
-import './actorSend.ts';
-import './seedCompletion.ts';
-import './membershipDeparture.ts';
 import { teamV1 } from './system.ts';
 
 declare global {
@@ -32,25 +34,40 @@ declare global {
 
 const appOrigin = 'https://team-chatroom.zerospin.localhost';
 const apiUrl = 'https://api.team-chatroom.zerospin.localhost';
-function appEnvironment() {
-  return {
-    bindings: { ...env, ZEROSPIN_SYSTEM_URL: apiUrl },
-    storage: mediaLibraryStorage(env),
-  };
+const { alice, bob, expired } = env.TEST_CLERK_SESSIONS;
+const { ZEROSPIN_SECRET_KEY: secretKey, PUBLIC_FILES: files } = env;
+if (!secretKey) throw new Error('Fixture Instance secret is missing');
+const app = {
+  bindings: { ...env, ZEROSPIN_SYSTEM_URL: apiUrl },
+  storage: mediaLibraryStorage(env),
+};
+const instance = createServerClient({ url: apiUrl, secretKey });
+const api = getNativeSystemApi(getInstanceSystemId());
+
+function uploadRequest(cookie: string, assetId?: string) {
+  const body = new FormData();
+  const file = new File([assetId ?? 'missing'], 'file.txt', {
+    type: 'text/plain',
+  });
+  body.append('file', file);
+  const headers = new Headers({ Cookie: cookie });
+  if (assetId !== undefined) headers.set('Idempotency-Key', assetId);
+  return new Request(appOrigin + '/api/me/files', {
+    method: 'POST',
+    headers,
+    body,
+  });
 }
 
 function download(teamId: string, assetId: string, cookie?: string) {
-  const request = new Request(
-    `${appOrigin}/api/teams/${teamId}/files/${assetId}`,
-    {
-      headers: cookie ? { Cookie: cookie } : {},
-    },
-  );
-  return getTeamAttachment(request, { teamId, assetId }, appEnvironment());
+  const url = `${appOrigin}/api/teams/${teamId}/files/${assetId}`;
+  const request = new Request(url, {
+    headers: cookie ? { Cookie: cookie } : {},
+  });
+  return [request, { teamId, assetId }, app] as const;
 }
 
 beforeAll(async () => {
-  const api = getNativeSystemApi(getInstanceSystemId());
   await Effect.runPromise(api.acceptSystemSpec());
   await Effect.runPromise(api.initialize());
 });
@@ -62,25 +79,45 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it('checks the Clerk session before attempting any release API read', async () => {
-  for (const cookie of [
-    undefined,
-    '__session=invalid; __client_uat=1',
-    env.TEST_CLERK_SESSIONS.expired,
-  ]) {
-    const response = await download('red', 'unknown', cookie);
+it.each([
+  ['missing', undefined],
+  ['invalid', '__session=invalid; __client_uat=1'],
+  ['expired', expired],
+] as const)(
+  'rejects %s Clerk sessions before reading Team files',
+  async (_, cookie) => {
+    const response = await getTeamAttachment(
+      ...download('red', 'unknown', cookie),
+    );
     expect(response.status).toBe(401);
+    expect(response.body).toBeNull();
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
-  }
-  expect(fetch).not.toHaveBeenCalled();
-});
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
-it('uploads personal originals and serves only ready Team copies to current members', async () => {
-  const api = getNativeSystemApi(getInstanceSystemId());
-  const { alice, bob } = env.TEST_CLERK_SESSIONS;
+it.each([
+  ['expired session', expired, 'expired.txt', 401],
+  ['missing key', alice, undefined, 400],
+  ['invalid prefix', alice, '.hidden', 400],
+  ['invalid character', alice, 'a/b', 400],
+  ['long key', alice, 'a'.repeat(129), 400],
+] as const)(
+  'refuses upload before storage and registration for %s',
+  async (_, cookie, assetId, status) => {
+    const before = await files.list();
+    const request = uploadRequest(cookie, assetId);
+    const upload = await uploadPersonalAsset(request, app);
+    expect(upload.status).toBe(status);
+    expect(await files.list()).toEqual(before);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+it('serves ready copies only to current members of the addressed Team', async () => {
   for (const [aggregateId, userId] of [
-    ['red', 'user_alice'],
-    ['blue', 'user_bob'],
+    ['uploads', 'user_alice'],
+    ['other', 'user_bob'],
   ] as const) {
     const outcome = await Effect.runPromise(
       api.executeSystemAggregateCommand(teamV1, {
@@ -91,90 +128,408 @@ it('uploads personal originals and serves only ready Team copies to current memb
     );
     expect(outcome.result._tag).toBe('Success');
   }
+  const longId = 'b'.repeat(128);
   for (const [assetId, cookie] of [
     ['alice.txt', alice],
-    ['bob.txt', bob],
+    [longId, bob],
   ] as const) {
-    const body = new FormData();
-    body.append('file', new File([assetId], assetId, { type: 'text/plain' }));
-    const request = new Request(appOrigin + '/api/me/files', {
-      method: 'POST',
-      headers: { Cookie: cookie, 'Idempotency-Key': assetId },
-      body,
-    });
-    const upload = await uploadPersonalAsset(request, appEnvironment());
+    const request = uploadRequest(cookie, assetId);
+    const upload = await uploadPersonalAsset(request, app);
     expect(upload.status).toBe(201);
     expect(await upload.json()).toEqual({ assetId });
   }
-  const messageId = prefixId(teamV1.models.message, 'mixed');
+  const messageId = 'msg_mixed';
   const sent = await Effect.runPromise(
     api.executeSystemAggregateCommand(teamV1, {
-      aggregateId: 'red',
+      aggregateId: 'uploads',
       contractName: 'sendMessage',
       payload: {
         messageId,
         senderUserId: 'user_alice',
         body: 'Two attachments',
-        attachments: [{ assetId: 'alice.txt' }, { assetId: 'bob.txt' }],
+        attachments: [{ assetId: 'alice.txt' }, { assetId: longId }],
       },
     }),
   );
   expect(sent.result._tag).toBe('Success');
-  const ready = prefixId(teamV1.models.messageAttachment, messageId + '-0');
-  const failed = prefixId(teamV1.models.messageAttachment, messageId + '-1');
-  const instance = createServerClient({ url: apiUrl, secretKey: 'sk_dev' });
-  const team = await instance.getAggregateApi(teamV1, 'red');
+  const ready = 'mat_msg_mixed-0';
+  const failed = 'mat_msg_mixed-1';
+  const team = instance.getAggregateApi(teamV1, 'uploads');
   const rows = await team.welcomeAttachments({ messageId });
   expect(rows.result).toEqual({
     _tag: 'Success',
     success: [
       { assetId: 'alice.txt', status: 'ready' },
-      { assetId: 'bob.txt', status: 'failed' },
+      { assetId: longId, status: 'failed' },
     ],
   });
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* attachments.deleteOriginal({
-        userId: 'user_alice',
-        assetId: 'alice.txt',
-      });
-      const late = yield* attachments.copyToTeam(
-        { userId: 'user_bob', assetId: 'bob.txt' },
-        { teamId: 'red', attachmentId: failed },
-        () => Promise.resolve(true),
-      );
-      expect(late).toBe('ready');
-    }).pipe(Effect.provide(mediaLibraryStorage(env))),
+  expect(await files.head('teams/uploads/' + failed)).toBeNull();
+  // The ready copy survives deletion. A late object cannot make a failed copy visible.
+  await files.delete('originals/user_alice/alice.txt');
+  await files.put('teams/uploads/' + failed, 'Late copy');
+  await files.put('teams/other/' + ready, 'Unregistered copy');
+  const response = await getTeamAttachment(
+    ...download('uploads', ready, alice),
   );
-  const response = await download('red', ready, alice);
   expect(response.status).toBe(200);
   expect(response.headers.get('Content-Type')).toBe('text/plain');
   expect(response.headers.get('Cache-Control')).toBe('private, no-store');
   expect(await response.text()).toBe('alice.txt');
-  expect((await download('red', failed, alice)).status).toBe(404);
-  expect((await download('red', ready, bob)).status).toBe(404);
-  expect((await download('blue', ready, bob)).status).toBe(404);
+  for (const [reason, denied] of [
+    [
+      'failed copy',
+      await getTeamAttachment(...download('uploads', failed, alice)),
+    ],
+    [
+      'original ID',
+      await getTeamAttachment(...download('uploads', 'alice.txt', alice)),
+    ],
+    [
+      'wrong member',
+      await getTeamAttachment(...download('uploads', ready, bob)),
+    ],
+    ['wrong Team', await getTeamAttachment(...download('other', ready, bob))],
+  ] as const) {
+    expect(denied.status, reason).toBe(404);
+    expect(denied.body).toBeNull();
+    expect(denied.headers.get('Cache-Control')).toBe('private, no-store');
+  }
   const removed = await Effect.runPromise(
     api.executeSystemAggregateCommand(teamV1, {
-      aggregateId: 'red',
+      aggregateId: 'uploads',
       contractName: 'removeTeamMember',
       payload: { userId: 'user_alice' },
     }),
   );
   expect(removed.result._tag).toBe('Success');
-  expect((await download('red', ready, alice)).status).toBe(404);
+  const revoked = await getTeamAttachment(...download('uploads', ready, alice));
+  expect(revoked.status).toBe(404);
+  expect(revoked.body).toBeNull();
 });
 
-it('reports an unreachable Instance and preserves the session handshake', async () => {
+it('reports an unreachable Instance', async () => {
   vi.mocked(fetch).mockRejectedValueOnce(new Error('Instance unavailable'));
   expect(
-    (await download('red', 'unavailable', env.TEST_CLERK_SESSIONS.alice))
-      .status,
+    (await getTeamAttachment(...download('red', 'unavailable', alice))).status,
   ).toBe(500);
-  expect(
-    (await SELF.fetch(apiUrl + '/ws-aggregate-session-commands')).status,
-  ).toBe(426);
-  expect(
-    (await SELF.fetch(apiUrl + '/api/teams/red/files/alice.txt')).status,
-  ).not.toBe(200);
+});
+
+it.each([
+  ['/ws-aggregate-session-commands', 426],
+  ['/api/teams/red/files/alice.txt', 400],
+] as const)(
+  'rejects ordinary Instance GET requests to %s',
+  async (path, status) => {
+    expect((await SELF.fetch(apiUrl + path)).status).toBe(status);
+  },
+);
+
+it('finishes a committed message copy after the sender leaves the Team', async () => {
+  const teamId = 'departure';
+  const userId = 'user_alice';
+  const assetId = 'before-departure';
+  const team = instance.getAggregateApi(teamV1, teamId);
+  const joined = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV1, {
+      aggregateId: teamId,
+      contractName: 'addTeamMember',
+      payload: { userId },
+    }),
+  );
+  expect(joined.result._tag).toBe('Success');
+  const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
+  expect(upload.status).toBe(201);
+
+  let checking = false;
+  const release = Promise.withResolvers<void>();
+  const issue = InstanceRouter.prototype.getAggregateApi;
+  vi.spyOn(InstanceRouter.prototype, 'getAggregateApi').mockImplementation(
+    async function (this: InstanceRouter, address) {
+      if (address.aggregateName === 'user' && address.aggregateId === userId) {
+        checking = true;
+        await release.promise;
+      }
+      return issue.call(this, address);
+    },
+  );
+  const messageId = 'msg_departure';
+  const sent = Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV1, {
+      aggregateId: teamId,
+      contractName: 'sendMessage',
+      payload: {
+        messageId,
+        senderUserId: userId,
+        body: 'Before leaving',
+        attachments: [{ assetId }],
+      },
+    }),
+  );
+  try {
+    await vi.waitUntil(() => checking);
+    const { result } = await team.welcomeAttachments({ messageId });
+    expect(result).toMatchObject({ success: [{ assetId, status: 'pending' }] });
+    const removed = await Effect.runPromise(
+      api.executeSystemAggregateCommand(teamV1, {
+        aggregateId: teamId,
+        contractName: 'removeTeamMember',
+        payload: { userId },
+      }),
+    );
+    expect(removed.result._tag).toBe('Success');
+  } finally {
+    release.resolve();
+  }
+  expect((await sent).result._tag).toBe('Success');
+  const { result } = await team.welcomeAttachments({ messageId });
+  expect(result).toMatchObject({ success: [{ assetId, status: 'ready' }] });
+  const denied = await team.findMemberAttachment({
+    userId,
+    assetId: 'mat_msg_departure-0',
+  });
+  expect(denied.result).toEqual({
+    _tag: 'Failure',
+    failure: 'team-member-not-found',
+  });
+});
+
+it('reports the failed welcome file after foreground continuations and retains the successful send', async () => {
+  await files.put('teams/red/mat_msg_welcome-1', 'Conflicting source', {
+    customMetadata: { source: 'originals/another/file' },
+  });
+  vi.stubEnv('TEAM_RED_CLERK_USER_ID', 'user_alice');
+  vi.stubEnv('TEAM_BLUE_CLERK_USER_ID', 'user_bob');
+  vi.stubEnv('ZEROSPIN_SYSTEM_URL', apiUrl);
+  vi.stubEnv('ZEROSPIN_SECRET_KEY', secretKey);
+  // workerd provides the real fixture bucket. The two Node filesystem reads supply its sample files.
+  vi.doMock('@zerospin/media-library/local', () => ({
+    localMediaLibraryStorage: () => app.storage,
+  }));
+  vi.doMock('node:fs', () => ({
+    openAsBlob: async (file: URL) =>
+      new Blob([
+        file.pathname.endsWith('.txt')
+          ? 'Hello Team'
+          : new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+      ]),
+  }));
+  try {
+    // oxlint-disable-next-line eslint/no-restricted-imports -- Run the actual CLI seed program in the workerd fixture.
+    const { seeds } =
+      await import('../../../../examples/team-chatroom/src/zerospin/seedTeams.ts');
+    await expect(Effect.runPromise(seeds(api))).rejects.toThrow(
+      'Welcome attachment is not ready: sample.png',
+    );
+    const rows = await instance
+      .getAggregateApi(teamV1, 'red')
+      .welcomeAttachments({ messageId: 'msg_welcome' });
+    expect(rows.result).toEqual({
+      _tag: 'Success',
+      success: [
+        { assetId: 'sample.txt', status: 'ready' },
+        { assetId: 'sample.png', status: 'failed' },
+      ],
+    });
+    const history = await Effect.runPromise(
+      getAggregateVersionChain({
+        key: {
+          systemId: getInstanceSystemId(),
+          aggregateName: 'team',
+          aggregateVersion: 1,
+          aggregateId: 'red',
+        },
+      }),
+    );
+    const { result } = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    const sent = result.success.rows.find(
+      row => row.commandName === 'sendMessage',
+    );
+    expect(sent?.outcome.result._tag).toBe('Success');
+  } finally {
+    vi.doUnmock('node:fs');
+    vi.doUnmock('@zerospin/media-library/local');
+    vi.unstubAllEnvs();
+  }
+});
+
+const member = teamV1.actors.member;
+const owner = {
+  aggregateName: 'team',
+  aggregateVersion: 1,
+  actorName: member.name,
+  actorVersion: member.version,
+};
+const memberApi = new AggregateApi({ systemName: 'team-chatroom', ...owner });
+const sessionName = 'team';
+const sessionRequest = {
+  sessionName,
+  aggregateSessionLock: makeAggregateSessionLock({
+    ...owner,
+    sessionName,
+    claimsSchema: member.claimsSchema,
+    models: member.exposedModels,
+    modelNames: Object.keys(member.exposedModels),
+    contracts: member.contracts,
+  }),
+};
+const snapshotRequest: { args: [{ nodeId: null }]; traceContext: null } = {
+  args: [{ nodeId: null }],
+  traceContext: null,
+};
+const ticketRequest: { args: []; traceContext: null } = {
+  args: [],
+  traceContext: null,
+};
+
+function credentials(cookie: string) {
+  const token = /^__session[^=]*=([^;]+)/u.exec(cookie)?.[1];
+  if (!token) throw new Error('Expected a Clerk session token');
+  return { token };
+}
+
+it.each([
+  ['expired sessions', expired, 'aggregate-authentication-failed'],
+  ['non-members', bob, 'aggregate-authorization-failed'],
+] as const)(
+  'withholds snapshots and socket tickets for %s',
+  async (_, cookie, code) => {
+    const access = await memberApi.authenticate({
+      aggregateId: 'private',
+      credentials: credentials(cookie),
+    });
+    const session = await access.openSession(sessionRequest);
+    for (const { result } of [
+      await session.getSnapshot(snapshotRequest),
+      await session.createWebSocketTicket(ticketRequest),
+    ]) {
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+      expect(result).not.toHaveProperty('success');
+    }
+  },
+);
+
+it('admits a WebSocket command and projects the verified member over the supplied sender', async () => {
+  const aggregateId = 'actor-team';
+  const membership = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV1, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_alice' },
+    }),
+  );
+  expect(membership.result._tag).toBe('Success');
+  const access = await memberApi.authenticate({
+    aggregateId,
+    credentials: credentials(alice),
+  });
+  const { session, snapshot } = await vi.waitUntil(async () => {
+    const session = await access.openSession(sessionRequest);
+    const { result } = await session.getSnapshot(snapshotRequest);
+    if (result._tag === 'Success') return { session, snapshot: result.success };
+    if (result.failure.code !== 'actor-initializing') {
+      throw new Error(result.failure.message);
+    }
+  }, 10000);
+  const { aggregateIndex, claims, dispositionChainHash, resolvedThrough } =
+    snapshot;
+  expect(claims.userId).toBe('user_alice');
+  const { result } = await session.createWebSocketTicket(ticketRequest);
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  const ticket = encodeURIComponent(result.success.ticket);
+  const response = await SELF.fetch(
+    `${apiUrl}/ws-aggregate-session-commands?ticket=${ticket}`,
+    { headers: { Upgrade: 'websocket' } },
+  );
+  const socket = response.webSocket;
+  if (!socket) expect.fail('WebSocket upgrade failed: ' + response.status);
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(AggregateSocketServerMessageSchema),
+  );
+  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+  socket.addEventListener('message', event => {
+    frames.push(decode(event.data));
+  });
+  const nodeId = 'node_signed_in_alice';
+  socket.accept();
+  try {
+    await vi.waitUntil(() => frames.some(f => f.type === 'ready'), 10000);
+    socket.send(
+      JSON.stringify({
+        type: 'resume',
+        nodeId,
+        aggregateIndex,
+        dispositionChainHash,
+        outcomeIndex: resolvedThrough,
+      }),
+    );
+    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    const command = {
+      ...owner,
+      aggregateId,
+      claims,
+      sessionName,
+      nodeId,
+      pushIndex: 1,
+      kind: 'actor',
+      commandName: 'sendMessage',
+      contractVersion: 1,
+      payload: Effect.runSync(
+        encodePayload(member.contracts.sendMessage, {
+          version: 1,
+          payload: {
+            messageId: 'msg_alice_actor',
+            body: 'From Alice',
+            attachments: [],
+            senderUserId: 'user_bob',
+          },
+        }),
+      ),
+    };
+    const push = { type: 'pushAggregateCommand', command };
+    socket.send(
+      JSON.stringify({ ...push, command: { ...command, contractVersion: 2 } }),
+    );
+    await expect
+      .poll(() => frames.at(-1))
+      .toMatchObject({
+        type: 'aggregateCommandAdmissionFailed',
+        pushIndex: 1,
+        failure: { code: 'aggregate-session-command-contract-unavailable' },
+      });
+    const key = {
+      systemId: getInstanceSystemId(),
+      aggregateName: owner.aggregateName,
+      aggregateId,
+    };
+    const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+    const next = await chain.getAggregateCommand({
+      aggregateIndex: aggregateIndex + 1,
+    });
+    expect(next.result).toEqual({ _tag: 'Success', success: null });
+    socket.send(JSON.stringify(push));
+    await expect
+      .poll(() =>
+        frames.find(frame => frame.type === 'aggregateCommandAdmission'),
+      )
+      .toMatchObject({
+        admission: {
+          _tag: 'Admitted',
+          id: expect.stringMatching(/^cmd_team_/),
+        },
+        pushIndex: 1,
+      });
+    await expect
+      .poll(async () => {
+        const { result } = await session.getSnapshot(snapshotRequest);
+        if (result._tag === 'Success') {
+          return result.success.resources.find(
+            row => row.id === 'msg_alice_actor',
+          );
+        }
+      })
+      .toMatchObject({ id: 'msg_alice_actor', senderUserId: 'user_alice' });
+  } finally {
+    socket.close();
+  }
 });

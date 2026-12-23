@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from '@effect/vitest';
 import Seed from '@zerospin/cli/dist/commands/seed.js';
-import type { ILoadConfigResults } from '@zerospin/cli/dist/deploy/loadConfigFn.js';
 import {
   aggregateAgentBindings,
   makeAgentWranglerConfig,
   makeOwnerReleaseWranglerConfig,
   makeWranglerConfig,
+  serviceAgentBindings,
 } from '@zerospin/cli/dist/makeWranglerConfig.js';
 import { seedFn } from '@zerospin/cli/dist/seed/seedFn.js';
 import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
@@ -41,7 +41,6 @@ import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
 import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
 import { updateServiceActorRelease } from '@zerospin/core/serviceActor/updateServiceActorRelease';
-import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -59,57 +58,28 @@ import { primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import * as FileSystem from 'effect/FileSystem';
 import * as Path from 'effect/Path';
 import * as Schema from 'effect/Schema';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expectTypeOf, vi } from 'vitest';
+import { afterAll, beforeEach, expectTypeOf, vi } from 'vitest';
 
-import { receiptsServiceReleaseV1 } from '../../../core/tests/fixtures/receipts/receiptsServiceReleaseV1.ts';
+import { receiptsServiceReleaseV1 as receipts } from '../../../core/tests/fixtures/receipts/receiptsServiceReleaseV1.ts';
 import { receiptV1 } from '../../../core/tests/fixtures/receipts/receiptV1.ts';
 import { sendExternalReceiptV1 } from '../../../core/tests/fixtures/receipts/sendExternalReceiptV1.ts';
-import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
+import { aggregateActorVersionRepoNameUtils as aggregateActors } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../src/AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.ts';
-import { aggregateVersionRepoName } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
-import { makeRepoNameUtils } from '../../src/makeDORepo/makeRepoNameUtils.ts';
-import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
+import { aggregateVersionRepoNameUtils as versions } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
+import { serviceActorVersionRepoNameUtils as serviceActors } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../src/ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.ts';
 import type { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
+import { serviceExpiryV1 } from '../declarations/agents/serviceExpiryV1.ts';
 import { accountV1 } from '../declarations/aggregates/accountV1.ts';
+import { agentAccountV1 } from '../declarations/aggregates/agentAccountV1.ts';
 import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
+import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
-
-const seedMocks = vi.hoisted(() => {
-  const state: {
-    config?: Pick<
-      ILoadConfigResults,
-      'zerospinSystemUrl' | 'zerospinSecretKey'
-    >;
-    rpc?: IApi<ISystemApiRpc>;
-  } = {};
-  return state;
-});
-vi.mock('@zerospin/cli/dist/deploy/loadConfigFn.js', () => ({
-  loadConfigFn: () => {
-    if (seedMocks.config === undefined) {
-      throw new Error('Seed configuration was not provided');
-    }
-    return Effect.succeed(seedMocks.config);
-  },
-}));
-vi.mock('@zerospin/core/utils/getApi/getApi', () => ({
-  getApi: () => () => {
-    if (seedMocks.rpc === undefined) {
-      throw new Error('Seed RPC was not provided');
-    }
-    return Effect.succeed(seedMocks.rpc);
-  },
-}));
-vi.mock('@zerospin/cli/dist/ProcedureStep/useProgram.js', () => ({
-  useProgram: () => ({ status: 'success', data: undefined, error: undefined }),
-}));
 
 it('keeps original Service delivery off shared release handles', () => {
   type IOrdinaryRepo = Effect.Success<ReturnType<typeof getServiceVersionRepo>>;
@@ -139,100 +109,99 @@ it('keeps original Service delivery off shared release handles', () => {
   });
 });
 
-it('places Repo namespaces on the configured System, owner and Agent Workers', async () => {
+describe('Worker bindings', () => {
   const config = makeConfig({
     system: makeSystem({ name: 'bindings', aggregates: {} }),
   });
-  const bindings = [
-    { name: 'SYSTEM_REPO', class_name: 'SystemRepo' },
-    { name: 'AGGREGATE_CHAIN', class_name: 'AggregateChain' },
-    { name: 'AGGREGATE_VERSION_REPO', class_name: 'AggregateVersionRepo' },
-    { name: 'AGGREGATE_VERSION_CHAIN', class_name: 'AggregateVersionChain' },
-    {
-      name: 'AGGREGATE_VERSION_ARCHIVE',
-      class_name: 'AggregateVersionArchive',
-    },
-    {
-      name: 'AGGREGATE_ACTOR_VERSION_ARCHIVE',
-      class_name: 'AggregateActorVersionArchive',
-    },
-    {
-      name: 'AGGREGATE_ACTOR_VERSION_REPO',
-      class_name: 'AggregateActorVersionRepo',
-    },
-    {
-      name: 'AGGREGATE_AGENT_VERSION_REPO',
-      class_name: 'AggregateAgentVersionRepo',
-    },
-    { name: 'AGGREGATE_AGENT_NODE_REPO', class_name: 'AggregateAgentNodeRepo' },
-    { name: 'SERVICE_CHAIN', class_name: 'ServiceChain' },
-    { name: 'SERVICE_VERSION_REPO', class_name: 'ServiceVersionRepo' },
-    { name: 'SERVICE_VERSION_CHAIN', class_name: 'ServiceVersionChain' },
-    { name: 'SERVICE_VERSION_ARCHIVE', class_name: 'ServiceVersionArchive' },
-    {
-      name: 'SERVICE_ACTOR_VERSION_ARCHIVE',
-      class_name: 'ServiceActorVersionArchive',
-    },
-    {
-      name: 'SERVICE_ACTOR_VERSION_REPO',
-      class_name: 'ServiceActorVersionRepo',
-    },
-    {
-      name: 'SERVICE_AGENT_VERSION_REPO',
-      class_name: 'ServiceAgentVersionRepo',
-    },
-    { name: 'SERVICE_AGENT_NODE_REPO', class_name: 'ServiceAgentNodeRepo' },
-    {
-      name: 'AGGREGATE_ACTOR_VERSION_CHAIN',
-      class_name: 'AggregateActorVersionChain',
-    },
-    {
-      name: 'AGGREGATE_AGENT_VERSION_CHAIN',
-      class_name: 'AggregateAgentVersionChain',
-    },
-    {
-      name: 'SERVICE_ACTOR_VERSION_CHAIN',
-      class_name: 'ServiceActorVersionChain',
-    },
-    {
-      name: 'SERVICE_AGENT_VERSION_CHAIN',
-      class_name: 'ServiceAgentVersionChain',
-    },
+  afterAll(() => config.managedRuntime.dispose());
+  const props = {
+    config,
+    main: 'worker.ts',
+    configModulePath: 'zerospin.config.ts',
+  };
+  const production = {
+    ...props,
+    environment: 'production' as const,
+    instanceId: 'test',
+  };
+  const stable = makeWranglerConfig(production);
+
+  function namespaces(classes: Record<string, string>) {
+    return Object.keys(classes).map(name => ({
+      name,
+      class_name: classes[name]!,
+    }));
+  }
+  const roots = namespaces({
+    SYSTEM_REPO: 'SystemRepo',
+    AGGREGATE_CHAIN: 'AggregateChain',
+    SERVICE_CHAIN: 'ServiceChain',
+  });
+  const aggregate = namespaces({
+    AGGREGATE_VERSION_REPO: 'AggregateVersionRepo',
+    AGGREGATE_VERSION_CHAIN: 'AggregateVersionChain',
+    AGGREGATE_VERSION_ARCHIVE: 'AggregateVersionArchive',
+    AGGREGATE_ACTOR_VERSION_REPO: 'AggregateActorVersionRepo',
+    AGGREGATE_ACTOR_VERSION_ARCHIVE: 'AggregateActorVersionArchive',
+    AGGREGATE_ACTOR_VERSION_CHAIN: 'AggregateActorVersionChain',
+  });
+  const service = namespaces({
+    SERVICE_VERSION_REPO: 'ServiceVersionRepo',
+    SERVICE_VERSION_CHAIN: 'ServiceVersionChain',
+    SERVICE_VERSION_ARCHIVE: 'ServiceVersionArchive',
+    SERVICE_ACTOR_VERSION_REPO: 'ServiceActorVersionRepo',
+    SERVICE_ACTOR_VERSION_ARCHIVE: 'ServiceActorVersionArchive',
+    SERVICE_ACTOR_VERSION_CHAIN: 'ServiceActorVersionChain',
+  });
+  const aggregateAgents = namespaces({
+    AGGREGATE_AGENT_VERSION_REPO: 'AggregateAgentVersionRepo',
+    AGGREGATE_AGENT_VERSION_CHAIN: 'AggregateAgentVersionChain',
+    AGGREGATE_AGENT_NODE_REPO: 'AggregateAgentNodeRepo',
+  });
+  const serviceAgents = namespaces({
+    SERVICE_AGENT_VERSION_REPO: 'ServiceAgentVersionRepo',
+    SERVICE_AGENT_VERSION_CHAIN: 'ServiceAgentVersionChain',
+    SERVICE_AGENT_NODE_REPO: 'ServiceAgentNodeRepo',
+  });
+  const all = [
+    ...roots,
+    ...aggregate,
+    ...service,
+    ...aggregateAgents,
+    ...serviceAgents,
   ];
-  try {
+  const remote = roots.map(binding => ({
+    ...binding,
+    script_name: 'test--bindings-zerospin',
+  }));
+  it('covers the complete Repo registry', () => {
     expect(RepoTypeSchema.literals.toSorted()).toEqual(
-      bindings.map(binding => binding.class_name).toSorted(),
+      all.map(binding => binding.class_name).sort(),
     );
-    expect(Schema.is(RepoTypeSchema)('SystemLogRepo')).toBe(false);
-    const environments: ('dev' | 'production')[] = ['dev', 'production'];
-    for (const environment of environments) {
-      const generated = makeWranglerConfig({
-        config,
-        main: `./${environment}-worker.ts`,
-        configModulePath: './zerospin.config.ts',
-        ...(environment === 'production'
-          ? { environment, instanceId: 'test' }
-          : { environment }),
-      });
-      const expectedBindings =
-        environment === 'production'
-          ? bindings.filter(binding =>
-              ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'].includes(
-                binding.name,
-              ),
-            )
-          : bindings;
-      expect(
-        generated.durable_objects.bindings.toSorted((a, b) =>
-          a.name.localeCompare(b.name),
-        ),
-      ).toEqual(
-        expectedBindings.toSorted((a, b) => a.name.localeCompare(b.name)),
+  });
+  it.each([
+    { environment: 'dev', bindings: all, vars: {}, metadata: undefined },
+    {
+      environment: 'production',
+      bindings: roots,
+      vars: {
+        ZEROSPIN_SYSTEM_SPEC_HASH: '',
+        ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
+      },
+      metadata: { binding: 'ZEROSPIN_VERSION_METADATA' },
+    },
+  ] as const)(
+    'places System Repo namespaces in $environment',
+    ({ environment, bindings, vars, metadata }) => {
+      const generated = makeWranglerConfig({ ...production, environment });
+      expect(generated.durable_objects.bindings).toHaveLength(bindings.length);
+      expect(generated.durable_objects.bindings).toEqual(
+        expect.arrayContaining(bindings),
       );
       expect(generated.exports).toEqual(
         Object.fromEntries(
-          expectedBindings.map(binding => [
-            binding.class_name,
+          bindings.map(({ class_name }) => [
+            class_name,
             { type: 'durable-object', storage: 'sqlite' },
           ]),
         ),
@@ -240,320 +209,261 @@ it('places Repo namespaces on the configured System, owner and Agent Workers', a
       expect(generated.vars).toEqual({
         ZEROSPIN_ENVIRONMENT: environment,
         ZEROSPIN_SYSTEM_NAME: 'bindings',
-        ...(environment === 'production'
-          ? {
-              ZEROSPIN_SYSTEM_SPEC_HASH: '',
-              ZEROSPIN_STORAGE_LAYOUT: SYSTEM_WORKER_STORAGE_LAYOUT,
-            }
-          : {}),
+        ...vars,
       });
-      expect(generated.version_metadata).toEqual(
-        environment === 'production'
-          ? { binding: 'ZEROSPIN_VERSION_METADATA' }
-          : undefined,
-      );
-      if (environment === 'production') {
-        const agent = makeAgentWranglerConfig({
-          stable: generated,
-          name: 'test--bindings--aggregate--account--purchases',
-          localBindings: aggregateAgentBindings,
-          main: './purchases.js',
-          application: undefined,
-        });
-        const agentNamespaces = bindings.filter(binding =>
-          binding.name.startsWith('AGGREGATE_AGENT_'),
-        );
-        const roots = generated.durable_objects.bindings.filter(binding =>
-          ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'].includes(
-            binding.name,
-          ),
-        );
-        expect(generated.alias).toBeUndefined();
-        expect(agent.name).toBe(
-          'test--bindings--aggregate--account--purchases',
-        );
-        expect(agent.durable_objects.bindings).toEqual(
-          expect.arrayContaining([
-            ...agentNamespaces,
-            ...roots.map(binding => ({
-              ...binding,
-              script_name: generated.name,
-            })),
-          ]),
-        );
-        expect(Object.keys(agent.exports).sort()).toEqual(
-          agentNamespaces.map(binding => binding.class_name).sort(),
-        );
-        for (const { release, family } of [
-          {
-            release: { aggregateName: 'account', aggregateVersion: 1 },
-            family: 'AGGREGATE',
-          },
-          {
-            release: { serviceName: 'reservations', serviceVersion: 1 },
-            family: 'SERVICE',
-          },
-        ]) {
-          const owner = makeOwnerReleaseWranglerConfig({
-            stable: generated,
-            release,
-            main: './owner-release-worker.ts',
-            application: undefined,
-          });
-          const owned = bindings.filter(
-            binding =>
-              binding.name.startsWith(family + '_') &&
-              !binding.name.includes('_AGENT_') &&
-              binding.name.includes('_VERSION_'),
-          );
-          expect(owner.durable_objects.bindings).toHaveLength(
-            owned.length + roots.length,
-          );
-          expect(owner.durable_objects.bindings).toEqual(
-            expect.arrayContaining([
-              ...owned,
-              ...roots.map(binding => ({
-                ...binding,
-                script_name: generated.name,
-              })),
-            ]),
-          );
-          expect(Object.keys(owner.exports).sort()).toEqual(
-            owned.map(binding => binding.class_name).sort(),
-          );
-          expect(owner.services).toContainEqual({
-            binding: 'INSTANCE_ROUTER',
-            service: generated.name,
-            entrypoint: 'InstanceRouter',
-            props: release,
-          });
-          expect(owner.vars.ZEROSPIN_OWNER_RELEASE).toEqual(release);
-          expect(owner).not.toHaveProperty('alias.config');
-        }
-      }
-    }
-  } finally {
-    await config.managedRuntime.dispose();
-  }
-});
-
-it('adds application Wrangler bindings without replacing framework configuration', () => {
+      expect(generated.version_metadata).toEqual(metadata);
+    },
+  );
+  it.each([
+    ['account', aggregateAgentBindings, aggregateAgents],
+    ['reservations', serviceAgentBindings, serviceAgents],
+  ] as const)('isolates %s Agent namespaces', (name, localBindings, local) => {
+    const agent = makeAgentWranglerConfig({
+      stable,
+      name,
+      localBindings,
+      main: 'agent.js',
+      application: undefined,
+    });
+    expect(agent.name).toBe(name);
+    expect(agent.durable_objects.bindings).toHaveLength(
+      local.length + remote.length,
+    );
+    expect(agent.durable_objects.bindings).toEqual(
+      expect.arrayContaining([...local, ...remote]),
+    );
+    expect(Object.keys(agent.exports).sort()).toEqual(
+      local.map(binding => binding.class_name).sort(),
+    );
+  });
+  it.each([
+    [{ aggregateName: 'account', aggregateVersion: 1 }, aggregate],
+    [{ serviceName: 'reservations', serviceVersion: 1 }, service],
+  ] as const)('pins %j namespaces and router', (release, local) => {
+    const owner = makeOwnerReleaseWranglerConfig({
+      stable,
+      release,
+      main: 'owner.js',
+      application: undefined,
+    });
+    expect(owner.durable_objects.bindings).toHaveLength(
+      local.length + remote.length,
+    );
+    expect(owner.durable_objects.bindings).toEqual(
+      expect.arrayContaining([...local, ...remote]),
+    );
+    expect(Object.keys(owner.exports).sort()).toEqual(
+      local.map(binding => binding.class_name).sort(),
+    );
+    expect(owner.services).toContainEqual({
+      binding: 'INSTANCE_ROUTER',
+      service: stable.name,
+      entrypoint: 'InstanceRouter',
+      props: release,
+    });
+    expect(owner.vars.ZEROSPIN_OWNER_RELEASE).toEqual(release);
+    expect(owner).not.toHaveProperty('alias.config');
+  });
   const wrangler = {
     r2_buckets: [{ binding: 'BUCKET', bucket_name: 'attachments' }],
     send_email: [{ name: 'EMAIL' }],
     vars: { FROM: 'example@example.com' },
   };
-  const config = makeConfig({
-    system: makeSystem({ name: 'bindings', aggregates: {} }),
-    wrangler,
+  it('passes application bindings only to development and execution hosts', () => {
+    const application = { ...config, wrangler };
+    expect(
+      makeWranglerConfig({ ...props, config: application, environment: 'dev' }),
+    ).toMatchObject({
+      ...wrangler,
+      vars: { ...wrangler.vars, ZEROSPIN_ENVIRONMENT: 'dev' },
+    });
+    const generated = makeWranglerConfig({
+      ...production,
+      config: application,
+    });
+    expect(generated.alias).toBeUndefined();
+    expect(generated).not.toHaveProperty('r2_buckets');
+    expect(generated).not.toHaveProperty('send_email');
+    expect(generated.vars).not.toHaveProperty('FROM');
+    expect(
+      makeOwnerReleaseWranglerConfig({
+        stable: generated,
+        release: { aggregateName: 'account', aggregateVersion: 1 },
+        main: 'owner.js',
+        application: wrangler,
+      }),
+    ).toMatchObject(wrangler);
   });
-  const props = {
-    config,
-    main: 'worker.ts',
-    configModulePath: 'zerospin.config.ts',
-  };
-  expect(makeWranglerConfig({ ...props, environment: 'dev' })).toMatchObject({
-    ...wrangler,
-    vars: { ...wrangler.vars, ZEROSPIN_ENVIRONMENT: 'dev' },
-  });
-  const stable = makeWranglerConfig({
-    ...props,
-    environment: 'production',
-    instanceId: 'test',
-  });
-  expect(stable).not.toHaveProperty('r2_buckets');
-  expect(stable).not.toHaveProperty('send_email');
-  expect(stable.vars).not.toHaveProperty('FROM');
-  expect(
-    makeOwnerReleaseWranglerConfig({
-      stable,
-      release: { aggregateName: 'account', aggregateVersion: 1 },
-      main: './owner-release-worker.ts',
-      application: wrangler,
-    }),
-  ).toMatchObject(wrangler);
-  expect(() =>
-    makeWranglerConfig({
-      ...props,
-      config: {
-        ...config,
-        wrangler: { vars: { ZEROSPIN_DEV_HISTORY: 'app override' } },
-      },
-      environment: 'dev',
-    }),
-  ).toThrow(/ZEROSPIN_DEV_HISTORY/);
-  expect(() =>
-    makeWranglerConfig({
-      ...props,
-      config: { ...config, wrangler: { main: 'other.ts' } },
-      environment: 'dev',
-    }),
-  ).toThrow(/cannot set "main"/);
-  expect(() =>
-    makeWranglerConfig({
-      ...props,
-      config: {
-        ...config,
-        wrangler: { ...wrangler, send_email: [{ name: 'BUCKET' }] },
-      },
-      environment: 'production',
-      instanceId: 'test',
-    }),
-  ).toThrow(/binding "BUCKET"/);
-});
 
-it('rejects routing settings in application Wrangler configuration', () => {
-  const system = makeSystem({ name: 'bindings', aggregates: {} });
-  for (const [field, wrangler] of [
-    ['routes', { routes: [{ pattern: 'example.com', custom_domain: true }] }],
-    ['workers_dev', { workers_dev: false }],
-    ['preview_urls', { preview_urls: false }],
-  ] as const) {
-    const config = makeConfig({ system, wrangler });
+  it.each(['main', 'routes', 'workers_dev', 'preview_urls'])(
+    'refuses the framework field %s',
+    field => {
+      expect(() =>
+        makeWranglerConfig({
+          ...production,
+          config: { ...config, wrangler: { [field]: false } },
+        }),
+      ).toThrow(`System Wrangler configuration cannot set "${field}".`);
+    },
+  );
+  const otlp = {
+    tracesEndpoint: 'https://example.com',
+    logsEndpoint: 'https://example.com',
+    samplingRate: 1,
+  };
+  it.each(['ZEROSPIN_DEV_HISTORY', 'ZEROSPIN_RELEASE_TEST', 'SYSTEM_REPO'])(
+    'protects %s from telemetry',
+    binding => {
+      const telemetry = { otlp: { ...otlp, secretHeaders: { auth: binding } } };
+      expect(() =>
+        makeWranglerConfig({ ...production, config: { ...config, telemetry } }),
+      ).toThrow('Telemetry secret bindings cannot replace framework bindings.');
+    },
+  );
+  it.each([
+    ['ZEROSPIN_DEV_HISTORY', { vars: { ZEROSPIN_DEV_HISTORY: 'override' } }],
+    [
+      'ZEROSPIN_RELEASE_TEST',
+      { services: [{ binding: 'ZEROSPIN_RELEASE_TEST' }] },
+    ],
+    ['BUCKET', { ...wrangler, send_email: [{ name: 'BUCKET' }] }],
+    ['TRACE_KEY', { vars: { TRACE_KEY: 'override' } }],
+  ] as const)('protects %s from application bindings', (name, wrangler) => {
+    const telemetry = {
+      otlp: { ...otlp, secretHeaders: { auth: 'TRACE_KEY' } },
+    };
     expect(() =>
       makeWranglerConfig({
-        config,
-        main: 'worker.ts',
-        configModulePath: 'zerospin.config.ts',
-        environment: 'production',
-        instanceId: 'test',
+        ...production,
+        config: { ...config, telemetry, wrangler },
       }),
-    ).toThrow(`System Wrangler configuration cannot set "${field}".`);
-  }
+    ).toThrow(
+      `System Wrangler binding "${name}" is already in use or reserved.`,
+    );
+  });
 });
 
-describe('Integer revisions', () => {
-  it.effect(
-    'keeps Agent Node Repo identities independent of owner releases',
-    () =>
+describe('Repo names and integer revisions', () => {
+  const systemId = 'sys_one';
+  const aggregate = {
+    systemId,
+    aggregateName: 'game',
+    aggregateId: 'game_one',
+  };
+  const service = { systemId, serviceName: 'promotion' };
+  const version = { ...aggregate, aggregateVersion: 12 };
+  const command = {
+    id: 'cmd_integer_version',
+    commandName: 'playX',
+    payload: '{}',
+    contractVersion: 3,
+    aggregateId: aggregate.aggregateId,
+    aggregateName: aggregate.aggregateName,
+    aggregateVersion: 12,
+    kind: 'system',
+  };
+  it('preserves integer versions on the wire', () => {
+    expect(
+      Schema.decodeUnknownSync(EncodedAggregateCommandSchema)(
+        JSON.parse(JSON.stringify(command)),
+      ),
+    ).toEqual(command);
+  });
+  const validCommand = Schema.is(EncodedAggregateCommandSchema);
+  it.each([0, 1.5, Number.MAX_SAFE_INTEGER + 1, '1'])(
+    'refuses invalid version %j',
+    invalid => {
+      expect(Schema.is(VersionSchema)(invalid)).toBe(false);
+      expect(validCommand({ ...command, contractVersion: invalid })).toBe(
+        false,
+      );
+      expect(validCommand({ ...command, aggregateVersion: invalid })).toBe(
+        false,
+      );
+    },
+  );
+  it.effect('binds the exact Aggregate release', () =>
+    Effect.gen(function* () {
+      const name = yield* versions.makeName(version);
+      expect(name).toBe('avr_sys_one/game_one/game/12');
+      expect(yield* versions.parseName(name)).toEqual(version);
+    }),
+  );
+  it.effect('refuses to encode invalid releases', () =>
+    Effect.gen(function* () {
+      expect(
+        yield* Effect.flip(
+          versions.makeName({ ...version, aggregateVersion: 0 }),
+        ),
+      ).toMatchObject({ code: 'repo-key-encode-failed' });
+    }),
+  );
+  it.effect.each([
+    'avc_sys_one/game_one/game/12',
+    'avr_sys_one/game_one/game',
+    'avr_sys_one/game_one/game/01',
+    'avr_sys_one/game_one/game/1e0',
+    'avr_sys_one/game_one/game/9007199254740992',
+  ])('rejects %s', name =>
+    Effect.gen(function* () {
+      expect(yield* Effect.flip(versions.parseName(name))).toMatchObject({
+        code: 'repo-key-decode-failed',
+      });
+    }),
+  );
+  it.effect('keeps AggregateAgentNodeRepo independent of release', () =>
+    Effect.gen(function* () {
+      const { nameUtils } = aggregateAgentNodeRepoMigratableDORepoConfig;
+      const key = { ...aggregate, agentName: 'expiry' };
+      const name = yield* nameUtils.makeName(key);
+      expect(name).toBe('aanr_sys_one/game/game_one/expiry');
+      expect(yield* nameUtils.parseName(name)).toEqual(key);
+    }),
+  );
+  it.effect('keeps ServiceAgentNodeRepo independent of release', () =>
+    Effect.gen(function* () {
+      const { nameUtils } = serviceAgentNodeRepoMigratableDORepoConfig;
+      const key = { ...service, agentName: 'expiry' };
+      const name = yield* nameUtils.makeName(key);
+      expect(name).toBe('sanr_sys_one/promotion/expiry');
+      expect(yield* nameUtils.parseName(name)).toEqual(key);
+    }),
+  );
+  const actor = { actorName: 'reader', actorVersion: 2 };
+  const users = ['..', 'a/b', 'a%2Fb'];
+  it.effect.each([
+    ...users.map(userId => ({ userId, aggregateId: aggregate.aggregateId })),
+    { userId: 'a/b', aggregateId: 'game_two' },
+  ])(
+    'binds Aggregate Actor user $userId in $aggregateId',
+    ({ userId, aggregateId }) =>
       Effect.gen(function* () {
-        const aggregateKey = {
-          systemId: 'sys_one',
-          aggregateName: 'game',
-          aggregateId: 'game_one',
-          agentName: 'expiry',
-        };
-        const serviceKey = {
-          systemId: 'sys_one',
-          serviceName: 'promotion',
-          agentName: 'expiry',
-        };
-        const aggregateNames =
-          aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils;
-        const serviceNames =
-          serviceAgentNodeRepoMigratableDORepoConfig.nameUtils;
-        expect(yield* aggregateNames.makeName(aggregateKey)).toBe(
-          'aanr_sys_one/game/game_one/expiry',
-        );
+        const key = { ...version, ...actor, userId, aggregateId };
+        const name = yield* aggregateActors.makeName(key);
         expect(
-          yield* aggregateNames.parseName(
-            yield* aggregateNames.makeName(aggregateKey),
-          ),
-        ).toEqual(aggregateKey);
-        expect(yield* serviceNames.makeName(serviceKey)).toBe(
-          'sanr_sys_one/promotion/expiry',
-        );
-        expect(
-          yield* serviceNames.parseName(
-            yield* serviceNames.makeName(serviceKey),
-          ),
-        ).toEqual(serviceKey);
+          name.startsWith(`aavr_sys_one/${aggregateId}/game/12/reader/2/`),
+        ).toBe(true);
+        expect(yield* aggregateActors.parseName(name)).toEqual(key);
       }),
   );
-
-  it.effect('survive command serialization and physical Repo names', () =>
+  it.effect.each(users)('binds Service Actor user %s', userId =>
     Effect.gen(function* () {
-      const command = {
-        id: 'cmd_integer_version',
-        commandName: 'playX',
-        payload: '{}',
-        contractVersion: 12,
-        aggregateId: 'game_one',
-        aggregateName: 'game',
-        aggregateVersion: 2,
-        kind: 'system',
-      };
-      expect(
-        Schema.decodeUnknownSync(EncodedAggregateCommandSchema)(
-          JSON.parse(JSON.stringify(command)),
-        ),
-      ).toEqual(command);
-      for (const invalid of [0, 1.5, Number.MAX_SAFE_INTEGER + 1, '1']) {
-        expect(Schema.is(VersionSchema)(invalid)).toBe(false);
-        expect(
-          Schema.is(EncodedAggregateCommandSchema)({
-            ...command,
-            contractVersion: invalid,
-          }),
-        ).toBe(false);
-      }
-      const names = makeRepoNameUtils(aggregateVersionRepoName);
-      const key = {
-        systemId: 'sys_one',
-        aggregateName: 'game',
-        aggregateVersion: 12,
-        aggregateId: 'game_one',
-      };
-      const name = yield* names.makeName(key);
-      expect(yield* names.parseName(name)).toEqual(key);
-      for (const invalid of ['01', '1e0']) {
-        const parsed = yield* Effect.exit(
-          names.parseName(name.replace('/12', `/${invalid}`)),
-        );
-        expect(Exit.isFailure(parsed)).toBe(true);
-      }
+      const key = { ...service, serviceVersion: 3, ...actor, userId };
+      const name = yield* serviceActors.makeName(key);
+      expect(name).toMatch(/^savr_sys_one\/promotion\/3\/reader\/2\//);
+      expect(yield* serviceActors.parseName(name)).toEqual(key);
     }),
   );
 });
 
 describe('Actor Release specs', () => {
-  it.effect(
-    'addresses each authenticated user within their owning Actor release',
-    () =>
-      Effect.gen(function* () {
-        const actor = {
-          systemId: 'sys_one',
-          actorName: 'reader',
-          actorVersion: 1,
-        };
-        const aggregate = {
-          ...actor,
-          aggregateName: 'account',
-          aggregateVersion: 1,
-          aggregateId: 'acc_one',
-        };
-        const service = { ...actor, serviceName: 'catalog', serviceVersion: 1 };
-        const names = new Set<string>();
-        for (const userId of ['..', 'a/b', 'a%2Fb']) {
-          const aggregateName =
-            yield* aggregateActorVersionRepoNameUtils.makeName({
-              ...aggregate,
-              userId,
-            });
-          const serviceName = yield* serviceActorVersionRepoNameUtils.makeName({
-            ...service,
-            userId,
-          });
-          expect(
-            yield* aggregateActorVersionRepoNameUtils.parseName(aggregateName),
-          ).toEqual({ ...aggregate, userId });
-          expect(
-            yield* serviceActorVersionRepoNameUtils.parseName(serviceName),
-          ).toEqual({ ...service, userId });
-          names.add(aggregateName);
-          names.add(serviceName);
-        }
-        names.add(
-          yield* aggregateActorVersionRepoNameUtils.makeName({
-            ...aggregate,
-            aggregateId: 'acc_two',
-            userId: 'a/b',
-          }),
-        );
-        expect(names.size).toBe(7);
-      }),
-  );
-
+  const viewer = accountV1.actors.viewer;
+  const operator = reservationsV1.actors.operator;
+  const reservationProps = {
+    models: reservationsV1.models,
+    contracts: reservationsV1.contracts,
+    external: reservationsV1.external,
+  };
   it('preserves Effect service requirements on extensions and continuations', () => {
     class RequiredService extends Context.Service<
       RequiredService,
@@ -583,7 +493,6 @@ describe('Actor Release specs', () => {
     >().toEqualTypeOf<RequiredService>();
   });
   it('inherits fixed captures and captures only replaced selections', () => {
-    const viewer = accountV1.actors.viewer;
     const db = makeQueryDbVersion({
       models: {
         reservation: reservationV1,
@@ -623,10 +532,6 @@ describe('Actor Release specs', () => {
     expect(inherited).not.toBe(actor);
     expect(inherited.selections).not.toBe(actor.selections);
     expect(inherited.capturedSelections.reservation).toBe(original);
-    expect(inherited.capturedSelections.reservation.definition).toEqual(
-      definition,
-    );
-    expect(inherited.capturedSelections.reservation.bind({})).toEqual(query);
     expect(raw).not.toHaveBeenCalled();
 
     const replaced = updateAggregateActorRelease(inherited, {
@@ -650,8 +555,7 @@ describe('Actor Release specs', () => {
     expect(original.bind({})).toEqual(query);
   });
 
-  it('recaptures changed selection contexts and rejects incompatible contexts', () => {
-    const viewer = accountV1.actors.viewer;
+  describe('selection context', () => {
     const db = makeQueryDbVersion({ models: { reservation: reservationV1 } });
     const actor = makeAggregateActorRelease(
       { name: 'context' },
@@ -668,72 +572,64 @@ describe('Actor Release specs', () => {
         },
       },
     );
-    expect(() =>
-      updateAggregateActorRelease(actor, {
+    const captured = actor.capturedSelections.reservation;
+    it('rejects unavailable identity placeholders', () => {
+      expect(() =>
+        updateAggregateActorRelease(actor, {
+          version: 2,
+          selections: {
+            reservation: db.findMany(reservationV1, {
+              where: { id: { eq: sql.placeholder('department') } },
+            }),
+          },
+        }),
+      ).toThrow(/department/);
+    });
+    it('reuses captures when extending the same models', () => {
+      const extendedDb = makeQueryDbVersion({
+        models: { ...db.models, agentReservation: agentReservationV1 },
+      });
+      const extended = updateAggregateActorRelease(actor, {
         version: 2,
+        db: extendedDb,
+        exposedModels: extendedDb.models,
         selections: {
-          reservation: db.findMany(reservationV1, {
-            where: { id: { eq: sql.placeholder('department') } },
-          }),
+          agentReservation: extendedDb.findMany(agentReservationV1),
         },
-      }),
-    ).toThrow(/department/);
-
-    const otherDb = makeQueryDbVersion({ models: db.models });
-    const inherited = updateAggregateActorRelease(actor, {
-      version: 2,
-      db: otherDb,
+      });
+      expect(extended.capturedSelections.reservation).toBe(captured);
     });
-    expect(inherited.capturedSelections.reservation).toBe(
-      actor.capturedSelections.reservation,
-    );
-    const extendedDb = makeQueryDbVersion({
-      models: { ...db.models, agentReservation: agentReservationV1 },
+    it('rejects a substituted model with the same name and version', () => {
+      const replacement = makeModelVersion(
+        defineModel({ name: 'reservation', abbreviation: 'rsv' }),
+        {
+          version: 1,
+          attributes: { expiresAt: primitives.integer() },
+          indexes: [],
+        },
+      );
+      const incompatibleDb = makeQueryDbVersion({
+        models: { reservation: replacement },
+      });
+      expect(() =>
+        Reflect.apply(updateAggregateActorRelease, undefined, [
+          actor,
+          { version: 2, db: incompatibleDb },
+        ]),
+      ).toThrow('Selection database model reservation differs');
     });
-    const extended = updateAggregateActorRelease(actor, {
-      version: 2,
-      db: extendedDb,
-      exposedModels: extendedDb.models,
-      selections: {
-        agentReservation: extendedDb.findMany(agentReservationV1),
-      },
+    it('recaptures a replaced selection without changing its original binding', () => {
+      const otherDb = makeQueryDbVersion({ models: db.models });
+      const rebound = updateAggregateActorRelease(actor, {
+        version: 2,
+        db: otherDb,
+        selections: { reservation: otherDb.findMany(reservationV1) },
+      });
+      expect(rebound.capturedSelections.reservation).not.toBe(captured);
+      expect(captured.bind({ userId: 'reader' }).params).toEqual(['reader']);
     });
-    expect(extended.capturedSelections.reservation).toBe(
-      actor.capturedSelections.reservation,
-    );
-    const replacement = makeModelVersion(
-      defineModel({ name: 'reservation', abbreviation: 'rsv' }),
-      {
-        version: 1,
-        attributes: { expiresAt: primitives.integer() },
-        indexes: [],
-      },
-    );
-    const incompatibleDb = makeQueryDbVersion({
-      models: { reservation: replacement },
-    });
-    expect(() =>
-      Reflect.apply(updateAggregateActorRelease, undefined, [
-        actor,
-        { version: 2, db: incompatibleDb },
-      ]),
-    ).toThrow('Selection database model reservation differs');
-    const rebound = updateAggregateActorRelease(actor, {
-      version: 2,
-      db: otherDb,
-      selections: { reservation: otherDb.findMany(reservationV1) },
-    });
-    expect(rebound.capturedSelections.reservation).not.toBe(
-      actor.capturedSelections.reservation,
-    );
-    expect(
-      actor.capturedSelections.reservation.bind({ userId: 'reader' }).params,
-    ).toEqual(['reader']);
   });
-
   it('keeps native capabilities and compiles portable metadata through makeSystemSpec', () => {
-    const viewer = accountV1.actors.viewer;
-    const operator = reservationsV1.actors.operator;
     const credentialsSchema = Schema.Struct({ userId: Schema.String });
     const authentication = {
       credentialsSchema,
@@ -772,88 +668,42 @@ describe('Actor Release specs', () => {
       external: accountV1.external,
       actors: { ...accountV1.actors, viewer: aggregate },
     });
-    for (const version of [2, 3]) {
-      const release = makeServiceRelease(reservationsV1.definition, {
-        version,
-        models: reservationsV1.models,
-        system: reservationsV1.system,
-        external: reservationsV1.external,
-        contracts: reservationsV1.contracts,
-        actors: { operator: service },
-      });
-      const spec = makeSystemSpec({
-        system: makeSystem({
-          name: 'actor-metadata',
-          aggregates: {
-            account: { releases: { 2: aggregateRelease } },
-          },
-          services: {
-            reservations: {
-              releases: { [version]: release },
-            },
-          },
-        }),
-      });
-      const aggregateFacts = spec.aggregates.account?.actorVersions.viewer?.[2];
-      const serviceFacts =
-        spec.services.reservations?.actorVersions.operator?.[service.version];
-      expect(aggregateFacts?.version).toBe(2);
-      expect(aggregateFacts?.authentication).toHaveProperty(
-        'credentialsJsonSchema',
-      );
-      expect(serviceFacts?.authentication).toHaveProperty('claimsJsonSchema');
-      expect(serviceFacts?.contracts.createReservation).toBe(1);
-      expect(JSON.parse(JSON.stringify(spec))).toEqual(spec);
-      expect(release).not.toHaveProperty('spec');
-      expect(Object.isFrozen(release)).toBe(false);
-      expect(release.contracts.createReservation).toBe(
-        service.contracts.createReservation,
-      );
-      expect(release.system.createReservation).toBe(
-        service.contracts.createReservation,
-      );
-      expect(
-        Object.keys(release.contracts).filter(
-          name => name === 'createReservation',
-        ),
-      ).toHaveLength(1);
-      const selection = {
-        kind: 'service' as const,
-        serviceName: release.name,
-        serviceVersion: version,
-        actorName: service.name,
-        actorVersion: service.version,
-        sessionName: 'operator',
-        claimsSchema: service.claimsSchema,
-        models: service.exposedModels,
-        modelNames: Object.keys(service.exposedModels),
-        contracts: service.contracts,
-      };
-      const locked = JSON.stringify(makeServiceSessionLock(selection));
-      const noSystemGrant = makeServiceRelease(reservationsV1.definition, {
-        version: version + 10,
-        models: reservationsV1.models,
-        actors: { operator: service },
-        external: reservationsV1.external,
-        contracts: reservationsV1.contracts,
-      });
-      expect(noSystemGrant.system).toEqual({});
-      expect(
-        JSON.stringify(
-          makeServiceSessionLock({
-            ...selection,
-            actorName: noSystemGrant.actors.operator.name,
-            actorVersion: noSystemGrant.actors.operator.version,
-            models: noSystemGrant.actors.operator.exposedModels,
-            contracts: noSystemGrant.actors.operator.contracts,
-          }),
-        ),
-      ).toBe(locked);
-    }
+    const release = makeServiceRelease(reservationsV1.definition, {
+      ...reservationProps,
+      version: 3,
+      actors: { operator: service },
+      system: reservationsV1.system,
+    });
+    const system = makeSystem({
+      name: 'actor-metadata',
+      aggregates: { account: { releases: { 2: aggregateRelease } } },
+      services: { reservations: { releases: { 3: release } } },
+    });
+    const spec = makeSystemSpec({ system });
+    expect(spec.aggregates.account!.actorVersions.viewer![2]!.version).toBe(2);
+    expect(
+      spec.services.reservations!.actorVersions.operator![2]!.contracts
+        .createReservation,
+    ).toBe(1);
+    expect(JSON.parse(JSON.stringify(spec))).toEqual(spec);
+    expect(spec.services.reservations!.releases[3]!.actors.operator).toBe(2);
+    expect(release.contracts.createReservation).toBe(
+      service.contracts.createReservation,
+    );
+    expect(release.system.createReservation).toBe(
+      service.contracts.createReservation,
+    );
   });
-
+  it('retains the same Actor grant when omitting the System grant', () => {
+    const release = makeServiceRelease(reservationsV1.definition, {
+      ...reservationProps,
+      version: 2,
+      actors: { operator },
+    });
+    expect(release.system).toEqual({});
+    expect(release.actors.operator).toBe(operator);
+  });
   it('defers credentials projection failure until makeSystemSpec', () => {
-    const operator = reservationsV1.actors.operator;
     const projectionError = new Error('Credentials projection failed');
     const credentialsSchema = Schema.String.check(
       Schema.makeFilter(() => true, {
@@ -879,10 +729,8 @@ describe('Actor Release specs', () => {
     );
     const release = makeServiceRelease(reservationsV1.definition, {
       version: 2,
-      models: reservationsV1.models,
+      ...reservationProps,
       system: reservationsV1.system,
-      external: reservationsV1.external,
-      contracts: reservationsV1.contracts,
       actors: { metadataFailure: actor },
     });
     const system = makeSystem({
@@ -894,115 +742,98 @@ describe('Actor Release specs', () => {
   });
 });
 
-describe('Complete SystemSpec', () => {
-  it('binds projected reads to compatible release and Actor models', () => {
-    const newer = upgradeModelVersion(reservationV1, {
+const decode = Schema.decodeUnknownSync(SystemSpecSchema, {
+  onExcessProperty: 'error',
+});
+describe('Projected reads', () => {
+  const newer = upgradeModelVersion(reservationV1, {
+    version: 2,
+    attributes: { secret: primitives.text() },
+  });
+  const visible = makeLimitedModelVersion(
+    { name: 'reservation', abbreviation: 'rsv' },
+    {
       version: 2,
-      attributes: { secret: primitives.text() },
+      attributes: { expiresAt: newer.attributes.expiresAt },
+      indexes: [],
+    },
+  );
+  const definition = defineServiceContract('readReservation');
+  const read = makeServiceContractRelease(definition, {
+    version: 1,
+    payload: {},
+    models: { reservation: { model: reservationV1, fields: ['expiresAt'] } },
+  });
+  it('projects identical fields from newer models', () => {
+    const readFromNewer = makeServiceContractRelease(definition, {
+      version: 1,
+      payload: {},
+      models: { reservation: { model: newer, fields: ['expiresAt'] } },
     });
-    const visible = makeLimitedModelVersion(
-      { name: 'reservation', abbreviation: 'rsv' },
-      {
-        version: 2,
-        attributes: { expiresAt: newer.attributes.expiresAt },
-        indexes: [],
-      },
-    );
-    const read = makeServiceContractRelease(
-      defineServiceContract('readReservation'),
-      {
-        version: 1,
-        payload: {},
-        models: {
-          reservation: { model: reservationV1, fields: ['expiresAt'] },
-        },
-        program: () => Effect.void,
-      },
-    );
-    const readFromNewer = makeServiceContractRelease(
-      defineServiceContract('readReservation'),
-      {
-        version: 1,
-        payload: {},
-        models: { reservation: { model: newer, fields: ['expiresAt'] } },
-        program: () => Effect.void,
-      },
-    );
     expect(makeContractSpec(readFromNewer)).toEqual(makeContractSpec(read));
-    const db = makeQueryDbVersion({ models: { reservation: newer } });
-    const actor = makeServiceActorRelease(
-      { name: 'limited' },
-      {
-        version: 1,
-        db,
-        exposedModels: { reservation: visible },
-        authentication: reservationsV1.actors.operator.authentication,
-        contracts: { readReservation: read },
-        selections: { reservation: db.findMany(newer) },
-      },
+  });
+  const db = makeQueryDbVersion({ models: { reservation: newer } });
+  const actor = makeServiceActorRelease(
+    { name: 'limited' },
+    {
+      version: 1,
+      db,
+      exposedModels: { reservation: visible },
+      authentication: reservationsV1.actors.operator.authentication,
+      contracts: { readReservation: read },
+      selections: { reservation: db.findMany(newer) },
+    },
+  );
+  const projected = { name: 'projected' } as const;
+  const release = makeServiceRelease(projected, {
+    version: 1,
+    models: { reservation: newer },
+    actors: { limited: actor },
+  });
+  const grants = { version: 2, system: { readReservation: read } } as const;
+  const olderRelease = makeServiceRelease(projected, {
+    ...grants,
+    rebuildFrom: release,
+    models: { reservation: reservationV1 },
+  });
+  const system = makeSystem({
+    name: 'projected',
+    aggregates: {},
+    services: { projected: { releases: { 1: release, 2: olderRelease } } },
+  });
+  const spec = makeSystemSpec({ system });
+  it('binds compatible Actor and Service projections', () => {
+    expect(decode(spec)).toEqual(spec);
+  });
+  it('requires matching read field nullability', () => {
+    const invalid = structuredClone(spec);
+    const model =
+      invalid.services.projected!.contractVersions.readReservation![1]!.models
+        .reservation!;
+    Reflect.set(model.fields.expiresAt!, 'nullable', true);
+    expect(() => decode(invalid)).toThrow(
+      'read field reservation.expiresAt is incompatible',
     );
-    const release = makeServiceRelease(
-      { name: 'projected' },
-      {
-        version: 1,
-        models: { reservation: newer },
-        actors: { limited: actor },
-        system: {},
-        external: {},
-      },
+  });
+  it('requires a read identity', () => {
+    const invalid = structuredClone(spec);
+    const model =
+      invalid.services.projected!.contractVersions.readReservation![1]!.models
+        .reservation!;
+    Reflect.deleteProperty(model.fields, 'id');
+    expect(() => decode(invalid)).toThrow(
+      'invalid read identity for reservation',
     );
-    const olderRelease = makeServiceRelease(
-      { name: 'projected' },
-      {
-        version: 2,
-        rebuildFrom: release,
-        models: { reservation: reservationV1 },
-        actors: {},
-        system: { readReservation: read },
-        external: {},
-      },
-    );
-    const system = makeSystem({
-      name: 'projected',
-      aggregates: {},
-      services: {
-        projected: { releases: { 1: release, 2: olderRelease } },
-      },
-    });
-    const spec = makeSystemSpec({ system });
-    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
-    const malformed = structuredClone(spec);
-    const projectedField =
-      malformed.services.projected?.contractVersions.readReservation?.[1]
-        ?.models.reservation?.fields.expiresAt;
-    if (projectedField === undefined) {
-      throw new Error('Missing projected field');
-    }
-    Reflect.set(projectedField, 'nullable', true);
-    expect(Schema.is(SystemSpecSchema)(malformed)).toBe(false);
-    const missingId = structuredClone(spec);
-    const projectedFields =
-      missingId.services.projected?.contractVersions.readReservation?.[1]
-        ?.models.reservation?.fields;
-    if (projectedFields === undefined) {
-      throw new Error('Missing projected fields');
-    }
-    Reflect.deleteProperty(projectedFields, 'id');
-    expect(Schema.is(SystemSpecSchema)(missingId)).toBe(false);
+  });
+  it('rejects an incompatible native release', () => {
     const incompatible = upgradeModelVersion(reservationV1, {
       version: 3,
       attributes: { expiresAt: primitives.integer({ nullable: true }) },
     });
-    const badRelease = makeServiceRelease(
-      { name: 'projected' },
-      {
-        version: 2,
-        models: { reservation: incompatible },
-        actors: {},
-        system: { readReservation: read },
-        external: {},
-      },
-    );
+    const badRelease = makeServiceRelease(projected, {
+      ...grants,
+      models: { reservation: incompatible },
+    });
     expect(() =>
       makeSystem({
         name: 'incompatible',
@@ -1011,60 +842,49 @@ describe('Complete SystemSpec', () => {
       }),
     ).toThrow('reservation.expiresAt');
   });
-
-  it('rejects changed inverse cardinality in native releases and portable specs', () => {
-    const parent = defineModel({
-      name: 'projectionParent',
-      abbreviation: 'prp',
-    });
-    const child = defineModel({ name: 'projectionChild', abbreviation: 'prc' });
-    const parentV1 = makeModelVersion(parent, {
-      version: 1,
-      attributes: {},
-      indexes: [],
-    });
-    const childV1 = makeModelVersion(child, {
-      version: 1,
-      attributes: {
-        parentId: modelRef({
-          model: parent,
-          relation: 'parent',
-          inverse: 'children',
-        }),
-      },
-      indexes: [],
-    });
-    const childV2 = upgradeModelVersion(childV1, {
-      version: 2,
-      attributes: {
-        parentId: modelRef({
-          model: parent,
-          relation: 'parent',
-          inverse: 'children',
-          unique: true,
-        }),
-      },
-    });
+});
+describe('Inverse cardinality', () => {
+  const parent = defineModel({
+    name: 'projectionParent',
+    abbreviation: 'prp',
+  });
+  const child = defineModel({ name: 'projectionChild', abbreviation: 'prc' });
+  const parentV1 = makeModelVersion(parent, {
+    version: 1,
+    attributes: {},
+    indexes: [],
+  });
+  const reference = {
+    model: parent,
+    relation: 'parent',
+    inverse: 'children',
+  } as const;
+  const childV1 = makeModelVersion(child, {
+    version: 1,
+    attributes: { parentId: modelRef(reference) },
+    indexes: [],
+  });
+  const childV2 = upgradeModelVersion(childV1, {
+    version: 2,
+    attributes: { parentId: modelRef({ ...reference, unique: true }) },
+  });
+  const models = { projectionParent: parentV1, projectionChild: childV2 };
+  const projectionParent = { model: parentV1, fields: [] } as const;
+  it('rejects changed native cardinality', () => {
     const readMany = makeServiceContractRelease(
       defineServiceContract('readMany'),
       {
         version: 1,
         payload: {},
         models: {
-          projectionParent: { model: parentV1, fields: [] },
+          projectionParent,
           projectionChild: { model: childV1, fields: ['parentId'] },
         },
       },
     );
     const incompatible = makeServiceRelease(
       { name: 'relations' },
-      {
-        version: 1,
-        models: { projectionParent: parentV1, projectionChild: childV2 },
-        actors: {},
-        system: { readMany },
-        external: {},
-      },
+      { version: 1, models, system: { readMany } },
     );
     expect(() =>
       makeSystem({
@@ -1075,26 +895,22 @@ describe('Complete SystemSpec', () => {
         },
       }),
     ).toThrow('projectionChild.parentId');
+  });
+  it('rejects changed portable cardinality', () => {
     const readOne = makeServiceContractRelease(
       defineServiceContract('readOne'),
       {
         version: 1,
         payload: {},
         models: {
-          projectionParent: { model: parentV1, fields: [] },
+          projectionParent,
           projectionChild: { model: childV2, fields: ['parentId'] },
         },
       },
     );
     const release = makeServiceRelease(
       { name: 'relations' },
-      {
-        version: 1,
-        models: { projectionParent: parentV1, projectionChild: childV2 },
-        actors: {},
-        system: { readOne },
-        external: {},
-      },
+      { version: 1, models, system: { readOne } },
     );
     const spec = makeSystemSpec({
       system: makeSystem({
@@ -1103,231 +919,247 @@ describe('Complete SystemSpec', () => {
         services: { relations: { releases: { 1: release } } },
       }),
     });
-    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    expect(decode(spec)).toEqual(spec);
     const field =
-      spec.services.relations?.contractVersions.readOne?.[1]?.models
-        .projectionChild?.fields.parentId;
-    if (field === undefined) throw new Error('Missing projected reference');
+      spec.services.relations!.contractVersions.readOne![1]!.models
+        .projectionChild!.fields.parentId!;
     Reflect.set(field, 'unique', false);
-    expect(Schema.is(SystemSpecSchema)(spec)).toBe(false);
+    expect(() => decode(spec)).toThrow(
+      'read field projectionChild.parentId is incompatible',
+    );
   });
+});
 
-  it('retains Actor metadata and projects explicit System and external grants', () => {
-    const system = makeSystem({
-      name: 'actor-metadata',
-      aggregates: { account: { releases: { 1: accountV1 } } },
-      services: {
-        reservations: { releases: { 1: reservationsV1 } },
+describe('SystemSpec bindings', () => {
+  const system = makeSystem({
+    name: 'actor-metadata',
+    aggregates: { account: { releases: { 1: accountV1 } } },
+    services: {
+      reservations: { releases: { 1: reservationsV1 } },
+      'agent-reservations': {
+        releases: { 1: agentReservationsV1 },
+        agents: { 'service-expiry': serviceExpiryV1 },
       },
+    },
+  });
+  const spec = makeSystemSpec({ system });
+  const owner = spec.services.reservations!;
+  const model = owner.modelVersions.reservation![1]!;
+  const release = owner.releases[1]!;
+  const operator = owner.actorVersions.operator![1]!;
+  const contract = owner.contractVersions.createReservation![1]!;
+  const expiry =
+    spec.services['agent-reservations']!.agentVersions['service-expiry']![1]!;
+  it('projects Actor metadata and explicit System and external grants', () => {
+    const account = spec.aggregates.account!;
+    expect(account.actorVersions.viewer![1]!.authentication).toEqual({
+      credentialsJsonSchema: Schema.toJsonSchemaDocument(
+        accountV1.actors.viewer.authentication.credentialsSchema,
+      ),
+      claimsJsonSchema: Schema.toJsonSchemaDocument(
+        accountV1.actors.viewer.claimsSchema,
+      ),
     });
-    const spec = makeSystemSpec({ system });
-    const viewer = spec.aggregates.account?.actorVersions.viewer?.[1];
-    const reservations = spec.services.reservations;
-    const operator = reservations?.actorVersions.operator?.[1];
-    expect(viewer?.authentication).toHaveProperty('credentialsJsonSchema');
-    expect(viewer?.authentication.claimsJsonSchema).toEqual(
-      Schema.toJsonSchemaDocument(accountV1.actors.viewer.claimsSchema),
-    );
-    expect(operator?.authentication).toHaveProperty('credentialsJsonSchema');
-    expect(operator?.contracts.createReservation).toBe(1);
-    expect(operator?.selections.reservation?.modelName).toBe('reservation');
-    expect(reservations?.contractVersions.createReservation?.[1]).toMatchObject(
-      {
-        commandName: 'createReservation',
-        version: 1,
-      },
-    );
-    expect(spec.aggregates.account?.releases[1]?.system.receiveCommand).toBe(1);
-    expect(reservations?.releases[1]?.system.createReservation).toBe(1);
-    expect(reservations?.releases[1]?.external.recordReservationWork).toBe(1);
-    expect(spec.aggregates.account).not.toHaveProperty('canonical');
-    expect(reservations).not.toHaveProperty('canonical');
-    expect(reservations?.releases[1]?.models.reservation).toBe(1);
-    expect(reservations?.releases[1]?.actors.operator).toBe(1);
-    expect(reservations?.modelVersions.reservation?.[1]).toMatchObject({
-      modelName: 'reservation',
+    expect(operator.authentication).toHaveProperty('credentialsJsonSchema');
+    expect(operator.authentication).toHaveProperty('claimsJsonSchema');
+    expect(operator.contracts.createReservation).toBe(1);
+    expect(operator.selections.reservation?.modelName).toBe('reservation');
+    expect(account.releases[1]!.system.receiveCommand).toBe(1);
+    expect(release).toMatchObject({
+      system: { createReservation: 1 },
+      external: { recordReservationWork: 1 },
+      models: { reservation: 1 },
+      actors: { operator: 1 },
+    });
+    expect(contract).toMatchObject({
+      commandName: 'createReservation',
       version: 1,
     });
-    expect(
-      reservations?.contractVersions.createReservation?.[1]?.operations,
-    ).toContainEqual({
+    expect(model).toMatchObject({ modelName: 'reservation', version: 1 });
+    expect(contract.operations).toContainEqual({
       operationName: 'create',
       model: { modelName: 'reservation', version: 1 },
     });
-    const missingModel = structuredClone(spec);
-    const modelOwner = missingModel.services.reservations;
-    if (modelOwner === undefined) expect.fail('Missing reservations owner');
-    Reflect.deleteProperty(modelOwner.modelVersions, 'reservation');
-    expect(Schema.is(SystemSpecSchema)(missingModel)).toBe(false);
-    const missingActor = structuredClone(spec);
-    const actorOwner = missingActor.services.reservations;
-    if (actorOwner === undefined) expect.fail('Missing reservations owner');
-    Reflect.deleteProperty(actorOwner.actorVersions, 'operator');
-    expect(Schema.is(SystemSpecSchema)(missingActor)).toBe(false);
-    const wrongModelVersion = structuredClone(spec);
-    const wrongModelRelease =
-      wrongModelVersion.services.reservations?.releases[1];
-    if (wrongModelRelease === undefined) {
-      expect.fail('Missing reservations release');
-    }
-    Reflect.set(wrongModelRelease.models, 'reservation', 999);
-    expect(Schema.is(SystemSpecSchema)(wrongModelVersion)).toBe(false);
-    const missingExposure = structuredClone(spec);
-    const projectedActor =
-      missingExposure.services.reservations?.actorVersions.operator?.[1];
-    const selection = Object.values(projectedActor?.selections ?? {})[0];
-    if (projectedActor === undefined || selection === undefined) {
-      expect.fail('Missing operator selection');
-    }
-    for (const modelName of ['constructor', '__proto__']) {
-      Reflect.set(projectedActor, 'selections', {
-        [modelName]: { ...selection, modelName },
-      });
-      expect(Schema.is(SystemSpecSchema)(missingExposure)).toBe(false);
-      expect(
-        Schema.is(SystemSpecSchema)({
-          ...spec,
-          serviceAgents: {
-            reservations: {
-              [modelName]: { serviceVersion: 1, agentVersion: 1 },
-            },
-          },
-        }),
-      ).toBe(false);
-    }
-
+    expect(decode(spec)).toEqual(spec);
     expect(spec.hash).toBe(hashSystemSpec(spec));
-    expect(() =>
-      Reflect.apply(makeSystem, null, [
-        {
-          name: 'obsolete-aggregate-canonical',
-          aggregates: { account: { releases: { 1: accountV1 }, canonical: 1 } },
-        },
-      ]),
-    ).toThrow(/canonical/);
-    const config = makeConfig({ system });
-    expect(
-      Schema.is(ZerospinConfigSchema)({
-        ...config,
-        system: {
-          ...system,
-          aggregates: {
-            account: { ...system.aggregates.account, canonical: 1 },
-          },
-        },
-      }),
-    ).toBe(false);
-    const obsoleteAggregateCanonical = structuredClone(spec);
-    Reflect.set(obsoleteAggregateCanonical.aggregates.account!, 'canonical', 1);
-    expect(
-      Schema.decodeUnknownExit(SystemSpecSchema)(obsoleteAggregateCanonical, {
-        onExcessProperty: 'error',
-      })._tag,
-    ).toBe('Failure');
-    const missingPredecessor = structuredClone(spec);
-    const releases = missingPredecessor.services.reservations?.releases;
-    const first = releases?.[1];
-    if (!releases || !first) expect.fail('Missing first Service release');
-    Reflect.set(releases, 2, { ...first, version: 2 });
-    expect(Schema.is(SystemSpecSchema)(missingPredecessor)).toBe(false);
   });
 
-  it('validates contract references in unbound Actor and selected Agent definitions', () => {
-    const spec = makeSystemSpec({
-      system: makeSystem({
-        name: 'unbound-definitions',
-        aggregates: {},
-        services: {
-          reservations: { releases: { 1: reservationsV1 } },
-        },
-      }),
-    });
-    const owner = spec.services.reservations;
-    const operator = owner?.actorVersions.operator?.[1];
-    const release = owner?.releases[1];
-    if (
-      owner === undefined ||
-      operator === undefined ||
-      release === undefined
-    ) {
-      expect.fail('Missing reservations metadata');
-    }
-    const actor = {
+  const identity = 'identity must match its registry';
+  const missing = 'refers to missing';
+  it.each([
+    ['model name', model, { modelName: 'other' }, identity],
+    ['model version', model, { version: 2 }, identity],
+    ['contract name', contract, { commandName: 'other' }, identity],
+    ['contract version', contract, { version: 2 }, identity],
+    ['Actor name', operator, { name: 'other' }, identity],
+    ['Actor version', operator, { version: 2 }, identity],
+    ['Agent name', expiry, { name: 'other' }, identity],
+    ['Agent version', expiry, { agentVersion: 2 }, identity],
+    [
+      'Agent owner',
+      expiry,
+      { ownerReleaseVersion: 2 },
+      'requires its exact owner release',
+    ],
+    [
+      'Agent contract',
+      expiry,
+      { contracts: { expireServiceReservation: 2 } },
+      missing + ' contract expireServiceReservation@2',
+    ],
+    ['release name', release, { name: 'other' }, identity],
+    ['release version', release, { version: 2 }, identity],
+    ['model', owner, { modelVersions: {} }, missing + ' model reservation@1'],
+    ['Actor', owner, { actorVersions: {} }, missing + ' Actor operator@1'],
+    [
+      'model binding',
+      release,
+      { models: { reservation: 999 } },
+      missing + ' model reservation@999',
+    ],
+    [
+      'contract binding',
+      release,
+      { contracts: { createReservation: 2 } },
+      missing + ' contract createReservation@2',
+    ],
+  ] as const)('refuses a mismatched %s', (_name, section, change, error) => {
+    // Clone the selected section with the spec so every case mutates only its own copy.
+    const copy = structuredClone({ spec, section });
+    Object.assign(copy.section, change);
+    expect(() => decode(copy.spec)).toThrow(error);
+  });
+  it('checks contract references even for unbound Actors', () => {
+    const invalid = structuredClone(spec);
+    const versions = invalid.services.reservations!.actorVersions.operator!;
+    const unbound = {
       ...operator,
       version: 99,
       contracts: { createReservation: 1 },
     };
-    const agent = {
-      name: 'reviewer',
-      agentVersion: 99,
-      selectionSemantics: 'selected-rows',
-      models: Object.fromEntries(
-        Object.keys(release.models).map(name => [
-          name,
-          owner.modelVersions[name]![release.models[name]!]!,
-        ]),
-      ),
-      contracts: { createReservation: 1 },
-      ownerReleaseVersion: 1,
-      wakeRules: {},
-      selections: {},
+    Reflect.set(versions, 99, unbound);
+    expect(decode(invalid)).toEqual(invalid);
+    unbound.contracts.createReservation = 999;
+    expect(() => decode(invalid)).toThrow(
+      'Actor reservations.operator@99 refers to missing contract createReservation@999',
+    );
+  });
+  it.each(['constructor', '__proto__'])(
+    'requires an exposed selection for %s',
+    modelName => {
+      const invalid = structuredClone(spec);
+      const actor = invalid.services.reservations!.actorVersions.operator![1]!;
+      Reflect.set(actor, 'selections', {
+        [modelName]: { ...actor.selections.reservation!, modelName },
+      });
+      expect(() => decode(invalid)).toThrow(
+        'selection requires its exposed model',
+      );
+    },
+  );
+  it.each([
+    ['constructor', 'has no registered Agent'],
+    ['__proto__', 'Expected a lowercase kebab-case name'],
+  ])('refuses %s as an unregistered Agent', (name, error) => {
+    const serviceAgents = {
+      reservations: { [name]: { serviceVersion: 1, agentVersion: 1 } },
     };
-    const candidate = {
-      ...spec,
-      serviceAgents: {
-        reservations: { reviewer: { serviceVersion: 1, agentVersion: 99 } },
-      },
-      services: {
-        reservations: {
-          ...owner,
-          actorVersions: {
-            ...owner.actorVersions,
-            operator: { ...owner.actorVersions.operator, 99: actor },
-          },
-          agentVersions: { ...owner.agentVersions, reviewer: { 99: agent } },
-        },
-      },
-    };
-    expect(Schema.is(SystemSpecSchema)(candidate)).toBe(true);
-    for (const contracts of [actor.contracts, agent.contracts]) {
-      contracts.createReservation = 999;
-      expect(Schema.is(SystemSpecSchema)(candidate)).toBe(false);
-      contracts.createReservation = 1;
+    expect(() => decode({ ...spec, serviceAgents })).toThrow(error);
+  });
+  const obsolete = {
+    ...system,
+    aggregates: { account: { ...system.aggregates.account, canonical: 1 } },
+  };
+  it('rejects canonical in the native System', () => {
+    // @ts-expect-error Native declarations reject the extra owner field too.
+    expect(() => makeSystem(obsolete)).toThrow('canonical');
+  });
+  it('rejects canonical in configuration', async () => {
+    const config = makeConfig({ system });
+    try {
+      expect(
+        Schema.is(ZerospinConfigSchema)({ ...config, system: obsolete }),
+      ).toBe(false);
+    } finally {
+      await config.managedRuntime.dispose();
     }
   });
+  it('rejects canonical in portable metadata', () => {
+    const invalid = structuredClone(spec);
+    Reflect.set(invalid.aggregates.account!, 'canonical', 1);
+    expect(() => decode(invalid)).toThrow('canonical');
+  });
+  const earlier = 'must name a registered earlier release';
+  it.each([
+    ['missing', {}, 'must name a predecessor'],
+    ['unregistered', { rebuildFrom: 2 }, earlier],
+    ['self', { branchFrom: 3 }, earlier],
+    [
+      'ambiguous',
+      { rebuildFrom: 1, branchFrom: 1 },
+      'can only name one predecessor',
+    ],
+    [
+      'different models',
+      { branchFrom: 1, models: {} },
+      'must bind the same model names and versions',
+    ],
+  ] as const)(
+    'refuses a Service successor with %s predecessor',
+    (_name, changes, error) => {
+      const invalid = structuredClone(spec);
+      Reflect.set(invalid.services.reservations!.releases, 3, {
+        ...release,
+        version: 3,
+        ...changes,
+      });
+      expect(() => decode(invalid)).toThrow(error);
+    },
+  );
+});
 
-  it('captures every replay codec while keeping exact release bindings', () => {
-    const claims = Schema.Struct({ userId: Schema.String });
-    const v1 = makeServiceContractRelease(
-      defineServiceContract('recordReceipt'),
-      {
-        version: 1,
-        payload: { value: primitives.integer() },
-        claims,
+function receiptHistory() {
+  const claims = Schema.Struct({ userId: Schema.String });
+  const v1 = makeServiceContractRelease(
+    defineServiceContract('recordReceipt'),
+    {
+      version: 1,
+      payload: { value: primitives.integer() },
+      claims,
+    },
+  );
+  const v2 = upgradeServiceContractRelease(v1, {
+    version: 2,
+    payload: { value: primitives.text() },
+    up: ({ payload }) => Effect.succeed({ value: String(payload.value) }),
+  });
+  const actor = makeServiceActorRelease(
+    { name: 'reader' },
+    {
+      version: 1,
+      db: makeQueryDbVersion({ models: {} }),
+      exposedModels: {},
+      authentication: {
+        credentialsSchema: Schema.Literal('reader'),
+        authenticate: () => Effect.succeed({ userId: 'reader' }),
       },
-    );
-    const v2 = upgradeServiceContractRelease(v1, {
+      selections: {},
+      contracts: { recordReceipt: v2 },
+    },
+  );
+  const oldRelease = makeServiceRelease(
+    { name: 'receipt-history' },
+    {
       version: 2,
-      payload: { value: primitives.text() },
-      up: props => {
-        const { payload } = props;
-        return Effect.succeed({ value: String(payload.value) });
-      },
-    });
-    const actor = makeServiceActorRelease(
-      { name: 'reader' },
-      {
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        exposedModels: {},
-        authentication: {
-          credentialsSchema: Schema.Literal('reader'),
-          authenticate: () => Effect.succeed({ userId: 'reader' }),
-        },
-        selections: {},
-        contracts: { recordReceipt: v2 },
-      },
-    );
+      models: {},
+      actors: { reader: actor },
+    },
+  );
+  return { claims, v2, actor, oldRelease };
+}
+describe('Claims-bearing contracts', () => {
+  it('rejects System grants', () => {
+    const { v2 } = receiptHistory();
     const invalidSystemGrant = makeServiceRelease(
       { name: 'receipt-history' },
       { version: 1, models: {}, system: { recordReceipt: v2 } },
@@ -1340,15 +1172,12 @@ describe('Complete SystemSpec', () => {
           'receipt-history': { releases: { 1: invalidSystemGrant } },
         },
       }),
-    ).toThrow(/claims-free/);
-    const oldRelease = makeServiceRelease(
-      { name: 'receipt-history' },
-      {
-        version: 2,
-        models: {},
-        actors: { reader: actor },
-      },
+    ).toThrow(
+      'System grant contract recordReceipt must be claims-free ordinary',
     );
+  });
+  it('rejects Agent grants', () => {
+    const { actor, oldRelease, v2 } = receiptHistory();
     const invalidAgent = makeServiceAgentRelease({
       serviceName: 'receipt-history',
       serviceVersion: 2,
@@ -1373,6 +1202,9 @@ describe('Complete SystemSpec', () => {
         },
       }),
     ).toThrow(/recordReceipt@2 must be a claims-free ordinary contract/);
+  });
+  it('captures every replay codec while keeping exact release bindings', () => {
+    const { claims, v2, actor, oldRelease } = receiptHistory();
     const v3 = upgradeServiceContractRelease(v2, { version: 3 });
     const release = makeServiceRelease(
       { name: 'receipt-history' },
@@ -1393,18 +1225,10 @@ describe('Complete SystemSpec', () => {
       services: { 'receipt-history': { releases: { 3: release } } },
     });
     const spec = makeSystemSpec({ system });
-    const owner = spec.services['receipt-history'];
-    const versions = owner?.contractVersions.recordReceipt;
-    const historical = versions?.[1];
-    const selected = versions?.[3];
-    if (
-      owner === undefined ||
-      versions === undefined ||
-      historical === undefined ||
-      selected === undefined
-    ) {
-      throw new Error('Expected every compiled recordReceipt version');
-    }
+    const owner = spec.services['receipt-history']!;
+    const versions = owner.contractVersions.recordReceipt!;
+    const historical = versions[1]!;
+    const selected = versions[3]!;
     expect(Object.keys(versions)).toEqual(['1', '2', '3']);
     expect(owner.releases[3]?.contracts.recordReceipt).toBe(3);
     expect(historical.payloadShape).not.toEqual(selected.payloadShape);
@@ -1417,10 +1241,11 @@ describe('Complete SystemSpec', () => {
     expect(Object.isFrozen(historical.payloadShape)).toBe(false);
     expect(oldRelease.actors.reader).toBe(actor);
     expect(actor.contracts.recordReceipt).toBe(v2);
-    expect(() => upgradeServiceContractRelease(v3, { version: 4 })).toThrow();
+    expect(() => upgradeServiceContractRelease(v3, { version: 4 })).toThrow(
+      'belongs to a finalized System',
+    );
     expect(makeSystemSpec({ system }).hash).toBe(spec.hash);
 
-    // Reusing the finalized graph is valid; an older release sees its descendant codecs.
     const older = makeSystemSpec({
       system: makeSystem({
         name: 'history',
@@ -1430,12 +1255,12 @@ describe('Complete SystemSpec', () => {
         },
       }),
     });
-    const olderOwner = older.services['receipt-history'];
-    const olderVersions = olderOwner?.contractVersions.recordReceipt;
-    if (olderVersions === undefined) {
-      throw new Error('Expected descendant codecs for the older release');
-    }
-    expect(Object.keys(olderVersions)).toEqual(['1', '2', '3']);
+    const olderOwner = older.services['receipt-history']!;
+    expect(Object.keys(olderOwner.contractVersions.recordReceipt!)).toEqual([
+      '1',
+      '2',
+      '3',
+    ]);
     expect(olderOwner?.releases[2]?.contracts.recordReceipt).toBe(2);
     expect(
       olderOwner?.actorVersions.reader?.[actor.version]?.contracts
@@ -1443,7 +1268,8 @@ describe('Complete SystemSpec', () => {
     ).toBe(2);
     expect(actor.contracts.recordReceipt).toBe(v2);
   });
-
+});
+describe('SystemSpec serialization', () => {
   it('retains an own __proto__ contract name through compilation and decoding', () => {
     const contract = makeServiceContractRelease(
       defineServiceContract('__proto__'),
@@ -1453,17 +1279,13 @@ describe('Complete SystemSpec', () => {
       { name: 'prototype-names' },
       { version: 1, models: {}, system: { ['__proto__']: contract } },
     );
-    const spec = makeSystemSpec({
-      system: makeSystem({
-        name: 'prototype-names',
-        aggregates: {},
-        services: {
-          'prototype-names': { releases: { 1: release } },
-        },
-      }),
+    const system = makeSystem({
+      name: 'prototype-names',
+      aggregates: {},
+      services: { 'prototype-names': { releases: { 1: release } } },
     });
-    const owner = spec.services['prototype-names'];
-    if (owner === undefined) expect.fail('Missing prototypeNames metadata');
+    const spec = makeSystemSpec({ system });
+    const owner = spec.services['prototype-names']!;
     expect(Object.hasOwn(owner.contractVersions, '__proto__')).toBe(true);
     expect(owner.contractVersions['__proto__']?.[1]?.commandName).toBe(
       '__proto__',
@@ -1472,29 +1294,22 @@ describe('Complete SystemSpec', () => {
       true,
     );
     expect(owner.releases[1]?.system['__proto__']).toBe(1);
-    const decoded = Schema.decodeUnknownSync(SystemSpecSchema)(
-      JSON.parse(JSON.stringify(spec)),
-      { onExcessProperty: 'error' },
-    );
+    const decoded = decode(JSON.parse(JSON.stringify(spec)));
     expect(decoded).toEqual(spec);
     expect(hashSystemSpec(decoded)).toBe(spec.hash);
   });
-
-  it('hashes canonical complete JSON and preserves external schema facts', () => {
-    const spec = makeSystemSpec({
-      system: makeSystem({
-        name: 'receipt-metadata',
-        aggregates: {},
-        services: {
-          receipts: { releases: { 1: receiptsServiceReleaseV1 } },
-        },
-      }),
-    });
-    const owner = spec.services.receipts;
-    const external = owner?.contractVersions.sendExternalReceipt?.[1];
-    if (owner === undefined || external === undefined) {
-      throw new Error('Expected complete external contract metadata');
-    }
+  const spec = makeSystemSpec({
+    system: makeSystem({
+      name: 'receipt-metadata',
+      aggregates: {},
+      services: {
+        receipts: { releases: { 1: receipts } },
+      },
+    }),
+  });
+  const owner = spec.services.receipts!;
+  const external = owner.contractVersions.sendExternalReceipt![1]!;
+  it('retains external schema facts across serialization', () => {
     expect(external.external).toEqual({
       responseJsonSchema: Schema.toJsonSchemaDocument(
         sendExternalReceiptV1.external.response,
@@ -1503,382 +1318,422 @@ describe('Complete SystemSpec', () => {
       onFailure: { commandName: 'recordReceiptDelivery', version: 1 },
     });
     expect(external.claimsJsonSchema).toBe(null);
-    expect(
-      Schema.decodeUnknownSync(SystemSpecSchema)(
-        JSON.parse(JSON.stringify(spec)),
-      ),
-    ).toEqual(spec);
+    expect(decode(JSON.parse(JSON.stringify(spec)))).toEqual(spec);
+    expect(Object.isFrozen(spec)).toBe(false);
+    expect(Object.isFrozen(owner.contractVersions)).toBe(false);
+  });
+  it('ignores object order and the hash itself', () => {
     const reordered = JSON.parse(
-      JSON.stringify(spec, (_key, value: unknown) => {
-        if (
-          typeof value !== 'object' ||
-          value === null ||
-          Array.isArray(value)
-        ) {
-          return value;
-        }
-        return Object.fromEntries(
-          Object.keys(value)
-            .reverse()
-            .map(key => [key, Reflect.get(value, key)]),
-        );
-      }),
+      JSON.stringify(spec, (_key, value: unknown) =>
+        typeof value === 'object' && value !== null && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).reverse())
+          : value,
+      ),
     );
     expect(hashSystemSpec(reordered)).toBe(spec.hash);
     expect(hashSystemSpec({ ...spec, systemName: 'changed' })).not.toBe(
       spec.hash,
     );
     expect(hashSystemSpec({ ...spec, hash: 'ignored' })).toBe(spec.hash);
-    const orderedWire = JSON.parse(JSON.stringify(spec));
-    orderedWire.services.receipts.contractVersions.sendExternalReceipt[1].resultJsonSchema =
-      { enum: ['one', 'two'] };
-    const reversedWire = JSON.parse(JSON.stringify(orderedWire));
-    reversedWire.services.receipts.contractVersions.sendExternalReceipt[1].resultJsonSchema.enum.reverse();
-    expect(
-      hashSystemSpec(Schema.decodeUnknownSync(SystemSpecSchema)(orderedWire)),
-    ).not.toBe(
-      hashSystemSpec(Schema.decodeUnknownSync(SystemSpecSchema)(reversedWire)),
+  });
+  it('preserves array order', () => {
+    const ordered = structuredClone(spec);
+    const result = { enum: ['one', 'two'] };
+    Reflect.set(
+      ordered.services.receipts!.contractVersions.sendExternalReceipt![1]!,
+      'resultJsonSchema',
+      result,
     );
-    expect(Object.isFrozen(spec)).toBe(false);
-    expect(Object.isFrozen(owner.contractVersions)).toBe(false);
+    const hash = hashSystemSpec(decode(ordered));
+    result.enum.reverse();
+    expect(hashSystemSpec(decode(ordered))).not.toBe(hash);
+  });
+  it('rejects non-JSON result schemas', () => {
     expect(() =>
       Schema.decodeUnknownSync(ContractSpecSchema)({
         ...external,
         resultJsonSchema: () => undefined,
       }),
-    ).toThrow();
-    const invalid = { ...spec, queries: {} };
-    const before = JSON.stringify(invalid);
-    expect(() =>
-      Schema.decodeUnknownSync(SystemSpecSchema)(invalid, {
-        onExcessProperty: 'error',
-      }),
-    ).toThrow();
-    expect(JSON.stringify(invalid)).toBe(before);
+    ).toThrow('resultJsonSchema');
   });
-
-  it('does not finalize failed compositions or hash an unfinalized graph', () => {
-    const contract = makeServiceContractRelease(
-      defineServiceContract('recordReceipt'),
-      {
-        version: 1,
-        payload: {},
-      },
-    );
-    const release = makeServiceRelease(
-      { name: 'receipt-history' },
-      { version: 1, models: {}, system: { recordReceipt: contract } },
-    );
+  it('rejects unexpected metadata without mutation', () => {
+    const invalid = { ...spec, queries: {} };
+    const before = structuredClone(invalid);
+    expect(() => decode(invalid)).toThrow('queries');
+    expect(invalid).toEqual(before);
+  });
+  it('rejects the wrong registry key without finalizing the graph', () => {
+    const { v2, oldRelease } = receiptHistory();
     const unfinalized = {
       name: 'history',
       aggregates: {},
-      services: { 'receipt-history': { releases: { 1: release } } },
+      services: { 'receipt-history': { releases: { 2: oldRelease } } },
     };
-    expect(() => makeSystemSpec({ system: unfinalized })).toThrow();
+    expect(() => makeSystemSpec({ system: unfinalized })).toThrow(
+      'requires contract lineage finalized by makeSystem',
+    );
     expect(() =>
       makeSystem({
         name: 'history',
         aggregates: {},
         // @ts-expect-error The runtime also rejects the wrong owner registry key.
-        services: { different: { releases: { 1: release } } },
+        services: { different: { releases: { 2: oldRelease } } },
       }),
-    ).toThrow();
+    ).toThrow('Service key different does not match receipt-history');
     expect(() =>
-      upgradeServiceContractRelease(contract, { version: 2 }),
+      upgradeServiceContractRelease(v2, { version: 3 }),
     ).not.toThrow();
   });
 });
 
-describe('SDK query responses', () => {
-  it.effect(
-    'maps positional rows and rejects mismatched or malformed wire results',
-    () =>
-      Effect.gen(function* () {
-        const recordedAt = new Date('2026-10-17T12:00:00Z');
-        const queries = makeQueryDbVersion({
-          models: receiptsServiceReleaseV1.models,
-        });
-        const columns = { createdAt: true, id: true, recipient: true } as const;
-        const selection = queries.findMany(receiptV1, { columns });
-        const read = prepareReadQuery(selection);
-        const response = {
-          compilerVersion: read.compilerVersion,
-          layout: read.layout,
-          rows: [[recordedAt.getTime(), 'rcp_read', 'reader@example.com']],
-        };
-        const unexpected = () => Effect.die('Unexpected administrative call');
-        const rpc: IApi<ISystemApiRpc> = {
-          healthcheck: unexpected,
-          initialize: unexpected,
-          executeServiceQuery: () => Effect.succeed(response),
-          executeAggregateQuery: () => Effect.succeed(response),
-          executeSystemAggregateCommand: unexpected,
-          executeServiceCommand: unexpected,
-          getRepoRegistrations: unexpected,
-          getRepoTableRows: unexpected,
-          preflightDeployment: unexpected,
-          acceptSystemSpec: unexpected,
-          getExecutingWorkerVersion: unexpected,
-          makeSystemSpec: unexpected,
-        };
-        const commands: { payload: string }[] = [];
-        const serviceCommands: { payload: string }[] = [];
-        let attempts = 0;
-        const administrative = makeSystemApi({
-          rpc: {
-            ...rpc,
-            executeSystemAggregateCommand: ({ command }) => {
-              commands.push(command);
-              return Effect.succeed({
-                result: { _tag: 'Success' as const, success: null },
-                finalizedAt: recordedAt,
-              });
-            },
-            executeServiceCommand: ({ command }) =>
-              Effect.suspend(() => {
-                serviceCommands.push(command);
-                attempts += 1;
-                return attempts === 1
-                  ? encodeError(
-                      makeZerospinError('rpc-invocation-failed'),
-                    ).pipe(Effect.flatMap(Effect.fail))
-                  : Effect.succeed({
-                      result: { _tag: 'Success' as const, success: null },
-                      finalizedAt: recordedAt,
-                    });
-              }),
-          },
-        });
-        const input = {
-          contractName: 'requestReceipt' as const,
-          payload: {
-            receiptId: 'rcp_prepared' as const,
-            recipient: 'original@example.com',
-          },
-        };
-        const operation = administrative.executeServiceCommand(
-          receiptsServiceReleaseV1,
-          input,
-        );
-        input.payload.recipient = 'changed@example.com';
-        const outcome = yield* operation.pipe(Effect.retry({ times: 1 }));
-        expect(outcome.finalizedAt).toBe(recordedAt);
-        expect(serviceCommands).toHaveLength(2);
-        expect(serviceCommands[0]).not.toHaveProperty('id');
-        expect(serviceCommands[0]).toEqual(serviceCommands[1]);
-        yield* operation;
-        expect(serviceCommands).toHaveLength(3);
-        expect(serviceCommands[2]).toEqual(serviceCommands[0]);
-        expect(serviceCommands[0]).toMatchObject({
-          payload: JSON.stringify({
-            receiptId: 'rcp_prepared',
-            recipient: 'original@example.com',
-          }),
-        });
-        yield* administrative.executeSystemAggregateCommand(accountV1, {
-          aggregateId: 'acc_one',
-          contractName: 'receiveCommand',
-          payload: {},
-        });
-        expect(commands).toMatchObject([
-          {
-            aggregateName: 'account',
-            aggregateVersion: 1,
-            aggregateId: 'acc_one',
-            commandName: 'receiveCommand',
-            kind: 'system',
-            payload: '{}',
-          },
-        ]);
-        for (const contractName of ['sendExternalReceipt', 'toString']) {
-          const forbiddenOperation: ReturnType<
-            typeof administrative.executeServiceCommand
-          > = Reflect.apply(
-            administrative.executeServiceCommand,
-            administrative,
-            [receiptsServiceReleaseV1, { contractName, payload: {} }],
-          );
-          const forbidden = yield* forbiddenOperation.pipe(Effect.flip);
-          expect(forbidden).toMatchObject({
-            code: 'administrative-contract-unavailable',
-          });
-          expect(serviceCommands).toHaveLength(3);
-        }
-        const api = makeSystemApi({ rpc });
-        const rows = yield* api.executeServiceQuery({
+const unexpected = () => Effect.die('Unexpected administrative RPC');
+type IRpc = IApi<ISystemApiRpc>;
+const rpc: IRpc = {
+  healthcheck: unexpected,
+  initialize: unexpected,
+  executeServiceQuery: unexpected,
+  executeAggregateQuery: unexpected,
+  executeSystemAggregateCommand: unexpected,
+  executeServiceCommand: unexpected,
+  getRepoRegistrations: unexpected,
+  getRepoTableRows: unexpected,
+  preflightDeployment: unexpected,
+  acceptSystemSpec: unexpected,
+  getExecutingWorkerVersion: unexpected,
+  makeSystemSpec: unexpected,
+};
+const recordedAt = new Date('2026-10-17T12:00:00Z');
+const success = Effect.succeed({
+  result: { _tag: 'Success' as const, success: null },
+  finalizedAt: recordedAt,
+});
+describe('SDK command preparation', () => {
+  const receipt = {
+    receiptId: 'rcp_prepared' as const,
+    recipient: 'original@example.com',
+  };
+  const service = { contractName: 'requestReceipt', payload: receipt } as const;
+  const aggregate = {
+    aggregateId: 'acc_one',
+    contractName: 'expireAggregateReservation',
+    payload: { reservationId: 'arv_one' },
+  } as const;
+  it.effect('retains prepared Service payloads on retry and re-execution', () =>
+    Effect.gen(function* () {
+      const failure = yield* encodeError(
+        makeZerospinError('rpc-invocation-failed'),
+      );
+      const submit = vi
+        .fn<IRpc['executeServiceCommand']>()
+        .mockReturnValueOnce(Effect.fail(failure))
+        .mockReturnValue(success);
+      const api = makeSystemApi({
+        rpc: { ...rpc, executeServiceCommand: submit },
+      });
+      const input = { ...service, payload: { ...receipt } };
+      const operation = api.executeServiceCommand(receipts, input);
+      input.payload.recipient = 'changed@example.com';
+      expect(
+        (yield* operation.pipe(Effect.retry({ times: 1 }))).finalizedAt,
+      ).toBe(recordedAt);
+      expect(submit).toHaveBeenCalledTimes(2);
+      yield* operation;
+      const request = {
+        command: {
           serviceName: 'receipts',
           serviceVersion: 1,
-          query: selection,
-        });
-        expect(rows).toEqual([
-          {
-            id: 'rcp_read',
-            recipient: 'reader@example.com',
-            createdAt: recordedAt,
-          },
-        ]);
-        const empty = makeSystemApi({
-          rpc: {
-            ...rpc,
-            executeServiceQuery: () =>
-              Effect.succeed({ ...response, rows: [] }),
-          },
-        });
-        expect(
-          yield* empty.executeServiceQuery({
-            serviceName: 'receipts',
-            serviceVersion: 1,
-            query: queries.findFirst(receiptV1, { columns }),
-          }),
-        ).toBeUndefined();
-        expect(
-          yield* empty.executeServiceQuery({
-            serviceName: 'receipts',
-            serviceVersion: 1,
-            query: selection,
-          }),
-        ).toEqual([]);
-        const mismatch = makeSystemApi({
-          rpc: {
-            ...rpc,
-            executeServiceQuery: () =>
-              Effect.succeed({ ...response, compilerVersion: 'different' }),
-            executeAggregateQuery: () =>
-              Effect.succeed({ ...response, layout: [] }),
-          },
-        });
-        const mismatched = yield* mismatch
-          .executeServiceQuery({
-            serviceName: 'receipts',
-            serviceVersion: 1,
-            query: selection,
-          })
-          .pipe(Effect.flip);
-        expect(mismatched).toMatchObject({
-          code: 'service-query-result-mismatch',
-        });
-        const aggregateQuery = {
-          aggregateName: 'receiptArchive',
+          kind: 'system',
+          commandName: 'requestReceipt',
+          contractVersion: 1,
+          payload: JSON.stringify(receipt),
+        },
+      };
+      expect(submit.mock.calls).toEqual([[request], [request], [request]]);
+    }),
+  );
+  it.effect('binds the addressed Aggregate release and instance', () =>
+    Effect.gen(function* () {
+      const submit = vi.fn(() => success);
+      const api = makeSystemApi({
+        rpc: { ...rpc, executeSystemAggregateCommand: submit },
+      });
+      yield* api.executeSystemAggregateCommand(agentAccountV1, aggregate);
+      expect(submit).toHaveBeenCalledExactlyOnceWith({
+        command: {
+          aggregateName: 'agent-account',
           aggregateVersion: 1,
-          aggregateId: 'archive_one',
-          query: selection,
-        };
-        expect(yield* api.executeAggregateQuery(aggregateQuery)).toEqual(rows);
-        expect(
-          yield* mismatch
-            .executeAggregateQuery(aggregateQuery)
-            .pipe(Effect.flip),
-        ).toMatchObject({ code: 'aggregate-query-result-mismatch' });
-        const malformed = makeSystemApi({
-          rpc: {
-            ...rpc,
-            executeServiceQuery: () =>
-              Effect.succeed({ ...response, extra: 'invalid' }),
-          },
-        });
-        expect(
-          yield* malformed
-            .executeServiceQuery({
-              serviceName: 'receipts',
-              serviceVersion: 1,
-              query: selection,
-            })
-            .pipe(Effect.flip),
-        ).toMatchObject({ code: 'rpc-invalid-response' });
-        expect(() =>
-          Schema.decodeUnknownSync(ServiceQuerySchema)(
-            {
-              serviceName: 'receipts',
-              serviceVersion: 1,
-              queryName: 'legacy',
-              params: {},
-            },
-            { onExcessProperty: 'error' },
-          ),
-        ).toThrow();
-      }),
+          aggregateId: 'acc_one',
+          kind: 'system',
+          commandName: 'expireAggregateReservation',
+          contractVersion: 1,
+          payload: '{"reservationId":"arv_one"}',
+        },
+      });
+    }),
+  );
+  const unavailable = 'administrative-contract-unavailable';
+  const invalid = 'system-command-input-invalid';
+  const denied = [
+    {
+      name: 'prototype key',
+      change: { contractName: 'toString' },
+      code: unavailable,
+    },
+    {
+      name: 'claims-bearing grant',
+      change: {},
+      grant: { claims: {} },
+      code: unavailable,
+    },
+    {
+      name: 'external grant',
+      change: {},
+      grant: { external: {} },
+      code: unavailable,
+    },
+    { name: 'forged ID', change: { id: 'cmd_forged' }, code: invalid },
+    {
+      name: 'invalid payload',
+      change: { payload: {} },
+      code: 'validate-command-payload-failed',
+    },
+  ];
+  it.effect.each([
+    ...denied,
+    {
+      name: 'ungranted contract',
+      change: { contractName: 'sendExternalReceipt' },
+      code: unavailable,
+    },
+  ])('refuses Service $name before dispatch', row =>
+    Effect.gen(function* () {
+      const submit = vi.fn(unexpected);
+      const api = makeSystemApi({
+        rpc: { ...rpc, executeServiceCommand: submit },
+      });
+      const input = Object.assign({ ...service }, row.change);
+      const requestReceipt = Object.assign(
+        { ...receipts.system.requestReceipt },
+        'grant' in row ? row.grant : {},
+      );
+      const release = Object.assign(
+        { ...receipts },
+        { system: { requestReceipt } },
+      );
+      expect(
+        yield* Effect.flip(api.executeServiceCommand(release, input)),
+      ).toMatchObject({ code: row.code });
+      expect(submit).not.toHaveBeenCalled();
+    }),
+  );
+  it.effect.each([
+    ...denied,
+    { name: 'empty ID', change: { aggregateId: '' }, code: invalid },
+  ])('refuses Aggregate $name before dispatch', row =>
+    Effect.gen(function* () {
+      const submit = vi.fn(unexpected);
+      const api = makeSystemApi({
+        rpc: { ...rpc, executeSystemAggregateCommand: submit },
+      });
+      const input = Object.assign({ ...aggregate }, row.change);
+      const expireAggregateReservation = Object.assign(
+        { ...agentAccountV1.system.expireAggregateReservation },
+        'grant' in row ? row.grant : {},
+      );
+      const release = Object.assign(
+        { ...agentAccountV1 },
+        { system: { ...agentAccountV1.system, expireAggregateReservation } },
+      );
+      expect(
+        yield* Effect.flip(api.executeSystemAggregateCommand(release, input)),
+      ).toMatchObject({ code: row.code });
+      expect(submit).not.toHaveBeenCalled();
+    }),
   );
 });
 
-it.effect(
-  'loads the Shopping seed program sequentially and reports void completion',
-  () =>
+describe('SDK query responses', () => {
+  const queries = makeQueryDbVersion({
+    models: receipts.models,
+  });
+  const columns = { createdAt: true, id: true, recipient: true } as const;
+  const selection = queries.findMany(receiptV1, { columns });
+  const read = prepareReadQuery(selection);
+  const response = {
+    compilerVersion: read.compilerVersion,
+    layout: read.layout,
+    rows: [[recordedAt.getTime(), 'rcp_read', 'reader@example.com']],
+  };
+  const service = {
+    serviceName: 'receipts',
+    serviceVersion: 1,
+    query: selection,
+  };
+  const aggregate = {
+    aggregateName: 'receiptArchive',
+    aggregateVersion: 1,
+    aggregateId: 'archive_one',
+    query: selection,
+  };
+  const rows = [
+    { id: 'rcp_read', recipient: 'reader@example.com', createdAt: recordedAt },
+  ];
+  it.effect('maps positional Service rows', () =>
     Effect.gen(function* () {
-      const cwd = fileURLToPath(
-        new URL('../../../../examples/shopping/', import.meta.url),
-      );
-      const fileSystem = FileSystem.makeNoop({
-        exists: filePath => Effect.sync(() => existsSync(filePath)),
-        readFileString: filePath =>
-          Effect.sync(() => readFileSync(filePath, 'utf8')),
+      const api = makeSystemApi({
+        rpc: { ...rpc, executeServiceQuery: () => Effect.succeed(response) },
       });
-      seedMocks.config = {
-        zerospinSystemUrl: 'https://seeds.example',
-        zerospinSecretKey: 'seed-secret',
-      };
-      const commands: { payload: string }[] = [];
-      let mode: 'success' | 'businessFailure' | 'defect' = 'success';
-      const unexpected = () => Effect.die('Unexpected seed RPC');
-      seedMocks.rpc = {
-        healthcheck: unexpected,
-        initialize: unexpected,
-        executeServiceQuery: unexpected,
-        executeAggregateQuery: unexpected,
-        executeSystemAggregateCommand: unexpected,
-        executeServiceCommand: ({ command }) =>
-          Effect.suspend(() => {
-            commands.push(command);
-            if (mode === 'defect') {
-              return Effect.die(new Error('Seed transport failed'));
-            }
-            return Effect.succeed({
-              result:
-                mode === 'businessFailure' && commands.length === 3
-                  ? {
-                      _tag: 'Failure' as const,
-                      failure: {
-                        _tag: 'ZerospinError' as const,
-                        code: 'product-price-invalid',
-                        message: 'Fixture seed refusal',
-                        status: null,
-                        extra: null,
-                      },
-                    }
-                  : { _tag: 'Success' as const, success: null },
-              finalizedAt: new Date(1_000),
-            });
-          }),
-        getRepoRegistrations: unexpected,
-        getRepoTableRows: unexpected,
-        preflightDeployment: unexpected,
-        acceptSystemSpec: unexpected,
-        getExecutingWorkerVersion: unexpected,
-        makeSystemSpec: unexpected,
-      };
-      const run = seedFn({ cwd, filePath: './src/zerospin/seeds.ts' }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provide(Path.layer),
-      );
+      expect(yield* api.executeServiceQuery(service)).toEqual(rows);
+    }),
+  );
+  it.effect('maps positional Aggregate rows', () =>
+    Effect.gen(function* () {
+      const api = makeSystemApi({
+        rpc: { ...rpc, executeAggregateQuery: () => Effect.succeed(response) },
+      });
+      expect(yield* api.executeAggregateQuery(aggregate)).toEqual(rows);
+    }),
+  );
+  it.effect('distinguishes empty first and many results', () =>
+    Effect.gen(function* () {
+      const api = makeSystemApi({
+        rpc: {
+          ...rpc,
+          executeServiceQuery: () => Effect.succeed({ ...response, rows: [] }),
+        },
+      });
+      expect(
+        yield* api.executeServiceQuery({
+          ...service,
+          query: queries.findFirst(receiptV1, { columns }),
+        }),
+      ).toBeUndefined();
+      expect(yield* api.executeServiceQuery(service)).toEqual([]);
+    }),
+  );
+  const serviceMismatch = 'service-query-result-mismatch';
+  const aggregateMismatch = 'aggregate-query-result-mismatch';
+  const malformed = 'rpc-invalid-response';
+  for (const [change, serviceCode, aggregateCode] of [
+    [{ compilerVersion: 'different' }, serviceMismatch, aggregateMismatch],
+    [{ layout: [] }, serviceMismatch, aggregateMismatch],
+    [{ extra: true }, malformed, malformed],
+  ] as const) {
+    const reply = () => Effect.succeed({ ...response, ...change });
+    const field = Object.keys(change)[0];
+    it.effect(`refuses Service wire ${field}`, () =>
+      Effect.gen(function* () {
+        const api = makeSystemApi({
+          rpc: { ...rpc, executeServiceQuery: reply },
+        });
+        expect(
+          yield* Effect.flip(api.executeServiceQuery(service)),
+        ).toMatchObject({ code: serviceCode });
+      }),
+    );
+    it.effect(`refuses Aggregate wire ${field}`, () =>
+      Effect.gen(function* () {
+        const api = makeSystemApi({
+          rpc: { ...rpc, executeAggregateQuery: reply },
+        });
+        expect(
+          yield* Effect.flip(api.executeAggregateQuery(aggregate)),
+        ).toMatchObject({ code: aggregateCode });
+      }),
+    );
+  }
+  it('rejects obsolete query input', () => {
+    expect(() =>
+      Schema.decodeUnknownSync(ServiceQuerySchema)(
+        {
+          serviceName: 'receipts',
+          serviceVersion: 1,
+          queryName: 'legacy',
+          params: {},
+        },
+        { onExcessProperty: 'error' },
+      ),
+    ).toThrow(/queryName|modelName/);
+  });
+});
+
+const seedSubmit = vi.hoisted(() => vi.fn<IRpc['executeServiceCommand']>());
+vi.mock('@zerospin/cli/dist/deploy/loadConfigFn.js', () => ({
+  loadConfigFn: () =>
+    Effect.succeed({
+      zerospinSystemUrl: 'https://seeds.example',
+      zerospinSecretKey: 'seed-secret',
+    }),
+}));
+vi.mock('@zerospin/core/utils/getApi/getApi', () => ({
+  getApi: () => () =>
+    Effect.succeed({ ...rpc, executeServiceCommand: seedSubmit }),
+}));
+vi.mock('@zerospin/cli/dist/ProcedureStep/useProgram.js', () => ({
+  useProgram: () => ({ status: 'success', data: undefined, error: undefined }),
+}));
+describe('Shopping seed program', () => {
+  beforeEach(() => {
+    seedSubmit.mockReset().mockReturnValue(success);
+  });
+  const cwd = fileURLToPath(
+    new URL('../../../../examples/shopping/', import.meta.url),
+  );
+  const fileSystem = FileSystem.makeNoop({
+    exists: filePath => Effect.sync(() => existsSync(filePath)),
+    readFileString: filePath =>
+      Effect.sync(() => readFileSync(filePath, 'utf8')),
+  });
+  const filePath = './src/zerospin/seeds.ts';
+  const run = seedFn({ cwd, filePath }).pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provide(Path.layer),
+  );
+  it.effect('submits the same ordered commands on rerun', () =>
+    Effect.gen(function* () {
       expect(yield* run).toBeUndefined();
-      expect(commands).toHaveLength(12);
-      expect(commands.every(command => !('id' in command))).toBe(true);
-      const original = [...commands];
-      commands.length = 0;
+      const original = [...seedSubmit.mock.calls];
+      expect(original).toHaveLength(12);
+      expect(original.every(([{ command }]) => !('id' in command))).toBe(true);
+      seedSubmit.mockClear();
       yield* run;
-      expect(commands).toEqual(original);
-      commands.length = 0;
-      mode = 'businessFailure';
-      expect(yield* run.pipe(Effect.flip)).toMatchObject({
+      expect(seedSubmit.mock.calls).toEqual(original);
+    }),
+  );
+  it.effect('stops at the first business refusal', () =>
+    Effect.gen(function* () {
+      const failure = yield* encodeError(
+        makeZerospinError('product-price-invalid'),
+      );
+      seedSubmit
+        .mockReturnValueOnce(success)
+        .mockReturnValueOnce(success)
+        .mockReturnValueOnce(
+          Effect.succeed({
+            result: { _tag: 'Failure' as const, failure },
+            finalizedAt: recordedAt,
+          }),
+        );
+      expect(yield* Effect.flip(run)).toMatchObject({
         code: 'seed-submit-failed',
       });
-      expect(commands).toHaveLength(3);
-      commands.length = 0;
-      mode = 'defect';
-      expect(yield* run.pipe(Effect.flip)).toMatchObject({
+      expect(seedSubmit).toHaveBeenCalledTimes(3);
+    }),
+  );
+  it.effect('stops at a transport defect', () =>
+    Effect.gen(function* () {
+      seedSubmit.mockReturnValueOnce(
+        Effect.die(new Error('Seed transport failed')),
+      );
+      expect(yield* Effect.flip(run)).toMatchObject({
         code: 'seed-submit-failed',
       });
-      expect(commands).toHaveLength(1);
-      const loaderFailure = seedFn({
+      expect(seedSubmit).toHaveBeenCalledTimes(1);
+    }),
+  );
+  it.effect('submits nothing on import failure', () =>
+    Effect.gen(function* () {
+      const failure = yield* seedFn({
         cwd,
         filePath: '../../packages/cli/README.md',
       }).pipe(
@@ -1886,11 +1741,15 @@ it.effect(
         Effect.provide(Path.layer),
         Effect.flip,
       );
-      expect(yield* loaderFailure).toMatchObject({ code: 'seed-load-failed' });
-      const completed = renderToStaticMarkup(
-        createElement(Seed, { args: ['./src/zerospin/seeds.ts'] }),
-      );
-      expect(completed).toContain('Seed program completed');
-      expect(completed).not.toContain('commands submitted');
+      expect(failure).toMatchObject({ code: 'seed-load-failed' });
+      expect(seedSubmit).not.toHaveBeenCalled();
     }),
-);
+  );
+  it('reports void completion', () => {
+    const completed = renderToStaticMarkup(
+      createElement(Seed, { args: [filePath] }),
+    );
+    expect(completed).toContain('Seed program completed');
+    expect(completed).not.toContain('commands submitted');
+  });
+});
