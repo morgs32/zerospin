@@ -4,100 +4,112 @@ import { expect, it } from 'vitest';
 
 import { layoutModelCards, makeModelDiagram } from '../src/makeModelDiagram.js';
 
-it('selects each owner-local model version independently and connects exactly its declared reference fields', () => {
-  const cart = sdk.defineModel({ name: 'cart', abbreviation: 'crt' });
-  const item = sdk.defineModel({ name: 'item', abbreviation: 'itm' });
-  const cartV1 = projectModelSpec(
-    sdk.makeModelVersion(cart, { version: 1, attributes: {}, indexes: [] }),
+const cart = sdk.defineModel({ name: 'cart', abbreviation: 'crt' });
+const item = sdk.defineModel({ name: 'item', abbreviation: 'itm' });
+const fieldsV2 = { externalId: sdk.modelId({ model: cart }) };
+const fieldsV10 = {
+  ...fieldsV2,
+  cartId: sdk.modelRef({
+    model: cart,
+    relation: 'cart',
+    inverse: 'items',
+    nullable: true,
+  }),
+};
+const cartV1 = projectModelSpec(
+  sdk.makeModelVersion(cart, { version: 1, attributes: {}, indexes: [] }),
+);
+const itemV2 = projectModelSpec(
+  sdk.makeModelVersion(item, { version: 2, attributes: fieldsV2, indexes: [] }),
+);
+const itemV10 = projectModelSpec(
+  sdk.makeModelVersion(item, {
+    version: 10,
+    attributes: fieldsV10,
+    indexes: [],
+  }),
+);
+const shop = { cart: { 1: cartV1 }, item: { 2: itemV2, 10: itemV10 } };
+const data = { aggregates: { shop }, services: { shop } };
+const initial = makeModelDiagram(data, new Map(), () => {});
+const defaults = layoutModelCards(initial.owners, new Map()).filter(
+  node => node.type === 'model',
+);
+
+const aggregate = { source: defaults[1]!.id, target: defaults[0]!.id };
+const service = { source: defaults[3]!.id, target: defaults[2]!.id };
+
+it.each([
+  { select: [], versions: [10, 10], refs: [aggregate, service] },
+  { select: [aggregate], versions: [2, 10], refs: [service] },
+  { select: [service], versions: [10, 2], refs: [aggregate] },
+  { select: [aggregate, service], versions: [2, 2], refs: [] },
+])(
+  'connects exactly the owner-local references for Aggregate and Service versions $versions',
+  ({ select, versions, refs }) => {
+    const selected = new Map(select.map(({ source }) => [source, 2]));
+    const { owners, edges } = makeModelDiagram(data, selected, () => {});
+    const cards = layoutModelCards(owners, new Map()).filter(
+      node => node.type === 'model',
+    );
+    expect(
+      cards.map(({ data }) => [
+        data.owner,
+        data.model.modelName,
+        data.model.version,
+      ]),
+    ).toEqual([
+      ['Aggregate shop', 'cart', 1],
+      ['Aggregate shop', 'item', versions[0]],
+      ['Service shop', 'cart', 1],
+      ['Service shop', 'item', versions[1]],
+    ]);
+    expect(edges).toMatchObject(
+      refs.map(pair => ({
+        ...pair,
+        sourceHandle: 'cartId',
+        targetHandle: 'id',
+      })),
+    );
+    expect(new Set(edges.map(edge => edge.id)).size).toBe(edges.length);
+  },
+);
+
+const singleServiceCard = {
+  aggregates: { shop },
+  services: { shop: { item: { 2: itemV2 } } },
+};
+
+it('selects the latest available version per owner and keeps the nullable reference distinct from a plain ID', () => {
+  const { owners } = makeModelDiagram(singleServiceCard, new Map(), () => {});
+  const cards = layoutModelCards(owners, new Map()).filter(
+    node => node.type === 'model',
   );
-  const itemV2 = projectModelSpec(
-    sdk.makeModelVersion(item, {
-      version: 2,
-      attributes: { externalId: sdk.modelId({ model: cart }) },
-      indexes: [],
-    }),
-  );
-  const itemV10 = projectModelSpec(
-    sdk.makeModelVersion(item, {
-      version: 10,
-      attributes: {
-        cartId: sdk.modelRef({
-          model: cart,
-          relation: 'cart',
-          inverse: 'items',
-          nullable: true,
-        }),
-        externalId: sdk.modelId({ model: cart }),
-      },
-      indexes: [],
-    }),
-  );
-  const data = {
-    aggregates: {
-      shop: { cart: { 1: cartV1 }, item: { 2: itemV2, 10: itemV10 } },
-    },
-    services: { shop: { item: { 2: itemV2 } } },
-  };
-  const graph = makeModelDiagram(data, new Map(), () => {});
-  const nodes = layoutModelCards(graph.owners, new Map());
-  const cards = nodes.filter(node => node.type === 'model');
-  expect(
-    cards.map(node => [
-      node.data.owner,
-      node.data.model.modelName,
-      node.data.model.version,
-    ]),
-  ).toEqual([
-    ['Aggregate shop', 'cart', 1],
-    ['Aggregate shop', 'item', 10],
-    ['Service shop', 'item', 2],
-  ]);
-  const aggregateItem = cards[1]!;
-  expect(aggregateItem.data.model.propertiesShape).toMatchObject({
+  expect(cards.map(card => card.data.model.version)).toEqual([1, 10, 2]);
+  expect(cards[1]!.data.model.propertiesShape).toMatchObject({
     id: { kind: 'id', nullable: false },
     cartId: { kind: 'id', nullable: true },
-    externalId: { kind: 'id' },
+    externalId: { kind: 'id', nullable: false },
   });
-  expect(graph.edges).toMatchObject([
-    {
-      source: aggregateItem.id,
-      sourceHandle: 'cartId',
-      target: cards[0]!.id,
-      targetHandle: 'id',
-    },
-  ]);
-  expect(graph.edges).toHaveLength(1);
+});
 
-  // The Service has one model. A drag can move it within its owner and keeps its world position.
-  const serviceItem = cards[2]!;
-  const service = nodes.find(node => node.id === serviceItem.parentId)!;
-  const draggedPosition = {
-    x: service.position.x + serviceItem.position.x + 120,
-    y: service.position.y + serviceItem.position.y + 40,
+it('keeps a single Service card within its owner at the dragged world position', () => {
+  const { owners } = makeModelDiagram(singleServiceCard, new Map(), () => {});
+  const nodes = layoutModelCards(owners, new Map());
+  const card = nodes.find(
+    node => node.type === 'model' && node.data.owner === 'Service shop',
+  )!;
+  const service = nodes.find(node => node.id === card.parentId)!;
+  const position = {
+    x: service.position.x + card.position.x + 120,
+    y: service.position.y + card.position.y + 40,
   };
-  expect(service.width).toBeGreaterThan(
-    serviceItem.position.x + 120 + serviceItem.width!,
-  );
-  const dragged = layoutModelCards(
-    graph.owners,
-    new Map([[serviceItem.id, draggedPosition]]),
-  );
-  const movedItem = dragged.find(node => node.id === serviceItem.id)!;
-  const movedService = dragged.find(node => node.id === serviceItem.parentId)!;
+  expect(service.width).toBeGreaterThan(card.position.x + 120 + card.width!);
+  const moved = layoutModelCards(owners, new Map([[card.id, position]]));
+  const owner = moved.find(node => node.id === service.id)!;
+  const movedCard = moved.find(node => node.id === card.id)!;
   expect({
-    x: movedItem.position.x + movedService.position.x,
-    y: movedItem.position.y + movedService.position.y,
-  }).toEqual(draggedPosition);
-
-  const switched = makeModelDiagram(
-    data,
-    new Map([[aggregateItem.id, 2]]),
-    () => {},
-  );
-  expect(
-    layoutModelCards(switched.owners, new Map())
-      .filter(node => node.type === 'model')
-      .map(node => node.data.model.version),
-  ).toEqual([1, 2, 2]);
-  expect(switched.edges).toEqual([]);
+    x: owner.position.x + movedCard.position.x,
+    y: owner.position.y + movedCard.position.y,
+  }).toEqual(position);
 });

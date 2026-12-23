@@ -1,6 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 
 import type { BrowserProvider, TestProject } from 'vitest/node';
 
@@ -29,30 +29,14 @@ export function openStoryBrowser(
       const child = children.get(sessionId);
       if (!child) throw new Error('The Storybook browser session has closed.');
       const id = randomUUID();
-      await new Promise<void>((resolve, reject) => {
-        const onMessage = (reply: { id: string; error?: string }) => {
-          if (reply.id !== id) return;
-          cleanup();
-          if (reply.error) reject(new Error(reply.error));
-          else resolve();
-        };
-        const onExit = () => {
-          cleanup();
-          reject(new Error('The Storybook browser closed during resize.'));
-        };
-        const cleanup = () => {
-          child.off('message', onMessage);
-          child.off('exit', onExit);
-        };
-        child.on('message', onMessage);
-        child.once('exit', onExit);
-        child.send({ id, ...size }, error => {
-          if (error) {
-            cleanup();
-            reject(error);
-          }
-        });
-      });
+      const replies = on(child, 'message', { close: ['exit'] });
+      child.send({ id, ...size });
+      for await (const [reply] of replies) {
+        if (reply.id !== id) continue;
+        if (reply.error) throw new Error(reply.error);
+        return;
+      }
+      throw new Error('The Storybook browser closed during resize.');
     },
   );
   return {
@@ -66,28 +50,16 @@ export function openStoryBrowser(
         [new URL(pathname + search, origin).href, JSON.stringify(cookie)],
         { execPath: 'bun', execArgv: [], serialization: 'json' },
       );
-      children.set(sessionId, child);
-      await new Promise<void>((resolve, reject) => {
-        child.once('error', error => {
-          if (child.pid === undefined) children.delete(sessionId);
-          reject(error);
-        });
-        child.once('exit', (code, signal) => {
-          if (children.get(sessionId) === child) children.delete(sessionId);
-          reject(
-            new Error(
-              `Bun.WebView exited before navigation (${signal ?? code}).`,
-            ),
-          );
-        });
-        const onReady = (message: unknown) => {
-          if (message === 'ready') {
-            child.off('message', onReady);
-            resolve();
-          }
-        };
-        child.on('message', onReady);
+      if (child.pid !== undefined) children.set(sessionId, child);
+      child.once('exit', () => {
+        if (children.get(sessionId) === child) children.delete(sessionId);
       });
+      for await (const [message] of on(child, 'message', { close: ['exit'] })) {
+        if (message === 'ready') return;
+      }
+      throw new Error(
+        `Bun.WebView exited before navigation (${child.signalCode ?? child.exitCode}).`,
+      );
     },
     async close() {
       await Promise.all(
