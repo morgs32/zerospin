@@ -14,13 +14,13 @@ import {
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { CuidFactory } from '@zerospin/shapes';
-import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
-import { vi } from 'vitest';
+import { SignJWT } from 'jose';
+import { afterEach, beforeEach, vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { ChooseComputerMove } from '../src/chooseComputerMove.ts';
@@ -34,619 +34,535 @@ import { humanV3 } from '../src/humanActorV3.ts';
 import { decodeGameGuest } from '../src/requestGuest.ts';
 import { system } from '../src/system.ts';
 
-describe('Tic-Tac-Toe board and computer move', () => {
-  it('renews an expired game token for its original guest and keeps other guests out', async () => {
-    const { publicKey, privateKey } = generateKeyPairSync('ec', {
-      namedCurve: 'P-256',
-    });
+describe('Game guest credentials', () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', {
+    namedCurve: 'P-256',
+  });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const gameId = 'c5e10f27-7d2b-40e0-b4a7-22fc0cb641b7';
+
+  const issuedAt = Date.UTC(2026, 9, 27);
+  beforeEach(() => {
+    vi.setSystemTime(issuedAt);
     vi.stubEnv(
       'TIC_TAC_TOE_SIGNING_KEY',
       privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     );
-    try {
-      const publicJwk = publicKey.export({ format: 'jwk' });
-      const request = (userId: string | null, cookie = '', newGuest = false) =>
-        issueGuestToken(
-          new Request('https://tic-tac-toe.zerospin.localhost/api/guest', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Cookie: cookie },
-            body: JSON.stringify({ userId, newGuest }),
-          }),
-        );
-      const first = await request(null);
-      const guest = decodeGameGuest(await first.json());
-      const address = guest.userId + '.' + crypto.randomUUID();
-      const cookie = first.headers.get('set-cookie')!.split(';')[0]!;
-      expect(
-        (await authenticateGameGuest(guest.token, publicJwk, address)).userId,
-      ).toBe(guest.userId);
-      const other = decodeGameGuest(await (await request(null)).json());
-      await expect(
-        authenticateGameGuest(other.token, publicJwk, address),
-      ).rejects.toThrow();
-      vi.setSystemTime(Date.now() + 61 * 60_000);
-      await expect(
-        authenticateGameGuest(guest.token, publicJwk, address),
-      ).rejects.toThrow();
-      const renewed = decodeGameGuest(
-        await (await request(guest.userId, cookie)).json(),
-      );
-      expect(
-        (await authenticateGameGuest(renewed.token, publicJwk, address)).userId,
-      ).toBe(guest.userId);
-      expect((await request(guest.userId)).status).toBe(401);
-      const replacement = decodeGameGuest(
-        await (await request(null, cookie, true)).json(),
-      );
-      expect(replacement.userId).not.toBe(guest.userId);
-      await expect(
-        authenticateGameGuest(replacement.token, publicJwk, address),
-      ).rejects.toThrow();
-    } finally {
-      vi.useRealTimers();
-      vi.unstubAllEnvs();
-    }
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
-  it('derives alternating turns, all eight winning lines and a draw', () => {
-    expect([turn('.........'), turn('X........'), turn('XO.......')]).toEqual([
-      'X',
-      'O',
-      'X',
-    ]);
-    expect([turn('XX.......'), turn('O........')]).toEqual([null, null]);
-    for (const board of [
-      'XXXOO....',
-      'OO.XXX...',
-      'OO....XXX',
-      'XO.XO.X..',
-      'OX..X..XO',
-      'O.XO.X..X',
-      'XO..XO..X',
-      'O.X.X.X.O',
-    ]) {
-      expect(outcome(board)).toBe('X');
-      expect(turn(board)).toBeNull();
-    }
-    expect(outcome('XX.OOOX..')).toBe('O');
-    expect(turn('XX.OOOX..')).toBeNull();
-    expect(outcome('XOXOOXXXO')).toBe('draw');
-    expect(turn('XOXOOXXXO')).toBeNull();
-    expect(outcome('XO.......')).toBe('playing');
+  function request(userId: unknown, cookie = '', newGuest = false) {
+    return new Request('https://tic-tac-toe.zerospin.localhost/api/guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ userId, newGuest }),
+    });
+  }
+
+  async function firstGuest() {
+    const response = await issueGuestToken(request(null));
+    const cookie = response.headers.get('set-cookie')?.split(';')[0];
+    if (!cookie) throw new Error('Missing guest credential');
+    const guest = decodeGameGuest(await response.json());
+    return { ...guest, cookie, address: guest.userId + '.' + gameId };
+  }
+
+  it('renews an expired game token for its original guest', async () => {
+    const { token, userId, cookie, address } = await firstGuest();
+    const claims = {
+      userId,
+      aggregateId: address,
+      instanceId: 'gam_' + gameId,
+    };
+    expect(await authenticateGameGuest(token, jwk, address)).toEqual(claims);
+    vi.setSystemTime(issuedAt + 60 * 60_000);
+    await expect(
+      authenticateGameGuest(token, jwk, address),
+    ).rejects.toMatchObject({ code: 'ERR_JWT_EXPIRED' });
+    const renewed = await issueGuestToken(request(userId, cookie));
+    const guest = decodeGameGuest(await renewed.json());
+    expect(await authenticateGameGuest(guest.token, jwk, address)).toEqual(
+      claims,
+    );
   });
 
-  it.effect(
-    'keeps local and canonical move guards and emits O work only while playing',
-    () =>
+  it('keeps a replacement guest out of the previous game', async () => {
+    const { cookie, userId, address } = await firstGuest();
+    const response = await issueGuestToken(request(null, cookie, true));
+    const replacement = decodeGameGuest(await response.json());
+    expect(replacement.userId).not.toBe(userId);
+    await expect(
+      authenticateGameGuest(replacement.token, jwk, address),
+    ).rejects.toThrow('The game belongs to another guest.');
+  });
+
+  it.each(['', 'invalid', gameId + '.extra'])(
+    'refuses game suffix "%s"',
+    async suffix => {
+      const { token, userId } = await firstGuest();
+      await expect(
+        authenticateGameGuest(token, jwk, userId + '.' + suffix),
+      ).rejects.toThrow('The game belongs to another guest.');
+    },
+  );
+
+  const iss = 'tic-tac-toe';
+  const aud = 'game-actor';
+  const sub = '227cb968-cf1a-4e77-bc1d-8c77f261d912';
+  const exp = issuedAt / 1000 + 3600;
+  const valid = { iss, aud, sub, exp };
+  const other = generateKeyPairSync('ec', {
+    namedCurve: 'P-256',
+  }).publicKey.export({ format: 'jwk' });
+  const badSignature = { code: 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED' };
+  const badSubject = { message: 'Invalid guest subject.' };
+  it.each([
+    ['issuer', { ...valid, iss: 'other' }, jwk, { claim: 'iss' }],
+    ['expiry absent', { iss, aud, sub }, jwk, { claim: 'exp' }],
+    ['subject absent', { iss, aud, exp }, jwk, { claim: 'sub' }],
+    ['malformed subject', { ...valid, sub: 'bad' }, jwk, badSubject],
+    ['signing key', valid, other, badSignature],
+  ] as const)(
+    'refuses invalid guest credentials (%s)',
+    async (_name, claims, key, error) => {
+      const token = await new SignJWT(claims)
+        .setProtectedHeader({ alg: 'ES256' })
+        .sign(privateKey);
+      await expect(
+        authenticateGameGuest(token, key, `${sub}.${gameId}`),
+      ).rejects.toMatchObject(error);
+    },
+  );
+
+  it('refuses the renewal credential as a game token', async () => {
+    const { cookie, address } = await firstGuest();
+    const credential = cookie.slice(cookie.indexOf('=') + 1);
+    await expect(
+      authenticateGameGuest(credential, jwk, address),
+    ).rejects.toMatchObject({
+      code: 'ERR_JWT_CLAIM_VALIDATION_FAILED',
+      claim: 'aud',
+    });
+  });
+
+  const invalid = 'Guest credential expired or invalid.';
+  const missing = 'The guest credential is missing.';
+  const mismatch = 'A different guest owns this credential.';
+  it.each([
+    ['180-day expiry', { days: 180 }, 401, invalid],
+    ['invalid cookie', { cookie: '__Host-game-guest=invalid' }, 401, invalid],
+    ['missing cookie', { cookie: '' }, 401, missing],
+    ['different guest', { userId: sub }, 403, mismatch],
+  ] as const)(
+    'refuses renewal for %s',
+    async (_name, changes, status, message) => {
+      const { days, userId, cookie } = {
+        days: 0,
+        ...(await firstGuest()),
+        ...changes,
+      };
+      vi.setSystemTime(issuedAt + days * 86_400_000);
+      const response = await issueGuestToken(request(userId, cookie));
+      expect(response.status).toBe(status);
+      expect(await response.text()).toBe(message);
+      expect(response.headers.has('set-cookie')).toBe(false);
+    },
+  );
+
+  const json = { 'Content-Type': 'application/json' };
+  it.each([
+    ['non-string identity', 42, json, 400],
+    [
+      'cross-site request',
+      null,
+      { ...json, 'Sec-Fetch-Site': 'cross-site' },
+      403,
+    ],
+    ['non-JSON request', null, { 'Content-Type': 'text/plain' }, 415],
+  ] as const)(
+    'refuses guest issuance for %s',
+    async (_name, userId, headers, status) => {
+      const input = new Request(request(userId), { headers });
+      const response = await issueGuestToken(input);
+      expect(response.status).toBe(status);
+      expect(response.body).toBeNull();
+      expect(response.headers.has('set-cookie')).toBe(false);
+    },
+  );
+});
+
+const owner = {
+  aggregateName: 'game',
+  aggregateVersion: 1,
+  aggregateId: 'player.one',
+} as const;
+const claims = {
+  userId: 'player',
+  aggregateId: owner.aggregateId,
+  instanceId: 'gam_one',
+} as const;
+const human = {
+  ...owner,
+  kind: 'actor',
+  actorName: 'human',
+  actorVersion: 1,
+  sessionName: 'gameSession',
+  claims,
+  contractVersion: 1,
+} as const;
+const session = {
+  ...human,
+  sessionId: 'sesn_test',
+  commandName: 'playX',
+} as const;
+const stamp = new Date('2026-10-27T12:00:00Z');
+const initial = {
+  id: 'gam_one',
+  createdAt: stamp,
+  updatedAt: stamp,
+  board: '.........',
+  computerMoveFailure: null,
+} as const;
+const noServices = Context.makeUnsafe<unknown>(new Map());
+const queries = makeQueryDbVersion({ models: aggregateRelease.models });
+const gameRows = { ...owner, query: queries.findMany(game) };
+const gameDatabase = openTestDb(aggregateRelease.models);
+const actor = { ...human, nodeId: 'node_one', pushIndex: 1 };
+const create = {
+  commandName: 'createGame',
+  contractVersion: 1,
+  payload: { id: 'gam_one' },
+} as const;
+
+function computerGame(choice: number) {
+  return Effect.gen(function* () {
+    const choose = vi.fn(() => Effect.succeed(choice));
+    const harness = yield* makeSystemHarness({
+      system,
+      layer: () => Layer.succeed(ChooseComputerMove, choose),
+    });
+    const games = harness.systemApi.executeAggregateQuery(gameRows);
+    return { choose, harness, games };
+  });
+}
+const openingMove = { id: 'gam_one', board: '.........', square: 0 } as const;
+
+describe('Tic-Tac-Toe board and computer move', () => {
+  it.each([
+    ['.........', 'playing', 'X'],
+    ['X........', 'playing', 'O'],
+    ['XO.......', 'playing', 'X'],
+    ['XX.......', 'playing', null],
+    ['O........', 'playing', null],
+    ['XXXOO....', 'X', null],
+    ['OO.XXX...', 'X', null],
+    ['OO....XXX', 'X', null],
+    ['XO.XO.X..', 'X', null],
+    ['OX..X..XO', 'X', null],
+    ['O.XO.X..X', 'X', null],
+    ['XO..XO..X', 'X', null],
+    ['O.X.X.X.O', 'X', null],
+    ['XX.OOOX..', 'O', null],
+    ['XOXOOXXXO', 'draw', null],
+  ] as const)(
+    'derives %s outcome %s and next turn %s',
+    (board, result, next) => {
+      expect(outcome(board)).toBe(result);
+      expect(turn(board)).toBe(next);
+    },
+  );
+
+  it.effect.each([
+    { name: 'wrong instance', instanceId: 'gam_other' },
+    { name: 'missing game', id: 'gam_missing' as const },
+    { name: 'stale board', current: '.........' },
+    { name: "O's turn", board: 'X........' },
+    { name: 'finished game', board: 'XX.OOOX..', square: 7 },
+    {
+      name: 'fractional square',
+      square: 2.5,
+      code: 'validate-command-payload-failed',
+    },
+    { name: 'negative square', square: -1 },
+    { name: 'past the last square', square: 9 },
+    { name: 'occupied square', square: 0 },
+  ])(
+    'both X guards refuse $name',
+    ({
+      id = 'gam_one' as const,
+      instanceId = id,
+      board = 'XO.......',
+      current = board,
+      square = 2,
+      code = 'invalid-move',
+    }) =>
       Effect.gen(function* () {
-        const { db, config, readDb } = yield* openTestDb(
-          aggregateRelease.models,
-        );
-        const now = new Date('2026-10-27T12:00:00Z');
-        db.insert(config.schema.game)
-          .values([
-            {
-              id: 'gam_one',
-              createdAt: now,
-              updatedAt: now,
-              board: 'XO.......',
-              computerMoveFailure: null,
-            },
-            {
-              id: 'gam_winning',
-              createdAt: now,
-              updatedAt: now,
-              board: 'XX.OO....',
-              computerMoveFailure: null,
-            },
-            {
-              id: 'gam_terminal',
-              createdAt: now,
-              updatedAt: now,
-              board: 'XXXOO....',
-              computerMoveFailure: null,
-            },
-          ])
-          .run();
-        for (const { payload, instanceId } of [
-          {
-            payload: { id: 'gam_one', board: 'XO.......', square: 2 },
-            instanceId: 'gam_other',
-          },
-          {
-            payload: { id: 'gam_missing', board: '.........', square: 2 },
-            instanceId: 'gam_missing',
-          },
-          {
-            payload: { id: 'gam_one', board: '.........', square: 2 },
-            instanceId: 'gam_one',
-          },
-          ...[-1, 9, 2.5, 0].map(square => ({
-            payload: { id: 'gam_one' as const, board: 'XO.......', square },
-            instanceId: 'gam_one',
-          })),
-          {
-            payload: { id: 'gam_terminal', board: 'XXXOO....', square: 5 },
-            instanceId: 'gam_terminal',
-          },
-        ] as const) {
-          const claims = {
-            userId: 'player',
-            aggregateId: 'player.one',
-            instanceId,
-          };
-          const command = {
-            kind: 'actor' as const,
-            actorName: 'human',
-            actorVersion: 1,
-            sessionName: 'gameSession',
-            sessionId: 'sesn_test' as const,
-            aggregateName: 'game',
-            aggregateVersion: 1,
-            aggregateId: claims.aggregateId,
-            commandName: playX.commandName,
-            contractVersion: playX.version,
-            payload,
-            claims,
-          };
-          const local = yield* Effect.exit(
-            playX.evaluate({
-              command,
-              claims,
-              db: readDb,
-            }),
-          );
-          if (Exit.isSuccess(local)) {
-            expect.fail('Expected local execution to refuse the move');
-          }
-          if (!Number.isInteger(payload.square)) {
-            expect(Cause.squash(local.cause)).toMatchObject({
-              code: 'validate-command-payload-failed',
-            });
-            continue;
-          }
-          expect(Cause.squash(local.cause)).toMatchObject({
-            code: 'invalid-move',
-          });
-          const canonical = yield* Effect.exit(
-            validateAggregateCommand({
-              aggregateRelease,
-              actorName: 'human',
-              contract: playX,
-              db,
-              command,
-              payload,
-              claims,
-            }).pipe(
-              Effect.updateContext<never, unknown>(() =>
-                Context.makeUnsafe<unknown>(new Map()),
-              ),
-            ),
-          );
-          if (Exit.isSuccess(canonical)) {
-            expect.fail(
-              'Expected the canonical owner guard to refuse the move',
-            );
-          }
-          expect(Cause.squash(canonical.cause)).toMatchObject({
-            code: 'aggregate-guard-failed',
-          });
-        }
-        for (const [id, board, square, nextBoard, requests] of [
-          ['gam_one', 'XO.......', 2, 'XOX......', 1],
-          ['gam_winning', 'XX.OO....', 2, 'XXXOO....', 0],
-        ] as const) {
-          const claims = {
-            userId: 'player',
-            aggregateId: 'player.one',
-            instanceId: id,
-          };
-          const evaluated = yield* playX.evaluate({
-            command: {
-              kind: 'actor',
-              actorName: 'human',
-              actorVersion: 1,
-              sessionName: 'gameSession',
-              sessionId: 'sesn_test',
-              aggregateName: 'game',
-              aggregateVersion: 1,
-              aggregateId: 'player.one',
-              commandName: playX.commandName,
-              contractVersion: playX.version,
-              payload: { id, board, square },
-              claims,
-            },
-            claims,
-            db: readDb,
-          });
-          expect(evaluated.result).toBeNull();
-          expect(
-            yield* Schema.encodeEffect(playX.operationsSchema)(
-              evaluated.operations,
-            ),
-          ).toEqual([
-            {
-              modelName: 'game',
-              modelVersion: 1,
-              operationName: 'update',
-              resourceId: id,
-              body: JSON.stringify({ attributes: { board: nextBoard } }),
-            },
-            ...(requests === 0
-              ? []
-              : [
-                  {
-                    operationName: 'external',
-                    externalContractName: 'playExternalOMove',
-                    externalContractVersion: 1,
-                    payload: { id, board: nextBoard },
-                  },
-                ]),
-          ]);
-        }
-        expect(
-          db.query.game.findFirst({ where: { id: { eq: 'gam_one' } } }).sync()
-            ?.board,
-        ).toBe('XO.......');
+        const { db, config, readDb } = yield* gameDatabase;
+        const row = { ...initial, board: current };
+        db.insert(config.schema.game).values(row).run();
+        const payload = { id, board, square };
+        const identity = { ...claims, instanceId };
+        const command = { ...session, payload, claims: identity };
+        const local = yield* playX
+          .evaluate({ command, claims: identity, db: readDb })
+          .pipe(Effect.exit);
+        expect(Exit.findErrorOption(local)).toMatchObject({ value: { code } });
+        const canonical = yield* validateAggregateCommand({
+          aggregateRelease,
+          actorName: 'human',
+          contract: playX,
+          db,
+          command,
+          payload,
+          claims: identity,
+        }).pipe(Effect.provideContext(noServices), Effect.exit);
+        expect(Exit.findErrorOption(canonical)).toMatchObject({
+          value: { code: 'aggregate-guard-failed' },
+        });
+        expect(db.query.game.findMany().sync()).toEqual([row]);
       }),
   );
 
-  it.effect(
-    'applies X and the chosen O move with the five-field Game envelope',
-    () =>
+  const oRequest = {
+    operationName: 'external',
+    externalContractName: 'playExternalOMove',
+    externalContractVersion: 1,
+    payload: { id: 'gam_one', board: 'XOX......' },
+  };
+  it.effect.each([
+    { board: 'XO.......', square: 2, next: 'XOX......', work: [oRequest] },
+    { board: 'XX.OO....', square: 2, next: 'XXXOO....', work: [] },
+    { board: 'XOXXOOOX.', square: 8, next: 'XOXXOOOXX', work: [] },
+  ])(
+    'X emits O work only while playing ($next)',
+    ({ board, square, next, work }) =>
       Effect.gen(function* () {
-        let requests = 0;
-        const harness = yield* makeSystemHarness({
-          system,
-          layer: () =>
-            Layer.succeed(ChooseComputerMove, board =>
-              Effect.sync(() => {
-                requests++;
-                expect(board).toBe('X........');
-                return 4;
-              }),
-            ),
+        const { db, config, readDb } = yield* gameDatabase;
+        db.insert(config.schema.game)
+          .values({ ...initial, board })
+          .run();
+        const id = 'gam_one';
+        const evaluated = yield* playX.evaluate({
+          command: { ...session, payload: { id, board, square } },
+          claims,
+          db: readDb,
         });
-        const owner = {
-          aggregateName: aggregateRelease.name,
-          aggregateVersion: aggregateRelease.version,
-          aggregateId: 'player.one',
-        };
-        const queries = makeQueryDbVersion({ models: aggregateRelease.models });
-        const command = {
-          ...owner,
-          kind: 'actor',
-          actorName: 'human',
-          actorVersion: 1,
-          contractVersion: 1,
-          claims: {
-            userId: 'player',
-            aggregateId: owner.aggregateId,
-            instanceId: 'gam_one',
+        expect(evaluated.result).toBeNull();
+        const operations = yield* Schema.encodeEffect(playX.operationsSchema)(
+          evaluated.operations,
+        );
+        expect(operations).toEqual([
+          {
+            modelName: 'game',
+            modelVersion: 1,
+            operationName: 'update',
+            resourceId: id,
+            body: JSON.stringify({ attributes: { board: next } }),
           },
-          nodeId: 'node_one',
-          sessionName: 'gameSession',
-        } as const;
+          ...work,
+        ]);
+        expect(db.query.game.findFirst().sync()?.board).toBe(board);
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: 'applies O',
+      choice: 4,
+      board: 'X...O....',
+      computerMoveFailure: null,
+    },
+    {
+      name: 'retains an unusable response',
+      choice: 0.5,
+      board: 'X........',
+      computerMoveFailure: 'External request ended without a usable response',
+    },
+  ])(
+    'requests one computer move and $name',
+    ({ choice, board, computerMoveFailure }) =>
+      Effect.gen(function* () {
+        const { choose, harness, games } = yield* computerGame(choice);
+        yield* harness.push({ ...actor, ...create, id: 'cmd_create' });
         yield* harness.push({
-          ...command,
-          id: 'cmd_create',
-          commandName: 'createGame',
-          pushIndex: 1,
-          payload: { id: 'gam_one' },
-        });
-        yield* harness.push({
-          ...command,
+          ...actor,
           id: 'cmd_x',
           commandName: 'playX',
           pushIndex: 2,
-          payload: { id: 'gam_one', board: '.........', square: 0 },
+          payload: openingMove,
         });
-        expect(requests).toBe(0);
-        expect(
-          yield* harness.systemApi.executeAggregateQuery({
-            ...owner,
-            query: queries.findFirst(game),
-          }),
-        ).toMatchObject({ board: 'X........', computerMoveFailure: null });
+        expect(choose).not.toHaveBeenCalled();
+        expect(yield* games).toMatchObject([
+          { board: 'X........', computerMoveFailure: null },
+        ]);
         yield* harness.flush();
-        yield* harness.flush();
-        expect(requests).toBe(1);
-        const stored = yield* harness.systemApi.executeAggregateQuery({
-          ...owner,
-          query: queries.findFirst(game),
-        });
-        if (stored === undefined) expect.fail('Expected the applied Game');
-        expect(stored).toMatchObject({
-          id: 'gam_one',
-          board: 'X...O....',
-          computerMoveFailure: null,
-        });
-        expect(Object.keys(stored).sort()).toEqual([
-          'board',
-          'computerMoveFailure',
-          'createdAt',
-          'id',
-          'updatedAt',
-        ]);
-        const encoded = yield* encodeRowAsResource(game, stored);
-        expect(Object.keys(encoded).sort()).toEqual([
-          'board',
-          'computerMoveFailure',
-          'createdAt',
-          'id',
-          'modelName',
-          'updatedAt',
-          'version',
-        ]);
-        expect(
-          Schema.decodeUnknownSync(game.resourceJsonCodec)(
-            JSON.parse(JSON.stringify(encoded)),
-          ),
-        ).toMatchObject({
-          modelName: 'game',
-          version: 1,
-          board: 'X...O....',
-          computerMoveFailure: null,
-        });
-        const { db } = yield* openTestDb(aggregateRelease.models);
-        expect(
-          db.values('PRAGMA table_info("game")').map(row => row[1]),
-        ).toEqual([
-          'id',
-          'createdAt',
-          'updatedAt',
-          'board',
-          'computerMoveFailure',
-        ]);
-      }).pipe(Effect.provide(NanoIdFactory)),
-  );
-
-  it.effect(
-    'records an unusable chooser response without moving or issuing another request',
-    () =>
-      Effect.gen(function* () {
-        let requests = 0;
-        const harness = yield* makeSystemHarness({
-          system,
-          layer: () =>
-            Layer.succeed(ChooseComputerMove, () =>
-              Effect.sync(() => {
-                requests++;
-                return 0.5;
-              }),
-            ),
-        });
-        const owner = {
-          aggregateName: aggregateRelease.name,
-          aggregateVersion: aggregateRelease.version,
-          aggregateId: 'player.failure',
-        };
-        const queries = makeQueryDbVersion({ models: aggregateRelease.models });
-        const command = {
-          ...owner,
-          kind: 'actor',
-          actorName: 'human',
-          actorVersion: 1,
-          contractVersion: 1,
-          claims: {
-            userId: 'player',
-            aggregateId: owner.aggregateId,
-            instanceId: 'gam_failure',
+        const applied = yield* games;
+        expect(applied).toEqual([
+          {
+            id: 'gam_one',
+            board,
+            computerMoveFailure,
+            createdAt: expect.any(Date),
+            updatedAt: expect.any(Date),
           },
-          nodeId: 'node_failure',
-          sessionName: 'gameSession',
-        } as const;
-        yield* harness.push({
-          ...command,
-          id: 'cmd_failure_create',
-          commandName: 'createGame',
-          pushIndex: 1,
-          payload: { id: 'gam_failure' },
-        });
-        yield* harness.push({
-          ...command,
-          id: 'cmd_failure_x',
-          commandName: 'playX',
-          pushIndex: 2,
-          payload: { id: 'gam_failure', board: '.........', square: 0 },
-        });
+        ]);
         yield* harness.flush();
-        yield* harness.flush();
-        expect(requests).toBe(1);
-        expect(
-          yield* harness.systemApi.executeAggregateQuery({
-            ...owner,
-            query: queries.findFirst(game),
-          }),
-        ).toMatchObject({
-          board: 'X........',
-          computerMoveFailure:
-            'External request ended without a usable response',
-        });
+        expect(choose.mock.calls).toEqual([['X........']]);
+        expect(yield* games).toEqual(applied);
       }).pipe(Effect.provide(NanoIdFactory)),
   );
 
-  it.effect(
-    'refuses stale O observations and clears a retained failure only on a valid application',
-    () =>
-      Effect.gen(function* () {
-        const { db, config } = yield* openTestDb(aggregateRelease.models);
-        const recordedAt = new Date('2026-10-27T12:00:00Z');
-        db.insert(config.schema.game)
-          .values([
-            {
-              id: 'gam_one',
-              createdAt: recordedAt,
-              updatedAt: recordedAt,
-              board: 'X........',
-              computerMoveFailure: 'Earlier request failed',
-            },
-            {
-              id: 'gam_other',
-              createdAt: recordedAt,
-              updatedAt: recordedAt,
-              board: '.........',
-              computerMoveFailure: null,
-            },
-          ])
-          .run();
-        const store = {
-          kind: 'aggregate',
-          release: aggregateRelease,
-          aggregateId: 'player.one',
-          db,
-        } as const;
-        const command = {
-          id: 'cmd_o',
-          kind: 'system',
-          commandName: 'applyComputerMove',
-          contractVersion: 1,
-          aggregateName: 'game',
-          aggregateVersion: 1,
-          aggregateId: store.aggregateId,
-        } as const;
-        for (const [id, board, square] of [
-          ['gam_other', 'X........', 4],
-          ['gam_missing', 'X........', 4],
-          ['gam_one', 'XO.......', 4],
-          ['gam_one', 'X........', 0],
-          ['gam_one', 'X........', 9],
-        ] as const) {
-          const invalid = {
-            ...command,
-            payload: { id, board, square, requestFailure: null },
-          };
-          const principal = yield* resolveHarnessPrincipal({
-            system,
-            store,
-            framework: true,
-            command: invalid,
-          });
-          const refused = yield* Effect.exit(
-            executeHarnessCommand({ store, principal, command: invalid }).pipe(
-              Effect.updateContext<never, unknown>(() =>
-                Context.makeUnsafe<unknown>(new Map()),
-              ),
-            ),
-          );
-          if (Exit.isSuccess(refused)) {
-            expect.fail(
-              'Expected the O continuation guard to refuse the observation',
-            );
-          }
-          expect(Cause.squash(refused.cause)).toMatchObject({
-            code: 'invalid-move',
-          });
-        }
-        expect(
-          db.query.game.findFirst({ where: { id: { eq: 'gam_one' } } }).sync(),
-        ).toMatchObject({
+  it.effect('stores exactly the Game fields and round-trips its resource', () =>
+    Effect.gen(function* () {
+      const { db } = yield* gameDatabase;
+      const fields = Object.keys(initial);
+      expect(db.values('PRAGMA table_info("game")').map(row => row[1])).toEqual(
+        fields,
+      );
+      const row = { ...initial, board: 'X...O....' };
+      const encoded = yield* encodeRowAsResource(game, row);
+      expect(Object.keys(encoded).sort()).toEqual(
+        [...fields, 'modelName', 'version'].sort(),
+      );
+      expect(
+        Schema.decodeUnknownSync(game.resourceJsonCodec)(
+          JSON.parse(JSON.stringify(encoded)),
+        ),
+      ).toEqual({ ...row, modelName: 'game', version: 1 });
+    }),
+  );
+
+  const openForObservation = Effect.gen(function* () {
+    const { db, config } = yield* gameDatabase;
+    db.insert(config.schema.game)
+      .values([
+        {
+          ...initial,
           board: 'X........',
           computerMoveFailure: 'Earlier request failed',
-        });
-        const valid = {
-          ...command,
-          payload: {
-            id: 'gam_one',
-            board: 'X........',
-            square: 4,
-            requestFailure: null,
-          },
+        },
+        { ...initial, id: 'gam_other' },
+      ])
+      .run();
+    return {
+      kind: 'aggregate',
+      release: aggregateRelease,
+      aggregateId: owner.aggregateId,
+      db,
+    } as const;
+  });
+  const continuation = {
+    ...owner,
+    id: 'cmd_o',
+    kind: 'system',
+    commandName: 'applyComputerMove',
+    contractVersion: 1,
+  } as const;
+  const observation = {
+    id: 'gam_one',
+    board: 'X........',
+    square: 4,
+    requestFailure: null,
+  };
+  const failure = { square: null, requestFailure: 'Late failure' };
+  const wrongTurn = { id: 'gam_other', board: '.........' };
+  it.effect.each([
+    { name: 'missing game', change: { id: 'gam_missing' } },
+    { name: 'stale board', change: { board: '.X.......' } },
+    { name: 'stale failure', change: { ...failure, board: '.X.......' } },
+    { name: 'wrong turn', change: wrongTurn },
+    { name: 'wrong-turn failure', change: { ...failure, ...wrongTurn } },
+    { name: 'occupied square', change: { square: 0 } },
+    { name: 'out of range', change: { square: 9 } },
+  ])(
+    'refuses an O observation for $name without changing either game',
+    ({ change }) =>
+      Effect.gen(function* () {
+        const store = yield* openForObservation;
+        const { db } = store;
+        const before = db.query.game.findMany().sync();
+
+        const command = {
+          ...continuation,
+          payload: { ...observation, ...change },
         };
         const principal = yield* resolveHarnessPrincipal({
           system,
           store,
           framework: true,
-          command: valid,
+          command,
         });
-        const applied = yield* executeHarnessCommand({
+        const refused = yield* executeHarnessCommand({
           store,
           principal,
-          command: valid,
-        }).pipe(
-          Effect.updateContext<never, unknown>(() =>
-            Context.makeUnsafe<unknown>(new Map()),
-          ),
-        );
-        expect(applied.work).toEqual([]);
-        expect(
-          db.query.game.findFirst({ where: { id: { eq: 'gam_one' } } }).sync(),
-        ).toMatchObject({ board: 'X...O....', computerMoveFailure: null });
-        expect(
-          db.query.game
-            .findFirst({ where: { id: { eq: 'gam_other' } } })
-            .sync(),
-        ).toMatchObject({ board: '.........', computerMoveFailure: null });
+          command,
+        }).pipe(Effect.provideContext(noServices), Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'invalid-move' },
+        });
+        expect(db.query.game.findMany().sync()).toEqual(before);
       }),
+  );
+
+  it.effect('clears a retained failure only on a valid O move', () =>
+    Effect.gen(function* () {
+      const store = yield* openForObservation;
+      const { db } = store;
+      const command = { ...continuation, payload: observation };
+      const principal = yield* resolveHarnessPrincipal({
+        system,
+        store,
+        framework: true,
+        command,
+      });
+      const applied = yield* executeHarnessCommand({
+        store,
+        principal,
+        command,
+      }).pipe(Effect.provideContext(noServices));
+      expect(applied.work).toEqual([]);
+      expect(
+        db.query.game.findFirst({ where: { id: { eq: 'gam_one' } } }).sync(),
+      ).toMatchObject({ board: 'X...O....', computerMoveFailure: null });
+      expect(
+        db.query.game.findFirst({ where: { id: { eq: 'gam_other' } } }).sync(),
+      ).toEqual({ ...initial, id: 'gam_other' });
+    }),
   );
 
   it.effect(
     'replays Game optimism without allocating or running external work',
     () =>
       Effect.gen(function* () {
-        const { db, config } = yield* openTestDb(aggregateRelease.models);
-        const stagedAt = new Date('2026-10-27T12:00:00Z');
-        db.insert(config.schema.game)
-          .values({
-            id: 'gam_one',
-            createdAt: stagedAt,
-            updatedAt: stagedAt,
-            board: '.........',
-            computerMoveFailure: null,
-          })
-          .run();
+        const { db, config } = yield* gameDatabase;
+        db.insert(config.schema.game).values(initial).run();
         const command = {
-          commandName: 'playX',
-          contractVersion: 1,
-          kind: 'actor' as const,
-          actorName: 'human',
-          actorVersion: 1,
-          sessionName: 'gameSession',
-          sessionId: 'sesn_test' as const,
-          aggregateName: 'game',
-          aggregateVersion: 1,
-          aggregateId: 'player.one',
-          claims: {
-            userId: 'player',
-            aggregateId: 'player.one',
-            instanceId: 'gam_one',
-          },
+          ...session,
           payload: yield* encodePayload(playX, {
             version: 1,
-            payload: { id: 'gam_one', board: '.........', square: 0 },
+            payload: openingMove,
           }),
         };
-        let allocations = 0;
-        let requests = 0;
+        const allocate = vi.fn(() => Effect.succeed('unexpected'));
+        const choose = vi.fn(() => Effect.succeed(4));
         const replay = makeTx('replayGameOptimism')(function* (tx) {
           return yield* replayAggregateCommandTx({
             tx,
             definition: gameSessionDefinition,
             command,
-            aggregateId: 'player.one',
-            claims: {
-              userId: 'player',
-              aggregateId: 'player.one',
-              instanceId: 'gam_one',
-            },
-            stagedAt,
+            aggregateId: owner.aggregateId,
+            claims,
+            stagedAt: stamp,
           });
         });
-        const inverses = yield* replay(db).pipe(
-          Effect.provideService(CuidFactory, () =>
-            Effect.sync(() => {
-              allocations++;
-              return 'unexpected';
-            }),
-          ),
-          Effect.provideService(ChooseComputerMove, () =>
-            Effect.sync(() => {
-              requests++;
-              return 4;
-            }),
-          ),
+        const replayX = replay(db).pipe(
+          Effect.provideService(CuidFactory, allocate),
+          Effect.provideService(ChooseComputerMove, choose),
         );
-        expect(inverses).toMatchObject([
+        expect(yield* replayX).toMatchObject([
           {
             operationName: 'update',
             modelName: 'game',
@@ -654,157 +570,142 @@ describe('Tic-Tac-Toe board and computer move', () => {
             resourceId: 'gam_one',
           },
         ]);
+        expect(yield* replayX).toBeNull();
         expect(db.query.game.findFirst().sync()).toMatchObject({
           board: 'X........',
           computerMoveFailure: null,
         });
-        expect(yield* replay(db)).toBeNull();
-        expect(allocations).toBe(0);
-        expect(requests).toBe(0);
+        expect(allocate).not.toHaveBeenCalled();
+        expect(choose).not.toHaveBeenCalled();
       }),
   );
 });
 
-it.effect('selects the addressed game and its saved positions', () =>
-  Effect.gen(function* () {
-    const { db, config } = yield* openTestDb(humanV3.db.models);
-    const stamp = new Date('2026-10-27T12:00:00Z');
-    for (const suffix of ['one', 'two'] as const) {
-      const gameId = `gam_${suffix}` as const;
-      db.insert(config.schema.game)
-        .values({
-          id: gameId,
-          createdAt: stamp,
-          updatedAt: stamp,
-          board: '.........',
-          computerMoveFailure: null,
-        })
-        .run();
-      db.insert(config.schema.savedPosition)
-        .values({
-          id: `pos_${suffix}`,
-          gameId,
-          createdAt: stamp,
-          updatedAt: stamp,
-          content: JSON.stringify({ board: '.........', turn: 'X' }),
-        })
-        .run();
-    }
-    const bindings = { userId: 'player', aggregateId: 'player.two' };
-    expect(
-      humanV3.capturedSelections.game.all(db, bindings).map(row => row.id),
-    ).toEqual(['gam_two']);
-    expect(
-      humanV3.capturedSelections.savedPosition
-        .all(db, bindings)
-        .map(row => row.id),
-    ).toEqual(['pos_two']);
-  }),
-);
+describe('Game ownership', () => {
+  it.effect('selects only the addressed game and its saved positions', () =>
+    Effect.gen(function* () {
+      const { db, config } = yield* openTestDb(humanV3.db.models);
+      for (const suffix of ['one', 'two'] as const) {
+        const gameId = `gam_${suffix}` as const;
+        db.insert(config.schema.game)
+          .values({ ...initial, id: gameId })
+          .run();
+        db.insert(config.schema.savedPosition)
+          .values({
+            id: `pos_${suffix}`,
+            gameId,
+            createdAt: stamp,
+            updatedAt: stamp,
+            content: JSON.stringify({ board: '.........', turn: 'X' }),
+          })
+          .run();
+      }
+      const bindings = { userId: 'player', aggregateId: 'player.two' };
+      const { game, savedPosition } = humanV3.capturedSelections;
+      expect(game.all(db, bindings).map(row => row.id)).toEqual(['gam_two']);
+      expect(savedPosition.all(db, bindings).map(row => row.id)).toEqual([
+        'pos_two',
+      ]);
+    }),
+  );
 
-it.effect(
-  'keeps Actor-selected reads and owner guards while refusing absent System and Agent grants',
-  () =>
+  const denied = 'system-harness-command-forbidden';
+  const agent = {
+    kind: 'agent',
+    agentName: 'missing',
+    agentVersion: 1,
+    pushIndex: 1,
+  } as const;
+  it.effect.each([
+    { name: 'System', principal: { kind: 'system' as const }, code: denied },
+    { name: 'Agent', principal: agent, code: denied },
+    {
+      name: 'wrong Aggregate',
+      principal: { ...actor, claims: { ...claims, aggregateId: 'player.two' } },
+      code: 'aggregate-command-scope-mismatch',
+    },
+    {
+      name: 'wrong instance',
+      principal: { ...actor, claims: { ...claims, instanceId: 'gam_two' } },
+      code: 'invalid-move',
+    },
+  ])('refuses creation for $name', ({ principal, code }) =>
     Effect.gen(function* () {
       const harness = yield* makeSystemHarness({ system });
-      const owner = {
-        aggregateName: aggregateRelease.name,
-        aggregateVersion: aggregateRelease.version,
-        aggregateId: 'player.one',
-      };
-      const db = makeQueryDbVersion({ models: aggregateRelease.models });
-      const command = { ...owner, contractVersion: 1 } as const;
-      for (const key of ['one', 'two'] as const) {
-        const aggregateId = `player.${key}`;
-        const instanceId = `gam_${key}` as const;
-        yield* harness.push({
-          ...command,
-          aggregateId,
-          id: `cmd_create_${key}`,
-          commandName: 'createGame',
-          kind: 'actor',
-          actorName: 'human',
-          actorVersion: 1,
-          claims: { userId: 'player', aggregateId, instanceId },
-          nodeId: `node_create_${key}`,
-          sessionName: 'gameSession',
-          pushIndex: 1,
-          payload: { id: instanceId },
+      const refused = yield* harness
+        .push({ ...owner, ...principal, ...create, id: 'cmd_create' })
+        .pipe(Effect.exit);
+      expect(Exit.findErrorOption(refused)).toMatchObject({ value: { code } });
+      expect(yield* harness.systemApi.executeAggregateQuery(gameRows)).toEqual(
+        [],
+      );
+    }).pipe(Effect.provide(NanoIdFactory)),
+  );
+
+  it.effect('refuses a second game in the same Aggregate', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeSystemHarness({ system });
+      yield* harness.push({ ...actor, ...create, id: 'cmd_create' });
+      const games = harness.systemApi.executeAggregateQuery(gameRows);
+      const before = yield* games;
+      const refused = yield* harness
+        .push({ ...actor, ...create, id: 'cmd_again', pushIndex: 2 })
+        .pipe(Effect.exit);
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'invalid-move' },
+      });
+      expect(yield* games).toEqual(before);
+    }).pipe(Effect.provide(NanoIdFactory)),
+  );
+
+  it.effect(
+    'rejects another instance’s move before playing in the addressed game',
+    () =>
+      Effect.gen(function* () {
+        const { choose, harness, games } = yield* computerGame(4);
+        for (const key of ['one', 'two'] as const) {
+          const aggregateId = `player.${key}`;
+          const instanceId = `gam_${key}` as const;
+          yield* harness.push({
+            ...actor,
+            aggregateId,
+            id: `cmd_create_${key}`,
+            commandName: 'createGame',
+            claims: { userId: 'player', aggregateId, instanceId },
+            payload: { id: instanceId },
+          });
+        }
+        const move = {
+          ...actor,
+          commandName: 'playX',
+          pushIndex: 2,
+          payload: openingMove,
+        };
+        const other = harness.systemApi.executeAggregateQuery({
+          ...gameRows,
+          aggregateId: 'player.two',
         });
-      }
-      const wrongSystem = yield* harness
-        .push({
-          ...command,
-          id: 'cmd_forbidden_system',
-          commandName: 'createGame',
-          kind: 'system',
-          payload: { id: 'gam_three' },
-        })
-        .pipe(Effect.flip);
-      const wrongAgent = yield* harness
-        .push({
-          ...command,
-          id: 'cmd_forbidden_agent',
-          commandName: 'createGame',
-          kind: 'agent',
-          agentName: 'missing',
-          agentVersion: 1,
-          pushIndex: 1,
-          payload: { id: 'gam_three' },
-        })
-        .pipe(Effect.flip);
-      expect(wrongSystem).toMatchObject({
-        code: 'system-harness-command-forbidden',
-      });
-      expect(wrongAgent).toMatchObject({
-        code: 'system-harness-command-forbidden',
-      });
-      const move = {
-        ...command,
-        commandName: 'playX',
-        kind: 'actor',
-        actorName: 'human',
-        actorVersion: 1,
-        nodeId: 'node_move',
-        sessionName: 'gameSession',
-        pushIndex: 1,
-        payload: { id: 'gam_one', board: '.........', square: 0 },
-      } as const;
-      expect(
-        yield* harness
+        const before = yield* games;
+        const second = yield* other;
+        expect(second).toMatchObject([{ id: 'gam_two', board: '.........' }]);
+        const refused = yield* harness
           .push({
             ...move,
             id: 'cmd_wrong_claims',
-            claims: {
-              userId: 'player',
-              aggregateId: owner.aggregateId,
-              instanceId: 'gam_two',
-            },
+            claims: { ...claims, instanceId: 'gam_two' },
           })
-          .pipe(Effect.flip),
-      ).toMatchObject({ code: 'aggregate-guard-failed' });
-      yield* harness.push({
-        ...move,
-        id: 'cmd_own_move',
-        claims: {
-          userId: 'player',
-          aggregateId: owner.aggregateId,
-          instanceId: 'gam_one',
-        },
-      });
-      const games = db.findMany(game, { columns: { id: true, board: true } });
-      expect(
-        yield* harness.systemApi.executeAggregateQuery({
-          ...owner,
-          query: games,
-        }),
-      ).toEqual([{ id: 'gam_one', board: 'X........' }]);
-      expect(
-        yield* harness.systemApi.executeAggregateQuery({
-          ...owner,
-          aggregateId: 'player.two',
-          query: games,
-        }),
-      ).toEqual([{ id: 'gam_two', board: '.........' }]);
-    }).pipe(Effect.provide(NanoIdFactory)),
-);
+          .pipe(Effect.exit);
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'aggregate-guard-failed' },
+        });
+        yield* harness.flush();
+        expect(choose).not.toHaveBeenCalled();
+        expect(yield* games).toEqual(before);
+        yield* harness.push({ ...move, id: 'cmd_own_move' });
+        expect(yield* games).toMatchObject([
+          { id: 'gam_one', board: 'X........' },
+        ]);
+        expect(yield* other).toEqual(second);
+      }).pipe(Effect.provide(NanoIdFactory)),
+  );
+});
