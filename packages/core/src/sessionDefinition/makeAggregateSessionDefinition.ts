@@ -4,6 +4,10 @@ import * as SchemaAST from 'effect/SchemaAST';
 import { mapValues } from 'es-toolkit';
 
 import { assertClaimsRequirements } from '../aggregateActor/make/makeAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
+import {
+  sessionIdentityClaimsSchema,
+  type IDefaultSessionClaimsSchema,
+} from '../aggregateSession/sessionIdentityBindings.ts';
 import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 import { assertSameCoreInstance } from '../assertSameCoreInstance.ts';
 import type { IAssertContractOperationsInModels } from '../contracts/assertOperationsUseModels.ts';
@@ -17,6 +21,7 @@ import type {
 import { validateContractModels } from '../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { aggregateActorClaimsSchema } from '../identity/actorClaimsSchema.ts';
+import { protectedKeys } from '../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
@@ -26,6 +31,7 @@ import type {
   IAssertValidModels,
   IModel,
 } from '../models/types.ts';
+import { projectSessionContracts } from '../system/project/projectSessionFacts.ts';
 import type { ISystem } from '../system/types.ts';
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
@@ -132,16 +138,16 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       ?
           | Extract<P['claimsSchema'], IClaimsSchema>
           | (undefined extends P['claimsSchema']
-              ? typeof aggregateActorClaimsSchema
+              ? IDefaultSessionClaimsSchema<P['contracts']>
               : never)
-      : typeof aggregateActorClaimsSchema
+      : IDefaultSessionClaimsSchema<P['contracts']>
   > & {
     readonly actorName: P['actorName'];
     readonly actorVersion: P['actorVersion'];
   };
   function defineSession(props: IAggregateSessionDefinitionProps): unknown {
     const {
-      claimsSchema = aggregateActorClaimsSchema,
+      claimsSchema: customClaimsSchema,
       sessionName,
       actorName,
       actorVersion,
@@ -171,6 +177,17 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
         'Aggregate sessions require aggregateName, aggregateVersion, and contracts',
       );
     }
+    const hasIdentity = Object.values(contracts).some(
+      contract => protectedKeys(contract.payload).length > 0,
+    );
+    if (hasIdentity && customClaimsSchema !== undefined) {
+      throw new Error(
+        'Protected commands use the authenticated Actor identity',
+      );
+    }
+    const claimsSchema = hasIdentity
+      ? sessionIdentityClaimsSchema(projectSessionContracts(contracts))
+      : (customClaimsSchema ?? aggregateActorClaimsSchema);
     const decodedProps = Schema.decodeUnknownSync(AggregateSessionPropsSchema)(
       {
         sessionName,
@@ -189,7 +206,9 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       `Aggregate session ${sessionName}`,
     );
     mapValues(decodedProps.contracts, (contract, name) => {
-      if (contract.claims !== undefined) {
+      // An identity Actor owns its private claims schema. Composition checks
+      // the grant there, and staging decodes the authenticated policy claims.
+      if (!hasIdentity && contract.claims !== undefined) {
         assertClaimsRequirements(claimsSchema, contract.claims);
       }
       if (name !== contract.commandName) {

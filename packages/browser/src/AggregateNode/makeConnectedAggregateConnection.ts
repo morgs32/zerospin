@@ -1,5 +1,5 @@
 import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
-import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
+import { assertAggregateSessionClaims } from '@zerospin/core/identity/sameSessionIdentity';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { encodeNodeFailure } from '@zerospin/core/Node/encodeNodeFailure';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
@@ -44,6 +44,7 @@ import type {
   IAggregateBrowserSink,
 } from './AggregateBrowserSessionApi.ts';
 import {
+  hasProtectedCommands,
   makeAggregateSharedWorkerRoutingKey,
   type IAggregateNodeRequest,
 } from './aggregateNodeRequest.ts';
@@ -57,6 +58,7 @@ import {
   clearAggregateJournals,
   subscribeToAggregateRetirement,
 } from './clearAggregateJournals.ts';
+import { isAggregateRenewalUnavailable } from './isAggregateRenewalUnavailable.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import { makeAggregateTabJournal } from './recoverAggregateTabJournal.ts';
 
@@ -107,11 +109,13 @@ export function makeConnectedAggregateConnection(props: {
     revision,
     offline,
     sharedWorkerUrl,
-    request,
     aggregateId,
     getAdmission,
     boundClaims,
   } = props;
+  const request = hasProtectedCommands(props.request.lock)
+    ? { ...props.request, localAccountId: userId }
+    : props.request;
   let replica: IAggregateReplica;
   let disposed = false;
   let signedOut = false;
@@ -530,8 +534,11 @@ export function makeConnectedAggregateConnection(props: {
             if (!isEqual(delivery.identity, definition.identity)) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
-            assertSessionClaims(boundClaims, delivery.identity.claims);
-            if (delivery.identity.claims.userId !== userId) {
+            assertAggregateSessionClaims(boundClaims, delivery.identity.claims);
+            if (
+              (request.localAccountId ?? delivery.identity.claims.userId) !==
+              userId
+            ) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             const key = await sessionKey(definition.identity);
@@ -776,6 +783,7 @@ export function makeConnectedAggregateConnection(props: {
       return;
     }
     if (!disposed && document.visibilityState !== 'hidden') {
+      const renewing = node !== null && request.localAccountId !== undefined;
       void (
         node === null
           ? open()
@@ -798,8 +806,11 @@ export function makeConnectedAggregateConnection(props: {
           code === 'node-signed-out' ||
           code === 'node-tab-detached' ||
           code === 'node-authentication-cancelled' ||
-          // AggregateNodeSynchronization retries this outage on the same Node.
-          code === 'session-access-unavailable'
+          // AggregateNodeSynchronization retains pending work on the same Node.
+          code === 'session-access-unavailable' ||
+          (renewing &&
+            (code === 'session-access-expired' ||
+              isAggregateRenewalUnavailable(code)))
         ) {
           return;
         }

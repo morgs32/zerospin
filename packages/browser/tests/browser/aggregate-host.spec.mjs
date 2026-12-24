@@ -696,3 +696,305 @@ for (const answer of ['denied', 'allowed', 'changed-user']) {
     });
   }, 45_000);
 }
+
+test('two Team Actors restore their own sendMessage@2 sender offline and reconnect', async () => {
+  await using view = await openHostPage();
+  const apiUrl =
+    'https://plan283-production-team-' + crypto.randomUUID() + '.invalid';
+  for (const [actor, sender] of [
+    ['member', 'user_alice'],
+    ['moderator', 'user_bob'],
+  ]) {
+    const open = offline =>
+      view.evaluate(
+        `driver.openTeamChat("${actor}", "${apiUrl}", ${offline}).then(team => {globalThis.team = team; return team.read()})`,
+      );
+    const { nodeId } = await open(false);
+    await view.evaluate('team.session.dispose()');
+    expect(await open(true)).toEqual({
+      nodeId,
+      senders: [],
+      pushIndex: 0,
+      outcomeIndex: 0,
+      pending: 0,
+    });
+
+    for (const value of [JSON.stringify(sender), '"user_other"', 'undefined']) {
+      expect(
+        await view.evaluate(
+          `team.stage({ session: team.session, contractName: "sendMessage", payload: { messageId: "msg_hello", body: "Hello!", attachments: [], senderUserId: ${value} }}).failure.code`,
+        ),
+      ).toBe('session-protected-payload-field');
+    }
+    expect(await view.evaluate('team.read()')).toEqual({
+      nodeId,
+      senders: [],
+      pushIndex: 0,
+      outcomeIndex: 0,
+      pending: 0,
+    });
+    expect(
+      await view.evaluate(
+        'team.stage({ session: team.session, contractName: "sendMessage", payload: { messageId: "msg_hello", body: "Hello!", attachments: [] }}).success.payload.senderUserId',
+      ),
+    ).toBe(sender);
+    await view.evaluate('team.waitForRetention()');
+    expect(await view.evaluate('team.read()')).toEqual({
+      nodeId,
+      senders: [sender],
+      pushIndex: 1,
+      outcomeIndex: 0,
+      pending: 0,
+    });
+    await view.evaluate('team.session.dispose()');
+
+    await open(false);
+    await view.evaluate('team.waitForOutcome()');
+    expect(await view.evaluate('team.read()')).toEqual({
+      nodeId,
+      senders: [sender],
+      pushIndex: 1,
+      outcomeIndex: 1,
+      pending: 0,
+    });
+    await view.evaluate('team.session.dispose()');
+  }
+}, 45_000);
+
+test('Team role and selection changes preserve pending work while another organization gets its own producer', async () => {
+  await using view = await openHostPage();
+  const url =
+    'https://plan283-production-team-' + crypto.randomUUID() + '.invalid';
+  await view.evaluate(
+    `void (globalThis.account = driver.observeHostRecovery("${url}"))`,
+  );
+  const open = (offline, assertion) =>
+    view.evaluate(
+      `driver.openTeamChat('moderator', "${url}", ${offline}, "${assertion}").then(team => { globalThis.team = team; return team.read() })`,
+    );
+  try {
+    const { nodeId } = await open(false, 'bob-moderator');
+    await view.evaluate('team.session.dispose()');
+    expect((await open(false, 'editor')).nodeId).toBe(nodeId);
+    await view.evaluate('team.session.dispose()');
+    await open(true, 'editor');
+    expect(
+      await view.evaluate(
+        'team.stage({ session: team.session, contractName: "sendMessage", payload: { messageId: "msg_pending", body: "Saved!", attachments: [] }}).success.payload.senderUserId',
+      ),
+    ).toBe('user_bob');
+    await view.evaluate('team.waitForRetention()');
+    await view.evaluate('team.session.dispose()');
+
+    await open(false, 'selected');
+    await view.evaluate('team.waitForOutcome()');
+    expect(await view.evaluate('team.read()')).toEqual({
+      nodeId,
+      senders: ['user_bob'],
+      pushIndex: 1,
+      outcomeIndex: 1,
+      pending: 0,
+    });
+    await view.evaluate('team.session.dispose()');
+    const next = await open(false, 'newOrg');
+    expect(next.nodeId).not.toBe(nodeId);
+    expect(next.senders).toEqual([]);
+    expect(next.pushIndex).toBe(0);
+    expect(next.outcomeIndex).toBe(0);
+    await view.evaluate('team.session.dispose()');
+    await view.evaluate(
+      'account.waitFor(() => account.events.filter(event => event.type === "resume").length === 4)',
+    );
+    expect(
+      await view.evaluate(
+        'account.events.filter(event => event.type === "snapshot").length',
+      ),
+    ).toBe(3);
+  } finally {
+    await view.evaluate('account.close()');
+  }
+}, 45_000);
+
+test('local accounts partition cached Team work independently of the authenticated chatUserId', async () => {
+  await using view = await openHostPage();
+  const url =
+    'https://plan283-production-team-' + crypto.randomUUID() + '.invalid';
+  const open = (account, offline) =>
+    view.evaluate(
+      `driver.openTeamChat('member', "${url}", ${offline}, undefined, "${account}").then(team => { globalThis.team = team; return team.read() })`,
+    );
+  const { nodeId } = await open('local-a', false);
+  await view.evaluate('team.session.dispose()');
+  expect((await open('local-a', true)).nodeId).toBe(nodeId);
+  expect(
+    await view.evaluate(
+      'team.stage({ session: team.session, contractName: "sendMessage", payload: { messageId: "msg_a", body: "Hello!", attachments: [] }}).success.payload.senderUserId',
+    ),
+  ).toBe('user_alice');
+  await view.evaluate('team.waitForRetention()');
+  await view.evaluate('team.session.dispose()');
+
+  const other = await open('local-b', false);
+  expect(other.nodeId).not.toBe(nodeId);
+  expect(other.senders).toEqual([]);
+  expect(other.pushIndex).toBe(0);
+  await view.evaluate('team.session.dispose()');
+
+  // Switching the selected account clears offline references. Reauthenticate
+  // to find the original producer and submit its still-pending command.
+  const restored = await open('local-a', false);
+  expect(restored.nodeId).toBe(nodeId);
+  expect(restored.senders).toEqual(['user_alice']);
+  await view.evaluate('team.waitForOutcome()');
+  expect(await view.evaluate('team.read()')).toEqual({
+    nodeId,
+    senders: ['user_alice'],
+    pushIndex: 1,
+    outcomeIndex: 1,
+    pending: 0,
+  });
+  await view.evaluate('team.session.dispose()');
+}, 45_000);
+
+test('Team identity requires proof of open before requesting its snapshot', async () => {
+  await using view = await openHostPage();
+  const url =
+    'https://plan283-production-team-' + crypto.randomUUID() + '.invalid';
+  await view.evaluate(
+    `void (globalThis.account = driver.observeHostRecovery("${url}"))`,
+  );
+  try {
+    expect(
+      await view.evaluate(
+        `driver.openTeamChat('moderator', "${url}", false, 'missing-proof').then(team => team.session.dispose(), error => error.code)`,
+      ),
+    ).toBe('session-identity-binding-invalid');
+    expect(
+      await view.evaluate(
+        'account.events.some(event => event.type === "snapshot")',
+      ),
+    ).toBe(false);
+  } finally {
+    await view.evaluate('account.close()');
+  }
+}, 45_000);
+
+for (const {
+  name,
+  initial = 'expiring',
+  next = 'renewed',
+  failure,
+  pushes = 2,
+  expiredTickets = 0,
+} of [
+  { name: 'a racing expiry challenge' },
+  { name: 'idle expiry', initial: 'idle', pushes: 1 },
+  {
+    name: 'a repeated credential and failed page resumes',
+    next: 'expiring',
+    failure: 'session-access-expired',
+    expiredTickets: 2,
+  },
+  {
+    name: 'a credential outage',
+    next: 'unavailable',
+    failure: 'node-credentials-unavailable',
+  },
+]) {
+  /*
+   * 1. Open once and stage one original across expiry.
+   * 2. Keep the prediction through failed renewals.
+   * 3. Check the socket positions, installed outcome and proof used on disposal.
+   */
+  test(`Team push keeps its position across ${name}`, async () => {
+    await using view = await openHostPage();
+    const url =
+      'https://plan283-production-team-expiry-' +
+      crypto.randomUUID() +
+      '.invalid';
+    await view.evaluate(
+      `void (globalThis.account = driver.observeHostRecovery("${url}"))`,
+    );
+
+    // 1 — Only the idle writer knows its deadline has passed before staging.
+    try {
+      const { nodeId } = await view.evaluate(
+        `driver.openTeamChat('moderator', "${url}", false, "${initial}").then(team => { globalThis.team = team; return team.read() })`,
+      );
+      await view.evaluate(`team.setCredentialResponse("${next}")`);
+      if (initial === 'idle') {
+        await view.evaluate('team.expireWhileIdle()');
+        expect(await view.evaluate('account.waitForResumes(1)')).toBe(1);
+        expect(
+          await view.evaluate(
+            'account.events.filter(event => event.type === "renewed-ticket")',
+          ),
+        ).toEqual([]);
+      }
+      expect(
+        await view.evaluate(
+          'team.stage({ session: team.session, contractName: "sendMessage", payload: { messageId: "msg_renew", body: "Renew!", attachments: [] }}).success.payload.senderUserId',
+        ),
+      ).toBe('user_bob');
+
+      // 2 — A page resume can itself fail. Keep the same live Session throughout.
+      if (failure) {
+        await view.evaluate(`team.waitForRenewalFailure("${failure}")`);
+        if (failure === 'session-access-expired') {
+          await view.evaluate('team.setCredentialResponse("unavailable")');
+          await view.evaluate('window.dispatchEvent(new Event("online"))');
+          await view.evaluate(
+            'team.waitForRenewalFailure("node-credentials-unavailable")',
+          );
+          await view.evaluate('team.setCredentialResponse("expiring")');
+          await view.evaluate('window.dispatchEvent(new Event("online"))');
+          await view.evaluate(
+            'team.waitForRenewalFailure("session-access-expired")',
+          );
+        }
+        expect(await view.evaluate('team.read()')).toMatchObject({
+          nodeId,
+          senders: ['user_bob'],
+          pushIndex: 1,
+          outcomeIndex: 0,
+        });
+        await view.evaluate('team.setCredentialResponse("renewed")');
+        if (failure === 'session-access-expired') {
+          await view.evaluate('window.dispatchEvent(new Event("online"))');
+        }
+      }
+
+      // 3 — The SharedWorker broadcasts socket observations independently of SQLite delivery.
+      await view.evaluate('team.waitForOutcome()');
+      await view.evaluate(
+        `account.waitFor(() => account.events.filter(event => event.type === "push").length >= ${pushes})`,
+      );
+      const events = await view.evaluate('account.events');
+      const observed = type => events.filter(event => event.type === type);
+      expect(observed('session-opened')).toHaveLength(1);
+      expect(
+        observed('push').map(event => [event.nodeId, event.pushIndex]),
+      ).toEqual(Array.from({ length: pushes }, () => [nodeId, 1]));
+      expect(observed('renewed-ticket')).toHaveLength(1);
+      expect(observed('session-access-expired')).toHaveLength(expiredTickets);
+      expect(await view.evaluate('team.read()')).toEqual({
+        nodeId,
+        senders: ['user_bob'],
+        pushIndex: 1,
+        outcomeIndex: 1,
+        pending: 0,
+      });
+      await view.evaluate('team.session.dispose()');
+      await view.evaluate(
+        'account.waitFor(() => account.events.filter(event => event.type === "renewed-ticket").length >= 2)',
+      );
+      expect(
+        await view.evaluate(
+          'account.events.filter(event => event.type === "renewed-proof").length',
+        ),
+      ).toBe(1);
+    } finally {
+      await view.evaluate('account.close()');
+    }
+  }, 45_000);
+}

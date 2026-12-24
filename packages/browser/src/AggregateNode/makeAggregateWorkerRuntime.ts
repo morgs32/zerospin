@@ -23,6 +23,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Logger from 'effect/Logger';
 import * as Tracer from 'effect/Tracer';
+import { isEqual } from 'es-toolkit';
 
 import { withConnectedUserRevision } from '../connectedUser.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
@@ -65,6 +66,7 @@ import {
   type IAggregateTabJournal,
 } from './recoverAggregateTabJournal.ts';
 import {
+  type IAggregateNodeAdmission,
   type IAggregateNodeAuthentication,
   type IAggregateNodeResolution,
   type IVerifiedAggregateAdmission,
@@ -262,6 +264,7 @@ export function makeAggregateWorkerRuntime(props: {
         );
         assertCurrent();
       };
+      const renewal = input.online ? input.verified.renewal : undefined;
       let initialProofInvalidated = false;
       await check();
       if (recovery !== undefined) {
@@ -273,7 +276,7 @@ export function makeAggregateWorkerRuntime(props: {
       }
       assertCurrent();
       const readReplacement = async (
-        admission: IAggregateAuthenticationRequest,
+        credentials: IAggregateNodeAdmission,
         recoverySignal: AbortSignal,
         nodeId: string | null = null,
         newNodeId?: string,
@@ -283,7 +286,7 @@ export function makeAggregateWorkerRuntime(props: {
         const registeredNodeId =
           nodeId ?? newNodeId ?? (await AggregateNodeStorage.makeNodeId());
         const snapshot = await awaitConnectionStep(
-          aggregateNodeNetwork(request, admission, claims).snapshot(
+          aggregateNodeNetwork(request, credentials, claims).snapshot(
             registeredNodeId,
           ),
           recoverySignal,
@@ -295,6 +298,7 @@ export function makeAggregateWorkerRuntime(props: {
         );
         if (
           recoverySignal.aborted ||
+          !isEqual(snapshot.claims.projection, claims.projection) ||
           (await sessionKey(verified.identity)) !== storageSessionKey
         ) {
           throw makeZerospinError('node-authentication-identity-mismatch');
@@ -354,10 +358,13 @@ export function makeAggregateWorkerRuntime(props: {
             const refreshed = await BrowserRpc.run(
               aggregateNodeNetwork(
                 request,
-                input.verified.admission,
+                input.verified,
                 claims,
               ).ticketProgram(),
             );
+            if (!isEqual(refreshed.claims.projection, claims.projection)) {
+              throw makeZerospinError('session-claims-mismatch');
+            }
             if (
               localDevelopmentHistory(request.apiUrl, refreshed)?.id !==
               historyProof?.id
@@ -505,7 +512,7 @@ export function makeAggregateWorkerRuntime(props: {
                 }
                 const nodeId = details.nodeId;
                 const fresh = await readReplacement(
-                  await getAdmission(),
+                  { admission: await getAdmission(), renewal },
                   signal,
                   nodeId,
                 );
@@ -544,7 +551,10 @@ export function makeAggregateWorkerRuntime(props: {
             }
             recoveryAttempted = true;
             initialProofInvalidated = true;
-            const admission = await awaitConnectionStep(getAdmission(), signal);
+            const credentials = {
+              admission: await awaitConnectionStep(getAdmission(), signal),
+              renewal,
+            };
             let nodeId: string | undefined;
             try {
               nodeId = await node.readConnectedRecoveryIdentity();
@@ -560,7 +570,7 @@ export function makeAggregateWorkerRuntime(props: {
             }
             // Validate the authenticated baseline before touching any retained rows.
             const replacement = await readReplacement(
-              admission,
+              credentials,
               signal,
               nodeId ?? null,
             );
@@ -603,7 +613,7 @@ export function makeAggregateWorkerRuntime(props: {
               const fresh =
                 nodeId === undefined
                   ? replacement
-                  : await readReplacement(admission, signal);
+                  : await readReplacement(credentials, signal);
               await check();
               if (fresh.environment !== 'production') throw error;
               await installFreshProducer(fresh, assertCurrent);
@@ -614,11 +624,12 @@ export function makeAggregateWorkerRuntime(props: {
           }
           assertCurrent();
           const authentication = makeNodeAuthentication<
-            IAggregateAuthenticationRequest,
+            IAggregateNodeAdmission,
             IVerifiedAggregateAdmission
           >({
             identity: definition.identity,
-            verify: async (admission, signal) => {
+            verify: async (credentials, signal) => {
+              const { admission, renewal } = credentials;
               try {
                 if (admission.aggregateId !== aggregateId) {
                   return { status: 'rejected' };
@@ -649,7 +660,7 @@ export function makeAggregateWorkerRuntime(props: {
                 const ticket = await BrowserRpc.run(
                   aggregateNodeNetwork(
                     request,
-                    admission,
+                    credentials,
                     definition.identity.claims,
                   ).ticketProgram(),
                 );
@@ -657,6 +668,10 @@ export function makeAggregateWorkerRuntime(props: {
                   throw makeZerospinError({
                     code: 'node-authentication-cancelled',
                   });
+                }
+                if (!isEqual(ticket.claims.projection, claims.projection)) {
+                  // Another view needs an authenticated snapshot before it can resume.
+                  return { status: 'rejected' };
                 }
                 const verified = await makeAggregateNodeDefinition(
                   request,
@@ -669,6 +684,7 @@ export function makeAggregateWorkerRuntime(props: {
                     admission,
                     identity: verified.identity,
                     ticket: ticket.ticket,
+                    renewal,
                     developmentHistory: localDevelopmentHistory(
                       request.apiUrl,
                       ticket,
@@ -775,7 +791,6 @@ export function makeAggregateWorkerRuntime(props: {
                 },
                 { verifiedHistoryId: selectedStorage?.id },
               );
-              const { admission } = authenticated;
               const selected = await aggregateSessionDiscovery.resolveDatabase(
                 storageSessionKey,
                 revision,
@@ -831,7 +846,7 @@ export function makeAggregateWorkerRuntime(props: {
                   }
                 }
                 const replacement = await readReplacement(
-                  admission,
+                  authenticated,
                   lifetime.signal,
                   retainedNodeId ?? null,
                 );
@@ -896,7 +911,7 @@ export function makeAggregateWorkerRuntime(props: {
                   await synchronization.stop();
                   assertRecovering();
                   const fresh = await readReplacement(
-                    admission,
+                    authenticated,
                     lifetime.signal,
                   );
                   if (fresh.environment !== 'production') throw repairFailure;
@@ -1089,7 +1104,7 @@ export function makeAggregateWorkerRuntime(props: {
               if (closing || signal.aborted || started !== generation) {
                 throw makeZerospinError({ code: 'node-signed-out' });
               }
-              return getAdmission();
+              return { admission: await getAdmission(), renewal };
             }),
           );
         }
@@ -1158,9 +1173,8 @@ export function makeAggregateWorkerRuntime(props: {
               !hasAggregateNodeCheckpoint(attachedSnapshot.metadata) &&
               attachedSnapshot.nodeIndex === 0 &&
               attachedSnapshot.pushIndex === 0;
-            const { admission } = verified;
             const registration = await awaitConnectionStep(
-              aggregateNodeNetwork(request, admission, claims).register(
+              aggregateNodeNetwork(request, verified, claims).register(
                 attachedSnapshot.metadata.nodeId,
                 canCreateRegistration,
                 verified.developmentHistory?.id,
@@ -1182,7 +1196,7 @@ export function makeAggregateWorkerRuntime(props: {
           }
           if (!hasAggregateNodeCheckpoint(attachedSnapshot.metadata)) {
             const fresh = await readReplacement(
-              verified.admission,
+              verified,
               signal,
               null,
               attachedSnapshot.metadata.nodeId,
@@ -1354,7 +1368,7 @@ export function makeAggregateWorkerRuntime(props: {
                   BrowserRpc.run(
                     aggregateNodeNetwork(
                       request,
-                      admission,
+                      { admission, renewal },
                       claims,
                     ).ticketProgram(),
                   ),

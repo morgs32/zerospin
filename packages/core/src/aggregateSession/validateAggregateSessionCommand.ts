@@ -4,7 +4,6 @@ import * as Effect from 'effect/Effect';
 
 import type { IInferFailure } from '../contracts/types.ts';
 import { rehearse } from '../drizzle/make/makeTx.ts';
-import type { IInferPayloadInput } from '../models/types.ts';
 import { MonotonicFactory } from '../services/MonotonicFactory.ts';
 import { runSessionPreflight } from '../sessionExecution/runSessionPreflight.ts';
 
@@ -14,6 +13,7 @@ import {
   aggregateSessionUnavailable,
   makeSessionResult,
 } from './makeSessionResult.ts';
+import type { IAggregateSessionPayload } from './sessionIdentityBindings.ts';
 import type {
   IAggregateSession,
   IAggregateSessionDefinition,
@@ -26,7 +26,7 @@ export function validateAggregateSessionCommand<
 >(props: {
   session: IAggregateSession<DEFINITION, SERVICES>;
   contractName: NAME;
-  payload: IInferPayloadInput<
+  payload: IAggregateSessionPayload<
     NonNullable<
       DEFINITION['contracts'][NAME]['__payloads']
     >[DEFINITION['contracts'][NAME]['version']]

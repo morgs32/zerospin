@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { aggregateActorVersionChainNameUtils } from '../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
+import { aggregateProjectionIdentity } from '../../aggregateProjection/aggregateProjectionIdentity.js';
 import { isLocalRelease } from '../../ownerOperations/bindReleaseRepoNamespace.js';
 import { setOwnerReleaseHeader } from '../../ownerOperations/ownerReleaseFetch.js';
 import { serviceActorVersionChainNameUtils } from '../../ServiceActorVersionChain/serviceActorVersionChainName.js';
@@ -64,7 +65,7 @@ export const forwardSessionSocket = Effect.fn(
         aggregateVersion: admission.aggregateVersion,
         actorName: admission.aggregateSessionLock.origin.actorName,
         actorVersion: admission.aggregateSessionLock.origin.actorVersion,
-        userId: admission.claims.userId,
+        userId: aggregateProjectionIdentity(admission.claims),
       });
   if (service) {
     headers.set('x-zerospin-service-name', admission.serviceName);

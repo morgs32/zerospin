@@ -15,6 +15,7 @@ import {
 } from './selectDevelopmentStorage.ts';
 
 const SessionDiscoveryEntry = Schema.Struct({
+  localAccountId: Schema.optionalKey(Schema.NonEmptyString),
   reference: Schema.String,
   storageGeneration: Schema.optionalKey(Schema.Int),
   claims: Schema.Record(Schema.String, Schema.Unknown),
@@ -69,10 +70,14 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
             throw makeZerospinError('node-offline-identity-missing');
           }
           const entry = await checkReference(tx, key);
-          if (entry.claims.userId !== selection.userId) {
+          if (
+            (entries === 'aggregates'
+              ? (entry.localAccountId ?? entry.claims.userId)
+              : entry.claims.userId) !== selection.userId
+          ) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
-          return entry;
+          return { ...entry, key };
         },
       );
     },
@@ -143,6 +148,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
       revision: number,
       proof?: IDevelopmentHistory,
       validateStorage?: (tx: IDBTransaction) => Promise<number>,
+      localAccountId?: string,
     ) {
       return discoveryTransaction(
         ['user', 'references', entries],
@@ -150,7 +156,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
         async tx => {
           const selection = await readUserSelection(tx);
           assertSelectedRevision(selection, revision);
-          if (selection.userId !== claims.userId) {
+          if (selection.userId !== (localAccountId ?? claims.userId)) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
           const storageGeneration = await validateStorage?.(tx);
@@ -165,6 +171,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
               reference,
               claims,
               developmentStorage,
+              ...(localAccountId === undefined ? {} : { localAccountId }),
               ...(storageGeneration === undefined ? {} : { storageGeneration }),
             },
             key,

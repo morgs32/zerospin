@@ -1,5 +1,6 @@
 import * as Schema from 'effect/Schema';
 
+import { isIdentityField } from './makeIdentity.ts';
 import type { IClaimsSchema } from './types.ts';
 
 export const AuthenticationPolicySchema = Schema.Struct({
@@ -18,5 +19,17 @@ export const AuthenticationPolicySchema = Schema.Struct({
   authenticate: Schema.declare(
     (value: unknown): value is (...args: never[]) => unknown =>
       typeof value === 'function',
+  ),
+});
+
+export const AggregateAuthenticationPolicySchema = Schema.Struct({
+  ...AuthenticationPolicySchema.fields,
+  identity: Schema.optionalKey(
+    Schema.Record(
+      Schema.NonEmptyString,
+      Schema.declare(isIdentityField, {
+        expected: 'An identity field from makeIdentity',
+      }),
+    ).check(Schema.isMinProperties(1)),
   ),
 });

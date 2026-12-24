@@ -116,7 +116,8 @@ export function upgradeAggregateContractRelease<
             : CLAIMS['Type'],
           { aggregateId: string }
         >,
-        NoInfer<Omit<C['operations'], keyof OPERATIONS> & OPERATIONS>
+        NoInfer<Omit<C['operations'], keyof OPERATIONS> & OPERATIONS>,
+        IPatchedPayload<C['payload'], PATCH>
       >,
     ) => PROGRAM &
       NoInfer<

@@ -20,6 +20,7 @@ export const AggregateSessionLockSchema = Schema.Struct({
     Schema.String,
     Schema.Struct({
       commandName: Schema.String,
+      protectedKeys: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
       version: VersionSchema,
     }),
   ),

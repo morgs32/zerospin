@@ -572,12 +572,21 @@ export class AggregateVersionRepo
   }
 
   /** Pull one fixed finalized prefix before evaluating access, without forcing pending originals. */
-  async checkSessionAccess(props: { actorName: string; userId: string }) {
+  async checkSessionAccess(
+    props: Parameters<IAggregateVersionRepo['checkSessionAccess']>[0],
+  ) {
     const subject = Schema.decodeUnknownResult(
-      Schema.Struct({
-        actorName: Schema.NonEmptyString,
-        userId: Schema.NonEmptyString,
-      }),
+      Schema.Union([
+        Schema.Struct({
+          actorName: Schema.NonEmptyString,
+          userId: Schema.NonEmptyString,
+        }),
+        Schema.Struct({
+          actorName: Schema.NonEmptyString,
+          sessionName: Schema.NonEmptyString,
+          claims: Schema.Record(Schema.String, Schema.Unknown),
+        }),
+      ]),
     )(props, { onExcessProperty: 'error' });
     if (subject._tag === 'Failure') {
       return authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -620,9 +629,10 @@ export class AggregateVersionRepo
     const actor =
       this.#getRelease().actors[aggregateSessionLock.origin.actorName];
     // A protected authorizer can read local membership before issuing its own commands.
-    const prepare = actor?.sessionAccess
-      ? prepareSessionAccess({ repo: this, key: this.key })
-      : Effect.void;
+    const prepare =
+      actor?.sessionAccess || actor?.authentication.identity
+        ? prepareSessionAccess({ repo: this, key: this.key })
+        : Effect.void;
     return this.#pinnedReads.run('authorizeAggregateSession', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         prepare.pipe(

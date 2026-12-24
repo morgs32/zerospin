@@ -29,8 +29,9 @@ import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 const discovery = makeSessionDiscovery('aggregates');
 // Cleanup needs ownership even if the stored development history cannot be read.
 const DiscoveryOwner = Schema.Struct({
+  localAccountId: Schema.optionalKey(Schema.NonEmptyString),
   reference: Schema.String,
-  claims: Schema.Struct({ userId: Schema.String }),
+  claims: Schema.Record(Schema.String, Schema.Unknown),
 });
 const Storage = Schema.Struct({
   generation: Schema.Int,
@@ -140,7 +141,7 @@ async function unlinkAggregateNodes(
       if (
         decoded._tag === 'Some' &&
         decoded.value.reference === reference &&
-        decoded.value.claims.userId === userId
+        (decoded.value.localAccountId ?? decoded.value.claims.userId) === userId
       ) {
         if (!Schema.is(AggregateStorageKey)(row.primaryKey)) {
           reject(makeZerospinError('node-discovery-incomplete'));
@@ -389,7 +390,7 @@ export const aggregateSessionDiscovery = {
         assertSelectedRevision(selected, subject.revision);
         if (
           selected.userId !== subject.userId ||
-          claims.userId !== subject.userId
+          (subject.request.localAccountId ?? claims.userId) !== subject.userId
         ) {
           throw makeZerospinError('node-authentication-identity-mismatch');
         }
@@ -401,7 +402,14 @@ export const aggregateSessionDiscovery = {
         const store = tx.objectStore('aggregates');
         if ((await readDiscoveryValue(store, key)) === undefined) {
           store.put(
-            { reference, claims, storageGeneration: subject.storageGeneration },
+            {
+              reference,
+              claims,
+              storageGeneration: subject.storageGeneration,
+              ...(subject.request.localAccountId === undefined
+                ? {}
+                : { localAccountId: subject.request.localAccountId }),
+            },
             key,
           );
         }
@@ -435,10 +443,11 @@ export const aggregateSessionDiscovery = {
       request,
       aggregateId,
     );
-    if (typeof claims.userId !== 'string') {
+    const userId = request.localAccountId ?? claims.userId;
+    if (typeof userId !== 'string') {
       throw makeZerospinError('node-authentication-identity-mismatch');
     }
-    const scope = aggregateStorageLock(reference, claims.userId);
+    const scope = aggregateStorageLock(reference, userId);
     await discovery.remember(
       reference,
       await sessionKey(definition.identity),
@@ -447,6 +456,7 @@ export const aggregateSessionDiscovery = {
       proof,
       async tx =>
         (await assertStorage(tx, scope, storageGeneration)).generation,
+      request.localAccountId,
     );
   },
 };

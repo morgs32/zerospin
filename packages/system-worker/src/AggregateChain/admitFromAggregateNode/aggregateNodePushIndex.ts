@@ -1,10 +1,10 @@
 import type { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import { isEqual } from 'es-toolkit';
 
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { readAdmittedAggregateCommand } from '../readAdmittedAggregateCommand.js';
@@ -37,7 +37,7 @@ export const readAggregateNodeProducer = Effect.fn('readAggregateNodeProducer')(
         saved.sessionName !== command.sessionName ||
         saved.actorName !== command.actorName ||
         saved.actorVersion !== command.actorVersion ||
-        !isEqual(saved.claims, command.claims))
+        !sameSessionIdentity(saved.claims, command.claims))
     ) {
       return yield* makeZerospinError('node-admission-identity-mismatch');
     }

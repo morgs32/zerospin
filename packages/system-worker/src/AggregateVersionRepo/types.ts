@@ -1,5 +1,6 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
+import type { IIdentityBindings } from '@zerospin/core/identity/IdentityBindingsSchema';
 import type {
   IReadQuery,
   IReadQueryResult,
@@ -93,17 +94,26 @@ export interface IAggregateVersionRepo {
   getRepoTableRows(props: {
     tableName: string;
   }): Promise<IRpcEnvelope<IRepoTableData, IZerospinErrorJson>>;
-  checkSessionAccess(props: {
-    actorName: string;
-    userId: string;
-  }): Promise<IRpcEnvelope<number | null, IZerospinErrorJson>>;
+  checkSessionAccess(
+    props:
+      | { actorName: string; userId: string }
+      | {
+          actorName: string;
+          claims: Readonly<Record<string, unknown>>;
+          sessionName: string;
+        },
+  ): Promise<IRpcEnvelope<number | null, IZerospinErrorJson>>;
   authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
     aggregateSessionLock: IAggregateSessionLock;
   }): Promise<
     IRpcEnvelope<
-      { aggregateSessionLock: IAggregateSessionLock; sessionAccess: boolean },
+      {
+        aggregateSessionLock: IAggregateSessionLock;
+        sessionAccess: boolean;
+        identityBindings?: IIdentityBindings;
+      },
       IZerospinErrorJson
     >
   >;

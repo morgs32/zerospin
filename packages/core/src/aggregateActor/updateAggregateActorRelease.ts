@@ -3,8 +3,8 @@ import * as Schema from 'effect/Schema';
 
 import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
+import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type {
-  IAggregateActorClaimsSchema,
   IAggregateAuthentication,
   IClaimsSchema,
   IUpdatedActorClaims,
@@ -20,14 +20,23 @@ import {
   AggregateActorReleaseSchema,
   constructAggregateActorRelease,
   type IAggregateActorRelease,
+  type IAuthorizationClaims,
   type IValidActorContracts,
 } from './make/makeAggregateActorRelease/makeAggregateActorRelease.ts';
 import type {
   IAggregateActorAuthorization,
+  IAggregateActorInitialization,
   IAggregateActorSessionAccess,
   IAnyAggregateActorRelease,
 } from './types.ts';
 
+type IUpdatedIdentity<
+  PREVIOUS extends IAnyAggregateActorRelease,
+  CREDENTIALS,
+  IDENTITY,
+> = [CREDENTIALS] extends [never]
+  ? Required<PREVIOUS['authentication']>['identity']
+  : IDENTITY;
 type IMerge<A, B> = Omit<A, keyof B> & B;
 type ISame<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type IAuthorizeRequirements<
@@ -42,6 +51,7 @@ const ChangesSchema = Schema.Struct({
   contracts: Schema.optionalKey(Schema.Unknown),
   sessionAccess: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
+  initialize: Schema.optionalKey(Schema.Unknown),
 });
 
 function merge<A extends object, B extends object>(
@@ -65,12 +75,18 @@ export function updateAggregateActorRelease<
   AUTHORIZE_REQUIREMENTS = never,
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const DEPENDENCIES extends IAggregateApiDependencies = {},
+  const IDENTITY extends IIdentityShape | undefined = undefined,
   const CHANGES extends object = {},
 >(
   previous: PREVIOUS,
   changes: CHANGES & {
     version: VERSION;
-    authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA>;
+    authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA, IDENTITY>;
+    initialize?: IAggregateActorInitialization<
+      IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>['Type'],
+      DB['models'],
+      IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
+    >;
     db?: DB;
     exposedModels?: MODELS;
     selections?: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
@@ -78,11 +94,13 @@ export function updateAggregateActorRelease<
     sessionAccess?: IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>;
     authorize?: AUTHORIZE &
       IAggregateActorAuthorization<
-        IAggregateActorClaimsSchema<
-          IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
-        >['Type'],
+        IAuthorizationClaims<
+          IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
+          IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
+        >,
         AUTHORIZE_REQUIREMENTS,
-        DB['models']
+        DB['models'],
+        IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
       >;
   } & (ISame<DB, PREVIOUS['db']> extends true ? unknown : { db: DB }) &
     (ISame<MODELS, PREVIOUS['exposedModels']> extends true
@@ -100,9 +118,10 @@ export function updateAggregateActorRelease<
     (IMerge<PREVIOUS['contracts'], CONTRACTS> extends IValidActorContracts<
       IMerge<PREVIOUS['contracts'], CONTRACTS>,
       MODELS,
-      IAggregateActorClaimsSchema<
-        IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
-      >['Type']
+      IAuthorizationClaims<
+        IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
+        IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
+      >
     >
       ? unknown
       : { contracts: never }),
@@ -121,6 +140,7 @@ export function updateAggregateActorRelease<
   'sessionAccess' extends keyof CHANGES
     ? DEPENDENCIES
     : NonNullable<NonNullable<PREVIOUS['sessionAccess']>['aggregateApis']>,
+  IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>,
   AUTHORIZE
 >;
 export function updateAggregateActorRelease(
@@ -141,6 +161,7 @@ export function updateAggregateActorRelease(
       authentication: actor.authentication,
       ...(actor.sessionAccess ? { sessionAccess: actor.sessionAccess } : {}),
       authorize: actor.authorize,
+      ...(actor.initialize ? { initialize: actor.initialize } : {}),
       ...fields,
       selections: merge(
         actor.selections,

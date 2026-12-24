@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
+import { isIdentityField } from '../identity/makeIdentity.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import type {
@@ -13,10 +14,9 @@ import type {
 } from './operationDefinition.ts';
 import { validateContractResult } from './resultCodec.ts';
 import type {
-  IContractFailure,
   IContractInput,
   IContractOutput,
-  IContractProgramInput,
+  IContractProgram,
   IContractRelease,
 } from './types.ts';
 
@@ -55,6 +55,7 @@ export const runContractProgram = Effect.fn('runContractProgram')(
   function* (props: {
     contract: Pick<
       IContractRelease,
+      | 'payload'
       | 'commandName'
       | 'version'
       | 'failures'
@@ -62,9 +63,7 @@ export const runContractProgram = Effect.fn('runContractProgram')(
       | 'operationsSchema'
       | 'result'
     >;
-    program: (
-      input: IContractProgramInput<IContractInput>,
-    ) => Effect.Effect<unknown, IContractFailure, unknown>;
+    program: IContractProgram;
     input: IContractInput;
   }) {
     const { contract, input, program } = props;
@@ -73,7 +72,16 @@ export const runContractProgram = Effect.fn('runContractProgram')(
     // yielding it contributes nothing.
     const recorded: IContractOutput[] = [];
     const operations = makeRecordingOperations(contract.operations, recorded);
-    const authored = Effect.suspend(() => program({ ...input, operations }));
+    const authored = Effect.suspend(() => {
+      if (
+        input.aggregateId !== undefined &&
+        Object.values(contract.payload).some(isIdentityField)
+      ) {
+        const { aggregateId, db, failures, payload } = input;
+        return program({ aggregateId, db, failures, payload, operations });
+      }
+      return program({ ...input, operations });
+    });
 
     // 2 — A declared failure must match this contract before it can be returned as
     // a business refusal.

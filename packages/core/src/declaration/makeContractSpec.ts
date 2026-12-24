@@ -9,15 +9,20 @@ import {
   readProjectionRequirement,
 } from '../contracts/readProjection.ts';
 import type { IContractRelease, IContractSpec } from '../contracts/types.ts';
+import { protectedKeys } from '../identity/makeIdentity.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
 /** Compile portable Contract facts from the native declaration. */
 export function makeContractSpec(contract: IContractRelease): IContractSpec {
+  const [first, ...rest] = protectedKeys(contract.payload);
   const projectedModels = new Set(Object.keys(contract.models));
   return {
     commandName: contract.commandName,
     version: contract.version,
     payloadShape: encodeShape(contract.payload),
+    ...(first === undefined
+      ? {}
+      : { protectedKeys: [first, ...rest] as const }),
     ...(contract.agentResource === undefined
       ? {}
       : { agentResource: { ...contract.agentResource } }),

@@ -102,7 +102,13 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
       }).pipe(
         Effect.flatMap(spec =>
           requireRegisteredSessionAccess({
-            session: { ...spent, systemId, actorName, actorVersion },
+            session: {
+              ...spent,
+              systemId,
+              actorName,
+              actorVersion,
+              sessionName: spent.aggregateSessionLock.sessionName,
+            },
             spec,
           }),
         ),

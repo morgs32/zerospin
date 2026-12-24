@@ -112,7 +112,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
         }
         const nodeId = local.metadata.nodeId;
         const snapshot = await awaitConnectionStep(
-          aggregateNodeNetwork(request, admission, claims).snapshot(nodeId),
+          aggregateNodeNetwork(request, { admission }, claims).snapshot(nodeId),
           verifySignal,
         );
         if (signal.aborted || verifySignal.aborted) {
@@ -213,7 +213,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
     });
     const network = aggregateNodeNetwork(
       request,
-      verified.admission,
+      verified,
       verified.identity.claims,
     );
     const registration = yield* Effect.tryPromise({

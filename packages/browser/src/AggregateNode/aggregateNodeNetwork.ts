@@ -1,27 +1,31 @@
-import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
-import { getApi } from '@zerospin/core/utils/getApi/getApi';
+import { AggregateSessionOpenProofSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
-import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
 import * as Schedule from 'effect/Schedule';
+import * as Schema from 'effect/Schema';
 
 import { createAggregateSessionWebSocketTicketForAuthentication } from '../createAggregateSessionWebSocketTicket.ts';
 import { fetchAggregateSessionSnapshot } from '../fetchAggregateSessionSnapshot.ts';
+import { getAggregateSessionApi } from '../getAggregateSessionApi.ts';
 import { nodeNetworkProgram, runNodeNetwork } from '../Node/runNodeNetwork.ts';
 import { isLocalNodeEndpoint } from '../Node/selectDevelopmentStorage.ts';
 
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
+import type { IAggregateNodeAdmission } from './verifiedAggregateAdmission.ts';
+
 export const aggregateNodeNetwork = (
   request: IAggregateNodeRequest,
-  authentication: IAggregateAuthenticationRequest,
+  credentials: IAggregateNodeAdmission,
   boundClaims?: Readonly<Record<string, unknown>>,
 ) => {
+  const { admission: authentication, renewal } = credentials;
+  const openProof = renewal?.openProof;
   const common = {
     ...request,
-    getAuthenticationRequest: async () => ({
-      _tag: 'Success' as const,
-      success: authentication,
-    }),
+    aggregateSessionLock: request.lock,
+    authentication,
+    boundClaims,
+    openProof,
   };
   return {
     register: (
@@ -39,27 +43,7 @@ export const aggregateNodeNetwork = (
               'node-authentication-identity-mismatch',
             );
           }
-          const origin = request.lock.origin;
-          const sessionApi = yield* getApi<GatewayApi>(request.apiUrl)(
-            gateway =>
-              gateway
-                .aggregate({
-                  publishableKey: request.publishableKey,
-                  systemName: request.systemName,
-                  name: request.aggregateName,
-                  version: request.aggregateVersion,
-                  actorName: origin.actorName,
-                  actorVersion: origin.actorVersion,
-                })
-                .authenticate(authentication)
-                .openSession({
-                  sessionName: request.sessionName,
-                  aggregateSessionLock: request.lock,
-                  ...(boundClaims === undefined
-                    ? {}
-                    : { expectedClaims: boundClaims }),
-                }),
-          );
+          const sessionApi = yield* getAggregateSessionApi(common);
           return yield* sessionApi.registerNode({
             nodeId,
             create,
@@ -85,10 +69,15 @@ export const aggregateNodeNetwork = (
     snapshot: async (nodeId: string) => {
       const snapshot = await runNodeNetwork(
         fetchAggregateSessionSnapshot({
-          ...common,
+          ...request,
           aggregateSessionLock: request.lock,
+          getAuthenticationRequest: async () => ({
+            _tag: 'Success' as const,
+            success: authentication,
+          }),
           nodeId,
           expectedClaims: boundClaims,
+          openProof,
         }).pipe(
           // Wait for the Actor projection to reach its initial checkpoint.
           Effect.retry({
@@ -116,12 +105,23 @@ export const aggregateNodeNetwork = (
     ticketProgram: (expectedUserId?: string) =>
       nodeNetworkProgram(
         createAggregateSessionWebSocketTicketForAuthentication({
-          ...request,
-          authentication,
-          aggregateSessionLock: request.lock,
-          boundClaims,
+          ...common,
           expectedUserId,
-        }),
+        }).pipe(
+          Effect.tap(ticket => {
+            if (request.localAccountId === undefined) return Effect.void;
+            if (!Schema.is(AggregateSessionOpenProofSchema)(ticket.openProof)) {
+              return Effect.fail(
+                makeZerospinError('session-identity-binding-invalid'),
+              );
+            }
+            // A late response cannot replace a newer proof from this provider.
+            if (renewal && renewal.openProof === openProof) {
+              renewal.openProof = ticket.openProof;
+            }
+            return Effect.void;
+          }),
+        ),
         { endpoint: request.apiUrl, operation: 'createWebSocketTicket' },
       ),
   };

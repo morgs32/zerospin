@@ -563,7 +563,12 @@ const HostRecoveryMessageSchema = Schema.Struct({
   outcomeIndex: Schema.optional(Schema.Number),
   dispositionChainHash: Schema.optional(Schema.String),
   command: Schema.optional(
-    Schema.Struct({ nodeId: Schema.String, pushIndex: Schema.Number }),
+    Schema.Struct({
+      nodeId: Schema.String,
+      pushIndex: Schema.Number,
+      contractVersion: Schema.optional(Schema.Number),
+      payload: Schema.optional(Schema.String),
+    }),
   ),
 });
 export type IHostRecoveryMessage = typeof HostRecoveryMessageSchema.Type;
@@ -944,6 +949,12 @@ export function installHostRecoveryTransport(props: {
             nodeId: message.command.nodeId,
             pushIndex: message.command.pushIndex,
           });
+        }
+        if (
+          label.startsWith('plan283-production-team-expiry-') &&
+          resumes.get(label) === 1
+        ) {
+          return this.close(4001, 'session-access-expired');
         }
         response = reply(message);
         if (

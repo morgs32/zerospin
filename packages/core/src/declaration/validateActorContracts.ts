@@ -1,9 +1,15 @@
+import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import { assertClaimsRequirements } from '../aggregateActor/make/makeAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import { assertReadProjection } from '../contracts/readProjection.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
+import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
+import {
+  protectedKeys,
+  type IIdentityShape,
+} from '../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 import type { IAnyModels } from '../models/types.ts';
 
@@ -63,9 +69,16 @@ export function validateActorContracts(props: {
   actorName: string;
   exposedModels: IAnyModels;
   contracts: IAnyContracts;
-  claimsSchema: IClaimsSchema;
+  claimsSchema: IClaimsSchema | undefined;
+  identityBindings: IIdentityBindings | undefined;
 }): void {
-  const { actorName, exposedModels, contracts, claimsSchema } = props;
+  const {
+    actorName,
+    exposedModels,
+    contracts,
+    claimsSchema,
+    identityBindings,
+  } = props;
   mapValues(contracts, (contract, contractName) => {
     if (contractName !== contract.commandName) {
       throw new Error(
@@ -85,8 +98,52 @@ export function validateActorContracts(props: {
       models: exposedModels,
       context: `Actor ${actorName}`,
     });
+    if (
+      !identityBindings?.[contractName] &&
+      protectedKeys(contract.payload).length
+    ) {
+      throw new Error(
+        `Actor ${actorName} contract ${contractName} requires an authenticated identity`,
+      );
+    }
     if (contract.claims !== undefined) {
-      assertClaimsRequirements(claimsSchema, contract.claims);
+      assertClaimsRequirements(
+        claimsSchema ?? Schema.Struct({}),
+        contract.claims,
+      );
     }
   });
+}
+
+/** Only a shared reference proves that two equally shaped fields mean the same thing. */
+export function compileIdentityBindings(props: {
+  actorName: string;
+  contracts: IAnyContracts;
+  identity: IIdentityShape;
+}): IIdentityBindings {
+  const { actorName, contracts, identity } = props;
+  const sources = Object.keys(identity);
+  const grants: Record<string, IIdentityBindings[string]> = {};
+  mapValues(contracts, (contract, name) => {
+    const keys = protectedKeys(contract.payload);
+    if (!keys.length) return;
+    const bindings: Record<string, string> = {};
+    for (const key of keys) {
+      const matches = sources.filter(
+        source => identity[source] === contract.payload[key],
+      );
+      const [source] = matches;
+      if (source === undefined || matches.length !== 1) {
+        throw new Error(
+          `Actor ${actorName} contract ${name}@${contract.version} field ${key} requires exactly one identity source`,
+        );
+      }
+      bindings[key] = source;
+    }
+    grants[name] = Object.freeze({
+      contractVersion: contract.version,
+      identityBindings: Object.freeze(bindings),
+    });
+  });
+  return Object.freeze(grants);
 }

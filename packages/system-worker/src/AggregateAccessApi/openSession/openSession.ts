@@ -1,11 +1,11 @@
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as SchemaIssue from 'effect/SchemaIssue';
-import { isEqual } from 'es-toolkit';
 
 import { requireSessionAccess } from '../../AggregateChain/sessionAccess.js';
 import { AggregateSessionApi } from '../../AggregateSessionApi/AggregateSessionApi.js';
@@ -66,8 +66,10 @@ export const openSession = rpcMethod({
     const access = yield* Initialized;
     const { claims, actorName, actorVersion } = access;
     if (
-      (expectedUserId !== undefined && expectedUserId !== claims.userId) ||
-      (expectedClaims !== undefined && !isEqual(expectedClaims, claims))
+      (expectedUserId !== undefined &&
+        (!('userId' in claims) || expectedUserId !== claims.userId)) ||
+      (expectedClaims !== undefined &&
+        !sameSessionIdentity(expectedClaims, claims))
     ) {
       return yield* makeZerospinError({
         code: 'session-claims-mismatch',
@@ -116,13 +118,15 @@ export const openSession = rpcMethod({
       aggregateName: access.aggregateName,
       aggregateVersion: access.aggregateVersion,
       actorName,
-      claims,
+      claims: sessionSpec.identityBindings
+        ? { ...claims, identityBindings: sessionSpec.identityBindings }
+        : claims,
       sessionAccess: sessionSpec.sessionAccess,
       actorVersion,
       aggregateSessionLock: sessionSpec.aggregateSessionLock,
       sessionName,
     };
-    yield* requireSessionAccess(session);
+    if (!sessionSpec.identityBindings) yield* requireSessionAccess(session);
     return session;
   },
   {

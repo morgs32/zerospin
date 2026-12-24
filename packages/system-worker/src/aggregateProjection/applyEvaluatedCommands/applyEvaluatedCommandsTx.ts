@@ -2,6 +2,7 @@ import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import { sessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
@@ -120,13 +121,17 @@ export const applyEvaluatedCommandsTx = makeTx(
       evaluatedCommand.aggregateVersion === key.aggregateVersion &&
       evaluatedCommand.actorName === key.actorName &&
       evaluatedCommand.actorVersion === key.actorVersion &&
-      evaluatedCommand.claims.userId === key.userId &&
+      // A role can change the selected rows. Keep the stable recipient so
+      // each attachment can recover only its own progress across views.
+      (aggregateRelease.actors[key.actorName]?.authentication.identity !==
+        undefined ||
+        evaluatedCommand.claims.userId === key.userId) &&
       evaluatedCommand.claims.aggregateId === key.aggregateId
         ? {
             nodeId: evaluatedCommand.nodeId,
             pushIndex: evaluatedCommand.pushIndex,
             sessionName: evaluatedCommand.sessionName,
-            claims: evaluatedCommand.claims,
+            claims: sessionIdentity(evaluatedCommand.claims),
             failure:
               outcome.result._tag === 'Failure' ? outcome.result.failure : null,
           }

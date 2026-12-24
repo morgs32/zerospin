@@ -1,11 +1,11 @@
 import { AggregateExposedCommandSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import type { IAggregateExposedCommand } from '@zerospin/core/aggregateSession/types';
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual } from 'es-toolkit';
 
 import type { AggregateActorHistory } from '../../AggregateActorVersionChain/AggregateActorHistory.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
@@ -170,7 +170,8 @@ function readBrowserCommandPage<E>(
           resolution.sessionName === definition.name &&
           definition.actorName === key.actorName &&
           definition.actorVersion === key.actorVersion &&
-          isEqual(resolution.claims, definition.claims);
+          definition.claims !== undefined &&
+          sameSessionIdentity(resolution.claims, definition.claims);
         if (row.aggregateIndex <= afterAggregateIndex && !ownsCompletion) {
           continue;
         }

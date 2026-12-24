@@ -7,22 +7,24 @@ import {
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
+import { authorizeIdentityActor } from '../../aggregateActor/authorizeIdentityActor.ts';
 import { checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
 import { resolveAggregateAuthorizationCommand } from '../../aggregateActor/resolveAggregateAuthorizationCommand.ts';
+import { SessionAccessDenied } from '../../aggregateActor/SessionAccessDenied.ts';
+import { validateAggregateSessionPayload } from '../../aggregateSession/prepareAggregateSessionCommand.ts';
+import type { IAggregateSessionPayload } from '../../aggregateSession/sessionIdentityBindings.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import type { IAggregateContracts, ICommand } from '../../contracts/types.ts';
-import { validateCurrentPayload } from '../../contracts/validatePayload.ts';
 import { validateActorContracts } from '../../declaration/validateActorContracts.ts';
 import type { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import { runAuthoredCallback } from '../../execution/runAuthoredCallback.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
-import type { IInferPayloadInput } from '../../models/types.ts';
 import { MonotonicFactory } from '../../services/MonotonicFactory.ts';
 import type { ISystem } from '../../system/types.ts';
 import { coreAbbreviations } from '../../utils/coreAbbreviations.ts';
@@ -93,7 +95,10 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
         actorName,
         contracts,
         exposedModels: models,
-        claimsSchema: definition.claimsSchema,
+        claimsSchema: actor.authentication.identity
+          ? actor.authentication.claimsSchema
+          : definition.claimsSchema,
+        identityBindings: actor.identityBindings,
       });
       return Object.freeze({ ...contracts });
     },
@@ -170,48 +175,97 @@ export const openHarnessAggregateSession = Effect.fn(
 
   const owner = { aggregateName, aggregateVersion, aggregateId };
   const store = yield* stores.forAggregate(owner);
-  yield* provideReleaseLayer(
-    release,
-    runAuthoredCallback({
-      code: 'aggregate-authorization-failed',
-      program: Effect.suspend(() =>
-        actor.authorize({
-          aggregateId,
-          sessionName,
-          claims: actorClaims,
-          db: makeContractReadDb({ db: store.db, models: release.models }),
-          executeCommand: Effect.fn(
-            'systemHarness.authorization.executeCommand',
-          )(function* (command: Omit<ICommand, 'id'>) {
-            const requested = yield* resolveAggregateAuthorizationCommand({
-              aggregateRelease: release,
-              requested: command,
-            });
-            const execution = yield* executor.execute({
-              ...requested.command,
-              ...owner,
-              kind: 'system',
-              id: executor.assignCommandId(owner),
-            });
-            return execution.outcome;
-          }),
-        }),
-      ),
-    }),
-  );
+  const context = yield* Effect.context<unknown>();
+  const db = makeContractReadDb({ db: store.db, models: release.models });
+  const executeCommand = Effect.fn(
+    'systemHarness.authorization.executeCommand',
+  )(function* (command: Omit<ICommand, 'id'>) {
+    const requested = yield* resolveAggregateAuthorizationCommand({
+      aggregateRelease: release,
+      requested: command,
+    });
+    const execution = yield* executor.execute({
+      ...requested.command,
+      ...owner,
+      kind: 'system',
+      id: executor.assignCommandId(owner),
+    });
+    return execution.outcome;
+  });
 
   let access;
-  if (actor.sessionAccess) {
-    access = checkAggregateSessionAccess({
-      sessionAccess: actor.sessionAccess,
-      userId: actorClaims.userId,
-      aggregateId,
-      db: makeContractReadDb({ db: store.db, models: release.models }),
-      readAggregateApi,
-    });
-    if (!(yield* access)) {
-      return yield* makeZerospinError('session-access-revoked');
+  if (actor.authentication.identity) {
+    if (
+      !actor.identityBindings ||
+      !isEqual(
+        pick(actor.identityBindings, Object.keys(contracts)),
+        actorClaims.identityBindings,
+      )
+    ) {
+      return yield* makeZerospinError('session-identity-binding-invalid');
     }
+    access = authorizeIdentityActor({
+      aggregateRelease: release,
+      actor,
+      aggregateId,
+      sessionName,
+      db: store.db,
+      facts: actorClaims,
+      provideLayer: provideReleaseLayer,
+    }).pipe(Effect.provide(context));
+  } else {
+    yield* provideReleaseLayer(
+      release,
+      runAuthoredCallback({
+        code: 'aggregate-authorization-failed',
+        program: Effect.suspend(() =>
+          actor.authorize({
+            aggregateId,
+            sessionName,
+            claims: actorClaims,
+            db,
+            executeCommand,
+          }),
+        ),
+      }).pipe(
+        Effect.mapError(error =>
+          error instanceof SessionAccessDenied
+            ? makeZerospinError('session-access-revoked')
+            : error,
+        ),
+      ),
+    );
+    if (actor.sessionAccess) {
+      if (typeof actorClaims.userId !== 'string') {
+        return yield* makeZerospinError('authorization-claims-invalid');
+      }
+      access = checkAggregateSessionAccess({
+        sessionAccess: actor.sessionAccess,
+        userId: actorClaims.userId,
+        aggregateId,
+        db,
+        readAggregateApi,
+      });
+    }
+  }
+  if (access && !(yield* access)) {
+    return yield* makeZerospinError('session-access-revoked');
+  }
+  const { initialize } = actor;
+  if (initialize) {
+    yield* runAuthoredCallback({
+      code: 'aggregate-initialization-failed',
+      program: Effect.suspend(() =>
+        initialize({
+          aggregateId,
+          sessionName,
+          db,
+          executeCommand,
+          identity: actorClaims.identity,
+          claims: actorClaims.claims,
+        }),
+      ),
+    });
   }
   const nextNodeId = yield* MonotonicFactory;
   const actorCommandFields = {
@@ -222,7 +276,6 @@ export const openHarnessAggregateSession = Effect.fn(
     claims: encodedClaims,
     nodeId: `${coreAbbreviations.node}_${yield* nextNodeId()}`,
   };
-  const context = yield* Effect.context<unknown>();
   return {
     [admitted]: {
       actorCommandFields,
@@ -242,7 +295,7 @@ export function executeAggregateSessionCommand<
   props: { session: IHarnessAggregateSession<CONTRACTS> } & {
     [NAME in keyof NoInfer<CONTRACTS> & string]: {
       contractName: NAME;
-      payload: IInferPayloadInput<
+      payload: IAggregateSessionPayload<
         NonNullable<CONTRACTS[NAME]['__payloads']>[CONTRACTS[NAME]['version']]
       >;
     };
@@ -255,7 +308,11 @@ export function executeAggregateSessionCommand<
     if (!Object.hasOwn(binding.contracts, contractName) || !contract) {
       return yield* makeZerospinError('system-harness-command-forbidden');
     }
-    const decoded = yield* validateCurrentPayload(contract, payload);
+    const decoded = yield* validateAggregateSessionPayload({
+      contract,
+      payload,
+      encodedClaims: binding.actorCommandFields.claims,
+    });
     const { access } = binding;
     if (access && !(yield* access)) {
       return yield* makeZerospinError('session-access-revoked');

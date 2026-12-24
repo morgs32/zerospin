@@ -26,7 +26,7 @@ export const checkSessionAccess = Effect.fn(
 )(function* (
   props: IMaterialization & {
     db: IDb;
-    subject: { actorName: string; userId: string };
+    subject: Parameters<ReturnType<typeof makeSessionAccessCheck>>[0];
     evaluate: ReturnType<typeof makeSessionAccessCheck>;
   },
 ) {

@@ -67,6 +67,12 @@ export function makeInitializedAggregateSession<
     ) {
       return yield* makeZerospinError('session-actor-mismatch');
     }
+    if (
+      admitted.claims.aggregateId !== undefined &&
+      admitted.claims.aggregateId !== admitted.aggregateId
+    ) {
+      return yield* makeZerospinError('session-aggregate-selection-mismatch');
+    }
     const claims = structuredClone(admitted.claims);
     const encodedClaims = yield* Schema.encodeEffect(
       sessionDefinition.claimsSchema,

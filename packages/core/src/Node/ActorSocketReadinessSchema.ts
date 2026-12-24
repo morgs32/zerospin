@@ -11,6 +11,7 @@ export const ActorSocketReadinessSchema = Schema.Union([
 
 /** A confirmed revocation retires the session. A failed check leaves it retryable. */
 export const actorSocketAccessCodes = {
+  'session-access-expired': 4001,
   'session-access-revoked': 4003,
   'session-access-unavailable': 1011,
 } as const;

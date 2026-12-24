@@ -17,6 +17,7 @@ import {
 import {
   ActorSpecSchema,
   checkExtensionSources,
+  checkIdentityBindings,
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
@@ -223,6 +224,14 @@ function validateOwner(
           `Actor ${ownerName}.${actorName}@${version} identity must match its registry`,
         );
       }
+      if (
+        actor.authentication.identity &&
+        !Object.hasOwn(spec.aggregates, ownerName)
+      ) {
+        reject('Identity fields require an Aggregate Actor');
+      }
+      const checked = checkIdentityBindings(actor, owner.contractVersions);
+      if (checked !== true) reject(checked);
       if (actor.sessionAccess) {
         if (!Object.hasOwn(spec.aggregates, ownerName)) {
           reject(

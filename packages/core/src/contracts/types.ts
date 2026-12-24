@@ -11,6 +11,7 @@ import {
 } from '@zerospin/shapes';
 import type { Effect, Schema } from 'effect';
 
+import type { IIdentityField } from '../identity/makeIdentity.ts';
 import type {
   IInferCommandPayload,
   IInferResource,
@@ -297,11 +298,20 @@ export type IKnownCommand<
 export type IContractProgramInput<
   INPUT,
   OPERATIONS extends IOperationDefinitions = IOperationDefinitions,
-> = INPUT & {
+  PAYLOAD extends IShape = {},
+> = ([Extract<PAYLOAD[keyof PAYLOAD], IIdentityField>] extends [never]
+  ? INPUT
+  : Omit<INPUT, 'claims' | 'kind'>) & {
   readonly operations: IRecordingOperations<
     [OPERATIONS] extends [never] ? Record<never, never> : OPERATIONS
   >;
 };
+// Every program can run with these facts. Only unprotected declarations
+// receive the additional caller context used by their original programs.
+export type IContractProgram = (
+  input: IContractProgramInput<Omit<IContractInput, 'claims' | 'kind'>>,
+) => Effect.Effect<unknown, IContractFailure, unknown>;
+
 /** Decoded arguments retained after the owning workflow resolves a contract. */
 export type IPreparedInvocation<
   CONTRACT extends IContractRelease = IContractRelease,

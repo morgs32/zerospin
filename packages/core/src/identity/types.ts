@@ -1,11 +1,12 @@
 import type { IAnyError } from '@zerospin/error';
-import type { CuidFactory } from '@zerospin/shapes';
+import type { CuidFactory, IInferDecodedRow } from '@zerospin/shapes';
 import type { Effect, Schema } from 'effect';
 
 import type {
   aggregateActorClaimsSchema,
   serviceActorClaimsSchema,
 } from './actorClaimsSchema.ts';
+import type { IIdentityShape } from './makeIdentity.ts';
 
 export type IClaimsSchema = Schema.Struct<
   Readonly<Record<string, Schema.Codec<unknown, unknown>>>
@@ -43,14 +44,22 @@ export type IServiceAuthentication<
 export type IAggregateAuthentication<
   C extends Schema.Codec<unknown, unknown> = Schema.Codec<unknown, unknown>,
   EXTRA extends IClaimsSchema = IClaimsSchema,
+  IDENTITY extends IIdentityShape | undefined = undefined,
 > = Readonly<{
+  identity?: IDENTITY;
   credentialsSchema: C;
   claimsSchema?: EXTRA;
   authenticate(props: {
     aggregateId: string;
     credentials: C['Type'];
   }): Effect.Effect<
-    typeof aggregateActorClaimsSchema.Type & EXTRA['Type'],
+    IDENTITY extends IIdentityShape
+      ? {
+          identity: IInferDecodedRow<IDENTITY>;
+          claims: EXTRA['Type'];
+          expiresAt?: number;
+        }
+      : typeof aggregateActorClaimsSchema.Type & EXTRA['Type'],
     IAnyError,
     CuidFactory
   >;

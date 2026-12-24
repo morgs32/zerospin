@@ -1,4 +1,5 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import {
   actorSocketAccessCodes,
   isActorSocketAccessReason,
@@ -9,7 +10,6 @@ import type { IErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
-import { isEqual } from 'es-toolkit';
 import {
   type Connection,
   type ConnectionContext,
@@ -167,7 +167,7 @@ export class AggregateSessionChain {
           // 3 — Sessions sharing a projection need separate private results.
           const ownsCompletion =
             commandResolution !== null &&
-            isEqual(commandResolution.claims, state.claims) &&
+            sameSessionIdentity(commandResolution.claims, state.claims) &&
             commandResolution.sessionName === state.sessionName &&
             commandResolution.nodeId === state.nodeId;
           const delivered = Effect.runSync(
@@ -215,7 +215,7 @@ export class AggregateSessionChain {
    * which connections may see the new batch.
    *
    * 1. Commit fresh publications.
-   * 2. Check the fixed batch once for this Actor and verified user.
+   * 2. Check the fixed batch under each distinct policy input.
    * 3. Release it only to the same live attachments.
    */
   appendExposedCommands(props: {
@@ -238,28 +238,38 @@ export class AggregateSessionChain {
       }
       if (!connections.length) return;
 
-      // 2 — All sockets here share one release, Actor and verified user.
-      const check = yield* requireProjectionSessionAccess({
-        system: this.system,
-        key: this.key,
-      }).pipe(Effect.exit);
+      // 2 — An identity Actor can have different authority on each attachment.
+      const { aggregateName, aggregateVersion, actorName } = this.key;
+      const actor =
+        this.system.aggregates[aggregateName]?.releases[aggregateVersion]
+          ?.actors[actorName];
+      const groups = actor?.authentication.identity
+        ? connections.map(item => [item])
+        : [connections];
+      for (const group of groups) {
+        const check = yield* requireProjectionSessionAccess({
+          system: this.system,
+          key: this.key,
+          admission: group[0]!.admission,
+        }).pipe(Effect.exit);
 
-      // 3 — An outage closes the affected connections for retry without undoing publication.
-      const reason =
-        check._tag === 'Failure' && check.cause.reasons.length === 1
-          ? check.cause.reasons[0]
-          : undefined;
-      this.broadcast(
-        rows,
-        connections,
-        check._tag === 'Success'
-          ? undefined
-          : reason &&
-              Cause.isFailReason(reason) &&
-              reason.error.code === 'session-access-revoked'
-            ? 'session-access-revoked'
-            : 'session-access-unavailable',
-      );
+        // 3 — An outage affects only this set of connections, never the publication.
+        const reason =
+          check._tag === 'Failure' && check.cause.reasons.length === 1
+            ? check.cause.reasons[0]
+            : undefined;
+        const code =
+          reason && Cause.isFailReason(reason) ? reason.error.code : undefined;
+        this.broadcast(
+          rows,
+          group,
+          check._tag === 'Success'
+            ? undefined
+            : code && isActorSocketAccessReason(code)
+              ? code
+              : 'session-access-unavailable',
+        );
+      }
     });
   }
 

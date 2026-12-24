@@ -3,8 +3,12 @@ import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActor
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { validateAggregateCommand } from '@zerospin/core/contracts/validateAggregateCommand';
+import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+
+import { ProjectionValues } from '../../aggregateProjection/aggregateProjectionIdentity.js';
 
 import type { readAggregateCommandTx } from './readAggregateCommandTx.js';
 import type { resolveAggregateExecution } from './resolveAggregateExecution.js';
@@ -48,7 +52,16 @@ export const evaluateAggregateCommand = makeFn(
           db: tx,
           actor: visibleActor,
           identity: {
-            userId: command.claims.userId,
+            ...(visibleActor.authentication.identity
+              ? yield* Schema.decodeUnknownEffect(ProjectionValues)(
+                  command.claims.projection,
+                ).pipe(
+                  mapParseError({
+                    code: 'command-claims-unsupported',
+                    prefix: 'Invalid retained Actor projection',
+                  }),
+                )
+              : { userId: command.claims.userId }),
             aggregateId: command.aggregateId,
           },
         });

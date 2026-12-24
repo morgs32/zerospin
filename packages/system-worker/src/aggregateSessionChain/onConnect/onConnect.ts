@@ -6,6 +6,7 @@ import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 import type { Connection } from 'partyserver';
 
+import { aggregateProjectionIdentity } from '../../aggregateProjection/aggregateProjectionIdentity.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateSessionConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
@@ -53,7 +54,7 @@ export const onConnect = Effect.fn('AggregateSessionChain.onConnect')(
       )(request.headers.get('x-zerospin-claims')).pipe(Effect.result);
       if (
         Result.isFailure(decodedClaims) ||
-        decodedClaims.success.userId !== key.userId ||
+        aggregateProjectionIdentity(decodedClaims.success) !== key.userId ||
         decodedClaims.success.aggregateId !== key.aggregateId
       ) {
         refuse('session-identity-invalid');

@@ -74,10 +74,12 @@ export function nodeRpcErrorFor<const CODE extends string>(
   };
 }
 export const snapshotFailureCodes = [
+  'session-access-expired',
   'session-access-revoked',
   'session-access-unavailable',
   'actor-initializing',
   'session-claims-mismatch',
+  'session-identity-binding-invalid',
   ...nodeStorageUpgradeFailureCodes,
   'node-read-tables-snapshot-required',
   'node-development-history-mismatch',

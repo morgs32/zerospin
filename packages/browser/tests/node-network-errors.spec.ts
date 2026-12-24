@@ -153,7 +153,10 @@ const closed = (code: number, reason: string) =>
   Object.assign(new Event('close'), { code, reason });
 const unavailable = () => closed(1011, 'session-access-unavailable');
 
-function socketFixture(props: typeof aggregateSocket | typeof serviceSocket) {
+function socketFixture(
+  props: typeof aggregateSocket | typeof serviceSocket,
+  { pushPaused = false } = {},
+) {
   const { Synchronization, indexField } = props;
   const sent: unknown[] = [];
   const checkpoint = { [indexField]: 0, dispositionChainHash: hash };
@@ -226,10 +229,10 @@ function socketFixture(props: typeof aggregateSocket | typeof serviceSocket) {
       metadata,
       outcomeIndex: 0,
     }),
-    nextPush: async () => ({
-      ...command,
-      pushIndex: metadata.admittedThroughPushIndex + 1,
-    }),
+    nextPush: async (manual = false) =>
+      pushPaused && !manual
+        ? null
+        : { ...command, pushIndex: metadata.admittedThroughPushIndex + 1 },
     receiveCommand,
     admitted,
   } as unknown as ConstructorParameters<
@@ -314,7 +317,7 @@ describe('Node network errors', () => {
       network: (apiUrl: string) =>
         aggregateNodeNetwork(
           { ...aggregateRequest, apiUrl },
-          { aggregateId: claims.aggregateId, credentials: {} },
+          { admission: { aggregateId: claims.aggregateId, credentials: {} } },
           claims,
         ),
     },
@@ -550,6 +553,227 @@ describe('Node network errors', () => {
       expect(state.synchronization).toBe('blocked');
       expect(recover).not.toHaveBeenCalled();
       expect(sent).toHaveLength(1);
+    } finally {
+      await driver.stop();
+    }
+  });
+
+  const identityTicket = (expiresAt: number | null) => ({
+    ticket: 'retry',
+    identity: {
+      claims: expiresAt === null ? claims : { ...claims, expiresAt },
+    },
+    renewal: { openProof: { expiresAt, signature: 'team-open' } },
+  });
+  // 1. Interrupt a pending push and fail ticket renewal. 2. Restore the Gateway.
+  it.each([
+    {
+      session: 'timed',
+      retryDelay: 0,
+      expiresAt: 4102444800000,
+      renewed: 4102444860000,
+      disconnect: () => closed(4001, 'session-access-expired'),
+    },
+    {
+      session: 'untimed',
+      retryDelay: 3000,
+      expiresAt: null,
+      renewed: null,
+      disconnect: unavailable,
+    },
+  ])(
+    'retries the $session original when renewal cannot reach the Gateway',
+    async ({ expiresAt, renewed, disconnect, retryDelay }) => {
+      const { driver, TestSocket, authenticate, sent, state } =
+        socketFixture(aggregateSocket);
+      authenticate
+        .mockResolvedValueOnce(identityTicket(expiresAt))
+        .mockRejectedValueOnce(
+          NodeBackendUnreachableError.make({
+            extra: { endpoint: remote, operation: 'createWebSocketTicket' },
+          }),
+        )
+        .mockResolvedValue(identityTicket(renewed));
+      try {
+        await driver.resume();
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        // 1 — An expiry challenge can renew immediately. An outage backs off.
+        TestSocket.current.dispatchEvent(disconnect());
+        await vi.advanceTimersByTimeAsync(retryDelay);
+        expect(state.synchronization).toBe('offline');
+        expect(sent).toHaveLength(1);
+
+        // 2 — Retry the same original after the Gateway recovers.
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(sent).toEqual([sent[0], sent[0]]);
+      } finally {
+        await driver.stop();
+      }
+    },
+  );
+
+  // 1. Time out the push. 2. Deliver the queued expiry challenge after the caller has left.
+  it('renews on a late challenge after the admission timeout', async () => {
+    const { driver, TestSocket, authenticate, sent } =
+      socketFixture(aggregateSocket);
+    authenticate
+      .mockResolvedValueOnce(identityTicket(4102444800000))
+      .mockResolvedValue(identityTicket(4102444860000));
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      // 1 — The push has already stopped waiting for an admission reply.
+      const pushed = expect(driver.push()).rejects.toMatchObject({
+        code: 'node-admission-uncertain',
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await pushed;
+      expect(sent).toHaveLength(1);
+
+      // 2 — The socket must resume the producer even without a waiting push.
+      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(sent).toEqual([sent[0], sent[0]]);
+    } finally {
+      await driver.stop();
+    }
+  });
+
+  // 1. Challenge a manual push while paused. 2. Renew and admit only that position.
+  it('retries the challenged manual push without unpausing delivery', async () => {
+    const { driver, TestSocket, authenticate, sent } = socketFixture(
+      aggregateSocket,
+      { pushPaused: true },
+    );
+    authenticate
+      .mockResolvedValueOnce(identityTicket(4102444800000))
+      .mockResolvedValue(identityTicket(4102444860000));
+
+    // 1 — The caller requests one command. Automatic delivery is paused.
+    try {
+      const pushed = driver.push(true);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
+
+      // 2 — Complete the original request on the renewed socket.
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(sent).toEqual([sent[0], sent[0]]);
+      TestSocket.current.dispatchEvent(
+        frame({
+          type: 'aggregateCommandAdmission',
+          admission: {
+            _tag: 'Admitted',
+            id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+          },
+          pushIndex: 2,
+        }),
+      );
+      expect(await pushed).toEqual({ status: 'pushed' });
+      expect(sent).toHaveLength(2);
+    } finally {
+      await driver.stop();
+    }
+  });
+
+  // 1. Challenge a manual push. 2. Replay its outcome while the next original stays paused.
+  it('leaves the next position paused when replay covers a manual push', async () => {
+    const { driver, TestSocket, authenticate, sent, resume, checkpoint } =
+      socketFixture(aggregateSocket, { pushPaused: true });
+    authenticate
+      .mockResolvedValueOnce(identityTicket(4102444800000))
+      .mockResolvedValue(identityTicket(4102444860000));
+
+    // 1 — Expiry races the reply for position two.
+    try {
+      const pushed = driver.push(true);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      resume.mockImplementationOnce(socket => {
+        socket.dispatchEvent(
+          frame({
+            type: 'commands',
+            commands: [
+              {
+                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+                commandName: original.commandName,
+                pushIndex: 2,
+                aggregateIndex: 1,
+                dispositionChainHash: hash,
+                delta: { upserted: [], deleted: [] },
+                failure: null,
+              },
+            ],
+          }),
+        );
+        socket.dispatchEvent(
+          frame({ type: 'replay-complete', ...checkpoint, outcomeIndex: 0 }),
+        );
+      });
+
+      // 2 — The next eligible manual position is three. It needs its own request.
+      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toHaveLength(1);
+      expect(await pushed).toEqual({ status: 'empty' });
+    } finally {
+      await driver.stop();
+    }
+  });
+
+  // 1. Reconnect with an expired credential. 2. Resume with the original untimed identity.
+  it('can resume an untimed Session after an expired credential', async () => {
+    const { driver, TestSocket, authenticate, sent, state } =
+      socketFixture(aggregateSocket);
+    authenticate
+      .mockResolvedValueOnce(identityTicket(null))
+      .mockRejectedValueOnce(makeZerospinError('session-access-expired'))
+      .mockResolvedValue(identityTicket(null));
+    try {
+      await driver.resume();
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      // 1 — The rejected credential cannot set a deadline on this Session.
+      TestSocket.current.dispatchEvent(unavailable());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(state.synchronization).toBe('offline');
+      expect(authenticate).toHaveBeenCalledTimes(2);
+      expect(sent).toHaveLength(1);
+
+      // 2 — A valid untimed credential can still authorize the original.
+      await driver.resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toEqual([sent[0], sent[0]]);
+    } finally {
+      await driver.stop();
+    }
+  });
+
+  // 1. Repeat the challenged deadline. 2. Explicitly resume with a later one.
+  it('waits for a later deadline after a challenge even when the ticket repeats', async () => {
+    const { driver, TestSocket, authenticate, sent, state } =
+      socketFixture(aggregateSocket);
+    authenticate.mockResolvedValue(identityTicket(4102444800000));
+    try {
+      await driver.resume();
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      // 1 — The deadline looks valid locally but the socket already expired.
+      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(state.synchronization).toBe('offline');
+      expect(authenticate).toHaveBeenCalledTimes(2);
+      expect(sent).toHaveLength(1);
+
+      // 2 — A later ticket permits the original to resume.
+      authenticate.mockResolvedValue(identityTicket(4102444860000));
+      await driver.resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toEqual([sent[0], sent[0]]);
     } finally {
       await driver.stop();
     }

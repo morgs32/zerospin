@@ -1,5 +1,6 @@
-import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
+import { assertAggregateSessionClaims } from '@zerospin/core/identity/sameSessionIdentity';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
+import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
@@ -9,7 +10,10 @@ import { localDevelopmentHistory } from '../Node/selectDevelopmentStorage.ts';
 import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
 
 import { aggregateNodeNetwork } from './aggregateNodeNetwork.ts';
-import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
+import {
+  hasProtectedCommands,
+  type IAggregateNodeRequest,
+} from './aggregateNodeRequest.ts';
 import { aggregateSessionDiscovery } from './aggregateSessionDiscovery.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import type { IAggregateNodeResolution } from './verifiedAggregateAdmission.ts';
@@ -34,20 +38,32 @@ export async function resolveAggregateNode(props: {
     offline,
     signal,
   } = props;
+  if (
+    request.localAccountId !==
+    (hasProtectedCommands(request.lock) ? userId : undefined)
+  ) {
+    throw makeZerospinError('node-authentication-identity-mismatch');
+  }
   if (offline) {
     const entry = await awaitConnectionStep(
       aggregateSessionDiscovery.find(request, aggregateId, revision),
       signal,
     );
-    if (entry.claims.userId !== userId) {
+    if (
+      entry.localAccountId !== request.localAccountId ||
+      (entry.localAccountId ?? entry.claims.userId) !== userId
+    ) {
       throw makeZerospinError('node-authentication-identity-mismatch');
     }
-    assertSessionClaims(boundClaims, entry.claims);
+    assertAggregateSessionClaims(boundClaims, entry.claims);
     const definition = await makeAggregateNodeDefinition(
       request,
       entry.claims,
       aggregateId,
     );
+    if (entry.key !== (await sessionKey(definition.identity))) {
+      throw makeZerospinError('node-offline-identity-missing');
+    }
     return { request, definition, revision, online: false };
   }
   // Provider errors are not evidence that the server is unreachable.
@@ -73,20 +89,28 @@ export async function resolveAggregateNode(props: {
   if (admission.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
   }
-  const network = aggregateNodeNetwork(request, admission, boundClaims);
+  const network = aggregateNodeNetwork(request, { admission }, boundClaims);
   const ticket = await waitForDevelopmentSystem(
     request.apiUrl,
     signal,
-    () => BrowserRpc.run(network.ticketProgram(userId)),
+    () =>
+      BrowserRpc.run(
+        network.ticketProgram(
+          request.localAccountId === undefined ? userId : undefined,
+        ),
+      ),
     { timeoutMs: 10_000 },
   );
   if (ticket.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
   }
-  if (ticket.claims.userId !== userId) {
+  if (
+    request.localAccountId === undefined &&
+    (!('userId' in ticket.claims) || ticket.claims.userId !== userId)
+  ) {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
-  assertSessionClaims(boundClaims, ticket.claims);
+  assertAggregateSessionClaims(boundClaims, ticket.claims);
   const definition = await makeAggregateNodeDefinition(
     request,
     ticket.claims,
@@ -101,6 +125,7 @@ export async function resolveAggregateNode(props: {
     verified: {
       identity: definition.identity,
       admission,
+      renewal: ticket.openProof && { openProof: ticket.openProof },
       environment: ticket.environment,
       developmentHistory: localDevelopmentHistory(request.apiUrl, ticket),
     },

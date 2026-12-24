@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import { aggregateProjectionIdentity } from '../aggregateProjection/aggregateProjectionIdentity.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 
 import { aggregateSessionChainDbConfig } from './aggregateSessionChainDbConfig.js';
@@ -63,7 +64,7 @@ export const readAggregateConnectionCapabilities = Effect.fn(
       onExcessProperty: 'error',
     });
     if (
-      claims.userId !== key.userId ||
+      aggregateProjectionIdentity(claims) !== key.userId ||
       claims.aggregateId !== key.aggregateId
     ) {
       return null;

@@ -3,6 +3,7 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { isIdentitySession } from '../../identity/sameSessionIdentity.ts';
 import type { IContractRelease } from '../types.ts';
 
 export function prepareContractClaims<CONTRACT extends IContractRelease>(
@@ -27,7 +28,9 @@ function prepareClaims(
 ) {
   return contract.claims === undefined
     ? Effect.succeed(claims ?? null)
-    : Schema.decodeUnknownEffect(Schema.toType(contract.claims))(claims).pipe(
+    : Schema.decodeUnknownEffect(Schema.toType(contract.claims))(
+        claims && isIdentitySession(claims) ? claims.claims : claims,
+      ).pipe(
         Effect.updateContext<never, never>(() => Context.empty()),
         mapParseError({
           code: 'contract-claims-invalid',

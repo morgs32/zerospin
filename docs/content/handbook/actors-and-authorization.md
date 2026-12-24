@@ -10,13 +10,13 @@ An actor release describes authentication, identity, selected resources, and exp
 
 An actor declaration supplies `exposedModels` separately from its canonical `db` and row `selections`. Use `makeLimitedModelVersion` for only public top-level attributes, sharing descriptors with the complete server model and retaining model identity/version. Public references bind visible destination schemas; indexes use visible columns. A model without a selection exposes no existing rows. Actor releases govern visibility changes.
 
-Each connected Actor release has one projection per verified `userId` within its owning Aggregate instance or Service release. Declare a second Actor when the same user needs a differently restricted view. Write selections against `makeQueryDbVersion({ models })` and bind the projection's `userId` with Drizzle's `sql.placeholder('userId')`. An Aggregate Actor can also bind its owning `aggregateId`.
+Each connected Actor release using `userId` claims has one projection per verified `userId` within its owning Aggregate instance or Service release. Declare a second Actor when the same user needs a differently restricted view. Write selections against `makeQueryDbVersion({ models })` and bind the projection's `userId` with Drizzle's `sql.placeholder('userId')`. An Aggregate Actor can also bind its owning `aggregateId`.
 
 ## Authenticate credentials on the server
 
 Credentials are the input to authentication; claims are the output. Shopping receives Clerk credentials and verifies them before deriving `userId`. It does not accept a user ID supplied by a browser as proof of identity.
 
-The app selects a user through the connected-user provider and supplies a fresh-credentials callback. The Actor returns verified claims containing `userId`. Aggregate inputs also supply the independently selected `aggregateId`.
+The app selects a user through the connected-user provider and supplies a fresh-credentials callback. A `userId` Actor returns verified claims containing that field. An Aggregate Actor with `authentication.identity` returns the full verified identity, current claims and an optional expiry. Aggregate inputs also supply the independently selected `aggregateId`.
 
 At the Gateway, the browser calls the selected Aggregate Actor in two steps:
 
@@ -31,6 +31,42 @@ const session = await authenticatedActor.openSession({
 ```
 
 Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy. If the Actor declares `sessionAccess`, the Actor also checks current access for the verified user.
+
+For an Aggregate Actor that declares `authentication.identity`,
+`AggregateVersionRepo.authorizeAggregateSession` checks the verified deadline
+before and after the read-only `authorize` policy. If access expires while
+the policy runs, the open stops before `initialize` can provision anything.
+A failed initializer prevents `openSession` from issuing a usable Session.
+Concurrent opens can each run `initialize`. Their System commands need to
+[handle repeated provisioning](#provision-through-an-owner-command-during-authorization).
+
+The first `AggregateSessionApi.createWebSocketTicket()` response includes a
+signed `openProof` for that identity, Aggregate instance and release, Actor,
+Session lock and selected grants. The SharedWorker keeps it with the credential
+provider in memory. Later HTTP batches for registration, snapshots and socket
+tickets call `authenticate` again, then select the Session with
+`renewSession({ sessionName, aggregateSessionLock, expectedClaims, openProof })`.
+`AggregateAccessApi.renewSession` verifies the binding, validates the lock
+against the running release and calls `requireSessionAccess` with the newly
+authenticated claims and expiry. A Session opened with an expiry requires a
+valid deadline on renewal. Once that deadline passes, repeating the same
+credential cannot restore access. Renewal never calls `initialize`.
+
+An idle Session needs no polling. When a push is ready,
+`AggregateNodeSynchronization` checks the ticket deadline. If the deadline
+has passed, it requests fresh credentials before sending. If expiry races
+the push, `AggregateSessionChain` closes the socket with code `4001` and
+reason `session-access-expired`. An idle reader gets the same challenge
+before the next protected batch. The close can reveal that activity occurred.
+After renewal the reader resumes from its previous checkpoint.
+
+A challenge requires a later verified deadline for the same identity. A
+repeated expired credential leaves the Node offline until a new resume
+signal. A temporary outage allows a retry. In both cases the pending command
+keeps its original `nodeId`, `pushIndex` and payload. A fresh admission uses
+the renewed Actor claims. When automatic delivery is paused, a manual
+push retries only its selected position. If replay already covers that
+position, the next command stays paused.
 
 For a Service, `ServiceAccessApi.authorize` passes the session lock, session
 name and verified claims to `ServiceVersionRepo.authorizeServiceSession`.
@@ -197,7 +233,11 @@ An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate
 Agent-only contract. Changing an unrelated owner
 `system` or `external` grant does not change the Actor's selected session lock.
 
-The full claims object binds the authenticated session and private results. Each Actor can declare additional fields in `authentication.claimsSchema` for authorization and commands. Additional claims never partition the projection.
+For `userId` Actors, the full claims object binds the Session and private results.
+Additional fields in `authentication.claimsSchema` can inform authorization
+and commands without partitioning the projection. For Aggregate Actors with
+`authentication.identity`, stable identity binds private work. Only fields
+referenced by selections partition the projection.
 
 Constructors validate declarations and capture selections eagerly. Callbacks and
 caller-owned codecs retain their identity. `makeSystem` validates declaration
@@ -220,7 +260,17 @@ capture their completed selections afresh.
 
 ## Provision through an owner command during authorization
 
-Aggregate `authorize({ claims, aggregateId, sessionName, db, executeCommand })`
+For an Aggregate Actor with `authentication.identity`, `authorize` is read-only.
+Provision in `initialize`, which receives the verified identity, current claims,
+read-only database and `executeCommand` after authorization succeeds.
+For example, two opens can submit separate commands to create a welcome
+message. Give it a stable ID and check existing content in the command
+transaction. An identical retry can succeed with no operations. A different
+message at that ID can produce a conflict. Check `outcome.result` in
+`initialize` and fail the open if provisioning failed.
+
+For a `userId` Aggregate Actor,
+`authorize({ claims, aggregateId, sessionName, db, executeCommand })`
 can read owner models with `yield* db.findFirst(model, options)`, then execute
 a claims-free ordinary command in the bound Aggregate release's explicit
 `system` map. Pass `{ commandName, contractVersion, payload }` using that exact

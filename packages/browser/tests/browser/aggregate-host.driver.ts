@@ -12,6 +12,7 @@ import {
   readConnectedUser,
   selectConnectedUser,
 } from '@zerospin/browser/connectedUser';
+import { makeConnectedAggregateSession } from '@zerospin/browser/makeConnectedAggregateSession';
 import { closeNodeStorageOwner } from '@zerospin/browser/Node/closeNodeStorageOwner';
 import {
   discoveryTransaction,
@@ -29,12 +30,18 @@ import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/st
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
+import { PublishableKey } from '@zerospin/core/services/PublishableKey';
+import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import { stageServiceSessionCommand } from '@zerospin/core/serviceSession/stageServiceSessionCommand';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Layer from 'effect/Layer';
+import * as Redacted from 'effect/Redacted';
 import * as Schema from 'effect/Schema';
 
+import { memberTeamSession } from '../../../system-worker/tests/team-chatroom-identity/memberTeamSession.ts';
+import { moderatorTeamSession } from '../../../system-worker/tests/team-chatroom-identity/moderatorTeamSession.ts';
 import {
   connect,
   inspect,
@@ -62,6 +69,7 @@ import {
 } from '../service-host.browser';
 import * as serviceWorker from '../service-host.worker?sharedworker&url';
 import { makePublicService } from '../service-public.browser';
+import * as teamWorker from '../team-identity.worker?sharedworker&url';
 
 export async function openIsolationTab(previous?: IAggregateHostPrepared) {
   const id = previous?.runId ?? crypto.randomUUID();
@@ -1052,4 +1060,98 @@ export async function checkIdentity() {
   );
   await verifyAggregatePublicDiscovery(prepared, bundledWorker.default);
   return verifyAggregateHostIdentityIsolation(prepared, bundledWorker.default);
+}
+
+export { observeHostRecovery };
+
+/** A fresh browser Session for every step forces restoration through persisted discovery. */
+export async function openTeamChat(
+  actor: 'member' | 'moderator',
+  apiUrl: string,
+  offline: boolean,
+  assertion = 'bob-moderator',
+  account?: string,
+) {
+  const clockChannel = assertion === 'idle' ? crypto.randomUUID() : undefined;
+  const member = actor === 'member';
+  const definition = member ? memberTeamSession : moderatorTeamSession;
+  const userId = account ?? (member ? 'user_alice' : 'user_bob');
+  const { revision } = await selectConnectedUser(userId);
+  const session = makeConnectedAggregateSession({
+    definition,
+    aggregateId: 'red',
+    connectedUser: offline
+      ? { userId, revision }
+      : {
+          userId,
+          revision,
+          getCredentials: () =>
+            assertion === 'unavailable'
+              ? Effect.fail(makeZerospinError('node-credentials-unavailable'))
+              : Effect.succeed(
+                  member ? { token: 'alice-member' } : { assertion },
+                ),
+        },
+    sharedWorkerUrl:
+      teamWorker.default +
+      '?actor=' +
+      actor +
+      (account ? '&senderKey=chatUserId' : '') +
+      (clockChannel ? '&clock=' + clockChannel : ''),
+    layer: Layer.merge(
+      Layer.succeed(ZerospinApiUrl, apiUrl),
+      Layer.succeed(PublishableKey, Redacted.make('pub_host')),
+    ),
+  });
+  await session.initialize();
+  return {
+    session,
+    stage: stageAggregateSessionCommand,
+    setCredentialResponse(next: string) {
+      assertion = next;
+    },
+    async expireWhileIdle() {
+      if (!clockChannel) throw new Error('Expected the idle Team fixture');
+      const channel = new BroadcastChannel(clockChannel);
+      const expired = Promise.withResolvers<void>();
+      channel.onmessage = () => expired.resolve();
+      channel.postMessage('expire');
+      await expired.promise;
+      channel.close();
+    },
+    waitForRenewalFailure: (code: string) =>
+      waitForReplica(session, () => {
+        const { nodeState } = session.store.getState();
+        return (
+          nodeState?.failure?.code === code &&
+          nodeState.authentication === 'unavailable'
+        );
+      }),
+    waitForRetention: () =>
+      waitForReplica(
+        session,
+        () => session.store.getState().nodeState?.pushIndex === 1,
+      ),
+    waitForOutcome: () =>
+      waitForReplica(
+        session,
+        () => session.store.getState().nodeState?.outcomeIndex === 1,
+      ),
+    read() {
+      const { initialized, nodeState } = session.store.getState();
+      if (!initialized) throw new Error('Team Session was not initialized');
+      const db = makeContractReadDb({
+        db: initialized.db,
+        models: definition.models,
+      });
+      const messages = session.runSync(db.findMany(definition.models.message));
+      return {
+        senders: messages.map(row => row.senderUserId),
+        nodeId: nodeState?.nodeId,
+        pushIndex: nodeState?.pushIndex,
+        outcomeIndex: nodeState?.outcomeIndex,
+        pending: nodeState?.uncertainHandoffs,
+      };
+    },
+  };
 }

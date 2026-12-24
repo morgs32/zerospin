@@ -5,7 +5,7 @@ import type {
   IAggregateSessionDefinition,
   ISessionId,
 } from '@zerospin/core/aggregateSession/types';
-import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
+import { assertAggregateSessionClaims } from '@zerospin/core/identity/sameSessionIdentity';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
@@ -249,7 +249,7 @@ export function makeConnectedAggregateSession<
               if (claims.aggregateId !== aggregateId) {
                 throw makeZerospinError('session-aggregate-selection-mismatch');
               }
-              assertSessionClaims(authenticatedClaims, claims);
+              assertAggregateSessionClaims(authenticatedClaims, claims);
               authenticatedClaims ??= structuredClone(claims);
             },
             connection,

@@ -8,6 +8,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import {
   compileSqliteTableDefinition,
@@ -25,6 +26,22 @@ import { validateNodeStorageSchema } from './validateNodeStorageSchema.ts';
 
 // Bump when the confirmed-resource decoder or delta materializer changes meaning with identical DDL.
 const materializationRevision = 1;
+const Declarations = Schema.Record(Schema.String, Schema.String);
+const ProjectedDeclarations = Schema.Struct({
+  tables: Declarations,
+  projection: Schema.Record(Schema.String, Schema.String),
+});
+type IProjection = typeof ProjectedDeclarations.fields.projection.Type;
+
+function encodeDeclarations(
+  tables: Record<string, string>,
+  projection?: IProjection,
+) {
+  return JSON.stringify(
+    projection === undefined ? tables : { tables, projection },
+  );
+}
+
 const readBaseline = sqliteTable('nodeReadTableBaseline', {
   slot: integer().primaryKey(),
   nodeId: text().notNull(),
@@ -105,6 +122,7 @@ export async function retainConnectedReadBaselineTx(
   nodeId: string,
   declarations: Record<string, string>,
   baseline: IConnectedReadBaseline,
+  projection?: IProjection,
 ): Promise<void> {
   const value = {
     nodeId,
@@ -112,7 +130,7 @@ export async function retainConnectedReadBaselineTx(
     dispositionChainHash: baseline.dispositionChainHash,
     resolvedThrough: baseline.resolvedThrough,
     resources: Schema.encodeSync(resourceList)(baseline.resources),
-    declarations: JSON.stringify(declarations),
+    declarations: encodeDeclarations(declarations, projection),
   };
   await db
     .insert(readBaseline)
@@ -139,6 +157,7 @@ export async function rebuildConnectedReadTablesTx(props: {
   position: number | null;
   dispositionChainHash: string | null;
   fresh?: IConnectedReadBaseline | undefined;
+  projection?: IProjection | undefined;
   readOriginalProgress(): Promise<{ pushIndex: number; outcomeIndex: number }>;
   readResources(): Promise<readonly IEncodedResourceShape[]>;
 }): Promise<{
@@ -155,6 +174,7 @@ export async function rebuildConnectedReadTablesTx(props: {
     position,
     dispositionChainHash,
     fresh,
+    projection,
     positionColumn,
     readOriginalProgress,
     readResources,
@@ -220,12 +240,28 @@ export async function rebuildConnectedReadTablesTx(props: {
   }
 
   // 2 — A matching schema alone cannot prove which pushes a snapshot included.
+  // A changed selection cannot use any cached delta or checkpoint from the old view.
+  // Reinstall the selected snapshot while preserving the producer and every pending original.
   const installed =
-    stored === undefined
-      ? undefined
-      : Schema.decodeUnknownOption(
-          Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
-        )(stored.declarations);
+    stored &&
+    Schema.decodeUnknownOption(
+      Schema.fromJsonString(
+        projection === undefined ? Declarations : ProjectedDeclarations,
+      ),
+    )(stored.declarations);
+  const declarationsValue =
+    installed?._tag === 'Some' ? installed.value : undefined;
+  const projected = Schema.is(ProjectedDeclarations)(declarationsValue)
+    ? declarationsValue
+    : undefined;
+  const savedTables =
+    projected?.tables ??
+    (Schema.is(Declarations)(declarationsValue)
+      ? declarationsValue
+      : undefined);
+  const viewChanged =
+    position !== null && !isEqual(projection, projected?.projection);
+  if (viewChanged && fresh === undefined) throw requireReadSnapshot(nodeId);
   // With no marker a physically current table may already contain an original whose final reply was lost.
   // Position zero proves that no original is reflected. A fully finalized prefix also has no ambiguous overlay.
   let unknownCoverage = false;
@@ -238,10 +274,10 @@ export async function rebuildConnectedReadTablesTx(props: {
   for (const table of definitions) {
     if (
       unknownCoverage ||
+      viewChanged ||
       (stored !== undefined &&
         (!validBaseline ||
-          installed?._tag !== 'Some' ||
-          installed.value[table.name] !== declarations[table.name])) ||
+          savedTables?.[table.name] !== declarations[table.name])) ||
       // Both pre-marker releases used revision one. Later decoders cannot use those rows as a baseline.
       (stored === undefined &&
         position !== null &&
@@ -384,7 +420,13 @@ export async function rebuildConnectedReadTablesTx(props: {
     }
   }
   if (fresh !== undefined) {
-    await retainConnectedReadBaselineTx(db, nodeId, declarations, fresh);
+    await retainConnectedReadBaselineTx(
+      db,
+      nodeId,
+      declarations,
+      fresh,
+      projection,
+    );
     return fresh;
   }
 
@@ -440,7 +482,7 @@ export async function rebuildConnectedReadTablesTx(props: {
   }
   await db
     .update(readBaseline)
-    .set({ declarations: JSON.stringify(declarations) })
+    .set({ declarations: encodeDeclarations(declarations, projection) })
     .where(eq(readBaseline.slot, 1));
   return unchanged;
 }

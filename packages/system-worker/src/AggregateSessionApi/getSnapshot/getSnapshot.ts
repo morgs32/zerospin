@@ -8,6 +8,7 @@ import {
   registerSessionNode,
   requireSessionAccess,
 } from '../../AggregateChain/sessionAccess.js';
+import { aggregateProjectionIdentity } from '../../aggregateProjection/aggregateProjectionIdentity.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
@@ -54,7 +55,7 @@ export const getSnapshot = rpcMethod({
         aggregateName: authResults.aggregateName,
         actorName: authResults.actorName,
         actorVersion: authResults.actorVersion,
-        userId: authResults.claims.userId,
+        userId: aggregateProjectionIdentity(authResults.claims),
       },
     });
 

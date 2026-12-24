@@ -12,7 +12,7 @@ import type {
   IAggregateSessionDefinition,
   ISessionId,
 } from '@zerospin/core/aggregateSession/types';
-import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
+import { assertAggregateSessionClaims } from '@zerospin/core/identity/sameSessionIdentity';
 import { sessionNodeState } from '@zerospin/core/Node/sessionNodeState';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import type { IInstalledNodeView } from '@zerospin/core/Node/validateNodeDelivery';
@@ -248,7 +248,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
             : undefined;
           yield* Effect.try({
             try: () => {
-              assertSessionClaims(boundClaims, decodedClaims);
+              assertAggregateSessionClaims(boundClaims, decodedClaims);
               onAuthenticatedClaims?.(structuredClone(decodedClaims));
             },
             catch: cause => {

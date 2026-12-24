@@ -1,4 +1,5 @@
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import { SessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import {
   aggregateActorClaimsSchema,
@@ -20,15 +21,20 @@ const aggregateActorSessionLockSchema = Schema.Struct({
     actorName: Schema.NonEmptyString,
   }),
 });
+export const AggregateSessionClaimsSchema = Schema.Union([
+  Schema.StructWithRest(aggregateActorClaimsSchema, [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+  SessionIdentityClaimsSchema,
+]);
+
 /** One retained admission tuple selects exactly one physical session owner. */
 export const SessionAdmissionSchema = Schema.Union([
   Schema.Struct({
     ...aggregateFields,
     kind: Schema.Literal('aggregateActor'),
     nodeId: Schema.NullOr(Schema.NonEmptyString),
-    claims: Schema.StructWithRest(aggregateActorClaimsSchema, [
-      Schema.Record(Schema.String, Schema.Unknown),
-    ]),
+    claims: AggregateSessionClaimsSchema,
     aggregateSessionLock: aggregateActorSessionLockSchema,
   }),
   Schema.Struct({

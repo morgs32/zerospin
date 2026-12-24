@@ -29,10 +29,12 @@ export function shouldResetConnectedNode(props: {
   }
   return ![
     'rpc-invocation-failed',
+    'session-access-expired',
     'session-access-revoked',
     'session-access-unavailable',
     'actor-initializing',
     'session-claims-mismatch',
+    'session-identity-binding-invalid',
     'node-discovery-incomplete',
     'node-discovery-blocked',
     'node-read-tables-snapshot-required',

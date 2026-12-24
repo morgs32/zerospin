@@ -1,4 +1,5 @@
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import { sessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeZerospinError } from '@zerospin/error';
 import { and, asc, desc, eq, gt, lte, or, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -146,7 +147,7 @@ export function readLocalAggregateResolutionSummary(
   props: IAggregateResolutionRequest,
   afterAggregateIndex = 0,
 ): IAggregateResolutionSummary {
-  const encodedClaims = JSON.stringify(props.claims);
+  const encodedClaims = JSON.stringify(sessionIdentity(props.claims));
   const claimsMismatch = sql`EXISTS (SELECT fullkey,type,atom FROM json_tree(${commandResolutions.claims}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${encodedClaims})) OR EXISTS (SELECT fullkey,type,atom FROM json_tree(${encodedClaims}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${commandResolutions.claims}))`;
   return (
     db

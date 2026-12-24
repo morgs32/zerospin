@@ -1,9 +1,9 @@
 import { AggregateSessionSnapshotSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import type { IAggregateSessionOpenProof } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import type { IAggregateSessionSnapshot } from '@zerospin/core/aggregateSession/types';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { decodeRpcOutcome } from '@zerospin/core/utils/decodeRpcOutcome';
-import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import {
   mapParseError,
   type IAnyError,
@@ -11,9 +11,10 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import { makeFn, type TelemetryCollector } from '@zerospin/logger';
-import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+
+import { getAggregateSessionApi } from './getAggregateSessionApi.ts';
 
 export const fetchAggregateSessionSnapshot = makeFn(
   'fetchAggregateSessionSnapshot',
@@ -28,6 +29,7 @@ export const fetchAggregateSessionSnapshot = makeFn(
   aggregateVersion: number;
   sessionName: string;
   nodeId: string;
+  openProof?: IAggregateSessionOpenProof | undefined;
   expectedClaims?: Readonly<Record<string, unknown>> | undefined;
   aggregateSessionLock: IAggregateSessionLock;
 }): Effect.fn.Return<
@@ -35,42 +37,16 @@ export const fetchAggregateSessionSnapshot = makeFn(
   IAnyError | IZerospinErrorJson,
   TelemetryCollector
 > {
-  const {
-    aggregateSessionLock,
-    aggregateName,
-    apiUrl,
-    sessionName,
-    getAuthenticationRequest,
-    publishableKey,
-    systemName,
-    aggregateVersion,
-    nodeId,
-    expectedClaims,
-  } = props;
-  if (aggregateSessionLock.origin.kind !== 'actor') {
-    throw new Error('Application API requires an actor session lock');
-  }
-  const actorOrigin = aggregateSessionLock.origin;
+  const { getAuthenticationRequest, nodeId, expectedClaims, ...selection } =
+    props;
   const authentication = yield* Effect.promise(getAuthenticationRequest).pipe(
     Effect.flatMap(envelope => decodeRpcOutcome(envelope)),
   );
-  const sessionApi = yield* getApi<GatewayApi>(apiUrl)(gatewayApi =>
-    gatewayApi
-      .aggregate({
-        publishableKey,
-        systemName,
-        name: aggregateName,
-        version: aggregateVersion,
-        actorName: actorOrigin.actorName,
-        actorVersion: actorOrigin.actorVersion,
-      })
-      .authenticate(authentication)
-      .openSession({
-        sessionName,
-        aggregateSessionLock,
-        ...(expectedClaims === undefined ? {} : { expectedClaims }),
-      }),
-  );
+  const sessionApi = yield* getAggregateSessionApi({
+    ...selection,
+    authentication,
+    boundClaims: expectedClaims,
+  });
   const snapshot = yield* sessionApi.getSnapshot({
     nodeId,
   });

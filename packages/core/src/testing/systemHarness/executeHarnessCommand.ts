@@ -27,6 +27,7 @@ import { validateAggregateCommand } from '../../contracts/validateAggregateComma
 import { validateServiceCommand } from '../../contracts/validateServiceCommand.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
+import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import type { ISystem } from '../../system/types.ts';
 import { getByKeyOrThrow } from '../../utils/getByKeyOrThrow.ts';
@@ -86,6 +87,14 @@ export const resolveHarnessPrincipal = Effect.fn(
       claims.aggregateId !== store.aggregateId
     ) {
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
+    }
+    if (actor.kind === 'aggregate') {
+      yield* validateIdentityPayload({
+        actor,
+        contract,
+        claims,
+        payload: command.payload,
+      });
     }
     return { actor, claims, contract };
   }
@@ -160,7 +169,16 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
         : makeActorContractReadDb({
             db: tx,
             actor,
-            identity: { userId: claims.userId, aggregateId: store.aggregateId },
+            identity: {
+              ...(actor.kind === 'aggregate' &&
+              actor.authentication.identity &&
+              Schema.is(Schema.Record(Schema.String, Schema.String))(
+                claims.projection,
+              )
+                ? claims.projection
+                : { userId: claims.userId }),
+              aggregateId: store.aggregateId,
+            },
           });
     const evaluated = yield* evaluatePreparedContract(invocation, db);
     return {

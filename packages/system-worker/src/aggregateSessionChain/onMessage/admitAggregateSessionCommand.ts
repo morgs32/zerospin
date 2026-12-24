@@ -1,4 +1,5 @@
 import type { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -27,7 +28,7 @@ export const admitAggregateSessionCommand = makeFn(
     command.kind !== 'actor' ||
     command.actorName !== key.actorName ||
     command.actorVersion !== key.actorVersion ||
-    !isEqual(command.claims, admission.claims) ||
+    !sameSessionIdentity(command.claims, admission.claims) ||
     command.sessionName !== admission.sessionName ||
     command.nodeId !== admission.nodeId ||
     (admission.issuedNodeId !== null &&
@@ -38,6 +39,10 @@ export const admitAggregateSessionCommand = makeFn(
     );
   }
   if (
+    !isEqual(
+      command.claims.identityBindings,
+      admission.claims.identityBindings,
+    ) ||
     !Object.hasOwn(capabilities.contractVersions, command.commandName) ||
     capabilities.contractVersions[command.commandName] !==
       command.contractVersion
@@ -50,7 +55,8 @@ export const admitAggregateSessionCommand = makeFn(
   const chain = yield* chains.getRepo({ key });
   const acknowledgements = yield* Effect.promise(() =>
     chain.admitFromAggregateNode({
-      commands: [command],
+      // Reconnecting can change role or expiry. Never trust either from a push.
+      commands: [{ ...command, claims: admission.claims }],
     }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   const acknowledgement = acknowledgements[0];

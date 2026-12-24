@@ -1,8 +1,8 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeZerospinError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
-import { isEqual } from 'es-toolkit';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
@@ -45,7 +45,7 @@ export const registerAggregateNodeTx = makeTx(
       saved.sessionName !== sessionName ||
       saved.actorName !== actorName ||
       saved.actorVersion !== actorVersion ||
-      !isEqual(saved.claims, claims)
+      !sameSessionIdentity(saved.claims, claims)
     ) {
       return yield* makeZerospinError('node-admission-identity-mismatch');
     }

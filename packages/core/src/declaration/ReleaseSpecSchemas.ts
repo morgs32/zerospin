@@ -1,5 +1,6 @@
+import { encodedShapeSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { isEqual, mapValues } from 'es-toolkit';
 
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
@@ -7,6 +8,7 @@ import {
   checkContractLineage,
   ContractSpecSchema,
 } from '../contracts/ContractSpecSchema.ts';
+import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
@@ -31,9 +33,13 @@ export const ActorSpecSchema = Schema.Struct({
     }),
   ),
   contracts: Schema.Record(Schema.String, VersionSchema),
+  identityBindings: Schema.optionalKey(IdentityBindingsSchema),
   name: Schema.String,
   version: VersionSchema,
   authentication: Schema.Struct({
+    identity: Schema.optionalKey(
+      encodedShapeSchema.check(Schema.isMinProperties(1)),
+    ),
     credentialsJsonSchema: jsonSchema,
     claimsJsonSchema: jsonSchema,
   }),
@@ -90,6 +96,52 @@ const releaseFacts = {
   ),
 };
 
+export function checkIdentityBindings(
+  actor: IActorSpec,
+  contracts: Readonly<
+    Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
+  >,
+) {
+  const identity = actor.authentication.identity;
+  const grants = actor.identityBindings;
+  if (
+    (identity === undefined) !== (grants === undefined) ||
+    Object.values(identity ?? {}).some(
+      field => field.nullable || 'defaultValue' in field,
+    ) ||
+    Object.keys(grants ?? {}).some(
+      name => !Object.hasOwn(actor.contracts, name),
+    )
+  ) {
+    return 'Invalid Actor identity declaration';
+  }
+  for (const name of Object.keys(actor.contracts)) {
+    const version = actor.contracts[name];
+    if (version === undefined) return 'Missing Actor grant version';
+    const contract = contracts[name]?.[version];
+    const keys = contract?.protectedKeys;
+    const grant = grants?.[name];
+    if (!keys && !grant) continue;
+    if (
+      !keys ||
+      !contract ||
+      !grant ||
+      grant.contractVersion !== version ||
+      !isEqual(Object.keys(grant.identityBindings).sort(), keys)
+    ) {
+      return 'Identity bindings must match the protected contract version and keys';
+    }
+    for (const key of keys) {
+      const source = grant.identityBindings[key];
+      const field = contract.payloadShape[key];
+      if (!field || !source || !isEqual(identity?.[source], field)) {
+        return 'Protected field must match its required identity source';
+      }
+    }
+  }
+  return true;
+}
+
 /** Both portable inventories must bind extensions to an exact ordinary source. */
 export function checkExtensionSources(
   release: typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type,
@@ -132,6 +184,26 @@ export const ReleaseSpecSchema = Schema.Union([
     actors: Schema.Record(Schema.String, ActorSpecSchema),
   }),
 ]).check(
+  Schema.makeFilter(spec => {
+    for (const actor of Object.values(spec.actors)) {
+      if (actor.authentication.identity) {
+        if ('service' in spec) {
+          return 'Identity fields require an Aggregate Actor';
+        }
+        if (
+          spec.aggregate.actors[actor.name] !== actor.version ||
+          Object.keys(actor.contracts).some(
+            name => spec.aggregate.contracts[name] !== actor.contracts[name],
+          )
+        ) {
+          return 'Actor identity must match its release and contract versions';
+        }
+      }
+      const valid = checkIdentityBindings(actor, spec.contracts);
+      if (valid !== true) return valid;
+    }
+    return true;
+  }),
   Schema.makeFilter(spec =>
     checkExtensionSources(
       'aggregate' in spec ? spec.aggregate : spec.service,

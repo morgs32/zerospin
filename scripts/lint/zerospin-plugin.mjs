@@ -113,7 +113,7 @@ const rpcDeclaredMethods = {
       ]),
       AggregateApiFailure: new Set(['authenticate']),
       ServiceApiFailure: new Set(['admit']),
-      AggregateAccessApiFailure: new Set(['openSession']),
+      AggregateAccessApiFailure: new Set(['openSession', 'renewSession']),
       ServiceAccessApiFailure: new Set(['authorize', 'readResource']),
       AggregateSessionApiFailure: new Set([
         'getSnapshot',

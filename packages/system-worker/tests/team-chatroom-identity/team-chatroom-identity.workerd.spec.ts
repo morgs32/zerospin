@@ -1,0 +1,977 @@
+import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { validateAggregateSessionPayload } from '@zerospin/core/aggregateSession/prepareAggregateSessionCommand';
+import { encodePayload } from '@zerospin/core/contracts/encodePayload';
+import { makeZerospinError } from '@zerospin/error';
+import { runInDurableObject, SELF } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import * as Clock from 'effect/Clock';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
+
+import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import type { AggregateSessionApi } from '../../src/AggregateSessionApi/AggregateSessionApi.ts';
+import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
+
+import { sendMessageV2 } from './contracts/sendMessageV2.ts';
+import { memberTeamSession } from './memberTeamSession.ts';
+import { moderatorTeamSession } from './moderatorTeamSession.ts';
+import { stagedPayloads } from './stagedPayloads.ts';
+import { teamV2 } from './teamV2.ts';
+import { userV1 } from './userV1.ts';
+
+const systemId = getInstanceSystemId();
+const api = getNativeSystemApi(systemId);
+const aggregateId = 'red';
+const assetId = 'note.txt';
+const key = { systemId, aggregateName: teamV2.name, aggregateId };
+const moderatorRequest = {
+  sessionName: moderatorTeamSession.sessionName,
+  aggregateSessionLock: makeAggregateSessionLock(moderatorTeamSession),
+};
+const decodeFrame = Schema.decodeUnknownSync(
+  Schema.fromJsonString(AggregateSocketServerMessageSchema),
+);
+
+beforeAll(async () => {
+  await Effect.runPromise(api.acceptSystemSpec());
+  await Effect.runPromise(api.initialize());
+});
+
+function teamHistory(aggregateId: string) {
+  return Effect.runPromise(
+    getAggregateVersionChain({
+      key: {
+        systemId,
+        aggregateName: teamV2.name,
+        aggregateVersion: teamV2.version,
+        aggregateId,
+      },
+    }),
+  );
+}
+
+async function readTeamSnapshot(
+  session: Pick<AggregateSessionApi, 'getSnapshot'>,
+  nodeId: string,
+) {
+  return vi.waitUntil(async () => {
+    const { result } = await session.getSnapshot({
+      args: [{ nodeId }],
+      traceContext: null,
+    });
+    if (result._tag === 'Success') return result.success;
+    if (result.failure.code !== 'actor-initializing') {
+      expect.fail(result.failure.message);
+    }
+  }, 10000);
+}
+
+async function openTeamSocket(ticket: string) {
+  const response = await SELF.fetch(
+    'https://api.team-chatroom.zerospin.localhost/ws-aggregate-session-commands?ticket=' +
+      encodeURIComponent(ticket),
+    { headers: { Upgrade: 'websocket' } },
+  );
+  const socket = response.webSocket;
+  if (!socket) expect.fail('WebSocket upgrade failed: ' + response.status);
+  const frames: (typeof AggregateSocketServerMessageSchema.Type)[] = [];
+  let closed: { code: number; reason: string } | undefined;
+  socket.addEventListener('message', event => {
+    frames.push(decodeFrame(event.data));
+  });
+  socket.addEventListener('close', event => {
+    closed = { code: event.code, reason: event.reason };
+  });
+  socket.accept();
+  try {
+    await vi.waitUntil(
+      () => frames.some(frame => frame.type === 'ready'),
+      10000,
+    );
+  } catch (error) {
+    socket.close();
+    throw error;
+  }
+  return {
+    socket,
+    frames,
+    closed: () => closed,
+    [Symbol.dispose]: () => socket.close(),
+  };
+}
+
+/*
+ * 1. Refuse the welcome before admission.
+ * 2. Hold one retry while a second open provisions the Team.
+ * 3. Compare both snapshots with the two System command outcomes.
+ */
+it('refuses an open under backpressure and creates one welcome across concurrent retries', async () => {
+  const aggregateId = 'opening';
+  const member = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_bob' },
+    }),
+  );
+  expect(member.result._tag).toBe('Success');
+  const moderator = new AggregateApi(moderatorTeamSession);
+  const access = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-moderator' },
+  });
+
+  // 1 — Backpressure prevents the open from issuing a ticket.
+  const execute = AggregateChain.prototype.executeDirectSystemCommand;
+  using admission = vi.spyOn(
+    AggregateChain.prototype,
+    'executeDirectSystemCommand',
+  );
+  admission.mockResolvedValueOnce(
+    await Effect.runPromise(
+      makeWorkerRpcEnvelope(
+        Effect.fail(
+          makeZerospinError({
+            code: 'aggregate-admission-backlog-full',
+            extra: { retryable: true },
+          }),
+        ),
+      ),
+    ),
+  );
+  const refused = await access.openSession(moderatorRequest);
+  const ticket = await refused.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  expect(ticket.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-admission-backlog-full' },
+  });
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({
+      key: { ...key, aggregateId },
+    }),
+  );
+  // Only addTeamMember was admitted. There is no pending or committed welcome.
+  expect(
+    await runInDurableObject(
+      chain,
+      ({ db, schema }) =>
+        db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
+    ),
+  ).toBe(1);
+
+  // 2 — Let the second open finish while the first welcome waits for admission.
+  const welcomeAdmissionStarted = Promise.withResolvers<void>();
+  const releaseWelcomeAdmission = Promise.withResolvers<void>();
+  admission.mockImplementationOnce(
+    async function (this: AggregateChain, props) {
+      welcomeAdmissionStarted.resolve();
+      await releaseWelcomeAdmission.promise;
+      return execute.call(this, props);
+    },
+  );
+  const first = access.openSession(moderatorRequest);
+  await runInDurableObject(chain, () => welcomeAdmissionStarted.promise);
+  const overlapping = await access
+    .openSession(moderatorRequest)
+    .finally(() => releaseWelcomeAdmission.resolve());
+
+  // 3 — Both commands succeed, but only one creates the welcome.
+  const snapshots = await Promise.all([
+    readTeamSnapshot(await first, 'node_first'),
+    readTeamSnapshot(overlapping, 'node_second'),
+  ]);
+  for (const snapshot of snapshots) {
+    expect(
+      snapshot.resources.filter(row => row.id === 'msg_welcome'),
+    ).toMatchObject([{ senderUserId: 'user_bob', body: 'Welcome!' }]);
+  }
+  const history = await teamHistory(aggregateId);
+  const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  const welcome = {
+    kind: 'system',
+    commandName: 'sendMessage',
+    outcome: { result: { _tag: 'Success' } },
+  };
+  expect(result.success.rows).toMatchObject([welcome, welcome]);
+  expect(result.success.rows.flatMap(row => row.operations)).toMatchObject([
+    {
+      operationName: 'create',
+      modelName: 'message',
+      resourceId: 'msg_welcome',
+    },
+  ]);
+}, 30000);
+
+it('refuses to open when the welcome conflicts with an existing message', async () => {
+  const aggregateId = 'opening-conflict';
+  const member = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_bob' },
+    }),
+  );
+  expect(member.result._tag).toBe('Success');
+  const existing = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'sendMessage',
+      payload: {
+        messageId: 'msg_welcome',
+        senderUserId: 'user_bob',
+        body: 'Reserved',
+        attachments: [],
+      },
+    }),
+  );
+  expect(existing.result._tag).toBe('Success');
+  const moderator = new AggregateApi(moderatorTeamSession);
+  const access = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-moderator' },
+  });
+  const refused = await access.openSession(moderatorRequest);
+  const { result } = await refused.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-authorization-failed' },
+  });
+  const history = await teamHistory(aggregateId);
+  const command = await history.getEvaluatedCommand({ aggregateIndex: 3 });
+  expect(command.result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      commandName: 'sendMessage',
+      kind: 'system',
+      operations: [],
+      outcome: {
+        result: { _tag: 'Failure', failure: { code: 'message-id-conflict' } },
+      },
+    },
+  });
+});
+
+it('binds the two Team senders, refuses substituted originals, and copies from the verified owner', async () => {
+  for (const userId of ['user_alice', 'user_bob']) {
+    const member = await Effect.runPromise(
+      api.executeSystemAggregateCommand(teamV2, {
+        aggregateId,
+        contractName: 'addTeamMember',
+        payload: { userId },
+      }),
+    );
+    expect(member.result._tag).toBe('Success');
+    const asset = await Effect.runPromise(
+      api.executeSystemAggregateCommand(userV1, {
+        aggregateId: userId,
+        contractName: 'registerAsset',
+        payload: { assetId },
+      }),
+    );
+    expect(asset.result._tag).toBe('Success');
+    // Same file name, different bytes. A successful copy alone cannot prove the correct source.
+    await env.PUBLIC_FILES.put(`originals/${userId}/${assetId}`, userId);
+  }
+
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  for (const { definition, credentials, identity, messageId } of [
+    {
+      definition: memberTeamSession,
+      credentials: { token: 'alice-member' },
+      identity: { userId: 'user_alice' },
+      messageId: 'msg_alice',
+    },
+    {
+      definition: moderatorTeamSession,
+      credentials: { assertion: 'bob-moderator' },
+      identity: { userId: 'user_bob', organizationId: 'org_acme' },
+      messageId: 'msg_bob',
+    },
+  ] as const) {
+    const {
+      systemName,
+      aggregateName,
+      aggregateVersion,
+      actorName,
+      actorVersion,
+      sessionName,
+    } = definition;
+    const owner = { aggregateName, aggregateVersion, actorName, actorVersion };
+    const actor = new AggregateApi({ systemName, ...owner });
+    const access = await actor.authenticate({ aggregateId, credentials });
+    const lock = makeAggregateSessionLock(definition);
+    const nodeId = 'node_' + actorName;
+    const snapshotRequest: { args: [{ nodeId: string }]; traceContext: null } =
+      { args: [{ nodeId }], traceContext: null };
+    const session = await access.openSession({
+      sessionName,
+      aggregateSessionLock: lock,
+    });
+    const snapshot = await readTeamSnapshot(session, nodeId);
+    const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
+      snapshot;
+    expect(claims.identity).toEqual(identity);
+    expect(claims.identityBindings).toEqual({
+      sendMessage: {
+        contractVersion: 2,
+        identityBindings: { senderUserId: 'userId' },
+      },
+    });
+    const { result } = await session.createWebSocketTicket({
+      args: [],
+      traceContext: null,
+    });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    expect(result.success.claims).toEqual(claims);
+    const { socket, frames } = await openTeamSocket(result.success.ticket);
+    try {
+      socket.send(
+        JSON.stringify({
+          type: 'resume',
+          nodeId,
+          aggregateIndex,
+          dispositionChainHash,
+          outcomeIndex: resolvedThrough,
+        }),
+      );
+      await vi.waitUntil(
+        () => frames.some(frame => frame.type === 'replay-complete'),
+        10000,
+      );
+
+      const payload = await Effect.runPromise(
+        validateAggregateSessionPayload({
+          contract: sendMessageV2,
+          encodedClaims: claims,
+          payload: { messageId, body: 'Hello Red', attachments: [{ assetId }] },
+        }),
+      );
+      expect(payload.senderUserId).toBe(identity.userId);
+      expect(
+        Effect.runSync(encodePayload(sendMessageV2, { version: 2, payload })),
+      ).toBe(stagedPayloads[identity.userId]);
+      const command = {
+        ...owner,
+        aggregateId,
+        claims,
+        sessionName,
+        nodeId,
+        pushIndex: 1,
+        kind: 'actor',
+        commandName: 'sendMessage',
+        contractVersion: 2,
+        payload: stagedPayloads[identity.userId],
+      };
+      const type = 'pushAggregateCommand';
+      const original = JSON.parse(command.payload);
+      const { senderUserId, ...missing } = original;
+      const other = senderUserId === 'user_alice' ? 'user_bob' : 'user_alice';
+      for (const [change, code] of [
+        [
+          { contractVersion: 1 },
+          'aggregate-session-command-contract-unavailable',
+        ],
+        [
+          { commandName: 'removeTeamMember' },
+          'aggregate-session-command-contract-unavailable',
+        ],
+        [
+          { payload: JSON.stringify(missing) },
+          'aggregate-chain-command-invalid',
+        ],
+        [
+          { payload: JSON.stringify({ ...original, senderUserId: other }) },
+          'aggregate-session-command-identity-mismatch',
+        ],
+      ] as const) {
+        const start = frames.length;
+        socket.send(
+          JSON.stringify({ type, command: { ...command, ...change } }),
+        );
+        await expect
+          .poll(() =>
+            frames
+              .slice(start)
+              .find(frame => frame.type === 'aggregateCommandAdmissionFailed'),
+          )
+          .toMatchObject({
+            pushIndex: 1,
+            failure: { code },
+          });
+      }
+      const position = { aggregateIndex: aggregateIndex + 1 };
+      expect((await chain.getAggregateCommand(position)).result).toEqual({
+        _tag: 'Success',
+        success: null,
+      });
+      // A valid first push still owns position one. Repeat it as if its reply had been lost.
+      const push = JSON.stringify({ type, command });
+      socket.send(push);
+      const admitted = await vi.waitUntil(
+        () => frames.find(frame => frame.type === 'aggregateCommandAdmission'),
+        10000,
+      );
+      expect(admitted.admission).toMatchObject({
+        _tag: 'Admitted',
+        id: expect.stringMatching(/^cmd_team_/),
+      });
+      if (admitted.admission._tag !== 'Admitted') {
+        expect.fail('First push was already covered');
+      }
+      const start = frames.length;
+      socket.send(push);
+      await expect
+        .poll(() =>
+          frames
+            .slice(start)
+            .find(frame => frame.type === 'aggregateCommandAdmission'),
+        )
+        .toEqual(admitted);
+      socket.send(
+        JSON.stringify({
+          type,
+          command: {
+            ...command,
+            payload: JSON.stringify({ ...original, body: 'Changed' }),
+          },
+        }),
+      );
+      await expect
+        .poll(() =>
+          frames
+            .slice(start)
+            .find(frame => frame.type === 'aggregateCommandAdmissionFailed'),
+        )
+        .toMatchObject({
+          pushIndex: 1,
+          failure: { code: 'node-admission-conflict' },
+        });
+      expect((await chain.getAggregateCommand(position)).result).toMatchObject({
+        _tag: 'Success',
+        success: { ...command, id: admitted.admission.id },
+      });
+      const attachmentId = `mat_${messageId}-0`;
+      await expect
+        .poll(
+          async () => {
+            const { result } = await session.getSnapshot(snapshotRequest);
+            if (result._tag === 'Success') return result.success.resources;
+          },
+          { timeout: 10000 },
+        )
+        .toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: messageId,
+              senderUserId: identity.userId,
+            }),
+            expect.objectContaining({ id: attachmentId, status: 'ready' }),
+          ]),
+        );
+      const file = await env.PUBLIC_FILES.get(
+        `teams/${aggregateId}/${attachmentId}`,
+      );
+      expect(file?.customMetadata?.source).toBe(
+        `originals/${identity.userId}/${assetId}`,
+      );
+      expect(await file?.text()).toBe(identity.userId);
+    } finally {
+      socket.close();
+    }
+  }
+  const history = await teamHistory(aggregateId);
+  const { result } = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  expect(
+    result.success.rows.filter(row => row.commandName === 'sendMessage'),
+  ).toHaveLength(2);
+  expect(
+    result.success.rows.filter(row => row.commandName === 'finishAttachment'),
+  ).toHaveLength(2);
+}, 30000);
+
+/*
+ * 1. Open once and observe the welcome command.
+ * 2. Expire the live socket at the first push, before admission.
+ * 3. Reject expired, unauthorized and mismatched renewal requests.
+ * 4. Renew as moderator and retry the original bytes at pushIndex 1.
+ */
+it('renews moderator access without provisioning again or moving the expired push', async () => {
+  const {
+    systemName,
+    aggregateName,
+    aggregateVersion,
+    actorName,
+    actorVersion,
+    sessionName,
+  } = moderatorTeamSession;
+  const owner = { aggregateName, aggregateVersion, actorName, actorVersion };
+  const moderator = new AggregateApi({ systemName, ...owner });
+  const aggregateId = 'renewal';
+  const nodeId = 'node_renewal';
+  const key = { systemId, aggregateName, aggregateId };
+  const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  const history = await teamHistory(aggregateId);
+  const progress = () =>
+    runInDurableObject(chain, ({ db, schema }) => ({
+      admittedThroughIndex: db.select().from(schema.commandProgress).get()
+        ?.admittedThroughIndex,
+      producers: db.select().from(schema.nodeProducers).all(),
+    }));
+  const sends = async () => {
+    const { result } = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    return result.success.rows.filter(row => row.commandName === 'sendMessage');
+  };
+
+  // 1 — The initializer sends the welcome. The snapshot registers Bob's producer.
+  const member = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_bob' },
+    }),
+  );
+  expect(member.result._tag).toBe('Success');
+  const access = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-moderator' },
+  });
+  const session = await access.openSession(moderatorRequest);
+  const { result: initial } = await session.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  if (initial._tag === 'Failure') expect.fail(initial.failure.message);
+  const { openProof } = initial.success;
+  if (!openProof) expect.fail('An identity Session must prove its open');
+  const renewal = {
+    ...moderatorRequest,
+    expectedClaims: initial.success.claims,
+    openProof,
+  };
+  // The browser requests its baseline in a separate batch with the same credential.
+  const baseline = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-moderator' },
+  });
+  const snapshot = await readTeamSnapshot(
+    await baseline.renewSession(renewal),
+    nodeId,
+  );
+  expect(snapshot.claims).toEqual(initial.success.claims);
+  const { claims, aggregateIndex, dispositionChainHash, resolvedThrough } =
+    snapshot;
+  expect(claims.identity).toEqual({
+    userId: 'user_bob',
+    organizationId: 'org_acme',
+  });
+  const { expiresAt } = claims;
+  if (typeof expiresAt !== 'number') {
+    expect.fail('Expected an expiring moderator');
+  }
+  expect(
+    snapshot.resources.filter(row => row.id === 'msg_welcome'),
+  ).toMatchObject([{ senderUserId: 'user_bob', body: 'Welcome!' }]);
+  const resume = JSON.stringify({
+    type: 'resume',
+    nodeId,
+    aggregateIndex,
+    dispositionChainHash,
+    outcomeIndex: resolvedThrough,
+  });
+  using first = await openTeamSocket(initial.success.ticket);
+  first.socket.send(resume);
+  await vi.waitUntil(
+    () => first.frames.some(frame => frame.type === 'replay-complete'),
+    10000,
+  );
+  const opened = await progress();
+  expect(opened).toMatchObject({
+    admittedThroughIndex: aggregateIndex,
+    producers: [{ nodeId, lastPushIndex: 0, lastCommandId: null }],
+  });
+  const welcome = await sends();
+  expect(welcome).toMatchObject([
+    { kind: 'system', outcome: { result: { _tag: 'Success' } } },
+  ]);
+
+  // 2 — Prepare the push before advancing the System Worker's clock to expiry.
+  const payload = await Effect.runPromise(
+    validateAggregateSessionPayload({
+      contract: sendMessageV2,
+      encodedClaims: claims,
+      payload: { messageId: 'msg_renew', body: 'Renew!', attachments: [] },
+    }),
+  );
+  const command = {
+    ...owner,
+    aggregateId,
+    sessionName,
+    nodeId,
+    pushIndex: 1,
+    kind: 'actor',
+    claims,
+    commandName: 'sendMessage',
+    contractVersion: 2,
+    payload: Effect.runSync(
+      encodePayload(sendMessageV2, { version: 2, payload }),
+    ),
+  };
+  const push = JSON.stringify({ type: 'pushAggregateCommand', command });
+  using _clock = vi
+    .spyOn(Effect.runSync(Clock.Clock), 'currentTimeMillisUnsafe')
+    .mockReturnValue(expiresAt);
+  first.socket.send(push);
+  await expect
+    .poll(first.closed)
+    .toEqual({ code: 4001, reason: 'session-access-expired' });
+  expect(await progress()).toEqual(opened);
+
+  // 3 — A fresh deadline cannot restore a missing role or change the opened Session.
+  const reader = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-reader' },
+  });
+  const moved = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-moved' },
+  });
+  const untimed = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-no-expiry' },
+  });
+  const invalid = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'invalid' },
+  });
+  const fresh = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-renewed' },
+  });
+  for (const [reason, actor, change, code] of [
+    ['invalid credentials', invalid, {}, 'aggregate-authentication-failed'],
+    ['expired access', access, {}, 'session-access-expired'],
+    ['omitted deadline', untimed, {}, 'session-access-expired'],
+    [
+      'different session',
+      fresh,
+      { sessionName: 'other' },
+      'actor-capability-mismatch',
+    ],
+    ...[{ actorName: 'member' }, { actorVersion: 2 }].map(
+      origin =>
+        [
+          'different Actor selection',
+          fresh,
+          {
+            aggregateSessionLock: {
+              ...moderatorRequest.aggregateSessionLock,
+              origin: {
+                ...moderatorRequest.aggregateSessionLock.origin,
+                ...origin,
+              },
+            },
+          },
+          'actor-capability-mismatch',
+        ] as const,
+    ),
+    [
+      'changed grant',
+      fresh,
+      { expectedClaims: { ...claims, identityBindings: {} } },
+      'session-claims-mismatch',
+    ],
+    ['lost role', reader, {}, 'session-access-revoked'],
+    ['changed verified organization', moved, {}, 'session-claims-mismatch'],
+    [
+      'different organization',
+      fresh,
+      {
+        expectedClaims: {
+          ...claims,
+          identity: { userId: 'user_bob', organizationId: 'org_other' },
+        },
+      },
+      'session-claims-mismatch',
+    ],
+    [
+      'changed lock',
+      fresh,
+      {
+        aggregateSessionLock: {
+          ...moderatorRequest.aggregateSessionLock,
+          models: {},
+        },
+      },
+      'session-claims-mismatch',
+    ],
+    [
+      'removed the signed deadline',
+      fresh,
+      {
+        openProof: { ...openProof, expiresAt: null },
+      },
+      'session-claims-mismatch',
+    ],
+  ] as const) {
+    const refused = await actor.renewSession({ ...renewal, ...change });
+    const { result } = await refused.createWebSocketTicket({
+      args: [],
+      traceContext: null,
+    });
+    expect(result, reason).toMatchObject({
+      _tag: 'Failure',
+      failure: { code },
+    });
+    expect(await progress(), reason).toEqual(opened);
+  }
+
+  // 4 — Check provisioning at ticket issuance, before the retry can add a command.
+  const renewed = await fresh.renewSession(renewal);
+  const { result } = await renewed.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  expect(result.success.claims.identity).toEqual(claims.identity);
+  expect(result.success.claims.expiresAt).toBeGreaterThan(expiresAt);
+  const afterRenewal = await sends();
+  using second = await openTeamSocket(result.success.ticket);
+  second.socket.send(resume);
+  await vi.waitUntil(
+    () => second.frames.some(frame => frame.type === 'replay-complete'),
+    10000,
+  );
+  expect(await progress()).toEqual(opened);
+  second.socket.send(push);
+  const reply = await vi.waitUntil(
+    () =>
+      second.frames.find(frame => frame.type === 'aggregateCommandAdmission'),
+    10000,
+  );
+  expect(reply.pushIndex).toBe(1);
+  if (reply.admission._tag !== 'Admitted') {
+    expect.fail('The expired push was already covered');
+  }
+  const { id } = reply.admission;
+  expect((await progress()).producers).toMatchObject([
+    { nodeId, lastPushIndex: 1, lastCommandId: id },
+  ]);
+  await expect.poll(sends, { timeout: 10000 }).toMatchObject([
+    ...afterRenewal,
+    {
+      ...command,
+      id,
+      claims: result.success.claims,
+      outcome: { result: { _tag: 'Success' } },
+    },
+  ]);
+  // Duplicate welcomes leave one message row. Count the System commands themselves.
+  const provisioning = afterRenewal.filter(row => row.kind === 'system');
+  expect(
+    provisioning,
+    'System welcome commands after ticket renewal',
+  ).toHaveLength(1);
+  expect(afterRenewal).toEqual(welcome);
+}, 30000);
+
+/*
+ * 1. Resume the reader from a verified snapshot.
+ * 2. Expire both isolates and publish without another reader request.
+ * 3. Reject the repeated assertion, then replay from the same checkpoint.
+ */
+it('withholds live messages from an expired idle reader until it renews and resumes', async () => {
+  const moderator = new AggregateApi(moderatorTeamSession);
+  const aggregateId = 'idle-reader';
+  const nodeId = 'node_reader';
+  const member = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_bob' },
+    }),
+  );
+  expect(member.result._tag).toBe('Success');
+  const credentials = { assertion: 'bob-moderator' };
+  const access = await moderator.authenticate({ aggregateId, credentials });
+  const session = await access.openSession(moderatorRequest);
+  const { result: initial } = await session.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  if (initial._tag === 'Failure') expect.fail(initial.failure.message);
+  const { claims, openProof, ticket } = initial.success;
+  const { expiresAt } = claims;
+  if (!openProof || typeof expiresAt !== 'number') {
+    expect.fail('Expected a timed open');
+  }
+  const { aggregateIndex, dispositionChainHash, resolvedThrough } =
+    await readTeamSnapshot(session, nodeId);
+  const resume = JSON.stringify({
+    type: 'resume',
+    nodeId,
+    aggregateIndex,
+    dispositionChainHash,
+    outcomeIndex: resolvedThrough,
+  });
+
+  // 1 — Wait for replay so any later frame is live delivery.
+  using idle = await openTeamSocket(ticket);
+  idle.socket.send(resume);
+  await vi.waitUntil(
+    () => idle.frames.some(frame => frame.type === 'replay-complete'),
+    10000,
+  );
+  const before = idle.frames.slice();
+
+  // 2 — The next publication must challenge the idle reader before releasing data.
+  using _clock = vi
+    .spyOn(Effect.runSync(Clock.Clock), 'currentTimeMillisUnsafe')
+    .mockReturnValue(expiresAt);
+  onTestFinished(() => env.TEAM_CLOCK.setTime(null));
+  await env.TEAM_CLOCK.setTime(expiresAt);
+  expect(idle.closed()).toBeUndefined();
+  const sent = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'sendMessage',
+      payload: {
+        messageId: 'msg_waiting',
+        senderUserId: 'user_bob',
+        body: 'After expiry',
+        attachments: [],
+      },
+    }),
+  );
+  expect(sent.result._tag).toBe('Success');
+  await vi.waitUntil(
+    () => idle.closed() || idle.frames.length > before.length,
+    10000,
+  );
+  expect(idle.frames).toEqual(before);
+  expect(idle.closed()).toEqual({
+    code: 4001,
+    reason: 'session-access-expired',
+  });
+
+  // 3 — Only a later verified deadline can release the missed message.
+  const renewal = { ...moderatorRequest, expectedClaims: claims, openProof };
+  const repeated = await moderator.authenticate({ aggregateId, credentials });
+  const expired = await repeated.renewSession(renewal);
+  const refused = await expired.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  expect(refused.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-access-expired' },
+  });
+  const fresh = await moderator.authenticate({
+    aggregateId,
+    credentials: { assertion: 'bob-renewed' },
+  });
+  const renewed = await fresh.renewSession(renewal);
+  const { result } = await renewed.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  expect(result.success.claims.expiresAt).toBeGreaterThan(expiresAt);
+  using resumed = await openTeamSocket(result.success.ticket);
+  resumed.socket.send(resume);
+  await vi.waitUntil(
+    () => resumed.frames.some(frame => frame.type === 'replay-complete'),
+    10000,
+  );
+  expect(
+    resumed.frames.filter(frame => frame.type === 'commands'),
+  ).toMatchObject([
+    {
+      commands: [
+        {
+          aggregateIndex: aggregateIndex + 1,
+          delta: { upserted: [{ id: 'msg_waiting', body: 'After expiry' }] },
+        },
+      ],
+    },
+  ]);
+}, 30000);
+
+it('requires the verified moderator role even for a Team member', async () => {
+  const moderator = new AggregateApi(moderatorTeamSession);
+  const member = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId: 'private',
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_bob' },
+    }),
+  );
+  expect(member.result._tag).toBe('Success');
+  const access = await moderator.authenticate({
+    aggregateId: 'private',
+    credentials: { assertion: 'bob-reader' },
+  });
+  const session = await access.openSession(moderatorRequest);
+  const { result } = await session.getSnapshot({
+    args: [{ nodeId: null }],
+    traceContext: null,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-access-revoked' },
+  });
+});
+
+it('permits a System sender and keeps membership and duplicate checks', async () => {
+  const aggregateId = 'seed';
+  const senderUserId = 'user_alice';
+  const membership = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId: senderUserId },
+    }),
+  );
+  expect(membership.result._tag).toBe('Success');
+  const payload = {
+    messageId: 'msg_welcome',
+    senderUserId,
+    body: 'Welcome!',
+    attachments: [],
+  } as const;
+  for (const [input, expected] of [
+    [payload, { _tag: 'Success' }],
+    [payload, { _tag: 'Success' }],
+    [
+      { ...payload, senderUserId: 'user_missing' },
+      { _tag: 'Failure', failure: { code: 'sender-not-team-member' } },
+    ],
+    [
+      { ...payload, body: 'Changed' },
+      { _tag: 'Failure', failure: { code: 'message-id-conflict' } },
+    ],
+  ] as const) {
+    const outcome = await Effect.runPromise(
+      api.executeSystemAggregateCommand(teamV2, {
+        aggregateId,
+        contractName: 'sendMessage',
+        payload: input,
+      }),
+    );
+    expect(outcome.result).toMatchObject(expected);
+  }
+});

@@ -6,7 +6,7 @@ import {
   type IScopedError,
 } from '@zerospin/error';
 import {
-  captureShape,
+  captureDescriptor,
   isAttributeDescriptor,
   makeShapeCodecs,
   runSynchronousExit,
@@ -23,6 +23,7 @@ import { mapValues } from 'es-toolkit';
 
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
+import { isIdentityField } from '../../identity/makeIdentity.ts';
 import { Model, ModelIdentitySchema } from '../../models/defineModel.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import { agentContractPayload } from '../agentContract.ts';
@@ -66,9 +67,8 @@ import { ServiceContractRelease } from '../ServiceContractRelease.ts';
 import type {
   IAggregateContractRelease,
   IContractEvaluationRequest,
-  IContractFailure,
   IContractInput,
-  IContractProgramInput,
+  IContractProgram,
   IContractRelease,
   IKnownCommand,
   IPreparedInvocation,
@@ -180,12 +180,7 @@ const PayloadAdapterSchema = Schema.declare(
   }) => Effect.Effect<unknown, IAnyError> => typeof input === 'function',
 );
 const ContractProgramSchema = Schema.declare(
-  (
-    input: unknown,
-  ): input is (
-    props: IContractProgramInput<IContractInput>,
-  ) => Effect.Effect<unknown, IContractFailure, unknown> =>
-    typeof input === 'function',
+  (input: unknown): input is IContractProgram => typeof input === 'function',
 );
 const GuardSchema = Schema.declare(
   (
@@ -413,7 +408,12 @@ function finishContractDefinition(
     program,
   } = props;
 
-  const payload = captureShape(inputPayload);
+  const payload = mapValues(inputPayload, field =>
+    isIdentityField(field) ? field : captureDescriptor(field),
+  );
+  if (!aggregate && Object.values(payload).some(isIdentityField)) {
+    throw new Error('Identity fields require an Aggregate contract');
+  }
   const models = captureModels(inputModels);
   const operations = { ...inputOperations };
   const operationsSchema = deriveOperationsSchema(operations);

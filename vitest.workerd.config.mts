@@ -292,6 +292,13 @@ const aggregateAgentReleases = [
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
+  'team-chatroom-identity': {
+    releases: [
+      aggregateRelease('team', 2, 'teamV2.ts', 'teamV2'),
+      aggregateRelease('user', 1, 'userV1.ts', 'userV1'),
+    ],
+    runner: 'system',
+  },
   'team-chatroom-http': {
     releases: [
       aggregateRelease('team', 1, './system.ts', 'teamV1'),
@@ -791,6 +798,15 @@ async function makeFixturePlacement(
   const snapshot = JSON.stringify({ spec, ownerReleases });
   const fileSessions =
     project === 'team-chatroom-http' ? makeClerkTestSessions() : undefined;
+  const teamFiles =
+    fileSessions !== undefined || project === 'team-chatroom-identity';
+  const timedTeam =
+    project === 'team-chatroom-identity'
+      ? owners.find(
+          ({ release }) =>
+            'aggregateName' in release && release.aggregateName === 'team',
+        )
+      : undefined;
   const instrumentedAgent =
     project === 'agent-node-aggregate' || project === 'agent-node-service';
   const setupServingSystem = [
@@ -876,6 +892,11 @@ async function makeFixturePlacement(
     },
     serviceBindings: {
       ...ownerBindings,
+      ...(timedTeam
+        ? {
+            TEAM_CLOCK: { name: timedTeam.name, entrypoint: 'TeamClock' },
+          }
+        : {}),
       ...(externalDeliveryOlder && externalDeliveryNewer
         ? {
             EXTERNAL_DELIVERY_V1_CONTROL: {
@@ -889,7 +910,7 @@ async function makeFixturePlacement(
           }
         : {}),
     },
-    r2Buckets: fileSessions ? ['BUCKET', 'PUBLIC_FILES'] : fixtureBuckets,
+    r2Buckets: teamFiles ? ['BUCKET', 'PUBLIC_FILES'] : fixtureBuckets,
   };
   const agentOptions =
     agentName === undefined
@@ -1021,7 +1042,7 @@ async function makeFixturePlacement(
         },
       },
       r2Buckets:
-        fileSessions && 'aggregateName' in owner.release
+        teamFiles && 'aggregateName' in owner.release
           ? ['BUCKET', 'PUBLIC_FILES']
           : fixtureBuckets,
     };
@@ -1044,6 +1065,9 @@ async function makeFixturePlacement(
           release: owner.release,
           host: owner.host,
         });
+        if (owner === timedTeam) {
+          contents += `\nexport { TeamClock } from ${JSON.stringify(resolve(dirname(configPath), 'TeamClock.ts'))};`;
+        }
         const options = ownerOptions(owner);
         const holdUsernameReply =
           project === 'service-external-delivery-disconnect' &&

@@ -20,4 +20,10 @@ export class AggregateAccessApiFailure<
   ) {
     return new AggregateSessionApiFailure(this.#error);
   }
+
+  async renewSession(
+    _request: Parameters<AggregateAccessApi['renewSession']>[0],
+  ) {
+    return new AggregateSessionApiFailure(this.#error);
+  }
 }

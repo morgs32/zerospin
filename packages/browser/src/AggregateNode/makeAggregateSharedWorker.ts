@@ -1,6 +1,7 @@
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import { isEqual } from 'es-toolkit';
 
 import {
   assertSelectedRevision,
@@ -37,6 +38,7 @@ import { resolveAggregateNode } from './resolveAggregateNode.ts';
 
 type IAggregateIdentityOwner = {
   key: string;
+  projection: unknown;
   revision: number;
   storageGeneration: number;
   runtime: ReturnType<typeof makeAggregateWorkerRuntime>;
@@ -117,6 +119,7 @@ export function makeAggregateSharedWorker(props: {
     revision: number,
     storageGeneration: number,
     storageScope: string,
+    projection: unknown,
     onAccessDenied: (
       checkedProducerGeneration: number,
       isCurrent?: () => boolean,
@@ -150,6 +153,7 @@ export function makeAggregateSharedWorker(props: {
       });
       const entry: IAggregateIdentityOwner = {
         key,
+        projection,
         revision,
         storageGeneration,
         namespace,
@@ -265,12 +269,24 @@ export function makeAggregateSharedWorker(props: {
         );
       // 2 — A login change can retire an owner even if the same user returns.
       // Recheck discovery after every asynchronous close.
+      const { projection } = resolved.definition.identity.claims;
       let entry: IAggregateIdentityOwner;
       for (;;) {
         await awaitConnectionStep(checkAttachment(), signal);
         const prior = identities.get(key);
         if (prior?.failed) throw prior.failure;
-        if (prior && prior.revision !== revision) {
+        if (
+          prior &&
+          !resolved.online &&
+          !isEqual(prior.projection, projection)
+        ) {
+          throw makeZerospinError('session-claims-mismatch');
+        }
+        if (
+          prior &&
+          (prior.revision !== revision ||
+            !isEqual(prior.projection, projection))
+        ) {
           await awaitConnectionStep(
             retire(prior, prior.runtime.retireUser),
             signal,
@@ -285,7 +301,14 @@ export function makeAggregateSharedWorker(props: {
         }
         entry =
           prior ??
-          acquire(key, revision, storageGeneration, opening.scope, deny);
+          acquire(
+            key,
+            revision,
+            storageGeneration,
+            opening.scope,
+            projection,
+            deny,
+          );
         entry.references += 1;
         break;
       }

@@ -1,4 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { authorizeIdentityActor } from '@zerospin/core/aggregateActor/authorizeIdentityActor';
 import { checkAggregateSessionAccess } from '@zerospin/core/aggregateActor/checkAggregateSessionAccess';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { subscribeToRowChanges } from '@zerospin/core/drizzle/rowChanges';
@@ -7,9 +8,11 @@ import {
   makePredicateDependencies,
   type IPredicateDependencies,
 } from '@zerospin/core/models/reads/predicateDependencies';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
+import type { IAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/types';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 interface IDecision {
   dependencies: IPredicateDependencies;
@@ -56,48 +59,80 @@ export function makeSessionAccessCheck(props: {
    * 2. Track predicate dependencies during the check.
    * 3. Store the result on the original entry.
    */
-  return Effect.fn('AggregateVersionRepo.evaluateSessionAccess')(
-    function* (subject: { actorName: string; userId: string }) {
-      const { actorName, userId } = subject;
-      const sessionAccess = aggregateRelease.actors[actorName]?.sessionAccess;
-      if (!sessionAccess) {
-        return yield* makeZerospinError('session-access-unavailable');
+  return Effect.fn('AggregateVersionRepo.evaluateSessionAccess')(function* (
+    subject: Parameters<IAggregateVersionRepo['checkSessionAccess']>[0],
+  ) {
+    const { actorName } = subject;
+    const actor = aggregateRelease.actors[actorName];
+    if (actor?.authentication.identity) {
+      // The user's role, organization and other policy inputs can change
+      // between checks. Never reuse a decision across those inputs.
+      if (
+        !('claims' in subject) ||
+        subject.claims.aggregateId !== aggregateId
+      ) {
+        return yield* makeZerospinError('session-access-subject-invalid');
       }
-
-      // 1 — A cached denial is a real decision. An incomplete check has no result.
-      const key = JSON.stringify([actorName, userId]);
-      const cached = decisions.get(key)?.allowed;
-      if (cached !== undefined) {
-        return cached;
-      }
-
-      // 2 — Register dependencies before reading so a concurrent commit can discard them.
-      const decision = trackReads(key);
-      const read = readAggregateApi({
-        aggregateName: aggregateRelease.name,
-        aggregateVersion: aggregateRelease.version,
-        actorName,
-      });
-      const allowed = yield* checkAggregateSessionAccess({
-        aggregateId,
-        userId,
-        sessionAccess,
-        db: makeContractReadDb({
-          db,
-          models: aggregateRelease.models,
-          dependencies: decision.dependencies,
-        }),
-        // A remote change leaves no local row event. Executing the method
-        // invalidates reuse, while merely constructing its Effect does not.
-        readAggregateApi: (...args) => {
-          discard(key, decision);
-          return read(...args);
+      const { claims, sessionName } = subject;
+      const facts = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
+        claims,
+        {
+          onExcessProperty: 'error',
         },
-      }).pipe(Effect.onError(() => Effect.sync(() => discard(key, decision))));
+      ).pipe(
+        mapParseError({
+          code: 'session-access-subject-invalid',
+          prefix: 'Invalid authenticated Actor facts',
+        }),
+      );
+      return yield* authorizeIdentityActor({
+        aggregateRelease,
+        actor,
+        aggregateId,
+        sessionName,
+        db,
+        facts,
+      });
+    }
+    const sessionAccess = actor?.sessionAccess;
+    if (!sessionAccess || !('userId' in subject)) {
+      return yield* makeZerospinError('session-access-unavailable');
+    }
 
-      // 3 — An evicted entry cannot overwrite the decision that replaced it.
-      decision.allowed = allowed;
-      return allowed;
-    },
-  );
+    // 1 — A cached denial is a real decision. An incomplete check has no result.
+    const { userId } = subject;
+    const key = JSON.stringify([actorName, userId]);
+    const cached = decisions.get(key)?.allowed;
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    // 2 — Register dependencies before reading so a concurrent commit can discard them.
+    const decision = trackReads(key);
+    const read = readAggregateApi({
+      aggregateName: aggregateRelease.name,
+      aggregateVersion: aggregateRelease.version,
+      actorName,
+    });
+    const allowed = yield* checkAggregateSessionAccess({
+      aggregateId,
+      userId,
+      sessionAccess,
+      db: makeContractReadDb({
+        db,
+        models: aggregateRelease.models,
+        dependencies: decision.dependencies,
+      }),
+      // A remote change leaves no local row event. Executing the method
+      // invalidates reuse, while merely constructing its Effect does not.
+      readAggregateApi: (...args) => {
+        discard(key, decision);
+        return read(...args);
+      },
+    }).pipe(Effect.onError(() => Effect.sync(() => discard(key, decision))));
+
+    // 3 — An evicted entry cannot overwrite the decision that replaced it.
+    decision.allowed = allowed;
+    return allowed;
+  });
 }

@@ -132,18 +132,24 @@ export const finalizeCommand = Effect.fn(
         recordKind: 'listed versions',
       });
       let accessGranted = true;
-      if (
-        command.kind === 'actor' &&
-        aggregateRelease.actors[command.actorName]?.sessionAccess
-      ) {
-        const { actorName, claims } = command;
-        const userId = claims.userId;
-        if (typeof userId !== 'string' || !userId) {
-          return yield* makeZerospinError(
-            'aggregate-original-delivery-invalid',
-          );
+      if (command.kind === 'actor') {
+        const { actorName, claims, sessionName } = command;
+        const actor = aggregateRelease.actors[actorName];
+        if (actor?.authentication.identity) {
+          accessGranted = yield* checkSessionAccess({
+            actorName,
+            claims,
+            sessionName,
+          });
+        } else if (actor?.sessionAccess) {
+          const userId = claims.userId;
+          if (typeof userId !== 'string' || !userId) {
+            return yield* makeZerospinError(
+              'aggregate-original-delivery-invalid',
+            );
+          }
+          accessGranted = yield* checkSessionAccess({ actorName, userId });
         }
-        accessGranted = yield* checkSessionAccess({ actorName, userId });
       }
       return yield* materializeCommandTx(db, {
         accessGranted,

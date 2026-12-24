@@ -48,7 +48,12 @@ export function validateDeclarationMetadata(system: ISystem): void {
       actorName: actor.name,
       exposedModels: actor.exposedModels,
       contracts: actor.contracts,
-      claimsSchema: actor.claimsSchema,
+      claimsSchema:
+        actor.kind === 'aggregate' && actor.authentication.identity
+          ? actor.authentication.claimsSchema
+          : actor.claimsSchema,
+      identityBindings:
+        actor.kind === 'aggregate' ? actor.identityBindings : undefined,
     });
     if (actor.kind === 'service') {
       mapValues(actor.guards, (_guard, commandName) => {

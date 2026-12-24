@@ -11,7 +11,7 @@ import { runContractProgram } from './runContractProgram.ts';
 import type {
   IContractFailure,
   IContractInput,
-  IContractProgramInput,
+  IContractProgram,
   IContractRelease,
 } from './types.ts';
 
@@ -42,9 +42,7 @@ export const evaluateContract = Effect.fn('evaluateContract')(
       guard: (
         input: IContractInput,
       ) => Effect.Effect<void, IContractFailure, unknown>;
-      program: (
-        input: IContractProgramInput<IContractInput>,
-      ) => Effect.Effect<unknown, IContractFailure, unknown>;
+      program: IContractProgram;
     };
     input: Omit<IContractInput, 'failures'>;
   }) {

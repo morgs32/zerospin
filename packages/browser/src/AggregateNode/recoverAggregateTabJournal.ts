@@ -37,6 +37,7 @@ export function makeAggregateTabJournal(props: {
   } = props;
   return makeTabJournal({
     prefix: 'aggregate',
+    localAccountId: request.localAccountId,
     userId,
     boundClaims,
     isCurrent,

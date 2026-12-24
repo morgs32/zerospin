@@ -2,8 +2,10 @@ import { describe, expect, it } from '@effect/vitest';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { primitives } from '@zerospin/shapes';
 import { Effect, Schema } from 'effect';
+import { assert, type Equals } from 'tsafe';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
@@ -51,6 +53,53 @@ describe('direct Aggregate evaluation', () => {
     commandName: 'message',
     payload: { text: 'hello' },
   };
+  it.effect(
+    'gives a protected program the complete payload without authentication facts',
+    () =>
+      Effect.gen(function* () {
+        const identity = makeIdentity({ account: primitives.text() });
+        const contract = makeAggregateContractRelease(
+          defineAggregateContract('post'),
+          {
+            version: 2,
+            payload: { sender: identity.account },
+            result: Schema.String,
+            program: input => {
+              assert<
+                Equals<
+                  Extract<
+                    keyof typeof input,
+                    'claims' | 'identity' | 'command' | 'kind'
+                  >,
+                  never
+                >
+              >();
+              expect(Object.keys(input).sort()).toEqual([
+                'aggregateId',
+                'db',
+                'failures',
+                'operations',
+                'payload',
+              ]);
+              return Effect.succeed(input.payload.sender);
+            },
+          },
+        );
+        const { readDb: db } = yield* openTestDb({});
+        const { result } = yield* contract.evaluate({
+          db,
+          command: {
+            ...submission,
+            commandName: 'post',
+            contractVersion: 2,
+            payload: { sender: 'alice' },
+          },
+          claims: { role: 'moderator' },
+        });
+        expect(result).toBe('alice');
+      }),
+  );
+
   it.effect('scopes both callbacks on an ID-free submission', () =>
     Effect.gen(function* () {
       const { contract, events } = localMessage();

@@ -12,6 +12,7 @@ import * as Schema from 'effect/Schema';
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { getLocalAggregateActorVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
+import { aggregateProjectionIdentity } from '../aggregateProjectionIdentity.js';
 import {
   resolveAggregateProjectionView,
   type IAggregateProjectionKey,
@@ -74,7 +75,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     });
     if (
       !('claims' in requested) ||
-      requested.claims.userId !== key.userId ||
+      aggregateProjectionIdentity(requested.claims) !== key.userId ||
       requested.claims.aggregateId !== key.aggregateId
     ) {
       return yield* makeZerospinError('projection-state-identity-mismatch');

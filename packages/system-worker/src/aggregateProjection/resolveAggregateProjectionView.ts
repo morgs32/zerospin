@@ -6,6 +6,8 @@ import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedR
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { projectionField } from './aggregateProjectionIdentity.js';
+
 const aggregateKey = {
   systemId: Schema.NonEmptyString,
   aggregateId: Schema.NonEmptyString,
@@ -34,12 +36,17 @@ export const resolveAggregateProjectionView = Effect.fn(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
+  const field = actor.authentication.identity
+    ? yield* projectionField(actor)
+    : 'userId';
+  const projection: Record<string, string> = { aggregateId: key.aggregateId };
+  if (field !== undefined) projection[field] = key.userId;
   return (db: IDb) =>
     readSelectedResources({
       db,
       models: aggregateRelease.models,
       exposedModels: actor.exposedModels,
       selections: actor.capturedSelections,
-      identity: { userId: key.userId, aggregateId: key.aggregateId },
+      identity: projection,
     });
 });

@@ -2,6 +2,7 @@ import type {
   IAggregateNodeDefinition,
   IAggregateNodeIdentity,
 } from '@zerospin/core/AggregateNode/types';
+import type { IAggregateSessionOpenProof } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import type { ISystemEnvironmentId } from '@zerospin/core/system/types';
@@ -26,12 +27,19 @@ export type IVerifiedAggregateAdmission = {
   readySocket?: IReadyActorSocket;
   environment: ISystemEnvironmentId;
   ticket?: string;
+  renewal?: { openProof: IAggregateSessionOpenProof } | undefined;
   admission: IAggregateAuthenticationRequest;
   identity: IAggregateNodeIdentity;
 };
+
+// Keep the proof with its attachment's provider, outside stored claims and commands.
+export type IAggregateNodeAdmission = Pick<
+  IVerifiedAggregateAdmission,
+  'admission' | 'renewal'
+>;
 export type IAggregateNodeAuthentication = ReturnType<
   typeof makeNodeAuthentication<
-    IAggregateAuthenticationRequest,
+    IAggregateNodeAdmission,
     IVerifiedAggregateAdmission
   >
 >;

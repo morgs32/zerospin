@@ -9,6 +9,7 @@ import {
 } from '@zerospin/error';
 import type { makeTelemetryLayer } from '@zerospin/logger';
 import * as Cause from 'effect/Cause';
+import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -33,6 +34,7 @@ import { isDevelopmentSystemStarting } from '../Node/waitForDevelopmentSystem.ts
 
 import { aggregateNodeNetwork } from './aggregateNodeNetwork.ts';
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
+import { isAggregateRenewalUnavailable } from './isAggregateRenewalUnavailable.ts';
 import type {
   IAggregateNodeAuthentication,
   IVerifiedAggregateAdmission,
@@ -48,6 +50,8 @@ const connectionFailure = nodeRpcErrorFor([
   'node-authentication-rejected',
   'node-authentication-unavailable',
   'node-credentials-timeout',
+  'node-credentials-unavailable',
+  'user-authentication-transport-failed',
   'node-local-preparation-timeout',
   'node-backend-timeout',
   'node-backend-unreachable',
@@ -100,13 +104,15 @@ type IPushError = IConnectionError | ReturnType<typeof pushFailure>;
 /** Network calls never hold Node's SQLite transaction boundary. */
 export class AggregateNodeSynchronization {
   private socket: WebSocket | null = null;
+  // Only identity Sessions carry a proof. They can renew even without a deadline.
+  private renewal: { expiresAt: number | null; required: boolean } | undefined;
   private attempt: ReturnType<typeof makeSocketAttempt> | null = null;
   private stopping: Promise<void> | null = null;
   private pushController: AbortController | null = null;
   private connecting: Promise<Exit.Exit<void, IConnectionError>> | null = null;
   private pending: {
     command: Extract<IAggregateNodeCommand, { nodeId: string }>;
-    resolve(): void;
+    resolve(result: 'admitted' | 'expired'): void;
     reject(error: unknown): void;
   } | null = null;
   private pushing: Promise<
@@ -132,7 +138,10 @@ export class AggregateNodeSynchronization {
       | 'receiveCommand'
     >,
     readonly request: IAggregateNodeRequest,
-    readonly authentication: IAggregateNodeAuthentication,
+    readonly authentication: Pick<
+      IAggregateNodeAuthentication,
+      'authenticate' | 'clear'
+    >,
     readonly sendForCurrentUser: (send: () => void) => Promise<void>,
     readonly recover?: (failure: unknown, nodeId?: string) => Promise<boolean>,
     readonly telemetry?: {
@@ -197,7 +206,10 @@ export class AggregateNodeSynchronization {
           ),
         );
       }
-      if (this.socket?.readyState === WebSocket.OPEN) {
+      if (
+        this.socket?.readyState === WebSocket.OPEN &&
+        !this.renewal?.required
+      ) {
         return Effect.void;
       }
       const generation = ++this.generation;
@@ -302,6 +314,14 @@ export class AggregateNodeSynchronization {
                   this.node.connectionState('blocked', error);
                   return;
                 }
+                if (code === 'session-access-expired' && this.renewal) {
+                  // A rejected credential sets no new deadline. Keep any socket
+                  // challenge and wait for an explicit resume without polling.
+                  if (this.retry !== null) clearTimeout(this.retry);
+                  this.retry = null;
+                  this.node.connectionState('offline', error);
+                  return;
+                }
                 const retryable =
                   isNodeAdmissionBackpressure(error) ||
                   [
@@ -322,6 +342,7 @@ export class AggregateNodeSynchronization {
                   (isDevelopmentSystemStarting(this.request.apiUrl, error) ||
                     code === 'session-access-unavailable' ||
                     code === 'node-credentials-timeout' ||
+                    (this.renewal && isAggregateRenewalUnavailable(code)) ||
                     code === 'node-authentication-unavailable' ||
                     (this.verifiedLocalHistory &&
                       (code === 'node-backend-timeout' ||
@@ -364,10 +385,10 @@ export class AggregateNodeSynchronization {
     nodeId: string,
     verified: IVerifiedAggregateAdmission,
   ) {
-    const { admission, identity, developmentHistory } = verified;
+    const { identity, developmentHistory } = verified;
     const registration = await aggregateNodeNetwork(
       this.request,
-      admission,
+      verified,
       identity.claims,
     ).register(nodeId, false, developmentHistory?.id);
     if (registration === 'missing') {
@@ -389,6 +410,19 @@ export class AggregateNodeSynchronization {
           try: () => attempt.wait(this.authentication.authenticate()),
           catch: connectionFailure,
         }));
+      const expiresAt = verified.renewal
+        ? verified.identity.claims.expiresAt
+        : undefined;
+      // A challenge is authoritative even when this device's clock is behind.
+      if (
+        this.renewal?.required &&
+        (typeof expiresAt !== 'number' ||
+          (this.renewal.expiresAt !== null &&
+            expiresAt <= this.renewal.expiresAt) ||
+          expiresAt <= (yield* Clock.currentTimeMillis))
+      ) {
+        return yield* makeZerospinError('session-access-expired');
+      }
       if (this.checkHistory) {
         yield* Effect.tryPromise({
           try: () => attempt.wait(this.checkHistory!(verified)),
@@ -407,7 +441,6 @@ export class AggregateNodeSynchronization {
         catch: connectionFailure,
       });
       this.connectingNodeId = before.metadata.nodeId;
-      const { admission } = verified;
       yield* Effect.tryPromise({
         try: () =>
           attempt.wait(
@@ -417,7 +450,7 @@ export class AggregateNodeSynchronization {
       });
       const ticketProgram = aggregateNodeNetwork(
         this.request,
-        admission,
+        verified,
         verified.identity.claims,
       ).ticketProgram();
       let socketOrTicket = verified.readySocket?.take() ?? verified.ticket;
@@ -432,6 +465,12 @@ export class AggregateNodeSynchronization {
         if (typeof socketOrTicket !== 'string') socketOrTicket.close();
         return;
       }
+      this.renewal = verified.renewal
+        ? {
+            expiresAt: typeof expiresAt === 'number' ? expiresAt : null,
+            required: false,
+          }
+        : undefined;
       const span = diagnostics
         ? yield* Effect.currentSpan.pipe(Effect.orDie)
         : undefined;
@@ -547,20 +586,32 @@ export class AggregateNodeSynchronization {
         }
         clearTimeout(timeout);
         socket.close();
-        this.pending?.reject(
-          makeZerospinError({ code: 'node-admission-uncertain' }),
-        );
+        const pending = this.pending;
         this.pending = null;
+        // A challenged push owns renewal so a manual request can finish while
+        // automatic delivery stays paused. Idle readers use the socket retry.
+        const challenged =
+          pending !== null &&
+          this.renewal?.required &&
+          isZerospinError(error) &&
+          error.code === 'session-access-expired';
+        if (challenged) pending.resolve('expired');
+        else pending?.reject(makeZerospinError('node-admission-uncertain'));
         reject(error);
         // A live socket has already resolved its startup promise; notify the outer owner too.
         if (live) {
           void (async () => {
             await attempt.stop();
-            if (this.stopped || generation !== this.generation) return;
+            if (this.stopped || generation !== this.generation || challenged) {
+              return;
+            }
             if (
               isZerospinError(error) &&
-              error.code === 'session-access-unavailable'
+              (error.code === 'session-access-unavailable' ||
+                error.code === 'session-access-expired')
             ) {
+              // An expired live socket gets one fresh ticket attempt. If that
+              // ticket is itself expired, wait for another resume signal.
               this.node.connectionState('offline', error);
               this.scheduleRetry();
               return;
@@ -756,7 +807,7 @@ export class AggregateNodeSynchronization {
                   receipt.pushIndex === pending.command.pushIndex
                 ) {
                   this.pending = null;
-                  pending.resolve();
+                  pending.resolve('admitted');
                 }
               } else if (message.type === 'replay-complete') {
                 // 4 — Both cursors and the hash must agree before push() resumes.
@@ -804,6 +855,12 @@ export class AggregateNodeSynchronization {
             if (failed || this.stopped) return;
             const accessFailure = actorSocketAccessFailure(event);
             if (accessFailure) {
+              if (
+                accessFailure.code === 'session-access-expired' &&
+                this.renewal
+              ) {
+                this.renewal.required = true;
+              }
               fail(accessFailure);
               return;
             }
@@ -886,45 +943,73 @@ export class AggregateNodeSynchronization {
           ),
         );
       }
-      const program = this.resumeProgram().pipe(
-        Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async signal => {
-              for (;;) {
-                if (this.stopped) throw makeZerospinError('node-signed-out');
-                if (isBrowserOffline()) throw makeZerospinError('node-offline');
+      const program = Effect.fn('AggregateNodeSynchronization.pushOriginals')(
+        { self: this },
+        function* () {
+          let selected: { nodeId: string; pushIndex: number } | undefined;
+          for (;;) {
+            yield* this.resumeProgram();
+            if (this.stopped) {
+              return yield* makeZerospinError('node-signed-out');
+            }
+            if (isBrowserOffline()) {
+              return yield* makeZerospinError('node-offline');
+            }
 
-                // 2 — Read from the durable producer after replay. A final might have
-                // arrived while the last connection was unavailable.
-                const command = await awaitConnectionStep(
-                  this.node.nextPush(manual),
-                  signal,
-                );
-                if (command === null) {
-                  return { status: 'empty' as const };
-                }
-                if (this.stopped) throw makeZerospinError('node-signed-out');
-                const socket = this.socket;
-                if (socket?.readyState !== WebSocket.OPEN) {
-                  throw makeZerospinError({ code: 'node-offline' });
-                }
-                const {
-                  nodeId,
-                  pushIndex,
-                  commandName,
-                  payload,
-                  contractVersion,
-                  aggregateVersion,
-                  kind,
-                  actorName,
-                  actorVersion,
-                  claims,
-                  sessionName,
-                } = command;
+            // 2 — Renew only for an eligible push. Replay can cover this original
+            // while renewing, so read the durable producer again before sending.
+            const command = yield* Effect.tryPromise({
+              try: signal =>
+                awaitConnectionStep(this.node.nextPush(manual), signal),
+              catch: pushFailure,
+            });
+            if (command === null) return { status: 'empty' as const };
+            if (manual) {
+              // Replay may already cover the requested position. Never spend a
+              // single manual push on the next original or a different producer.
+              selected ??= command;
+              if (
+                command.nodeId !== selected.nodeId ||
+                command.pushIndex !== selected.pushIndex
+              ) {
+                return { status: 'empty' as const };
+              }
+            }
+            if (this.stopped) {
+              return yield* makeZerospinError('node-signed-out');
+            }
+            const socket = this.socket;
+            if (socket?.readyState !== WebSocket.OPEN) {
+              return yield* makeZerospinError('node-offline');
+            }
+            if (
+              typeof this.renewal?.expiresAt === 'number' &&
+              this.renewal.expiresAt <= (yield* Clock.currentTimeMillis)
+            ) {
+              this.renewal.required = true;
+              continue;
+            }
+            const {
+              nodeId,
+              pushIndex,
+              commandName,
+              payload,
+              contractVersion,
+              aggregateVersion,
+              kind,
+              actorName,
+              actorVersion,
+              claims,
+              sessionName,
+            } = command;
 
-                // 3 — Timeout leaves the assignment uncertain. Retry the same pushIndex.
-                await new Promise<void>((resolve, reject) => {
+            // 3 — Timeout leaves the assignment uncertain. Retry the same pushIndex.
+            const result = yield* Effect.tryPromise({
+              try: signal =>
+                new Promise<'admitted' | 'expired'>((resolve, reject) => {
                   const timeout = setTimeout(() => {
+                    // A late challenge must wake the socket retry once this push stops waiting.
+                    if (this.pending?.command === command) this.pending = null;
                     socket.close();
                     reject(
                       makeZerospinError({ code: 'node-admission-uncertain' }),
@@ -932,9 +1017,9 @@ export class AggregateNodeSynchronization {
                   }, 15000);
                   this.pending = {
                     command,
-                    resolve: () => {
+                    resolve: result => {
                       clearTimeout(timeout);
-                      resolve();
+                      resolve(result);
                     },
                     reject: error => {
                       clearTimeout(timeout);
@@ -974,16 +1059,14 @@ export class AggregateNodeSynchronization {
                     if (this.pending?.command === command) this.pending = null;
                     reject(error);
                   });
-                });
-                if (manual) {
-                  return { status: 'pushed' as const };
-                }
-              }
-            },
-            catch: pushFailure,
-          }),
-        ),
-      );
+                }),
+              catch: pushFailure,
+            });
+            if (result === 'expired') continue;
+            if (manual) return { status: 'pushed' as const };
+          }
+        },
+      )();
 
       // 4 — stop() owns cancellation even if the initiating tab goes away.
       const controller = new AbortController();

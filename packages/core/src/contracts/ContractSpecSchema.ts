@@ -19,6 +19,9 @@ export const ContractSpecSchema = Schema.Struct({
   version: VersionSchema,
   agentResource: Schema.optionalKey(ModelIdentitySchema),
   payloadShape: encodedShapeSchema,
+  protectedKeys: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.NonEmptyString),
+  ),
   claimsJsonSchema: jsonSchema,
   failureJsonSchema: jsonSchema,
   resultJsonSchema: jsonSchema,
@@ -66,6 +69,18 @@ export function checkContractLineage(
       : encodeShape(agentContractPayload(resource));
   let failure: string | undefined;
   mapValues(versions, contract => {
+    const keys = contract.protectedKeys;
+    if (
+      keys &&
+      (new Set(keys).size !== keys.length ||
+        keys.some(key => {
+          const field = contract.payloadShape[key];
+          return !field || field.nullable || 'defaultValue' in field;
+        }))
+    ) {
+      failure ??=
+        'Protected fields must be distinct required payload fields without defaults';
+    }
     if (!isEqual(contract.agentResource, resource)) {
       failure ??= `Changing the Agent-only status or resource of ${contract.commandName} requires a new contract name`;
     } else if (

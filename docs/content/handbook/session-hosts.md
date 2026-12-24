@@ -71,8 +71,10 @@ A connected `routingKey` identifies the worker host for a backend request and
 declaration, plus the Aggregate ID when applicable. Tabs with the same
 authenticated `sessionKey` share one Node. Distinct keys need separate databases
 and synchronization, even behind the same worker. The key includes the request
-configuration, Actor identity, lock hash, full claims and applicable Aggregate
-ID. A new worker build must reopen the same pending work when
+configuration, Actor identity, lock hash and applicable Aggregate ID. For
+Aggregate Actors with `authentication.identity`, the full stable identity
+owns the producer across changes to claims or expiry. Other Actors use the
+complete claims. A new worker build must reopen the same pending work when
 that binding is unchanged.
 
 The document lock lets the host recognize a disappearing tab even if it never
@@ -92,8 +94,10 @@ writer. The host can accept new clients after successful cleanup.
 
 On each connected Aggregate disposal, `AggregateBrowserSessionApi.dispose`
 requests a fresh ticket through the departing tab's credential provider, even
-if another tab remains. `AggregateAccessApi.openSession` compares the verified
-user and any bound claims before checking the Actor. A disappearing tab can
+if another tab remains. For an identity Session, the SharedWorker
+[renews access](/handbook/actors-and-authorization#authenticate-credentials-on-the-server)
+with its proof of open. For a userId Session, `AggregateAccessApi.openSession`
+checks the verified user and any bound claims. A disappearing tab can
 leave only its last proof available. Each offline disposal asks a live provider
 on the same Node for a fresh check. It cannot reuse an answer from a reconnect
 or an earlier disposal. Without credentials, it preserves work.

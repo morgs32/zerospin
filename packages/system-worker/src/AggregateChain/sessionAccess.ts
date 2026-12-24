@@ -1,6 +1,8 @@
+import { isIdentitySession } from '@zerospin/core/identity/sameSessionIdentity';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
@@ -20,6 +22,7 @@ interface ISession {
   aggregateId: string;
   aggregateVersion: number;
   actorName: string;
+  sessionName: string;
   claims: Readonly<Record<string, unknown>>;
 }
 
@@ -36,11 +39,20 @@ export const requireSessionAccess = Effect.fn('requireSessionAccess')(
       aggregateVersion,
       aggregateId,
       actorName,
+      sessionName,
       claims,
     } = props;
     if (!sessionAccess) return 0;
+    const identitySession = isIdentitySession(claims);
+    const expiresAt = identitySession ? claims.expiresAt : undefined;
+    if (
+      typeof expiresAt === 'number' &&
+      expiresAt <= (yield* Clock.currentTimeMillis)
+    ) {
+      return yield* makeZerospinError('session-access-expired');
+    }
     const userId = claims.userId;
-    if (typeof userId !== 'string' || !userId) {
+    if (!identitySession && (typeof userId !== 'string' || !userId)) {
       return yield* makeZerospinError('actor-capability-mismatch');
     }
     const repo = yield* getAggregateVersionRepo({
@@ -50,7 +62,12 @@ export const requireSessionAccess = Effect.fn('requireSessionAccess')(
       Effect.catchDefect(cause => Effect.fail(unavailable(cause))),
     );
     const response = yield* Effect.tryPromise({
-      try: () => repo.checkSessionAccess({ actorName, userId }),
+      try: () =>
+        repo.checkSessionAccess(
+          typeof userId === 'string'
+            ? { actorName, userId }
+            : { actorName, sessionName, claims },
+        ),
       catch: unavailable,
     });
     const checkpoint = yield* readRpcEnvelope(response).pipe(
@@ -62,18 +79,26 @@ export const requireSessionAccess = Effect.fn('requireSessionAccess')(
     if (!Number.isSafeInteger(checkpoint) || checkpoint < 0) {
       return yield* makeZerospinError('session-access-unavailable');
     }
+    // An access read can cross the verified deadline while awaiting the Repo.
+    if (
+      typeof expiresAt === 'number' &&
+      expiresAt <= (yield* Clock.currentTimeMillis)
+    ) {
+      return yield* makeZerospinError('session-access-expired');
+    }
     return checkpoint;
   },
 );
 
-/** Every attachment on this Actor projection shares the same release and user. */
+/** One projection can serve connections whose current permissions differ. */
 export const requireProjectionSessionAccess = Effect.fn(
   'requireProjectionSessionAccess',
 )(function* (props: {
   system: ISystem;
   key: Extract<IAggregateProjectionKey, { actorName: string }>;
+  admission: Pick<ISession, 'claims' | 'sessionName'>;
 }) {
-  const { system, key } = props;
+  const { system, key, admission } = props;
   const actor =
     system.aggregates[key.aggregateName]?.releases[key.aggregateVersion]
       ?.actors[key.actorName];
@@ -82,8 +107,11 @@ export const requireProjectionSessionAccess = Effect.fn(
   }
   return yield* requireSessionAccess({
     ...key,
-    claims: { userId: key.userId },
-    sessionAccess: actor.sessionAccess !== undefined,
+    claims: admission.claims,
+    sessionName: admission.sessionName,
+    sessionAccess:
+      actor.sessionAccess !== undefined ||
+      actor.authentication.identity !== undefined,
   });
 });
 
@@ -106,17 +134,16 @@ export const requireRegisteredSessionAccess = Effect.fn(
   }
   return yield* requireSessionAccess({
     ...session,
-    sessionAccess: actor.sessionAccess !== undefined,
+    sessionAccess:
+      actor.sessionAccess !== undefined ||
+      actor.authentication.identity !== undefined,
   });
 });
 
 /** Bind the producer to the exact authenticated session or verify that binding. */
 export const registerSessionNode = Effect.fn('registerSessionNode')(
   function* (props: {
-    session: ISession & {
-      actorVersion: number;
-      sessionName: string;
-    };
+    session: ISession & { actorVersion: number };
     node: { nodeId: string; create: boolean };
   }) {
     const { session, node } = props;

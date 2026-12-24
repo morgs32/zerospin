@@ -64,7 +64,14 @@ export async function nativeFiles(request = inputs.request) {
   const openSession = vi.fn().mockReturnValue({ getSnapshot, registerNode });
   const gateway: Pick<rpc.ISyncTargetApi<GatewayApi>, 'aggregate'> &
     Disposable = {
-    aggregate: () => ({ authenticate: () => ({ openSession }) }),
+    aggregate: () => ({
+      authenticate: () => ({
+        openSession,
+        renewSession() {
+          throw new Error('The game Actor uses a userId Session');
+        },
+      }),
+    }),
     [Symbol.dispose]: () => undefined,
   };
   vi.spyOn(rpc, 'newSyncRpcSession').mockReturnValue(gateway);

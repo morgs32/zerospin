@@ -1,9 +1,9 @@
 import { makeZerospinError } from '@zerospin/error';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
-import { isEqual } from 'es-toolkit';
 
 import type { IContractRelease } from '../contracts/types.ts';
+import { sameSessionIdentity } from '../identity/sameSessionIdentity.ts';
 import { assertNodeCommandPayload } from '../Node/assertNodeCommandPayload.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
 import { sessionKey } from '../Node/sessionKey.ts';
@@ -158,7 +158,7 @@ function assertAggregateOriginalBinding(
     command.actorName !== identity.actorName ||
     command.actorVersion !== identity.actorVersion ||
     command.sessionName !== identity.sessionName ||
-    (!standalone && !isEqual(command.claims, identity.claims))
+    (!standalone && !sameSessionIdentity(command.claims, identity.claims))
   ) {
     throw makeZerospinError({ code: 'node-command-identity-mismatch' });
   }

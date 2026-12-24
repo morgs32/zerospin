@@ -8,6 +8,7 @@ import { and, eq, gt, isNotNull, isNull, not, sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
 
+import { SessionIdentityClaimsSchema } from '../aggregateSession/sessionIdentityBindings.ts';
 import type {
   IAggregateExposedCommand,
   IAggregateSessionDefinition,
@@ -205,6 +206,13 @@ export class AggregateNode {
     return this.storage.initializeFixed(this.gate, create);
   }
 
+  private get projection() {
+    const { claims } = this.definition.identity;
+    return Schema.is(SessionIdentityClaimsSchema)(claims)
+      ? claims.projection
+      : undefined;
+  }
+
   private async openConnectedReadTables(
     metadata: typeof this.nodeTables.metadata.$inferSelect,
     fresh?: IAggregateNodeBaseline,
@@ -214,6 +222,7 @@ export class AggregateNode {
       tables: this.storage.tables,
       models: this.sessionDefinition.models,
       definitions: this.storage.readTableDefinitions,
+      projection: this.projection,
       nodeId: metadata.nodeId,
       positionColumn: 'aggregateIndex',
       position: metadata.aggregateIndex,
@@ -249,10 +258,16 @@ export class AggregateNode {
       this.storage.readTableDefinitions,
       this.sessionDefinition.models,
     );
-    await retainConnectedReadBaselineTx(this.db, nodeId, declarations, {
-      ...baseline,
-      position: baseline.aggregateIndex,
-    });
+    await retainConnectedReadBaselineTx(
+      this.db,
+      nodeId,
+      declarations,
+      {
+        ...baseline,
+        position: baseline.aggregateIndex,
+      },
+      this.projection,
+    );
   }
 
   /** A baseline is installed exactly once; reconnect always resumes committed commands. */

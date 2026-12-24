@@ -1,5 +1,6 @@
 import { assertOrdinaryContracts } from '../../contracts/externalContract.ts';
 import type { IContractRelease } from '../../contracts/types.ts';
+import { protectedKeys } from '../../identity/makeIdentity.ts';
 import type { IAnyModels } from '../../models/types.ts';
 
 import { projectSortedRecord } from './projectSortedRecord.ts';
@@ -16,13 +17,17 @@ export function projectSessionContracts(
   contracts: Readonly<
     Record<
       string,
-      Pick<IContractRelease, 'commandName' | 'version' | 'external'>
+      Pick<IContractRelease, 'commandName' | 'version' | 'external' | 'payload'>
     >
   >,
 ) {
   assertOrdinaryContracts(contracts, 'Session selection');
-  return projectSortedRecord(contracts, contract => ({
-    commandName: contract.commandName,
-    version: contract.version,
-  }));
+  return projectSortedRecord(contracts, contract => {
+    const fields = protectedKeys(contract.payload);
+    const selection = {
+      commandName: contract.commandName,
+      version: contract.version,
+    };
+    return fields.length ? { ...selection, protectedKeys: fields } : selection;
+  });
 }

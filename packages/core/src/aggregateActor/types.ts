@@ -1,5 +1,6 @@
 import type { IAnyError } from '@zerospin/error';
-import type { Effect } from 'effect';
+import type { IInferDecodedRow } from '@zerospin/shapes';
+import type { Effect, Schema } from 'effect';
 
 import type {
   IAggregateApiDependencies,
@@ -8,8 +9,9 @@ import type {
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IActorAuthorizationReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IAggregateContracts, ICommand } from '../contracts/types.ts';
+import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
+import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type {
-  IAggregateActorClaimsSchema,
   IAggregateAuthentication,
   IClaimsSchema,
 } from '../identity/types.ts';
@@ -42,21 +44,46 @@ export type IAggregateActorSessionAccess<
   }['bivarianceHack'];
 };
 
+type IExecuteCommand = {
+  executeCommand(
+    command: Omit<ICommand, 'id'>,
+  ): Effect.Effect<ICommandOutcome, IAnyError, never>;
+};
+
 export type IAggregateActorAuthorization<
   CLAIMS = Readonly<Record<string, unknown>>,
   R = never,
   MODELS extends IAnyModels = IAnyModels,
+  IDENTITY extends IIdentityShape | undefined = undefined,
 > = {
-  bivarianceHack(props: {
-    claims: CLAIMS;
-    aggregateId: string;
-    sessionName: string;
-    db: IActorAuthorizationReadDb<MODELS>;
-    executeCommand(
-      command: Omit<ICommand, 'id'>,
-    ): Effect.Effect<ICommandOutcome, IAnyError, never>;
-  }): Effect.Effect<void, IAnyError, R>;
+  bivarianceHack(
+    props: {
+      claims: CLAIMS;
+      aggregateId: string;
+      sessionName: string;
+      db: IActorAuthorizationReadDb<MODELS>;
+    } & ([IDENTITY] extends [undefined]
+      ? IExecuteCommand
+      : { identity: IInferDecodedRow<NonNullable<IDENTITY>> }),
+  ): Effect.Effect<
+    void,
+    IAnyError | ([IDENTITY] extends [undefined] ? never : SessionAccessDenied),
+    R
+  >;
 }['bivarianceHack'];
+
+export type IAggregateActorInitialization<
+  CLAIMS,
+  MODELS extends IAnyModels,
+  IDENTITY extends IIdentityShape | undefined,
+> = IDENTITY extends IIdentityShape
+  ? (
+      props: Parameters<
+        IAggregateActorAuthorization<CLAIMS, never, MODELS, IDENTITY>
+      >[0] &
+        IExecuteCommand,
+    ) => Effect.Effect<void, IAnyError>
+  : never;
 
 export type IAnyAggregateActorRelease = {
   readonly kind: 'aggregate';
@@ -68,11 +95,23 @@ export type IAnyAggregateActorRelease = {
   readonly capturedSelections: IAggregateQuerySelections;
   readonly contracts: IAggregateContracts;
   readonly __contractRequirements?: unknown;
-  readonly claimsSchema: IAggregateActorClaimsSchema<IClaimsSchema>;
-  readonly authentication: IAggregateAuthentication;
+  readonly claimsSchema: Schema.Struct<
+    { aggregateId: typeof Schema.String } & IClaimsSchema['fields']
+  >;
+  readonly authentication: IAggregateAuthentication<
+    Schema.Codec<unknown, unknown>,
+    IClaimsSchema,
+    IIdentityShape | undefined
+  >;
+  readonly identityBindings?: IIdentityBindings;
+  readonly initialize?: {
+    bivarianceHack(props: unknown): Effect.Effect<void, IAnyError>;
+  }['bivarianceHack'];
   readonly sessionAccess?: IAggregateActorSessionAccess;
   readonly authorize: {
-    bivarianceHack(props: unknown): Effect.Effect<void, IAnyError, unknown>;
+    bivarianceHack(
+      props: unknown,
+    ): Effect.Effect<void, IAnyError | SessionAccessDenied, unknown>;
   }['bivarianceHack'];
   readonly __authorizeRequirements?: unknown;
 };

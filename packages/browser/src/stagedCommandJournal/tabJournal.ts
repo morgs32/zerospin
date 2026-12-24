@@ -1,4 +1,5 @@
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
+import { assertAggregateSessionClaims } from '@zerospin/core/identity/sameSessionIdentity';
 import type { INodeStream } from '@zerospin/core/Node/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { RpcStub } from 'capnweb';
@@ -59,6 +60,7 @@ export type ITabJournalCapture<COMMAND> = {
 export function makeTabJournal<COMMAND extends INodeStream['command']>(props: {
   prefix: string;
   userId: string;
+  localAccountId?: string | undefined;
   boundClaims: Readonly<Record<string, unknown>> | undefined;
   sessionKey(claims: Readonly<Record<string, unknown>>): Promise<string>;
   journalKey(sessionKey: string): string;
@@ -84,10 +86,14 @@ export function makeTabJournal<COMMAND extends INodeStream['command']>(props: {
       try {
         check();
         const { claims, nodeId, offset } = decodeRead(input);
-        if (claims.userId !== userId) {
+        if ((props.localAccountId ?? claims.userId) !== userId) {
           throw makeZerospinError('node-authentication-identity-mismatch');
         }
-        assertSessionClaims(boundClaims, claims);
+        if (prefix === 'aggregate') {
+          assertAggregateSessionClaims(boundClaims, claims);
+        } else {
+          assertSessionClaims(boundClaims, claims);
+        }
         const key = await sessionKey(claims);
         check();
         if (

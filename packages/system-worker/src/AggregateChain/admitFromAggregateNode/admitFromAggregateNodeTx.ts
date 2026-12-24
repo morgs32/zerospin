@@ -1,12 +1,14 @@
 import type { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import { isIdentitySession } from '@zerospin/core/identity/sameSessionIdentity';
 import {
   NodePushAdmissionSchema,
   type INodePushAdmission,
 } from '@zerospin/core/Node/NodePushAdmissionSchema';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -91,6 +93,15 @@ export const admitFromAggregateNodeTx = makeTx(
         replies.push({ _tag: 'AlreadyAdmitted' });
       }
       continue;
+    }
+    // Recovery may have awaited an alarm after the policy read. Only fresh
+    // positions can expire, and a refusal must not move the producer.
+    if (
+      isIdentitySession(command.claims) &&
+      typeof command.claims.expiresAt === 'number' &&
+      command.claims.expiresAt <= (yield* Clock.currentTimeMillis)
+    ) {
+      return yield* makeZerospinError('session-access-expired');
     }
     yield* prepareAggregateAdmission(tx, command, registered);
     const admitted = yield* appendAggregateCommand(tx, command);

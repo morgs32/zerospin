@@ -88,7 +88,8 @@ export function makeAggregateContractRelease<
             : CLAIMS['Type'],
           { aggregateId: string }
         >,
-        NoInfer<OPERATIONS>
+        NoInfer<OPERATIONS>,
+        PAYLOAD
       >,
     ) => PROGRAM &
       NoInfer<IValidProgramOutput<PROGRAM, NoInfer<RESULT_SCHEMA>>>;

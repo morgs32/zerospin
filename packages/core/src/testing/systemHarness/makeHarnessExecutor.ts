@@ -11,6 +11,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { authorizeIdentityActor } from '../../aggregateActor/authorizeIdentityActor.ts';
 import { checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
@@ -261,9 +262,30 @@ export function makeHarnessExecutor(props: {
       if (
         store.kind === 'aggregate' &&
         actor?.kind === 'aggregate' &&
+        actor.authentication.identity
+      ) {
+        if (
+          !claims ||
+          command.kind !== 'actor' ||
+          !('sessionName' in command)
+        ) {
+          return yield* makeZerospinError('command-claims-unsupported');
+        }
+        access = authorizeIdentityActor({
+          aggregateRelease: store.release,
+          actor,
+          aggregateId: store.aggregateId,
+          sessionName: command.sessionName,
+          db: store.db,
+          facts: claims,
+          provideLayer: provideReleaseLayer,
+        }).pipe(Effect.provide(yield* Effect.context<unknown>()));
+      } else if (
+        store.kind === 'aggregate' &&
+        actor?.kind === 'aggregate' &&
         actor.sessionAccess
       ) {
-        if (!claims?.userId) {
+        if (typeof claims?.userId !== 'string' || !claims.userId) {
           return yield* makeZerospinError('command-claims-unsupported');
         }
         access = checkAggregateSessionAccess({

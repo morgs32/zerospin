@@ -7,6 +7,7 @@ import {
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -67,6 +68,7 @@ export const validateNativeAggregateAdmission = Effect.fn(
   if (!matchesAgentInvocation(command, contract.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
+  const payload = yield* validateSubmittedPayload(contract, command.payload);
   if (command.kind === 'actor') {
     const actor = release?.actors[command.actorName];
     if (actor?.version !== command.actorVersion) {
@@ -84,9 +86,14 @@ export const validateNativeAggregateAdmission = Effect.fn(
     if (claims.aggregateId !== command.aggregateId) {
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
     }
+    if (
+      actor.contracts[command.commandName]?.version !== command.contractVersion
+    ) {
+      return yield* makeZerospinError('command-admission-grant-invalid');
+    }
+    yield* validateIdentityPayload({ actor, contract, claims, payload });
     yield* prepareContractClaims(contract, claims);
   }
-  yield* validateSubmittedPayload(contract, command.payload);
 });
 
 export const validateNativeServiceAdmission = Effect.fn(
