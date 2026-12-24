@@ -58,13 +58,6 @@ declare global {
           ): ReturnType<SystemRepo['registerSystemSpec']>;
         }
       >;
-    }
-  }
-}
-
-declare global {
-  namespace Cloudflare {
-    interface Env {
       AGENT_TEST_AGGREGATE_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
       AGENT_TEST_AGGREGATE_HISTORY_V2: Env['AGGREGATE_VERSION_CHAIN'];
       AGENT_TEST_AGGREGATE_ACTOR_V2: Env['AGGREGATE_ACTOR_VERSION_REPO'];

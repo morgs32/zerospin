@@ -74,7 +74,6 @@ import {
   systemRepoDbConfig,
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { aggregateExpiryV2 } from '../agent-node-aggregate/aggregateExpiryV2.ts';
-import { serviceExpiryV2 } from '../agent-node-service/serviceExpiryV2.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { testIn } from '../workerdProject.ts';
@@ -362,6 +361,87 @@ it.each([
     expect(repo.db.select().from(repo.schema.repos).all()).toEqual([]);
   }),
 );
+
+it('distinguishes unreachable Agent storage from a confirmed hosted layout refusal', () =>
+  inHostedCatalog(async (repo, kv) => {
+    const accepted = await repo.registerHostedRepo(
+      credential,
+      scope,
+      registration,
+      hostedVersion,
+    );
+    expect(accepted.result._tag).toBe('Success');
+    kv.put('hosted-serving', {
+      servingOrder: 1,
+      catalogOrder: 1,
+      specHash: hostedSpec.hash,
+      servingAttemptId: crypto.randomUUID(),
+      servingDeploymentId: crypto.randomUUID(),
+    });
+    const before = Array.from(kv.list());
+    const preflightAgentStorage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Agent unreachable'))
+      .mockResolvedValue(
+        await Effect.runPromise(
+          makeWorkerRpcEnvelope(
+            Effect.fail(
+              makeZerospinError('migratable-do-repo-history-invalid'),
+            ),
+          ),
+        ),
+      );
+    const routing = { ...env };
+    Reflect.set(routing, 'ZEROSPIN_HOSTED_INSTANCE_ROUTING', {
+      preflightAgentStorage,
+    });
+    const pins = [ownerPin, agentPin];
+    const declaration = {
+      spec: hostedSpec,
+      modules: pins.map(({ release, buildSha256 }) => ({
+        release,
+        buildSha256,
+      })),
+    };
+    const execute = (command: unknown) =>
+      withEnv(routing, () => repo.hostedDeployment(credential, command));
+    const inspect = { action: 'inspect', ...declaration };
+    await expect(execute(inspect)).rejects.toThrow('Agent unreachable');
+    const reason = 'Installed Agent storage requires a runtime upgrade.';
+    expect(await execute(inspect)).toEqual({ status: 'incompatible', reason });
+    const attempt = newAttempt(2);
+    expect(
+      await execute({
+        action: 'begin',
+        ...declaration,
+        ...attempt,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({ status: 'incompatible', reason });
+    expect(Array.from(kv.list())).toEqual(before);
+    preflightAgentStorage.mockResolvedValueOnce({
+      result: { _tag: 'Success', success: undefined },
+      telemetry: emptyTelemetryBatch(),
+    });
+    expect(
+      await execute({
+        action: 'begin',
+        ...declaration,
+        ...attempt,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({ status: 'ready' });
+    const failure = await execute({ action: 'commit', ...attempt, pins });
+    expect(failure).toMatchObject({
+      status: 'complete',
+      outcome: 'failed',
+      reason,
+    });
+    expect(await execute({ action: 'receipt', ...attempt })).toEqual(failure);
+    expect(preflightAgentStorage).toHaveBeenCalledTimes(5);
+  }));
 
 it('keeps omitted owners executable at their accepted addresses', async () => {
   await runInDurableObject(
@@ -709,9 +789,11 @@ it('waits for owner materialization before confirming a hosted release without A
         hosted: {
           ...refused,
           catalogOrder: 2,
-          services: [
-            { serviceName: release.serviceName, startupVersions: [1] },
-          ],
+          owners: {
+            services: [
+              { serviceName: release.serviceName, startupVersions: [1] },
+            ],
+          },
         },
       });
       // 4. The older attempt must get a newer catalog order before materialization.
@@ -1330,13 +1412,14 @@ it.each(['failed import', 'interrupted Agent RPC'])(
           enroll.mockRejectedValue(new Error('successful owner offline'));
           initialize.mockClear().mockResolvedValue(reply(null));
           const next = lost ? first : newAttempt(2);
-          if (!lost)
+          if (!lost) {
             await deploy({
               action: 'begin',
               ...next,
               ...selected,
               expectedCatalogOrder: 1,
             });
+          }
           expect(
             await deploy({ action: 'commit', ...next, pins }),
           ).toMatchObject({

@@ -592,7 +592,7 @@ export class SystemRepo extends SystemRepoBase {
     ) {
       throw new Error('hosted-deployment-unauthorized');
     }
-    const command = decodeHostedDeployment(input);
+    let command = decodeHostedDeployment(input);
     if (
       command.action === 'inspect' ||
       command.action === 'begin' ||
@@ -612,7 +612,25 @@ export class SystemRepo extends SystemRepoBase {
         command.action === 'commit'
           ? readPendingHostedSpec(this.ctx.storage.kv, command.attemptId)
           : command.spec;
-      await runWorkerPromise(this.#preflightDeploymentStorage(candidate));
+      const compatible = await runWorkerPromise(
+        this.#preflightDeploymentStorage(candidate).pipe(
+          Effect.as(true),
+          Effect.catch(error =>
+            'code' in error &&
+            error.code === 'system-worker-storage-layout-incompatible'
+              ? Effect.succeed(false)
+              : Effect.fail(error),
+          ),
+        ),
+      );
+      if (!compatible) {
+        const reason = 'Installed Agent storage requires a runtime upgrade.';
+        if (command.action !== 'commit')
+          return { status: 'incompatible', reason } as const;
+        // Use the ordered receipt path so a repeated commit keeps its original decision.
+        const { attemptId, acceptanceOrder } = command;
+        command = { action: 'fail', attemptId, acceptanceOrder, reason };
+      }
     }
     if (command.action === 'begin') await this.awaitStartup();
     return hostedDeployment({

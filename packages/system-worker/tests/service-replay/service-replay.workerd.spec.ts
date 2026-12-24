@@ -17,7 +17,6 @@ import * as Schema from 'effect/Schema';
 import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IOwnerReleaseWorkerBinding } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
-import { getServiceActorVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import {
@@ -28,6 +27,7 @@ import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepa
 import { decodeServiceEvaluatedCommandRow } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
+import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
 import {
   reservationWorkEvaluations,
   resetReservationWorkEvaluations,
@@ -320,9 +320,6 @@ async function openServiceReservations() {
 
 async function observeOperator(nodeId: string, serviceVersion = 2) {
   const key = { ...operatorKey, serviceVersion };
-  const history = await runtime.runPromise(
-    getServiceActorVersionChain({ key }),
-  );
   const { claimsSchema, contracts, exposedModels } = operatorV1;
   const lock = makeServiceSessionLock({
     kind: 'service',
@@ -334,17 +331,22 @@ async function observeOperator(nodeId: string, serviceVersion = 2) {
     contracts,
   });
   return observeSessionCommands(
-    await history.fetch('https://actor/socket', {
-      headers: {
-        Upgrade: 'websocket',
-        'x-zerospin-service-name': serviceKey.serviceName,
-        'x-zerospin-service-version': String(serviceVersion),
-        'x-zerospin-session-name': actor.sessionName,
-        'x-zerospin-service-session-lock': JSON.stringify(lock),
-        'x-zerospin-claims': JSON.stringify(actor.claims),
-        'x-zerospin-producer': JSON.stringify(null),
-      },
-    }),
+    await runtime.runPromise(
+      forwardSessionSocket({
+        request: new Request('https://actor/ws-service-session-commands', {
+          headers: { Upgrade: 'websocket' },
+        }),
+        systemId: key.systemId,
+        admission: {
+          kind: 'serviceActor',
+          serviceName: key.serviceName,
+          serviceVersion,
+          nodeId: null,
+          claims: actor.claims,
+          serviceSessionLock: lock,
+        },
+      }),
+    ),
     {
       nodeId,
       serviceIndex: 0,

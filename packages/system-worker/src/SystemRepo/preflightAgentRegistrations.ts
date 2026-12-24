@@ -157,30 +157,41 @@ export const preflightSelectedAgentStorage = Effect.fn(
             preflight = () => repo.preflightStorage();
           }
         }
-        const envelope = yield* Effect.tryPromise({
-          try: preflight,
-          catch: error =>
-            systemWorkerStorageLayoutMismatch(repoName, String(error)),
-        });
+        // Only an answering Repo can confirm an incompatible hosted layout.
+        // Dispatch and ledger read failures must stay retryable.
+        const envelope = yield* Effect.promise(preflight);
         const success = yield* readRpcEnvelope(envelope).pipe(
-          Effect.mapError(error =>
-            systemWorkerStorageLayoutMismatch(
-              repoName,
-              error.message ?? error.code,
-            ),
-          ),
+          Effect.catch(error => {
+            if (
+              routing &&
+              ![
+                'db-schema-mismatch',
+                'migratable-do-repo-storage-reset-required',
+                'migratable-do-repo-history-invalid',
+                'migratable-do-repo-migrations-invalid',
+              ].includes(error.code)
+            )
+              return Effect.die(error);
+            return Effect.fail(
+              systemWorkerStorageLayoutMismatch(
+                repoName,
+                error.message ?? error.code,
+              ),
+            );
+          }),
         );
         if (success !== undefined) {
-          return yield* systemWorkerStorageLayoutMismatch(
-            repoName,
-            'an invalid preflightStorage success value',
-          );
+          const detail = 'an invalid preflightStorage success value';
+          if (routing) return yield* Effect.die(new Error(detail));
+          return yield* systemWorkerStorageLayoutMismatch(repoName, detail);
         }
       }).pipe(
         Effect.catchDefect(error =>
-          Effect.fail(
-            systemWorkerStorageLayoutMismatch(repoName, String(error)),
-          ),
+          env.ZEROSPIN_HOSTED_INSTANCE_ROUTING
+            ? Effect.die(error)
+            : Effect.fail(
+                systemWorkerStorageLayoutMismatch(repoName, String(error)),
+              ),
         ),
       ),
     { discard: true, concurrency: 8 },

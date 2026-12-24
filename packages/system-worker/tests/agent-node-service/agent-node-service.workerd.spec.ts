@@ -24,6 +24,7 @@ import {
 } from '../../src/makeMigratableDORepo/initializeMigratableSchema.ts';
 import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceAgentRepoDbConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts';
 import { serviceAgentRepoMigratableDORepoConfig as repoConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts';
@@ -194,6 +195,14 @@ it('routes storage checks, initialization, delivery and table reads to the bound
       })
     ).result,
   ).toEqual(ready);
+  await source().executeDirectSystemCommand({
+    command: { ...change, payload: createPayload },
+  });
+  await expect.poll(ownerTip).toBe(1);
+  const page = await ownerHistory().getEvaluatedCommandPage({ afterIndex: 0 });
+  if (page.result._tag === 'Failure') {
+    expect.fail(JSON.stringify(page.result.failure));
+  }
   expect(
     (
       await worker.deliverServiceAgentProjection(
@@ -202,7 +211,7 @@ it('routes storage checks, initialization, delivery and table reads to the bound
           agentName: 'service-expiry',
           agentVersion: 1,
         },
-        { rows: [], lastIndex: 0 },
+        page.result.success,
       )
     ).result,
   ).toMatchObject(success);
@@ -559,7 +568,7 @@ async function state() {
   }));
 }
 
-it('rearms a paused hosted wake on a warm AgentRepo, then checks the reservation and admits it only once', async () => {
+it('admits a hosted wake once from a warm pinned AgentRepo without registering again', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
@@ -567,39 +576,33 @@ it('rearms a paused hosted wake on a warm AgentRepo, then checks the reservation
   expect((await agentRepo().initialize()).result).toEqual(ready);
   await agentRepo().onAlarm();
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  await runInDurableObject(agentRepo(), async (instance, ctx) => {
-    const before = await ctx.storage.getAlarm();
-    const services = env as unknown as Record<string, unknown>;
-    const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
-    const metadata = services.ZEROSPIN_VERSION_METADATA;
-    try {
-      services.ZEROSPIN_VERSION_METADATA = { id: 'v1' };
-      services.ZEROSPIN_HOSTED_REGISTRATION = {
-        registerRepo: async () => {
-          throw new Error('agent-node-deployment-pending');
-        },
-      };
-      await expect(instance.onAlarm()).rejects.toThrow(
-        'agent-node-deployment-pending',
-      );
-      expect(await ctx.storage.getAlarm()).toBeGreaterThan(Number(before));
-      expect(readPendingAgentOccurrences(instance.db)).toHaveLength(1);
-    } finally {
-      if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
-      else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
-      if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
-      else services.ZEROSPIN_VERSION_METADATA = metadata;
-    }
-  });
-  expect((await rootInputRecords('admission')).objects).toHaveLength(0);
-  await agentRepo().onAlarm();
+  const registerRepo = vi
+    .fn()
+    .mockRejectedValue(new Error('unexpected hosted registration'));
+  const services = env as unknown as Record<string, unknown>;
+  const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
+  const metadata = services.ZEROSPIN_VERSION_METADATA;
+  try {
+    services.ZEROSPIN_VERSION_METADATA = { id: 'v1' };
+    services.ZEROSPIN_HOSTED_REGISTRATION = { registerRepo };
+    await agentRepo().onAlarm();
+    await expect
+      .poll(async () => (await rootInputRecords('admission')).objects)
+      .toHaveLength(1);
+    await expect.poll(async () => (await state()).pending).toEqual([]);
+    await agentRepo().onAlarm();
+    expect(registerRepo).not.toHaveBeenCalled();
+  } finally {
+    if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
+    else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
+    if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
+    else services.ZEROSPIN_VERSION_METADATA = metadata;
+  }
   expect((await state()).occurrences).toEqual([]);
-  await expect
-    .poll(async () => (await rootInputRecords('admission')).objects)
-    .toHaveLength(1);
+  expect((await rootInputRecords('admission')).objects).toHaveLength(1);
 });
 
-it('wakes the last selected hosted AgentRepo after eviction solely to stop', async () => {
+it('holds a cold hosted wake until the Agent Worker pin is accepted', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
@@ -615,23 +618,51 @@ it('wakes the last selected hosted AgentRepo after eviction solely to stop', asy
   const priorSystemId = services.ZEROSPIN_SYSTEM_ID;
   try {
     services.ZEROSPIN_SYSTEM_ID = systemId;
-    services.ZEROSPIN_VERSION_METADATA = { id: 'last' };
+    const registerRepo = vi.fn(
+      async (_registration: unknown, versionId: string) =>
+        versionId === 'accepted'
+          ? {
+              result: { _tag: 'Success', success: undefined },
+              telemetry: emptyTelemetryBatch(),
+            }
+          : Effect.runPromise(
+              makeWorkerRpcEnvelope(
+                Effect.fail(makeZerospinError('agent-node-deployment-pending')),
+              ),
+            ),
+    );
+    services.ZEROSPIN_VERSION_METADATA = { id: 'unrecognized' };
     services.ZEROSPIN_HOSTED_REGISTRATION = {
       getInstanceSystemId: async () => systemId,
-      registerRepo: async () => ({
-        result: { _tag: 'Success', success: 1 },
-        telemetry: { spans: [], logs: [], links: [] },
-      }),
+      registerRepo,
     };
-    await repo.onAlarm();
-    const stopped = await state();
-    expect(stopped.initialization).toMatchObject({
-      agentVersion: 1,
-      status: 'stopped',
+    await runInDurableObject(repo, async (cold, ctx) => {
+      // Observe the gate rejection before workerd resets the test isolate.
+      const gate = vi
+        .spyOn(ctx, 'blockConcurrencyWhile')
+        .mockImplementation(callback => callback());
+      try {
+        await expect(cold.onAlarm()).rejects.toThrow(
+          'agent-node-deployment-pending',
+        );
+        expect(await ctx.storage.getAlarm()).toBe(now + 2000);
+      } finally {
+        gate.mockRestore();
+      }
     });
-    expect(stopped.occurrences).toEqual([]);
-    expect(stopped.pending).toEqual([]);
+    await evictDurableObject(repo);
     expect((await rootInputRecords('admission')).objects).toHaveLength(0);
+    services.ZEROSPIN_VERSION_METADATA = { id: 'accepted' };
+    await agentRepo().onAlarm();
+    await expect
+      .poll(async () => (await rootInputRecords('admission')).objects)
+      .toHaveLength(1);
+    await expect.poll(async () => (await state()).pending).toEqual([]);
+    expect((await state()).occurrences).toEqual([]);
+    expect(registerRepo.mock.calls.map(([, versionId]) => versionId)).toEqual([
+      'unrecognized',
+      'accepted',
+    ]);
   } finally {
     if (priorSystemId === undefined) delete services.ZEROSPIN_SYSTEM_ID;
     else services.ZEROSPIN_SYSTEM_ID = priorSystemId;

@@ -682,12 +682,6 @@
       "import": "./src/ServiceVersionRepo/getServiceVersionRepo.ts",
       "default": "./src/ServiceVersionRepo/getServiceVersionRepo.ts"
     },
-    "./projection/AgentProjectionReceiver": {
-      "types": "./dist/projection/AgentProjectionReceiver.d.ts",
-      "workerd": "./src/projection/AgentProjectionReceiver.ts",
-      "import": "./src/projection/AgentProjectionReceiver.ts",
-      "default": "./src/projection/AgentProjectionReceiver.ts"
-    },
     "./resourceBranch/ImportedActorEnrollment": {
       "types": "./dist/resourceBranch/ImportedActorEnrollment.d.ts",
       "workerd": "./src/resourceBranch/ImportedActorEnrollment.ts",
