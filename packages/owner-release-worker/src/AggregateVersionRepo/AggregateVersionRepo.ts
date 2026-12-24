@@ -50,7 +50,10 @@ import {
   type IOutboxSubscriberCapability,
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
-import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import {
+  getAggregateVersionChain,
+  getLocalAggregateVersionChain,
+} from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
@@ -73,7 +76,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
-import { makeReleaseApi } from '../makeReleaseApi.js';
+import { readReleaseApi } from '../readReleaseApi.js';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
@@ -272,7 +275,7 @@ export class AggregateVersionRepo
         ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> =>
           authoredReleaseRepoRuntime.managedRuntime.runPromise(
             Effect.gen({ self: this }, function* () {
-              const chain = yield* getAggregateVersionChain({
+              const chain = yield* getLocalAggregateVersionChain({
                 key: this.key,
               });
               return yield* Effect.promise(() =>
@@ -504,26 +507,52 @@ export class AggregateVersionRepo
     return release;
   }
 
-  /** Named access reads catch up through a finalized prefix before each invocation. */
-  getReleaseApi(...args: Parameters<IAggregateVersionRepo['getReleaseApi']>) {
-    const [methods, freshness] = Schema.decodeUnknownSync(
-      Schema.Tuple([
-        Schema.optional(Schema.Array(Schema.NonEmptyString)),
-        Schema.optional(Schema.Literal('finalized')),
-      ]),
-    )(args, { onExcessProperty: 'error' });
-    const release = this.#getRelease();
-    return makeReleaseApi({
-      pinnedReads: this.#pinnedReads,
-      release,
-      db: this.db,
-      storage: this.ctx.storage,
-      methods,
-      catchup:
-        freshness === 'finalized'
-          ? catchupMaterialization({ repo: this, key: this.key })
-          : undefined,
-    });
+  deliverCommands(
+    commands: Parameters<IOriginalCommandSubscriber['receive']>[0],
+  ) {
+    return this.finalizeCommandSubscriber.receive(commands);
+  }
+
+  replayCommands(
+    delivery: Parameters<IAggregateVersionRepo['replayCommands']>[0],
+  ) {
+    return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
+  }
+
+  catchupCommands(index?: number) {
+    return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
+  }
+
+  async getReleaseApiMethods() {
+    return Object.keys(this.#getRelease().api);
+  }
+
+  /** Named access reads catch up through a finalized prefix inside the pin. */
+  readReleaseApi(method: string, input: unknown, freshness?: 'finalized') {
+    if (freshness !== undefined) {
+      Effect.runSync(
+        Schema.decodeUnknownEffect(Schema.Literal('finalized'))(freshness).pipe(
+          mapParseError({
+            code: 'aggregate-api-read-mode-invalid',
+            prefix: 'Invalid Aggregate API read mode',
+          }),
+        ),
+      );
+    }
+    return readReleaseApi(
+      {
+        pinnedReads: this.#pinnedReads,
+        catchup:
+          freshness === 'finalized'
+            ? catchupMaterialization({ repo: this, key: this.key })
+            : undefined,
+        release: this.#getRelease(),
+        db: this.db,
+        storage: this.ctx.storage,
+      },
+      method,
+      input,
+    );
   }
 
   /** Read the declared models from this version's current committed materialization. */

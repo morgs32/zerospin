@@ -30,7 +30,6 @@ import {
 import { DurableObject, env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
@@ -42,8 +41,6 @@ import { preflightRepoStorage } from '../makeMigratableDORepo/initializeMigratab
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
 
 import './registerRepo/systemRepoNamespaces.js';
 import {
@@ -79,6 +76,7 @@ import {
   decodeHostedDeployment,
   hostedDeployment,
   readPendingHostedSpec,
+  recoverableOwnerInitialization,
 } from './hostedDeployment/hostedDeployment.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
@@ -86,7 +84,9 @@ import {
   retireAgentSubscriptions,
 } from './initialize/retireAgents.js';
 import {
+  AGGREGATE_BRANCH_STORAGE_KEY,
   preflightAcceptedSystemSpec,
+  SERVICE_BRANCH_STORAGE_KEY,
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
 import {
@@ -120,11 +120,7 @@ import { isReleaseRetired } from './retireRelease/retiredRelease.js';
 import { retireRelease } from './retireRelease/retireRelease.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
-import {
-  PENDING_OWNER_INITIALIZATION,
-  systemRepoDbConfig,
-  type IOwnerInitialization,
-} from './systemRepoDbConfig.js';
+import { systemRepoDbConfig } from './systemRepoDbConfig.js';
 import { systemRepoName } from './systemRepoName.js';
 
 export type {
@@ -135,10 +131,7 @@ export type {
 export const ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY =
   'archive-backed-aggregate-history';
 export const SYSTEM_WORKER_STORAGE_LAYOUT_KEY = 'system-worker-storage-layout';
-export const AGGREGATE_BRANCH_STORAGE_KEY =
-  'aggregate-branch-final-page-checkpoint';
 export const USER_BOUND_ACTOR_STORAGE_KEY = 'user-bound-actor-projections';
-export const SERVICE_BRANCH_STORAGE_KEY = 'service-branch-resource-paging';
 export const ORDINARY_CONTINUATION_STORAGE_KEY =
   'ordinary-continuation-command-history';
 
@@ -315,6 +308,25 @@ const preflightAggregateHistoryStorage = Effect.fn(
   }
 });
 
+// Reopening this fixed schema runs the normal startup checks without provisioning
+// tables or writing layout markers. Missing evidence must never trigger a repair on inspect.
+function hasHostedCatalog(storage: DurableObjectStorage) {
+  const { kv } = storage;
+  return (
+    kv.get(SYSTEM_WORKER_STORAGE_LAYOUT_KEY) === SYSTEM_WORKER_STORAGE_LAYOUT &&
+    kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true &&
+    kv.get(SERVICE_BRANCH_STORAGE_KEY) === true &&
+    kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) === true &&
+    kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true &&
+    kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true &&
+    storage.sql
+      .exec(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'applied_migrations'",
+      )
+      .toArray().length === 1
+  );
+}
+
 const SystemRepoBase: ReturnType<
   typeof makeMigratableDORepo<
     typeof DurableObject<Cloudflare.Env>,
@@ -329,8 +341,10 @@ const SystemRepoBase: ReturnType<
   runInvocation: runWorkerInvocation,
   encodeRpcOutcome: makeWorkerRpcEnvelope,
   namespaceBinding: 'SYSTEM_REPO',
-  deferActivation: workerEnv =>
-    workerEnv.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,
+  deferActivation: (workerEnv, storage) =>
+    workerEnv.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true ||
+    (Boolean(workerEnv.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) &&
+      !hasHostedCatalog(storage)),
   preflight: ({ db, storage, key }) =>
     preflightRecordedCommandStorage({ db, storage }).pipe(
       Effect.andThen(preflightAggregateHistoryStorage({ db, storage })),
@@ -404,42 +418,9 @@ export class SystemRepo extends SystemRepoBase {
       () => hasPendingAgentSubscriptionCleanup(this.db),
     );
     this.recoveryRegistry.register(
-      'recoverHostedDeployment',
-      Effect.gen({ self: this }, function* () {
-        const markers = this.ctx.storage.kv.list<
-          IHostedDeploymentAttempt & {
-            hash: string;
-            retryAt?: number;
-          }
-        >({ prefix: 'hosted-recovery:' });
-        const outcomes = yield* Effect.forEach(
-          Array.from(markers),
-          ([key, marker]) =>
-            Effect.exit(
-              Effect.gen({ self: this }, function* () {
-                if ((marker.retryAt ?? 0) > Date.now()) return;
-                yield* Effect.promise(() =>
-                  this.env.ZEROSPIN_HOSTED_INSTANCE_ROUTING!.recoverHostedDeployment(
-                    marker,
-                  ),
-                );
-                this.ctx.storage.kv.delete(key);
-              }),
-            ),
-        );
-        yield* Exit.asVoidAll(outcomes);
-      }),
-      () =>
-        Array.from(
-          this.ctx.storage.kv.list({ prefix: 'hosted-recovery:', limit: 1 }),
-        ).length > 0,
-    );
-    this.recoveryRegistry.register(
       'initializeOwners',
       Effect.gen({ self: this }, function* () {
-        const pending = this.ctx.storage.kv.get<IOwnerInitialization>(
-          PENDING_OWNER_INITIALIZATION,
-        );
+        const pending = recoverableOwnerInitialization(this.ctx.storage.kv);
         if (!pending) return;
         const { hosted } = pending;
         if (hosted) {
@@ -460,7 +441,7 @@ export class SystemRepo extends SystemRepoBase {
           kv: this.ctx.storage.kv,
         });
       }),
-      () => this.ctx.storage.kv.get(PENDING_OWNER_INITIALIZATION) !== undefined,
+      () => recoverableOwnerInitialization(this.ctx.storage.kv) !== undefined,
     );
   }
 
@@ -533,11 +514,7 @@ export class SystemRepo extends SystemRepoBase {
           db: this.db,
           systemId: this.key.systemId,
           env: this.env,
-        }).pipe(
-          Effect.provideService(AggregateActorVersionChains, {
-            getRepo: getAggregateActorVersionChain,
-          }),
-        ),
+        }),
       ),
       { signal: request.signal },
     ).catch(makeFetchFailureResponse);
@@ -615,18 +592,47 @@ export class SystemRepo extends SystemRepoBase {
     ) {
       throw new Error('hosted-deployment-unauthorized');
     }
-    const command = decodeHostedDeployment(input);
+    let command = decodeHostedDeployment(input);
     if (
       command.action === 'inspect' ||
       command.action === 'begin' ||
       command.action === 'commit'
     ) {
+      // Cold inspection must never provision the catalog or stamp a migration ledger.
+      if (
+        !hasHostedCatalog(this.ctx.storage) &&
+        hasRetainedCatalogRows(this.db)
+      ) {
+        return {
+          status: 'incompatible',
+          reason: 'Installed Instance Worker requires a runtime upgrade.',
+        } as const;
+      }
       const candidate =
         command.action === 'commit'
           ? readPendingHostedSpec(this.ctx.storage.kv, command.attemptId)
           : command.spec;
-      await runWorkerPromise(this.#preflightDeploymentStorage(candidate));
+      const compatible = await runWorkerPromise(
+        this.#preflightDeploymentStorage(candidate).pipe(
+          Effect.as(true),
+          Effect.catch(error =>
+            'code' in error &&
+            error.code === 'system-worker-storage-layout-incompatible'
+              ? Effect.succeed(false)
+              : Effect.fail(error),
+          ),
+        ),
+      );
+      if (!compatible) {
+        const reason = 'Installed Agent storage requires a runtime upgrade.';
+        if (command.action !== 'commit')
+          return { status: 'incompatible', reason } as const;
+        // Use the ordered receipt path so a repeated commit keeps its original decision.
+        const { attemptId, acceptanceOrder } = command;
+        command = { action: 'fail', attemptId, acceptanceOrder, reason };
+      }
     }
+    if (command.action === 'begin') await this.awaitStartup();
     return hostedDeployment({
       command,
       db: this.db,

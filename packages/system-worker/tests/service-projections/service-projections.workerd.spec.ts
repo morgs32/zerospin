@@ -18,7 +18,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { AggregateSessionApi } from '../../src/AggregateSessionApi/AggregateSessionApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
-import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { getLocalServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import type { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
@@ -93,7 +93,7 @@ test(`Actor projection commits resources, checkpoint and pending selected public
     subscriber: openSubscriber,
   } = actorProjection();
   const history = await Effect.runPromise(
-    getServiceVersionChain({ key: release }),
+    getLocalServiceVersionChain({ key: release }),
   );
   await projection.awaitStartup();
   await runDurableObjectAlarm(projection);

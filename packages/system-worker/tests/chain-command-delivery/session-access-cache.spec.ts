@@ -229,20 +229,16 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { replay, check } = yield* activate;
-      const isMember = vi.fn(async () => ({
+      const readNamedAggregateApi = vi.fn(async () => ({
         result: { _tag: 'Success', success: true },
       }));
-      const getNamedAggregateApi = vi.fn(async () => ({
-        isMember,
-        [Symbol.dispose]: vi.fn(),
-      }));
-      Object.assign(env, { INSTANCE_ROUTER: { getNamedAggregateApi } });
+      Object.assign(env, { INSTANCE_ROUTER: { readNamedAggregateApi } });
       // 1. Constructing the provider read still allows local reuse.
       yield* replayCommand({ ...replay, command: grantBob });
       expect(yield* check(bob)).toBe(true);
       expect(yield* check(bob)).toBe(true);
       expect(checked).toHaveBeenCalledTimes(1);
-      expect(getNamedAggregateApi).not.toHaveBeenCalled();
+      expect(readNamedAggregateApi).not.toHaveBeenCalled();
 
       // 2. Neither an outage nor a successful provider read is cached.
       yield* replayCommand({
@@ -250,7 +246,7 @@ it.effect(
         command: { ...expireBob, aggregateIndex: 2 },
       });
       expect(checked).toHaveBeenCalledTimes(1);
-      getNamedAggregateApi.mockRejectedValueOnce(new Error('offline'));
+      readNamedAggregateApi.mockRejectedValueOnce(new Error('offline'));
       expect(yield* Effect.exit(check(bob))).toMatchObject({
         _tag: 'Failure',
         cause: {
@@ -261,7 +257,7 @@ it.effect(
       });
       expect(yield* check(bob)).toBe(true);
       expect(yield* check(bob)).toBe(true);
-      expect(isMember).toHaveBeenCalledTimes(2);
+      expect(readNamedAggregateApi).toHaveBeenCalledTimes(3);
       expect(checked).toHaveBeenCalledTimes(4);
     }).pipe(Effect.provide(services)),
 );

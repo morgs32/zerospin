@@ -148,14 +148,13 @@ beforeEach(async () => {
         getServiceVersionArchive({ key: { ...key, firstServiceIndex: 1 } }),
       ),
     ]);
-    for (const store of [history, archive]) {
-      expect(
-        (await store.getEvaluatedCommand({ serviceIndex: 1 })).result,
-      ).toEqual({
-        _tag: 'Success',
-        success: null,
-      });
-    }
+    expect(
+      (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+    expect(await getRepoRows(archive, 'commands')).toEqual([]);
   }
 
   const chain = source();
@@ -1141,17 +1140,26 @@ it('redelivers the original mapper failure from published history after reservat
       const archive = await Effect.runPromise(
         getServiceVersionArchive({ key: { ...fixture, firstServiceIndex: 1 } }),
       );
+      const decodeJson = Schema.decodeUnknownSync(
+        Schema.fromJsonString(Schema.Json),
+      );
       await expect
-        .poll(() => archive.getEvaluatedCommand({ serviceIndex }), window)
+        .poll(async () => {
+          const rows = await getRepoRows(archive, 'commands');
+          const row = rows.find(item => item.serviceIndex === serviceIndex);
+          return (
+            row && {
+              ...row,
+              payloadFailure: decodeJson(row.payloadFailure),
+              outcome: decodeJson(row.outcome),
+            }
+          );
+        }, window)
         .toMatchObject({
-          result: {
-            success: {
-              ...command,
-              serviceIndex,
-              payloadFailure: failure,
-              outcome: { result: { _tag: 'Failure', failure } },
-            },
-          },
+          ...command,
+          serviceIndex,
+          payloadFailure: failure,
+          outcome: { result: { _tag: 'Failure', failure } },
         });
       await expect
         .poll(() => catalog().retireRelease(release), window)

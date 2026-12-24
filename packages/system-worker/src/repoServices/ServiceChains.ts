@@ -29,12 +29,9 @@ export class ServiceChains extends Context.Service<
         | 'beginServiceBranch'
         | 'acknowledgeServiceBranch'
         | 'readServiceBranchPage'
-      > & {
-        readonly replayCommandsFanout: PromiseLike<
-          Disposable &
-            Pick<ServiceChain['replayCommandsFanout'], 'getPage' | 'subscribe'>
-        >;
-      },
+        | 'readReplayPage'
+        | 'subscribeReplay'
+      >,
       Effect.Error<ReturnType<typeof ServiceChain.getRepo>>
     >;
   }

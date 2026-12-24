@@ -7,8 +7,10 @@ import * as Exit from 'effect/Exit';
 import * as Schedule from 'effect/Schedule';
 
 import type { IExpectedAgentInstallation } from '../../agentRepo/agentRuntimeTypes.js';
-import { getAggregateAgentRepo } from '../../AggregateAgentRepo/getAggregateAgentRepo.js';
-import { getServiceAgentRepo } from '../../ServiceAgentRepo/getServiceAgentRepo.js';
+import {
+  initializeAgentRepo,
+  type IAgentRepoAddress,
+} from '../../projection/hostedAgentOperations.js';
 import {
   installationPrefix,
   readAgentImportAttempt,
@@ -18,15 +20,9 @@ import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 /** Resolve a fresh Repo stub on retry. Cloudflare can assign the new SystemRepo before the Repo. */
-const initializeAgentRepo = Effect.fn('SystemRepo.initializeAgentRepo')(
-  function* <E>(props: {
-    getRepo: Effect.Effect<
-      Pick<
-        Effect.Success<ReturnType<typeof getAggregateAgentRepo>>,
-        'initialize'
-      >,
-      E
-    >;
+const initializePendingAgent = Effect.fn('SystemRepo.initializePendingAgent')(
+  function* (props: {
+    key: IAgentRepoAddress;
     binding: IExpectedAgentInstallation;
     importAttempt: number;
     stillPending: Effect.Effect<
@@ -34,14 +30,13 @@ const initializeAgentRepo = Effect.fn('SystemRepo.initializeAgentRepo')(
       Effect.Error<ReturnType<typeof requireCurrentSystemSpec>>
     >;
   }) {
-    const { getRepo, binding, importAttempt, stillPending } = props;
+    const { key, binding, importAttempt, stillPending } = props;
     const attempt = Effect.gen(function* () {
       if (!(yield* stillPending)) return null;
-      const repo = yield* getRepo;
-      if (!(yield* stillPending)) return null;
-      return yield* Effect.promise(() =>
-        repo.initialize({ expectedBinding: binding, importAttempt }),
-      ).pipe(
+      return yield* initializeAgentRepo(key, {
+        expectedBinding: binding,
+        importAttempt,
+      }).pipe(
         Effect.catchDefect(error =>
           error instanceof Error &&
           error.message === 'agent-node-deployment-pending'
@@ -104,24 +99,16 @@ export const initializeAgentRepos = Effect.fn(
         const binding = service
           ? { serviceVersion: installation.serviceVersion, agentVersion }
           : { aggregateVersion: installation.aggregateVersion, agentVersion };
-        const repo = service
-          ? getServiceAgentRepo({
-              key: {
-                systemId,
-                serviceName: installation.serviceName,
-                agentName,
-              },
-            })
-          : getAggregateAgentRepo({
-              key: {
-                systemId,
-                aggregateName: installation.aggregateName,
-                aggregateId: installation.aggregateId,
-                agentName,
-              },
-            });
-        const error = yield* initializeAgentRepo({
-          getRepo: repo,
+        const address = service
+          ? { systemId, serviceName: installation.serviceName, agentName }
+          : {
+              systemId,
+              aggregateName: installation.aggregateName,
+              aggregateId: installation.aggregateId,
+              agentName,
+            };
+        const error = yield* initializePendingAgent({
+          key: address,
           binding,
           importAttempt,
           // A newer attempt with the same hash can finish while this one
@@ -139,7 +126,7 @@ export const initializeAgentRepos = Effect.fn(
 
         // 3 — A delayed activation reply cannot clear a newer selection.
         yield* checkCurrentSelection;
-        kv.delete(key);
+        if (readAgentImportAttempt(kv) === importAttempt) kv.delete(key);
         return null;
       }).pipe(Effect.exit),
     { concurrency: 8 },

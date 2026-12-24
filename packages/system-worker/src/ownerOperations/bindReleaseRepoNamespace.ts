@@ -11,72 +11,60 @@ import * as Schema from 'effect/Schema';
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import type { IRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 
-import { withHostedOwner } from './hostedInstanceRouting.js';
+import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
+import './hostedInstanceRouting.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
-import type { IOwnerReleaseWorkerBinding } from './ownerReleaseWorkerBindings.js';
-
-const decodeRelease = Schema.decodeUnknownOption(OwnerReleaseSchema);
-
-/** Find the exact owner release before looking up an object by its canonical name. */
+/** Use a namespace only for its own release. Remote operations close over the key locally. */
 export function bindReleaseRepoNamespace<
   KEY extends IOwnerRelease,
   BINDING extends keyof Cloudflare.IDORepoNamespaces,
+  REMOTE,
+  WORKER = IOwnerReleaseWorkerBinding,
 >(
-  nameUtils: IRepoNameUtils<KEY>,
+  names: IRepoNameUtils<KEY>,
   namespace: BINDING,
-  open: (
-    binding: IOwnerReleaseWorkerBinding,
-    key: KEY,
-  ) => Promise<ReturnType<Cloudflare.IDORepoNamespaces[BINDING]['getByName']>>,
-  openHosted?: (
-    key: KEY,
-  ) =>
-    | Promise<ReturnType<Cloudflare.IDORepoNamespaces[BINDING]['getByName']>>
-    | undefined,
+  operations: (worker: WORKER, key: KEY) => REMOTE,
+  resolve: (
+    binding: ReturnType<typeof getOwnerReleaseBindingName>,
+  ) => WORKER | undefined,
 ) {
-  return bindReleaseRepo(
-    namespace,
-    bindRepoNamespace(nameUtils, namespace),
-    (bindingName, key) => {
-      const worker = env[bindingName];
-      return worker === undefined
-        ? withHostedOwner(key, owner => open(owner, key))
-        : open(worker, key);
-    },
-    openHosted,
-  );
-}
-
-/** Resolve the exact release using the handles supplied by the caller's wiring. */
-export function bindReleaseRepo<KEY extends IOwnerRelease, REPO, E>(
-  namespace: keyof Cloudflare.IDORepoNamespaces,
-  openLocal: (props: { key: KEY }) => Effect.Effect<REPO, E>,
-  openWorker: (
-    bindingName: ReturnType<typeof getOwnerReleaseBindingName>,
-    key: KEY,
-  ) => Promise<REPO> | undefined,
-  openHosted?: (key: KEY) => Promise<REPO> | undefined,
-) {
-  return Effect.fn('getReleaseRepo')(function* (props: { key: KEY }) {
-    const { key } = props;
+  const local = bindRepoNamespace(names, namespace);
+  return Effect.fn('getReleaseRepo')(function* ({ key }: { key: KEY }) {
     const bindingName = getOwnerReleaseBindingName(key);
-    const localRelease: unknown = Reflect.get(env, 'ZEROSPIN_OWNER_RELEASE');
-    const localIdentity = decodeRelease(localRelease);
-    if (
-      env[namespace] !== undefined &&
-      (localRelease === undefined ||
-        (Option.isSome(localIdentity) &&
-          getOwnerReleaseBindingName(localIdentity.value) === bindingName))
-    ) {
-      return yield* openLocal(props);
-    }
-    const remote = openHosted?.(key) ?? openWorker(bindingName, key);
-    if (remote === undefined) {
+    if (isLocalRelease(namespace, bindingName)) return yield* local({ key });
+    const worker = resolve(bindingName);
+    if (!worker) {
       return yield* Effect.die(
         new Error('Missing owner release binding ' + bindingName),
       );
     }
-    return yield* Effect.promise(() => remote);
+    return operations(worker, key);
   });
+}
+
+const decodeRelease = Schema.decodeUnknownOption(OwnerReleaseSchema);
+export function isLocalRelease(
+  namespace: keyof Cloudflare.IDORepoNamespaces,
+  bindingName: ReturnType<typeof getOwnerReleaseBindingName>,
+) {
+  const localRelease: unknown = Reflect.get(env, 'ZEROSPIN_OWNER_RELEASE');
+  if (env[namespace] === undefined) return false;
+  if (localRelease === undefined) return true;
+  const local = decodeRelease(localRelease);
+  return (
+    Option.isSome(local) &&
+    getOwnerReleaseBindingName(local.value) === bindingName
+  );
+}
+
+export function ownerWorker(
+  binding: ReturnType<typeof getOwnerReleaseBindingName>,
+) {
+  return env[binding] ?? env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
+}
+export function serviceWorker(
+  binding: ReturnType<typeof getOwnerReleaseBindingName>,
+) {
+  return env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? ownerWorker(binding);
 }

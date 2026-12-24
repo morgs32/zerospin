@@ -1,9 +1,11 @@
+import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
+import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import {
-  getAggregateActorVersionChain,
-  getServiceActorVersionChain,
-} from '../../ownerOperations/releaseRepoNamespaces.js';
+import { aggregateActorVersionChainNameUtils } from '../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
+import { isLocalRelease } from '../../ownerOperations/bindReleaseRepoNamespace.js';
+import { setOwnerReleaseHeader } from '../../ownerOperations/ownerReleaseFetch.js';
+import { serviceActorVersionChainNameUtils } from '../../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { ISessionAdmission } from '../sessionWebSocketTickets/SessionAdmissionSchema.js';
 
 /** Headers carry bytes; escape UTF-16 code units so every verified claim survives the upgrade. */
@@ -43,68 +45,59 @@ export const forwardSessionSocket = Effect.fn(
 
   // 2 — The verified user selects the projection. Full claims bind private results.
   const headers = request.headers;
-  const owner =
-    admission.kind === 'serviceActor'
-      ? yield* Effect.gen(function* () {
-          const repo = yield* getServiceActorVersionChain({
-            key: {
-              systemId,
-              serviceName: admission.serviceName,
-              serviceVersion: admission.serviceVersion,
-              actorName: admission.serviceSessionLock.actorName,
-              actorVersion: admission.serviceSessionLock.actorVersion,
-              userId: admission.claims.userId,
-            },
-          });
-          headers.set('x-zerospin-producer', JSON.stringify(admission.nodeId));
-          headers.set('x-zerospin-service-name', admission.serviceName);
-          headers.set(
-            'x-zerospin-service-version',
-            String(admission.serviceVersion),
-          );
-          headers.set(
-            'x-zerospin-claims',
-            encodeClaimsHeader(admission.claims),
-          );
-          headers.set(
-            'x-zerospin-session-name',
-            admission.serviceSessionLock.sessionName,
-          );
-          headers.set(
-            'x-zerospin-service-session-lock',
-            JSON.stringify(admission.serviceSessionLock),
-          );
-          return repo;
-        })
-      : yield* Effect.gen(function* () {
-          const common = {
-            systemId,
-            aggregateId: admission.aggregateId,
-            aggregateName: admission.aggregateName,
-            aggregateVersion: admission.aggregateVersion,
-          };
-          const repo = yield* getAggregateActorVersionChain({
-            key: {
-              ...common,
-              actorName: admission.aggregateSessionLock.origin.actorName,
-              actorVersion: admission.aggregateSessionLock.origin.actorVersion,
-              userId: admission.claims.userId,
-            },
-          });
-          headers.set(
-            'x-zerospin-claims',
-            encodeClaimsHeader(admission.claims),
-          );
-          headers.set('x-zerospin-producer', JSON.stringify(admission.nodeId));
-          headers.set(
-            'x-zerospin-aggregate-session-lock',
-            JSON.stringify(admission.aggregateSessionLock),
-          );
-          return repo;
-        });
+  headers.set('x-zerospin-producer', JSON.stringify(admission.nodeId));
+  headers.set('x-zerospin-claims', encodeClaimsHeader(admission.claims));
+  const service = admission.kind === 'serviceActor';
+  const name = service
+    ? yield* serviceActorVersionChainNameUtils.makeName({
+        systemId,
+        serviceName: admission.serviceName,
+        serviceVersion: admission.serviceVersion,
+        actorName: admission.serviceSessionLock.actorName,
+        actorVersion: admission.serviceSessionLock.actorVersion,
+        userId: admission.claims.userId,
+      })
+    : yield* aggregateActorVersionChainNameUtils.makeName({
+        systemId,
+        aggregateId: admission.aggregateId,
+        aggregateName: admission.aggregateName,
+        aggregateVersion: admission.aggregateVersion,
+        actorName: admission.aggregateSessionLock.origin.actorName,
+        actorVersion: admission.aggregateSessionLock.origin.actorVersion,
+        userId: admission.claims.userId,
+      });
+  if (service) {
+    headers.set('x-zerospin-service-name', admission.serviceName);
+    headers.set('x-zerospin-service-version', String(admission.serviceVersion));
+    headers.set(
+      'x-zerospin-session-name',
+      admission.serviceSessionLock.sessionName,
+    );
+    headers.set(
+      'x-zerospin-service-session-lock',
+      JSON.stringify(admission.serviceSessionLock),
+    );
+  } else {
+    headers.set(
+      'x-zerospin-aggregate-session-lock',
+      JSON.stringify(admission.aggregateSessionLock),
+    );
+  }
 
   // 3 — Even an upgrade failure requires a fresh ticket for the next attempt.
   return yield* Effect.promise(async () => {
+    const binding = getOwnerReleaseBindingName(admission);
+    const routed = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
+    const namespace = service
+      ? 'SERVICE_ACTOR_VERSION_CHAIN'
+      : 'AGGREGATE_ACTOR_VERSION_CHAIN';
+    if (!routed && isLocalRelease(namespace, binding)) {
+      return env[namespace].getByName(name).fetch(request);
+    }
+    const owner = routed ?? env[binding];
+    if (!owner) throw new Error('Session owner unavailable');
+    if (routed) setOwnerReleaseHeader(headers, admission);
+    headers.set('x-zerospin-actor-chain', encodeURIComponent(name));
     const response = await owner.fetch(request);
     if (!(response instanceof Response)) {
       throw new Error('Session owner returned a non-Response result');

@@ -155,7 +155,10 @@ export type IDORepoProps<
   | {
       managedRuntime: ManagedRuntime.ManagedRuntime<SERVICES, IAnyError>;
       repoType: 'SystemRepo';
-      deferActivation?: (workerEnv: Cloudflare.Env) => boolean;
+      deferActivation?: (
+        workerEnv: Cloudflare.Env,
+        storage: DurableObjectStorage,
+      ) => boolean;
       preflight: (props: {
         key: KEY;
         db: IDb<CONFIG>;
@@ -302,7 +305,7 @@ export function makeDORepo<
       // Resolve the identity and owner database synchronously.
       const deferActivation =
         props.repoType === 'SystemRepo' &&
-        props.deferActivation?.(env) === true;
+        props.deferActivation?.(env, ctx.storage) === true;
       const exit = runSynchronousExit(
         initialize({ ctx, deferActivation, boundConfig }),
         this.#runtime.runSyncExit,
@@ -415,17 +418,32 @@ export function makeDORepo<
           if (
             exit.cause.reasons.length === 1 &&
             reason !== undefined &&
-            Cause.isFailReason(reason) &&
-            reason.error.code === 'agent-node-deployment-pending'
+            Cause.isFailReason(reason)
           ) {
+            const { code } = reason.error;
+            if (code === 'agent-node-deployment-pending') {
+              if (
+                env.ZEROSPIN_HOSTED_REGISTRATION &&
+                (repoType === 'AggregateAgentRepo' ||
+                  repoType === 'ServiceAgentRepo')
+              ) {
+                await ctx.storage.setAlarm(Date.now() + 1000);
+              }
+              throw new Error(code);
+            }
+            // Startup rejects before awaitStartup can return an RPC envelope. Only
+            // preserve a terminal signal for an authored, synchronous adapter failure.
             if (
               env.ZEROSPIN_HOSTED_REGISTRATION &&
-              (repoType === 'AggregateAgentRepo' ||
-                repoType === 'ServiceAgentRepo')
+              (repoType === 'AggregateVersionRepo' ||
+                repoType === 'ServiceVersionRepo') &&
+              (code === 'contract-payload-adapter-missing' ||
+                code === 'contract-payload-adapter-failed' ||
+                code === 'contract-payload-adapter-output-invalid' ||
+                code === 'aggregate-predecessor-initialization-refused')
             ) {
-              await ctx.storage.setAlarm(Date.now() + 1000);
+              throw new Error('hosted-owner-adapter-refused');
             }
-            throw new Error(reason.error.code);
           }
           throw new Error(prettyUnknownFailure(exit.cause));
         }

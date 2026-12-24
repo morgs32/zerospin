@@ -113,6 +113,6 @@ export const runFanoutCatchup = <
             cursor = committed;
           }
         }),
-      queue => Effect.sync(() => queue[Symbol.dispose]()),
+      queue => Effect.sync(() => queue[Symbol.dispose]?.()),
     );
   });

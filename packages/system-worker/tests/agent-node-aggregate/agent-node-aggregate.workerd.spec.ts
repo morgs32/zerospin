@@ -16,6 +16,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { aggregateAgentRepoMigratableDORepoConfig as repoConfig } from '../../src/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.ts';
 import type { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateChainNameUtils } from '../../src/AggregateChain/aggregateChainName.ts';
@@ -23,13 +24,10 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
+import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { EvaluatedAggregateCommandSchema } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
-import {
-  getAggregateActorVersionRepo,
-  getAggregateVersionChain,
-} from '../../src/ownerOperations/releaseRepoNamespaces.ts';
-import { AgentProjectionReceiver } from '../../src/projection/AgentProjectionReceiver.ts';
+import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import {
   agentInputFixture,
@@ -60,6 +58,9 @@ declare global {
           ): ReturnType<SystemRepo['registerSystemSpec']>;
         }
       >;
+      AGENT_TEST_AGGREGATE_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
+      AGENT_TEST_AGGREGATE_HISTORY_V2: Env['AGGREGATE_VERSION_CHAIN'];
+      AGENT_TEST_AGGREGATE_ACTOR_V2: Env['AGGREGATE_ACTOR_VERSION_REPO'];
     }
   }
 }
@@ -112,7 +113,9 @@ const staleProducer = {
 const systemRepo = () => env.SYSTEM_REPO.getByName('system');
 const fixture = () => env.AGENT_TEST_SYSTEM_REPO.getByName('system');
 const ownerHistory = () =>
-  Effect.runPromise(getAggregateVersionChain({ key: ownerKey }));
+  env.AGENT_TEST_AGGREGATE_HISTORY.getByName(
+    Effect.runSync(aggregateVersionChainNameUtils.makeName(ownerKey)),
+  );
 
 const agentRepo = (
   aggregateId = ownerKey.aggregateId,
@@ -179,7 +182,7 @@ async function aggregateChainRows(tableName: string) {
 }
 
 async function ownerTip() {
-  const chain = await ownerHistory();
+  const chain = ownerHistory();
   const { result } = await chain.getEvaluatedCommandPage({
     afterIndex: 0,
     maxIndex: 0,
@@ -290,11 +293,10 @@ function acknowledgedIndex() {
 }
 
 async function subscriptionIndex(key: ReturnType<typeof agentKey>) {
-  const { result }: IRpcEnvelope<IRepoTableData> = await (
-    await ownerHistory()
-  ).getRepoTableRows({
-    tableName: 'agentVersionChainFanoutSubscribers',
-  });
+  const { result }: IRpcEnvelope<IRepoTableData> =
+    await ownerHistory().getRepoTableRows({
+      tableName: 'agentVersionChainFanoutSubscribers',
+    });
   if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
   const { agentName, agentVersion } = key;
   const subscriptions = result.success.rows.filter(
@@ -384,7 +386,7 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
     });
   }
   await expect.poll(ownerTip).toBe(120);
-  const history = await ownerHistory();
+  const history = ownerHistory();
   const { result } = await history.getEvaluatedCommandPage({
     afterIndex: 119,
   });
@@ -431,11 +433,14 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
   await evictDurableObject(agentRepo());
   await env.BUCKET.put('agent-test/import', 'forbid');
   await env.BUCKET.delete('agent-test/enrollment');
-  const delivery = vi.spyOn(AgentProjectionReceiver.prototype, 'receive');
+  const delivery = vi.spyOn(
+    AggregateAgentRepo.prototype,
+    'receiveAgentProjection',
+  );
   expect((await agentRepo().initialize()).result).toEqual(ready);
   await history.onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(121);
-  expect(delivery.mock.calls[0]![0].rows).toMatchObject([
+  expect(delivery.mock.calls[0]![2].rows).toMatchObject([
     { aggregateIndex: 121 },
   ]);
   const active = await state();
@@ -474,7 +479,7 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(2);
-    await (await ownerHistory()).onAlarm();
+    await ownerHistory().onAlarm();
     await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(2);
   } finally {
     await enqueue.resume();
@@ -485,7 +490,7 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
     { commandName: expiry.commandName, resourceId: 'arv_1', dueAt: now + 2000 },
   ]);
   const publication = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(AggregateAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('hold publication'));
   vi.mocked(Date.now).mockReturnValue(now + 2000);
   await agentRepo().onAlarm();
@@ -520,7 +525,7 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
   });
   expect(await aggregateChainRows('agentNodeProducers')).toEqual(progress);
   expect(await commandAt(4)).toBeNull();
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
   expect(await state()).toMatchObject({
     occurrences: [],
@@ -553,7 +558,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
 
   // 2. The second expiry can run before the first evaluation reaches the Agent.
   const publication = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(AggregateAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('hold publication'));
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   await runInDurableObject(agentRepo(), instance => instance.onAlarm());
@@ -569,7 +574,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
   // 3. The Agent applies both evaluations without rearming either expiry.
   await expect.poll(ownerTip).toBe(4);
   publication.mockRestore();
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(4);
   await agentRepo().onAlarm();
   await expect
@@ -579,7 +584,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
       pending: [],
       producer: 2,
     });
-  const owner = await ownerHistory();
+  const owner = ownerHistory();
   expect(
     (await owner.getEvaluatedCommandPage({ afterIndex: 2 })).result,
   ).toMatchObject({
@@ -612,7 +617,7 @@ it('preserves an Aggregate deadline and frozen command across eviction', async (
   expect((await agentRepo().initialize()).result).toEqual(ready);
   // Keep evaluation 3 from changing the checkpoint across the eviction.
   const publication = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(AggregateAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('hold publication'));
   await env.BUCKET.put(chainControl + 'admission-fault', 'after');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
@@ -634,7 +639,7 @@ it('preserves an Aggregate deadline and frozen command across eviction', async (
   // The Agent advances its view while the delivery still awaits its acknowledgement.
   await expect.poll(ownerTip).toBe(3);
   publication.mockRestore();
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
   const retryErrors = observeAgentRecoveryErrors();
   await agentRepo().onAlarm();
@@ -712,9 +717,10 @@ it('halts a live Aggregate installation even when the rejected command name is e
   await expect.poll(acknowledgedIndex).toBeUndefined();
   expect(await commandAt(2)).toBeNull();
   expect((await state()).pending).toEqual(halted.pending);
-  using receiver = await repo.agentFanoutSubscriber(ownerKey, 1);
+
   expect(
-    (await receiver.receive({ rows: [], lastIndex: 1 })).result,
+    (await repo.receiveAgentProjection(ownerKey, 1, { rows: [], lastIndex: 1 }))
+      .result,
   ).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'agent-input-stopped' },
@@ -795,7 +801,7 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(offset + 2);
-    await (await ownerHistory()).onAlarm();
+    await ownerHistory().onAlarm();
     await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(offset + 2);
     expect((await state()).pending).toEqual(frozen);
   }
@@ -947,7 +953,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
       { timeout: 4000 },
     )
     .toBe(2);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(2);
   expect(await state()).toMatchObject({
     occurrences: [],
@@ -955,9 +961,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     producer: 1,
   });
   const key = agentKey();
-  const page = await (
-    await ownerHistory()
-  ).getEvaluatedCommandPage({ afterIndex: 1 });
+  const page = await ownerHistory().getEvaluatedCommandPage({ afterIndex: 1 });
   if (page.result._tag === 'Failure') {
     expect.fail(JSON.stringify(page.result.failure));
   }
@@ -968,13 +972,15 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     page.result.success.rows[0]?.dispositionChainHash,
   );
   {
-    using receiver = await agentRepo().agentFanoutSubscriber(
-      ownerKey,
-      key.agentVersion,
-    );
-    expect((await receiver.receive(page.result.success)).result).toMatchObject(
-      success,
-    );
+    expect(
+      (
+        await agentRepo().receiveAgentProjection(
+          ownerKey,
+          key.agentVersion,
+          page.result.success,
+        )
+      ).result,
+    ).toMatchObject(success);
   }
   await expect
     .poll(async () => {
@@ -1049,9 +1055,12 @@ it.each([...otherOwners, ['Agent version', { agentVersion: 2 }]] as const)(
       ...changed,
     };
     await runInDurableObject(agentRepo(), repo => {
-      expect(() => repo.agentFanoutSubscriber(key, agentVersion)).toThrow(
-        sourceMismatch,
-      );
+      expect(() =>
+        repo.receiveAgentProjection(key, agentVersion, {
+          rows: [],
+          lastIndex: 0,
+        }),
+      ).toThrow(sourceMismatch);
     });
     expect(await state()).toEqual(before);
   },
@@ -1091,7 +1100,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   expect(accepted.result).toMatchObject(success);
   await evictDurableObject(agentRepo());
   expect((await systemRepo().initialize()).result).toMatchObject(success);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(1);
   await env.BUCKET.put(chainControl + 'admission-fault', 'before');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
@@ -1129,7 +1138,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   expect((await source().activateAgentVersion(stale)).result).toMatchObject(
     staleProducer,
   );
-  const history = await ownerHistory();
+  const history = ownerHistory();
   await fixture().onAlarm();
   await expect
     .poll(
@@ -1180,9 +1189,11 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
     operations: [],
   });
   const page = { rows: [command], lastIndex: aggregateIndex };
-  using receiver = await agentRepo().agentFanoutSubscriber(ownerKey, 2);
+
   for (let attempt = 0; attempt < 2; attempt++) {
-    expect((await receiver.receive(page)).result).toMatchObject(success);
+    expect(
+      (await agentRepo().receiveAgentProjection(ownerKey, 2, page)).result,
+    ).toMatchObject(success);
     expect(await state()).toMatchObject({
       head: { aggregateIndex, dispositionChainHash },
       producer: frozen.producer,
@@ -1199,16 +1210,18 @@ it('rejects a repeated evaluation with a conflicting head hash', async () => {
   await expect.poll(ownerTip).toBe(1);
   expect((await agentRepo().initialize()).result).toEqual(ready);
   const before = await state();
-  const { result } = await (
-    await ownerHistory()
-  ).getEvaluatedCommandPage({ afterIndex: 0 });
+  const { result } = await ownerHistory().getEvaluatedCommandPage({
+    afterIndex: 0,
+  });
   if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
   const conflict = {
     ...result.success.rows[0]!,
     dispositionChainHash: genesisDispositionChainHash(),
   };
-  using receiver = await agentRepo().agentFanoutSubscriber(ownerKey, 1);
-  const reply = await receiver.receive({ rows: [conflict], lastIndex: 1 });
+  const reply = await agentRepo().receiveAgentProjection(ownerKey, 1, {
+    rows: [conflict],
+    lastIndex: 1,
+  });
   expect(reply.result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'agent-node-checkpoint-conflict' },
@@ -1218,22 +1231,21 @@ it('rejects a repeated evaluation with a conflicting head hash', async () => {
 });
 
 describe('Agent delivery through 43', () => {
-  let manual: Awaited<
-    ReturnType<ReturnType<typeof agentRepo>['agentFanoutSubscriber']>
-  >;
+  const receive = AggregateAgentRepo.prototype.receiveAgentProjection;
+  const deliver = (page: Parameters<typeof receive>[2]) =>
+    runInDurableObject(agentRepo(), (repo: AggregateAgentRepo) =>
+      receive.call(repo, ownerKey, 1, page),
+    );
   const refused = (code: string) => ({ _tag: 'Failure', failure: { code } });
 
   beforeEach(async () => {
     const repo = agentRepo();
     expect((await repo.initialize()).result).toEqual(ready);
-    // Hold new fanout openings while the test offers a real owner page by hand.
-    manual = await repo.agentFanoutSubscriber(ownerKey, 1);
+    // Only manual delivery calls the original implementation while automatic fanout is blocked.
     vi.spyOn(
       AggregateAgentRepo.prototype,
-      'agentFanoutSubscriber',
-    ).mockImplementation(() => {
-      throw new Error('hold automatic delivery');
-    });
+      'receiveAgentProjection',
+    ).mockRejectedValue(new Error('hold automatic delivery'));
     for (let index = 1; index <= 43; index++) {
       const payload = JSON.stringify({
         ...reservation,
@@ -1245,24 +1257,23 @@ describe('Agent delivery through 43', () => {
       });
     }
     await expect.poll(ownerTip).toBe(43);
-    const { prefix } = await readAgentInputPages(await ownerHistory());
-    expect((await manual.receive(prefix)).result).toMatchObject(success);
+    const { prefix } = await readAgentInputPages(ownerHistory());
+    expect((await deliver(prefix)).result).toMatchObject(success);
     expect((await state()).head?.aggregateIndex).toBe(40);
     aggregateExpiryScheduleState.attempts = [];
   });
 
   it('retries a storage failure at 42 from the verified prefix', async () => {
-    using receiver = manual;
-    const { page } = await readAgentInputPages(await ownerHistory());
+    const { page } = await readAgentInputPages(ownerHistory());
     const input = agentInputFixture(agentRepo(), 'aggregateIndex');
     const before = await input.read();
     expect(
-      (await receiver.receive({ ...page, rows: page.rows.slice(1) })).result,
+      (await deliver({ ...page, rows: page.rows.slice(1) })).result,
     ).toMatchObject(refused('session-replay-gap'));
     expect(await input.read()).toEqual(before);
 
     await input.rejectCheckpoint();
-    await expect(Promise.resolve(receiver.receive(page))).rejects.toThrow(
+    await expect(Promise.resolve(deliver(page))).rejects.toThrow(
       'materializationHead',
     );
     await input.restoreCheckpoint();
@@ -1281,7 +1292,7 @@ describe('Agent delivery through 43', () => {
     };
     expect(
       (
-        await receiver.receive({
+        await deliver({
           ...page,
           rows: [conflict, ...page.rows.slice(1)],
         })
@@ -1289,7 +1300,7 @@ describe('Agent delivery through 43', () => {
     ).toMatchObject(refused('agent-node-checkpoint-conflict'));
     expect(await input.read()).toEqual(committed);
 
-    expect((await receiver.receive(page)).result).toMatchObject(success);
+    expect((await deliver(page)).result).toMatchObject(success);
     expect(aggregateExpiryScheduleState.attempts).toEqual([
       now + 1000,
       now + 2000,
@@ -1315,10 +1326,9 @@ describe('Agent delivery through 43', () => {
     expect(await runDurableObjectAlarm(repo)).toBe(true);
     await expect.poll(recoveryErrors).toContain('admission unavailable');
     {
-      using receiver = manual;
-      const { page } = await readAgentInputPages(await ownerHistory());
+      const { page } = await readAgentInputPages(ownerHistory());
       aggregateExpiryScheduleState.failAt = now + 2000;
-      expect((await receiver.receive(page)).result).toMatchObject(
+      expect((await deliver(page)).result).toMatchObject(
         refused('agent-input-stopped'),
       );
     }
@@ -1381,7 +1391,7 @@ describe('Agent delivery through 43', () => {
 
   it('stops live input at 42 and retires independently of the producer', async () => {
     const repo = agentRepo();
-    const history = await ownerHistory();
+    const history = ownerHistory();
     const { page } = await readAgentInputPages(history);
     const input = agentInputFixture(repo, 'aggregateIndex');
     const stopped = refused('agent-input-stopped');
@@ -1398,8 +1408,7 @@ describe('Agent delivery through 43', () => {
     const log = vi.spyOn(console, 'error');
     aggregateExpiryScheduleState.failAt = now + 2000;
     {
-      using receiver = manual;
-      expect((await receiver.receive(page)).result).toMatchObject(stopped);
+      expect((await deliver(page)).result).toMatchObject(stopped);
       aggregateExpiryScheduleState.failAt = null;
       const diagnostic = {
         ...agentKey(),
@@ -1424,11 +1433,13 @@ describe('Agent delivery through 43', () => {
       expect(JSON.parse(committed.initialization!.inputFailure!)).toEqual(
         diagnostic,
       );
-      expect((await receiver.receive(page)).result).toMatchObject(stopped);
+      expect((await deliver(page)).result).toMatchObject(stopped);
       expect(await input.read()).toEqual(committed);
       expect((await state()).pending).toEqual(frozen);
     }
-    vi.mocked(AggregateAgentRepo.prototype.agentFanoutSubscriber).mockRestore();
+    vi.mocked(
+      AggregateAgentRepo.prototype.receiveAgentProjection,
+    ).mockRestore();
 
     // The lost retirement reply cannot prevent either occurrence from draining.
     await env.BUCKET.delete(chainControl + 'admission-fault');
@@ -1466,8 +1477,9 @@ describe('Agent delivery through 43', () => {
       .poll(() => state())
       .toMatchObject({ initialization: { retirementPending: false } });
     {
-      using retry = await repo.agentFanoutSubscriber(ownerKey, 1);
-      expect((await retry.receive(page)).result).toMatchObject(stopped);
+      expect(
+        (await repo.receiveAgentProjection(ownerKey, 1, page)).result,
+      ).toMatchObject(stopped);
       expect(aggregateExpiryScheduleState.attempts).toEqual([
         now + 1000,
         now + 2000,
@@ -1485,16 +1497,16 @@ describe('Agent delivery through 43', () => {
     expect((await systemRepo().initialize()).result).toMatchObject(initialized);
     const sibling = agentRepo(ownerKey.aggregateId, name);
     expect((await sibling.initialize()).result).toEqual(ready);
-    const actor = await Effect.runPromise(
-      getAggregateActorVersionRepo({
-        key: {
+    const actor = env.AGENT_TEST_AGGREGATE_ACTOR_V2.getByName(
+      Effect.runSync(
+        aggregateActorVersionRepoNameUtils.makeName({
           ...ownerKey,
           aggregateVersion: 2,
           actorName: 'viewer',
           actorVersion: 1,
           userId: 'one',
-        },
-      }),
+        }),
+      ),
     );
     expect((await actor.awaitStartup()).result).toMatchObject(success);
     await actor.onAlarm();
@@ -1512,8 +1524,13 @@ describe('Agent delivery through 43', () => {
     await expect.poll(ownerTip).toBe(46);
     await history.onAlarm();
     await source().onAlarm();
-    const actorHistory = await Effect.runPromise(
-      getAggregateVersionChain({ key: { ...ownerKey, aggregateVersion: 2 } }),
+    const actorHistory = env.AGENT_TEST_AGGREGATE_HISTORY_V2.getByName(
+      Effect.runSync(
+        aggregateVersionChainNameUtils.makeName({
+          ...ownerKey,
+          aggregateVersion: 2,
+        }),
+      ),
     );
     await expect
       .poll(
@@ -1578,9 +1595,9 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
       operations: [],
     });
   });
-  const history = await ownerHistory();
+  const history = ownerHistory();
   const delivery = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(AggregateAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('interrupted delivery'));
   expect(
     (await history.appendEvaluatedCommands({ commands: rows.slice(0, 64) }))
@@ -1588,7 +1605,7 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
   ).toMatchObject(success);
   await history.onAlarm();
   await expect.poll(() => delivery.mock.calls.length).toBeGreaterThan(0);
-  expect(delivery.mock.calls[0]![0].rows).toHaveLength(64);
+  expect(delivery.mock.calls[0]![2].rows).toHaveLength(64);
   expect(await acknowledgedIndex()).toBe(0);
   const appended = await history.appendEvaluatedCommands({
     commands: rows.slice(64),
@@ -1648,8 +1665,11 @@ it('resumes subscription at the committed import and applies an overdue cancella
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(2);
-  const delivery = vi.spyOn(AgentProjectionReceiver.prototype, 'receive');
-  await (await ownerHistory()).onAlarm();
+  const delivery = vi.spyOn(
+    AggregateAgentRepo.prototype,
+    'receiveAgentProjection',
+  );
+  await ownerHistory().onAlarm();
   await expect.poll(() => delivery.mock.calls.length).toBeGreaterThan(0);
   expect(await acknowledgedIndex()).toBe(1);
   expect((await state()).head?.aggregateIndex).toBe(1);
@@ -1659,7 +1679,7 @@ it('resumes subscription at the committed import and applies an overdue cancella
   await env.BUCKET.delete('agent-test/enrollment');
   await env.BUCKET.put('agent-test/import', 'forbid');
   expect((await catalog.initialize()).result).toEqual(initialized);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(2);
   expect(await state()).toMatchObject({
     initialization: { status: 'ready' },
@@ -1686,14 +1706,14 @@ it('admits the local expiry during publication lag and refuses it after cancella
   expect((await agentRepo().initialize()).result).toEqual(ready);
   // 1. The owner has published the deletion but the Agent delivery waits.
   const publication = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(AggregateAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('hold publication'));
   const payload = JSON.stringify({ ...reservation, action: 'delete' });
   await source().executeDirectSystemCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(2);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(() => publication.mock.calls.length).toBeGreaterThan(0);
   // 2. The local schedule still contains the expiry.
   vi.mocked(Date.now).mockReturnValue(now + 1000);
@@ -1708,7 +1728,7 @@ it('admits the local expiry during publication lag and refuses it after cancella
     });
   // 3. The contract refuses the stale attempt without a mutation.
   await expect.poll(ownerTip).toBe(3);
-  const owner = await ownerHistory();
+  const owner = ownerHistory();
   expect(
     (await owner.getEvaluatedCommandPage({ afterIndex: 2 })).result,
   ).toMatchObject({
@@ -1732,7 +1752,7 @@ it('admits the local expiry during publication lag and refuses it after cancella
   });
   expect(await readChainInputs<IAdmission>('admission')).toHaveLength(1);
   publication.mockRestore();
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
   expect(await state()).toMatchObject({
     head: { aggregateIndex: 3 },
@@ -2374,7 +2394,7 @@ it('waits for each covered Aggregate activation and recovers a committed import 
     });
   }
   const added = agentRepo(ownerKey.aggregateId, newName);
-  const history = await ownerHistory();
+  const history = ownerHistory();
   const addedCursor = async () => {
     const { result }: IRpcEnvelope<IRepoTableData> =
       await history.getRepoTableRows({

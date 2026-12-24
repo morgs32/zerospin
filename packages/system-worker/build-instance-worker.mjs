@@ -3,7 +3,7 @@ import { builtinModules } from 'node:module';
 
 import { build } from 'esbuild';
 
-const supportedBundleVersions = [2];
+const supportedBundleVersions = [3];
 const { outputFiles } = await build({
   entryPoints: ['src/InstanceWorker.ts'],
   banner: {

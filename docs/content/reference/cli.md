@@ -12,13 +12,14 @@ Use `pnpm exec zerospin --help` or `pnpm exec zerospin <command> --help` for the
 
 ## Commands and arguments
 
-| Command                | Inputs                                                                             | Successful result                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `zerospin dev`         | `--port <number>`, `--clean`, `--state-dir <directory>`, `--shared-r2 <directory>` | Local Workerd session running after `SystemWorker` accepts and initializes the System |
-| `zerospin studio`      | `--port <number>`                                                                  | Declaration Board opens on the selected port or Portless URL                          |
-| `zerospin seed <file>` | Required module path resolved from the current project                             | Reports “Seed program completed” after the program succeeds                           |
-| `zerospin deploy`      | No authored command-specific options                                               | Run ID, progress, and promoted Worker version after initialization                    |
-| `zerospin package`     | `--platform ios`                                                                   | Writes an executable iPhone System package to `dist/zerospin-system.zip`              |
+| Command                 | Inputs                                                                             | Successful result                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `zerospin dev`          | `--port <number>`, `--clean`, `--state-dir <directory>`, `--shared-r2 <directory>` | Local Workerd session running after `SystemWorker` accepts and initializes the System |
+| `zerospin studio`       | `--port <number>`                                                                  | Declaration Board opens on the selected port or Portless URL                          |
+| `zerospin seed <file>`  | Required module path resolved from the current project                             | Reports “Seed program completed” after the program succeeds                           |
+| `zerospin deploy`       | No authored command-specific options                                               | Run ID, progress, and promoted Worker version after initialization                    |
+| `zerospin cloud deploy` | Instance secret and optional Cloud API base                                        | Serving deployment ID after activation or verified reuse                              |
+| `zerospin package`      | `--platform ios`                                                                   | Writes an executable iPhone System package to `dist/zerospin-system.zip`              |
 
 `zerospin configure-agents-md [--directory <path>] [--check | --dry-run]` installs or checks the System registry approval rule in the selected directory's AGENTS.md.
 
@@ -216,6 +217,11 @@ environment intentionally.
 | Wrangler/Cloudflare authentication                            | Uploads and traffic changes from the laptop                                |
 | Browser publishable key and API URL                           | Separate frontend connection configuration, not a secret-key replacement   |
 
+For [Cloud deployments](/guides/develop-and-deploy#deploy-to-a-cloud-instance),
+use the secret issued for your Instance. The CLI waits for readiness and
+prints the serving deployment ID. To change an accepted owner build, add
+a new release. Cloud supports adding Agents and rejects replacement or removal.
+
 For self-hosted Cloudflare deployments, the CLI loads the authored config and deploys a private Worker for each newly registered Aggregate or Service release. It stages a version of the stable Worker with the new service bindings and carries forward earlier release bindings from the serving version. It verifies the promoted candidate’s namespace identities and calls each new release Worker through its own binding before accepting the SystemSpec. The probe verifies the System, owner release, and deployed Worker version.
 
 On a fresh installation the CLI first creates the stable Worker and Chain
@@ -231,7 +237,7 @@ stays paused. Correct the cause and reload dev or deploy again. Retry uses
 a fresh snapshot to calculate deadlines. Ordinary alarms leave initialization
 failures paused.
 
-To change an Agent’s behavior, replace its entry in the Aggregate or Service's
+In development and self-hosting, replace its entry in the Aggregate or Service's
 `agents` map with a higher Agent version. Remove the entry to retire the Agent.
 Redeploying the same selected release and owner binding preserves pending
 deliveries and consumed occurrences. Replacing or removing the installation

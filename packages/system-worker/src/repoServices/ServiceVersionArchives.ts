@@ -10,13 +10,7 @@ export class ServiceVersionArchives extends Context.Service<
     getRepo(props: {
       key: Parameters<typeof serviceVersionArchiveNameUtils.makeName>[0];
     }): Effect.Effect<
-      Pick<
-        ServiceVersionArchive,
-        | 'getEvaluatedCommand'
-        | 'appendEvaluatedCommands'
-        | 'getPage'
-        | 'getRepoTableRows'
-      >,
+      Pick<ServiceVersionArchive, 'getRepoTableRows'>,
       Effect.Error<ReturnType<typeof serviceVersionArchiveNameUtils.makeName>>
     >;
   }

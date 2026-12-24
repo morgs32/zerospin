@@ -95,12 +95,9 @@ it('keeps original Service delivery off shared release handles', () => {
   >;
 
   expectTypeOf<IOrdinaryRepo>().not.toHaveProperty('executeCommandSubscriber');
-  expectTypeOf<
-    Awaited<ReturnType<IReleaseWorker['getServiceVersionRepo']>>
-  >().not.toHaveProperty('executeCommandSubscriber');
-  expectTypeOf<
-    Awaited<ReturnType<IHostedDispatch['getServiceVersionRepo']>>
-  >().not.toHaveProperty('executeCommandSubscriber');
+  expectTypeOf<IReleaseWorker>().not.toHaveProperty('deliverServiceCommands');
+  expectTypeOf<IHostedDispatch>().not.toHaveProperty('deliverServiceCommands');
+  expectTypeOf<IOrdinaryRepo>().not.toHaveProperty('deliverCommands');
   expectTypeOf<IColocatedRepo>().not.toHaveProperty('executeCommandSubscriber');
   expectTypeOf<
     ReturnType<Cloudflare.Env['SERVICE_VERSION_REPO']['getByName']>

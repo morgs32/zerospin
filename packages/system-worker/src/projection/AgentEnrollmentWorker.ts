@@ -5,12 +5,15 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IAgentInitializationRequest } from '../agentRepo/agentRuntimeTypes.js';
 import {
   AggregateAgentProjectionKeySchema,
   ServiceAgentProjectionKeySchema,
 } from '../agentSubscriptions/agentSubscriptions.js';
 import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import { getAggregateAgentRepo } from '../AggregateAgentRepo/getAggregateAgentRepo.js';
+import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type {
   IResourceBranchCheckpoint,
   IResourceBranchCursor,
@@ -18,34 +21,35 @@ import type {
 } from '../resourceBranch/resourceBranch.js';
 import { getServiceAgentRepo } from '../ServiceAgentRepo/getServiceAgentRepo.js';
 import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
+import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import {
   getHostedReleaseIdentity,
   getInstanceSystemId,
 } from '../workerConfiguration/getInstanceSystemId.js';
 
+import type {
+  IAgentRepoAddress,
+  IHostedAgentOperations,
+} from './hostedAgentOperations.js';
+
 type IAgent = { agentName: string; agentVersion: number };
 type IHostedAgentRelease = IOwnerRelease & IAgent;
-type IPageSource = {
-  readPage(
-    cursor: IResourceBranchCursor | null,
-  ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
-};
-type ISubscriptionChain = {
-  retireAgentSubscription(
-    input: IAgent,
-  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
-  enrollAgentFromImportedCheckpoint(
-    input: IAgent & { checkpoint: IResourceBranchCheckpoint },
-  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
-};
 type IAggregateKey = typeof AggregateAgentProjectionKeySchema.Type;
 type IServiceKey = typeof ServiceAgentProjectionKeySchema.Type;
+type IProjection = IAggregateKey | IServiceKey;
 
-export interface IHostedAgentOwnerRpc extends Disposable {
-  getAggregateVersionRepo(key: IAggregateKey): Promise<IPageSource>;
-  getAggregateVersionChain(key: IAggregateKey): Promise<ISubscriptionChain>;
-  getServiceVersionRepo(key: IServiceKey): Promise<IPageSource>;
-  getServiceVersionChain(key: IServiceKey): Promise<ISubscriptionChain>;
+export interface IHostedAgentOwnerRpc {
+  retireAgentSubscription(
+    key: IProjection,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  readAgentPage(
+    key: IProjection,
+    cursor: IResourceBranchCursor | null,
+  ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
+  enrollAgent(
+    key: IProjection,
+    checkpoint: IResourceBranchCheckpoint,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
 }
 
 const hostedAgentNamespaces = {
@@ -83,9 +87,32 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
     }
   }
 
-  async openHostedAgentRepo(
+  #getRepo(key: IAgentRepoAddress) {
+    this.#requireAddress(key, true);
+    return 'serviceName' in key
+      ? Effect.runPromise(getServiceAgentRepo({ key }))
+      : Effect.runPromise(getAggregateAgentRepo({ key }));
+  }
+
+  async preflightAgentStorage(key: IAgentRepoAddress) {
+    const repo = await this.#getRepo(key);
+    using reply = await repo.preflightStorage();
+    return { result: reply.result, telemetry: reply.telemetry };
+  }
+
+  async initializeAgentRepo(
+    key: IAgentRepoAddress,
+    request: IAgentInitializationRequest,
+  ) {
+    const repo = await this.#getRepo(key);
+    using reply = await repo.initialize(request);
+    return { result: reply.result, telemetry: reply.telemetry };
+  }
+
+  async getAgentRepoTableRows(
     namespace: keyof typeof hostedAgentNamespaces,
     name: string,
+    input: { tableName: string },
   ) {
     if (!Object.hasOwn(hostedAgentNamespaces, namespace)) {
       throw new Error('Unknown Agent Repo namespace');
@@ -96,12 +123,19 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
     > = hostedAgentNamespaces[namespace].parseName(name);
     const key = await Effect.runPromise(address);
     this.#requireAddress(key, true);
-    return this.env[namespace].getByName(name);
+    using reply: Awaited<
+      ReturnType<IHostedAgentOperations['getAgentRepoTableRows']>
+    > &
+      Disposable = await this.env[namespace]
+      .getByName(name)
+      .getRepoTableRows(input);
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 
-  async openAggregateAgentProjection(
+  async deliverAggregateAgentProjection(
     source: Omit<IAggregateKey, keyof IAgent>,
     agent: IAgent,
+    page: IFanoutDelivery<IEvaluatedAggregateCommand>,
   ) {
     const key = Schema.decodeUnknownSync(AggregateAgentProjectionKeySchema)(
       { ...source, ...agent },
@@ -118,12 +152,18 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
         },
       }),
     );
-    return await repo.agentFanoutSubscriber(source, key.agentVersion);
+    using reply = await repo.receiveAgentProjection(
+      source,
+      key.agentVersion,
+      page,
+    );
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 
-  async openServiceAgentProjection(
+  async deliverServiceAgentProjection(
     source: Omit<IServiceKey, keyof IAgent>,
     agent: IAgent,
+    page: IFanoutDelivery<IEvaluatedServiceCommand>,
   ) {
     const key = Schema.decodeUnknownSync(ServiceAgentProjectionKeySchema)(
       { ...source, ...agent },
@@ -139,7 +179,12 @@ export class AgentEnrollmentWorker extends WorkerEntrypoint<Cloudflare.Env> {
         },
       }),
     );
-    return await repo.agentFanoutSubscriber(source, key.agentVersion);
+    using reply = await repo.receiveAgentProjection(
+      source,
+      key.agentVersion,
+      page,
+    );
+    return { result: reply.result, telemetry: reply.telemetry };
   }
 
   override fetch(): Response {

@@ -2,6 +2,7 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import { systemWorkerStorageLayoutMismatch } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { env } from 'cloudflare:workers';
 import { getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -117,7 +118,8 @@ export const preflightSelectedAgentStorage = Effect.fn(
     registrations,
     ({ repoType, repoName }) =>
       Effect.gen(function* () {
-        let repo;
+        const routing = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
+        let preflight;
         if (repoType === 'AggregateAgentRepo') {
           const key =
             yield* aggregateAgentRepoMigratableDORepoConfig.nameUtils.parseName(
@@ -131,7 +133,11 @@ export const preflightSelectedAgentStorage = Effect.fn(
           ) {
             return;
           }
-          repo = yield* getAggregateAgentRepo({ key });
+          if (routing) preflight = () => routing.preflightAgentStorage(key);
+          else {
+            const repo = yield* getAggregateAgentRepo({ key });
+            preflight = () => repo.preflightStorage();
+          }
         } else {
           const key =
             yield* serviceAgentRepoMigratableDORepoConfig.nameUtils.parseName(
@@ -145,32 +151,47 @@ export const preflightSelectedAgentStorage = Effect.fn(
           ) {
             return;
           }
-          repo = yield* getServiceAgentRepo({ key });
+          if (routing) preflight = () => routing.preflightAgentStorage(key);
+          else {
+            const repo = yield* getServiceAgentRepo({ key });
+            preflight = () => repo.preflightStorage();
+          }
         }
-        const envelope = yield* Effect.tryPromise({
-          try: () => repo.preflightStorage(),
-          catch: error =>
-            systemWorkerStorageLayoutMismatch(repoName, String(error)),
-        });
+        // Only an answering Repo can confirm an incompatible hosted layout.
+        // Dispatch and ledger read failures must stay retryable.
+        const envelope = yield* Effect.promise(preflight);
         const success = yield* readRpcEnvelope(envelope).pipe(
-          Effect.mapError(error =>
-            systemWorkerStorageLayoutMismatch(
-              repoName,
-              error.message ?? error.code,
-            ),
-          ),
+          Effect.catch(error => {
+            if (
+              routing &&
+              ![
+                'db-schema-mismatch',
+                'migratable-do-repo-storage-reset-required',
+                'migratable-do-repo-history-invalid',
+                'migratable-do-repo-migrations-invalid',
+              ].includes(error.code)
+            )
+              return Effect.die(error);
+            return Effect.fail(
+              systemWorkerStorageLayoutMismatch(
+                repoName,
+                error.message ?? error.code,
+              ),
+            );
+          }),
         );
         if (success !== undefined) {
-          return yield* systemWorkerStorageLayoutMismatch(
-            repoName,
-            'an invalid preflightStorage success value',
-          );
+          const detail = 'an invalid preflightStorage success value';
+          if (routing) return yield* Effect.die(new Error(detail));
+          return yield* systemWorkerStorageLayoutMismatch(repoName, detail);
         }
       }).pipe(
         Effect.catchDefect(error =>
-          Effect.fail(
-            systemWorkerStorageLayoutMismatch(repoName, String(error)),
-          ),
+          env.ZEROSPIN_HOSTED_INSTANCE_ROUTING
+            ? Effect.die(error)
+            : Effect.fail(
+                systemWorkerStorageLayoutMismatch(repoName, String(error)),
+              ),
         ),
       ),
     { discard: true, concurrency: 8 },

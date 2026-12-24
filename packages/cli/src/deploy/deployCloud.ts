@@ -40,7 +40,11 @@ export function getCloudDeployUrl() {
  * 3. Compile selected Agents.
  * 4. Submit and dispose of the build directory.
  */
-export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
+export const deployCloud = Effect.fn('deployCloud')(function* (props: {
+  cwd: string;
+  progress?: (message: string) => void;
+}) {
+  const { cwd, progress } = props;
   // 1 — Keep the same attempt ID across transport retries of the assembled bundle.
   const attemptId = randomUUID();
   loadEnv({
@@ -58,7 +62,7 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
     cwd,
     resolveReleaseSources: true,
   }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
-  yield* Effect.tryPromise({
+  return yield* Effect.tryPromise({
     try: async () => {
       const deployUrl = getCloudDeployUrl();
       const systemSpec = Schema.decodeUnknownSync(SystemSpecSchema)(
@@ -120,14 +124,29 @@ export const deployCloud = Effect.fn('deployCloud')(function* (cwd: string) {
           modules.push({ ...selection, javascript });
         }
 
-        // 4 — sendCloudBundle checks the returned digest and installation status.
-        // Temporary entrypoints can be removed even on rejection.
-        await sendCloudBundle(
-          deployUrl,
-          { bundleVersion: 2, systemSpec, modules },
-          secretKey,
-          attemptId,
-        );
+        // 4 — Stop following the attempt on interrupt. Cloud continues accepted work.
+        const stopped = new globalThis.AbortController();
+        const interrupt = () => stopped.abort();
+        process.on('SIGINT', interrupt);
+        process.on('SIGTERM', interrupt);
+        try {
+          return await sendCloudBundle(
+            deployUrl,
+            { bundleVersion: 3, systemSpec, modules },
+            secretKey,
+            attemptId,
+            progress,
+            stopped.signal,
+          );
+        } catch (error) {
+          if (stopped.signal.aborted) {
+            throw new Error(`Deployment attempt ${attemptId} interrupted.`);
+          }
+          throw error;
+        } finally {
+          process.off('SIGINT', interrupt);
+          process.off('SIGTERM', interrupt);
+        }
       } finally {
         await fs.rm(directory, { recursive: true, force: true });
       }

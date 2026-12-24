@@ -219,6 +219,9 @@ export function makeWranglerConfig(
     ),
     ...(environment === 'production'
       ? {
+          // First promotion and recovery both publish triggers from this config.
+          workers_dev: true,
+          preview_urls: false,
           version_metadata: { binding: 'ZEROSPIN_VERSION_METADATA' },
           preserve_file_names: true,
           minify: true,

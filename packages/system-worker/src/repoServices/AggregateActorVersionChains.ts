@@ -1,6 +1,5 @@
 import * as Context from 'effect/Context';
 import type * as Effect from 'effect/Effect';
-import type { Server } from 'partyserver';
 
 import type { AggregateActorVersionChain } from '../AggregateActorVersionChain/AggregateActorVersionChain.js';
 
@@ -13,14 +12,8 @@ export class AggregateActorVersionChains extends Context.Service<
     ) => Effect.Effect<
       Pick<
         AggregateActorVersionChain,
-        | 'getRepoTableRows'
-        | 'getBrowserCommands'
-        | 'getResolvedThrough'
-        | 'appendExposedCommands'
-        | 'getCheckpoint'
-      > & {
-        readonly fetch: Server['fetch'];
-      },
+        'getRepoTableRows' | 'getBrowserCommands'
+      >,
       Effect.Error<ReturnType<typeof AggregateActorVersionChain.getRepo>>
     >;
   }

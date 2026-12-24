@@ -4,7 +4,7 @@ import type { IRpcEnvelope } from '@zerospin/logger';
 
 import type { aggregateVersionChainNameUtils } from '../AggregateVersionChain/aggregateVersionChainName.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
-import type { AgentProjectionReceiver } from '../projection/AgentProjectionReceiver.js';
+import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { serviceVersionChainNameUtils } from '../ServiceVersionChain/serviceVersionChainName.js';
 
@@ -23,10 +23,11 @@ type IAgentRepoRpc<SOURCE_KEY, COMMAND> = {
   initialize(
     request?: IAgentInitializationRequest,
   ): Promise<IRpcEnvelope<string | null, IZerospinErrorJson>>;
-  agentFanoutSubscriber(
+  receiveAgentProjection(
     sourceKey: SOURCE_KEY,
     agentVersion: number,
-  ): AgentProjectionReceiver<COMMAND>;
+    page: IFanoutDelivery<COMMAND>,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
 };
 
 export type IAggregateAgentRepoRpc = IAgentRepoRpc<

@@ -9,3 +9,10 @@ export const HostedDeploymentAttemptSchema = Schema.Struct({
 });
 export type IHostedDeploymentAttempt =
   typeof HostedDeploymentAttemptSchema.Type;
+
+/** Service membership follows catalog commits, even if a newer attempt failed readiness. */
+export const HostedCatalogCommitSchema = Schema.Struct({
+  ...HostedDeploymentAttemptSchema.fields,
+  catalogOrder: VersionSchema,
+});
+export type IHostedCatalogCommit = typeof HostedCatalogCommitSchema.Type;

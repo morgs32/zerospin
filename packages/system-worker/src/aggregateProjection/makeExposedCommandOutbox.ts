@@ -19,8 +19,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { AggregateActorVersionChains } from '../repoServices/AggregateActorVersionChains.js';
-import { AggregateProjectionReposLive } from '../repoServices/AggregateProjectionReposLive.js';
+import { getLocalAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
 
 import { aggregateProjectionDbConfig } from './aggregateProjectionDbConfig.js';
@@ -70,13 +69,13 @@ export function makeExposedCommandOutbox<R>(props: {
       IZerospinError
     > =>
       Effect.gen(function* () {
-        const chain = yield* (yield* AggregateActorVersionChains).getRepo({
+        const chain = yield* getLocalAggregateActorVersionChain({
           key,
         });
         return {
           receive: (commands: readonly IAggregateExposedPublication[]) =>
             chain.appendExposedCommands({ sourceKey: key, commands }),
         };
-      }).pipe(Effect.provide(AggregateProjectionReposLive)),
+      }),
   });
 }

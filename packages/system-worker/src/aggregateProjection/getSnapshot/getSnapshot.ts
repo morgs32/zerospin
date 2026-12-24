@@ -10,7 +10,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
+import { getLocalAggregateActorVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import {
   resolveAggregateProjectionView,
@@ -107,7 +107,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
         }),
       ),
     );
-    const history = yield* (yield* AggregateActorVersionChains).getRepo({
+    const history = yield* getLocalAggregateActorVersionChain({
       key,
     });
     const publishedCheckpoint = yield* Effect.promise(() =>

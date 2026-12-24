@@ -142,8 +142,6 @@ export const prepareSystemWorkerCandidate = Effect.fn(
                 ),
               ],
             },
-            workers_dev: true,
-            preview_urls: false,
             services: owners.services,
           }),
           { mode: 0o600 },

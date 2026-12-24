@@ -1,11 +1,14 @@
 import type { IAggregateApiRead } from '@zerospin/core/contracts/aggregateApiDependencies';
 import { getDeclaredOwnerRelease } from '@zerospin/core/system/getReleaseDependencies';
-import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  OwnerReleaseSchema,
+  type IOwnerRelease,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { NamedAggregateApiAddress } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
-import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import {
   ensureZerospinError,
   makeZerospinError,
+  mapParseError,
   prettyUnknownFailure,
 } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
@@ -17,11 +20,30 @@ import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.
 
 import { getAggregateVersionRepo } from './getAggregateVersionRepo.js';
 
+const NamedAggregateApiRead = Schema.Struct({
+  release: OwnerReleaseSchema,
+  address: NamedAggregateApiAddress,
+  method: Schema.NonEmptyString,
+});
+
 /** An alias belongs to one callback on the bound release, including when colocated. */
-export async function openNamedAggregateApi(
-  release: IOwnerRelease,
+export async function readGrantedNamedAggregateApi(
+  source: IOwnerRelease,
   address: typeof NamedAggregateApiAddress.Type,
+  method: string,
+  input: unknown,
 ) {
+  const { release, address: selection } = Effect.runSync(
+    Schema.decodeUnknownEffect(NamedAggregateApiRead)(
+      { release: source, address, method },
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'release-api-address-invalid',
+        prefix: 'Invalid named Aggregate API read',
+      }),
+    ),
+  );
   const {
     caller,
     actorName,
@@ -30,9 +52,7 @@ export async function openNamedAggregateApi(
     aggregateId,
     aggregateName,
     aggregateVersion,
-  } = Schema.decodeUnknownSync(NamedAggregateApiAddress)(address, {
-    onExcessProperty: 'error',
-  });
+  } = selection;
   if (
     !('aggregateName' in release) ||
     release.aggregateName !== caller.aggregateName ||
@@ -57,15 +77,16 @@ export async function openNamedAggregateApi(
     throw new Error('Named Aggregate API read not granted to this callback');
   }
   const methods = getDeclaredOwnerRelease(spec, provider).declared.apiMethods;
-  if (!methods?.length) {
-    throw new Error('Named Aggregate API has no declared methods');
+  if (!methods?.includes(method)) {
+    throw new Error('Named Aggregate API read not granted to this callback');
   }
   const repo = await Effect.runPromise(
     getAggregateVersionRepo({
       key: { ...provider, systemId: getInstanceSystemId(), aggregateId },
     }),
   );
-  return await repo.getReleaseApi(methods, 'finalized');
+  const { result } = await repo.readReleaseApi(method, input, 'finalized');
+  return { result };
 }
 
 export function readAggregateApi(props: {
@@ -77,7 +98,7 @@ export function readAggregateApi(props: {
   const caller = { aggregateName, aggregateVersion };
   return (alias, release, aggregateId, method, input) =>
     Effect.tryPromise({
-      try: async () => {
+      try: () => {
         const address = {
           caller,
           actorName,
@@ -87,10 +108,9 @@ export function readAggregateApi(props: {
           aggregateName: release.name,
           aggregateVersion: release.version,
         } as const;
-        using api: Disposable & IReleaseApiMethods = env.INSTANCE_ROUTER
-          ? await env.INSTANCE_ROUTER.getNamedAggregateApi(address)
-          : await openNamedAggregateApi(caller, address);
-        return await api[method]!(input);
+        return env.INSTANCE_ROUTER
+          ? env.INSTANCE_ROUTER.readNamedAggregateApi(address, method, input)
+          : readGrantedNamedAggregateApi(caller, address, method, input);
       },
       catch: cause =>
         makeZerospinError({

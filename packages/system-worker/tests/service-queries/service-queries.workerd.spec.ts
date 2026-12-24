@@ -3,13 +3,14 @@ import {
   prepareReadQuery,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeTelemetryCollector, makeTelemetryLayer } from '@zerospin/logger';
 import * as serviceQuery from '@zerospin/owner-release-worker/ServiceVersionRepo/executeServiceQuery/executeServiceQuery';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset, runInDurableObject } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import { env, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -261,6 +262,51 @@ const executeQuery = serviceQuery.executeServiceQuery;
 const holdQuery =
   (gate: Promise<void>) => (props: Parameters<typeof executeQuery>[0]) =>
     Effect.promise(() => gate).pipe(Effect.andThen(executeQuery(props)));
+
+it('routes a hosted query to the exact Service release without transferring a Repo', async () => {
+  const release = {
+    serviceName: reservationsV2.name,
+    serviceVersion: reservationsV2.version,
+  };
+  const key = { ...release, systemId: getInstanceSystemId() };
+  const binding = getOwnerReleaseBindingName(key);
+  const db = makeQueryDbVersion({ models: reservationsV2.models });
+  const query = db.findMany(reservation, {
+    where: { id: { eq: 'rsv_hosted_missing' } },
+  });
+  const api = getNativeSystemApi(key.systemId);
+  // Use the real V2 Worker as the sole route, without Instance-side namespace or release bindings.
+  await withEnv(
+    {
+      ...env,
+      SERVICE_VERSION_REPO: undefined,
+      [binding]: undefined,
+      ZEROSPIN_HOSTED_INSTANCE_ROUTING: env[binding],
+    },
+    async () => {
+      expect(
+        await Effect.runPromise(api.executeServiceQuery({ ...release, query })),
+      ).toEqual([]);
+      const routing = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING!;
+      const started = await routing.awaitServiceStartup(key);
+      expect(started.result._tag).toBe('Success');
+      await expect(
+        Promise.resolve(
+          routing.awaitServiceStartup({ ...key, serviceVersion: 1 }),
+        ),
+      ).rejects.toThrow('must belong');
+      const failure = await routing.executeServiceQuery(key, {
+        ...prepareReadQuery(query).request,
+        modelName: 'undeclared',
+      });
+      expect(failure.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'service-query-execution-failed' },
+      });
+      expect(failure.telemetry.spans.length).toBeGreaterThan(0);
+    },
+  );
+});
 
 it('keeps one registration for two overlapping pinned reads until the last returns', async () => {
   // 1. Hold both reads inside the same Repo.

@@ -2,6 +2,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { getServiceAgentInstallation } from '@zerospin/system-worker/agentRepo/agentInstallation';
 import { readAgentMaterializedTables } from '@zerospin/system-worker/agentRepo/agentMaterializedTables';
+import type { IServiceAgentRepoRpc } from '@zerospin/system-worker/agentRepo/agentRepoBindings';
 import {
   agentOperation,
   decodeAgentInitializationRequest,
@@ -17,14 +18,12 @@ import { makeMigratableDORepo } from '@zerospin/system-worker/makeMigratableDORe
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
-import { AgentProjectionReceiver } from '@zerospin/system-worker/projection/AgentProjectionReceiver';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
 import { serviceAgentRepoMigratableDORepoConfig } from '@zerospin/system-worker/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig';
 import { serviceChainNameUtils } from '@zerospin/system-worker/ServiceChain/serviceChainName';
-import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
 import { getServiceVersionRepo } from '@zerospin/system-worker/ServiceVersionRepo/getServiceVersionRepo';
 import type {} from '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import { DurableObject } from 'cloudflare:workers';
@@ -76,17 +75,8 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
     return { agentName: this.key.agentName, agentVersion: agent.agentVersion };
   }
 
-  get #subscriptionChain() {
-    const key = this.#sourceKey;
-    const issuer = this.env.ZEROSPIN_AGENT_OWNER;
-    if (!issuer) return getServiceVersionChain({ key });
-    return Effect.promise(async () => {
-      using owner = await issuer.openOwner();
-      return await owner.getServiceVersionChain({
-        ...key,
-        ...this.#subscription,
-      });
-    });
+  get #projectionKey() {
+    return { ...this.#sourceKey, ...this.#subscription };
   }
 
   readonly #runtime = makeServiceAgentRuntime({
@@ -96,9 +86,6 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
     installation: getServiceAgentInstallation(this.key, this.#config.system),
     checkInstallation: installation =>
       checkAgentInstallation({
-        repoType: 'ServiceAgentRepo',
-        repoName: this.name,
-        schema: this.schema,
         agentName: this.key.agentName,
         installation,
         readSelections: () =>
@@ -110,17 +97,13 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
     readPage: cursor =>
       agentOperation(
         Effect.gen({ self: this }, function* () {
-          const key = this.#sourceKey;
           const issuer = this.env.ZEROSPIN_AGENT_OWNER;
-          const repo = issuer
-            ? yield* Effect.promise(async () => {
-                using owner = await issuer.openOwner();
-                return await owner.getServiceVersionRepo({
-                  ...key,
-                  ...this.#subscription,
-                });
-              })
-            : yield* getServiceVersionRepo({ key });
+          if (issuer) {
+            return yield* Effect.promise(() =>
+              issuer.readAgentPage(this.#projectionKey, cursor),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }
+          const repo = yield* getServiceVersionRepo({ key: this.#sourceKey });
           return yield* Effect.promise(() => repo.readPage(cursor)).pipe(
             Effect.flatMap(readRpcEnvelope),
           );
@@ -129,15 +112,20 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
     recoveryRegistry: makeRecoveryRegistry(this.repoAlarms),
     start: this.repoAlarms.start,
     inputFailure: (serviceIndex, details) => ({
-      ...this.#sourceKey,
-      ...this.#subscription,
+      ...this.#projectionKey,
       serviceIndex,
       ...details,
     }),
     enroll: checkpoint =>
       agentOperation(
         Effect.gen({ self: this }, function* () {
-          const chain = yield* this.#subscriptionChain;
+          const issuer = this.env.ZEROSPIN_AGENT_OWNER;
+          if (issuer) {
+            return yield* Effect.promise(() =>
+              issuer.enrollAgent(this.#projectionKey, checkpoint),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }
+          const chain = yield* getServiceVersionChain({ key: this.#sourceKey });
           yield* Effect.promise(() =>
             chain.enrollAgentFromImportedCheckpoint({
               ...this.#subscription,
@@ -149,7 +137,13 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
     retireSubscription: () =>
       agentOperation(
         Effect.gen({ self: this }, function* () {
-          const chain = yield* this.#subscriptionChain;
+          const issuer = this.env.ZEROSPIN_AGENT_OWNER;
+          if (issuer) {
+            return yield* Effect.promise(() =>
+              issuer.retireAgentSubscription(this.#projectionKey),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }
+          const chain = yield* getServiceVersionChain({ key: this.#sourceKey });
           yield* Effect.promise(() =>
             chain.retireAgentSubscription(this.#subscription),
           ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -199,7 +193,7 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
           return yield* readAgentAdmission({
             envelope,
             delivery,
-            key: { ...this.#sourceKey, ...this.#subscription },
+            key: this.#projectionKey,
           });
         }),
       ),
@@ -245,21 +239,20 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
     );
   }
 
-  agentFanoutSubscriber(
-    sourceKey: Parameters<typeof getServiceVersionChain>[0]['key'],
-    agentVersion: number,
-  ): AgentProjectionReceiver<IEvaluatedServiceCommand> {
+  receiveAgentProjection(
+    ...[sourceKey, agentVersion, delivery]: Parameters<
+      IServiceAgentRepoRpc['receiveAgentProjection']
+    >
+  ): ReturnType<IServiceAgentRepoRpc['receiveAgentProjection']> {
     if (
       !isEqual(sourceKey, this.#sourceKey) ||
       agentVersion !== this.#agentRelease?.agentVersion
     ) {
       throw makeZerospinError('fanout-source-key-mismatch');
     }
-    return new AgentProjectionReceiver(delivery =>
-      this.#config.managedRuntime.runPromise(
-        agentOperation(this.#runtime.receive({ agentVersion, delivery })).pipe(
-          makeWorkerRpcEnvelope,
-        ),
+    return this.#config.managedRuntime.runPromise(
+      agentOperation(this.#runtime.receive({ agentVersion, delivery })).pipe(
+        makeWorkerRpcEnvelope,
       ),
     );
   }

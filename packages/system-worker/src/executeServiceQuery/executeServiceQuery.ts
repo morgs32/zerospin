@@ -20,12 +20,11 @@ export const executeServiceQuery = makeFn('SystemWorker.executeServiceQuery')(
       models,
     } = props;
     yield* requireExecutableQueryRelease({ serviceName, serviceVersion });
-    const repos = yield* ServiceVersionRepos;
-    const repo = yield* repos.getRepo({
-      key: { systemId, serviceName, serviceVersion },
-    });
-    return yield* Effect.promise(() =>
-      repo.executeServiceQuery({ modelName, mode, config, models }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    const key = { systemId, serviceName, serviceVersion };
+    const query = { modelName, mode, config, models };
+    const repo = yield* (yield* ServiceVersionRepos).getRepo({ key });
+    return yield* Effect.promise(() => repo.executeServiceQuery(query)).pipe(
+      Effect.flatMap(readRpcEnvelope),
+    );
   },
 );

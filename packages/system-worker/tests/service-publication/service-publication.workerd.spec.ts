@@ -8,16 +8,15 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from 'cloudflare:test';
-import { env, exports, withEnv } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, vi } from 'vitest';
 
-import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
+import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
-import { readHostedServing } from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
 import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import {
   configureServingSystemSpec,
@@ -30,10 +29,19 @@ import { testIn } from '../workerdProject.ts';
 import { reservationEvaluations } from './createReservationV1.ts';
 import { pinnedOlderConfig, system } from './system.ts';
 
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      CUTOVER_SERVICE_VERSION_CHAIN: Env['SERVICE_VERSION_CHAIN'];
+    }
+  }
+}
+
 const it = testIn('service-publication');
 const testV1 = testIn('service-publication-v1');
 
 afterEach(async () => {
+  delete env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
   vi.restoreAllMocks();
   reservationEvaluations.length = 0;
   await reset();
@@ -314,7 +322,11 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     expect(
       (await catalog.registerSystemSpec({ spec: current })).result._tag,
     ).toBe('Success');
-    const enrollment = { attemptId: crypto.randomUUID(), acceptanceOrder: 10 };
+    const enrollment = {
+      attemptId: crypto.randomUUID(),
+      acceptanceOrder: 10,
+      catalogOrder: 1,
+    };
     const selection = {
       ...enrollment,
       releases: [{ version: 1 }, { version: 2, branchFrom: 1 }],
@@ -329,19 +341,24 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       listed: true,
       pendingBranchFloor: 1,
     });
+    // An earlier acceptance can commit its catalog after a newer deployment failed readiness.
     const omission = {
-      acceptanceOrder: 11,
+      acceptanceOrder: 9,
+      catalogOrder: 2,
       attemptId: crypto.randomUUID(),
       releases: [{ version: 1 }],
     };
     const applied = (await source.enrollServiceReleases(omission)).result;
-    expect(applied).toMatchObject({ success: { acceptanceOrder: 11 } });
+    expect(applied).toMatchObject({
+      success: { acceptanceOrder: 9, catalogOrder: 2 },
+    });
     expect((await source.enrollServiceReleases(omission)).result).toEqual(
       applied,
     );
     const omitted = await rows('replaySubscribers');
     for (const [field, change] of [
       ['membership', { releases: [] }],
+      ['acceptance order', { acceptanceOrder: 10 }],
       ['deployment attempt', { attemptId: crypto.randomUUID() }],
     ] as const) {
       const { result } = await source.enrollServiceReleases({
@@ -444,6 +461,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       ...selection,
       attemptId: crypto.randomUUID(),
       acceptanceOrder: 12,
+      catalogOrder: 3,
     });
     expect(relisted.result._tag).toBe('Success');
     const replayed = await child.awaitEvaluatedCommand({ serviceIndex: 2 });
@@ -452,10 +470,10 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       _tag: 'Success',
       success: { outcome: { result: childResult } },
     });
-    const history = await Effect.runPromise(
-      getServiceVersionChain({
-        key: { ...key, serviceVersion: 2 },
-      }),
+    const history = env.CUTOVER_SERVICE_VERSION_CHAIN.getByName(
+      Effect.runSync(
+        serviceVersionChainNameUtils.makeName({ ...key, serviceVersion: 2 }),
+      ),
     );
     await expect
       .poll(async () => (await history.getInputCheckpoint()).result)
@@ -574,23 +592,21 @@ it('activates after the new branch imports its fixed startup prefix while later 
     versionId,
     namespaceIds: { Repo: 'owner' },
   }));
-  // 1. Pin V1 and commit the prefix with alarms paused.
+  // 1. The warm Chain must take its membership from the hosted catalog.
+  const credential = 'hosted-branch';
+  env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY = credential;
   const paused = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
-  expect(
-    (await catalog.registerSystemSpec({ spec, ownerReleases: owners })).result,
-  ).toMatchObject({ _tag: 'Success' });
   await runInDurableObject(catalog, async (_, state) => {
     const { source, openRepo, subscriber } = openService();
-    const credential = 'hosted-branch';
-    const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
-    const repo = new SystemRepo(state, routing);
-    const deploy = (input: unknown) =>
-      withEnv(routing, () => repo.hostedDeployment(credential, input));
+    const repo = new SystemRepo(state, env);
+    const deploy = (input: unknown) => repo.hostedDeployment(credential, input);
     const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
     const next = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     await deploy({
       action: 'begin',
       ...first,
+      expectedServingOrder: 0,
+      expectedCatalogOrder: 0,
       spec: older,
       modules: modules.slice(0, 1),
     });
@@ -600,6 +616,13 @@ it('activates after the new branch imports its fixed startup prefix while later 
       pins: pins.slice(0, 1),
     });
     expect(serving).toMatchObject({ outcome: 'activated' });
+    if (
+      typeof serving !== 'object' ||
+      serving === null ||
+      !('servingDeploymentId' in serving) ||
+      typeof serving.servingDeploymentId !== 'string'
+    )
+      throw new Error('Missing serving deployment');
     const command = {
       ...reservationCommand,
       payload: JSON.stringify({
@@ -611,13 +634,19 @@ it('activates after the new branch imports its fixed startup prefix while later 
       (await source.executeDirectSystemCommand({ command })).result,
     ).toMatchObject({ _tag: 'Success' });
     // 2. V1 stays live across both retry windows.
-    await deploy({ action: 'begin', ...next, spec, modules });
+    await deploy({
+      action: 'begin',
+      ...next,
+      expectedServingOrder: 1,
+      expectedCatalogOrder: 1,
+      spec,
+      modules,
+    });
     const commit = { action: 'commit', ...next, pins };
-    const { servingDeploymentId } = readHostedServing(state.storage.kv);
     const pending = {
-      servingDeploymentId,
+      servingDeploymentId: serving.servingDeploymentId,
       servingOrder: 1,
-      pendingAttemptId: next.attemptId,
+      servingAttemptId: first.attemptId,
     };
     const enroll = ServiceChain.prototype.enrollServiceReleases;
     vi.spyOn(
@@ -632,6 +661,9 @@ it('activates after the new branch imports its fixed startup prefix while later 
       'lost committed enrollment reply',
     );
     expect(await deploy({ action: 'read' })).toMatchObject(pending);
+    expect(await deploy({ action: 'receipt', ...next })).toEqual({
+      status: 'pending',
+    });
     expect(await subscriber()).toMatchObject({ listed: true });
     vi.spyOn(
       ServiceChain.prototype,
@@ -640,6 +672,9 @@ it('activates after the new branch imports its fixed startup prefix while later 
     await expect(deploy(commit)).rejects.toThrow('interrupted branch import');
 
     expect(await deploy({ action: 'read' })).toMatchObject(pending);
+    expect(await deploy({ action: 'receipt', ...next })).toEqual({
+      status: 'pending',
+    });
     // 3. Commit on V1 after V2 captures its startup boundary.
     await runInDurableObject(source, chain => {
       const replay = chain.replayCommandsFanout;
@@ -696,6 +731,7 @@ it('applies a hosted Service inventory larger than SQLite’s bound parameter li
   const releases = Array.from({ length: 101 }, (_, i) => ({ version: i + 1 }));
   const { result } = await source.enrollServiceReleases({
     acceptanceOrder: 1,
+    catalogOrder: 1,
     attemptId: crypto.randomUUID(),
     releases,
   });

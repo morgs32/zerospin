@@ -4,7 +4,7 @@ import { bindAggregateApiReads } from '@zerospin/core/contracts/aggregateApiDepe
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch } from '@zerospin/logger';
-import { makeReleaseApi } from '@zerospin/owner-release-worker/makeReleaseApi';
+import { readReleaseApi } from '@zerospin/owner-release-worker/readReleaseApi';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -45,7 +45,7 @@ const accepted = {
   },
 };
 const getByName =
-  vi.fn<(name: string) => Pick<IAggregateVersionRepo, 'getReleaseApi'>>();
+  vi.fn<(name: string) => Pick<IAggregateVersionRepo, 'readReleaseApi'>>();
 const registration = {
   result: { _tag: 'Success', success: undefined },
   telemetry: emptyTelemetryBatch(),
@@ -53,12 +53,12 @@ const registration = {
 const registerReleaseUse = vi.fn(async () => registration);
 const releaseReleaseUse = vi.fn(async () => registration);
 const router = vi.fn(
-  InstanceRouter.prototype.getNamedAggregateApi.bind({
+  InstanceRouter.prototype.readNamedAggregateApi.bind({
     ctx: { props: caller },
   }),
 );
 Object.assign(env, {
-  INSTANCE_ROUTER: { getNamedAggregateApi: router },
+  INSTANCE_ROUTER: { readNamedAggregateApi: router },
   AGGREGATE_VERSION_REPO: { getByName },
   ZEROSPIN_HOSTED_DEPLOYMENT_KEY: 'instance',
   SYSTEM_REPO: {
@@ -102,31 +102,36 @@ it.each([
 ] as const)(
   'refuses an unbound %s before opening a provider',
   async (_, change, reason) => {
-    await expect(router({ ...address, ...change })).rejects.toThrow(reason);
+    await expect(
+      router({ ...address, ...change }, 'isMember', { userId: 'bob' }),
+    ).rejects.toThrow(reason);
     expect(getByName).not.toHaveBeenCalled();
     expect(registerReleaseUse).not.toHaveBeenCalled();
   },
 );
 
+it('rejects malformed named reads before opening a provider', async () => {
+  await expect(router(address, '', {})).rejects.toMatchObject({
+    code: 'release-api-address-invalid',
+  });
+  expect(getByName).not.toHaveBeenCalled();
+  expect(registerReleaseUse).not.toHaveBeenCalled();
+});
+
 it('refuses a Service caller before opening a provider', async () => {
-  const service = InstanceRouter.prototype.getNamedAggregateApi.bind({
+  const service = InstanceRouter.prototype.readNamedAggregateApi.bind({
     ctx: { props: { serviceName: 'mailbox', serviceVersion: 1 } },
   });
-  await expect(service(address)).rejects.toThrow(wrongCaller);
+  await expect(service(address, 'isMember', { userId: 'bob' })).rejects.toThrow(
+    wrongCaller,
+  );
   expect(getByName).not.toHaveBeenCalled();
 });
 
-it('refuses a provider without declared methods', async () => {
-  const methods = accepted.aggregates.organization.releases[1].apiMethods;
-  accepted.aggregates.organization.releases[1].apiMethods = [];
-  try {
-    await expect(router(address)).rejects.toThrow(
-      'Named Aggregate API has no declared methods',
-    );
-  } finally {
-    accepted.aggregates.organization.releases[1].apiMethods = methods;
-  }
+it('refuses an undeclared method before opening a provider', async () => {
+  await expect(router(address, 'getMembers', {})).rejects.toThrow(denied);
   expect(getByName).not.toHaveBeenCalled();
+  expect(registerReleaseUse).not.toHaveBeenCalled();
 });
 
 const membership = Effect.gen(function* () {
@@ -195,30 +200,38 @@ const membership = Effect.gen(function* () {
         db.transaction(() => ({ value: read() })).value,
     },
   };
-  const getReleaseApi = vi.fn<IAggregateVersionRepo['getReleaseApi']>(methods =>
-    makeReleaseApi({ ...props, methods, catchup }),
+  const read = vi.fn<IAggregateVersionRepo['readReleaseApi']>(
+    (method, input, freshness) =>
+      readReleaseApi(
+        { ...props, catchup: freshness === 'finalized' ? catchup : undefined },
+        method,
+        input,
+      ),
   );
-  getByName.mockReturnValue({ getReleaseApi });
+  getByName.mockReturnValue({ readReleaseApi: read });
   const api = bindAggregateApiReads(
     { directory: organization },
     readAggregateApi(web),
   );
-  return { replay, db, key, props, getReleaseApi, isMember, refusal, api };
+  return { replay, db, key, props, readProvider: read, isMember, refusal, api };
 });
 describe('Named Aggregate reads', () => {
   it.effect(
     'pins named reads through finalized replay and never runs pending work',
     () =>
       Effect.gen(function* () {
-        const { replay, db, key, props, getReleaseApi, api } =
-          yield* membership;
+        const { replay, db, key, props, readProvider, api } = yield* membership;
         const read = api.directory!('team').isMember!({ userId: 'bob' });
         expect(router).not.toHaveBeenCalled();
         expect(yield* read).toBe(true);
         expect(getByName).toHaveBeenCalledWith(
           'avr_sys_instance/team/organization/1',
         );
-        expect(getReleaseApi).toHaveBeenCalledWith(['isMember'], 'finalized');
+        expect(readProvider).toHaveBeenCalledWith(
+          'isMember',
+          { userId: 'bob' },
+          'finalized',
+        );
 
         // Leave the regrant admitted with no outcome.
         const [revoke, regrant] = db.transaction(tx =>
@@ -254,9 +267,10 @@ describe('Named Aggregate reads', () => {
         );
 
         // Only the named read catches up the active materialization.
-        const ordinary = makeReleaseApi(props);
         expect(
-          yield* Effect.promise(() => ordinary.isMember!({ userId: 'bob' })),
+          yield* Effect.promise(() =>
+            readReleaseApi(props, 'isMember', { userId: 'bob' }),
+          ),
         ).toEqual({
           result: { _tag: 'Success', success: true },
         });
@@ -284,9 +298,10 @@ describe('Named Aggregate reads', () => {
     () =>
       Effect.gen(function* () {
         const { props, isMember } = yield* membership;
-        const api = makeReleaseApi(props);
         yield* Effect.promise(() =>
-          expect(api.isMember!({ userId: 0 })).rejects.toThrow(/userId/),
+          expect(
+            readReleaseApi(props, 'isMember', { userId: 0 }),
+          ).rejects.toThrow(/userId/),
         );
         expect(registerReleaseUse).not.toHaveBeenCalled();
         expect(isMember).not.toHaveBeenCalled();
@@ -319,7 +334,7 @@ describe('Named Aggregate reads', () => {
     'releases the pin after failed catch-up without evaluating membership',
     () =>
       Effect.gen(function* () {
-        const { api, isMember, replay, getReleaseApi } = yield* membership;
+        const { api, isMember, replay, readProvider } = yield* membership;
         replay.available = false;
         const read = api.directory!('team').isMember!({ userId: 'bob' });
         expect(yield* Effect.flip(read)).toMatchObject({
@@ -327,7 +342,11 @@ describe('Named Aggregate reads', () => {
         });
         expect(isMember).not.toHaveBeenCalled();
         expect(replay.pinned).toEqual([true]);
-        expect(getReleaseApi).toHaveBeenCalledWith(['isMember'], 'finalized');
+        expect(readProvider).toHaveBeenCalledWith(
+          'isMember',
+          { userId: 'bob' },
+          'finalized',
+        );
         expect(releaseReleaseUse).toHaveBeenCalledTimes(1);
       }),
   );

@@ -2,6 +2,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { getAggregateAgentInstallation } from '@zerospin/system-worker/agentRepo/agentInstallation';
 import { readAgentMaterializedTables } from '@zerospin/system-worker/agentRepo/agentMaterializedTables';
+import type { IAggregateAgentRepoRpc } from '@zerospin/system-worker/agentRepo/agentRepoBindings';
 import {
   agentOperation,
   decodeAgentInitializationRequest,
@@ -9,7 +10,6 @@ import {
 } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import { aggregateAgentRepoMigratableDORepoConfig } from '@zerospin/system-worker/AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig';
 import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
-import type { IEvaluatedAggregateCommand } from '@zerospin/system-worker/AggregateVersionChain/evaluatedAggregateCommand';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
@@ -21,7 +21,6 @@ import { makeMigratableDORepo } from '@zerospin/system-worker/makeMigratableDORe
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
 import { getAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
-import { AgentProjectionReceiver } from '@zerospin/system-worker/projection/AgentProjectionReceiver';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -77,17 +76,8 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     return { agentName: this.key.agentName, agentVersion: agent.agentVersion };
   }
 
-  get #subscriptionChain() {
-    const key = this.#sourceKey;
-    const issuer = this.env.ZEROSPIN_AGENT_OWNER;
-    if (!issuer) return getAggregateVersionChain({ key });
-    return Effect.promise(async () => {
-      using owner = await issuer.openOwner();
-      return await owner.getAggregateVersionChain({
-        ...key,
-        ...this.#subscription,
-      });
-    });
+  get #projectionKey() {
+    return { ...this.#sourceKey, ...this.#subscription };
   }
 
   readonly #runtime = makeAggregateAgentRuntime({
@@ -97,9 +87,6 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     installation: getAggregateAgentInstallation(this.key, this.#config.system),
     checkInstallation: installation =>
       checkAgentInstallation({
-        repoType: 'AggregateAgentRepo',
-        repoName: this.name,
-        schema: this.schema,
         agentName: this.key.agentName,
         installation,
         readSelections: () =>
@@ -111,17 +98,13 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     readPage: cursor =>
       agentOperation(
         Effect.gen({ self: this }, function* () {
-          const key = this.#sourceKey;
           const issuer = this.env.ZEROSPIN_AGENT_OWNER;
-          const repo = issuer
-            ? yield* Effect.promise(async () => {
-                using owner = await issuer.openOwner();
-                return await owner.getAggregateVersionRepo({
-                  ...key,
-                  ...this.#subscription,
-                });
-              })
-            : yield* getAggregateVersionRepo({ key });
+          if (issuer) {
+            return yield* Effect.promise(() =>
+              issuer.readAgentPage(this.#projectionKey, cursor),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }
+          const repo = yield* getAggregateVersionRepo({ key: this.#sourceKey });
           return yield* Effect.promise(() => repo.readPage(cursor)).pipe(
             Effect.flatMap(readRpcEnvelope),
           );
@@ -130,15 +113,22 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     recoveryRegistry: makeRecoveryRegistry(this.repoAlarms),
     start: this.repoAlarms.start,
     inputFailure: (aggregateIndex, details) => ({
-      ...this.#sourceKey,
-      ...this.#subscription,
+      ...this.#projectionKey,
       aggregateIndex,
       ...details,
     }),
     enroll: checkpoint =>
       agentOperation(
         Effect.gen({ self: this }, function* () {
-          const chain = yield* this.#subscriptionChain;
+          const issuer = this.env.ZEROSPIN_AGENT_OWNER;
+          if (issuer) {
+            return yield* Effect.promise(() =>
+              issuer.enrollAgent(this.#projectionKey, checkpoint),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }
+          const chain = yield* getAggregateVersionChain({
+            key: this.#sourceKey,
+          });
           yield* Effect.promise(() =>
             chain.enrollAgentFromImportedCheckpoint({
               ...this.#subscription,
@@ -150,7 +140,15 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     retireSubscription: () =>
       agentOperation(
         Effect.gen({ self: this }, function* () {
-          const chain = yield* this.#subscriptionChain;
+          const issuer = this.env.ZEROSPIN_AGENT_OWNER;
+          if (issuer) {
+            return yield* Effect.promise(() =>
+              issuer.retireAgentSubscription(this.#projectionKey),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }
+          const chain = yield* getAggregateVersionChain({
+            key: this.#sourceKey,
+          });
           yield* Effect.promise(() =>
             chain.retireAgentSubscription(this.#subscription),
           ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -204,7 +202,7 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
           return yield* readAgentAdmission({
             envelope,
             delivery,
-            key: { ...this.#sourceKey, ...this.#subscription },
+            key: this.#projectionKey,
           });
         }),
       ),
@@ -250,21 +248,20 @@ export class AggregateAgentRepo extends makeMigratableDORepo(
     );
   }
 
-  agentFanoutSubscriber(
-    sourceKey: Parameters<typeof getAggregateVersionChain>[0]['key'],
-    agentVersion: number,
-  ): AgentProjectionReceiver<IEvaluatedAggregateCommand> {
+  receiveAgentProjection(
+    ...[sourceKey, agentVersion, delivery]: Parameters<
+      IAggregateAgentRepoRpc['receiveAgentProjection']
+    >
+  ): ReturnType<IAggregateAgentRepoRpc['receiveAgentProjection']> {
     if (
       !isEqual(sourceKey, this.#sourceKey) ||
       agentVersion !== this.#agentRelease?.agentVersion
     ) {
       throw makeZerospinError('fanout-source-key-mismatch');
     }
-    return new AgentProjectionReceiver(delivery =>
-      this.#config.managedRuntime.runPromise(
-        agentOperation(this.#runtime.receive({ agentVersion, delivery })).pipe(
-          makeWorkerRpcEnvelope,
-        ),
+    return this.#config.managedRuntime.runPromise(
+      agentOperation(this.#runtime.receive({ agentVersion, delivery })).pipe(
+        makeWorkerRpcEnvelope,
       ),
     );
   }

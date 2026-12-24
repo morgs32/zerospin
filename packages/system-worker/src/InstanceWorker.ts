@@ -2,6 +2,11 @@ import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerRelease
 import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { env } from 'cloudflare:workers';
 
+import { readGrantedNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
+import {
+  readGrantedAggregateApi,
+  readGrantedServiceApi,
+} from './InstanceRouter.js';
 import type { IHostedReleaseScope } from './SystemRepo/hostedCatalog.js';
 import type { IReleaseUseRegistration } from './SystemRepo/releaseUse/releaseUse.js';
 import SystemWorker, { configureServingSystemSpec } from './SystemWorker.js';
@@ -16,14 +21,34 @@ export {
 
 // oxlint-disable-next-line import/no-default-export -- Cloudflare Worker entrypoint.
 export default class InstanceWorker extends SystemWorker {
+  readGrantedAggregateApi(...args: Parameters<typeof readGrantedAggregateApi>) {
+    return readGrantedAggregateApi(...args);
+  }
+
+  readGrantedNamedAggregateApi(
+    ...args: Parameters<typeof readGrantedNamedAggregateApi>
+  ) {
+    return readGrantedNamedAggregateApi(...args);
+  }
+
+  readGrantedServiceApi(...args: Parameters<typeof readGrantedServiceApi>) {
+    return readGrantedServiceApi(...args);
+  }
+
   getInstanceSystemId() {
     return getInstanceSystemId();
   }
 
   async getHostedBindingProofs(challenge: string) {
     const router = this.env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
-    if (!router) throw new Error('Missing hosted Instance routing');
+    const versionId = this.env.ZEROSPIN_VERSION_METADATA?.id;
+    const buildSha256 = this.env.ZEROSPIN_BUILD_SHA256;
+    if (!router || !versionId || !buildSha256) {
+      throw new Error('Missing hosted Instance identity or routing');
+    }
     return {
+      versionId,
+      buildSha256,
       ZEROSPIN_HOSTED_INSTANCE_ROUTING:
         await router.proveHostedBinding(challenge),
     };

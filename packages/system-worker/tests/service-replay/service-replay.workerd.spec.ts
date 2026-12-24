@@ -17,7 +17,6 @@ import * as Schema from 'effect/Schema';
 import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IOwnerReleaseWorkerBinding } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
-import { getServiceActorVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import {
@@ -28,6 +27,7 @@ import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepa
 import { decodeServiceEvaluatedCommandRow } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
+import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
 import {
   reservationWorkEvaluations,
   resetReservationWorkEvaluations,
@@ -59,7 +59,9 @@ declare global {
       REPLAY_PARALLEL_RELEASE: Fetcher &
         Pick<
           IOwnerReleaseWorkerBinding,
-          'getServiceVersionChain' | 'getServiceVersionRepo'
+          | 'getServiceEvaluatedCommand'
+          | 'catchupServiceCommands'
+          | 'getServiceVersionRepoTableRows'
         >;
     }
   }
@@ -123,10 +125,11 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   const repo = env.SERVICE_VERSION_REPO.getByName(`svr_${service}/1`);
   const history = env.SERVICE_VERSION_CHAIN.getByName(`svc_${service}/1`);
   const parallelKey = { ...key, serviceVersion: 2 };
-  const [parallel, parallelHistory] = await Promise.all([
-    env.REPLAY_PARALLEL_RELEASE.getServiceVersionRepo(parallelKey),
-    env.REPLAY_PARALLEL_RELEASE.getServiceVersionChain(parallelKey),
-  ]);
+  const worker = env.REPLAY_PARALLEL_RELEASE;
+  const parallel: Pick<IServiceVersionRepo, 'getRepoTableRows'> = {
+    getRepoTableRows: input =>
+      worker.getServiceVersionRepoTableRows(parallelKey, input),
+  };
   // 1. Publish the original command and retain its external operations.
   const before = await readParallelEvaluations();
   const payload = {
@@ -219,11 +222,13 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   }
 
   // 3. V2 evaluates only the published prefix and omits external work.
-  using replay = await parallel.replayCommandsFanoutSubscriber(key);
-  expect((await replay.catchup()).result._tag).toBe('Success');
+  expect((await worker.catchupServiceCommands(parallelKey)).result._tag).toBe(
+    'Success',
+  );
   await expect
     .poll(
-      async () => (await parallelHistory.getEvaluatedCommand(position)).result,
+      async () =>
+        (await worker.getServiceEvaluatedCommand(parallelKey, position)).result,
     )
     .toMatchObject({
       _tag: 'Success',
@@ -234,8 +239,9 @@ it('restores remote retained output without evaluation and evaluates a parallel 
         operations: [0, 2, 4].map(operationIndex => ({ operationIndex })),
       },
     });
-  const published = (await parallelHistory.getEvaluatedCommand(position))
-    .result;
+  const published = (
+    await worker.getServiceEvaluatedCommand(parallelKey, position)
+  ).result;
   const rebuilt = await readMaterialization(parallel);
   expect(rebuilt.resources).toMatchObject([{ expiresAt: 60_020 }]);
   const observations = await readParallelEvaluations();
@@ -256,7 +262,9 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   await evictDurableObject(repo);
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   expect(await readMaterialization(repo)).toEqual(committed);
-  expect((await replay.catchup()).result._tag).toBe('Success');
+  expect((await worker.catchupServiceCommands(parallelKey)).result._tag).toBe(
+    'Success',
+  );
   expect(reservationWorkEvaluations).toBe(1);
   expect(await readMaterialization(parallel)).toEqual(rebuilt);
   expect(await readParallelEvaluations()).toEqual(observations);
@@ -273,9 +281,9 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     _tag: 'Success',
     success: { id: pending.id, outcome: null },
   });
-  expect((await parallelHistory.getEvaluatedCommand(position)).result).toEqual(
-    published,
-  );
+  expect(
+    (await worker.getServiceEvaluatedCommand(parallelKey, position)).result,
+  ).toEqual(published);
 }, 20_000);
 
 const actor = {
@@ -312,9 +320,6 @@ async function openServiceReservations() {
 
 async function observeOperator(nodeId: string, serviceVersion = 2) {
   const key = { ...operatorKey, serviceVersion };
-  const history = await runtime.runPromise(
-    getServiceActorVersionChain({ key }),
-  );
   const { claimsSchema, contracts, exposedModels } = operatorV1;
   const lock = makeServiceSessionLock({
     kind: 'service',
@@ -326,17 +331,22 @@ async function observeOperator(nodeId: string, serviceVersion = 2) {
     contracts,
   });
   return observeSessionCommands(
-    await history.fetch('https://actor/socket', {
-      headers: {
-        Upgrade: 'websocket',
-        'x-zerospin-service-name': serviceKey.serviceName,
-        'x-zerospin-service-version': String(serviceVersion),
-        'x-zerospin-session-name': actor.sessionName,
-        'x-zerospin-service-session-lock': JSON.stringify(lock),
-        'x-zerospin-claims': JSON.stringify(actor.claims),
-        'x-zerospin-producer': JSON.stringify(null),
-      },
-    }),
+    await runtime.runPromise(
+      forwardSessionSocket({
+        request: new Request('https://actor/ws-service-session-commands', {
+          headers: { Upgrade: 'websocket' },
+        }),
+        systemId: key.systemId,
+        admission: {
+          kind: 'serviceActor',
+          serviceName: key.serviceName,
+          serviceVersion,
+          nodeId: null,
+          claims: actor.claims,
+          serviceSessionLock: lock,
+        },
+      }),
+    ),
     {
       nodeId,
       serviceIndex: 0,

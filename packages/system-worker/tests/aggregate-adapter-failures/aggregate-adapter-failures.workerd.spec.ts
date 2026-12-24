@@ -68,8 +68,8 @@ import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/agg
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { materializeCommandTx } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
 import { prepareAggregateExternalOperation } from '../../src/externalOperations/prepareExternalOperation.ts';
-import { getAggregateActorVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
 import { observeSessionCommands } from '../observeSessionCommands.ts';
 import { isWorkerdProject, testIn } from '../workerdProject.ts';
 
@@ -1132,9 +1132,6 @@ async function openAggregateReservations() {
 
 async function observeBooker(nodeId: string, aggregateVersion = 2) {
   const key = { ...bookerKey, aggregateVersion };
-  const history = await Effect.runPromise(
-    getAggregateActorVersionChain({ key }),
-  );
   const { claimsSchema, contracts, exposedModels } = bookerV1;
   const lock = makeAggregateSessionLock({
     ...key,
@@ -1145,14 +1142,23 @@ async function observeBooker(nodeId: string, aggregateVersion = 2) {
     contracts,
   });
   return observeSessionCommands(
-    await history.fetch('https://actor/socket', {
-      headers: {
-        Upgrade: 'websocket',
-        'x-zerospin-aggregate-session-lock': JSON.stringify(lock),
-        'x-zerospin-claims': JSON.stringify(booker.claims),
-        'x-zerospin-producer': JSON.stringify(null),
-      },
-    }),
+    await Effect.runPromise(
+      forwardSessionSocket({
+        request: new Request('https://actor/ws-aggregate-session-commands', {
+          headers: { Upgrade: 'websocket' },
+        }),
+        systemId: key.systemId,
+        admission: {
+          kind: 'aggregateActor',
+          aggregateName: key.aggregateName,
+          aggregateId: key.aggregateId,
+          aggregateVersion,
+          nodeId: null,
+          claims: booker.claims,
+          aggregateSessionLock: lock,
+        },
+      }),
+    ),
     {
       nodeId,
       aggregateIndex: 0,

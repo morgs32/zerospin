@@ -8,7 +8,7 @@ import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { ServiceActorVersionChains } from '../repoServices/ServiceActorVersionChains.js';
+import { getLocalServiceActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { validateServiceSessionLock } from '../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
 import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
@@ -103,7 +103,7 @@ export const captureServiceSnapshot = Effect.fn(
       }),
     ),
   );
-  const history = yield* (yield* ServiceActorVersionChains).getRepo({ key });
+  const history = yield* getLocalServiceActorVersionChain({ key });
   const published = yield* Effect.promise(() =>
     history.getCheckpoint({ serviceIndex: captured.serviceIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));

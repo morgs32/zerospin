@@ -11,20 +11,8 @@ export class ServiceVersionChains extends Context.Service<
     }): Effect.Effect<
       Pick<
         ServiceVersionChain,
-        | 'getEvaluatedCommand'
-        | 'getEvaluatedCommandPage'
-        | 'getInputCheckpoint'
-        | 'appendEvaluatedCommands'
-        | 'getRepoTableRows'
-      > & {
-        readonly actorVersionRepoFanout: PromiseLike<
-          Disposable &
-            Pick<
-              ServiceVersionChain['actorVersionRepoFanout'],
-              'getPage' | 'subscribe'
-            >
-        >;
-      },
+        'getRepoTableRows' | 'getEvaluatedCommand' | 'getEvaluatedCommandPage'
+      >,
       Effect.Error<ReturnType<typeof serviceVersionChainNameUtils.makeName>>
     >;
   }

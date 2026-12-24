@@ -6,10 +6,7 @@ import {
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
-import {
-  getOwnerReleaseBindingName,
-  PREPARE_AGGREGATE_REPLAY_PATH,
-} from '@zerospin/core/system/ownerReleaseDeployment';
+import { PREPARE_AGGREGATE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
@@ -64,10 +61,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import {
-  isOwnerReleaseFetcher,
-  openHostedOwner,
-} from '../ownerOperations/hostedInstanceRouting.js';
+import { ownerReleaseFetch } from '../ownerOperations/ownerReleaseFetch.js';
 import { getAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
@@ -121,6 +115,7 @@ import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
 import { readAggregateCommand } from './readAggregateCommand.js';
+import { readAggregateEnrollment } from './readAggregateEnrollment.js';
 import { readAggregatePredecessor } from './readAggregatePredecessor.js';
 import { readDeliverableAggregateCommand } from './readDeliverableAggregateCommand.js';
 import { readReplayPage } from './readReplayPage.js';
@@ -215,13 +210,9 @@ export class AggregateChain
   protected readonly callAggregateReplaySourceAdapter: ICallAggregateReplaySourceAdapter =
     async (request, signal) => {
       const { aggregateName, aggregateVersion } = request.command;
-      const name = getOwnerReleaseBindingName({
-        aggregateName,
-        aggregateVersion,
-      });
-      using routed = await openHostedOwner({ aggregateName, aggregateVersion });
-      const service: unknown = routed ?? Reflect.get(this.env, name);
-      if (!isOwnerReleaseFetcher(service)) {
+      const headers = new Headers();
+      const service = ownerReleaseFetch(this.env, request.command, headers);
+      if (!service) {
         throw makeZerospinError({
           code: 'aggregate-replay-adapter-source-unavailable',
           message: `No registered release binding for ${aggregateName}@${aggregateVersion}`,
@@ -236,7 +227,8 @@ export class AggregateChain
           {
             method: 'POST',
             body: serialize(request),
-            signal: routed ? null : signal,
+            headers,
+            signal,
           },
         ),
       );
@@ -316,13 +308,26 @@ export class AggregateChain
       aggregateVersion: VersionSchema,
     }),
     key: this.key,
-    openReceiver: (key, source) =>
+    openReceiver: key =>
       getAggregateVersionRepo({ key }).pipe(
-        Effect.flatMap(repo =>
-          Effect.promise(() => repo.replayCommandsFanoutSubscriber(source)),
-        ),
+        Effect.map(repo => ({
+          receive: (
+            page: Parameters<IAggregateVersionRepo['replayCommands']>[0],
+          ) => repo.replayCommands(page),
+        })),
       ),
   });
+
+  /** Read replay input without transferring the Chain's queue to the consuming release. */
+  readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
+    return this.#replayCommandsFanout.getPage(page);
+  }
+
+  subscribeReplay(
+    props: Parameters<AggregateChain['replayCommandsFanout']['subscribe']>[0],
+  ) {
+    return this.#replayCommandsFanout.subscribe(props);
+  }
 
   get replayCommandsFanout(): IFanoutQueue<
     'replayCommandsFanout',
@@ -384,7 +389,7 @@ export class AggregateChain
     subscriber: (
       rows,
     ): Effect.Effect<
-      Disposable & Pick<IAggregateOriginalCommandSubscriber, 'receive'>,
+      Pick<IAggregateOriginalCommandSubscriber, 'receive'>,
       Effect.Error<ReturnType<typeof aggregateVersionRepoNameUtils.makeName>>,
       never
     > =>
@@ -398,7 +403,10 @@ export class AggregateChain
         const repo = yield* getAggregateVersionRepo({
           key: { ...this.key, aggregateVersion: command.aggregateVersion },
         });
-        return yield* Effect.promise(() => repo.finalizeCommandSubscriber);
+        return {
+          receive: (commands: readonly IAdmittedAggregateCommand[]) =>
+            repo.deliverCommands(commands),
+        };
       }),
   });
 
@@ -568,6 +576,75 @@ export class AggregateChain
     );
   }
 
+  /** Only the shared Chain can resolve a hosted predecessor. Never read beyond enrollment. */
+  async readPredecessorHistoryPage(props: {
+    aggregateVersion: number;
+    afterIndex: number;
+    maxIndex: number;
+  }): Promise<
+    IRpcEnvelope<
+      { rows: readonly IEvaluatedAggregateCommand[]; lastIndex: number },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const index = Schema.Number.check(
+          Schema.isInt(),
+          Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+        );
+        const { aggregateVersion, afterIndex, maxIndex } =
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              aggregateVersion: VersionSchema,
+              afterIndex: index,
+              maxIndex: index,
+            }),
+          )(props, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'aggregate-branch-cursor-invalid',
+              prefix: 'Invalid inherited Aggregate history page',
+            }),
+          );
+        const enrollment = yield* readAggregateEnrollment(
+          this.db,
+          this.key.aggregateName,
+          aggregateVersion,
+          this.recoveryRegistry,
+        );
+        const predecessor = enrollment?.branchFrom ?? enrollment?.rebuildFrom;
+        if (
+          !enrollment ||
+          predecessor == null ||
+          predecessor >= aggregateVersion
+        ) {
+          return yield* makeZerospinError('aggregate-predecessor-unavailable');
+        }
+        // While importing resources, the final checkpoint can advance up to the admitted tip.
+        const through =
+          enrollment.pendingBranchFloor === null
+            ? enrollment.initializationThroughIndex
+            : (this.db.select().from(this.schema.commandProgress).get()
+                ?.admittedThroughIndex ?? 0);
+        if (afterIndex > maxIndex || maxIndex > through) {
+          return yield* makeZerospinError(
+            'aggregate-branch-history-page-out-of-range',
+          );
+        }
+        const history = yield* getAggregateVersionChain({
+          key: { ...this.key, aggregateVersion: predecessor },
+        });
+        const page = yield* Effect.promise(() =>
+          history.getEvaluatedCommandPage({ afterIndex, maxIndex }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+        return {
+          rows: page.rows,
+          lastIndex: Math.min(page.lastIndex, through),
+        };
+      }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   /** Read one resource page from the declared predecessor at or beyond the pinned floor. */
   async readAggregateBranchPage(props: {
     aggregateVersion: number;
@@ -685,12 +762,7 @@ export class AggregateChain
         // Check coverage again before propagating its later failure.
         const catchup = yield* getAggregateVersionRepo({ key }).pipe(
           Effect.flatMap(repo =>
-            Effect.promise(async () => {
-              using subscriber = await repo.replayCommandsFanoutSubscriber(
-                this.key,
-              );
-              return await subscriber.catchup(point.aggregateIndex);
-            }),
+            Effect.promise(() => repo.catchupCommands(point.aggregateIndex)),
           ),
           Effect.flatMap(readRpcEnvelope),
           Effect.exit,

@@ -19,6 +19,7 @@ import {
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import type { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
+import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { decodeAggregateEvaluatedCommandRow } from '../../src/AggregateVersionChain/evaluatedAggregateCommand.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
@@ -65,6 +66,7 @@ declare global {
       AGGREGATE_TIME_SYSTEM?: {
         selectAggregateTimeSpec(spec: ISystemSpec): Promise<void>;
       };
+      AGGREGATE_TIME_V1_HISTORY: Env['AGGREGATE_VERSION_CHAIN'];
       AGGREGATE_TIME_CHAIN: DurableObjectNamespace<IAggregateTimeFixtureChain>;
     }
   }
@@ -85,6 +87,13 @@ function aggregateKey(aggregateId: string, aggregateVersion: number) {
 const aggregateHistory = (id: string, version: number) =>
   Effect.runPromise(
     getAggregateVersionChain({ key: aggregateKey(id, version) }),
+  );
+
+const localV2History = (id: string) =>
+  env.AGGREGATE_VERSION_CHAIN.getByName(
+    Effect.runSync(
+      aggregateVersionChainNameUtils.makeName(aggregateKey(id, 2)),
+    ),
   );
 
 const aggregateRepo = (id: string, version: number) =>
@@ -239,25 +248,42 @@ testSystem(
     expect((await source.executeCommandsThrough(2)).result._tag).toBe(
       'Success',
     );
-    using subscriber = await child.replayCommandsFanoutSubscriber(
-      aggregateKey('acc_branch', 2),
-    );
-    expect((await subscriber.catchup(2)).result._tag).toBe('Success');
-    expect(await readReservations(child)).toEqual({ ...resources, through: 2 });
+    // The extra admission cannot extend either the acknowledged branch or the frozen rebuild.
+    for (const aggregateVersion of [2, 3]) {
+      const page = { aggregateVersion, afterIndex: 0, maxIndex: 1 };
+      expect(
+        (await source.readPredecessorHistoryPage(page)).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: { lastIndex: 1, rows: [{ aggregateIndex: 1 }] },
+      });
+      expect(
+        (await source.readPredecessorHistoryPage({ ...page, maxIndex: 2 }))
+          .result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'aggregate-branch-history-page-out-of-range' },
+      });
+    }
     const history = await aggregateHistory('acc_branch', 2);
+    // Replay to the warm subscribers while the shared alarm still holds V7's import.
+    await runInDurableObject(source, chain =>
+      Effect.runPromise(chain.replayCommandsFanout.drain(2)),
+    );
+    await expect
+      .poll(
+        async () =>
+          (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
+      )
+      .toMatchObject({
+        success: { commandName: 'observeTime', outcome: { result: success } },
+      });
+    expect(await readReservations(child)).toEqual({ ...resources, through: 2 });
     expect(
       (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
     ).toEqual(
       (await predecessor.getEvaluatedCommand({ aggregateIndex: 1 })).result,
     );
-    expect(
-      (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
-    ).toMatchObject({
-      success: {
-        commandName: 'observeTime',
-        outcome: { result: success },
-      },
-    });
     const rebuilt = await aggregateHistory('acc_branch', 3);
     expect(
       (await rebuilt.getEvaluatedCommand({ aggregateIndex: 1 })).result,
@@ -296,6 +322,15 @@ testSystem(
         (await nestedHistory.getEvaluatedCommandPage(request)).result,
       ).toEqual((await history.getEvaluatedCommandPage(request)).result);
     }
+    const fresh = await source.executeDirectSystemCommand({
+      command: {
+        ...command,
+        commandName: 'observeTime',
+        aggregateVersion: 2,
+        contractVersion: 2,
+      },
+    });
+    expect(fresh.result).toMatchObject({ success: { result: success } });
   },
 );
 
@@ -305,7 +340,7 @@ testV2(
     await acceptAccountReleases(1);
     const source = env.AGGREGATE_CHAIN.getByName(chainName('acc_pending'));
     const predecessor = await aggregateHistory('acc_pending', 1);
-    const childHistory = await aggregateHistory('acc_pending', 2);
+    const childHistory = localV2History('acc_pending');
     const child = localRepo('acc_pending', 2);
     const input = {
       ...accountInput,
@@ -811,7 +846,7 @@ testV2.each([
   'refuses an invalid initial checkpoint %j',
   async (changed, code) => {
     await acceptAccountReleases(1, 2);
-    const child = await aggregateHistory('acc_inherit', 2);
+    const child = localV2History('acc_inherit');
     const before = await readPublication(child);
     const checkpoint = { ...genesis, ...changed };
     expect(
@@ -825,7 +860,7 @@ testV2.each([{ caughtUpThrough: 1 }, { dispositionChainHash: 'f'.repeat(64) }])(
   'refuses to replace a published checkpoint with %j',
   async changed => {
     await acceptAccountReleases(1, 2);
-    const child = await aggregateHistory('acc_inherit', 2);
+    const child = localV2History('acc_inherit');
     expect((await child.initializeBranchHistory(genesis)).result._tag).toBe(
       'Success',
     );
@@ -844,8 +879,12 @@ testV2(
   async () => {
     await acceptAccountReleases(1, 2);
     const aggregateId = 'acc_inherit';
-    const predecessor = await aggregateHistory(aggregateId, 1);
-    const child = await aggregateHistory(aggregateId, 2);
+    const predecessor = env.AGGREGATE_TIME_V1_HISTORY.getByName(
+      Effect.runSync(
+        aggregateVersionChainNameUtils.makeName(aggregateKey(aggregateId, 1)),
+      ),
+    );
+    const child = localV2History(aggregateId);
     const id = 'cmd_inherit';
     const outcome = {
       result: { _tag: 'Success' as const, success: 1 },

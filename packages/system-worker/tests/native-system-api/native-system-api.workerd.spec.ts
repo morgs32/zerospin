@@ -9,7 +9,6 @@ import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependen
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { System } from '@zerospin/core/system/System';
-import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, type IResult } from '@zerospin/error';
 import {
@@ -23,6 +22,7 @@ import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepo
 import { createServerClient } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
+import { serialize } from 'capnweb';
 import {
   evictDurableObject,
   reset,
@@ -30,7 +30,7 @@ import {
   runInDurableObject,
   SELF,
 } from 'cloudflare:test';
-import { env, RpcStub, RpcTarget, withEnv } from 'cloudflare:workers';
+import { env, withEnv } from 'cloudflare:workers';
 import { inArray } from 'drizzle-orm';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -55,11 +55,8 @@ import { GatewayRequest } from '../../src/GatewayApi/GatewayRequest.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getSystemSpec } from '../../src/getSystemSpec/getSystemSpec.ts';
 import { makeRpcApi, rpcMethod } from '../../src/makeRpcApi/makeRpcApi.ts';
+import { callActorRelease } from '../../src/ownerOperations/callActorRelease.ts';
 import { callOwnerRelease } from '../../src/ownerOperations/callOwnerRelease.ts';
-import {
-  acquireHostedOwner,
-  withHostedOwner,
-} from '../../src/ownerOperations/hostedInstanceRouting.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
@@ -68,6 +65,7 @@ import { appendServiceCommand } from '../../src/ServiceChain/appendServiceComman
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import * as serviceRepos from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
+import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
@@ -494,9 +492,6 @@ describeSystem?.('Organization access to Mailbox', () => {
         key: { systemId, ...organizationKey },
       }),
     );
-    using reader: Disposable & IReleaseApiMethods =
-      await provider.getReleaseApi(['canAccessMailbox']);
-
     // Pause after the immutable rows have been appended but before their access check.
     const batchFixed = Promise.withResolvers<void>();
     const releaseReplay = Promise.withResolvers<void>();
@@ -520,7 +515,9 @@ describeSystem?.('Organization access to Mailbox', () => {
       (await organization.executeDirectSystemCommand({ command: removal }))
         .result,
     ).toMatchObject(allowed);
-    expect((await reader.canAccessMailbox!(member)).result).toEqual({
+    expect(
+      (await provider.readReleaseApi('canAccessMailbox', member)).result,
+    ).toEqual({
       _tag: 'Success',
       success: true,
     });
@@ -540,7 +537,9 @@ describeSystem?.('Organization access to Mailbox', () => {
     });
     expect(result).toMatchObject(denied);
     expect(result).not.toHaveProperty('success');
-    expect((await reader.canAccessMailbox!(member)).result).toEqual({
+    expect(
+      (await provider.readReleaseApi('canAccessMailbox', member)).result,
+    ).toEqual({
       _tag: 'Success',
       success: false,
     });
@@ -576,8 +575,8 @@ describeSystem?.('Organization access to Mailbox', () => {
     const consumer = await mailboxRepo();
     await expect(async () => {
       // @ts-expect-error An unknown read mode must never select ordinary reads.
-      await consumer.getReleaseApi(['values'], 'latest');
-    }).rejects.toThrow('SchemaError');
+      await consumer.readReleaseApi('values', undefined, 'latest');
+    }).rejects.toThrow('Invalid Aggregate API read mode');
   });
 
   it.each([
@@ -611,9 +610,6 @@ describeSystem?.('Organization access to Mailbox', () => {
         )
         .toMatchObject({ success: { aggregateIndex: 1 } });
       const consumer = await mailboxRepo();
-      using visible: Disposable & IReleaseApiMethods =
-        await consumer.getReleaseApi(['values']);
-
       const previous = await mailbox.executeDirectSystemCommand(earlier);
       expect(previous.result).toMatchObject(allowed);
 
@@ -692,7 +688,9 @@ describeSystem?.('Organization access to Mailbox', () => {
       ).toMatchObject({
         success: { id: pending.success[0].id, outcome: null },
       });
-      expect((await visible.values!(undefined)).result).toEqual({
+      expect(
+        (await consumer.readReleaseApi('values', undefined)).result,
+      ).toEqual({
         _tag: 'Success',
         success: ['earlier'],
       });
@@ -731,7 +729,9 @@ describeSystem?.('Organization access to Mailbox', () => {
         success: { outcome: { result: { _tag: 'Success' } } },
       });
 
-      expect((await visible.values!(undefined)).result).toEqual({
+      expect(
+        (await consumer.readReleaseApi('values', undefined)).result,
+      ).toEqual({
         _tag: 'Success',
         success: messages,
       });
@@ -817,74 +817,135 @@ describeSystem?.('Native typed SystemApi', () => {
   const service = system.services.reservations.releases[1];
   const agentAccount = system.aggregates['agent-account'].releases[1];
   const accountRelease = system.aggregates.account.releases[1];
-  const page = { rows: [], checkpoint: null };
-  class Repo extends RpcTarget {
-    readPage() {
-      return {
-        result: { _tag: 'Success', success: page },
-        telemetry: emptyTelemetryBatch(),
-      };
-    }
-  }
-  class Owner extends RpcTarget {
-    fetch() {
-      return new Response('owner response');
-    }
-
-    getServiceVersionRepo() {
-      return new Repo();
-    }
-  }
-  async function withOwnerStub(
-    run: (original: RpcStub<Owner>) => Promise<void>,
-  ) {
-    using original = new RpcStub(new Owner());
-    // Retain this exact stub to verify explicit disposal independent of garbage collection.
-    await withEnv(
+  it('authenticates through the hosted binding without opening an owner', async () => {
+    const props = {
+      ...release,
+      request: { credentials: { token: 'reader' } },
+      actorName: 'reader',
+      actorVersion: 1,
+    };
+    const claims = { userId: 'reader' };
+    const authenticateServiceActor = vi.fn(async () => ({
+      result: { _tag: 'Success', success: claims },
+      telemetry: emptyTelemetryBatch(),
+    }));
+    const result = await withEnv(
       {
         ...env,
-        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { openOwner: async () => original },
+        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { authenticateServiceActor },
       },
-      () => run(original),
-    );
-  }
-
-  it('disposes a hosted owner while its response body and child repo remain usable', () =>
-    withOwnerStub(async original => {
-      const returned = await withHostedOwner(release, async owner => ({
-        response: await owner.fetch(new Request('https://owner.test/')),
-        repo: await owner.getServiceVersionRepo({
-          ...release,
-          systemId: getInstanceSystemId(),
-        }),
-      }));
-      if (!returned) throw new Error('Expected a routed owner.');
-      using repo = returned.repo as typeof returned.repo & Disposable;
-      await expect(async () => await original.fetch()).rejects.toThrow(
-        /dispos/i,
-      );
-      expect(await returned.response.text()).toBe('owner response');
-      expect((await repo.readPage(null)).result).toEqual({
-        _tag: 'Success',
-        success: page,
-      });
-    }));
-
-  it('disposes a hosted owner when the scoped operation fails', () =>
-    withOwnerStub(async original => {
-      const exit = await Effect.runPromiseExit(
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* acquireHostedOwner(release);
-            return yield* Effect.fail('owner operation failed');
+      () =>
+        Effect.runPromise(
+          callActorRelease({
+            release,
+            local: Effect.die('Expected a hosted call'),
+            remote: (worker, systemId) =>
+              worker.authenticateServiceActor(systemId, props),
           }),
         ),
+    );
+    expect(result).toEqual(claims);
+    expect(authenticateServiceActor).toHaveBeenCalledWith(
+      getInstanceSystemId(),
+      props,
+    );
+  });
+
+  it('routes a spent socket admission via private fetch with only the issued Actor destination', async () => {
+    const fetch = vi.fn(async (_request: Request) => new Response('forwarded'));
+    const systemId = getInstanceSystemId();
+    const response = await withEnv(
+      {
+        ...env,
+        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { fetch },
+      },
+      () =>
+        Effect.runPromise(
+          forwardSessionSocket({
+            request: new Request(
+              'https://system.test/ws-service-session-commands?ticket=spent',
+              {
+                headers: {
+                  Upgrade: 'websocket',
+                  'x-zerospin-owner-release': 'forged',
+                  'x-zerospin-actor-chain': 'forged',
+                },
+              },
+            ),
+            systemId,
+            admission: {
+              ...release,
+              kind: 'serviceActor',
+              nodeId: null,
+              claims: { userId: 'reader' },
+              serviceSessionLock: {
+                actorName: 'viewer',
+                actorVersion: 1,
+                sessionName: 'view',
+                models: {},
+                contracts: {},
+              },
+            },
+          }),
+        ),
+    );
+    if (!(response instanceof Response))
+      throw new Error('Missing socket response');
+    expect(await response.text()).toBe('forwarded');
+    const forwarded = fetch.mock.calls[0]![0];
+    expect(new URL(forwarded.url).search).toBe('');
+    expect(forwarded.headers.get('x-zerospin-owner-release')).toBe(
+      JSON.stringify(release),
+    );
+    expect(
+      decodeURIComponent(forwarded.headers.get('x-zerospin-actor-chain')!),
+    ).toContain(systemId + '/reservations/1/viewer/1/');
+  });
+
+  const request = {
+    recorded: {
+      type: 'service',
+      command: {
+        ...release,
+        kind: 'system',
+        commandName: 'reserve',
+        contractVersion: 1,
+        payload: '{}',
+      },
+    },
+    outcome: {
+      result: { _tag: 'Success', success: null },
+      finalizedAt: new Date(0),
+    },
+  } as const;
+
+  it('sends the exact emitting release and execution build over the private fetch binding', async () => {
+    const fetch = vi.fn(async (request: Request) => {
+      expect(request.headers.get('x-zerospin-owner-release')).toEqual(
+        JSON.stringify(release),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
-      await expect(async () => await original.fetch()).rejects.toThrow(
-        /dispos/i,
-      );
-    }));
+      expect(request.headers.get('x-zerospin-execution-build')).toBe('build-a');
+      return new Response(serialize(null));
+    });
+    const result = await withEnv(
+      {
+        ...env,
+        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { fetch },
+      },
+      () =>
+        Effect.runPromise(
+          callOwnerRelease({
+            env,
+            release,
+            executionBuildId: 'build-a',
+            request,
+            local: Effect.die('Expected a hosted call'),
+          }),
+        ),
+    );
+    expect(result).toBeNull();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
 
   it('keeps a colocated owner operation in its caller scope', async () => {
     let released = false;
@@ -900,22 +961,7 @@ describeSystem?.('Native typed SystemApi', () => {
             env: { SERVICE_VERSION_REPO: {} },
             release,
             local,
-            request: {
-              recorded: {
-                type: 'service',
-                command: {
-                  ...release,
-                  kind: 'system',
-                  commandName: 'reserve',
-                  contractVersion: 1,
-                  payload: '{}',
-                },
-              },
-              outcome: {
-                result: { _tag: 'Success', success: null },
-                finalizedAt: new Date(0),
-              },
-            },
+            request,
           });
           expect(value).toBeNull();
           expect(released).toBe(false);
@@ -2738,7 +2784,12 @@ aggregateTest.each([
   async (contract, api) => {
     await expect(
       async () =>
-        await env.INSTANCE_ROUTER.getExternalServiceApi(contract, api),
+        await env.INSTANCE_ROUTER.readExternalServiceApi(
+          contract,
+          api,
+          'countReservations',
+          'all',
+        ),
     ).rejects.toThrow('not granted');
   },
 );
@@ -2747,11 +2798,15 @@ aggregateTest(
   async () => {
     await expect(
       async () =>
-        await env.INSTANCE_ROUTER.getAggregateApi({
-          aggregateName: 'account',
-          aggregateVersion: 1,
-          aggregateId: 'acc_private',
-        }),
+        await env.INSTANCE_ROUTER.readAggregateApi(
+          {
+            aggregateName: 'account',
+            aggregateVersion: 1,
+            aggregateId: 'acc_private',
+          },
+          'countReservations',
+          'all',
+        ),
     ).rejects.toThrow('not granted');
   },
 );
@@ -2764,14 +2819,22 @@ serviceTest(
       release: account,
       method: 'countReservations',
     });
-    using reader = await env.INSTANCE_ROUTER.getAggregateApi({
-      ...account,
-      aggregateId: 'acc_service_read',
-    });
-    await expect(async () => await reader.accountSummary!({})).rejects.toThrow(
-      'does not implement',
-    );
-    expect(await reader.countReservations!('all')).toEqual(emptyReservations);
+    const address = { ...account, aggregateId: 'acc_service_read' };
+    await expect(
+      async () =>
+        await env.INSTANCE_ROUTER.readAggregateApi(
+          address,
+          'accountSummary',
+          {},
+        ),
+    ).rejects.toThrow('not granted');
+    expect(
+      await env.INSTANCE_ROUTER.readAggregateApi(
+        address,
+        'countReservations',
+        'all',
+      ),
+    ).toEqual(emptyReservations);
   },
 );
 
@@ -2780,7 +2843,12 @@ serviceTest.each([{ aggregateName: 'mailbox' }, { aggregateVersion: 2 }])(
   async changed => {
     const address = { ...account, aggregateId: 'acc_service_read', ...changed };
     await expect(
-      async () => await env.INSTANCE_ROUTER.getAggregateApi(address),
+      async () =>
+        await env.INSTANCE_ROUTER.readAggregateApi(
+          address,
+          'countReservations',
+          'all',
+        ),
     ).rejects.toThrow('Aggregate API read not granted to this owner release');
   },
 );

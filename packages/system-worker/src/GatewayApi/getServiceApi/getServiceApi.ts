@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { authenticateInstanceSecret } from '../authenticateInstanceSecret.js';
+import { releaseApi } from '../ReleaseApi/ReleaseApi.js';
 
 export const getServiceApi = rpcMethod({
   name: 'GatewayApi.getServiceApi',
@@ -22,7 +23,7 @@ export const getServiceApi = rpcMethod({
     const repo = yield* getServiceVersionRepo({
       key: { systemId, ...address },
     });
-    return yield* Effect.promise(() => repo.getReleaseApi());
+    return yield* Effect.promise(() => releaseApi(repo));
   },
   {
     onSuccess: api => api,

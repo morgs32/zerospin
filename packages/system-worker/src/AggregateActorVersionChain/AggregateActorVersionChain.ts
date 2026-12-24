@@ -11,7 +11,7 @@ import type { IAggregateExecutionReplayProps } from '../aggregateSessionChain/ge
 import { reconcileConnectionLocks } from '../aggregateSessionChain/reconcileConnectionLocks.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getAggregateActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
+import { getLocalAggregateActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IActorInitializationStatus } from '../projection/makeActorEnrollment.js';
 import {
   observeActorInitialization,
@@ -149,7 +149,7 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
             observeActorInitialization({
               connection,
               ctx: this.ctx,
-              repo: getAggregateActorVersionRepo({ key: this.key }),
+              repo: getLocalAggregateActorVersionRepo({ key: this.key }),
               report: status => this.#reportInitialization(connection, status),
             }),
           ),

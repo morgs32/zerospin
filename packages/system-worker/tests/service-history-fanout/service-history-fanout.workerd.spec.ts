@@ -184,15 +184,20 @@ it.each([{ agentVersion: 0 }, { agentName: '' }, { serviceVersion: 2 }])(
 it('restricts the Instance router to the bound release', async () => {
   const agent = { agentName: 'expired', agentVersion: 1 };
   const forged = { ...agent, serviceVersion: 2 };
+  const page = { rows: [], lastIndex: 0 };
   await expect(
-    async () => await env.INSTANCE_ROUTER.openServiceAgentProjection(forged),
+    async () =>
+      await env.INSTANCE_ROUTER.deliverServiceAgentProjection(forged, page),
   ).rejects.toThrow('SchemaError');
   await expect(
     async () =>
-      await env.INSTANCE_ROUTER.openAggregateAgentProjection({
-        ...agent,
-        aggregateId: 'user',
-      }),
+      await env.INSTANCE_ROUTER.deliverAggregateAgentProjection(
+        {
+          ...agent,
+          aggregateId: 'user',
+        },
+        page,
+      ),
   ).rejects.toThrow('Expected a bound Aggregate release');
 });
 

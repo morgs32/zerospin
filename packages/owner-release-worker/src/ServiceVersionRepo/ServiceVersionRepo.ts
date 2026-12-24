@@ -35,7 +35,10 @@ import {
   type IOutboxSubscriberCapability,
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
-import { getServiceVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
+import {
+  getLocalServiceVersionChain,
+  getServiceVersionChain,
+} from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
@@ -66,7 +69,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Semaphore from 'effect/Semaphore';
 
-import { makeReleaseApi } from '../makeReleaseApi.js';
+import { readReleaseApi } from '../readReleaseApi.js';
 
 import { authorizeServiceSession } from './authorizeServiceSession/authorizeServiceSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
@@ -221,7 +224,7 @@ export class ServiceVersionRepo
         ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> =>
           authoredReleaseRepoRuntime.managedRuntime.runPromise(
             Effect.gen({ self: this }, function* () {
-              const chain = yield* getServiceVersionChain({
+              const chain = yield* getLocalServiceVersionChain({
                 key: this.key,
               });
               return yield* Effect.promise(() =>
@@ -460,16 +463,37 @@ export class ServiceVersionRepo
     return release;
   }
 
-  /** Issue this materialization’s declared read capability. */
-  getReleaseApi(methods?: readonly string[]) {
-    const release = this.#getRelease();
-    return makeReleaseApi({
-      pinnedReads: this.#pinnedReads,
-      methods,
-      release,
-      db: this.db,
-      storage: this.ctx.storage,
-    });
+  deliverCommands(
+    commands: Parameters<IOriginalCommandSubscriber['receive']>[0],
+  ) {
+    return this.executeCommandSubscriber.receive(commands);
+  }
+
+  replayCommands(
+    delivery: Parameters<IServiceVersionRepo['replayCommands']>[0],
+  ) {
+    return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
+  }
+
+  catchupCommands(index?: number) {
+    return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
+  }
+
+  async getReleaseApiMethods() {
+    return Object.keys(this.#getRelease().api);
+  }
+
+  readReleaseApi(method: string, input: unknown) {
+    return readReleaseApi(
+      {
+        pinnedReads: this.#pinnedReads,
+        release: this.#getRelease(),
+        db: this.db,
+        storage: this.ctx.storage,
+      },
+      method,
+      input,
+    );
   }
 
   /** Read the declared models from this version's current committed materialization. */

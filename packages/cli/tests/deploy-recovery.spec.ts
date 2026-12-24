@@ -915,6 +915,22 @@ layer(noProcesses)('promoteSystemWorkerUpdate', it => {
 });
 
 layer(noProcesses)('interrupted promotion', it => {
+  it.effect(
+    'recreates the intended first-deploy ingress when resuming a promoted version',
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* openWranglerDeploymentWorkspace(project);
+        const config = yield* Effect.promise(() =>
+          fs.readFile(workspace.configPath, 'utf8'),
+        );
+        // A resumed promotion skips candidate preparation before triggers deploy.
+        expect(JSON.parse(config)).toMatchObject({
+          workers_dev: true,
+          preview_urls: false,
+        });
+      }),
+  );
+
   const { preparation: _preparation, ...withoutPreparation } = promoteIntent;
   const pending = 'zerospin-system-traffic-write-pending';
   const oldLayout = 'committed-agent-repos-v1';

@@ -10,15 +10,7 @@ export class ServiceActorVersionChains extends Context.Service<
     getRepo: (
       props: Parameters<typeof ServiceActorVersionChain.getRepo>[0],
     ) => Effect.Effect<
-      Pick<
-        ServiceActorVersionChain,
-        | 'getRepoTableRows'
-        | 'getResolvedThrough'
-        | 'getBrowserCommands'
-        | 'getCheckpoint'
-        | 'appendExposedCommands'
-        | 'awaitStartup'
-      >,
+      Pick<ServiceActorVersionChain, 'getRepoTableRows' | 'getBrowserCommands'>,
       Effect.Error<ReturnType<typeof ServiceActorVersionChain.getRepo>>
     >;
   }

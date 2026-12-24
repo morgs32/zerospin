@@ -22,12 +22,10 @@ import {
   initializeMigratableSchema,
   preflightRepoStorage,
 } from '../../src/makeMigratableDORepo/initializeMigratableSchema.ts';
-import {
-  getServiceActorVersionRepo,
-  getServiceVersionChain,
-} from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { getServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { AgentEnrollmentWorker } from '../../src/projection/AgentEnrollmentWorker.ts';
-import { AgentProjectionReceiver } from '../../src/projection/AgentProjectionReceiver.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceAgentRepoDbConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts';
 import { serviceAgentRepoMigratableDORepoConfig as repoConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts';
 import type { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
@@ -37,6 +35,7 @@ import {
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
+import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import type { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import {
@@ -58,6 +57,16 @@ import { system } from './system.ts';
 
 const it = testIn('agent-node-service');
 const testWithSeparateAgentWorker = testIn('agent-node-service-split');
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      AGENT_TEST_SERVICE_HISTORY: Env['SERVICE_VERSION_CHAIN'];
+      AGENT_TEST_SERVICE_HISTORY_V2: Env['SERVICE_VERSION_CHAIN'];
+      AGENT_TEST_SERVICE_ACTOR_V2: Env['SERVICE_ACTOR_VERSION_REPO'];
+    }
+  }
+}
 
 type IAdmission = Parameters<ServiceChain['admitFromServiceAgentNode']>[0];
 type IRegistration = Parameters<SystemRepo['registerRepo']>[0];
@@ -113,7 +122,9 @@ const staleProducer = {
 const systemRepo = () => env.SYSTEM_REPO.getByName('system');
 const fixture = () => env.AGENT_TEST_SYSTEM_REPO.getByName('system');
 const ownerHistory = () =>
-  Effect.runPromise(getServiceVersionChain({ key: ownerKey }));
+  env.AGENT_TEST_SERVICE_HISTORY.getByName(
+    Effect.runSync(serviceVersionChainNameUtils.makeName(ownerKey)),
+  );
 
 const agentRepo = (agentName: string = agent.agentName) =>
   env.SERVICE_AGENT_REPO.getByName(
@@ -166,22 +177,51 @@ class ReservationsWorker extends AgentEnrollmentWorker {
     };
   }
 }
-it('opens the bound hosted Agent namespace and projection', async () => {
+it('routes storage checks, initialization, delivery and table reads to the bound hosted AgentRepo', async () => {
   const worker = new ReservationsWorker(createExecutionContext(), env);
-  const name = Effect.runSync(
-    repoConfig.nameUtils.makeName({
-      systemId: ownerKey.systemId,
-      ...address,
-      agentName: expiry.agentName,
-    }),
+  const key = {
+    systemId: ownerKey.systemId,
+    ...address,
+    agentName: expiry.agentName,
+  };
+  const name = Effect.runSync(repoConfig.nameUtils.makeName(key));
+  expect((await worker.preflightAgentStorage(key)).result).toMatchObject(
+    success,
   );
-  const repo = await worker.openHostedAgentRepo('SERVICE_AGENT_REPO', name);
-  expect((await repo.awaitStartup()).result).toMatchObject(success);
-  using projection = await worker.openServiceAgentProjection(ownerKey, {
-    agentName: 'service-expiry',
-    agentVersion: 1,
+  expect(
+    (
+      await worker.initializeAgentRepo(key, {
+        expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+      })
+    ).result,
+  ).toEqual(ready);
+  await source().executeDirectSystemCommand({
+    command: { ...change, payload: createPayload },
   });
-  expect(projection.receive).toBeTypeOf('function');
+  await expect.poll(ownerTip).toBe(1);
+  const page = await ownerHistory().getEvaluatedCommandPage({ afterIndex: 0 });
+  if (page.result._tag === 'Failure') {
+    expect.fail(JSON.stringify(page.result.failure));
+  }
+  expect(
+    (
+      await worker.deliverServiceAgentProjection(
+        ownerKey,
+        {
+          agentName: 'service-expiry',
+          agentVersion: 1,
+        },
+        page.result.success,
+      )
+    ).result,
+  ).toMatchObject(success);
+  expect(
+    (
+      await worker.getAgentRepoTableRows('SERVICE_AGENT_REPO', name, {
+        tableName: 'initializationState',
+      })
+    ).result,
+  ).toMatchObject({ success: { rows: [{ status: 'ready' }] } });
 });
 
 const otherOwners = [
@@ -212,12 +252,18 @@ it.each(otherAgents)(
         }),
       );
       await expect(
-        worker.openHostedAgentRepo('SERVICE_AGENT_REPO', name),
+        worker.getAgentRepoTableRows('SERVICE_AGENT_REPO', name, {
+          tableName: 'initializationState',
+        }),
       ).rejects.toThrow('Hosted Agent address mismatch');
     }
     const { agentName, agentVersion, ...owner } = key;
     await expect(
-      worker.openServiceAgentProjection(owner, { agentName, agentVersion }),
+      worker.deliverServiceAgentProjection(
+        owner,
+        { agentName, agentVersion },
+        { rows: [], lastIndex: 0 },
+      ),
     ).rejects.toThrow('Hosted Agent address mismatch');
     expect(lookup).not.toHaveBeenCalled();
   },
@@ -249,7 +295,9 @@ async function firstAdmission() {
 }
 
 async function ownerTip() {
-  const chain = await ownerHistory();
+  const chain = await Effect.runPromise(
+    getServiceVersionChain({ key: ownerKey }),
+  );
   const { result } = await chain.getEvaluatedCommandPage({
     afterIndex: 0,
     maxIndex: 0,
@@ -258,11 +306,10 @@ async function ownerTip() {
 }
 
 async function acknowledgedIndex() {
-  const { result }: IRpcEnvelope<IRepoTableData> = await (
-    await ownerHistory()
-  ).getRepoTableRows({
-    tableName: 'agentVersionRepoFanoutSubscribers',
-  });
+  const { result }: IRpcEnvelope<IRepoTableData> =
+    await ownerHistory().getRepoTableRows({
+      tableName: 'agentVersionRepoFanoutSubscribers',
+    });
   if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
   const { agentName, agentVersion } = agentKey();
   const subscriptions = result.success.rows.filter(
@@ -312,9 +359,14 @@ it('refuses a malformed page before starting a cold AgentRepo', async () => {
         sql`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`,
       );
     expect(tables()).toEqual([]);
-    const receiver = repo.agentFanoutSubscriber(ownerKey, 1);
+
     expect(
-      (await receiver.receive({ rows: [], lastIndex: -1 })).result,
+      (
+        await repo.receiveAgentProjection(ownerKey, 1, {
+          rows: [],
+          lastIndex: -1,
+        })
+      ).result,
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'agent-node-page-invalid' },
@@ -427,7 +479,7 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
 
   background.mockRestore();
   await expect.poll(ownerTip).toBe(121);
-  const history = await ownerHistory();
+  const history = ownerHistory();
   const { result } = await history.getEvaluatedCommandPage({
     afterIndex: 120,
   });
@@ -477,11 +529,14 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
   await evictDurableObject(agentRepo());
   await env.BUCKET.put('agent-test/import', 'forbid');
   await env.BUCKET.delete('agent-test/enrollment');
-  const delivery = vi.spyOn(AgentProjectionReceiver.prototype, 'receive');
+  const delivery = vi.spyOn(
+    ServiceAgentRepo.prototype,
+    'receiveAgentProjection',
+  );
   expect((await agentRepo().initialize()).result).toEqual(ready);
   await history.onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(122);
-  expect(delivery.mock.calls[0]![0].rows).toMatchObject([
+  expect(delivery.mock.calls[0]![2].rows).toMatchObject([
     { serviceIndex: 122 },
   ]);
   const active = await state();
@@ -513,7 +568,7 @@ async function state() {
   }));
 }
 
-it('rearms a paused hosted wake on a warm AgentRepo, then checks the reservation and admits it only once', async () => {
+it('admits a hosted wake once from a warm pinned AgentRepo without registering again', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
@@ -521,39 +576,33 @@ it('rearms a paused hosted wake on a warm AgentRepo, then checks the reservation
   expect((await agentRepo().initialize()).result).toEqual(ready);
   await agentRepo().onAlarm();
   vi.mocked(Date.now).mockReturnValue(now + 1000);
-  await runInDurableObject(agentRepo(), async (instance, ctx) => {
-    const before = await ctx.storage.getAlarm();
-    const services = env as unknown as Record<string, unknown>;
-    const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
-    const metadata = services.ZEROSPIN_VERSION_METADATA;
-    try {
-      services.ZEROSPIN_VERSION_METADATA = { id: 'v1' };
-      services.ZEROSPIN_HOSTED_REGISTRATION = {
-        registerRepo: async () => {
-          throw new Error('agent-node-deployment-pending');
-        },
-      };
-      await expect(instance.onAlarm()).rejects.toThrow(
-        'agent-node-deployment-pending',
-      );
-      expect(await ctx.storage.getAlarm()).toBeGreaterThan(Number(before));
-      expect(readPendingAgentOccurrences(instance.db)).toHaveLength(1);
-    } finally {
-      if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
-      else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
-      if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
-      else services.ZEROSPIN_VERSION_METADATA = metadata;
-    }
-  });
-  expect((await rootInputRecords('admission')).objects).toHaveLength(0);
-  await agentRepo().onAlarm();
+  const registerRepo = vi
+    .fn()
+    .mockRejectedValue(new Error('unexpected hosted registration'));
+  const services = env as unknown as Record<string, unknown>;
+  const previous = services.ZEROSPIN_HOSTED_REGISTRATION;
+  const metadata = services.ZEROSPIN_VERSION_METADATA;
+  try {
+    services.ZEROSPIN_VERSION_METADATA = { id: 'v1' };
+    services.ZEROSPIN_HOSTED_REGISTRATION = { registerRepo };
+    await agentRepo().onAlarm();
+    await expect
+      .poll(async () => (await rootInputRecords('admission')).objects)
+      .toHaveLength(1);
+    await expect.poll(async () => (await state()).pending).toEqual([]);
+    await agentRepo().onAlarm();
+    expect(registerRepo).not.toHaveBeenCalled();
+  } finally {
+    if (previous === undefined) delete services.ZEROSPIN_HOSTED_REGISTRATION;
+    else services.ZEROSPIN_HOSTED_REGISTRATION = previous;
+    if (metadata === undefined) delete services.ZEROSPIN_VERSION_METADATA;
+    else services.ZEROSPIN_VERSION_METADATA = metadata;
+  }
   expect((await state()).occurrences).toEqual([]);
-  await expect
-    .poll(async () => (await rootInputRecords('admission')).objects)
-    .toHaveLength(1);
+  expect((await rootInputRecords('admission')).objects).toHaveLength(1);
 });
 
-it('wakes the last selected hosted AgentRepo after eviction solely to stop', async () => {
+it('holds a cold hosted wake until the Agent Worker pin is accepted', async () => {
   await source().executeDirectSystemCommand({
     command: { ...change, payload: createPayload },
   });
@@ -569,23 +618,51 @@ it('wakes the last selected hosted AgentRepo after eviction solely to stop', asy
   const priorSystemId = services.ZEROSPIN_SYSTEM_ID;
   try {
     services.ZEROSPIN_SYSTEM_ID = systemId;
-    services.ZEROSPIN_VERSION_METADATA = { id: 'last' };
+    const registerRepo = vi.fn(
+      async (_registration: unknown, versionId: string) =>
+        versionId === 'accepted'
+          ? {
+              result: { _tag: 'Success', success: undefined },
+              telemetry: emptyTelemetryBatch(),
+            }
+          : Effect.runPromise(
+              makeWorkerRpcEnvelope(
+                Effect.fail(makeZerospinError('agent-node-deployment-pending')),
+              ),
+            ),
+    );
+    services.ZEROSPIN_VERSION_METADATA = { id: 'unrecognized' };
     services.ZEROSPIN_HOSTED_REGISTRATION = {
       getInstanceSystemId: async () => systemId,
-      registerRepo: async () => ({
-        result: { _tag: 'Success', success: 1 },
-        telemetry: { spans: [], logs: [], links: [] },
-      }),
+      registerRepo,
     };
-    await repo.onAlarm();
-    const stopped = await state();
-    expect(stopped.initialization).toMatchObject({
-      agentVersion: 1,
-      status: 'stopped',
+    await runInDurableObject(repo, async (cold, ctx) => {
+      // Observe the gate rejection before workerd resets the test isolate.
+      const gate = vi
+        .spyOn(ctx, 'blockConcurrencyWhile')
+        .mockImplementation(callback => callback());
+      try {
+        await expect(cold.onAlarm()).rejects.toThrow(
+          'agent-node-deployment-pending',
+        );
+        expect(await ctx.storage.getAlarm()).toBe(now + 2000);
+      } finally {
+        gate.mockRestore();
+      }
     });
-    expect(stopped.occurrences).toEqual([]);
-    expect(stopped.pending).toEqual([]);
+    await evictDurableObject(repo);
     expect((await rootInputRecords('admission')).objects).toHaveLength(0);
+    services.ZEROSPIN_VERSION_METADATA = { id: 'accepted' };
+    await agentRepo().onAlarm();
+    await expect
+      .poll(async () => (await rootInputRecords('admission')).objects)
+      .toHaveLength(1);
+    await expect.poll(async () => (await state()).pending).toEqual([]);
+    expect((await state()).occurrences).toEqual([]);
+    expect(registerRepo.mock.calls.map(([, versionId]) => versionId)).toEqual([
+      'unrecognized',
+      'accepted',
+    ]);
   } finally {
     if (priorSystemId === undefined) delete services.ZEROSPIN_SYSTEM_ID;
     else services.ZEROSPIN_SYSTEM_ID = priorSystemId;
@@ -610,7 +687,7 @@ it('keeps projected rows when a null deadline cancels a scheduled command', asyn
     if (index === 0) {
       expect((await agentRepo().initialize()).result).toEqual(ready);
     } else {
-      await (await ownerHistory()).onAlarm();
+      await ownerHistory().onAlarm();
       await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(index + 1);
     }
     await agentRepo().onAlarm();
@@ -736,7 +813,7 @@ it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service A
     if (index === 0) {
       expect((await agentRepo().initialize()).result).toEqual(ready);
     } else {
-      await (await ownerHistory()).onAlarm();
+      await ownerHistory().onAlarm();
       await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(index + 1);
     }
     await agentRepo().onAlarm();
@@ -770,7 +847,7 @@ it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service A
     payload: JSON.stringify({ resourceId: 'arv_1', dueAt: ten }),
   });
   await expect.poll(ownerTip).toBe(3);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
   await agentRepo().onAlarm();
   expect((await state()).producer).toBe(1);
@@ -942,9 +1019,13 @@ it.each(['replacement', 'removal and reinstallation'] as const)(
       initialization: { ...halted.initialization, retirementPending: false },
     });
     {
-      using receiver = await repo.agentFanoutSubscriber(ownerKey, 1);
       expect(
-        (await receiver.receive({ rows: [], lastIndex: 3 })).result,
+        (
+          await repo.receiveAgentProjection(ownerKey, 1, {
+            rows: [],
+            lastIndex: 3,
+          })
+        ).result,
       ).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'agent-input-stopped' },
@@ -1020,7 +1101,7 @@ it.each(['replacement', 'removal and reinstallation'] as const)(
     expect(await commandAt(7)).toMatchObject({ agentVersion: 2, pushIndex: 1 });
     // Finish V2 delivery before restoring the V1 declaration for the next case.
     await expect.poll(ownerTip).toBe(7);
-    await (await ownerHistory()).onAlarm();
+    await ownerHistory().onAlarm();
     await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(7);
     await evictDurableObject(repo);
     expect(await state()).toMatchObject({
@@ -1057,7 +1138,7 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(offset + 2);
-    await (await ownerHistory()).onAlarm();
+    await ownerHistory().onAlarm();
     await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(offset + 2);
     expect((await state()).pending).toEqual(frozen);
   }
@@ -1180,7 +1261,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
       { timeout: 4000 },
     )
     .toBe(2);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(2);
   expect(await state()).toMatchObject({
     head: { serviceIndex: 2 },
@@ -1189,9 +1270,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     producer: 1,
   });
   const key = agentKey();
-  const page = await (
-    await ownerHistory()
-  ).getEvaluatedCommandPage({ afterIndex: 1 });
+  const page = await ownerHistory().getEvaluatedCommandPage({ afterIndex: 1 });
   if (page.result._tag === 'Failure') {
     expect.fail(JSON.stringify(page.result.failure));
   }
@@ -1202,13 +1281,15 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     page.result.success.rows[0]?.dispositionChainHash,
   );
   {
-    using receiver = await agentRepo().agentFanoutSubscriber(
-      ownerKey,
-      key.agentVersion,
-    );
-    expect((await receiver.receive(page.result.success)).result).toMatchObject(
-      success,
-    );
+    expect(
+      (
+        await agentRepo().receiveAgentProjection(
+          ownerKey,
+          key.agentVersion,
+          page.result.success,
+        )
+      ).result,
+    ).toMatchObject(success);
   }
   await expect
     .poll(async () => {
@@ -1278,9 +1359,12 @@ it.each([...otherOwners, ['Agent version', { agentVersion: 2 }]] as const)(
       ...changed,
     };
     await runInDurableObject(agentRepo(), repo => {
-      expect(() => repo.agentFanoutSubscriber(key, agentVersion)).toThrow(
-        sourceMismatch,
-      );
+      expect(() =>
+        repo.receiveAgentProjection(key, agentVersion, {
+          rows: [],
+          lastIndex: 0,
+        }),
+      ).toThrow(sourceMismatch);
     });
     expect(await state()).toEqual(before);
   },
@@ -1320,7 +1404,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   expect(accepted.result).toMatchObject(success);
   await evictDurableObject(agentRepo());
   expect((await systemRepo().initialize()).result).toMatchObject(success);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(1);
   await env.BUCKET.put(admissionFault, 'before');
   vi.mocked(Date.now).mockReturnValue(now + 1000);
@@ -1358,7 +1442,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
   expect((await source().activateAgentVersion(stale)).result).toMatchObject(
     staleProducer,
   );
-  const history = await ownerHistory();
+  const history = ownerHistory();
   await fixture().onAlarm();
   await expect
     .poll(
@@ -1409,9 +1493,11 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
     operations: [],
   });
   const page = { rows: [command], lastIndex: serviceIndex };
-  using receiver = await agentRepo().agentFanoutSubscriber(ownerKey, 2);
+
   for (let attempt = 0; attempt < 2; attempt++) {
-    expect((await receiver.receive(page)).result).toMatchObject(success);
+    expect(
+      (await agentRepo().receiveAgentProjection(ownerKey, 2, page)).result,
+    ).toMatchObject(success);
     expect(await state()).toMatchObject({
       head: { serviceIndex, dispositionChainHash },
       producer: frozen.producer,
@@ -1426,22 +1512,21 @@ const describeDelivery = isWorkerdProject('agent-node-service')
   : undefined;
 
 describeDelivery?.('Agent delivery through 43', () => {
-  let manual: Awaited<
-    ReturnType<ReturnType<typeof agentRepo>['agentFanoutSubscriber']>
-  >;
+  const receive = ServiceAgentRepo.prototype.receiveAgentProjection;
+  const deliver = (page: Parameters<typeof receive>[2]) =>
+    runInDurableObject(agentRepo(), (repo: ServiceAgentRepo) =>
+      receive.call(repo, ownerKey, 1, page),
+    );
   const refused = (code: string) => ({ _tag: 'Failure', failure: { code } });
 
   beforeEach(async () => {
     const repo = agentRepo();
     expect((await repo.initialize()).result).toEqual(ready);
-    // Hold new fanout openings while the test offers a real owner page by hand.
-    manual = await repo.agentFanoutSubscriber(ownerKey, 1);
+    // Only manual delivery calls the original implementation while automatic fanout is blocked.
     vi.spyOn(
       ServiceAgentRepo.prototype,
-      'agentFanoutSubscriber',
-    ).mockImplementation(() => {
-      throw new Error('hold automatic delivery');
-    });
+      'receiveAgentProjection',
+    ).mockRejectedValue(new Error('hold automatic delivery'));
     for (let index = 1; index <= 43; index++) {
       const payload = JSON.stringify({
         ...reservation,
@@ -1453,17 +1538,16 @@ describeDelivery?.('Agent delivery through 43', () => {
       });
     }
     await expect.poll(ownerTip).toBe(43);
-    const { prefix } = await readAgentInputPages(await ownerHistory());
-    expect((await manual.receive(prefix)).result).toMatchObject(success);
+    const { prefix } = await readAgentInputPages(ownerHistory());
+    expect((await deliver(prefix)).result).toMatchObject(success);
     expect((await state()).head?.serviceIndex).toBe(40);
     schedule.attempts = [];
   });
 
   it('rejects malformed pages before committing their first change', async () => {
-    using receiver = manual;
     const input = agentInputFixture(agentRepo(), 'serviceIndex');
     const before = await input.read();
-    const { page } = await readAgentInputPages(await ownerHistory());
+    const { page } = await readAgentInputPages(ownerHistory());
     const [first, second, last] = page.rows;
     if (!first || !second || !last) expect.fail('Missing evaluated suffix');
     const conflict = {
@@ -1484,7 +1568,7 @@ describeDelivery?.('Agent delivery through 43', () => {
         'projection-disposition-chain-hash-mismatch',
       ],
     ] as const) {
-      expect((await receiver.receive(delivery)).result, name).toMatchObject(
+      expect((await deliver(delivery)).result, name).toMatchObject(
         refused(code),
       );
       expect(await input.read(), name).toEqual(before);
@@ -1492,13 +1576,12 @@ describeDelivery?.('Agent delivery through 43', () => {
   });
 
   it('acknowledges smaller archive pages after losing the reply through 43', async () => {
-    using receiver = manual;
     const input = agentInputFixture(agentRepo(), 'serviceIndex');
-    const { page } = await readAgentInputPages(await ownerHistory());
+    const { page } = await readAgentInputPages(ownerHistory());
     const [first, second, last] = page.rows;
     if (!first || !second || !last) expect.fail('Missing evaluated suffix');
     expect(page.lastIndex).toBe(43);
-    expect((await receiver.receive(page)).result).toMatchObject(success);
+    expect((await deliver(page)).result).toMatchObject(success);
     const committed = await input.read();
     expect(committed.head).toMatchObject({ serviceIndex: 43 });
     schedule.attempts = [];
@@ -1518,21 +1601,19 @@ describeDelivery?.('Agent delivery through 43', () => {
       ],
       ['remaining 42 and 43', [second, last], success],
     ] as const) {
-      expect(
-        (await receiver.receive({ ...page, rows })).result,
-        name,
-      ).toMatchObject(expected);
+      expect((await deliver({ ...page, rows })).result, name).toMatchObject(
+        expected,
+      );
       expect(await input.read(), name).toEqual(committed);
       expect(schedule.attempts, name).toEqual([]);
     }
   });
 
   it('retries a storage failure at 42 from the verified prefix', async () => {
-    using receiver = manual;
-    const { page } = await readAgentInputPages(await ownerHistory());
+    const { page } = await readAgentInputPages(ownerHistory());
     const input = agentInputFixture(agentRepo(), 'serviceIndex');
     await input.rejectCheckpoint();
-    await expect(Promise.resolve(receiver.receive(page))).rejects.toThrow(
+    await expect(Promise.resolve(deliver(page))).rejects.toThrow(
       'materializationHead',
     );
     await input.restoreCheckpoint();
@@ -1551,7 +1632,7 @@ describeDelivery?.('Agent delivery through 43', () => {
     };
     expect(
       (
-        await receiver.receive({
+        await deliver({
           ...page,
           rows: [conflict, ...page.rows.slice(1)],
         })
@@ -1559,7 +1640,7 @@ describeDelivery?.('Agent delivery through 43', () => {
     ).toMatchObject(refused('agent-node-checkpoint-conflict'));
     expect(await input.read()).toEqual(committed);
 
-    expect((await receiver.receive(page)).result).toMatchObject(success);
+    expect((await deliver(page)).result).toMatchObject(success);
     expect(schedule.attempts).toEqual([
       now + 1000,
       now + 2000,
@@ -1578,7 +1659,7 @@ describeDelivery?.('Agent delivery through 43', () => {
 
   it('stops live input at 42 and retires independently of the producer', async () => {
     const repo = agentRepo();
-    const history = await ownerHistory();
+    const history = ownerHistory();
     const { page } = await readAgentInputPages(history);
     const input = agentInputFixture(repo, 'serviceIndex');
     const stopped = refused('agent-input-stopped');
@@ -1595,8 +1676,7 @@ describeDelivery?.('Agent delivery through 43', () => {
     const log = vi.spyOn(console, 'error');
     schedule.failAt = now + 2000;
     {
-      using receiver = manual;
-      expect((await receiver.receive(page)).result).toMatchObject(stopped);
+      expect((await deliver(page)).result).toMatchObject(stopped);
       schedule.failAt = null;
       const diagnostic = {
         ...agentKey(),
@@ -1621,11 +1701,11 @@ describeDelivery?.('Agent delivery through 43', () => {
       expect(JSON.parse(committed.initialization!.inputFailure!)).toEqual(
         diagnostic,
       );
-      expect((await receiver.receive(page)).result).toMatchObject(stopped);
+      expect((await deliver(page)).result).toMatchObject(stopped);
       expect(await input.read()).toEqual(committed);
       expect((await state()).pending).toEqual(frozen);
     }
-    vi.mocked(ServiceAgentRepo.prototype.agentFanoutSubscriber).mockRestore();
+    vi.mocked(ServiceAgentRepo.prototype.receiveAgentProjection).mockRestore();
 
     // The lost retirement reply cannot prevent either occurrence from draining.
     await env.BUCKET.delete(admissionFault);
@@ -1663,8 +1743,9 @@ describeDelivery?.('Agent delivery through 43', () => {
       .poll(() => state())
       .toMatchObject({ initialization: { retirementPending: false } });
     {
-      using retry = await repo.agentFanoutSubscriber(ownerKey, 1);
-      expect((await retry.receive(page)).result).toMatchObject(stopped);
+      expect(
+        (await repo.receiveAgentProjection(ownerKey, 1, page)).result,
+      ).toMatchObject(stopped);
       expect(schedule.attempts).toEqual([now + 1000, now + 2000]);
     }
     // Redeploy the same version alongside a second subscriber. Only the latter
@@ -1679,16 +1760,16 @@ describeDelivery?.('Agent delivery through 43', () => {
     expect((await systemRepo().initialize()).result).toMatchObject(initialized);
     const sibling = agentRepo(name);
     expect((await sibling.initialize()).result).toEqual(ready);
-    const actor = await Effect.runPromise(
-      getServiceActorVersionRepo({
-        key: {
+    const actor = env.AGENT_TEST_SERVICE_ACTOR_V2.getByName(
+      Effect.runSync(
+        serviceActorVersionRepoNameUtils.makeName({
           ...ownerKey,
           serviceVersion: 2,
           actorName: 'operator',
           actorVersion: 1,
           userId: 'one',
-        },
-      }),
+        }),
+      ),
     );
     expect((await actor.awaitStartup()).result).toMatchObject(success);
     await actor.onAlarm();
@@ -1706,8 +1787,13 @@ describeDelivery?.('Agent delivery through 43', () => {
     await expect.poll(ownerTip).toBe(46);
     await history.onAlarm();
     await source().onAlarm();
-    const actorHistory = await Effect.runPromise(
-      getServiceVersionChain({ key: { ...ownerKey, serviceVersion: 2 } }),
+    const actorHistory = env.AGENT_TEST_SERVICE_HISTORY_V2.getByName(
+      Effect.runSync(
+        serviceVersionChainNameUtils.makeName({
+          ...ownerKey,
+          serviceVersion: 2,
+        }),
+      ),
     );
     await expect
       .poll(
@@ -1772,9 +1858,9 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
       operations: [],
     });
   });
-  const history = await ownerHistory();
+  const history = ownerHistory();
   const delivery = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(ServiceAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('interrupted delivery'));
   expect(
     (await history.appendEvaluatedCommands({ commands: rows.slice(0, 64) }))
@@ -1782,7 +1868,7 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
   ).toMatchObject(success);
   await history.onAlarm();
   await expect.poll(() => delivery.mock.calls.length).toBeGreaterThan(0);
-  expect(delivery.mock.calls[0]![0].rows).toHaveLength(64);
+  expect(delivery.mock.calls[0]![2].rows).toHaveLength(64);
   expect(await acknowledgedIndex()).toBe(0);
   await expect
     .poll(async () => {
@@ -1845,7 +1931,7 @@ it('cancels an overdue import when deletion wins after the alarm reads its deadl
       },
     });
     await expect.poll(ownerTip).toBe(2);
-    await (await ownerHistory()).onAlarm();
+    await ownerHistory().onAlarm();
     await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(2);
   } finally {
     await enqueue.resume();
@@ -1868,7 +1954,7 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
   expect((await agentRepo().initialize()).result).toEqual(ready);
   // 1. Hold the evaluation at the owner while the Agent still sees the original row.
   const publication = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(ServiceAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('hold cancellation'));
   await source().executeDirectSystemCommand({
     command: {
@@ -1877,7 +1963,7 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
     },
   });
   await expect.poll(ownerTip).toBe(2);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(() => publication.mock.calls.length).toBeGreaterThan(0);
   expect((await state()).head?.serviceIndex).toBe(1);
   // 2. The alarm consumes one occurrence and submits one command.
@@ -1909,7 +1995,7 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
   });
   await expect.poll(ownerTip).toBe(3);
   publication.mockRestore();
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(3);
   expect(await state()).toMatchObject({
     head: { serviceIndex: 3 },
@@ -1930,16 +2016,19 @@ it.each(['empty page', 'skipped position'])(
     expect((await agentRepo().initialize()).result).toEqual(ready);
     // Leave the complete page on the owner VersionChain for redelivery.
     let failure: string | undefined;
-    const receive = AgentProjectionReceiver.prototype.receive;
+    const receive = ServiceAgentRepo.prototype.receiveAgentProjection;
     const delivery = vi
-      .spyOn(AgentProjectionReceiver.prototype, 'receive')
+      .spyOn(ServiceAgentRepo.prototype, 'receiveAgentProjection')
       .mockImplementation(
-        async function (this: AgentProjectionReceiver<unknown>, page) {
+        async function (this: ServiceAgentRepo, source, agentVersion, page) {
           if (fault === 'skipped position' && page.rows.length < 2) {
             throw new Error('Waiting for both updates');
           }
           const rows = fault === 'empty page' ? [] : page.rows.slice(1);
-          const reply = await receive.call(this, { ...page, rows });
+          const reply = await receive.call(this, source, agentVersion, {
+            ...page,
+            rows,
+          });
           if (reply.result._tag === 'Failure') {
             failure = reply.result.failure.code;
           }
@@ -1960,7 +2049,7 @@ it.each(['empty page', 'skipped position'])(
       });
     }
     await expect.poll(ownerTip).toBe(3);
-    await (await ownerHistory()).onAlarm();
+    await ownerHistory().onAlarm();
     await expect
       .poll(() => failure, { timeout: 4000 })
       .toBe('session-replay-gap');
@@ -1979,7 +2068,7 @@ it.each(['empty page', 'skipped position'])(
     // 3. Retry from 1 with the newly evaluated command included.
     delivery.mockRestore();
     await expect.poll(ownerTip).toBe(4);
-    await (await ownerHistory()).onAlarm();
+    await ownerHistory().onAlarm();
     await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(4);
     expect(await state()).toMatchObject({
       head: { serviceIndex: 4 },
@@ -2010,7 +2099,7 @@ it('keeps a consumed deadline consumed through other edits, and rearms when it c
     });
   }
   await expect.poll(ownerTip).toBe(4);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(4);
   await agentRepo().onAlarm();
   expect((await state()).occurrences).toEqual([
@@ -2030,7 +2119,7 @@ it('keeps a consumed deadline consumed through other edits, and rearms when it c
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(5);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(5);
   await agentRepo().onAlarm();
   expect(
@@ -2052,7 +2141,7 @@ it('retains a wake and rolls back its command when consumption cannot commit', a
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(1);
   expect(await state()).toMatchObject({
     head: { serviceIndex: 1 },
@@ -2550,7 +2639,7 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   expect((await agentRepo().initialize()).result).toEqual(ready);
   await env.BUCKET.put(admissionFault, 'after');
   const publication = vi
-    .spyOn(AgentProjectionReceiver.prototype, 'receive')
+    .spyOn(ServiceAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('pause Agent publication'));
   vi.mocked(Date.now).mockReturnValue(now + 1000);
   const recoveryErrors = observeAgentRecoveryErrors();
@@ -2587,7 +2676,7 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   // Publication can arrive after the Chain committed admission but before the Agent heard its reply.
   expect((await awaitOwnerCommandResult(2)).result._tag).toBe('Success');
   await expect.poll(ownerTip).toBe(2);
-  await (await ownerHistory()).onAlarm();
+  await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(2);
   const retryErrors = observeAgentRecoveryErrors();
   await agentRepo().onAlarm();
@@ -2782,16 +2871,15 @@ it.each([
             ).result,
         )
         .toMatchObject({ success: { rows: [] } });
-      const staleEnrollment = await (
-        await ownerHistory()
-      ).enrollAgentFromImportedCheckpoint({
-        agentName: expiry.agentName,
-        agentVersion: 1,
-        checkpoint: {
-          caughtUpThrough: 0,
-          dispositionChainHash: genesisDispositionChainHash(),
-        },
-      });
+      const staleEnrollment =
+        await ownerHistory().enrollAgentFromImportedCheckpoint({
+          agentName: expiry.agentName,
+          agentVersion: 1,
+          checkpoint: {
+            caughtUpThrough: 0,
+            dispositionChainHash: genesisDispositionChainHash(),
+          },
+        });
       expect(staleEnrollment.result).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'fanout-subscriber-unavailable' },

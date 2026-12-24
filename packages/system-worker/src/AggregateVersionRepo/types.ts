@@ -5,7 +5,7 @@ import type {
   IReadQueryResult,
 } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IRepoTableData } from '@zerospin/core/system/types';
-import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
+import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
@@ -58,14 +58,25 @@ export interface IAggregateVersionRepo {
       never
     >
   >;
-  getReleaseApi(
-    methods?: readonly string[],
+
+  getReleaseApiMethods(): Promise<string[]>;
+  readReleaseApi(
+    method: string,
+    input: unknown,
     freshness?: 'finalized',
-  ): IReleaseApiRpc;
+  ): ReturnType<IReleaseApiMethods[string]>;
+  replayCommands(
+    delivery: IFanoutDelivery<IAdmittedAggregateCommand>,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  catchupCommands(
+    index?: number,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+
   readPage(
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,
   ): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>>;
+  deliverCommands: IAggregateOriginalCommandSubscriber['receive'];
   readonly finalizeCommandSubscriber: IAggregateOriginalCommandSubscriber;
   replayCommandsFanoutSubscriber(sourceKey: {
     systemId: string;

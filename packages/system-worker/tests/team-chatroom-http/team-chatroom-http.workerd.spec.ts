@@ -242,14 +242,14 @@ it('finishes a committed message copy after the sender leaves the Team', async (
 
   let checking = false;
   const release = Promise.withResolvers<void>();
-  const issue = InstanceRouter.prototype.getAggregateApi;
-  vi.spyOn(InstanceRouter.prototype, 'getAggregateApi').mockImplementation(
-    async function (this: InstanceRouter, address) {
+  const issue = InstanceRouter.prototype.readAggregateApi;
+  vi.spyOn(InstanceRouter.prototype, 'readAggregateApi').mockImplementation(
+    async function (this: InstanceRouter, address, method, input) {
       if (address.aggregateName === 'user' && address.aggregateId === userId) {
         checking = true;
         await release.promise;
       }
-      return issue.call(this, address);
+      return issue.call(this, address, method, input);
     },
   );
   const messageId = 'msg_departure';

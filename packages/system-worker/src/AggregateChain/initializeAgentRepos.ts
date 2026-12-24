@@ -4,7 +4,7 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
-import { getAggregateAgentRepo } from '../AggregateAgentRepo/getAggregateAgentRepo.js';
+import { initializeAgentRepo } from '../projection/hostedAgentOperations.js';
 
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
@@ -36,11 +36,9 @@ export const initializeAgentRepos = Effect.fn(
       binding.agentVersion,
     ).pipe(Effect.result);
     if (position._tag === 'Success') continue;
-    const repo = yield* getAggregateAgentRepo({
-      key: { ...key, agentName },
-    });
-    const failure = yield* Effect.promise(() =>
-      repo.initialize({ expectedBinding: binding }),
+    const failure = yield* initializeAgentRepo(
+      { ...key, agentName },
+      { expectedBinding: binding },
     ).pipe(Effect.flatMap(readRpcEnvelope));
     if (failure !== null) {
       yield* Effect.promise(() =>

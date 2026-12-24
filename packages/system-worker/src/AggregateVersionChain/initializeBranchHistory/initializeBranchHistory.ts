@@ -1,5 +1,4 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -7,11 +6,11 @@ import * as Schema from 'effect/Schema';
 
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getAggregateVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
 import type { IResourceBranchCheckpoint } from '../../resourceBranch/resourceBranch.js';
 import { requireAuthoredWorkerConfig } from '../../workerConfiguration/workerConfiguration.js';
 import { aggregateVersionChainDbConfig } from '../aggregateVersionChainDbConfig.js';
 import type { aggregateVersionChainNameUtils } from '../aggregateVersionChainName.js';
+import { readBranchHistoryPage } from '../readBranchHistoryPage.js';
 
 /** Adopt the published predecessor checkpoint before ordinary publication can append a suffix. */
 export const initializeBranchHistory = Effect.fn(
@@ -70,12 +69,14 @@ export const initializeBranchHistory = Effect.fn(
   let commandId: string | null = null;
   let expectedHash = genesisDispositionChainHash();
   if (caughtUpThrough > 0) {
-    const predecessor = yield* getAggregateVersionChain({
-      key: { ...key, aggregateVersion: predecessorVersion },
-    });
-    const command = yield* Effect.promise(() =>
-      predecessor.getEvaluatedCommand({ aggregateIndex: caughtUpThrough }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    const {
+      rows: [command],
+    } = yield* readBranchHistoryPage(
+      key,
+      predecessorVersion,
+      caughtUpThrough - 1,
+      caughtUpThrough,
+    );
     if (command?.aggregateIndex !== caughtUpThrough) {
       return yield* makeZerospinError({
         code: 'aggregate-predecessor-history-missing',

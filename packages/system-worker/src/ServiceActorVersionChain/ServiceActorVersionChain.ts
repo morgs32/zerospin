@@ -9,7 +9,7 @@ import {
 
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getServiceActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
+import { getLocalServiceActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IActorInitializationStatus } from '../projection/makeActorEnrollment.js';
 import {
   observeActorInitialization,
@@ -206,7 +206,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
             observeActorInitialization({
               connection,
               ctx: this.ctx,
-              repo: getServiceActorVersionRepo({ key: this.key }),
+              repo: getLocalServiceActorVersionRepo({ key: this.key }),
               report: status => this.#reportInitialization(connection, status),
             }),
           ),

@@ -6,7 +6,7 @@ import type {
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import type { IRepoTableData } from '@zerospin/core/system/types';
-import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
+import type { IReleaseApiMethods } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { RpcTarget } from 'cloudflare:workers';
@@ -41,6 +41,7 @@ export type IServiceOriginalCommandSubscriber = RpcTarget & {
 };
 
 export interface IServiceOriginalCommandReceiver {
+  deliverCommands: IServiceOriginalCommandSubscriber['receive'];
   readonly executeCommandSubscriber: IServiceOriginalCommandSubscriber;
 }
 
@@ -68,7 +69,19 @@ export interface IServiceVersionRepo {
       never
     >
   >;
-  getReleaseApi(methods?: readonly string[]): IReleaseApiRpc;
+
+  getReleaseApiMethods(): Promise<string[]>;
+  readReleaseApi(
+    method: string,
+    input: unknown,
+  ): ReturnType<IReleaseApiMethods[string]>;
+  replayCommands(
+    delivery: IFanoutDelivery<IServiceCommandOccurrence>,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  catchupCommands(
+    index?: number,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+
   readActorResource(props: {
     actorName: string;
     actorVersion: number;

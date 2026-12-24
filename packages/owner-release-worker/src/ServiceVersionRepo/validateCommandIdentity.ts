@@ -37,10 +37,9 @@ export const validateCommandIdentity = Effect.fn(
             }).pipe(Effect.flatMap(readRpcEnvelope))
           : yield* Effect.gen(function* () {
               const chain = yield* (yield* ServiceChains).getRepo({ key });
-              return yield* Effect.promise(async () => {
-                using queue = await chain.replayCommandsFanout;
-                return await queue.getPage({ afterIndex, maxIndex });
-              }).pipe(Effect.flatMap(readRpcEnvelope));
+              return yield* Effect.promise(() =>
+                chain.readReplayPage({ afterIndex, maxIndex }),
+              ).pipe(Effect.flatMap(readRpcEnvelope));
             });
       return page.rows[0] ?? null;
     }));

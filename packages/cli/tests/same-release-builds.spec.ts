@@ -361,7 +361,7 @@ describe('packaged owners', () => {
       const { systemId } = packaged.deployment;
       const key = { systemId, ...checkout, aggregateId: 'one', ...changed };
       await expect(async () =>
-        packaged.CHECKOUT.getAggregateVersionRepo(key),
+        packaged.CHECKOUT.awaitAggregateStartup(key),
       ).rejects.toThrow(
         'AggregateVersionRepo must belong to this System and owner release',
       );
@@ -388,7 +388,7 @@ describe('packaged owners', () => {
       const { systemId } = packaged.deployment;
       const key = { systemId, ...service, ...changed };
       await expect(async () =>
-        packaged.RESERVATIONS.getServiceVersionRepo(key),
+        packaged.RESERVATIONS.awaitServiceStartup(key),
       ).rejects.toThrow(
         'ServiceVersionRepo must belong to this System and owner release',
       );
@@ -598,11 +598,11 @@ it('retains a live Service build for in-flight work while queued work starts on 
   };
   const rows = async () => {
     const { RESERVATIONS } = await bindings();
-    const current = await RESERVATIONS.getServiceVersionRepo({
-      systemId,
-      ...service,
-    });
-    return (await current.getRepoTableRows(table)).result.success.rows;
+    const { result } = await RESERVATIONS.getServiceVersionRepoTableRows(
+      { systemId, ...service },
+      table,
+    );
+    return result.success.rows;
   };
   const registrations = async (repoType: string) => {
     const db = await catalog();

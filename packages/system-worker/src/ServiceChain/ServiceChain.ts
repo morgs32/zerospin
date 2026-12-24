@@ -6,6 +6,7 @@ import {
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
+import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   ensureZerospinError,
@@ -48,10 +49,10 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { bindReleaseRepo } from '../ownerOperations/bindReleaseRepoNamespace.js';
-import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
+import { isLocalRelease } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
-import { withHostedOwner } from '../ownerOperations/hostedInstanceRouting.js';
+import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
+import type { IOriginalDeliveryWorker } from '../ownerOperations/ownerReleaseWorkerBindings.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
@@ -130,12 +131,6 @@ type IOriginalDeliveryNamespace = DurableObjectNamespace<
   Rpc.DurableObjectBranded & IServiceOriginalCommandReceiver
 >;
 
-interface IOriginalDeliveryWorker {
-  getServiceVersionRepo(
-    key: Parameters<typeof serviceVersionRepoNameUtils.makeName>[0],
-  ): Promise<ReturnType<IOriginalDeliveryNamespace['getByName']>>;
-}
-
 export class ServiceChain
   extends makeMigratableDORepo(DurableObject<Cloudflare.Env>, {
     repoType: 'ServiceChain',
@@ -198,12 +193,10 @@ export class ServiceChain
               return Effect.fail(error);
             }
             // An omitted predecessor can pull the branch floor after ordinary fanout stops.
-            return Effect.promise(async () => {
-              using subscriber = await repo.replayCommandsFanoutSubscriber(
-                this.key,
-              );
-              return await subscriber.catchup(readFloor);
-            }).pipe(Effect.flatMap(readRpcEnvelope), Effect.andThen(readPage));
+            return Effect.promise(() => repo.catchupCommands(readFloor)).pipe(
+              Effect.flatMap(readRpcEnvelope),
+              Effect.andThen(readPage),
+            );
           }),
         );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -261,6 +254,7 @@ export class ServiceChain
     env: {
       SERVICE_VERSION_REPO: IOriginalDeliveryNamespace;
       ZEROSPIN_HOSTED_SERVICE_DISPATCH?: IOriginalDeliveryWorker;
+      ZEROSPIN_HOSTED_INSTANCE_ROUTING?: IOriginalDeliveryWorker;
       [binding: `ZEROSPIN_RELEASE_${string}`]:
         | IOriginalDeliveryWorker
         | undefined;
@@ -278,17 +272,32 @@ export class ServiceChain
       this.#invocationDispatch.pending,
     );
     // Grant only the original-command outbox access to the release's receiver.
-    this.#getOriginalCommandReceiver = bindReleaseRepo(
-      'SERVICE_VERSION_REPO',
-      ({ key }: Parameters<typeof getServiceVersionRepo>[0]) =>
-        serviceVersionRepoNameUtils
-          .makeName(key)
-          .pipe(Effect.map(name => env.SERVICE_VERSION_REPO.getByName(name))),
-      (bindingName, key) => env[bindingName]?.getServiceVersionRepo(key),
-      key =>
-        env.ZEROSPIN_HOSTED_SERVICE_DISPATCH?.getServiceVersionRepo(key) ??
-        withHostedOwner(key, worker => worker.getServiceVersionRepo(key)),
-    );
+    this.#getOriginalCommandReceiver = Effect.fn(function* (
+      key: Parameters<typeof serviceVersionRepoNameUtils.makeName>[0],
+    ) {
+      const binding = getOwnerReleaseBindingName(key);
+      if (isLocalRelease('SERVICE_VERSION_REPO', binding)) {
+        const name = yield* serviceVersionRepoNameUtils.makeName(key);
+        const repo = env.SERVICE_VERSION_REPO.getByName(name);
+        return {
+          receive: (commands: readonly IServiceCommandOccurrence[]) =>
+            repo.deliverCommands(commands),
+        };
+      }
+      const worker =
+        env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ??
+        env[binding] ??
+        env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
+      if (!worker) {
+        return yield* Effect.die(
+          new Error('Missing owner release binding ' + binding),
+        );
+      }
+      return {
+        receive: (commands: readonly IServiceCommandOccurrence[]) =>
+          worker.deliverServiceCommands(key, commands),
+      };
+    });
     this.recoveryRegistry.register(
       'initializeServiceBranches',
       Effect.gen({ self: this }, function* () {
@@ -380,13 +389,26 @@ export class ServiceChain
       this.db.select().from(this.schema.finalizedPosition).get()?.lastIndex ??
       0,
     readPage: page => this.#readReplayPage(page),
-    openReceiver: (key, source) =>
+    openReceiver: key =>
       getServiceVersionRepo({ key }).pipe(
-        Effect.flatMap(repo =>
-          Effect.promise(() => repo.replayCommandsFanoutSubscriber(source)),
-        ),
+        Effect.map(repo => ({
+          receive: (
+            page: Parameters<IServiceVersionRepo['replayCommands']>[0],
+          ) => repo.replayCommands(page),
+        })),
       ),
   });
+
+  /** Read replay input without transferring the Chain's queue to the consuming release. */
+  readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
+    return this.#replayCommandsFanout.getPage(page);
+  }
+
+  subscribeReplay(
+    props: Parameters<ServiceChain['replayCommandsFanout']['subscribe']>[0],
+  ) {
+    return this.#replayCommandsFanout.subscribe(props);
+  }
 
   get replayCommandsFanout(): IFanoutQueue<
     'replayCommandsFanout',
@@ -443,7 +465,7 @@ export class ServiceChain
     subscriber: (
       rows,
     ): Effect.Effect<
-      Disposable & Pick<IServiceOriginalCommandSubscriber, 'receive'>,
+      Pick<IServiceOriginalCommandSubscriber, 'receive'>,
       | Effect.Error<ReturnType<typeof serviceVersionRepoNameUtils.makeName>>
       | IZerospinError<'service-original-delivery-invalid'>,
       never
@@ -453,13 +475,10 @@ export class ServiceChain
         if (rows.length !== 1 || row === undefined) {
           return yield* makeZerospinError('service-original-delivery-invalid');
         }
-        const repo = yield* this.#getOriginalCommandReceiver({
-          key: {
-            ...this.key,
-            serviceVersion: row.serviceVersion,
-          },
+        return yield* this.#getOriginalCommandReceiver({
+          ...this.key,
+          serviceVersion: row.serviceVersion,
         });
-        return yield* Effect.promise(() => repo.executeCommandSubscriber);
       }),
   });
 

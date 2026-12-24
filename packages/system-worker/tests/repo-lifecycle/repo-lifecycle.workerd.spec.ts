@@ -33,10 +33,10 @@ import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
-import type { IAgentInitializationRequest } from '../../src/agentRepo/agentRuntimeTypes.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
+import type { IHostedCatalogCommit } from '../../src/hostedDeploymentAttempt.ts';
 import { makeMigratableDORepo } from '../../src/makeMigratableDORepo/makeMigratableDORepo.ts';
 import {
   makeWorkerRpcEnvelope,
@@ -47,7 +47,6 @@ import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersion
 import { serviceAgentRepoDbConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
-import { isAgentWakePaused } from '../../src/SystemRepo/hostedAgentWakeGate.ts';
 import {
   commitHostedCatalog,
   prepareHostedCatalog,
@@ -55,15 +54,17 @@ import {
 import {
   decodeHostedDeployment,
   hostedDeployment,
-  readHostedServing,
+  recoverableOwnerInitialization,
 } from '../../src/SystemRepo/hostedDeployment/hostedDeployment.ts';
+import {
+  AGGREGATE_BRANCH_STORAGE_KEY,
+  SERVICE_BRANCH_STORAGE_KEY,
+} from '../../src/SystemRepo/preflightAcceptedSystemSpec.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import type { ISessionAdmission } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
-  AGGREGATE_BRANCH_STORAGE_KEY,
   ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
   ORDINARY_CONTINUATION_STORAGE_KEY,
-  SERVICE_BRANCH_STORAGE_KEY,
   SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
   SystemRepo,
   USER_BOUND_ACTOR_STORAGE_KEY,
@@ -73,7 +74,6 @@ import {
   systemRepoDbConfig,
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { aggregateExpiryV2 } from '../agent-node-aggregate/aggregateExpiryV2.ts';
-import { serviceExpiryV2 } from '../agent-node-service/serviceExpiryV2.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { testIn } from '../workerdProject.ts';
@@ -106,8 +106,16 @@ const scope = {
   buildSha256: '2'.repeat(64),
   installationId: '22222222-2222-4222-8222-222222222222',
 };
-const ownerPin = { ...ownerScope, versionId: 'owner-v1' };
-const agentPin = { ...scope, versionId: 'agent-v1' };
+const ownerPin = {
+  ...ownerScope,
+  versionId: 'owner-v1',
+  namespaceIds: { Repo: 'original-owner' },
+};
+const agentPin = {
+  ...scope,
+  versionId: 'agent-v1',
+  namespaceIds: { Repo: 'original-agent' },
+};
 const hostedSpec = makeSystemSpec({
   system: makeSystem({
     name: 'shopping',
@@ -132,11 +140,6 @@ const invalidUse = {
   _tag: 'Failure',
   failure: { code: 'release-use-registration-invalid' },
 };
-const pendingAgent = {
-  _tag: 'Failure',
-  failure: { code: 'agent-node-deployment-pending' },
-};
-
 function newAttempt(acceptanceOrder: number) {
   return { attemptId: crypto.randomUUID(), acceptanceOrder };
 }
@@ -163,12 +166,20 @@ function inHostedCatalog(
         ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential,
       });
       const active = await config.managedRuntime.runPromise(
-        prepareHostedCatalog(db, kv, systemId, hostedSpec, [
-          ownerPin,
-          agentPin,
-        ]),
+        prepareHostedCatalog({
+          db,
+          kv,
+          systemId,
+          spec: hostedSpec,
+          pins: [ownerPin, agentPin],
+        }),
       );
-      db.transaction(tx => commitHostedCatalog(tx, kv, active, newAttempt(1)));
+      db.transaction(tx =>
+        commitHostedCatalog(tx, kv, active, {
+          ...newAttempt(1),
+          catalogOrder: 1,
+        }),
+      );
       await run(repo, kv);
     },
   );
@@ -232,6 +243,12 @@ it('requires the hosted issuer before looking up a declaration or registering a 
     expect(() => repo.getHostedSystemSpec('wrong', scope, 'agent-v1')).toThrow(
       error,
     );
+    expect(
+      (await repo.getHostedSystemSpec(credential, scope, hostedVersion)).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: hostedSpec,
+    });
     await expect(
       repo.hostedDeployment('wrong', { action: 'read' }),
     ).rejects.toThrow('hosted-deployment-unauthorized');
@@ -239,6 +256,10 @@ it('requires the hosted issuer before looking up a declaration or registering a 
   }));
 
 const malformed = { _tag: 'Failure', failure: { code: 'system-spec-invalid' } };
+const pendingAgent = {
+  _tag: 'Failure',
+  failure: { code: 'agent-node-deployment-pending' },
+};
 const wrongPin = [pendingAgent, missingSpec] as const;
 const badRequest = [malformed, malformed] as const;
 const otherRelease = { ...agentRelease, agentVersion: 2 };
@@ -341,144 +362,263 @@ it.each([
   }),
 );
 
-it('fences a removed Agent but keeps the omitted owner executable at its accepted address', () =>
+it('distinguishes unreachable Agent storage from a confirmed hosted layout refusal', () =>
   inHostedCatalog(async (repo, kv) => {
-    const { db, schema } = repo;
-    const active = await repo.getHostedSystemSpec(
-      credential,
-      scope,
-      hostedVersion,
-    );
-    expect(active.result).toEqual({ _tag: 'Success', success: hostedSpec });
-    const registered = await repo.registerHostedRepo(
+    const accepted = await repo.registerHostedRepo(
       credential,
       scope,
       registration,
       hostedVersion,
     );
-    expect(registered.result._tag).toBe('Success');
-    const next = await config.managedRuntime.runPromise(
-      prepareHostedCatalog(db, kv, systemId, withoutAgent, [ownerPin]),
-    );
-    db.transaction(tx => commitHostedCatalog(tx, kv, next, newAttempt(2)));
-    const before = db.select().from(schema.repos).all();
-    const changed = { ...registration, tableNames: [] };
-    expect(
-      (await repo.registerHostedRepo(credential, scope, changed, 'agent-v1'))
-        .result,
-    ).toEqual({ _tag: 'Success', success: 1 });
-    expect(
-      (await repo.registerHostedRepo(credential, scope, changed, 'unknown'))
-        .result,
-    ).toMatchObject(pendingAgent);
-    expect(
-      (await repo.getHostedSystemSpec(credential, scope, 'agent-v1')).result,
-    ).toMatchObject(missingSpec);
-    expect(db.select().from(schema.repos).all()).toEqual(before);
-    const empty = makeSystemSpec({
-      system: makeSystem({ name: 'shopping', aggregates: {} }),
+    expect(accepted.result._tag).toBe('Success');
+    kv.put('hosted-serving', {
+      servingOrder: 1,
+      catalogOrder: 1,
+      specHash: hostedSpec.hash,
+      servingAttemptId: crypto.randomUUID(),
+      servingDeploymentId: crypto.randomUUID(),
     });
-    const noOwners = await config.managedRuntime.runPromise(
-      prepareHostedCatalog(db, kv, systemId, empty, []),
-    );
-    db.transaction(tx => commitHostedCatalog(tx, kv, noOwners, newAttempt(3)));
-    const { versionId } = ownerPin;
-    const retained = await repo.getHostedSystemSpec(
-      credential,
-      ownerScope,
-      versionId,
-    );
-    expect(retained.result).toEqual({
-      _tag: 'Success',
-      success: withoutAgent,
+    const before = Array.from(kv.list());
+    const preflightAgentStorage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Agent unreachable'))
+      .mockResolvedValue(
+        await Effect.runPromise(
+          makeWorkerRpcEnvelope(
+            Effect.fail(
+              makeZerospinError('migratable-do-repo-history-invalid'),
+            ),
+          ),
+        ),
+      );
+    const routing = { ...env };
+    Reflect.set(routing, 'ZEROSPIN_HOSTED_INSTANCE_ROUTING', {
+      preflightAgentStorage,
     });
-    const owner = {
-      repoType: 'ServiceVersionRepo',
-      repoName: `svr_${systemId}/agent-reservations/1`,
-      tableNames: [],
+    const pins = [ownerPin, agentPin];
+    const declaration = {
+      spec: hostedSpec,
+      modules: pins.map(({ release, buildSha256 }) => ({
+        release,
+        buildSha256,
+      })),
     };
-    const admission = await repo.registerHostedRepo(
-      credential,
-      ownerScope,
-      owner,
-      versionId,
-    );
-    expect(admission.result._tag).toBe('Success');
-    const serving = readHostedServing(kv);
-    const changedBuild = await repo.hostedDeployment(credential, {
-      action: 'inspect',
-      attemptId: crypto.randomUUID(),
-      acceptanceOrder: 1,
-      spec: withoutAgent,
-      modules: [{ release: ownerRelease, buildSha256: 'f'.repeat(64) }],
+    const execute = (command: unknown) =>
+      withEnv(routing, () => repo.hostedDeployment(credential, command));
+    const inspect = { action: 'inspect', ...declaration };
+    await expect(execute(inspect)).rejects.toThrow('Agent unreachable');
+    const reason = 'Installed Agent storage requires a runtime upgrade.';
+    expect(await execute(inspect)).toEqual({ status: 'incompatible', reason });
+    const attempt = newAttempt(2);
+    expect(
+      await execute({
+        action: 'begin',
+        ...declaration,
+        ...attempt,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({ status: 'incompatible', reason });
+    expect(Array.from(kv.list())).toEqual(before);
+    preflightAgentStorage.mockResolvedValueOnce({
+      result: { _tag: 'Success', success: undefined },
+      telemetry: emptyTelemetryBatch(),
     });
-    expect(changedBuild).toMatchObject({
+    expect(
+      await execute({
+        action: 'begin',
+        ...declaration,
+        ...attempt,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({ status: 'ready' });
+    const failure = await execute({ action: 'commit', ...attempt, pins });
+    expect(failure).toMatchObject({
+      status: 'complete',
       outcome: 'failed',
-      reason: 'Cannot change the executable of an accepted owner release.',
+      reason,
     });
-    expect(readHostedServing(kv)).toEqual(serving);
+    expect(await execute({ action: 'receipt', ...attempt })).toEqual(failure);
+    expect(preflightAgentStorage).toHaveBeenCalledTimes(5);
   }));
 
-it('waits for every overlapping provider write to settle before reopening a rejected cutover', async () => {
+it('keeps omitted owners executable at their accepted addresses', async () => {
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async ({ db }, state) => {
+      const { kv } = state.storage;
+      const repo = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential,
+      });
+      const prepare = (spec: typeof withoutAgent, pins: (typeof ownerPin)[]) =>
+        config.managedRuntime.runPromise(
+          prepareHostedCatalog({ db, kv, systemId, spec, pins }),
+        );
+      const first = await prepare(withoutAgent, [ownerPin]);
+      db.transaction(tx =>
+        commitHostedCatalog(tx, kv, first, {
+          ...newAttempt(1),
+          catalogOrder: 1,
+        }),
+      );
+      const empty = makeSystemSpec({
+        system: makeSystem({ name: 'shopping', aggregates: {} }),
+      });
+      const noOwners = await prepare(empty, []);
+      db.transaction(tx =>
+        commitHostedCatalog(tx, kv, noOwners, {
+          ...newAttempt(2),
+          catalogOrder: 2,
+        }),
+      );
+      const { versionId } = ownerPin;
+      const retained = await repo.getHostedSystemSpec(
+        credential,
+        ownerScope,
+        versionId,
+      );
+      expect(retained.result).toEqual({
+        _tag: 'Success',
+        success: withoutAgent,
+      });
+      const owner = {
+        repoType: 'ServiceVersionRepo',
+        repoName: `svr_${systemId}/agent-reservations/1`,
+        tableNames: [],
+      };
+      const admission = await repo.registerHostedRepo(
+        credential,
+        ownerScope,
+        owner,
+        versionId,
+      );
+      expect(admission.result._tag).toBe('Success');
+
+      const inspect = (buildSha256: string) =>
+        repo.hostedDeployment(credential, {
+          action: 'inspect',
+          spec: withoutAgent,
+          modules: [{ release: ownerRelease, buildSha256 }],
+        });
+      expect(await inspect(ownerPin.buildSha256)).toMatchObject({
+        status: 'inspected',
+        snapshot: { retainedOwners: [ownerPin] },
+      });
+      expect(await inspect('f'.repeat(64))).toEqual({
+        status: 'incompatible',
+        reason:
+          'Cannot change accepted release Service agent-reservations@1. Bump its version.',
+      });
+      await expect(
+        prepare(withoutAgent, [
+          { ...ownerPin, namespaceIds: { Repo: 'wrong' } },
+        ]),
+      ).rejects.toThrow('zerospin-owner-release-pin-conflict');
+    },
+  );
+});
+
+/**
+ * 1. Start two preparations and pause one before catalog registration.
+ * 2. Reject a newer attempt while the first activates and the delayed attempt revalidates.
+ * 3. Reuse the serving deployment and replay both earlier outcomes.
+ */
+it('orders overlapping preparations by successful activation or reuse and replays failures', async () => {
   const repo = exports.SystemRepo.getByName('system');
-  const spec = withoutAgent;
-  const release = ownerRelease;
-  const modules = [{ release, buildSha256: 'a'.repeat(64) }];
-  const rejected = newAttempt(1);
-  const corrected = newAttempt(2);
+  const spec = makeSystemSpec({
+    system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
+  });
+  const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  const delayed = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+  const rejected = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  const reuse = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
   await runInDurableObject(repo, async (instance, state) => {
     const call = (command: unknown) =>
       hostedDeployment({
         command: decodeHostedDeployment(command),
-        systemId,
+        systemId: getInstanceSystemId(),
         kv: state.storage.kv,
         db: instance.db,
         commitWithRecovery: async persist => persist(),
         awaitReadiness: async () => [],
       });
-    await call({ action: 'begin', ...rejected, spec, modules });
-    const first = crypto.randomUUID();
-    const second = crypto.randomUUID();
-    const claim = {
-      action: 'claimWrite',
-      ...rejected,
-      release,
-      revision: null,
+    const candidate = {
+      action: 'begin',
+      spec,
+      modules: [],
+      expectedServingOrder: 0,
+      expectedCatalogOrder: 0,
     };
-    await call({ ...claim, writeId: first });
-    await call({ ...claim, writeId: second });
-    await call({ action: 'rejectWrite', ...rejected, writeId: first });
-    expect(await call({ ...claim, writeId: crypto.randomUUID() })).toEqual({
-      status: 'rejected',
+    // 1. Both attempts prepare against the same serving order.
+    expect(await call({ ...candidate, ...first })).toEqual({ status: 'ready' });
+    expect(await call({ ...candidate, ...delayed })).toEqual({
+      status: 'ready',
     });
-    await expect(
-      call({ action: 'abort', ...rejected, pins: [] }),
-    ).rejects.toThrow('hosted-deployment-busy');
-    await expect(
-      call({ action: 'begin', ...corrected, spec, modules }),
-    ).rejects.toThrow('hosted-deployment-busy');
-    // The outstanding request was a conditional create at an address that still does not exist.
-    await call({
-      action: 'settleWrites',
+    // 2. Only a successful decision advances the order.
+    const failure = await call({
+      action: 'fail',
       ...rejected,
-      release,
-      revision: null,
+      reason: 'Provider rejected the upload.',
+    });
+    expect(failure).toMatchObject({ outcome: 'failed', servingOrder: 0 });
+    const activation = await call({ action: 'commit', ...first, pins: [] });
+    expect(activation).toMatchObject({ outcome: 'activated', servingOrder: 1 });
+    expect(await call({ action: 'commit', ...delayed, pins: [] })).toEqual({
+      status: 'retryPreparation',
     });
     expect(
-      await call({ action: 'abort', ...rejected, pins: [] }),
-    ).toMatchObject({ outcome: 'failed' });
-    expect(
-      await call({ action: 'begin', ...corrected, spec, modules }),
+      await call({
+        ...candidate,
+        ...delayed,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
     ).toEqual({ status: 'ready' });
+    // 3. Reuse supersedes the delayed commit, preserving the prior failure.
     expect(
-      await call({ ...claim, writeId: crypto.randomUUID() }),
+      await call({
+        ...candidate,
+        ...reuse,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({ status: 'ready' });
+    expect(await call({ action: 'commit', ...reuse, pins: [] })).toMatchObject({
+      outcome: 'reused',
+      servingOrder: 4,
+      servingAttemptId: first.attemptId,
+    });
+    expect(
+      await call({ action: 'commit', ...delayed, pins: [] }),
     ).toMatchObject({
-      status: 'complete',
+      outcome: 'superseded',
+      servingOrder: 4,
+    });
+    for (const action of [
+      { action: 'receipt' },
+      { action: 'fail', reason: 'late rejection' },
+    ]) {
+      expect(await call({ ...action, ...delayed })).toMatchObject({
+        outcome: 'superseded',
+        servingOrder: 4,
+      });
+    }
+    expect(await call({ action: 'receipt', ...rejected })).toMatchObject({
       outcome: 'failed',
+      servingOrder: 4,
+      reason: 'Provider rejected the upload.',
     });
   });
 });
 
+/**
+ * 1. Serve an Aggregate and register an existing instance.
+ * 2. Interrupt Service startup, then encounter an unrecoverable Aggregate adapter failure.
+ * 3. Replay the failure and resume an older preparation against the same catalog.
+ * 4. Hold materialization until the previously serving order and pending result are verified.
+ */
 it('waits for owner materialization before confirming a hosted release without Agents', async () => {
   const spec = makeSystemSpec({
     system: makeSystem({
@@ -503,277 +643,662 @@ it('waits for owner materialization before confirming a hosted release without A
     versionId: 'v1',
     namespaceIds: { Repo: 'owner' },
   }));
-  const first = newAttempt(1);
+  const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
   const attempt = newAttempt(2);
+  const refused = newAttempt(3);
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
     async (_, state) => {
       const credential = 'hosted-readiness';
       const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
       const repo = new SystemRepo(state, routing);
-      const deploy = repo.hostedDeployment.bind(repo, credential);
-      return withEnv(routing, async () => {
-        const initial = makeSystemSpec({
-          system: makeSystem({
-            name: 'shopping',
-            aggregates: { account: system.aggregates.account },
-            services: {},
+      const execute = (command: unknown) =>
+        withEnv(routing, () => repo.hostedDeployment(credential, command));
+      // 1. An existing Aggregate must initialize even without an Agent.
+      const initial = makeSystemSpec({
+        system: makeSystem({
+          name: 'shopping',
+          aggregates: { account: system.aggregates.account },
+          services: {},
+        }),
+      });
+      await execute({
+        action: 'begin',
+        ...first,
+        expectedServingOrder: 0,
+        expectedCatalogOrder: 0,
+        spec: initial,
+        modules: modules.slice(1),
+      });
+      const serving = await execute({
+        action: 'commit',
+        ...first,
+        pins: pins.slice(1),
+      });
+      expect(serving).toMatchObject({ outcome: 'activated', servingOrder: 1 });
+      await repo.registerAggregate({
+        aggregateName: 'account',
+        aggregateId: 'acc_warm',
+      });
+      // 2. Interrupted startup stays pending. A typed adapter failure is terminal.
+      const entered = Promise.withResolvers<void>();
+      const materialized = Promise.withResolvers<void>();
+      const done = {
+        result: { _tag: 'Success', success: undefined },
+        telemetry: emptyTelemetryBatch(),
+      };
+      const enroll = vi
+        .fn(
+          async ({
+            attemptId,
+            acceptanceOrder,
+            catalogOrder,
+          }: IHostedCatalogCommit) => ({
+            ...done,
+            result: {
+              _tag: 'Success',
+              success: { attemptId, acceptanceOrder, catalogOrder },
+            },
           }),
+        )
+        .mockRejectedValueOnce(new Error('lost enrollment reply'));
+      Reflect.set(routing, 'SERVICE_CHAIN', {
+        getByName: () => ({ enrollServiceReleases: enroll }),
+      });
+      const startService = vi
+        .fn(async () => done)
+        .mockRejectedValueOnce(new Error('interrupted owner startup'));
+      Reflect.set(routing, 'SERVICE_VERSION_REPO', {
+        getByName: () => ({ awaitStartup: startService }),
+      });
+      const enrollAggregate = vi.fn(async () => done);
+      Reflect.set(routing, 'AGGREGATE_CHAIN', {
+        getByName: () => ({ enrollAggregateReleases: enrollAggregate }),
+      });
+      const startAggregate = vi
+        .fn(async () => {
+          entered.resolve();
+          await materialized.promise;
+          return done;
+        })
+        .mockRejectedValueOnce(new Error('hosted-owner-adapter-refused'));
+      Reflect.set(routing, 'AGGREGATE_VERSION_REPO', {
+        getByName: () => ({ awaitStartup: startAggregate }),
+      });
+      const begin = {
+        action: 'begin',
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+        spec,
+        modules,
+      };
+      await execute({ ...begin, ...attempt });
+      await execute({ ...begin, ...refused });
+      const rejectedCommit = { action: 'commit', ...refused, pins };
+      await expect(execute(rejectedCommit)).rejects.toThrow(
+        'lost enrollment reply',
+      );
+      expect(startService).not.toHaveBeenCalled();
+      // A lost reply can resume the active attempt against its original inspection.
+      expect(await execute({ ...begin, ...refused })).toEqual({
+        status: 'ready',
+      });
+      await expect(execute(rejectedCommit)).rejects.toThrow(
+        'interrupted owner startup',
+      );
+      expect(await execute({ action: 'receipt', ...refused })).toEqual({
+        status: 'pending',
+      });
+      expect(recoverableOwnerInitialization(state.storage.kv)).toBeDefined();
+      const failure = await execute(rejectedCommit);
+      expect(recoverableOwnerInitialization(state.storage.kv)).toBeUndefined();
+      expect(failure).toMatchObject({
+        outcome: 'failed',
+        reason:
+          'Cannot initialize Aggregate account@1. Historical command adaptation failed.',
+        servingOrder: 1,
+      });
+      // 3. The failed attempt enrolled Services but did not supersede the earlier preparation.
+      expect(enroll).toHaveBeenLastCalledWith({
+        ...refused,
+        catalogOrder: 2,
+        releases: [{ version: 1 }],
+      });
+      expect(await execute(rejectedCommit)).toEqual(failure);
+      expect(await execute({ action: 'receipt', ...refused })).toEqual(failure);
+      // Both a delayed commit and a stale begin must re-inspect the newly installed pins.
+      expect(await execute({ action: 'commit', ...attempt, pins })).toEqual({
+        status: 'retryPreparation',
+      });
+      expect(await execute({ ...begin, ...attempt })).toEqual({
+        status: 'retryPreparation',
+      });
+      expect(await execute({ action: 'inspect', spec, modules })).toMatchObject(
+        {
+          status: 'inspected',
+          snapshot: { servingOrder: 1, catalogOrder: 2, pins },
+        },
+      );
+      expect(
+        await execute({ ...begin, ...attempt, expectedCatalogOrder: 2 }),
+      ).toEqual({
+        status: 'ready',
+      });
+      expect(state.storage.kv.get(PENDING_OWNER_INITIALIZATION)).toEqual({
+        hash: spec.hash,
+        hosted: {
+          ...refused,
+          catalogOrder: 2,
+          owners: {
+            services: [
+              { serviceName: release.serviceName, startupVersions: [1] },
+            ],
+          },
+        },
+      });
+      // 4. The older attempt must get a newer catalog order before materialization.
+      const commit = execute({ action: 'commit', ...attempt, pins });
+      try {
+        expect(await Promise.race([entered.promise, commit])).toBeUndefined();
+        expect(enroll).toHaveBeenLastCalledWith({
+          ...attempt,
+          catalogOrder: 3,
+          releases: [{ version: 1 }],
         });
-        await deploy({
+        expect(enrollAggregate).toHaveBeenCalled();
+        expect(startService).toHaveBeenCalledTimes(3);
+        expect(await execute({ action: 'receipt', ...attempt })).toEqual({
+          status: 'pending',
+        });
+        expect(
+          await execute({
+            action: 'fail',
+            ...attempt,
+            reason: 'late rejection',
+          }),
+        ).toEqual({ status: 'pending' });
+        expect(
+          await execute({
+            action: 'begin',
+            attemptId: crypto.randomUUID(),
+            acceptanceOrder: 4,
+            expectedServingOrder: 1,
+            expectedCatalogOrder: 1,
+            spec,
+            modules,
+          }),
+        ).toEqual({ status: 'pending' });
+        expect(await execute({ action: 'read' })).toMatchObject({
+          servingOrder: 1,
+          servingAttemptId: first.attemptId,
+        });
+        const { namespaceIds: _namespaceIds, versionId, ...scope } = pins[1]!;
+        expect(
+          (await repo.getHostedSystemSpec(credential, scope, versionId)).result
+            ._tag,
+        ).toBe('Success');
+      } finally {
+        materialized.resolve();
+      }
+      expect(await commit).toMatchObject({
+        outcome: 'activated',
+        servingOrder: 2,
+      });
+      expect(
+        state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
+      ).toBeUndefined();
+
+      // A lost acknowledgement of an empty membership update still needs a retry.
+      const omission = newAttempt(4);
+      expect(
+        await execute({
           action: 'begin',
-          ...first,
+          ...omission,
           spec: initial,
           modules: modules.slice(1),
-        });
-        const serving = await deploy({
-          action: 'commit',
-          ...first,
-          pins: pins.slice(1),
-        });
-        expect(serving).toMatchObject({
-          outcome: 'activated',
-          servingOrder: 1,
-        });
-        const { servingDeploymentId } = readHostedServing(state.storage.kv);
-        expect(servingDeploymentId).toBeTruthy();
-        const incumbent = {
-          servingOrder: 1,
-          servingDeploymentId,
-          servingAttemptId: first.attemptId,
-        };
-        await repo.registerAggregate({
-          aggregateName: 'account',
-          aggregateId: 'acc_warm',
-        });
-        const entered = Promise.withResolvers<void>();
-        const materialized = Promise.withResolvers<void>();
-        const done = {
-          result: { _tag: 'Success', success: undefined },
-          telemetry: emptyTelemetryBatch(),
-        };
-        const enrollment = Promise.withResolvers<void>();
-        const enrolled = Promise.withResolvers<void>();
-        const enroll = vi
-          .fn(async () => ({
-            result: { _tag: 'Success', success: attempt },
-            telemetry: emptyTelemetryBatch(),
-          }))
-          .mockImplementationOnce(async () => {
-            enrollment.resolve();
-            await enrolled.promise;
-            throw new Error('lost enrollment reply');
-          });
-        Reflect.set(routing, 'SERVICE_CHAIN', {
-          getByName: () => ({ enrollServiceReleases: enroll }),
-        });
-        const startup = Promise.withResolvers<void>();
-        const started = Promise.withResolvers<void>();
-        const startService = vi
-          .fn(async () => {
-            startup.resolve();
-            await started.promise;
-            return done;
-          })
-          .mockRejectedValueOnce(new Error('interrupted owner startup'));
-        Reflect.set(routing, 'SERVICE_VERSION_REPO', {
-          getByName: () => ({ awaitStartup: startService }),
-        });
-        const enrollAggregate = vi.fn(async () => done);
-        Reflect.set(routing, 'AGGREGATE_CHAIN', {
-          getByName: () => ({ enrollAggregateReleases: enrollAggregate }),
-        });
-        Reflect.set(routing, 'AGGREGATE_VERSION_REPO', {
-          getByName: () => ({
-            awaitStartup: async () => {
-              entered.resolve();
-              await materialized.promise;
-              return done;
-            },
-          }),
-        });
-        await deploy({ action: 'begin', ...attempt, spec, modules });
-        const confirm = { action: 'commit', ...attempt, pins };
-        const firstCommit = deploy(confirm);
-        await enrollment.promise;
-        expect(startService).not.toHaveBeenCalled();
-        expect(await deploy({ action: 'read' })).toMatchObject({
-          servingOrder: 1,
-          servingDeploymentId,
-          pendingAttemptId: attempt.attemptId,
-        });
-        enrolled.resolve();
-        await expect(firstCommit).rejects.toThrow('lost enrollment reply');
-        await expect(deploy(confirm)).rejects.toThrow(
-          'interrupted owner startup',
-        );
-        expect(state.storage.kv.get(PENDING_OWNER_INITIALIZATION)).toEqual({
-          hash: spec.hash,
-          hosted: {
-            ...attempt,
-            owners: {
-              services: [
-                { serviceName: release.serviceName, startupVersions: [1] },
-              ],
-            },
-          },
-        });
-        const commit = deploy(confirm);
-        try {
-          expect(await Promise.race([startup.promise, commit])).toBeUndefined();
-          expect(enroll).toHaveBeenCalledWith({
-            ...attempt,
-            releases: [{ version: 1 }],
-          });
-          expect(enrollAggregate).not.toHaveBeenCalled();
-          expect(await deploy({ action: 'resume', ...attempt })).toMatchObject({
-            status: 'pending',
-          });
-          expect(await deploy({ action: 'read' })).toMatchObject(incumbent);
-          started.resolve();
-          expect(await Promise.race([entered.promise, commit])).toBeUndefined();
-          expect(enrollAggregate).toHaveBeenCalled();
-          expect(startService).toHaveBeenCalledTimes(2);
-          await expect(
-            deploy({ action: 'receipt', ...attempt }),
-          ).rejects.toThrow('hosted-deployment-incomplete');
-          expect(await deploy({ action: 'read' })).toMatchObject(incumbent);
-          const { namespaceIds: _namespaceIds, versionId, ...scope } = pins[1]!;
-          expect(
-            (await repo.getHostedSystemSpec(credential, scope, versionId))
-              .result._tag,
-          ).toBe('Success');
-        } finally {
-          started.resolve();
-          materialized.resolve();
-        }
-        expect(await commit).toMatchObject({
-          outcome: 'activated',
-          servingOrder: 2,
-        });
-        expect(
-          state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
-        ).toBeUndefined();
-
-        // The next catalog still omits the same Service. Its own empty inventory
-        // must arrive even though the preceding omission already changed the hash.
-        const old = newAttempt(3);
-        const next = newAttempt(4);
-        const empty = { spec: initial, modules: modules.slice(1) };
-        const firstOmission = Promise.withResolvers<void>();
-        const secondOmission = Promise.withResolvers<void>();
-        const lateReply = Promise.withResolvers<void>();
-        const finalReply = Promise.withResolvers<void>();
-        enroll
-          .mockImplementationOnce(async () => {
-            firstOmission.resolve();
-            await lateReply.promise;
-            return { ...done, result: { _tag: 'Success', success: old } };
-          })
-          .mockImplementationOnce(async () => {
-            secondOmission.resolve();
-            await finalReply.promise;
-            return { ...done, result: { _tag: 'Success', success: next } };
-          });
-        await deploy({ action: 'begin', ...old, ...empty });
-        const interrupted = deploy({
-          action: 'commit',
-          ...old,
-          pins: pins.slice(1),
-        });
-        await firstOmission.promise;
-        await deploy({ action: 'begin', ...next, ...empty });
-        const superseding = deploy({
-          action: 'commit',
-          ...next,
-          pins: pins.slice(1),
-        });
-        expect(
-          await Promise.race([secondOmission.promise, superseding]),
-        ).toBeUndefined();
-        expect(enroll).toHaveBeenLastCalledWith({ ...next, releases: [] });
-        lateReply.resolve();
-        await expect(interrupted).rejects.toThrow('system-spec-not-accepted');
-        expect(
-          state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
-        ).toMatchObject({
-          hosted: next,
-        });
-        finalReply.resolve();
-        expect(await superseding).toMatchObject({
-          outcome: 'activated',
-          servingOrder: 4,
-        });
+          expectedServingOrder: 2,
+          expectedCatalogOrder: 3,
+        }),
+      ).toEqual({ status: 'ready' });
+      const emptyCommit = {
+        action: 'commit',
+        ...omission,
+        pins: pins.slice(1),
+      };
+      enroll.mockRejectedValueOnce(new Error('lost omission reply'));
+      await expect(execute(emptyCommit)).rejects.toThrow('lost omission reply');
+      expect(await execute(emptyCommit)).toMatchObject({
+        outcome: 'activated',
+        servingOrder: 4,
+      });
+      expect(enroll).toHaveBeenLastCalledWith({
+        ...omission,
+        catalogOrder: 4,
+        releases: [],
       });
     },
   );
 });
 
-const agentProgramHash =
-  'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
-const modules = [ownerRelease, agentRelease].map(release => ({
-  release,
-  buildSha256: agentProgramHash,
-}));
-const selected = { spec: hostedSpec, modules };
-const reply = (error: string | null) => ({
-  result: { _tag: 'Success', success: error },
-  telemetry: emptyTelemetryBatch(),
-});
-
-function agentDeployment(state: DurableObjectState) {
-  const pins = modules.map((module, i) => ({
-    ...module,
+/**
+ * 1. Lose the first Agent activation reply after registering the catalog.
+ * 2. Resume on a cold SystemRepo and wait for the snapshot acknowledgement.
+ * 3. Advance the serving order by reuse and check historical outcomes.
+ * 4. Inspect candidate additions and prohibited changes without mutating storage.
+ * 5. Fail a new Agent installation, retry in a new attempt and replay the failure.
+ */
+it('keeps the successful reuse order and resumes activation interrupted after catalog persistence', async () => {
+  const repo = exports.SystemRepo.getByName('system');
+  const spec = hostedSpec;
+  const owner = { serviceName: 'agent-reservations', serviceVersion: 1 };
+  const agent = { ...owner, agentName: 'service-expiry', agentVersion: 1 };
+  const buildSha256 =
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  const modules = [owner, agent].map(release => ({ release, buildSha256 }));
+  const pins = modules.map((m, i) => ({
+    ...m,
     installationId: crypto.randomUUID(),
     versionId: 'version-' + i,
     namespaceIds: { Repo: 'namespace-' + i },
   }));
-  const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
-  const hosted = new SystemRepo(state, routing);
-  const initialize = vi.fn(async (_request: IAgentInitializationRequest) =>
-    reply(null),
-  );
-  const ownerNamespace = {
-    getByName: () => ({
-      awaitStartup: async () => reply(null),
-      enrollServiceReleases: async (
-        request: ReturnType<typeof newAttempt>,
-      ) => ({
-        result: { _tag: 'Success', success: request },
+  const first = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+  const later = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
+  await runInDurableObject(repo, async (instance, state) => {
+    await expect(
+      instance.hostedDeployment('invalid', { action: 'read' }),
+    ).rejects.toThrow('hosted-deployment-unauthorized');
+    // 1. Persist the catalog before losing the first activation reply.
+    const credential = 'hosted-history-test';
+    const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
+    let hosted = new SystemRepo(state, routing);
+    const snapshot = Promise.withResolvers<void>();
+    const installing = Promise.withResolvers<void>();
+    const reply = (error: string | null) => ({
+      result: { _tag: 'Success', success: error },
+      telemetry: emptyTelemetryBatch(),
+    });
+    const initialize = vi
+      .fn(async () => {
+        installing.resolve();
+        await snapshot.promise;
+        return reply(null);
+      })
+      .mockRejectedValueOnce(new Error('lost activation reply'));
+    const ownerNamespace = {
+      getByName: () => ({
+        awaitStartup: async () => reply(null),
+        enrollServiceReleases: async (request: IHostedCatalogCommit) => ({
+          result: { _tag: 'Success', success: request },
+          telemetry: emptyTelemetryBatch(),
+        }),
+      }),
+    };
+    Reflect.set(routing, 'SERVICE_CHAIN', ownerNamespace);
+    Reflect.set(routing, 'SERVICE_VERSION_REPO', ownerNamespace);
+    const address = {
+      systemId: getInstanceSystemId(),
+      serviceName: owner.serviceName,
+      agentName: agent.agentName,
+    };
+    Reflect.set(routing, 'ZEROSPIN_HOSTED_INSTANCE_ROUTING', {
+      initializeAgentRepo: initialize,
+      preflightAgentStorage: async () => ({
+        result: { _tag: 'Success', success: undefined },
         telemetry: emptyTelemetryBatch(),
       }),
-    }),
-  };
-  const openHostedAgentRepo = vi.fn(async () => ({
-    initialize,
-    preflightStorage: async () => ({
-      result: { _tag: 'Success', success: undefined },
-      telemetry: emptyTelemetryBatch(),
-    }),
-  }));
-  const recoverHostedDeployment = vi.fn<() => Promise<void>>();
-  Object.assign(routing, {
-    SERVICE_CHAIN: ownerNamespace,
-    SERVICE_VERSION_REPO: ownerNamespace,
-    ZEROSPIN_HOSTED_INSTANCE_ROUTING: {
-      recoverHostedDeployment,
-      openAgent: async () => ({
-        openHostedAgentRepo,
-        [Symbol.dispose]: vi.fn(),
+    });
+    const execute = (command: unknown) =>
+      withEnv(routing, () => hosted.hostedDeployment(credential, command));
+    expect(
+      await execute({
+        action: 'begin',
+        ...first,
+        spec,
+        modules,
+        expectedServingOrder: 0,
+        expectedCatalogOrder: 0,
       }),
-    },
+    ).toEqual({ status: 'ready' });
+    await expect(execute({ action: 'commit', ...first, pins })).rejects.toThrow(
+      'lost activation reply',
+    );
+    expect(initialize).toHaveBeenCalledWith(address, {
+      expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+      importAttempt: 1,
+    });
+    // The new Agent can register and install its snapshot before the deployment result is visible.
+    expect(await instance.hasAcceptedSystemSpec(spec.hash)).toBe(true);
+    // 2. After a cold activation, the Organization retry joins the alarm's recovery.
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
+    });
+    await withEnv(routing, () => hosted.alarm());
+    await installing.promise;
+    const retry = execute({ action: 'commit', ...first, pins });
+    expect(initialize).toHaveBeenLastCalledWith(address, {
+      expectedBinding: { serviceVersion: 1, agentVersion: 1 },
+      importAttempt: 1,
+    });
+    expect(await execute({ action: 'receipt', ...first })).toEqual({
+      status: 'pending',
+    });
+    expect(await execute({ action: 'read' })).toMatchObject({
+      servingOrder: 0,
+    });
+    snapshot.resolve();
+    await retry;
+    expect(initialize).toHaveBeenCalledTimes(2);
+    expect(await execute({ action: 'receipt', ...first })).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 1,
+    });
+    // 3. Reuse orders the decision without changing the serving deployment.
+    const beginLater = { action: 'begin', ...later, spec, modules };
+    expect(
+      await execute({
+        ...beginLater,
+        expectedServingOrder: 0,
+        expectedCatalogOrder: 1,
+      }),
+    ).toEqual({
+      status: 'retryPreparation',
+    });
+    await execute({
+      ...beginLater,
+      expectedServingOrder: 1,
+      expectedCatalogOrder: 1,
+    });
+    const reuse = await execute({ action: 'commit', ...later, pins });
+    expect(reuse).toMatchObject({
+      outcome: 'reused',
+      servingAttemptId: first.attemptId,
+      servingOrder: 3,
+    });
+    const stale = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+    const superseded = await execute({
+      action: 'begin',
+      ...stale,
+      expectedServingOrder: 3,
+      expectedCatalogOrder: 1,
+      spec,
+      modules,
+    });
+    expect(superseded).toMatchObject({
+      outcome: 'superseded',
+      servingOrder: 3,
+    });
+    expect(await execute({ action: 'receipt', ...stale })).toEqual(superseded);
+    expect(await execute({ action: 'commit', ...first, pins })).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 3,
+    });
+
+    const firstAgent = pins[1]!;
+    const originalScope = {
+      release: agent,
+      buildSha256: firstAgent.buildSha256,
+      installationId: firstAgent.installationId,
+    };
+    expect(
+      (
+        await hosted.registerHostedRepo(
+          credential,
+          originalScope,
+          registration,
+          firstAgent.versionId,
+        )
+      ).result._tag,
+    ).toBe('Success');
+
+    // 4. Inspect new and incompatible declarations against the retained catalog.
+    const ownerSpec = spec.services[owner.serviceName]!;
+    const versions = ownerSpec.agentVersions[agent.agentName]!;
+    const oldAgent = versions[1]!;
+    const additionalOwner = { ...owner, serviceVersion: 2 };
+    const anotherOwner = {
+      release: additionalOwner,
+      buildSha256: 'b'.repeat(64),
+    };
+    const bothOwners = {
+      ...ownerSpec,
+      releases: {
+        ...ownerSpec.releases,
+        2: { ...ownerSpec.releases[1]!, version: 2, branchFrom: 1 },
+      },
+    };
+    const newBuilds = [...modules, anotherOwner];
+    const candidate = {
+      ...spec,
+      services: { [owner.serviceName]: bothOwners },
+    };
+    const inspect = (input: typeof spec, builds: typeof modules) =>
+      execute({
+        action: 'inspect',
+        spec: { ...input, hash: hashSystemSpec(input) },
+        modules: builds,
+      });
+    const storageBefore = await state.storage.list();
+    const alarmBefore = await state.storage.getAlarm();
+    const schemaBefore = state.storage.sql
+      .exec('SELECT * FROM sqlite_master')
+      .toArray();
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
+    });
+    const catalogBefore = state.storage.sql
+      .exec('SELECT * FROM acceptedSystemSpecs')
+      .toArray();
+    const inspected = {
+      status: 'inspected',
+      snapshot: { servingOrder: 3, catalogOrder: 1, pins },
+    };
+    expect(await inspect(spec, modules)).toMatchObject(inspected);
+    expect(await inspect(candidate, newBuilds)).toMatchObject(inspected);
+    expect(
+      await inspect(candidate, [
+        { release: owner, buildSha256: 'b'.repeat(64) },
+        modules[1]!,
+        anotherOwner,
+      ]),
+    ).toEqual({
+      status: 'incompatible',
+      reason:
+        'Cannot change accepted release Service agent-reservations@1. Bump its version.',
+    });
+    const replace = {
+      status: 'incompatible',
+      reason:
+        'Cannot replace Agent service-expiry on Service agent-reservations@1.',
+    };
+    expect(
+      await inspect(candidate, [
+        modules[0]!,
+        { release: agent, buildSha256: 'b'.repeat(64) },
+        anotherOwner,
+      ]),
+    ).toEqual(replace);
+    expect(
+      await inspect({ ...candidate, serviceAgents: {} }, [
+        modules[0]!,
+        anotherOwner,
+      ]),
+    ).toEqual({
+      status: 'incompatible',
+      reason:
+        'Cannot remove Agent service-expiry on Service agent-reservations@1.',
+    });
+    // A missing or truncated KV manifest cannot authorize removal from the SQL catalog.
+    const pinKey = 'hosted-pins:' + spec.hash;
+    for (const partial of [undefined, [pins[0]!]]) {
+      if (partial) state.storage.kv.put(pinKey, partial);
+      else state.storage.kv.delete(pinKey);
+      const damaged = await state.storage.list();
+      expect(
+        await inspect({ ...candidate, serviceAgents: {} }, [
+          modules[0]!,
+          anotherOwner,
+        ]),
+      ).toEqual({
+        status: 'incompatible',
+        reason:
+          'Cannot verify the installed Worker pins for the accepted SystemSpec.',
+      });
+      expect(await state.storage.list()).toEqual(damaged);
+    }
+    state.storage.kv.put(pinKey, pins);
+    for (const [agentVersion, serviceVersion] of [
+      [2, 1],
+      [1, 2],
+    ] as const) {
+      const selection = { serviceVersion, agentVersion };
+      const replacement = {
+        ...candidate,
+        services: {
+          [owner.serviceName]: {
+            ...bothOwners,
+            agentVersions: {
+              [agent.agentName]: {
+                ...versions,
+                [agentVersion]: {
+                  ...oldAgent,
+                  agentVersion,
+                  ownerReleaseVersion: serviceVersion,
+                },
+              },
+            },
+          },
+        },
+        serviceAgents: {
+          [owner.serviceName]: { [agent.agentName]: selection },
+        },
+      };
+      expect(
+        await inspect(replacement, [
+          modules[0]!,
+          { release: { ...agent, ...selection }, buildSha256 },
+          anotherOwner,
+        ]),
+      ).toEqual(replace);
+    }
+
+    const reminder = { ...agent, agentName: 'reminder' };
+    const addition = {
+      ...spec,
+      services: {
+        [owner.serviceName]: {
+          ...ownerSpec,
+          agentVersions: {
+            ...ownerSpec.agentVersions,
+            reminder: { 1: { ...oldAgent, name: reminder.agentName } },
+          },
+        },
+      },
+      serviceAgents: {
+        [owner.serviceName]: {
+          ...spec.serviceAgents[owner.serviceName],
+          reminder: { serviceVersion: 1, agentVersion: 1 },
+        },
+      },
+    };
+    const nextModules = [...modules, { release: reminder, buildSha256 }];
+    expect(await inspect(addition, nextModules)).toMatchObject(inspected);
+    expect(await state.storage.list()).toEqual(storageBefore);
+    expect(await state.storage.getAlarm()).toEqual(alarmBefore);
+    expect(
+      state.storage.sql.exec('SELECT * FROM sqlite_master').toArray(),
+    ).toEqual(schemaBefore);
+    expect(
+      state.storage.sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
+    ).toEqual(catalogBefore);
+    state.storage.kv.delete(USER_BOUND_ACTOR_STORAGE_KEY);
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
+    });
+    expect(await inspect(spec, modules)).toEqual({
+      status: 'incompatible',
+      reason: 'Installed Instance Worker requires a runtime upgrade.',
+    });
+    expect(state.storage.kv.get(USER_BOUND_ACTOR_STORAGE_KEY)).toBeUndefined();
+    state.storage.kv.put(USER_BOUND_ACTOR_STORAGE_KEY, true);
+    withEnv(routing, () => {
+      hosted = new SystemRepo(state, routing);
+    });
+    const changed = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
+    expect(
+      await execute({
+        action: 'begin',
+        ...changed,
+        spec,
+        expectedServingOrder: 3,
+        expectedCatalogOrder: 1,
+        modules: [modules[0], { release: agent, buildSha256: 'c'.repeat(64) }],
+      }),
+    ).toMatchObject({
+      outcome: 'failed',
+      reason: replace.reason,
+      servingOrder: 3,
+    });
+
+    // 5. Preserve an installation failure even when the next attempt activates.
+    const change = { attemptId: crypto.randomUUID(), acceptanceOrder: 5 };
+    const nextPins = [
+      ...pins,
+      {
+        release: reminder,
+        buildSha256,
+        installationId: crypto.randomUUID(),
+        versionId: 'reminder-version',
+        namespaceIds: { Repo: 'reminder-namespace' },
+      },
+    ];
+    initialize.mockResolvedValueOnce(reply('invalid wake deadline'));
+    await execute({
+      action: 'begin',
+      ...change,
+      expectedServingOrder: 3,
+      expectedCatalogOrder: 1,
+      spec: { ...addition, hash: hashSystemSpec(addition) },
+      modules: nextModules,
+    });
+    const commit = { action: 'commit', ...change, pins: nextPins };
+    const failure = await execute(commit);
+    expect(failure).toMatchObject({
+      outcome: 'failed',
+      reason: expect.stringMatching(/reminder.*invalid wake deadline/),
+      servingOrder: 3,
+    });
+    expect(await execute({ action: 'receipt', ...change })).toEqual(failure);
+    expect(await execute(commit)).toEqual(failure);
+    const repaired = { attemptId: crypto.randomUUID(), acceptanceOrder: 6 };
+    await execute({
+      action: 'begin',
+      ...repaired,
+      expectedServingOrder: 3,
+      expectedCatalogOrder: 2,
+      spec: { ...addition, hash: hashSystemSpec(addition) },
+      modules: nextModules,
+    });
+    expect(
+      await execute({ action: 'commit', ...repaired, pins: nextPins }),
+    ).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 6,
+    });
+    expect(await execute({ action: 'receipt', ...change })).toMatchObject({
+      outcome: 'failed',
+      reason: expect.stringMatching(/reminder.*invalid wake deadline/),
+      servingOrder: 6,
+      servingAttemptId: repaired.attemptId,
+    });
   });
-  const deploy = hosted.hostedDeployment.bind(hosted, credential);
-  return {
-    routing,
-    hosted,
-    deploy,
-    pins,
-    openHostedAgentRepo,
-    initialize,
-    recoverHostedDeployment,
-  };
-}
+});
+
+const agentProgramHash =
+  'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+const reply = (error: string | null) => ({
+  result: { _tag: 'Success', success: error },
+  telemetry: emptyTelemetryBatch(),
+});
 
 function hostedAggregateAgents(state: DurableObjectState) {
   const aggregateName = 'agent-account';
@@ -800,7 +1325,6 @@ function hostedAggregateAgents(state: DurableObjectState) {
   const deploy = catalog.hostedDeployment.bind(catalog, credential);
   const enroll = vi.fn(async () => reply(null));
   const startup = vi.fn<() => Promise<void>>();
-  const open = vi.fn<() => Promise<void>>();
   const initialize = vi.fn(async (_aggregateId: string) => reply(null));
   // The catalog runs in workerd. Record the owner and Agent RPCs at its hosted bindings.
   Object.assign(routing, {
@@ -814,13 +1338,8 @@ function hostedAggregateAgents(state: DurableObjectState) {
       }),
     },
     ZEROSPIN_HOSTED_INSTANCE_ROUTING: {
-      openAgent: async ({ aggregateId }: { aggregateId: string }) => ({
-        openHostedAgentRepo: async () => {
-          await open();
-          return { initialize: () => initialize(aggregateId) };
-        },
-        [Symbol.dispose]: vi.fn(),
-      }),
+      initializeAgentRepo: async ({ aggregateId }: { aggregateId: string }) =>
+        initialize(aggregateId),
     },
   });
   return {
@@ -828,11 +1347,15 @@ function hostedAggregateAgents(state: DurableObjectState) {
     catalog,
     deploy,
     pins,
-    selected: { spec, modules },
+    selected: {
+      spec,
+      modules,
+      expectedCatalogOrder: 0,
+      expectedServingOrder: 0,
+    },
     agent,
     enroll,
     startup,
-    open,
     initialize,
   };
 }
@@ -889,7 +1412,14 @@ it.each(['failed import', 'interrupted Agent RPC'])(
           enroll.mockRejectedValue(new Error('successful owner offline'));
           initialize.mockClear().mockResolvedValue(reply(null));
           const next = lost ? first : newAttempt(2);
-          if (!lost) await deploy({ action: 'begin', ...next, ...selected });
+          if (!lost) {
+            await deploy({
+              action: 'begin',
+              ...next,
+              ...selected,
+              expectedCatalogOrder: 1,
+            });
+          }
           expect(
             await deploy({ action: 'commit', ...next, pins }),
           ).toMatchObject({
@@ -910,7 +1440,7 @@ it.each(['failed import', 'interrupted Agent RPC'])(
   },
 );
 
-it('retries a later Agent with an unrelated owner offline after a newer hosted attempt takes over', async () => {
+it('retries a later Agent with an unrelated owner offline while a newer hosted attempt waits', async () => {
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
     async (_, state) => {
@@ -956,23 +1486,33 @@ it('retries a later Agent with an unrelated owner offline after a newer hosted a
         initialize.mockClear().mockImplementationOnce(async () => {
           entered.resolve();
           await resume.promise;
-          throw new Error('agent-node-deployment-pending');
+          return reply('invalid deadline');
         });
-        await deploy({ action: 'begin', ...retry, ...selected });
+        const reuse = {
+          ...selected,
+          expectedServingOrder: 1,
+          expectedCatalogOrder: 1,
+        };
+        await deploy({ action: 'begin', ...retry, ...reuse });
         const interrupted = deploy({ action: 'commit', ...retry, pins });
         await entered.promise;
         try {
-          await deploy({ action: 'begin', ...next, ...selected });
-          expect(
-            await deploy({ action: 'commit', ...next, pins }),
-          ).toMatchObject({ outcome: 'reused', servingOrder: 3 });
+          expect(await deploy({ action: 'begin', ...next, ...reuse })).toEqual({
+            status: 'pending',
+          });
         } finally {
           resume.resolve();
         }
         expect(await interrupted).toMatchObject({
           outcome: 'failed',
-          reason: 'A newer deployment interrupted Agent activation.',
+          reason: expect.stringContaining('invalid deadline'),
         });
+        expect(await deploy({ action: 'begin', ...next, ...reuse })).toEqual({
+          status: 'ready',
+        });
+        expect(await deploy({ action: 'commit', ...next, pins })).toMatchObject(
+          { outcome: 'reused', servingOrder: 3 },
+        );
         expect(initialize.mock.calls).toEqual([
           [retryAggregate.aggregateId],
           [retryAggregate.aggregateId],
@@ -984,8 +1524,8 @@ it('retries a later Agent with an unrelated owner offline after a newer hosted a
   );
 });
 
-it.each(['Aggregate startup', 'Agent lookup'])(
-  'preserves the newer hosted attempt when an older %s returns late',
+it.each(['Aggregate startup', 'Agent initialization'])(
+  'keeps a newer hosted attempt pending during %s',
   async phase => {
     await runInDurableObject(
       exports.SystemRepo.getByName('system'),
@@ -997,20 +1537,24 @@ it.each(['Aggregate startup', 'Agent lookup'])(
           pins,
           selected,
           startup,
-          open,
           initialize,
         } = hostedAggregateAgents(state);
         const first = newAttempt(1);
         const next = newAttempt(2);
         const entered = Promise.withResolvers<void>();
         const resume = Promise.withResolvers<void>();
-        const delayed = phase === 'Aggregate startup' ? startup : open;
-        delayed
-          .mockImplementationOnce(async () => {
+        if (phase === 'Aggregate startup') {
+          startup.mockImplementationOnce(async () => {
             entered.resolve();
             await resume.promise;
-          })
-          .mockRejectedValueOnce(new Error('new attempt interrupted'));
+          });
+        } else {
+          initialize.mockImplementationOnce(async () => {
+            entered.resolve();
+            await resume.promise;
+            return reply(null);
+          });
+        }
         return withEnv(routing, async () => {
           expect(
             (await catalog.registerAggregate(readyAggregate)).result._tag,
@@ -1018,274 +1562,42 @@ it.each(['Aggregate startup', 'Agent lookup'])(
           await deploy({ action: 'begin', ...first, ...selected });
           const old = deploy({ action: 'commit', ...first, pins });
           await entered.promise;
-          await deploy({ action: 'begin', ...next, ...selected });
-          const current = { action: 'commit', ...next, pins };
           try {
-            await expect(deploy(current)).rejects.toThrow(
-              'new attempt interrupted',
-            );
-            resume.resolve();
-            await expect(old).rejects.toThrow('system-spec-not-accepted');
+            expect(
+              await deploy({
+                action: 'begin',
+                ...next,
+                ...selected,
+                expectedCatalogOrder: 1,
+              }),
+            ).toEqual({ status: 'pending' });
             expect(
               state.storage.kv.get(PENDING_OWNER_INITIALIZATION),
-            ).toMatchObject({
-              hosted: {
-                ...next,
-                owners: phase === 'Aggregate startup' ? { services: [] } : null,
-              },
-            });
-            expect(initialize).not.toHaveBeenCalled();
+            ).toMatchObject({ hosted: first });
           } finally {
             resume.resolve();
           }
-          expect(await deploy(current)).toMatchObject({
+          expect(await old).toMatchObject({
             outcome: 'activated',
-            servingOrder: 2,
+            servingOrder: 1,
           });
+          await deploy({
+            action: 'begin',
+            ...next,
+            ...selected,
+            expectedCatalogOrder: 1,
+            expectedServingOrder: 1,
+          });
+          expect(
+            await deploy({ action: 'commit', ...next, pins }),
+          ).toMatchObject({ outcome: 'reused', servingOrder: 2 });
+          expect(initialize).toHaveBeenCalledTimes(1);
+          expect(startup).toHaveBeenCalledTimes(1);
         });
       },
     );
   },
 );
-
-it('resumes an interrupted Agent activation by alarm after catalog persistence', async () => {
-  const repo = exports.SystemRepo.getByName('system');
-  await runInDurableObject(repo, async (instance, state) => {
-    const {
-      routing,
-      hosted,
-      deploy,
-      pins,
-      initialize,
-      openHostedAgentRepo,
-      recoverHostedDeployment,
-    } = agentDeployment(state);
-    const first = newAttempt(1);
-    const snapshot = Promise.withResolvers<void>();
-    const installing = Promise.withResolvers<void>();
-    initialize
-      .mockRejectedValueOnce(new Error('lost activation reply'))
-      .mockImplementationOnce(async () => {
-        installing.resolve();
-        await snapshot.promise;
-        return reply(null);
-      });
-    const commit = { action: 'commit', ...first, pins };
-    recoverHostedDeployment.mockImplementationOnce(async () => {
-      expect(await deploy({ action: 'resume', ...first })).toMatchObject({
-        status: 'pending',
-      });
-      await deploy(commit);
-    });
-    return withEnv(routing, async () => {
-      await deploy({
-        action: 'saveProgram',
-        buildSha256: agentProgramHash,
-        javascript: 'abc',
-      });
-      const begin = { action: 'begin', ...first, ...selected, recover: true };
-      expect(await deploy(begin)).toEqual({ status: 'ready' });
-      expect(isAgentWakePaused(state.storage.kv, agentRelease)).toBe(true);
-      await expect(deploy(commit)).rejects.toThrow('lost activation reply');
-      expect(openHostedAgentRepo).toHaveBeenCalledWith(
-        'SERVICE_AGENT_REPO',
-        `sanr_${systemId}/agent-reservations/service-expiry`,
-      );
-      const request = {
-        expectedBinding: { serviceVersion: 1, agentVersion: 1 },
-        importAttempt: 1,
-      };
-      expect(initialize).toHaveBeenCalledExactlyOnceWith(request);
-      // The replacement can register and install its snapshot before the deployment result is visible.
-      expect(await instance.hasAcceptedSystemSpec(hostedSpec.hash)).toBe(true);
-      expect(isAgentWakePaused(state.storage.kv, agentRelease)).toBe(false);
-      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
-      const retry = hosted.alarm();
-      await installing.promise;
-      expect(initialize).toHaveBeenNthCalledWith(2, request);
-      await expect(deploy({ action: 'receipt', ...first })).rejects.toThrow(
-        'hosted-deployment-incomplete',
-      );
-      expect(await deploy({ action: 'read' })).toMatchObject({
-        servingOrder: 0,
-        pendingAttemptId: first.attemptId,
-      });
-      snapshot.resolve();
-      await retry;
-      await recoverHostedDeployment.mock.results[0]?.value;
-      clock.mockRestore();
-      expect(recoverHostedDeployment).toHaveBeenCalledWith(
-        expect.objectContaining(first),
-      );
-      expect(await deploy({ action: 'receipt', ...first })).toMatchObject({
-        outcome: 'activated',
-        servingOrder: 1,
-      });
-      expect(isAgentWakePaused(state.storage.kv, agentRelease)).toBe(false);
-    });
-  });
-});
-
-it('preserves reuse order when an interrupted replacement restores the previous Agent', async () => {
-  const repo = exports.SystemRepo.getByName('system');
-  await runInDurableObject(repo, async (_, state) => {
-    const { routing, hosted, deploy, pins, initialize } =
-      agentDeployment(state);
-    const first = newAttempt(1);
-    const later = newAttempt(3);
-    return withEnv(routing, async () => {
-      await deploy({ action: 'begin', ...first, ...selected });
-      expect(await deploy({ action: 'commit', ...first, pins })).toMatchObject({
-        outcome: 'activated',
-      });
-      const beginLater = { action: 'begin', ...later, ...selected };
-      expect(await deploy({ ...beginLater, expectedServingOrder: 0 })).toEqual({
-        status: 'retryPreparation',
-      });
-      expect(await deploy({ action: 'read' })).toMatchObject({
-        pendingAttemptId: '',
-      });
-      await deploy({ ...beginLater, expectedServingOrder: 1 });
-      const reuse = await deploy({ action: 'commit', ...later, pins });
-      expect(reuse).toMatchObject({
-        outcome: 'reused',
-        servingAttemptId: first.attemptId,
-        servingOrder: 3,
-      });
-      const stale = newAttempt(2);
-      const superseded = await deploy({
-        action: 'inspect',
-        ...stale,
-        ...selected,
-      });
-      expect(superseded).toMatchObject({
-        outcome: 'superseded',
-        servingOrder: 3,
-      });
-      expect(await deploy({ action: 'receipt', ...stale })).toEqual(superseded);
-      expect(await deploy({ action: 'commit', ...first, pins })).toMatchObject({
-        outcome: 'activated',
-        servingOrder: 3,
-      });
-
-      const { versionId, namespaceIds, ...originalScope } = pins[1]!;
-      const admission = await hosted.registerHostedRepo(
-        credential,
-        originalScope,
-        registration,
-        versionId,
-      );
-      expect(admission.result._tag).toBe('Success');
-      const replacement = makeSystemSpec({
-        system: makeSystem({
-          name: 'shopping',
-          aggregates: {},
-          services: {
-            'agent-reservations': {
-              releases: { 1: agentReservationsV1 },
-              agents: { 'service-expiry': serviceExpiryV2 },
-            },
-          },
-        }),
-      });
-      const failed = newAttempt(4);
-      const release = otherRelease;
-      const claim = { writeId: crypto.randomUUID(), revision: 'v1' };
-      const build = { release, buildSha256: 'b'.repeat(64) };
-      const candidate = { spec: replacement, modules: [modules[0], build] };
-      await deploy({ action: 'begin', ...failed, ...candidate });
-      const interruptedReuse = newAttempt(5);
-      await deploy({ action: 'begin', ...interruptedReuse, ...selected });
-      const writeId = crypto.randomUUID();
-      await deploy({
-        action: 'claimWrite',
-        ...interruptedReuse,
-        writeId,
-        release: agentRelease,
-        revision: 'v1',
-      });
-      await deploy({ action: 'rejectWrite', ...interruptedReuse, writeId });
-      await deploy({ action: 'abort', ...interruptedReuse, pins });
-      expect(await deploy({ action: 'resume', ...failed })).toMatchObject({
-        status: 'pending',
-        intent: {
-          attemptId: failed.attemptId,
-          spec: { hash: replacement.hash },
-        },
-      });
-      await deploy({ action: 'claimWrite', ...failed, release, ...claim });
-      const scope = { ...build, installationId: claim.writeId };
-      expect(isAgentWakePaused(state.storage.kv, agentRelease)).toBe(true);
-      await deploy({
-        action: 'rejectLive',
-        ...failed,
-        writeId: claim.writeId,
-        revision: 'v2',
-      });
-      const restored = {
-        ...pins[1],
-        installationId: crypto.randomUUID(),
-        versionId: 'restored',
-      };
-      await expect(
-        deploy({
-          action: 'abort',
-          ...failed,
-          pins: [pins[0], { ...restored, namespaceIds: { Repo: 'wrong' } }],
-        }),
-      ).rejects.toThrow('hosted-deployment-conflict');
-      expect(isAgentWakePaused(state.storage.kv, agentRelease)).toBe(true);
-      await deploy({ action: 'abort', ...failed, pins: [pins[0], restored] });
-      expect(isAgentWakePaused(state.storage.kv, agentRelease)).toBe(false);
-      expect(await deploy({ action: 'receipt', ...failed })).toMatchObject({
-        outcome: 'failed',
-        servingAttemptId: first.attemptId,
-        servingOrder: 3,
-      });
-
-      const change = newAttempt(6);
-      const upgrade = {
-        action: 'commit',
-        pins: [pins[0], { ...scope, versionId: 'v2', namespaceIds }],
-      };
-      initialize.mockResolvedValueOnce(reply('invalid wake deadline'));
-      await deploy({ action: 'begin', ...change, ...candidate });
-      const failure = await deploy({ ...upgrade, ...change });
-      expect(failure).toMatchObject({
-        outcome: 'failed',
-        reason: expect.stringMatching(/service-expiry.*invalid wake deadline/),
-        servingOrder: 3,
-      });
-      expect(await deploy({ action: 'receipt', ...change })).toEqual(failure);
-      expect(await deploy({ ...upgrade, ...change })).toEqual(failure);
-      const interrupted = newAttempt(7);
-      await deploy({ action: 'begin', ...interrupted, ...candidate });
-      initialize.mockRejectedValueOnce(new Error('snapshot interrupted'));
-      await expect(deploy({ ...upgrade, ...interrupted })).rejects.toThrow(
-        'snapshot interrupted',
-      );
-      const next = newAttempt(8);
-      await deploy({ action: 'begin', ...next, ...candidate });
-      expect(await deploy({ ...upgrade, ...next })).toMatchObject({
-        outcome: 'activated',
-        servingOrder: 8,
-        servingAttemptId: next.attemptId,
-      });
-      expect(await deploy({ action: 'receipt', ...interrupted })).toMatchObject(
-        {
-          outcome: 'failed',
-          servingOrder: 8,
-        },
-      );
-      const expectedBinding = { serviceVersion: 1, agentVersion: 2 };
-      expect(initialize.mock.calls.slice(1)).toEqual([
-        [{ expectedBinding, importAttempt: 2 }],
-        [{ expectedBinding, importAttempt: 3 }],
-        [{ expectedBinding, importAttempt: 4 }],
-      ]);
-    });
-  });
-});
 
 it('prints complete escaping invocation failures without changing their values', async () => {
   const output = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1384,6 +1696,57 @@ aggregateTest(
       expect(
         output.mock.calls.map(([message]) => message).join('\n'),
       ).toContain('initialization cleanup failed');
+    });
+  },
+);
+
+/**
+ * 1. Reject activation with a typed payload adapter failure.
+ * 2. Preserve the original timeout for a retryable replay request.
+ */
+aggregateTest(
+  'marks an AggregateVersionRepo construction failure only for a hosted adapter refusal',
+  async () => {
+    const systemId = getInstanceSystemId();
+    const registered = await env.SYSTEM_REPO.getByName(
+      'system',
+    ).registerSystemSpec({
+      spec: makeSystemSpec({ system }),
+    });
+    expect(registered.result._tag).toBe('Success');
+    const repo = env.AGGREGATE_VERSION_REPO.getByName(
+      `avr_${systemId}/acc_refused/account/1`,
+    );
+    await runInDurableObject(repo, async (_, state) => {
+      const hosted = { ...env };
+      Reflect.set(hosted, 'ZEROSPIN_HOSTED_REGISTRATION', {
+        getInstanceSystemId: async () => systemId,
+        registerRepo: async () => ({
+          result: { _tag: 'Success', success: undefined },
+          telemetry: emptyTelemetryBatch(),
+        }),
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(state, 'blockConcurrencyWhile').mockImplementation(callback =>
+        callback(),
+      );
+      const startup = vi.spyOn(AggregateVersionRepo.prototype, 'onRepoStartup');
+      await withEnv(hosted, async () => {
+        // 1. A permanent refusal crosses the activation gate as an exact marker.
+        startup.mockReturnValueOnce(
+          Effect.fail(makeZerospinError('contract-payload-adapter-failed')),
+        );
+        await expect(
+          new AggregateVersionRepo(state, hosted).awaitStartup(),
+        ).rejects.toThrow(new Error('hosted-owner-adapter-refused'));
+        // 2. A timeout retains its retryable cause.
+        startup.mockReturnValueOnce(
+          Effect.fail(makeZerospinError('aggregate-replay-adapter-timeout')),
+        );
+        await expect(
+          new AggregateVersionRepo(state, hosted).awaitStartup(),
+        ).rejects.toThrow('aggregate-replay-adapter-timeout');
+      });
     });
   },
 );
@@ -2196,6 +2559,59 @@ it('rejects mutation when a deployment request reaches an unexpected Worker vers
     mismatch,
   );
   expect((await repo.getAcceptedSystemSpec()).result).toEqual(unbound);
+});
+
+/**
+ * 1. Inspect empty storage and verify no catalog or ledger exists.
+ * 2. Begin the deployment and verify provisioning has now occurred.
+ */
+it('inspects a cold hosted Instance without provisioning storage until begin', async () => {
+  const credential = 'empty-hosted-instance';
+  const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
+  const spec = makeSystemSpec({
+    system: makeSystem({ name: 'shopping', aggregates: {}, services: {} }),
+  });
+  await runInDurableObject(
+    exports.SystemRepo.getByName('system'),
+    async (_, state) => {
+      const { storage } = state;
+      // 1. Cold inspection remains read-only.
+      await storage.deleteAll();
+      const hosted = new SystemRepo(state, routing);
+      const execute = (command: unknown) =>
+        withEnv(routing, () => hosted.hostedDeployment(credential, command));
+      expect(await execute({ action: 'inspect', spec, modules: [] })).toEqual({
+        status: 'inspected',
+        snapshot: {
+          servingOrder: 0,
+          catalogOrder: 0,
+          pins: [],
+          retainedOwners: [],
+        },
+      });
+      const tables = () =>
+        storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name IN ('acceptedSystemSpecs', 'applied_migrations', 'repos')",
+          )
+          .toArray();
+      expect(tables()).toEqual([]);
+      expect(await storage.list()).toEqual(new Map());
+      // 2. Begin can create the catalog and ledger.
+      expect(
+        await execute({
+          action: 'begin',
+          spec,
+          modules: [],
+          attemptId: crypto.randomUUID(),
+          acceptanceOrder: 1,
+          expectedServingOrder: 0,
+          expectedCatalogOrder: 0,
+        }),
+      ).toEqual({ status: 'ready' });
+      expect(tables()).toHaveLength(3);
+    },
+  );
 });
 
 it('inspects a fresh bootstrap without provisioning it before acceptance', async () => {

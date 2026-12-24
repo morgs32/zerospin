@@ -12,8 +12,8 @@ import * as Exit from 'effect/Exit';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
-  getServiceActorVersionChain,
-  getServiceVersionChain,
+  getLocalServiceActorVersionChain,
+  getLocalServiceVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
   makeActorEnrollment,
@@ -106,8 +106,8 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     }),
     actor: this.key,
     ownerRepo: getServiceVersionRepo({ key: this.key }),
-    actorChain: getServiceActorVersionChain({ key: this.key }),
-    versionChain: getServiceVersionChain({ key: this.key }),
+    actorChain: getLocalServiceActorVersionChain({ key: this.key }),
+    versionChain: getLocalServiceVersionChain({ key: this.key }),
   });
 
   getInitializationStatus(): Promise<

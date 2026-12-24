@@ -188,6 +188,12 @@
       "import": "./src/ServiceVersionRepo/serviceVersionRepoName.ts",
       "default": "./src/ServiceVersionRepo/serviceVersionRepoName.ts"
     },
+    "./ownerOperations/ownerReleaseWorkerBindings": {
+      "types": "./dist/ownerOperations/ownerReleaseWorkerBindings.d.ts",
+      "workerd": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",
+      "import": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",
+      "default": "./src/ownerOperations/ownerReleaseWorkerBindings.ts"
+    },
     "./ownerOperations/ownerOperationSchema": {
       "types": "./dist/ownerOperations/ownerOperationSchema.d.ts",
       "workerd": "./src/ownerOperations/ownerOperationSchema.ts",
@@ -470,6 +476,12 @@
       "import": "./src/agentRepo/agentMaterializedTables.ts",
       "default": "./src/agentRepo/agentMaterializedTables.ts"
     },
+    "./agentRepo/agentRepoBindings": {
+      "types": "./dist/agentRepo/agentRepoBindings.d.ts",
+      "workerd": "./src/agentRepo/agentRepoBindings.ts",
+      "import": "./src/agentRepo/agentRepoBindings.ts",
+      "default": "./src/agentRepo/agentRepoBindings.ts"
+    },
     "./agentRepo/agentRepoDbConfig": {
       "types": "./dist/agentRepo/agentRepoDbConfig.d.ts",
       "workerd": "./src/agentRepo/agentRepoDbConfig.ts",
@@ -669,12 +681,6 @@
       "workerd": "./src/ServiceVersionRepo/getServiceVersionRepo.ts",
       "import": "./src/ServiceVersionRepo/getServiceVersionRepo.ts",
       "default": "./src/ServiceVersionRepo/getServiceVersionRepo.ts"
-    },
-    "./projection/AgentProjectionReceiver": {
-      "types": "./dist/projection/AgentProjectionReceiver.d.ts",
-      "workerd": "./src/projection/AgentProjectionReceiver.ts",
-      "import": "./src/projection/AgentProjectionReceiver.ts",
-      "default": "./src/projection/AgentProjectionReceiver.ts"
     },
     "./resourceBranch/ImportedActorEnrollment": {
       "types": "./dist/resourceBranch/ImportedActorEnrollment.d.ts",

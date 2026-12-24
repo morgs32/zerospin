@@ -46,12 +46,9 @@ export const readAggregateBranchPage = Effect.fn(
         return Effect.fail(error);
       }
       // An omitted predecessor no longer receives pushes. Its branch can still pull the pinned floor.
-      return Effect.promise(async () => {
-        using subscriber = await predecessor.replayCommandsFanoutSubscriber(
-          props.key,
-        );
-        return await subscriber.catchup(pendingBranchFloor);
-      }).pipe(Effect.flatMap(readRpcEnvelope), Effect.andThen(readPage));
+      return Effect.promise(() =>
+        predecessor.catchupCommands(pendingBranchFloor),
+      ).pipe(Effect.flatMap(readRpcEnvelope), Effect.andThen(readPage));
     }),
   );
 });

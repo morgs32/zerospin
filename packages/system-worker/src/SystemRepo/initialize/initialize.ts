@@ -2,7 +2,7 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
-import { makeFn } from '@zerospin/logger';
+import { makeFn, type IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { isEqual, mapValues } from 'es-toolkit';
@@ -36,6 +36,32 @@ const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
   },
 );
 
+// The activation gate rejects before RPC dispatch. A disconnect or any
+// unclassified startup error leaves the exact same hosted attempt resumable.
+const awaitOwnerStartup = Effect.fn('SystemRepo.awaitOwnerStartup')(
+  function* (props: {
+    repo: { awaitStartup(): Promise<IRpcEnvelope<void, never>> };
+    release: string;
+  }) {
+    const { repo, release } = props;
+    yield* Effect.promise(() => repo.awaitStartup()).pipe(
+      Effect.catchDefect(error =>
+        env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY &&
+        error instanceof Error &&
+        error.message === 'hosted-owner-adapter-refused'
+          ? Effect.fail(
+              makeZerospinError({
+                code: 'hosted-owner-adapter-refused',
+                message: `Cannot initialize ${release}. Historical command adaptation failed.`,
+              }),
+            )
+          : Effect.die(error),
+      ),
+      Effect.flatMap(readRpcEnvelope),
+    );
+  },
+);
+
 /** Each existing Aggregate has its own enrollment checkpoint and materialized history. */
 const initializeHostedAggregates = Effect.fn(
   'SystemRepo.initializeHostedAggregates',
@@ -61,9 +87,10 @@ const initializeHostedAggregates = Effect.fn(
                 const repo = yield* getAggregateVersionRepo({
                   key: { ...key, aggregateVersion: release.version },
                 });
-                yield* Effect.promise(() => repo.awaitStartup()).pipe(
-                  Effect.flatMap(readRpcEnvelope),
-                );
+                yield* awaitOwnerStartup({
+                  repo,
+                  release: `Aggregate ${aggregateName}@${release.version}`,
+                });
               }
             }),
           { concurrency: 8, discard: true },
@@ -103,7 +130,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
       );
 
     // 2 — A self-hosted Chain reads its static declaration at startup. Hosted
-    // replies must match both the attempt and its acceptance order.
+    // replies must match the catalog commit and the deploying attempt.
     for (const { serviceName } of services) {
       const chain = yield* getServiceChain({ key: { systemId, serviceName } });
       if (!hosted) {
@@ -112,7 +139,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
         );
         continue;
       }
-      const { acceptanceOrder, attemptId } = hosted;
+      const { acceptanceOrder, attemptId, catalogOrder } = hosted;
       const releases = Object.values(
         system.services[serviceName]?.releases ?? {},
       ).map(({ version, branchFrom, rebuildFrom }) => ({
@@ -122,12 +149,14 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
       }));
       const applied = yield* Effect.promise(() =>
         chain.enrollServiceReleases({
+          catalogOrder,
           acceptanceOrder,
           attemptId,
           releases,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
       if (
+        applied.catalogOrder !== catalogOrder ||
         applied.acceptanceOrder !== acceptanceOrder ||
         applied.attemptId !== attemptId
       ) {
@@ -142,9 +171,10 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
         const repo = yield* getServiceVersionRepo({
           key: { systemId, serviceName, serviceVersion },
         });
-        yield* Effect.promise(() => repo.awaitStartup()).pipe(
-          Effect.flatMap(readRpcEnvelope),
-        );
+        yield* awaitOwnerStartup({
+          repo,
+          release: `Service ${serviceName}@${serviceVersion}`,
+        });
       }
     }
   },
@@ -211,10 +241,9 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
         if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
           return yield* makeZerospinError('system-spec-not-accepted');
         }
-        const { acceptanceOrder, attemptId } = hosted;
         pending = {
           hash: system.hash,
-          hosted: { acceptanceOrder, attemptId, owners: null },
+          hosted: { ...hosted, owners: null },
         };
         kv.put(PENDING_OWNER_INITIALIZATION, pending);
       }
@@ -240,6 +269,16 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     }
     return failures;
   },
+  effect =>
+    effect.pipe(
+      Effect.catchIf(
+        error =>
+          error._tag === 'ZerospinError' &&
+          error.code === 'hosted-owner-adapter-refused',
+        // Keep the failed owner's watermark for the next deployment.
+        error => Effect.succeed([error.message]),
+      ),
+    ),
 );
 
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {

@@ -1,6 +1,5 @@
 import type { ICommandContinuationInput } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
-  getOwnerReleaseBindingName,
   RUN_OWNER_OPERATION_PATH,
   type IOwnerRelease,
 } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -9,12 +8,8 @@ import { deserialize, serialize } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import {
-  acquireHostedOwner,
-  finishOwnerCall,
-  isOwnerReleaseFetcher,
-} from './hostedInstanceRouting.js';
 import { CommandContinuationResponseSchema } from './ownerOperationSchema.js';
+import { ownerReleaseFetch } from './ownerReleaseFetch.js';
 
 export type ICommandContinuationCall<E, R> = {
   env: object;
@@ -29,13 +24,8 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
   props: ICommandContinuationCall<E, R>,
 ) {
   const { env, release, request, local } = props;
-  const name = getOwnerReleaseBindingName(release);
-  const hosted: unknown =
-    'serviceName' in release
-      ? Reflect.get(env, 'ZEROSPIN_HOSTED_SERVICE_DISPATCH')
-      : undefined;
-  const routed = yield* acquireHostedOwner(release);
-  const binding: unknown = routed ?? hosted ?? Reflect.get(env, name);
+  const headers = new Headers();
+  const binding = ownerReleaseFetch(env, release, headers);
   const localRepoBinding =
     'aggregateName' in release
       ? 'AGGREGATE_VERSION_REPO'
@@ -45,23 +35,15 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
     props.executionBuildId === undefined &&
     Reflect.get(env, localRepoBinding) !== undefined
   ) {
-    return local;
+    return yield* local;
   }
-  if (!isOwnerReleaseFetcher(binding)) {
+  if (!binding) {
     return yield* makeZerospinError('owner-operation-binding-unavailable');
   }
   const call = Effect.tryPromise({
     try: async signal => {
-      const headers = new Headers();
       if (props.executionBuildId !== undefined) {
         headers.set('X-Zerospin-Execution-Build', props.executionBuildId);
-      }
-      if (hosted && 'serviceName' in release) {
-        headers.set('X-Zerospin-Service-Name', release.serviceName);
-        headers.set(
-          'X-Zerospin-Service-Version',
-          String(release.serviceVersion),
-        );
       }
       const result: Response = await binding.fetch(
         new Request(
@@ -69,7 +51,7 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
           {
             method: 'POST',
             body: serialize(request),
-            signal: routed ? null : signal,
+            signal,
             headers,
           },
         ),
@@ -100,5 +82,5 @@ export const callOwnerRelease = Effect.fn('callOwnerRelease')(function* <E, R>(
       prefix: 'Invalid owner operation response',
     }),
   );
-  return Effect.succeed(decoded);
-}, finishOwnerCall);
+  return decoded;
+});

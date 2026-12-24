@@ -206,11 +206,13 @@ it('rejects an extension whose destination retires between deployment preflight 
   });
 });
 
-it('keeps a pending hosted cutover’s dependencies executable and rejects a retired dependency before cutover', async () => {
+/**
+ * 1. Activate a hosted baseline with an exact pin for every Worker.
+ * 2. Keep the dependency executable during preparation, then fail the upload.
+ * 3. Retire the dependency and reject a new inspection without writing a receipt.
+ */
+it('keeps pending hosted dependencies executable and rejects a retired dependency before acceptance', async () => {
   const catalog = exports.SystemRepo.getByName('system');
-  expect(
-    (await catalog.registerSystemSpec({ spec: original })).result._tag,
-  ).toBe('Success');
   const modules = getHostedReleases(withBookings).map(release => ({
     release,
     buildSha256: 'a'.repeat(64),
@@ -225,40 +227,72 @@ it('keeps a pending hosted cutover’s dependencies executable and rejects a ret
         commitWithRecovery: async persist => persist(),
         awaitReadiness: async () => [],
       });
-    const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+    // 1. Exercise the same catalog and pin transaction as a hosted deployment.
+    const baseline = { attemptId: crypto.randomUUID(), acceptanceOrder: 1 };
+    const installed = getHostedReleases(original).map(release => ({
+      release,
+      buildSha256: 'a'.repeat(64),
+    }));
+    expect(
+      await execute({
+        action: 'begin',
+        ...baseline,
+        expectedServingOrder: 0,
+        expectedCatalogOrder: 0,
+        spec: original,
+        modules: installed,
+      }),
+    ).toEqual({ status: 'ready' });
+    const pins = installed.map((module, index) => ({
+      ...module,
+      installationId: crypto.randomUUID(),
+      versionId: 'worker-' + index,
+      namespaceIds: { Repo: 'namespace-' + index },
+    }));
+    expect(
+      await execute({ action: 'commit', ...baseline, pins }),
+    ).toMatchObject({
+      outcome: 'activated',
+      servingOrder: 1,
+    });
+
+    // 2. An unfinished addition protects its dependency until the upload fails.
+    const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     const candidate = { spec: withBookings, modules };
     expect(
-      await execute({ ...attempt, action: 'begin', ...candidate }),
+      await execute({
+        ...attempt,
+        action: 'begin',
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+        ...candidate,
+      }),
     ).toEqual({ status: 'ready' });
     expect((await instance.retireRelease(reservations)).result).toEqual(
       blockedByBooking,
     );
-    const writeId = crypto.randomUUID();
     await execute({
       ...attempt,
-      action: 'claimWrite',
-      writeId,
-      revision: null,
-      release: bookings,
+      action: 'fail',
+      reason: 'Provider rejected the upload.',
     });
-    await execute({ ...attempt, action: 'rejectWrite', writeId });
-    await execute({ ...attempt, action: 'abort', pins: [] });
+    // 3. Retirement makes a retry incompatible at read-only inspection.
     expect((await instance.retireRelease(reservations)).result).toMatchObject({
       success: { status: 'retired' },
     });
-    const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+    const retry = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
     const before = await execute({ action: 'read' });
     const failure = await execute({
-      ...retry,
       action: 'inspect',
       ...candidate,
     });
     expect(failure).toMatchObject({
-      status: 'complete',
-      outcome: 'failed',
+      status: 'incompatible',
       reason: expect.stringMatching(/requires retired Service reservations@1/),
     });
-    expect(await execute({ ...retry, action: 'receipt' })).toEqual(failure);
+    expect(await execute({ ...retry, action: 'receipt' })).toEqual({
+      status: 'pending',
+    });
     expect(await execute({ action: 'read' })).toEqual(before);
   });
 });
@@ -483,36 +517,39 @@ it.each([
       const before = await execute({ action: 'read' });
       const inspection = await execute({
         action: 'inspect',
-        ...attempt,
         ...candidate,
       });
       expect(inspection).toMatchObject({
-        outcome: 'failed',
+        status: 'incompatible',
         reason: expect.stringContaining('dispatcher'),
       });
-      expect(await execute({ action: 'receipt', ...attempt })).toEqual(
-        inspection,
-      );
-      expect(await execute({ action: 'acknowledge', ...attempt })).toEqual(
-        inspection,
-      );
+      expect(await execute({ action: 'receipt', ...attempt })).toEqual({
+        status: 'pending',
+      });
       expect(await execute({ action: 'read' })).toEqual(before);
 
       const pending = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
       expect(
         await execute({
           action: 'begin',
+          expectedServingOrder: 0,
+          expectedCatalogOrder: 0,
           ...pending,
           spec: empty,
           modules: [],
         }),
       ).toEqual({ status: 'ready' });
       await expect(
-        execute({ action: 'begin', recover: true, ...pending, ...candidate }),
+        execute({
+          action: 'begin',
+          expectedServingOrder: 0,
+          expectedCatalogOrder: 0,
+          ...pending,
+          ...candidate,
+        }),
       ).rejects.toThrow('hosted-deployment-conflict');
-      expect(await execute({ action: 'resume', ...pending })).toMatchObject({
+      expect(await execute({ action: 'receipt', ...pending })).toMatchObject({
         status: 'pending',
-        intent: { spec: empty },
       });
       const error = await Effect.runPromise(
         Effect.flip(registerSystemSpecTx(repo.db, state.storage.kv, prepared)),

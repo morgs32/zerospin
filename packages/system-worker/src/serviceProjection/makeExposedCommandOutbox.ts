@@ -14,7 +14,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { ServiceActorVersionChains } from '../repoServices/ServiceActorVersionChains.js';
+import { getLocalServiceActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { ServiceProjectionReposLive } from '../repoServices/ServiceProjectionReposLive.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
 import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
@@ -76,7 +76,7 @@ export function makeExposedCommandOutbox<R>(props: {
       IZerospinError
     > =>
       Effect.gen(function* () {
-        const chain = yield* (yield* ServiceActorVersionChains).getRepo({
+        const chain = yield* getLocalServiceActorVersionChain({
           key,
         });
         return {

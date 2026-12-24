@@ -29,7 +29,6 @@ import {
   resolveAdmissionGrant,
 } from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
-import { acquireHostedOwner } from './hostedInstanceRouting.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
@@ -151,10 +150,10 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
             agentVersion: command.agentVersion,
           })
         : yield* getEmittingSystemSpec(release);
-    const hosted = yield* acquireHostedOwner(release);
+    const hosted = env.ZEROSPIN_HOSTED_INSTANCE_ROUTING;
     const worker = hosted ?? env[getOwnerReleaseBindingName(release)];
     const serviceWorker = env.ZEROSPIN_HOSTED_SERVICE_DISPATCH ?? worker;
-    // A staged executor can already answer RPC while its release is still unpublished.
+    // Check the grant against the accepted SystemSpec before calling the owner Worker.
     if (
       command.kind === 'agent' ||
       hosted ||
@@ -212,5 +211,4 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
     yield* readRpcEnvelope(result);
     return registered;
   },
-  Effect.scoped,
 );
