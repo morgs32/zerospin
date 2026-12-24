@@ -108,11 +108,6 @@ export const openServiceSessionReplica = Effect.fn('openServiceSessionReplica')(
               session.store.getState().nodeState?.blockedWork === false &&
               session.store.getState().nodeState?.authentication !==
                 'signed-out',
-            originating: command =>
-              originatingCommands.set(
-                sessionSubmissionKey(command),
-                command.commandName,
-              ),
           });
     let receiver: IServiceReplicaReceiver<D>;
     const prepareCommand = (

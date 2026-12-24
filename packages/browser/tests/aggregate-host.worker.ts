@@ -4,6 +4,7 @@ import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
 
 import {
+  counterFinalization,
   definition,
   installAggregateRecoveryBackend,
   installHandoffBarriers,
@@ -102,7 +103,7 @@ if (
   makeSharedWorker({ sessionDefinition: standaloneDefinition, sqliteWasmUrl });
 } else {
   installHandoffBarriers<IAggregateNodeStream>(AggregateNode.prototype);
-  installAggregateRecoveryBackend(scenario.has('finalize'));
+  installAggregateRecoveryBackend(counterFinalization(scenario));
   makeSharedWorker({
     sessionDefinition: definition,
     sqliteWasmUrl,

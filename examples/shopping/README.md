@@ -43,6 +43,18 @@ On each GET to `/reservations/<reservationId>/status`, Shopping calls Clerk’s 
 
 Shopping handles Clerk handshake redirects and returns a signed-out top-level viewer to the sign-in page with the validated reservation path. An anonymous inline request returns 401 after any handshake. Responses use `private, no-store`. Only Clerk manages login cookies.
 
+## Verify promotion expiry
+
+Run `pnpm nx run zerospin:test -- examples/shopping/tests/promotion.spec.ts`
+from the workspace root. The [reservations Agent](src/zerospin/agents/reservationsAgentV1.ts)
+schedules expiry from committed holds. The [Promotion contract](src/zerospin/services/promotion/ExpireReservationV1.ts)
+reads the reservation again at execution. The tests advance the clock beyond
+ten minutes and check that a late command releases an eligible hold once.
+To simulate delayed delivery, they commit a purchase or release the hold,
+advance past the deadline, then push the original `{ resourceId, dueAt }`
+through the System harness. The Promotion contract refuses the command
+and leaves the newer state intact.
+
 ## Promotion during checkout
 
 For a purchase with a selected reservation, `user` records a `commitPromotion` command to `promotion@1` alongside the validated quote. AggregateChain retries that same command ID if a delivery reply is lost. Both finalized execution outcomes continue through `applyPromotionCommitment`. A matching commitment can start payment, while execution failure refuses the matching preparing purchase and releases its reservation. A terminal admission refusal is logged separately and produces no checkout continuation. The read-only reservation status panel observes these changes independently. [Quote program](src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) · [Commitment continuation](src/zerospin/aggregates/user/contracts/applyPromotionCommitmentV1.ts) · [Command operation authoring guide](../../docs/content/guides/server-and-external-work.md#send-an-ordinary-command-to-another-release)
@@ -70,8 +82,7 @@ Build the workspace CLI with `pnpm nx run @zerospin/cli:lib`, then switch to
 selects the latest registered `user` release. The shopper session and the cart
 command below address that release. All three releases use the same
 cart models. `user@2` branches from `user@1`, and `user@3` rebuilds from
-`user@2`. The `purchases@2` Agent binds `user@1`, which declares its
-`createTrackingLabel` and `updateTrackingInfo` grants.
+`user@2`.
 
 1. Start with a development history that has no commands for
    `user_release_demo`. Set `latestUserRelease` to `1` and start the backend

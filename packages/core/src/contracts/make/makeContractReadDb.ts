@@ -1,12 +1,11 @@
 import { makeZerospinError } from '@zerospin/error';
 import { isAttributeDescriptor, PrimitiveKind } from '@zerospin/shapes';
-import type { AnyRelation } from 'drizzle-orm';
 import type { BuildQueryResult, DBQueryConfig } from 'drizzle-orm/relations';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import type { IDb, IDrizzleRelationsFromModels } from '../../drizzle/types.ts';
+import type { IDb, IProjectedRelations } from '../../drizzle/types.ts';
 import type { IPredicateDependencies } from '../../models/reads/predicateDependencies.ts';
 import type { IAnyModels, IModel } from '../../models/types.ts';
 import {
@@ -16,29 +15,11 @@ import {
 } from '../readProjection.ts';
 import { RowNotFound } from '../RowNotFound.ts';
 
-type IContractReadRelations<
-  M extends IReadModels,
-  R extends IDrizzleRelationsFromModels<M> = IDrizzleRelationsFromModels<M>,
-> = {
-  [K in keyof R]: Omit<R[K], 'relations'> & {
-    relations: {
-      [N in keyof R[K]['relations'] as R[K]['relations'][N] extends {
-        targetTableName: infer T;
-      }
-        ? [T] extends [never]
-          ? never
-          : T extends keyof M
-            ? N
-            : never
-        : never]: Extract<R[K]['relations'][N], AnyRelation>;
-    };
-  };
-};
 type IScopedRelation<
   M extends IReadModels,
   K extends keyof M & string,
-  N extends keyof IContractReadRelations<M>[K]['relations'],
-> = IContractReadRelations<M>[K]['relations'][N] extends {
+  N extends keyof IProjectedRelations<M>[K]['relations'],
+> = IProjectedRelations<M>[K]['relations'][N] extends {
   targetTableName: infer T;
 }
   ? T & keyof M & string
@@ -68,7 +49,7 @@ type IObjectWhere<M extends IReadModels, K extends keyof M & string> = {
   OR?: IObjectWhere<M, K>[];
   NOT?: IObjectWhere<M, K>;
 } & {
-  [N in keyof IContractReadRelations<M>[K]['relations']]?:
+  [N in keyof IProjectedRelations<M>[K]['relations']]?:
     | boolean
     | IObjectWhere<M, IScopedRelation<M, K, N>>;
 };
@@ -77,11 +58,7 @@ export type IContractReadOptions<
   K extends keyof M & string,
 > = Partial<
   Omit<
-    DBQueryConfig<
-      'many',
-      IContractReadRelations<M>,
-      IContractReadRelations<M>[K]
-    >,
+    DBQueryConfig<'many', IProjectedRelations<M>, IProjectedRelations<M>[K]>,
     'where' | 'with' | 'extras' | 'orderBy' | 'limit' | 'offset'
   >
 > & {
@@ -92,15 +69,15 @@ export type IContractReadOptions<
   orderBy?: Exclude<
     DBQueryConfig<
       'many',
-      IContractReadRelations<M>,
-      IContractReadRelations<M>[K]
+      IProjectedRelations<M>,
+      IProjectedRelations<M>[K]
     >['orderBy'],
     (...args: never[]) => unknown
   >;
-  with?: keyof IContractReadRelations<M>[K]['relations'] extends never
+  with?: keyof IProjectedRelations<M>[K]['relations'] extends never
     ? never
     : {
-        [N in keyof IContractReadRelations<M>[K]['relations']]?:
+        [N in keyof IProjectedRelations<M>[K]['relations']]?:
           | boolean
           | IContractReadOptions<M, IScopedRelation<M, K, N>>;
       };
@@ -126,7 +103,7 @@ type IExactWhere<M extends IReadModels, K extends keyof M & string, Q> = {
         : Q[N]
       : N extends 'NOT'
         ? IExactWhere<M, K, Q[N]>
-        : N extends keyof IContractReadRelations<M>[K]['relations']
+        : N extends keyof IProjectedRelations<M>[K]['relations']
           ? Q[N] extends boolean
             ? Q[N]
             : IExactWhere<M, IScopedRelation<M, K, N>, Q[N]>
@@ -143,7 +120,7 @@ export type IExactContractReadOptions<
       ? IExactWhere<M, K, Q[N]>
       : N extends 'with'
         ? {
-            [R in keyof Q[N]]: R extends keyof IContractReadRelations<M>[K]['relations']
+            [R in keyof Q[N]]: R extends keyof IProjectedRelations<M>[K]['relations']
               ? Q[N][R] extends boolean
                 ? Q[N][R]
                 : IExactContractReadOptions<
@@ -166,11 +143,7 @@ export type IContractReadResult<
   M extends IReadModels,
   K extends keyof M & string,
   Q extends Record<string, unknown>,
-> = BuildQueryResult<
-  IContractReadRelations<M>,
-  IContractReadRelations<M>[K],
-  Q
->;
+> = BuildQueryResult<IProjectedRelations<M>, IProjectedRelations<M>[K], Q>;
 
 type IFindResults<ROW> = {
   first: Effect.Effect<ROW | undefined>;

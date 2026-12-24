@@ -73,6 +73,26 @@ describe('connected Native storage', () => {
       },
     },
     {
+      name: 'same-version replica enforcing savedPosition.gameId',
+      inspected: ['nodeName', 'replicaName'],
+      file: 'replica',
+      fault: [
+        sql`DROP TABLE savedPosition`,
+        sql`CREATE TABLE savedPosition (
+          id TEXT PRIMARY KEY NOT NULL,
+          createdAt INTEGER NOT NULL,
+          updatedAt INTEGER NOT NULL,
+          gameId TEXT NOT NULL REFERENCES game(id),
+          content TEXT NOT NULL
+        )`,
+        sql`CREATE INDEX node_reference_savedPosition_gameId ON savedPosition(gameId)`,
+      ],
+      failure: {
+        code: incompatibleReplica,
+        message: expect.stringContaining('foreign keys differ'),
+      },
+    },
+    {
       name: 'missing Session metadata',
       file: 'replica',
       fault: sql`DELETE FROM sessionMetadata`,
@@ -97,7 +117,9 @@ describe('connected Native storage', () => {
     if ('replicaOnly' in row) {
       native.present.delete(nodeName);
     }
-    await native[row.file].run(row.fault);
+    for (const statement of [row.fault].flat()) {
+      await native[row.file].run(statement);
+    }
     const read = () =>
       Promise.all([
         native.node.all(sql`SELECT * FROM commands`),

@@ -71,7 +71,7 @@ export const updateCartItemQuantityV1 = sdk.makeAggregateContractRelease(
         where: { id: { eq: payload.cartItemId } },
         with: { cart: { with: { checkoutPurchase: true } } },
       });
-      if (!item) {
+      if (!item?.cart) {
         return yield* failures.unavailable.make({
           message: 'Cart item not found.',
         });

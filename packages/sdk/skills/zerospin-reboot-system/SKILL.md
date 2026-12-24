@@ -34,7 +34,7 @@ and load `pnpm exec intent load @zerospin/sdk#zerospin-parallel-models`.
    Browser and external storage have separate lifecycles.
 3. Compose the intended initial Aggregate and Service releases with their
    models, contracts, Actors, Agents, external implementations and seed behavior.
-   Align browser sessions, System API callers, Agent Nodes and command
+   Align browser sessions, System API callers, AgentRepos and command
    destinations with the new System identity and exact release bindings. Use
    command execution or replay for model changes after seed.
 4. Follow the [System registry rule](../zerospin-parallel-models/SKILL.md#system-registry-changes).

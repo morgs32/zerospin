@@ -1,4 +1,5 @@
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
+import { AggregateNodeStorage } from '@zerospin/core/AggregateNode/AggregateNodeStorage';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
@@ -280,7 +281,7 @@ export function makeAggregateWorkerRuntime(props: {
         // Recovery validates the snapshot before replacing storage. Reserve
         // the same fresh producer for registration and installation.
         const registeredNodeId =
-          nodeId ?? newNodeId ?? (await AggregateNode.makeNodeId());
+          nodeId ?? newNodeId ?? (await AggregateNodeStorage.makeNodeId());
         const snapshot = await awaitConnectionStep(
           aggregateNodeNetwork(request, admission, claims).snapshot(
             registeredNodeId,

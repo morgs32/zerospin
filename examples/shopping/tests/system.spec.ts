@@ -5,7 +5,6 @@ import {
   executeAggregateSessionCommand,
   makeSystemHarness,
 } from '@zerospin/sdk/testing';
-import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -760,12 +759,13 @@ describe('Shopping Product creation', () => {
           },
         });
         const readProducts = harness.systemApi.executeServiceQuery(products);
-        const failure = 'UNIQUE constraint failed: product.id';
         const initial = yield* Effect.exit(runSeeds);
-        if (!Exit.isFailure(initial)) {
-          expect.fail('Expected a duplicate Product');
-        }
-        expect(Cause.pretty(initial.cause)).toContain(failure);
+        expect(Exit.findErrorOption(initial)).toMatchObject({
+          value: {
+            code: 'operation-unique-conflict',
+            extra: { modelName: 'product', resourceId: 'prd_seed-3' },
+          },
+        });
         const rows = yield* readProducts;
         expect(rows.map(row => row.id).sort()).toEqual([
           'prd_seed-1',
@@ -776,8 +776,12 @@ describe('Shopping Product creation', () => {
           'Existing',
         );
         const retry = yield* Effect.exit(runSeeds);
-        if (!Exit.isFailure(retry)) expect.fail('Expected a duplicate Product');
-        expect(Cause.pretty(retry.cause)).toContain(failure);
+        expect(Exit.findErrorOption(retry)).toMatchObject({
+          value: {
+            code: 'operation-unique-conflict',
+            extra: { modelName: 'product', resourceId: 'prd_seed-1' },
+          },
+        });
         expect(yield* readProducts).toEqual(rows);
       }),
   );

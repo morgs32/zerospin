@@ -60,18 +60,22 @@ export function makeRepoAlarms<SERVICES>(
     }
   });
 
-  const reconcile = Effect.fn('RepoAlarms.reconcile')(
-    function* () {
+  const reconcile = Effect.fn('RepoAlarms.reconcile')((
+    props: { preserveEarlier: boolean } = { preserveEarlier: true },
+  ) => {
+    const { preserveEarlier } = props;
+    return Effect.gen(function* () {
       const prior = yield* protect(!running && retryAt <= Date.now());
-      yield* schedule(true, prior);
-    },
-    Effect.tapCause(() =>
-      Effect.sync(() => {
-        retryAt = Date.now() + 1_000;
-      }),
-    ),
-    scheduling.withPermits(1),
-  );
+      yield* schedule(preserveEarlier, prior);
+    }).pipe(
+      Effect.tapCause(() =>
+        Effect.sync(() => {
+          retryAt = Date.now() + 1_000;
+        }),
+      ),
+      scheduling.withPermits(1),
+    );
+  });
 
   // Producers arm and commit under the same permit used to retire an idle alarm.
   const commitWithRecovery = <A, E, R>(transaction: Effect.Effect<A, E, R>) =>

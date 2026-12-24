@@ -32,6 +32,22 @@ function collectVersionedFacts(spec: ISystemSpec) {
       };
       collectVersions(owner.modelVersions, 'model');
       collectVersions(owner.contractVersions, 'contract');
+      // The resource belongs to the name even when the two snapshots
+      // have no version in common. Null records an ordinary lineage.
+      mapValues(owner.contractVersions, (versions, commandName) => {
+        const [contract] = Object.values(versions);
+        if (contract !== undefined) {
+          facts.set(
+            JSON.stringify([
+              namespace,
+              ownerName,
+              'agentResource',
+              commandName,
+            ]),
+            contract.agentResource ?? null,
+          );
+        }
+      });
       collectVersions(owner.actorVersions, 'actor');
       collectVersions(owner.agentVersions, 'agent');
       mapValues(owner.releases, (release, version) => {

@@ -25,9 +25,11 @@ export const agentReservationsV2 = makeServiceRelease(
     system: {
       performReservationWork: performReservationWorkV1,
       changeServiceReservation: changeServiceReservationV1,
-      expireServiceReservation: expireServiceReservationV1,
     },
     external: { recordReservationWork: recordReservationWorkV1 },
-    contracts: { recordReservationObservation },
+    contracts: {
+      recordReservationObservation,
+      expireServiceReservation: expireServiceReservationV1,
+    },
   },
 );

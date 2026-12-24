@@ -34,11 +34,13 @@ export async function acceptAggregateOriginalTx(props: {
   command: IAggregateNodeCommand;
   release: IContractRelease | undefined;
   blockedWork(): boolean;
-  expectedNodeId?: string;
-  standalone?: {
-    storageKey: string;
-    validate(command: IAggregateNodeCommand): Promise<void>;
-  };
+  expectedNodeId?: string | undefined;
+  standalone?:
+    | undefined
+    | {
+        storageKey: string;
+        validate(command: IAggregateNodeCommand): Promise<void>;
+      };
 }) {
   const nodeTables = props.nodeTables ?? aggregateNodeTables;
   const aggregateNodeCommands = nodeTables.commands;

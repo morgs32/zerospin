@@ -110,7 +110,8 @@ export function makeServiceContractRelease<
         CLAIMS,
         GUARD_REQUIREMENTS,
         { aggregateId?: never },
-        OPERATIONS
+        OPERATIONS,
+        undefined
       > & { readonly external?: never }
     > &
       ([CLAIMS] extends [never]

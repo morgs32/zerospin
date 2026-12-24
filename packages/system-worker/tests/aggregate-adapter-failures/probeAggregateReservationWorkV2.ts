@@ -18,7 +18,7 @@ export const recordVersionedAggregateProbe = makeAggregateContractRelease(
   },
 );
 
-const probeAggregateReservationWorkDefinitionV2 =
+export const probeAggregateReservationWorkDefinitionV2 =
   defineAggregateExternalContract({
     name: 'probeAggregateReservationWork',
     version: 2,

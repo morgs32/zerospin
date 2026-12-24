@@ -178,14 +178,91 @@ test('only the frozen tab recaptures on overflow and a later gap', async () => {
 
 for (const domain of ['Aggregate', 'Service']) {
   /*
+   * 1. Hold the writer's handoff and optionally close its Session.
+   * 2. Recover the original in a peer and install the refusal before retrying.
+   * 3. Check retention and the reports from each Session independently.
+   */
+  for (const lifetime of ['live', 'closed']) {
+    test(`${domain} recovers a conflict with a ${lifetime} originating Session`, async () => {
+      const open = `open${domain}Edits`;
+      await using writer = await openHostPage();
+      await using peer = await openHostPage();
+      const prepared = await writer.evaluate(
+        `driver.${open}("conflict").then(edits=>{globalThis.edits=edits;return edits.prepared})`,
+      );
+
+      // 1 — Only the peer can deliver the original while the writer waits.
+      expect(
+        await writer.evaluate(
+          'edits.stage({session:edits.session,contractName:"createCounter",payload:{}}).success.stagingOutcome.result',
+        ),
+      ).toBe(1);
+      await writer.evaluate('edits.wait("held")');
+      expect(await writer.evaluate('edits.read()')).toMatchObject({
+        amount: 1,
+        journal: [1],
+        positions: [[null, null]],
+        handoffs: [1],
+      });
+      if (lifetime === 'closed') {
+        await writer.evaluate('edits.session.dispose()');
+      }
+
+      // 2 — Both live views must install the resolution before the delayed retry.
+      await peer.evaluate(
+        `driver.${open}("conflict",${JSON.stringify(prepared)}).then(edits=>{globalThis.edits=edits;return edits.install()})`,
+      );
+      await peer.evaluate('edits.wait("recoveryResolved")');
+      if (lifetime === 'live') {
+        await writer.evaluate('edits.wait("originResolved")');
+        await writer.evaluate('edits.release("return")');
+        expect(await writer.evaluate('edits.read()')).toMatchObject({
+          status: 'ready',
+          amount: null,
+          journal: [],
+          uncertainHandoffs: 0,
+          positions: [[1, 1]],
+        });
+      }
+      expect(await peer.evaluate('edits.read()')).toMatchObject({
+        status: 'ready',
+        amount: null,
+        handoffs: [1],
+        journal: [],
+        positions: [],
+        uncertainHandoffs: 0,
+      });
+      // 3 — Read the two durable entries under the producer lease.
+      await writer.evaluate('edits.close()');
+      await peer.evaluate('edits.close()');
+      expect(
+        await peer.evaluate(
+          `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`,
+        ),
+      ).toEqual([
+        [1, 1], // One retained original.
+        [2, null], // Its final, with no second push.
+      ]);
+      expect(await writer.evaluate('edits.failures')).toEqual(
+        lifetime === 'live' ? ['operation-unique-conflict'] : [],
+      );
+      expect(await peer.evaluate('edits.failures')).toEqual([]);
+    }, 45_000);
+  }
+
+  /*
    * 1. Hold the first transport after retention and stage a second edit.
    * 2. Recover that edit in a peer and install its allocation in the writer.
-   * 3. Force a gap on the writer and check both positions after recapture.
+   * 3. Stage in the peer and force a gap on the writer.
+   * 4. Reopen offline after both Sessions close and verify each retained edit once.
    */
-  test(`${domain} keeps the writer's allocations through a gap after peer recovery`, async () => {
+  test(`${domain} shares offline edits through peer recovery, a gap and reopen`, async () => {
     const open = `open${domain}Edits`;
     await using writer = await openHostPage();
     await using peer = await openHostPage();
+    const offline =
+      'void Object.defineProperty(navigator,"onLine",{value:false,configurable:true})';
+    for (const view of [writer, peer]) await view.evaluate(offline);
     const prepared = await writer.evaluate(
       `driver.${open}("cross-tab").then(edits=>{globalThis.edits=edits;return edits.prepared})`,
     );
@@ -232,9 +309,13 @@ for (const domain of ['Aggregate', 'Service']) {
     // 3 — The peer's own edit forces a gap only on the writer's subscription.
     expect(
       await peer.evaluate(
-        'edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result',
+        `[
+          edits.stage({session:edits.session,contractName:"increment",payload:{}}).success.stagingOutcome.result,
+          edits.read().amount,
+          edits.session.store.getState().nodeState.synchronization
+        ]`,
       ),
-    ).toBe(3);
+    ).toEqual([3, 3, 'offline']);
     await writer.evaluate('edits.wait("writerSnapshotReturned")');
     expect(
       await writer.evaluate(
@@ -251,6 +332,34 @@ for (const domain of ['Aggregate', 'Service']) {
       uncertainHandoffs: 0,
     });
     for (const view of [writer, peer]) await view.evaluate('edits.close()');
+
+    // 4 — Check the producer under its lease before attaching a fresh Session.
+    await using reopened = await openHostPage();
+    await reopened.evaluate(offline);
+    expect(
+      await reopened.evaluate(
+        `driver.retainedPositions(${JSON.stringify(prepared.namespace)})`,
+      ),
+    ).toEqual([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ]);
+    await reopened.evaluate(
+      `driver.${open}("cross-tab",${JSON.stringify(prepared)}).then(edits=>{globalThis.edits=edits;return edits.install()})`,
+    );
+    expect(await reopened.evaluate('edits.read()')).toMatchObject({
+      amount: 3,
+      positions: [],
+      journal: [],
+      handoffs: [],
+    });
+    expect(
+      await reopened.evaluate(
+        'edits.session.store.getState().nodeState.synchronization',
+      ),
+    ).toBe('offline');
+    await reopened.evaluate('edits.close()');
   }, 45_000);
 }
 

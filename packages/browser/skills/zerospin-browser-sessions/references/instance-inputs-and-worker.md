@@ -83,6 +83,11 @@ transfer data between locks. Choose this only when the application's task
 requires a reset; it discards that partition's standalone data and retained
 history.
 
+A standalone definition must include both models of every `modelRef`. A fixed
+partition with an incompatible version or missing foreign key fails to open.
+Preserve its rows and originals. Neither `discardUnrestorable` nor `reset()`
+upgrades its schema.
+
 For disposable local documents, constructor inputs may set
 `discardUnrestorable: true` (default false). Attachment may reset once per
 standalone owner for these retained-data validation codes:
@@ -102,8 +107,7 @@ backup paths to imitate this recovery.
 After successful automatic replacement and snapshot validation, each affected live
 connection receives `standalone-state-reset` as a nonterminal recovery notice. It
 uses the existing session store (`origin: 'recovery'`) and managed `onFailure`
-observer, including cold startup before snapshot subscription. Existing automatic
-incompatible-storage replacement reports the same notice. Notification cannot
+observer, including cold startup before snapshot subscription. Notification cannot
 delay recovery, and later healthy attachments receive no historical notice.
 Concurrent repair that preserves the document, replacement failure, and explicit
 `session.reset()` emit no reset-success notice. No public `onReset` callback exists.

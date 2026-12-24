@@ -35,8 +35,65 @@ failures use the Effect error channel. Authored programs must handle repeated bu
 attempts; the facade adds no implicit retry or outcome cache. Aggregate execution uses
 `api.executeSystemAggregateCommand(release, { aggregateId, contractName, payload })`.
 The [SDK reference](/reference/sdk#administrative-owner-reads) shows server-only HTTP
-acquisition; Native acquisition uses the same typed facade. An ordinary release
-may also have an explicit Actor or Agent grant, without acquiring a fixed category.
+acquisition; Native acquisition uses the same typed facade. An ordinary contract
+can also have an explicit Actor grant. [Scheduled commands](/reference/sdk#agent-command-schedules)
+require Agent-only contracts and cannot be invoked through SystemApi.
+
+## Schedule a reminder
+
+Start with an owner command that writes the next deadline. For example, a
+task reminder depends on the task’s due date and the recipient’s notification
+settings. Give each reminder its own stable ID and a nullable `notifyAt`.
+When either input changes, the owner command reads both rows and updates
+the affected reminders in the same transaction. The Agent only needs the
+resulting timestamp.
+
+Suppose notifications are disabled at 09:00 and enabled again at 11:00.
+The disable command clears `notifyAt`. On enable, only restore times after
+11:00. Store the enable time so a later edit cannot reinstate the missed
+10:00 reminder. Use the same rule whenever the task changes.
+
+```ts
+const notifyAt =
+  settings.enabled &&
+  reminder.status === 'pending' &&
+  proposedTime > settings.enabledAt
+    ? proposedTime
+    : null;
+
+yield* operations.updateReminder({
+  resourceId: reminder.id,
+  attributes: { notifyAt },
+});
+```
+
+Register `sendReminderV1` in the owner’s `contracts` and use this entry
+in the Agent’s [commandSchedules](/reference/sdk#agent-command-schedules).
+
+```ts
+commandSchedules: {
+  sendReminder: {
+    contract: sendReminderV1,
+    model: reminderV1,
+    fields: ['notifyAt'],
+    dueAt: ({ row }) => row.notifyAt,
+  },
+},
+```
+
+A delivery can already be in flight when the user disables notifications.
+In `sendReminderV1`, load the reminder by `payload.resourceId` and recheck
+the settings, pending status, exact `notifyAt === payload.dueAt` and current
+time. A missed 10:00 command arriving at 11:05 must leave the reminder
+unchanged. A late command for a continuously enabled recipient can still run.
+
+For a once-only reminder, commit the transition to `sending`, clear
+`notifyAt` and record the external request in the same owner command.
+A second delivery sees `sending` and skips the request. Use the reminder ID
+as the provider idempotency key across retries. On confirmed success the
+continuation records `sentAt` and marks the reminder `sent`. Keep that fact
+through Agent replacement. If the provider response is uncertain, reconcile
+the same request before deciding whether another attempt is safe.
 
 ## Send an ordinary command to another release
 
@@ -201,7 +258,7 @@ without starting payment.
 
 The existing payment request runs outside the transaction with the retained key `shopping:<aggregateId>:<purchaseId>:payment`. The request release maps a usable payment response into `applyPaymentObservation` and a request failure into `markPaymentForReconciliation`. Both commands check the current cart pointer and pending purchase against their own admitted payloads. A paid outcome and clearing that cart's items commit together. Decline preserves the cart; uncertain payment records `needs_reconciliation` and keeps it locked. A new checkout cannot bypass that uncertainty.
 
-The button renders one cart query including its items and `checkoutPurchase`. The pointer remains after settlement, preserving the final outcome without component state, timers or subscriptions. Staging success means local journal commit; a command acknowledgement never means payment completion.
+The button renders one cart query including its items and `checkoutPurchase`. The pointer remains after settlement, preserving the final outcome without component state, timers or subscriptions. Staging commits the prediction locally and attempts a best-effort journal write. Read the purchase status to determine whether payment completed.
 
 Shipping retains purchase, label and refresh-sequence identities independently. Paid purchases alone can request tracking work; repeated work coalesces and stale observations fail their checks. The payment and carrier implementations are deterministic examples, not real provider integrations.
 

@@ -118,7 +118,8 @@ export async function openAggregateEdits(
     (await prepare(
       id,
       `https://plan283-production-${id}.invalid`,
-      restart !== undefined,
+      restart !== undefined && restart !== 'conflict',
+      restart !== 'conflict',
     ));
   const url = `${bundledWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
   const peer =
@@ -158,7 +159,7 @@ export async function openServiceEdits(
     (await prepareServiceHost(
       id,
       `https://plan283-production-${id}.invalid`,
-      restart !== undefined,
+      restart !== undefined && restart !== 'conflict',
     ));
   const url = `${serviceWorker.default}?handoff=${id}${restart ? `&restart=${restart}` : ''}`;
   const peer =
@@ -229,6 +230,12 @@ async function observeEdits(
   }>();
   const channel = new BroadcastChannel(id);
   const handoffs: number[] = [];
+  const failures: string[] = [];
+  const unsubscribe = session.store.subscribe((state, previous) => {
+    if (state.failure && state.failure !== previous.failure) {
+      failures.push(state.failure.code);
+    }
+  });
   const events = new Map(
     [
       'held',
@@ -240,6 +247,8 @@ async function observeEdits(
       'journal',
       'writerFirstInstalled',
       'peerOriginalInstalled',
+      'originResolved',
+      'recoveryResolved',
       'writerSnapshotReturned',
     ].map(key => [key, Promise.withResolvers<void>()] as const),
   );
@@ -274,6 +283,7 @@ async function observeEdits(
   else void ready.catch(snapshot.reject);
   return {
     wait,
+    failures,
     snapshot: snapshot.promise,
     pushed: () =>
       observer?.waitFor(() =>
@@ -298,7 +308,9 @@ async function observeEdits(
       return {
         status,
         uncertainHandoffs: nodeState?.uncertainHandoffs,
-        amount: initialized.db.values(sql`SELECT amount FROM counter`)[0]?.[0],
+        amount:
+          initialized.db.values(sql`SELECT amount FROM counter`)[0]?.[0] ??
+          null,
         positions: initialized.db.values(
           sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY sessionIndex`,
         ),
@@ -307,6 +319,7 @@ async function observeEdits(
       };
     },
     async close() {
+      unsubscribe();
       observer?.close();
       await peer?.close();
       for (const key of events.keys()) channel.postMessage(key);

@@ -43,7 +43,7 @@ const admitRecordedCommandTx = makeTx('ServiceChain.admitRecordedCommandTx')(
     if (!registered) {
       return yield* makeZerospinError('command-admission-contract-unavailable');
     }
-    yield* checkAdmissionGrant(command, registered);
+    yield* checkAdmissionGrant({ command, systemSpec: registered });
     const admitted = yield* appendServiceCommand(tx, command);
     const destinationIndex = admitted.serviceIndex;
     writeRecordedPosition(tx, source, position, destinationIndex);

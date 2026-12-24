@@ -1,37 +1,19 @@
 import type { IServiceAgentRelease } from '@zerospin/core/agent/types';
-import { finalizeContractLineage } from '@zerospin/core/contracts/make/constructContractRelease';
-import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
-import {
-  AgentEnrollmentWorker,
-  ServiceAgentVersionChain,
-  ServiceAgentVersionRepo,
-} from '@zerospin/system-worker';
+import { AgentEnrollmentWorker } from '@zerospin/system-worker';
 import {
   agentWorkerConfig,
   type IAgentWorkerConfig,
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import { env } from 'cloudflare:workers';
 
-import { ServiceAgentNodeRepo } from './ServiceAgentNodeRepo.js';
+import { ServiceAgentRepo } from './ServiceAgentRepo.js';
 
-/** Install only the selected executable and its declared owner in these physical namespaces. */
-export function makeServiceAgentWorker({
-  agentRelease,
-  serviceRelease,
-}: {
+export function makeServiceAgentWorker(props: {
   agentRelease: IServiceAgentRelease;
-  serviceRelease: IAnyServiceRelease;
 }): ReturnType<typeof bindServiceAgentWorker> {
-  if (
-    agentRelease.serviceName !== serviceRelease.name ||
-    agentRelease.serviceVersion !== serviceRelease.version
-  ) {
-    throw new Error('Agent and owner release identity mismatch');
-  }
-  for (const contract of Object.values(serviceRelease.contracts)) {
-    finalizeContractLineage(contract);
-  }
+  const { agentRelease } = props;
+  const { serviceName, serviceVersion, agentName, agentVersion } = agentRelease;
   const systemSpecHash = env.ZEROSPIN_SYSTEM_SPEC_HASH;
   const name = env.ZEROSPIN_SYSTEM_NAME;
   if ((!systemSpecHash && !env.ZEROSPIN_HOSTED_REGISTRATION) || !name) {
@@ -39,31 +21,21 @@ export function makeServiceAgentWorker({
       'AgentWorker requires the System name and accepted SystemSpec hash',
     );
   }
-  const config = {
-    ...makeConfig({
+  const { managedRuntime } = makeConfig({
+    system: { name, aggregates: {}, services: {} },
+  });
+  return {
+    ...bindServiceAgentWorker({
+      managedRuntime,
+      systemSpecHash,
       system: {
-        name,
         aggregates: {},
-        services: {
-          [serviceRelease.name]: {
-            releases: { [serviceRelease.version]: serviceRelease },
-            agents: { [agentRelease.agentName]: agentRelease },
-          },
-        },
+        services: { [serviceName]: { agents: { [agentName]: agentRelease } } },
       },
     }),
-    systemSpecHash,
-  };
-  return {
-    ...bindServiceAgentWorker(config),
     AgentWorker: class extends AgentEnrollmentWorker {
       protected override get hostedRelease() {
-        return {
-          serviceName: agentRelease.serviceName,
-          serviceVersion: agentRelease.serviceVersion,
-          agentName: agentRelease.agentName,
-          agentVersion: agentRelease.agentVersion,
-        };
+        return { serviceName, serviceVersion, agentName, agentVersion };
       }
     },
   };
@@ -71,19 +43,11 @@ export function makeServiceAgentWorker({
 
 export function bindServiceAgentWorker(config: IAgentWorkerConfig): {
   AgentWorker: typeof AgentEnrollmentWorker;
-  ServiceAgentVersionChain: typeof ServiceAgentVersionChain;
-  ServiceAgentVersionRepo: typeof ServiceAgentVersionRepo;
-  ServiceAgentNodeRepo: typeof ServiceAgentNodeRepo;
+  ServiceAgentRepo: typeof ServiceAgentRepo;
 } {
   return {
     AgentWorker: AgentEnrollmentWorker,
-    ServiceAgentNodeRepo: class extends ServiceAgentNodeRepo {
-      static override readonly [agentWorkerConfig] = config;
-    },
-    ServiceAgentVersionRepo: class extends ServiceAgentVersionRepo {
-      static override readonly [agentWorkerConfig] = config;
-    },
-    ServiceAgentVersionChain: class extends ServiceAgentVersionChain {
+    ServiceAgentRepo: class extends ServiceAgentRepo {
       static override readonly [agentWorkerConfig] = config;
     },
   };

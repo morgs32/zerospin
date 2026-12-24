@@ -5,7 +5,7 @@ import * as Schema from 'effect/Schema';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { adaptPayload } from '../decodeAndAdaptPayload/adaptPayload/adaptPayload.ts';
 import {
-  isOrdinaryContract,
+  isNonExternalContract,
   isServiceContract,
 } from '../make/constructContractRelease.ts';
 import { resolveContractVersion } from '../resolveContractVersion.ts';
@@ -43,7 +43,7 @@ export function prepareServiceInvocation<
         'contract-service-aggregate-id-forbidden',
       );
     }
-    if (!isOrdinaryContract(contract)) {
+    if (!isNonExternalContract(contract)) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
     if (command.commandName !== contract.commandName) {

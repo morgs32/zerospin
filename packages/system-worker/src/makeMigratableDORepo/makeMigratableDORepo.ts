@@ -43,8 +43,8 @@ export function makeMigratableDORepo<
     props.repoType === 'AggregateChain' ||
       props.repoType === 'AggregateVersionRepo' ||
       props.repoType === 'AggregateVersionChain' ||
-      props.repoType === 'AggregateAgentNodeRepo' ||
-      props.repoType === 'ServiceAgentNodeRepo' ||
+      props.repoType === 'AggregateAgentRepo' ||
+      props.repoType === 'ServiceAgentRepo' ||
       props.repoType === 'ServiceVersionChain' ||
       props.repoType === 'ServiceVersionRepo' ||
       props.repoType === 'ServiceChain'

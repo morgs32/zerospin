@@ -110,8 +110,12 @@ export function openReplica<
   logger: false | { logQuery(query: string): void } = false,
 ) {
   return Effect.gen(function* () {
-    const opened = yield* openTestDb(models);
-    const config = makeResourceDbConfig({ models, otherTables: tables });
+    const opened = yield* openTestDb({});
+    const config = makeResourceDbConfig({
+      models,
+      otherTables: tables,
+      projected: true,
+    });
     const db = makeSqliteDrizzle(opened.db.$client, { ...config, logger });
     yield* provisionDb({
       db,

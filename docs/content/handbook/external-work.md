@@ -123,7 +123,9 @@ Shopping uses both branches when its User Aggregate sends `commitPromotion`
 to the Promotion Service before payment. See the [checkout example](/guides/server-and-external-work#send-an-ordinary-command-to-another-release).
 
 Use `makeAggregateContractExtension` or `makeServiceContractExtension` to add a
-server-only program with its own projections and operations. Register it under
+server-only program to an ordinary contract. The extension declares its own
+projections and operations. Agent-only contracts declare their operations
+directly and cannot be extended. Register the extension under
 `extensions` on the source release. Shared model operations apply before the
 extension reads, and both batches and recorded outgoing work commit together.
 A failure rolls them back. On first replay in another release, its extension
@@ -236,8 +238,8 @@ The owner release’s `contracts` inventory includes explicitly listed versions
 and contracts declared in its Actor, System and external grants. Register each
 ordinary operation follow-up explicitly in `contracts`. Its recorded operation
 and branch grant invocation. A successor can keep a contract in its inventory
-for replay after removing the branch that produced it. Agent grants separately
-bind exact versions from their owner release.
+for replay after removing the branch that produced it. Agent-only contracts cannot act as continuations.
+Their fresh invocation requires a [command schedule](/reference/sdk#agent-command-schedules).
 Each backend external implementation is registered in `release.external`. The
 implementation retains its pure object as `contract.external.definition`. Every emitted definition must resolve to that
 same-family implementation. Actor claims checks inspect the resolved implementation.

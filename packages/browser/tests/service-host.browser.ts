@@ -35,6 +35,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import {
+  counterDeliveryFields,
   hostCommandAssignments,
   installHostRecoveryTransport,
   makeHostHistory,
@@ -368,7 +369,9 @@ export async function inspectServiceHost(prepared: IServiceHostPrepared) {
   }
 }
 
-export function installServiceRecoveryBackend(finalize = false) {
+export function installServiceRecoveryBackend(
+  finalize: boolean | 'conflict' = false,
+) {
   const history = makeHostHistory();
   class Session extends RpcTarget {
     constructor(
@@ -562,23 +565,9 @@ export function installServiceRecoveryBackend(finalize = false) {
                   {
                     id,
                     pushIndex: command.pushIndex,
-                    commandName: 'increment',
                     serviceIndex: index,
                     dispositionChainHash: index.toString(16).padStart(64, '0'),
-                    failure: null,
-                    delta: {
-                      upserted: [
-                        {
-                          modelName: 'counter',
-                          version: 1,
-                          id: 'cnt_shared',
-                          amount: index,
-                          createdAt: '2026-10-27T00:00:00.000Z',
-                          updatedAt: '2026-10-27T01:00:00.000Z',
-                        },
-                      ],
-                      deleted: [],
-                    },
+                    ...counterDeliveryFields(finalize, 'cnt_shared', index),
                   },
                 ],
               },

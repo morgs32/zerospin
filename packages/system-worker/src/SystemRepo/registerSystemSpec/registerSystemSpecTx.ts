@@ -26,7 +26,7 @@ import { checkSystemSpecCompatibility } from './checkSystemSpecCompatibility.js'
 import { readAcceptedSystemSpecs } from './readAcceptedSystemSpecs.js';
 import {
   recordAgentInstallations,
-  retryFailedAggregateInstallations,
+  requestAgentImportAttempt,
 } from './recordAgentInstallations.js';
 import { recordAgentRetirements } from './recordAgentRetirements.js';
 
@@ -150,6 +150,6 @@ export const registerSystemSpecTx = makeTx('SystemRepo.registerSystemSpecTx')(
     kv.put<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION, {
       hash: registration.spec.hash,
     });
-    retryFailedAggregateInstallations(kv, registration.spec);
+    requestAgentImportAttempt(kv, registration.spec);
   },
 );

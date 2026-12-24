@@ -1,44 +1,20 @@
-import {
-  makeAgentCommandRef,
-  makeQueryDbVersion,
-  makeServiceAgentRelease,
-} from '@zerospin/sdk';
-import * as Effect from 'effect/Effect';
+import { makeServiceAgentRelease } from '@zerospin/sdk';
 
+import { expireReservationV1 } from '../services/promotion/ExpireReservationV1';
 import { promotionReservationV1 } from '../services/promotion/models/promotionReservation/PromotionReservationV1';
-import type { releaseUncommittedReservationV1 } from '../services/promotion/ReleaseUncommittedReservationV1';
+import { reservationExpiry } from '../services/promotion/promotionPolicy';
 
-const releaseUncommittedReservation = makeAgentCommandRef<
-  typeof releaseUncommittedReservationV1
->('releaseUncommittedReservation', 1);
-
-const db = makeQueryDbVersion({
-  models: { promotionReservation: promotionReservationV1 },
-});
 export const reservationsAgentV1 = makeServiceAgentRelease({
   serviceName: 'promotion',
   serviceVersion: 1,
   agentVersion: 1,
   agentName: 'reservations',
-  db,
-  contracts: { releaseUncommittedReservation },
-  selections: {
-    promotionReservation: db.findMany(promotionReservationV1, {
-      where: { status: { eq: 'reserved' }, purchaseId: { isNull: true } },
-    }),
-  },
-  wakeRules: {
-    reservationExpiry: {
-      selection: 'promotionReservation',
-      wakeAt: ({ row }) => row.expiresAt,
-      onWake: {
-        program: ({ resourceId, at, stageCommand }) =>
-          stageCommand(releaseUncommittedReservation, {
-            reservationId: resourceId,
-            expectedExpiresAt: at,
-          }).pipe(Effect.asVoid),
-        onFailure: ({ failure }) => Effect.fail(failure),
-      },
+  commandSchedules: {
+    expireReservation: {
+      contract: expireReservationV1,
+      model: promotionReservationV1,
+      fields: ['status', 'purchaseId', 'expiresAt'],
+      dueAt: ({ row }) => reservationExpiry(row),
     },
   },
 });

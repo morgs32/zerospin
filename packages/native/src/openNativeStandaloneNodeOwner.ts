@@ -1,26 +1,18 @@
 import { encodeStandaloneClaims } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
-import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
-import { makeAggregateNodeOptimisticView } from '@zerospin/core/AggregateNode/makeAggregateNodeOptimisticView';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import {
   GENESIS_EXECUTED_PREIMAGE,
   hashDispositionChain,
 } from '@zerospin/core/contracts/dispositionChainHash';
-import {
-  makeContractReadDb,
-  type IContractReadDb,
-} from '@zerospin/core/contracts/make/makeContractReadDb';
-import { fenceTransaction } from '@zerospin/core/drizzle/fenceTransaction';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
-import { isSoleAsyncSuspension } from '@zerospin/core/sessionExecution/isSoleAsyncSuspension';
+import { makeStandaloneContractReads } from '@zerospin/core/StandaloneNode/makeStandaloneContractReads';
+import { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
 import { makeZerospinError } from '@zerospin/error';
-import { runSynchronousExit } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
@@ -63,19 +55,11 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
   );
   const db = makeNativeNodeDb(client);
-  const context = yield* Effect.context<unknown>();
-  const view = yield* Effect.acquireRelease(
-    Effect.promise(() =>
-      makeAggregateNodeOptimisticView({
-        sessionDefinition,
-        openMemory: async () => openNativeSqlite(':memory:'),
-        runSync: program => Effect.runSyncWith(context)(program),
-      }),
-    ),
-    owned => Effect.sync(() => owned.close()),
-  );
-  const node = new AggregateNode(db, definition, view, sessionDefinition, {
+  const models = sessionDefinition.models;
+  const resources = makeSqliteDrizzle(client, makeResourceDbConfig({ models }));
+  const node = new StandaloneAggregateNode(db, definition, sessionDefinition, {
     storageKey: key,
+    withContractReads: makeStandaloneContractReads({ resources, models }),
     validate: async command => {
       const submitted = Schema.decodeUnknownSync(
         sessionDefinition.claimsSchema,
@@ -88,9 +72,7 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
   yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
   yield* Effect.promise(() => node.initialize());
   yield* Effect.promise(() => node.assertStandaloneRetainedCommands());
-  const initial = yield* Effect.promise(() =>
-    node.snapshot({ authoritative: true }),
-  );
+  const initial = yield* Effect.promise(() => node.snapshot());
   if (!hasAggregateNodeCheckpoint(initial.metadata)) {
     const dispositionChainHash = yield* Effect.promise(() =>
       hashDispositionChain(GENESIS_EXECUTED_PREIMAGE),
@@ -104,38 +86,7 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
       }),
     );
   }
-  const models = sessionDefinition.models;
-  const resources = makeSqliteDrizzle(client, makeResourceDbConfig({ models }));
-  const withContractReads = Effect.fn('nativeStandalone.withContractReads')(
-    function* <A, E, R>(
-      program: (db: IContractReadDb) => Effect.Effect<A, E, R>,
-    ) {
-      const context = yield* Effect.context<R>();
-      // The Node already opened standalone_command on this same connection.
-      const reads = fenceTransaction(resources);
-      let exit;
-      try {
-        exit = runSynchronousExit(
-          Effect.scoped(program(makeContractReadDb({ db: reads.tx, models }))),
-          Effect.runSyncExitWith(context),
-          reads.close,
-        );
-      } finally {
-        reads.close();
-      }
-      if (Exit.isFailure(exit) && isSoleAsyncSuspension(exit.cause)) {
-        return yield* makeZerospinError({
-          code: 'program-must-be-synchronous',
-          message:
-            'Programs and their capabilities must complete synchronously',
-        });
-      }
-      return yield* exit;
-    },
-  );
   return {
-    db,
-    withContractReads,
     node,
     key,
     claims,

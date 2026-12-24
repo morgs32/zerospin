@@ -24,9 +24,10 @@
         "class_name": "AggregateActorVersionRepo",
       },
       {
-        "name": "AGGREGATE_AGENT_VERSION_REPO",
-        "class_name": "AggregateAgentVersionRepo",
+        "name": "AGGREGATE_AGENT_REPO",
+        "class_name": "AggregateAgentRepo",
       },
+      { "name": "SERVICE_AGENT_REPO", "class_name": "ServiceAgentRepo" },
       { "name": "SERVICE_VERSION_CHAIN", "class_name": "ServiceVersionChain" },
       {
         "name": "SERVICE_ACTOR_VERSION_ARCHIVE",
@@ -47,10 +48,6 @@
       {
         "name": "AGGREGATE_ACTOR_VERSION_CHAIN",
         "class_name": "AggregateActorVersionChain",
-      },
-      {
-        "name": "AGGREGATE_AGENT_VERSION_CHAIN",
-        "class_name": "AggregateAgentVersionChain",
       },
       {
         "name": "SERVICE_CHAIN",
@@ -77,10 +74,11 @@
       "type": "durable-object",
       "storage": "sqlite",
     },
-    "AggregateAgentVersionRepo": {
+    "AggregateAgentRepo": {
       "type": "durable-object",
       "storage": "sqlite",
     },
+    "ServiceAgentRepo": { "type": "durable-object", "storage": "sqlite" },
     "ServiceVersionChain": { "type": "durable-object", "storage": "sqlite" },
     "ServiceActorVersionArchive": {
       "type": "durable-object",
@@ -93,10 +91,6 @@
     },
     "AggregateChain": { "type": "durable-object", "storage": "sqlite" },
     "AggregateActorVersionChain": {
-      "type": "durable-object",
-      "storage": "sqlite",
-    },
-    "AggregateAgentVersionChain": {
       "type": "durable-object",
       "storage": "sqlite",
     },

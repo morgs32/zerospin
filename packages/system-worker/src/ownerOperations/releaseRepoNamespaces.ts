@@ -1,14 +1,9 @@
-import { getAgentNamespaceBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
-import { env } from 'cloudflare:workers';
-
 import type { AggregateActorVersionArchive } from '../AggregateActorVersionArchive/AggregateActorVersionArchive.js';
 import { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
 import type { AggregateActorVersionChain } from '../AggregateActorVersionChain/AggregateActorVersionChain.js';
 import { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import type { AggregateActorVersionRepo } from '../AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
-import { aggregateAgentVersionChainNameUtils } from '../AggregateAgentVersionChain/aggregateAgentVersionChainName.js';
-import { aggregateAgentVersionRepoNameUtils } from '../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
 import type { AggregateVersionArchive } from '../AggregateVersionArchive/AggregateVersionArchive.js';
 import { aggregateVersionArchiveNameUtils } from '../AggregateVersionArchive/aggregateVersionArchiveName.js';
 import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVersionChain.js';
@@ -20,8 +15,6 @@ import type { ServiceActorVersionChain } from '../ServiceActorVersionChain/Servi
 import { serviceActorVersionChainNameUtils } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { ServiceActorVersionRepo } from '../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
-import { serviceAgentVersionChainNameUtils } from '../ServiceAgentVersionChain/serviceAgentVersionChainName.js';
-import { serviceAgentVersionRepoNameUtils } from '../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
 import type { ServiceVersionArchive } from '../ServiceVersionArchive/ServiceVersionArchive.js';
 import { serviceVersionArchiveNameUtils } from '../ServiceVersionArchive/serviceVersionArchiveName.js';
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
@@ -114,32 +107,6 @@ export const getAggregateActorVersionArchive = bindReleaseRepoNamespace(
   ownerWorker,
 );
 
-export const getAggregateAgentVersionRepo = bindRepoNamespace(
-  aggregateAgentVersionRepoNameUtils,
-  'AGGREGATE_AGENT_VERSION_REPO',
-  key =>
-    env[
-      getAgentNamespaceBindingName(
-        'AGGREGATE_AGENT_VERSION_REPO',
-        key.aggregateName,
-        key.agentName,
-      )
-    ],
-);
-
-export const getAggregateAgentVersionChain = bindRepoNamespace(
-  aggregateAgentVersionChainNameUtils,
-  'AGGREGATE_AGENT_VERSION_CHAIN',
-  key =>
-    env[
-      getAgentNamespaceBindingName(
-        'AGGREGATE_AGENT_VERSION_CHAIN',
-        key.aggregateName,
-        key.agentName,
-      )
-    ],
-);
-
 export const getServiceVersionChain = bindReleaseRepoNamespace(
   serviceVersionChainNameUtils,
   'SERVICE_VERSION_CHAIN',
@@ -219,32 +186,6 @@ export const getServiceActorVersionArchive = bindReleaseRepoNamespace(
         worker.getServiceActorVersionArchiveTableRows(key, ...args),
     }) satisfies Pick<ServiceActorVersionArchive, 'getRepoTableRows'>,
   ownerWorker,
-);
-
-export const getServiceAgentVersionRepo = bindRepoNamespace(
-  serviceAgentVersionRepoNameUtils,
-  'SERVICE_AGENT_VERSION_REPO',
-  key =>
-    env[
-      getAgentNamespaceBindingName(
-        'SERVICE_AGENT_VERSION_REPO',
-        key.serviceName,
-        key.agentName,
-      )
-    ],
-);
-
-export const getServiceAgentVersionChain = bindRepoNamespace(
-  serviceAgentVersionChainNameUtils,
-  'SERVICE_AGENT_VERSION_CHAIN',
-  key =>
-    env[
-      getAgentNamespaceBindingName(
-        'SERVICE_AGENT_VERSION_CHAIN',
-        key.serviceName,
-        key.agentName,
-      )
-    ],
 );
 
 export const getLocalAggregateActorVersionRepo = bindRepoNamespace(

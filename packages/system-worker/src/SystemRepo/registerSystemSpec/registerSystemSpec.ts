@@ -14,7 +14,7 @@ import * as Schema from 'effect/Schema';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
-import { retryFailedAggregateInstallations } from './recordAgentInstallations.js';
+import { requestAgentImportAttempt } from './recordAgentInstallations.js';
 import {
   prepareSystemSpecRegistration,
   registerSystemSpecTx,
@@ -100,7 +100,7 @@ export const registerSystemSpec = makeFn('SystemRepo.registerSystemSpec')(
     });
     if (registration === null) {
       yield* Effect.sync(() =>
-        db.transaction(() => retryFailedAggregateInstallations(kv, spec)),
+        db.transaction(() => requestAgentImportAttempt(kv, spec)),
       ).pipe(commitWithRecovery);
       return;
     }

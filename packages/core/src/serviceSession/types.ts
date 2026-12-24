@@ -100,7 +100,11 @@ export type IInitializedServiceSession<
   serviceSessionLockKey: string;
   db: IServiceSessionSqliteDb<
     MODELS,
-    IResourceDbConfig<MODELS, typeof serviceSessionRepoTables>['relations']
+    IResourceDbConfig<
+      MODELS,
+      typeof serviceSessionRepoTables,
+      true
+    >['relations']
   >;
   schema: IServiceSessionSchema<MODELS>;
   models: MODELS;

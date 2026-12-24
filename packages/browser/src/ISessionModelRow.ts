@@ -1,4 +1,4 @@
-import type { IDrizzleRelationsFromModels } from '@zerospin/core/drizzle/types';
+import type { IProjectedRelations } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import type { BuildQueryResult, DBQueryConfig } from 'drizzle-orm/relations';
 
@@ -8,11 +8,11 @@ export type ISessionModelRow<
   MODEL extends keyof DEFINITION['models'] & string,
   OPTIONS extends DBQueryConfig<
     'one',
-    IDrizzleRelationsFromModels<DEFINITION['models']>,
-    IDrizzleRelationsFromModels<DEFINITION['models']>[MODEL]
+    IProjectedRelations<DEFINITION['models']>,
+    IProjectedRelations<DEFINITION['models']>[MODEL]
   > = {},
 > = BuildQueryResult<
-  IDrizzleRelationsFromModels<DEFINITION['models']>,
-  IDrizzleRelationsFromModels<DEFINITION['models']>[MODEL],
+  IProjectedRelations<DEFINITION['models']>,
+  IProjectedRelations<DEFINITION['models']>[MODEL],
   OPTIONS
 >;

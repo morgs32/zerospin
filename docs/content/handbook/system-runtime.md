@@ -77,7 +77,7 @@ catalog and become the serving deployment.
 `SystemRepo.registerSystemSpec` decodes the supplied snapshot and recomputes
 its hash. `prepareSystemSpecRegistration` compares immutable facts with prior
 accepted snapshots and checks name reservations, Worker pins, executable
-dependencies and Agent selections. Reusing a version with different facts
+dependencies and Agent schedule declarations. Reusing a version with different facts
 is a conflict even if an intervening deployment omitted it.
 
 `registerSystemSpecTx` saves the new snapshot when needed, updates the current
@@ -127,7 +127,7 @@ could strand a committed delivery if the object stopped between the writes.
 
 The alarm protects a later pass, checks attached sources and schedules the
 next deadline under the same permit. Only then does it launch independent
-drains and run due wakes. A busy delivery keeps its place. Retryable failures
+drains and enqueue due commands. A busy delivery keeps its place. Retryable failures
 leave unacknowledged work pending. Recovery resumes from the last committed
 step after a delay. A continuation content conflict pauses that delivery
 for inspection. The alarm can retire when no work remains. A producer racing that decision must acquire

@@ -1,7 +1,5 @@
-import { getAggregateAgentRelease } from '@zerospin/core/agent/getAgentRelease';
 import { AggregateSessionSnapshotSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -13,11 +11,7 @@ import * as Schema from 'effect/Schema';
 
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { getLocalAggregateActorVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
-import { AggregateAgentVersionChains } from '../../repoServices/AggregateAgentVersionChains.js';
-import {
-  aggregateAgentProjectionDbConfig,
-  aggregateProjectionDbConfig,
-} from '../aggregateProjectionDbConfig.js';
+import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import {
   resolveAggregateProjectionView,
   type IAggregateProjectionKey,
@@ -74,7 +68,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       key: key.aggregateVersion,
       recordKind: 'listed versions',
     });
-    const view = yield* resolveAggregateProjectionView({
+    const readResources = yield* resolveAggregateProjectionView({
       key,
       aggregateRelease,
     });
@@ -101,15 +95,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
             head?.dispositionChainHash ?? genesisDispositionChainHash(),
         };
       }),
-      () =>
-        readSelectedResources({
-          db,
-          models: aggregateRelease.models,
-          exposedModels: view.exposedModels,
-          requireReferenceClosure: view.requireReferenceClosure,
-          selections: view.selections,
-          identity: view.selectionBindings,
-        }),
+      () => readResources(db),
     );
 
     // 3 — History can advance while draining. Verify the captured position exactly.
@@ -171,69 +157,3 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     );
   },
 );
-
-/*
- * The Agent Node installs only selected resources and the verified head.
- * Its producer starts separately on activation.
- *
- * 1. Capture the bound Agent selection and checkpoint.
- * 2. Verify the published position before returning the snapshot.
- */
-export const getAgentSnapshot = Effect.fn(
-  'AggregateProjection.getAgentSnapshot',
-)(function* (
-  props: ISnapshotProps & {
-    key: Extract<IAggregateProjectionKey, { agentName: string }>;
-  },
-) {
-  const { db, key, publishExposedCommandsThrough } = props;
-  const system = yield* System;
-
-  // 1 — The Agent release defines both readable models and row membership.
-  const agent = getAggregateAgentRelease(system, key);
-
-  const { materializationHead } = aggregateAgentProjectionDbConfig.schema;
-  const { checkpoint, resources } = yield* readSelectedResourcesAndCheckpoint(
-    Effect.sync(() => {
-      const head = db.select().from(materializationHead).get();
-      return {
-        aggregateIndex: head?.aggregateIndex ?? 0,
-        dispositionChainHash:
-          head?.dispositionChainHash ?? genesisDispositionChainHash(),
-      };
-    }),
-    () =>
-      readSelectedResources({
-        db,
-        models: agent.db.models,
-        exposedModels: agent.db.models,
-        selections: agent.selections,
-        requireReferenceClosure: false,
-      }),
-  );
-
-  // 2 — The Node will subscribe after this exact position.
-  yield* publishExposedCommandsThrough(checkpoint.aggregateIndex).pipe(
-    Effect.mapError(error =>
-      makeZerospinError({
-        code: 'projection-history-publication-failed',
-        cause: String(error),
-      }),
-    ),
-  );
-  const history = yield* (yield* AggregateAgentVersionChains).getRepo({ key });
-  const publishedCheckpoint = yield* Effect.promise(() =>
-    history.getCheckpoint({ aggregateIndex: checkpoint.aggregateIndex }),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
-  if (
-    publishedCheckpoint.dispositionChainHash !== checkpoint.dispositionChainHash
-  ) {
-    return yield* makeZerospinError('projection-history-checkpoint-conflict');
-  }
-  return {
-    agentVersion: key.agentVersion,
-    aggregateVersion: key.aggregateVersion,
-    ...checkpoint,
-    resources,
-  };
-});

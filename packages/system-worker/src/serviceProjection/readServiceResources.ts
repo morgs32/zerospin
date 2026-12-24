@@ -15,7 +15,6 @@ export const readServiceResources = Effect.fn('readServiceResources')(
       db,
       models: serviceRelease.models,
       exposedModels: actor.exposedModels,
-      requireReferenceClosure: true,
       selections: actor.capturedSelections,
       identity: { userId },
     });

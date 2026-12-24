@@ -24,7 +24,10 @@ import { getAcceptedAgentSpec } from '../getSystemSpec/getSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
-import { checkAdmissionGrant } from './admissionGrant.js';
+import {
+  matchesAgentInvocation,
+  resolveAdmissionGrant,
+} from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
@@ -61,6 +64,9 @@ export const validateNativeAggregateAdmission = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-chain-command-invalid');
   }
+  if (!matchesAgentInvocation(command, contract.agentResource)) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
   if (command.kind === 'actor') {
     const actor = release?.actors[command.actorName];
     if (actor?.version !== command.actorVersion) {
@@ -92,6 +98,9 @@ export const validateNativeServiceAdmission = Effect.fn(
   const { serviceName, serviceVersion } = command;
   const release = system.services[serviceName]?.releases[serviceVersion];
   const contract = release?.contracts[command.commandName];
+  if (!matchesAgentInvocation(command, contract?.agentResource)) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
   if (command.kind !== 'actor' && contract?.claims !== undefined) {
     return yield* makeZerospinError('service-command-invalid');
   }
@@ -150,7 +159,7 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
       hosted ||
       (!aggregate && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
     ) {
-      yield* checkAdmissionGrant(command, registered);
+      yield* resolveAdmissionGrant({ command, systemSpec: registered });
     }
     const validate = aggregate
       ? worker &&

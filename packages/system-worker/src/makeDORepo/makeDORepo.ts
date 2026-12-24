@@ -25,7 +25,7 @@ import * as Exit from 'effect/Exit';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import invariant from 'tiny-invariant';
 
-import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
+import type { IExpectedAgentInstallation } from '../agentRepo/agentRuntimeTypes.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
 import { reportWorkerFailure } from '../reportWorkerFailure/reportWorkerFailure.js';
 import type {
@@ -63,7 +63,16 @@ export function requireAgentWorkerConfig(
   if (!config) throw new Error('Agent Repo requires its bound executable');
   return config;
 }
-export type IAgentWorkerConfig = ISystemConfig & {
+export type IAgentWorkerConfig = {
+  readonly managedRuntime: ISystemConfig['managedRuntime'];
+  readonly system: {
+    readonly aggregates: Readonly<
+      Record<string, Pick<ISystem['aggregates'][string], 'agents'>>
+    >;
+    readonly services: Readonly<
+      Record<string, Pick<ISystem['services'][string], 'agents'>>
+    >;
+  };
   readonly systemSpecHash: string | undefined;
 };
 
@@ -130,30 +139,17 @@ export type IDORepoProps<
   encodeRpcOutcome: IWorkerRpcEncoder;
 } & (
   | {
-      repoType: 'AggregateAgentNodeRepo' | 'ServiceAgentNodeRepo';
+      repoType: 'AggregateAgentRepo' | 'ServiceAgentRepo';
       getAgentInstallation(
         key: KEY,
-        system: ISystem,
+        system: IAgentWorkerConfig['system'],
       ): IExpectedAgentInstallation;
-    }
-  | {
-      repoType:
-        | 'AggregateAgentVersionRepo'
-        | 'AggregateAgentVersionChain'
-        | 'ServiceAgentVersionRepo'
-        | 'ServiceAgentVersionChain';
     }
   | ({
       managedRuntime: ManagedRuntime.ManagedRuntime<SERVICES, IAnyError>;
       repoType: Exclude<
         IRepoType,
-        | 'SystemRepo'
-        | 'AggregateAgentNodeRepo'
-        | 'ServiceAgentNodeRepo'
-        | 'AggregateAgentVersionRepo'
-        | 'AggregateAgentVersionChain'
-        | 'ServiceAgentVersionRepo'
-        | 'ServiceAgentVersionChain'
+        'SystemRepo' | 'AggregateAgentRepo' | 'ServiceAgentRepo'
       >;
     } & ({ system: ISystem } | { getSystemSpecHash: () => string }))
   | {
@@ -219,6 +215,8 @@ export function makeDORepo<
 ): unknown {
   const { namespaceBinding, runInvocation, encodeRpcOutcome, repoType } = props;
   const { bootstrap, dbConfig: dbConfigFn, nameUtils } = config;
+  const agentRepo =
+    repoType === 'AggregateAgentRepo' || repoType === 'ServiceAgentRepo';
   const preflight =
     props.repoType === 'SystemRepo' ? props.preflight : undefined;
 
@@ -408,7 +406,7 @@ export function makeDORepo<
           }
 
           // 4 — Pass through any removed Agent version so startup can reconcile
-          // its installation. A hosted Node awaiting deployment needs another
+          // its installation. A hosted Agent awaiting deployment needs another
           // alarm.
           yield* this.onRepoStartup(removedAgentVersion ?? undefined);
         });
@@ -426,8 +424,8 @@ export function makeDORepo<
             if (code === 'agent-node-deployment-pending') {
               if (
                 env.ZEROSPIN_HOSTED_REGISTRATION &&
-                (repoType === 'AggregateAgentNodeRepo' ||
-                  repoType === 'ServiceAgentNodeRepo')
+                (repoType === 'AggregateAgentRepo' ||
+                  repoType === 'ServiceAgentRepo')
               ) {
                 await ctx.storage.setAlarm(Date.now() + 1000);
               }
@@ -451,10 +449,11 @@ export function makeDORepo<
         }
       };
 
-      // A bootstrap SystemRepo can inspect its catalog before enabling writes.
+      // SystemRepo may open a cold AgentRepo solely to inspect its storage.
+      // Activating here would register the child and mutate the catalog being reviewed.
       let activation: Promise<void> | undefined;
       this.#activate = () => (activation ??= ctx.blockConcurrencyWhile(start));
-      if (!deferActivation) void this.#activate();
+      if (!deferActivation && !agentRepo) void this.#activate();
     }
 
     onRepoStartup(
@@ -463,7 +462,8 @@ export function makeDORepo<
       return Effect.void;
     }
 
-    onAlarm(): Promise<void> {
+    async onAlarm(): Promise<void> {
+      if (agentRepo) await this.#activate();
       return this.#runtime.runPromise(runInvocation(this.repoAlarms.run()));
     }
 
@@ -482,7 +482,8 @@ export function makeDORepo<
       return this.#runtime.runPromise(encodeRpcOutcome(awaitStartup()));
     }
 
-    getRepoTableRows({ tableName }: { tableName: string }) {
+    async getRepoTableRows({ tableName }: { tableName: string }) {
+      if (agentRepo) await this.#activate();
       // Encode table inspection at the RPC boundary.
       return this.#runtime.runPromise(
         getRepoTableRows({

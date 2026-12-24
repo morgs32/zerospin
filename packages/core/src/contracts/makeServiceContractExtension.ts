@@ -38,7 +38,10 @@ export function isServiceContractExtension(
 
 /** Bind a server-only program to the exact shared contract it extends. */
 export function makeServiceContractExtension<
-  const CONTRACT extends IServiceContractRelease,
+  const CONTRACT extends IServiceContractRelease & {
+    readonly external?: never;
+    readonly agentResource?: never;
+  },
   const MODELS extends IReadProjections,
   const OPERATIONS extends IServiceOperationDefinitions,
   ERROR extends IContractFailure,

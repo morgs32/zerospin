@@ -7,7 +7,7 @@ import { getTableName } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
 
-import type { IExpectedAgentInstallation } from '../../agentNodeRepo/agentNodeRuntimeTypes.js';
+import type { IExpectedAgentInstallation } from '../../agentRepo/agentRuntimeTypes.js';
 
 /** Register a child Repo after requiring its accepted SystemSpec hash. */
 export const registerRepoWithSystem = Effect.fn(

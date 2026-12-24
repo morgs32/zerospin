@@ -30,7 +30,9 @@ export const openPersistentAggregateReplica = Effect.fn(
   props: {
     sessionDefinition: IAnyAggregateSessionDefinition;
     claims: Readonly<Record<string, unknown>>;
-    owner: Pick<IAggregateNativeNodeOwner, 'node' | 'definition' | 'key'>;
+    owner: Pick<IAggregateNativeNodeOwner, 'definition' | 'key'> & {
+      node: Pick<IAggregateNativeNodeOwner['node'], 'snapshot'>;
+    };
     signal: AbortSignal;
   } & (
     | { storageVersion: 11 }

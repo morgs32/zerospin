@@ -7,6 +7,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
@@ -72,6 +73,161 @@ const replayed = [
 ];
 
 describe('Expected replay refusal preserves pending originals', () => {
+  /*
+   * 1. Retain two local commands behind a peer's deletion and restoration.
+   * 2. Restore the counter without repeating the allocation evidence.
+   */
+  it.effect(
+    'a Standalone tab keeps refused originals and replays both on the next committed delta',
+    () =>
+      Effect.gen(function* () {
+        const { replica, incrementPair, initial, installed, readReplica } =
+          yield* openAggregateOrigin;
+        const input = { ...incrementPair, payload: {} };
+        yield* stageAggregateSessionCommandTx(replica.db, input);
+        yield* stageAggregateSessionCommandTx(replica.db, input);
+        const originals = readReplica().commands;
+        const local = { ...replica, standalone: true };
+
+        // 1 — Both partial predictions must roll back, including the first write of each.
+        const pending = yield* installAggregateNodeView({
+          ...local,
+          installed,
+          delivery: {
+            ...initial,
+            resources: [first],
+            metadata: {
+              ...initial.metadata,
+              aggregateIndex: 1,
+              admittedThroughPushIndex: 1,
+              dispositionChainHash: removeSecond.dispositionChainHash,
+            },
+            nodeIndex: 5,
+            pushIndex: 4,
+            outcomeIndex: 1,
+            commandCoverage: originals.map(({ sessionIndex, commandName }) => ({
+              sessionId,
+              sessionIndex,
+              commandName,
+              nodeId: initial.metadata.nodeId,
+              nodeIndex: sessionIndex + 2,
+              pushIndex: sessionIndex + 2,
+              resolution: null,
+            })),
+          },
+        });
+        expect(readReplica().resources).toMatchObject(rolledBack);
+        expect(readReplica().commands).toEqual(
+          originals.map(row => ({
+            ...row,
+            inverseOperations: null,
+            nodeId: initial.metadata.nodeId,
+            nodeIndex: row.sessionIndex + 2,
+            pushIndex: row.sessionIndex + 2,
+          })),
+        );
+
+        // 2 — Both retained originals now replay in Session order, exactly once.
+        yield* installAggregateNodeView({
+          ...local,
+          installed: pending,
+          delivery: {
+            ...initial,
+            ...delta,
+            afterNodeIndex: 5,
+            nodeIndex: 6,
+            pushIndex: 4,
+            outcomeIndex: 2,
+            metadata: {
+              ...initial.metadata,
+              aggregateIndex: 2,
+              admittedThroughPushIndex: 2,
+              dispositionChainHash: restoreSecond.dispositionChainHash,
+            },
+            delta: restoreSecond.delta,
+          },
+        });
+        expect(readReplica().resources).toMatchObject(replayed);
+        const replay = yield* Effect.forEach(readReplica().commands, row =>
+          aggregateSessionRepoDbConfig.tables.commands.decodeRow(row),
+        );
+        expect(replay[0]?.inverseOperations?.[0]).toMatchObject({
+          resourceId: first.id,
+          inverseOperation: '{"attributes":{"amount":10}}',
+        });
+        expect(replay[1]?.inverseOperations).toMatchObject(resumedInverses);
+      }).pipe(withIds),
+  );
+
+  it.effect(
+    'an authored required read can still refuse a prediction when a row leaves visibility',
+    () =>
+      Effect.gen(function* () {
+        const { replica, installed, initial, readReplica } =
+          yield* openServiceOrigin;
+        const requireSecond = makeServiceContractRelease(
+          defineServiceContract('requireSecond'),
+          {
+            version: 1,
+            payload: {},
+            models: { counter: { model: counterV1, fields: [] } },
+            failures: { rowNotFound: RowNotFound },
+            operations: { update: counterV1.operations.update },
+            program: Effect.fn(function* ({ db, operations }) {
+              yield* db.findFirstOrThrow(counterV1, {
+                where: { id: second.id },
+              });
+              yield* operations.update({
+                resourceId: first.id,
+                attributes: { amount: 1 },
+              });
+            }),
+          },
+        );
+        const definition = {
+          ...replica.definition,
+          contracts: { requireSecond },
+        };
+        const input = {
+          ...replica,
+          definition,
+          contract: requireSecond,
+          claims: initial.identity.claims,
+          payload: {},
+        };
+        yield* stageServiceSessionCommandTx(input);
+        const before = readReplica();
+        expect(before.resources[0]).toMatchObject({ amount: 1 });
+        yield* installServiceNodeView({
+          ...replica,
+          definition,
+          installed,
+          delivery: {
+            ...initial,
+            ...delta,
+            afterNodeIndex: 0,
+            nodeIndex: 1,
+            metadata: {
+              ...initial.metadata,
+              serviceIndex: 1,
+              dispositionChainHash: removeSecond.dispositionChainHash,
+            },
+            delta: deletion,
+          },
+        });
+        const after = readReplica();
+        expect(after.resources).toMatchObject(rolledBack);
+        expect(after.commands).toEqual([
+          { ...before.commands[0], inverseOperations: null },
+        ]);
+        const refused = yield* Effect.exit(stageServiceSessionCommandTx(input));
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { scope: 'contract', code: 'row-not-found' },
+        });
+        expect(readReplica()).toEqual(after);
+      }).pipe(withIds),
+  );
+
   // 1. Stage two edits. 2. Remove a counter. 3. Restore it before B reaches the Node.
   it.effect(
     'Aggregate rolls back both partial predictions and replays each once on restoration',

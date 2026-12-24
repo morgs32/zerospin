@@ -7,7 +7,11 @@ import { installAggregateNodeView } from '@zerospin/core/aggregateSession/instal
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
-import type { IAnyAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
+import type {
+  IAnyAggregateSessionDefinition,
+  IStandaloneAggregateSessionDefinition,
+} from '@zerospin/core/aggregateSession/types';
+import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { drainStandaloneCommands } from '@zerospin/core/StandaloneNode/drainStandaloneCommands';
 import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
@@ -51,15 +55,24 @@ type INativeStandaloneSession = Readonly<{
 }>;
 
 /** Settle the persistent staging journal before publishing only committed model rows. */
-export async function makeNativeStandaloneSession(props: {
-  sessionDefinition: IAnyAggregateSessionDefinition;
+export async function makeNativeStandaloneSession<
+  const D extends IAnyAggregateSessionDefinition,
+>(props: {
+  sessionDefinition: IStandaloneAggregateSessionDefinition<D>;
   configuration: typeof configurationSchema.Type;
   signal?: AbortSignal;
 }): Promise<INativeStandaloneSession> {
-  const { sessionDefinition, signal: hostSignal } = props;
+  const { signal: hostSignal } = props;
+  // The Native bridge submits commands by name after the caller's model graph is checked.
+  const sessionDefinition: IAnyAggregateSessionDefinition =
+    props.sessionDefinition;
   if (sessionDefinition.systemName !== 'standalone') {
     throw makeZerospinError('native-session-identity-mismatch');
   }
+  assertValidModels({
+    models: sessionDefinition.models,
+    context: 'makeNativeStandaloneSession',
+  });
   const { aggregateId } = Schema.decodeUnknownSync(configurationSchema)(
     props.configuration,
     { onExcessProperty: 'error' },
@@ -114,8 +127,7 @@ export async function makeNativeStandaloneSession(props: {
           sessionDefinition,
           aggregateId,
         });
-        const { node, nodeId, definition, claims, db, withContractReads } =
-          owner;
+        const { node, nodeId, definition, claims } = owner;
         const replica = yield* openPersistentAggregateReplica({
           sessionDefinition,
           storageVersion: 11,
@@ -150,15 +162,10 @@ export async function makeNativeStandaloneSession(props: {
             // 2 — Capture committed rows only. A prediction cannot settle submit().
             yield* drainStandaloneCommands({
               node,
-              sessionDefinition,
-              db,
-              withContractReads,
-              aggregateId,
               expectedNodeId: nodeId,
             });
             const captured = yield* Effect.promise(() =>
               node.snapshot({
-                authoritative: true,
                 pendingCommands: pending,
               }),
             );
@@ -172,6 +179,7 @@ export async function makeNativeStandaloneSession(props: {
 
             // 3 — Consume coverage in the persistent replica before returning to the host.
             const installed = yield* installAggregateNodeView({
+              standalone: true,
               db: replica.db,
               definition: sessionDefinition,
               sessionId: replica.sessionId,

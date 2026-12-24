@@ -110,7 +110,7 @@ import { pendingAggregateBranches } from './enrollAggregateRelease.js';
 import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
-import { initializeAgentNodes } from './initializeAgentNodes.js';
+import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { inspectAggregateReleaseWork } from './inspectAggregateReleaseWork.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
 import { readAggregateBranchPage } from './readAggregateBranchPage/readAggregateBranchPage.js';
@@ -183,8 +183,8 @@ export class AggregateChain
       () => !!pendingAggregateBranches(this.db).get(),
     );
     this.recoveryRegistry.register(
-      'initializeAgentNodes',
-      this.#initializeAgentNodes,
+      'initializeAgentRepos',
+      this.#initializeAgentRepos,
       () => !this.#scheduledAgentsInitialized,
     );
   }
@@ -243,8 +243,8 @@ export class AggregateChain
 
   #scheduledAgentsInitialized = false;
 
-  readonly #initializeAgentNodes = Effect.gen({ self: this }, function* () {
-    yield* initializeAgentNodes(this.key);
+  readonly #initializeAgentRepos = Effect.gen({ self: this }, function* () {
+    yield* initializeAgentRepos({ key: this.key, db: this.db });
     this.#scheduledAgentsInitialized = true;
   });
 
@@ -1019,7 +1019,7 @@ export class AggregateChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
@@ -1040,7 +1040,7 @@ export class AggregateChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
@@ -1074,16 +1074,15 @@ export class AggregateChain
               aggregateId: Schema.NonEmptyString,
               agentName: Schema.NonEmptyString,
             }),
-            pushIndex: Schema.Number.check(
-              Schema.isInt(),
-              Schema.isBetween({
-                minimum: 1,
-                maximum: Number.MAX_SAFE_INTEGER,
-              }),
-            ),
+            pushIndex: VersionSchema,
             command: AgentAggregateSubmissionSchema,
           }),
-        )(props, { onExcessProperty: 'error' });
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-producer-binding-invalid',
+            prefix: 'Invalid Aggregate Agent push',
+          }),
+        );
         const { source, command } = decoded;
         if (!matchesAggregateAgentProducer(this.key, source, command)) {
           return yield* makeZerospinError('aggregate-producer-binding-invalid');

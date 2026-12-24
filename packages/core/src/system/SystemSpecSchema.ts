@@ -4,14 +4,20 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { AgentReleaseSpecSchema } from '../agent/AgentReleaseSpecSchema.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
-import { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import {
+  checkContractLineage,
+  ContractSpecSchema,
+} from '../contracts/ContractSpecSchema.ts';
 import { normalizeReadField } from '../contracts/readProjection.ts';
 import {
   AuthoredNameSchema,
   checkDistinctAuthoredNames,
   makeAuthoredNameRegistry,
 } from '../declaration/AuthoredNameSchema.ts';
-import { ActorSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
+import {
+  ActorSpecSchema,
+  checkExtensionSources,
+} from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
@@ -22,7 +28,9 @@ const modelVersions = Schema.Record(
 );
 const contractVersions = Schema.Record(
   Schema.String,
-  Schema.Record(Schema.String, ContractSpecSchema),
+  Schema.Record(Schema.String, ContractSpecSchema).check(
+    Schema.makeFilter(checkContractLineage),
+  ),
 );
 const agentVersions = makeAuthoredNameRegistry(
   Schema.Record(Schema.String, AgentReleaseSpecSchema),
@@ -272,30 +280,33 @@ function validateOwner(
           `Agent ${ownerName}.${agentName}@${version} identity must match its registry`,
         );
       }
-      if (owner.releases[agent.ownerReleaseVersion] === undefined) {
+      const release = owner.releases[agent.ownerReleaseVersion];
+      if (!release) {
         reject(
           `Agent ${ownerName}.${agentName} requires its exact owner release`,
         );
+        return;
       }
-      mapValues(agent.wakeRules, modelName => {
-        if (!Object.hasOwn(agent.selections, modelName)) {
-          reject(`Agent wake rule requires a selected model: ${modelName}`);
-        }
-      });
-      validateContractReferences(
-        agent.contracts,
-        `Agent ${ownerName}.${agentName}@${version}`,
-      );
-      mapValues(agent.models, (model, modelName) => {
-        requireModel(modelName, model.version, `Agent ${agentName}`);
-      });
-      mapValues(agent.selections, (selection, modelName) => {
+      mapValues(agent.commandSchedules, (schedule, commandName) => {
+        const { contractVersion, modelName, modelVersion, fields } = schedule;
+        const contract = owner.contractVersions[commandName]?.[contractVersion];
+        const model = owner.modelVersions[modelName]?.[modelVersion];
         if (
-          selection.modelName !== modelName ||
-          !Object.hasOwn(agent.models, modelName)
+          release.contracts[commandName] !== contractVersion ||
+          contract?.agentResource?.name !== modelName ||
+          release.models[modelName] !== modelVersion ||
+          model === undefined ||
+          contract.agentResource.abbreviation !== model.abbreviation ||
+          new Set(fields).size !== fields.length ||
+          fields.some(
+            field =>
+              field === 'modelName' ||
+              field === 'version' ||
+              !Object.hasOwn(model.propertiesShape, field),
+          )
         ) {
           reject(
-            `Agent ${ownerName}.${agentName} selection requires its model`,
+            `Agent ${ownerName}.${agentName} schedule ${commandName} must match its owner contract, model and fields`,
           );
         }
       });
@@ -382,7 +393,29 @@ function validateOwner(
       reject('Owner release identity must match its registry');
     }
     mapValues(release.models, (modelVersion, modelName) => {
-      requireModel(modelName, modelVersion, `Release ${ownerName}@${version}`);
+      const context = `Release ${ownerName}@${version}`;
+      const model = requireModel(modelName, modelVersion, context);
+      if (model === undefined) return;
+      mapValues(model.propertiesShape, (descriptor, field) => {
+        if (!('references' in descriptor) || !descriptor.references) return;
+        const { tableName, columnName } = descriptor.references;
+        const binding = release.models[tableName];
+        const referencedModel =
+          binding === undefined
+            ? undefined
+            : owner.modelVersions[tableName]?.[binding];
+        const id = referencedModel?.propertiesShape.id;
+        if (
+          columnName !== 'id' ||
+          id?.kind !== PrimitiveKind.Id ||
+          !id.primaryKey ||
+          id.abbreviation !== referencedModel?.abbreviation ||
+          descriptor.kind !== PrimitiveKind.Id ||
+          descriptor.abbreviation !== id.abbreviation
+        ) {
+          reject(`${context} must bind ${tableName} for ${modelName}.${field}`);
+        }
+      });
     });
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
@@ -406,6 +439,7 @@ function validateOwner(
         release.contracts[commandName] !== version ||
         contract === undefined ||
         contract.claimsJsonSchema !== null ||
+        contract.agentResource !== undefined ||
         contract.external !== undefined
       ) {
         reject(
@@ -414,10 +448,9 @@ function validateOwner(
       }
     };
     if ('extensions' in release && release.extensions !== undefined) {
+      const valid = checkExtensionSources(release, owner.contractVersions);
+      if (valid !== true) reject(valid);
       mapValues(release.extensions, (extension, commandName) => {
-        if (release.contracts[commandName] !== extension.sourceVersion) {
-          reject('Extension source must match its owner release contract');
-        }
         validateContractModels(
           {
             commandName,
@@ -466,6 +499,7 @@ function validateOwner(
         ) {
           reject(`${context} contract must match its release binding`);
         } else if (
+          contract.agentResource !== undefined ||
           (contract.external !== undefined) !== external ||
           (!claims && contract.claimsJsonSchema !== null)
         ) {
@@ -530,25 +564,6 @@ function validateOwner(
       });
       validateGrants(actor.contracts, 'Actor grant', false, true, actor);
     });
-    mapValues(owner.agentVersions, (versions, agentName) =>
-      mapValues(versions, agent => {
-        if (agent.ownerReleaseVersion !== Number(version)) return;
-        mapValues(agent.models, (model, modelName) => {
-          if (
-            release.models[modelName] !== model.version ||
-            !validProjection(
-              model,
-              owner.modelVersions[modelName]?.[model.version],
-            )
-          ) {
-            reject(
-              `Agent ${ownerName}.${agentName} view must match its owner release`,
-            );
-          }
-        });
-        validateGrants(agent.contracts, 'Agent grant', false, false);
-      }),
-    );
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
       for (const operation of contract?.operations ?? []) {

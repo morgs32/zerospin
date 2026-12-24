@@ -5,9 +5,10 @@ import * as Exit from 'effect/Exit';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
-import type { AggregateNode } from '../AggregateNode/AggregateNode.ts';
 import type { IAggregateNodeCommand } from '../AggregateNode/types.ts';
 import type { IAggregateExposedCommand } from '../aggregateSession/types.ts';
+
+import type { StandaloneAggregateNode } from './StandaloneAggregateNode.ts';
 
 const isExecutionStorageCode = Schema.is(
   Schema.Literals([
@@ -42,14 +43,16 @@ function executionStorageFailure(cause: unknown) {
 
 /** Keep the authored exit intact while the existing Node transaction rolls back and releases its gate. */
 export const executeStandaloneNext = <E, R>(props: {
-  node: AggregateNode;
+  node: StandaloneAggregateNode;
   manual?: boolean;
   expectedNodeId?: string;
   execute(
     command: Extract<IAggregateNodeCommand, { nodeId: string }> & {
       id: `cmd_${string}`;
     },
-    checkpoint: Awaited<ReturnType<AggregateNode['snapshot']>>['metadata'],
+    checkpoint: Awaited<
+      ReturnType<StandaloneAggregateNode['snapshot']>
+    >['metadata'],
   ): Effect.Effect<IAggregateExposedCommand, E, R>;
 }) => {
   const execute = props.execute.bind(props);

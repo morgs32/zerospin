@@ -2,9 +2,9 @@ import { quoteSqliteIdentifier } from '../drizzle/definition/compileSqliteTableD
 import type { IDatabaseDefinition } from '../drizzle/types.ts';
 
 /**
- * Undoing a parent create checks its children, even with deferred foreign keys.
- * Declare the same lookups for Node predictions and subscribed Session replicas
- * so a fixed replica can also validate them before a writable open.
+ * Index inverse relation reads on the visible rows. Standalone also uses these
+ * lookups to check child rows when undoing a parent creation. Native validates
+ * the same indexes before opening a persistent replica for writes.
  */
 export function nodeProjectionDefinition(
   definition: IDatabaseDefinition,

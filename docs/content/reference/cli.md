@@ -232,15 +232,15 @@ continues to serve with its existing ingress settings.
 
 Accepted `zerospin dev` startup/reloads and `zerospin deploy` initialization
 initialize selected Agents and explicitly retry persisted initialization failures.
-A wake-rule initialization failure stays on the Agent Repo and pauses callbacks;
-ordinary alarms do not retry it. Fix the wake rule, then reload dev
-or deploy again. Retry captures a fresh selected view and rebuilds pending wakes
-without replaying historical callbacks.
+If a schedule’s `dueAt` throws during initialization, the failed installation
+stays paused. Correct the cause and reload dev or deploy again. Retry uses
+a fresh snapshot to calculate deadlines. Ordinary alarms leave initialization
+failures paused.
 
 In development and self-hosting, replace its entry in the Aggregate or Service's
 `agents` map with a higher Agent version. Remove the entry to retire the Agent.
 Redeploying the same selected release and owner binding preserves pending
-deliveries and consumed wakes. Replacing or removing the installation
+deliveries and consumed occurrences. Replacing or removing the installation
 permanently abandons its outstanding command deliveries. Commands already
 admitted by the owner Chain remain in its history.
 

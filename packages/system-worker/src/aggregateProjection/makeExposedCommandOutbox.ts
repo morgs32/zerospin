@@ -12,7 +12,6 @@ import * as Schema from 'effect/Schema';
 
 import {
   AggregateExposedPublicationSchema,
-  type IAggregateAgentExposedPublication,
   type IAggregateExposedPublication,
 } from '../aggregateSessionChain/aggregateExposedPublication.js';
 import {
@@ -21,23 +20,14 @@ import {
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getLocalAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import { AggregateAgentVersionChains } from '../repoServices/AggregateAgentVersionChains.js';
-import { AggregateProjectionReposLive } from '../repoServices/AggregateProjectionReposLive.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
 
-import {
-  aggregateAgentProjectionDbConfig,
-  aggregateProjectionDbConfig,
-} from './aggregateProjectionDbConfig.js';
-import { decodeAgentOutboxPublication } from './decodeAgentOutboxPublication.js';
+import { aggregateProjectionDbConfig } from './aggregateProjectionDbConfig.js';
 import type { IAggregateProjectionKey } from './resolveAggregateProjectionView.js';
 
-export type IExposedCommand =
-  | IAggregateExposedPublication
-  | IAggregateAgentExposedPublication;
 export type IExposedCommandOutbox = IWorkerOutboxQueue<
   'exposedCommandOutbox',
-  IExposedCommand,
+  IAggregateExposedPublication,
   void,
   IZerospinError | IZerospinErrorJson
 >;
@@ -56,51 +46,36 @@ export function makeExposedCommandOutbox<R>(props: {
   return makeOutboxQueue({
     ...props,
     name: 'exposedCommandOutbox',
-    outboxTable:
-      'actorName' in key
-        ? aggregateProjectionDbConfig.schema.exposedCommandOutbox
-        : aggregateAgentProjectionDbConfig.schema.exposedCommandOutbox,
+    outboxTable: aggregateProjectionDbConfig.schema.exposedCommandOutbox,
     indexColumnName: 'aggregateIndex',
     prepare: (rows: readonly unknown[]) =>
       Effect.forEach(rows, row =>
-        Effect.gen(function* () {
-          if ('actorName' in key) {
-            return yield* aggregateProjectionDbConfig.tables.exposedCommandOutbox
-              .decodeRow(row)
-              .pipe(
-                Effect.flatMap(
-                  Schema.decodeUnknownEffect(
-                    Schema.toType(AggregateExposedPublicationSchema),
-                  ),
-                ),
-                mapParseError({
-                  code: 'exposed-command-outbox-invalid',
-                  prefix: 'Invalid pending exposed command',
-                }),
-              );
-          }
-          return yield* decodeAgentOutboxPublication({ row }).pipe(
-            Effect.provide(AggregateProjectionReposLive),
+        aggregateProjectionDbConfig.tables.exposedCommandOutbox
+          .decodeRow(row)
+          .pipe(
+            Effect.flatMap(
+              Schema.decodeUnknownEffect(
+                Schema.toType(AggregateExposedPublicationSchema),
+              ),
+            ),
             mapParseError({
               code: 'exposed-command-outbox-invalid',
-              prefix: 'Invalid pending Agent exposed command',
+              prefix: 'Invalid pending exposed command',
             }),
-          );
-        }),
+          ),
       ),
     subscriber: (): Effect.Effect<
       IOutboxSubscriber<IExposedCommandOutbox, IZerospinErrorJson>,
       IZerospinError
     > =>
       Effect.gen(function* () {
-        const chain =
-          'actorName' in key
-            ? yield* getLocalAggregateActorVersionChain({ key })
-            : yield* (yield* AggregateAgentVersionChains).getRepo({ key });
+        const chain = yield* getLocalAggregateActorVersionChain({
+          key,
+        });
         return {
-          receive: (commands: readonly IExposedCommand[]) =>
+          receive: (commands: readonly IAggregateExposedPublication[]) =>
             chain.appendExposedCommands({ sourceKey: key, commands }),
         };
-      }).pipe(Effect.provide(AggregateProjectionReposLive)),
+      }),
   });
 }

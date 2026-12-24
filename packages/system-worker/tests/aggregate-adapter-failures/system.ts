@@ -1,15 +1,15 @@
-import { makeAgentCommandRef } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
+import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
+import { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateAgentContractRelease';
 import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeZerospinError } from '@zerospin/error';
@@ -59,10 +59,12 @@ const paymentLayer = (releaseVersion: number) =>
   Layer.succeed(PaymentProvider, { releaseVersion });
 
 const checkout = { name: 'checkout' } as const;
-export const payment = makeModelVersion(
-  defineModel({ name: 'payment', abbreviation: 'pay' }),
-  { version: 1, attributes: { decision: primitives.text() }, indexes: [] },
-);
+const paymentResource = defineModel({ name: 'payment', abbreviation: 'pay' });
+export const payment = makeModelVersion(paymentResource, {
+  version: 1,
+  attributes: { decision: primitives.text() },
+  indexes: [],
+});
 const reserve = makeCommandOperation({
   destination: { service: reservationService, version: 2 },
   contract: createReservationV1,
@@ -111,7 +113,13 @@ function makePinnedOlderRelease(
     models: { payment },
     actors: {},
     system: { finishCheckout },
-    contracts: { recordPayment },
+    contracts: {
+      recordPayment,
+      reviewScheduledPayment: makeAggregateAgentContractRelease(
+        defineAggregateContract('reviewScheduledPayment'),
+        { version: 1, resource: paymentResource },
+      ),
+    },
   });
 }
 
@@ -198,7 +206,14 @@ function makePinnedNewerRelease(
     models: { payment },
     actors: {},
     system: { requestPayment, finishCheckout: finishCheckoutV2 },
-    contracts: { recordPayment: recordPaymentV2, reviewPayment },
+    contracts: {
+      recordPayment: recordPaymentV2,
+      reviewPayment,
+      reviewScheduledPayment: upgradeAggregateAgentContractRelease(
+        older.contracts.reviewScheduledPayment,
+        { version: 2 },
+      ),
+    },
     external: {
       paymentRequest: makeAggregateExternalContractRelease(paymentRequest, {
         request: Effect.fn(function* ({ payload }) {
@@ -270,13 +285,15 @@ export function pinnedStableConfig() {
     aggregateVersion: 2,
     agentName: 'payment-reviewer',
     agentVersion: 1,
-    db: makeQueryDbVersion({ models: {} }),
-    contracts: {
-      finishCheckout: makeAgentCommandRef<
-        typeof pinnedNewerRelease.system.finishCheckout
-      >('finishCheckout', 2),
+    commandSchedules: {
+      reviewScheduledPayment: {
+        contract: pinnedNewerRelease.contracts.reviewScheduledPayment,
+        model: payment,
+        fields: ['decision', 'createdAt'],
+        dueAt: ({ row }) =>
+          row.decision === 'pending' ? row.createdAt.getTime() : null,
+      },
     },
-    selections: {},
   });
   return makeConfig({
     system: makeSystem({

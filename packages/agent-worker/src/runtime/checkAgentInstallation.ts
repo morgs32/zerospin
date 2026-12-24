@@ -1,12 +1,12 @@
 import { makeZerospinError } from '@zerospin/error';
-import type { IExpectedAgentInstallation } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
+import type { IExpectedAgentInstallation } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
-/** Hosted Nodes have immutable pins checked at startup. Self-hosted selections may change while warm. */
+/** Hosted Agent pins are immutable and checked at startup. Self-hosted selections may change while warm. */
 export const checkAgentInstallation = Effect.fn(
-  'AgentNodeRepo.checkAgentInstallation',
+  'AgentRepo.checkAgentInstallation',
 )(function* (props: {
   agentName: string;
   installation: IExpectedAgentInstallation;

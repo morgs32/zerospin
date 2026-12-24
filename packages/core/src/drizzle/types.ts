@@ -128,6 +128,7 @@ export type IDrizzleRelationsFromModels<
     [MODEL_KEY in keyof MODELS]: MODELS[MODEL_KEY]['table'];
   },
   DECODED extends boolean = true,
+  PROJECTED extends boolean = false,
 > = {
   [TABLE_KEY in keyof TABLES & string]: {
     table: IDrizzleSchema<
@@ -138,7 +139,9 @@ export type IDrizzleRelationsFromModels<
     name: TABLE_KEY;
     relations: {
       [PROPERTY in keyof TABLES[TABLE_KEY]['shape'] as TABLES[TABLE_KEY]['shape'][PROPERTY] extends { references: IReference }
-        ? TABLES[TABLE_KEY]['shape'][PROPERTY]['references']['relation']
+        ? TABLES[TABLE_KEY]['shape'][PROPERTY]['references']['tableName'] extends (PROJECTED extends true ? keyof MODELS : TABLES[keyof TABLES]['name'])
+          ? TABLES[TABLE_KEY]['shape'][PROPERTY]['references']['relation']
+          : never
         : never]: TABLES[TABLE_KEY]['shape'][PROPERTY] extends { references: IReference }
         ? One<
             {
@@ -147,12 +150,17 @@ export type IDrizzleRelationsFromModels<
                 ? TARGET_TABLE_KEY
                 : never;
             }[keyof TABLES & string],
-            null extends INullPart<TABLES[TABLE_KEY]['shape'][PROPERTY]> ? true : false
+            null extends INullPart<TABLES[TABLE_KEY]['shape'][PROPERTY]> ? true : TABLE_KEY extends keyof MODELS ? PROJECTED : false
           >
         : never;
     } & IInverseRelationsMapForParentModel<TABLES, TABLE_KEY>;
   };
 };
+
+// A required modelRef ID can outlive its related row in an Actor selection.
+export type IProjectedRelations<
+  MODELS extends Readonly<Record<string, { readonly table: IModel['table'] }>>,
+> = IDrizzleRelationsFromModels<MODELS, { [K in keyof MODELS]: MODELS[K]['table'] }, true, true>;
 
 export type IDatabaseDefinition = IBoundDatabaseDefinition & Readonly<{ provisioning: readonly ISqliteTableDefinition[] }>;
 
@@ -174,13 +182,16 @@ export type IDbConfigRelations<CONFIG extends IDbConfig> = CONFIG['relations'];
 export type IResourceDbConfig<
   MODELS extends IAnyModels = IAnyModels,
   OTHER_TABLES extends IAnyTables = IAnyTables,
+  PROJECTED extends boolean = false,
 > = IDbConfig<
   IFullDrizzleSchema<MODELS, OTHER_TABLES>,
   IDrizzleRelationsFromModels<
     MODELS,
     {
       [MODEL_KEY in keyof MODELS]: MODELS[MODEL_KEY]['table'];
-    } & OTHER_TABLES
+    } & OTHER_TABLES,
+    true,
+    PROJECTED
   >,
   { [MODEL_KEY in keyof MODELS]: MODELS[MODEL_KEY]['table'] } & OTHER_TABLES
 > &

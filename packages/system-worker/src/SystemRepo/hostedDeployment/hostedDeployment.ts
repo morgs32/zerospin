@@ -30,7 +30,7 @@ import {
   preflightAcceptedSystemSpec,
   SERVICE_BRANCH_STORAGE_KEY,
 } from '../preflightAcceptedSystemSpec.js';
-import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
+import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -109,6 +109,10 @@ const initial: IServing = {
   catalogOrder: 0,
   specHash: '',
 };
+export function readPendingHostedSpec(kv: IKv, attemptId: string) {
+  return kv.get<IBegin>(pendingHostedAttemptPrefix + attemptId)?.spec;
+}
+
 function readHostedServing(kv: IKv) {
   return kv.get<IServing>(servingKey) ?? initial;
 }
@@ -232,7 +236,6 @@ export async function hostedDeployment(props: {
   commitWithRecovery: (persist: () => void) => Promise<void>;
   awaitReadiness: (
     spec: IBegin['spec'],
-    retryFailed: boolean,
     attempt: IHostedDeploymentAttempt,
   ) => Promise<readonly string[]>;
 }) {
@@ -371,7 +374,7 @@ export async function hostedDeployment(props: {
         }
         const attempt = { attemptId, acceptanceOrder, catalogOrder };
         if (prepared) commitHostedCatalog(tx, kv, prepared, attempt);
-        retryFailedAggregateInstallations(kv, spec, attempt);
+        requestAgentImportAttempt(kv, spec, attempt);
         kv.put<IServing>(servingKey, {
           ...serving,
           catalogOrder,
@@ -383,7 +386,7 @@ export async function hostedDeployment(props: {
     );
   }
   // A lost acknowledgement leaves the exact selection resumable by the Organization.
-  const failures = await awaitReadiness(spec, !resuming, {
+  const failures = await awaitReadiness(spec, {
     attemptId,
     acceptanceOrder,
   });

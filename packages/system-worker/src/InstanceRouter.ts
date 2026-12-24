@@ -13,15 +13,13 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
+import { getAggregateAgentRepo } from './AggregateAgentRepo/getAggregateAgentRepo.js';
 import type { IEvaluatedAggregateCommand } from './AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
 import { readGrantedNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
 import type { IFanoutDelivery } from './makeFanoutQueue/makeFanoutQueue.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
-import {
-  getAggregateAgentVersionRepo,
-  getServiceAgentVersionRepo,
-} from './ownerOperations/releaseRepoNamespaces.js';
+import { getServiceAgentRepo } from './ServiceAgentRepo/getServiceAgentRepo.js';
 import type { IEvaluatedServiceCommand } from './ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from './ServiceVersionRepo/getServiceVersionRepo.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
@@ -175,11 +173,16 @@ export class InstanceRouter extends WorkerEntrypoint<
     )(props, { onExcessProperty: 'error' });
     const source = { systemId: getInstanceSystemId(), ...release, aggregateId };
     const repo = await Effect.runPromise(
-      getAggregateAgentVersionRepo({
-        key: { ...source, agentName, agentVersion },
+      getAggregateAgentRepo({
+        key: {
+          systemId: source.systemId,
+          aggregateName: release.aggregateName,
+          aggregateId,
+          agentName,
+        },
       }),
     );
-    using reply = await repo.receiveAgentProjection(source, page);
+    using reply = await repo.receiveAgentProjection(source, agentVersion, page);
     return { result: reply.result, telemetry: reply.telemetry };
   }
 
@@ -198,11 +201,19 @@ export class InstanceRouter extends WorkerEntrypoint<
     });
     const source = { systemId: getInstanceSystemId(), ...release };
     const repo = await Effect.runPromise(
-      getServiceAgentVersionRepo({
-        key: { ...source, ...agent },
+      getServiceAgentRepo({
+        key: {
+          systemId: source.systemId,
+          serviceName: release.serviceName,
+          agentName: agent.agentName,
+        },
       }),
     );
-    using reply = await repo.receiveAgentProjection(source, page);
+    using reply = await repo.receiveAgentProjection(
+      source,
+      agent.agentVersion,
+      page,
+    );
     return { result: reply.result, telemetry: reply.telemetry };
   }
 }

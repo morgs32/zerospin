@@ -16,7 +16,7 @@ A service describes shared application state. Shopping's marketplace owns the pr
 | Typical data                    | One game or one account's private resources | Shared catalog and marketplace resources       |
 | What scopes browser visibility? | Aggregate identity plus actor selections    | Actor identity and selections over shared data |
 | Browser write helper            | `stageAggregateSessionCommand`              | `stageServiceSessionCommand`                   |
-| Success return boundary         | Local journal and optimistic transaction    | Local journal and optimistic transaction       |
+| Success return boundary         | Local prediction and journal attempt        | Local prediction and journal attempt           |
 
 A resource ID identifies a row, not its aggregate. Tic Tac Toe retains an unprefixed game token as `aggregateId` and prefixes the same token to form the game resource ID. Keep the two fields distinct even if your application derives them from the same identity.
 
@@ -49,7 +49,7 @@ export const aggregateRelease = makeAggregateRelease(
 
 For the full example, retain the release's `guards` from [the source declaration](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/gameAggregateReleaseV1.ts). They independently check the move against authoritative state. The short example above demonstrates registry wiring, not a substitute for the game's business rules.
 
-A service uses `defineService({ name })` and `makeServiceRelease(definition, { version, models, contracts, actors, system, external })`. Actor contract maps and separately declared Agent command references grant ordinary actions; `system` grants claims-free administrative/recorded actions, and `external` registers external implementations. The release combines explicitly registered contracts with Actor, System and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
+A service uses `defineService({ name })` and `makeServiceRelease(definition, { version, models, contracts, actors, system, external })`. Actor contract maps grant ordinary actions. The `system` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor, System and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
 
 ## Keep commands inside their owner
 

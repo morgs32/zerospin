@@ -1,5 +1,4 @@
 import { it } from '@effect/vitest';
-import { resolveAgentCommand } from '@zerospin/core/agent/makeAgentCommandRef';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
@@ -1144,15 +1143,35 @@ describeSystem?.('Native typed SystemApi', () => {
     );
   });
 
-  it('resolves the Agent grant to the same Aggregate System contract', () => {
-    const grant = aggregateExpiry1.contracts.expireAggregateReservation;
-    const contract = agentAccount.contracts.expireAggregateReservation;
-    expect(grant).toEqual({
-      commandName: contract.commandName,
-      version: contract.version,
+  it('binds the scheduled Aggregate contract without granting System execution', async () => {
+    const schedule =
+      aggregateExpiry1.commandSchedules.expireScheduledReservation;
+    expect(schedule.contract).toBe(
+      agentAccount.contracts.expireScheduledReservation,
+    );
+    expect(agentAccount.system).not.toHaveProperty(
+      'expireScheduledReservation',
+    );
+    await initializeApi();
+    const aggregateId = 'acc_schedule';
+    const chain = aggregateChain(aggregateId, agentAccount.name);
+    const before = await aggregateProgress(chain);
+    const denied = await chain.admitDirectSystemCommand({
+      command: {
+        kind: 'system',
+        aggregateId,
+        aggregateName: agentAccount.name,
+        aggregateVersion: 1,
+        commandName: 'expireScheduledReservation',
+        contractVersion: 1,
+        payload: '{"resourceId":"arv_one","dueAt":120}',
+      },
     });
-    expect(resolveAgentCommand(grant, agentAccount.contracts)).toBe(contract);
-    expect(agentAccount.system.expireAggregateReservation).toBe(contract);
+    expect(denied.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'command-admission-grant-invalid' },
+    });
+    expect(await aggregateProgress(chain)).toEqual(before);
   });
 
   const aggregateId = 'acc_outcomes';
@@ -1168,24 +1187,35 @@ describeSystem?.('Native typed SystemApi', () => {
     await Effect.runPromise(
       api.executeSystemAggregateCommand(agentAccount, {
         ...change,
-        payload: { reservationId, expiresAt: 9_000, action: 'create' },
+        payload: {
+          reservationId,
+          expiresAt: 4_102_444_800_000,
+          action: 'create',
+        },
       }),
     );
     for (const [execution, result] of [
       [
         api.executeSystemAggregateCommand(agentAccount, {
           ...change,
-          payload: { reservationId, expiresAt: 10_000, action: 'update' },
+          payload: {
+            reservationId,
+            expiresAt: 4_102_444_801_000,
+            action: 'update',
+          },
         }),
         { _tag: 'Success' },
       ],
       [
         api.executeSystemAggregateCommand(agentAccount, {
-          aggregateId,
-          contractName: 'expireAggregateReservation',
-          payload: { reservationId: 'arv_missing' },
+          ...change,
+          payload: {
+            reservationId: 'arv_missing',
+            expiresAt: 4_102_444_801_000,
+            action: 'update',
+          },
         }),
-        { _tag: 'Failure', failure: { code: 'reservation-not-selected' } },
+        { _tag: 'Failure', failure: { code: 'operation-row-not-found' } },
       ],
     ] as const) {
       const outcome = await Effect.runPromise(execution);

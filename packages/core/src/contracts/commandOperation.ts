@@ -34,6 +34,7 @@ export type ICommandContinuationBranch<
   contract: CONTRACT & {
     readonly external?: undefined;
     readonly claims?: undefined;
+    readonly agentResource?: never;
   };
   payload(
     input: INPUT,

@@ -65,7 +65,7 @@ export const removeFromCartV1 = sdk.makeAggregateContractRelease(
         where: { id: { eq: payload.id } },
         with: { cart: { with: { checkoutPurchase: true } } },
       });
-      if (!item) {
+      if (!item?.cart) {
         return yield* failures.unavailable.make({
           message: 'Cart item not found.',
         });

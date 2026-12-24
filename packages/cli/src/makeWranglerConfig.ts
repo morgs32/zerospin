@@ -75,23 +75,10 @@ function validateApplicationWranglerConfig(
 }
 
 export const aggregateAgentBindings = [
-  { name: 'AGGREGATE_AGENT_NODE_REPO', class_name: 'AggregateAgentNodeRepo' },
-  {
-    name: 'AGGREGATE_AGENT_VERSION_REPO',
-    class_name: 'AggregateAgentVersionRepo',
-  },
-  {
-    name: 'AGGREGATE_AGENT_VERSION_CHAIN',
-    class_name: 'AggregateAgentVersionChain',
-  },
+  { name: 'AGGREGATE_AGENT_REPO', class_name: 'AggregateAgentRepo' },
 ];
 export const serviceAgentBindings = [
-  { name: 'SERVICE_AGENT_NODE_REPO', class_name: 'ServiceAgentNodeRepo' },
-  { name: 'SERVICE_AGENT_VERSION_REPO', class_name: 'ServiceAgentVersionRepo' },
-  {
-    name: 'SERVICE_AGENT_VERSION_CHAIN',
-    class_name: 'ServiceAgentVersionChain',
-  },
+  { name: 'SERVICE_AGENT_REPO', class_name: 'ServiceAgentRepo' },
 ];
 export const developmentAgentBindings = [
   ...aggregateAgentBindings,
@@ -186,7 +173,7 @@ export function makeWranglerConfig(
     'ZEROSPIN_SYSTEM_SPEC_HASH',
     'ZEROSPIN_STORAGE_LAYOUT',
     'ZEROSPIN_TELEMETRY',
-    'ZEROSPIN_AGENT_WORKER',
+    'ZEROSPIN_AGENT_OWNER',
     'INSTANCE_ROUTER',
     'ZEROSPIN_VERSION_METADATA',
     'ZEROSPIN_DEPLOYMENT_BOOTSTRAP',
@@ -389,7 +376,7 @@ export function configureDevelopmentAgentPlacement<
   };
 }
 
-/** AgentWorker owns Node state and the corresponding versioned projections. */
+/** Each AgentRepo keeps the installed view and schedule in the same namespace. */
 export function makeAgentWranglerConfig(props: {
   stable: ReturnType<typeof makeWranglerConfig>;
   main: string;

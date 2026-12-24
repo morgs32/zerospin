@@ -13,8 +13,8 @@ The Workerd configuration wires the same roles used by deploy. The
 [System Worker](../../system-worker/src/SystemWorker.ts) owns the catalog and
 stable Chains. Each Aggregate or Service release Worker owns its versioned Repos,
 Chains, Archives, and Actor projections. The
-[Agent Worker](../../agent-worker/src/AgentWorker.ts) owns Agent state and selected
-history. Workerd connects these roles through the service and Durable Object
+[Agent Worker](../../agent-worker/src/AgentWorker.ts) owns committed Agent projections,
+deadlines and pending command deliveries. Workerd connects these roles through the service and Durable Object
 bindings required by each scenario.
 
 A project's Vitest isolate runs the Worker whose private state or implementation

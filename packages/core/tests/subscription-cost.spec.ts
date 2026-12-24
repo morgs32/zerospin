@@ -476,9 +476,9 @@ describe('Subscription cost', () => {
           });
 
           // 1 — Start counting after snapshot installation.
-          expect(
-            db.values(sql`PRAGMA foreign_key_list(attachment)`),
-          ).toHaveLength(1);
+          expect(db.values(sql`PRAGMA foreign_key_list(attachment)`)).toEqual(
+            [],
+          );
           const record = yield* observeWork(
             durable,
             optimistic,
@@ -593,9 +593,9 @@ describe('Subscription cost', () => {
           });
 
           // 1 — Start counting after snapshot installation.
-          expect(
-            db.values(sql`PRAGMA foreign_key_list(attachment)`),
-          ).toHaveLength(1);
+          expect(db.values(sql`PRAGMA foreign_key_list(attachment)`)).toEqual(
+            [],
+          );
           const record = yield* observeWork(
             durable,
             optimistic,

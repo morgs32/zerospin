@@ -137,7 +137,7 @@ pnpm nx run shopping:dev
 release Workers, and `AgentWorker` from the checkout and runs them in one
 local Workerd session. `SystemWorker` owns the gateway, catalog, and root
 Chains. The release Workers host their own Repos and Actor projections.
-`AgentWorker` owns Agent Nodes and their projections. `zerospin deploy`
+`AgentWorker` owns one AgentRepo per named installation. `zerospin deploy`
 publishes versions and promotes traffic in Cloudflare.
 
 State defaults to `.wrangler/zerospin/dev-worker/<encoded-System-name>`. An empty
@@ -193,7 +193,7 @@ verifies the existing Worker and starts from its serving deployment.
 The CLI checks the candidate declarations and namespace bindings against
 retained state before publishing. It uploads missing owner releases and
 prepares each added, replaced or removed Agent independently. Compatible redeploys reuse the root Chain, SystemRepo,
-and Agent Node namespaces. The CLI stages the SystemWorker candidate at 0% while the incumbent continues serving.
+and AgentRepo namespaces. The CLI stages the SystemWorker candidate at 0% while the incumbent continues serving.
 
 The CLI verifies the staged deployment and promotes the SystemWorker to 100%.
 It verifies the promoted version and owner bindings, then calls
@@ -242,6 +242,30 @@ changes fixed storage or its compatibility is unknown.
    replacement, and any reset as separate decisions. A reset requires explicit
    authorization. Check browser Node compatibility separately.
    [Browser storage upgrades](/reference/browser#connected-browser-storage-upgrades)
+
+### Check the Agent storage layout
+
+The SystemWorker requires the fixed layout `committed-agent-repos-v2`.
+Each named AgentRepo stores its import attempt, projected rows, checkpoint,
+deadlines, producer progress, pending deliveries and failure state. The
+[installation walkthrough](/handbook/checkpointed-agent-initialization#when-an-agent-starts)
+lists the stable addresses. Replacing a class binding can leave existing
+objects unreachable even when the new namespace looks empty.
+
+A missing or different layout marker causes
+`system-worker-storage-layout-incompatible`. When verifying the serving
+SystemRepo, the CLI reports this as a cause of
+`zerospin-deployment-preflight-rejected`. Check the physical namespaces
+and retained declarations before changing bindings. Incompatible fixed
+storage requires empty affected storage or a separately approved upgrade.
+Keep the serving installation intact while deciding how to proceed.
+
+For each registered Agent selected by the serving or proposed SystemSpec,
+`SystemRepo.preflightDeployment` calls `preflightStorage` on its
+`AggregateAgentRepo` or `ServiceAgentRepo`. This includes a removed Agent
+returning under the same name. The check reads the fixed schema, installed
+view tables and migration ledger without starting the Agent. The CLI also
+checks the serving AgentWorker's local namespace and pinned owner bindings.
 
 Even when every AggregateChain namespace is empty, SystemRepo can still
 hold an incompatible accepted declaration. Inspect the catalog separately

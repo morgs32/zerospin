@@ -24,6 +24,7 @@ import type {
 import type {
   IAggregateId,
   IAnyModels,
+  IAssertValidModels,
   IEncodedResourceShape,
   IRef,
 } from '../models/types.ts';
@@ -65,6 +66,12 @@ export type IAggregateSessionDefinition<
   models: Readonly<MODELS>;
   modelNames: readonly string[];
 }>;
+
+// A connected System can also be named "standalone". Check the complete
+// graph when binding a definition to a standalone host.
+export type IStandaloneAggregateSessionDefinition<
+  D extends IAggregateSessionDefinition,
+> = D & { models: IAssertValidModels<NoInfer<D['models']>> };
 
 export type IAnyAggregateSessionDefinition<INITIALIZE_REQUIREMENTS = never> =
   Readonly<{
@@ -138,7 +145,8 @@ export interface IInitializedAggregateSessionState<
       IAggregateSessionSchema<MODELS>,
       IResourceDbConfig<
         MODELS,
-        typeof aggregateSessionRepoDbConfig.tables
+        typeof aggregateSessionRepoDbConfig.tables,
+        true
       >['relations']
     >
   >,

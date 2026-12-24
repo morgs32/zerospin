@@ -142,22 +142,21 @@ export function makeTx(name: string) {
 }
 
 /** Evaluate against a disposable SQL transaction and propagate its complete failure Cause. */
-export const rehearseResult = Effect.fn('rehearse')(function* <
+export const rehearse = Effect.fn('rehearse')(function* <
   CONFIG extends IDbConfig,
-  SUCCESS,
   ERROR,
   SERVICES,
 >(
   db: IDb<CONFIG>,
-  program: (tx: ITx<CONFIG>) => Effect.Effect<SUCCESS, ERROR, SERVICES>,
+  program: (tx: ITx<CONFIG>) => Effect.Effect<unknown, ERROR, SERVICES>,
 ): Effect.fn.Return<
-  SUCCESS,
+  void,
   ERROR | IZerospinError<'drizzle-transaction-failed'>,
   SERVICES
 > {
   const context = yield* Effect.context<SERVICES>();
   const rollback = new Error('rehearsal-rollback');
-  let captured: Exit.Exit<SUCCESS, ERROR> | undefined;
+  let captured: Exit.Exit<unknown, ERROR> | undefined;
   const exit = yield* Effect.try({
     try: () => {
       if (inTxAlready) throw new Error('nested-transaction-not-allowed');
@@ -195,12 +194,4 @@ export const rehearseResult = Effect.fn('rehearse')(function* <
       }),
   });
   if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
-  return exit.value;
 });
-
-export function rehearse<CONFIG extends IDbConfig, ERROR, SERVICES>(
-  db: IDb<CONFIG>,
-  program: (tx: ITx<CONFIG>) => Effect.Effect<unknown, ERROR, SERVICES>,
-) {
-  return Effect.asVoid(rehearseResult(db, program));
-}

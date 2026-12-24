@@ -35,9 +35,9 @@ automatically compiles all reachable own version specs, including historical
 sources, intermediate codecs and descendants omitted from current release
 bindings. In the portable SystemSpec, each owner stores full definitions once in
 `modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`. Release
-maps bind models, Contracts, Actors and Agents by name and exact version. Contract
+maps bind models, Contracts and Actors by name and exact version. Contract
 read projections carry model identity and selected field shapes without binding
-the source model version. Agent model maps remain version bindings; mutation
+the source model version. Agent schedules bind an exact model version. Mutation
 operation metadata uses `{ modelName, version }`. Actor exposed-model projections stay inline because
 limited views may differ under the same canonical model identity. The compiler
 collects all reachable canonical models and rejects conflicting version facts;
@@ -258,8 +258,9 @@ See the Handbook on [versioning and deployment](https://github.com/morgs32/zeros
 
 ## Independent Agent declarations
 
-An Agent release binds one exact owner name and version. Its backend Node
-uses that release's selections, contract grants and wake rules.
+An Agent release binds one exact owner name and version. Each entry in
+`commandSchedules` names the Agent-only owner contract, its versioned model,
+the fields visible to `dueAt({ row })` and the deadline function.
 Assign the release directly to `aggregates[aggregateName].agents[agentName]`
 or `services[serviceName].agents[agentName]`. Replace the entry with a higher
 Agent version or remove it to retire the Agent. The owner can keep its existing
@@ -267,12 +268,12 @@ release if it supports every granted contract. Registering a contract alone gran
 no System permission.
 
 Portable `agentVersions` remains scoped to the owner name. Each Agent spec
-retains its exact `ownerReleaseVersion`, projected model specs, contract grants
-and named wake-rule bindings. SystemSpec acceptance checks immutable retained
+retains its exact `ownerReleaseVersion` and `commandSchedules`. Each schedule
+binds the contract version, model name and version, and projected fields. SystemSpec acceptance checks immutable retained
 version facts independently of the active Agent selection.
 
-A replacement installs a fresh selected snapshot, processing position and
-wakes together. The new installation uses a fresh producer sequence. Removal
+A replacement installs a fresh projected snapshot, processing position and
+deadlines together. The new installation uses a fresh producer sequence. Removal
 and replacement discard local pending work. An in-flight push can reach the
 Chain before activation changes. Previously admitted commands still execute.
 Keep obligations that must survive replacement in the owner's models.

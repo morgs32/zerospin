@@ -6,9 +6,7 @@ import * as Effect from 'effect/Effect';
 import { aggregateActorVersionArchiveNameUtils } from '../../../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
 import { aggregateActorVersionChainNameUtils } from '../../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import { aggregateActorVersionRepoNameUtils } from '../../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
-import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../../../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
-import { aggregateAgentVersionChainNameUtils } from '../../../AggregateAgentVersionChain/aggregateAgentVersionChainName.js';
-import { aggregateAgentVersionRepoNameUtils } from '../../../AggregateAgentVersionRepo/aggregateAgentVersionRepoName.js';
+import { aggregateAgentRepoMigratableDORepoConfig } from '../../../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import { aggregateChainNameUtils } from '../../../AggregateChain/aggregateChainName.js';
 import { aggregateVersionArchiveNameUtils } from '../../../AggregateVersionArchive/aggregateVersionArchiveName.js';
 import { aggregateVersionChainNameUtils } from '../../../AggregateVersionChain/aggregateVersionChainName.js';
@@ -16,14 +14,12 @@ import { aggregateVersionRepoNameUtils } from '../../../AggregateVersionRepo/agg
 import type { IRepoNameUtils } from '../../../makeDORepo/makeRepoNameUtils.js';
 import type {
   IAgentNamespace,
-  IAgentNodeAddress,
+  IAgentRepoAddress,
 } from '../../../projection/hostedAgentOperations.js';
 import { AggregateActorVersionArchives } from '../../../repoServices/AggregateActorVersionArchives.js';
 import { AggregateActorVersionChains } from '../../../repoServices/AggregateActorVersionChains.js';
 import { AggregateActorVersionRepos } from '../../../repoServices/AggregateActorVersionRepos.js';
-import { AggregateAgentNodeRepos } from '../../../repoServices/AggregateAgentNodeRepos.js';
-import { AggregateAgentVersionChains } from '../../../repoServices/AggregateAgentVersionChains.js';
-import { AggregateAgentVersionRepos } from '../../../repoServices/AggregateAgentVersionRepos.js';
+import { AggregateAgentRepos } from '../../../repoServices/AggregateAgentRepos.js';
 import { AggregateChains } from '../../../repoServices/AggregateChains.js';
 import { AggregateVersionArchives } from '../../../repoServices/AggregateVersionArchives.js';
 import { AggregateVersionChains } from '../../../repoServices/AggregateVersionChains.js';
@@ -31,9 +27,7 @@ import { AggregateVersionRepos } from '../../../repoServices/AggregateVersionRep
 import { ServiceActorVersionArchives } from '../../../repoServices/ServiceActorVersionArchives.js';
 import { ServiceActorVersionChains } from '../../../repoServices/ServiceActorVersionChains.js';
 import { ServiceActorVersionRepos } from '../../../repoServices/ServiceActorVersionRepos.js';
-import { ServiceAgentNodeRepos } from '../../../repoServices/ServiceAgentNodeRepos.js';
-import { ServiceAgentVersionChains } from '../../../repoServices/ServiceAgentVersionChains.js';
-import { ServiceAgentVersionRepos } from '../../../repoServices/ServiceAgentVersionRepos.js';
+import { ServiceAgentRepos } from '../../../repoServices/ServiceAgentRepos.js';
 import { ServiceChains } from '../../../repoServices/ServiceChains.js';
 import { ServiceVersionArchives } from '../../../repoServices/ServiceVersionArchives.js';
 import { ServiceVersionChains } from '../../../repoServices/ServiceVersionChains.js';
@@ -41,9 +35,7 @@ import { ServiceVersionRepos } from '../../../repoServices/ServiceVersionRepos.j
 import { serviceActorVersionArchiveNameUtils } from '../../../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
 import { serviceActorVersionChainNameUtils } from '../../../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { serviceActorVersionRepoNameUtils } from '../../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
-import { serviceAgentNodeRepoMigratableDORepoConfig } from '../../../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
-import { serviceAgentVersionChainNameUtils } from '../../../ServiceAgentVersionChain/serviceAgentVersionChainName.js';
-import { serviceAgentVersionRepoNameUtils } from '../../../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
+import { serviceAgentRepoMigratableDORepoConfig } from '../../../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
 import { serviceChainNameUtils } from '../../../ServiceChain/serviceChainName.js';
 import { serviceVersionArchiveNameUtils } from '../../../ServiceVersionArchive/serviceVersionArchiveName.js';
 import { serviceVersionChainNameUtils } from '../../../ServiceVersionChain/serviceVersionChainName.js';
@@ -59,7 +51,7 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
     systemRepo: Pick<SystemRepo, 'getRepoTableRows'>;
   }) {
     const { repoType, repoName, systemId, systemRepo } = props;
-    const agentTableReader = <K extends IAgentNodeAddress, E>(
+    const agentTableReader = <K extends IAgentRepoAddress, E>(
       namespace: IAgentNamespace,
       names: IRepoNameUtils<K>,
       repos: {
@@ -81,17 +73,17 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
     switch (repoType) {
       case 'SystemRepo':
         return systemRepo;
-      case 'AggregateAgentNodeRepo':
+      case 'AggregateAgentRepo':
         return yield* agentTableReader(
-          'AGGREGATE_AGENT_NODE_REPO',
-          aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils,
-          yield* AggregateAgentNodeRepos,
+          'AGGREGATE_AGENT_REPO',
+          aggregateAgentRepoMigratableDORepoConfig.nameUtils,
+          yield* AggregateAgentRepos,
         );
-      case 'ServiceAgentNodeRepo':
+      case 'ServiceAgentRepo':
         return yield* agentTableReader(
-          'SERVICE_AGENT_NODE_REPO',
-          serviceAgentNodeRepoMigratableDORepoConfig.nameUtils,
-          yield* ServiceAgentNodeRepos,
+          'SERVICE_AGENT_REPO',
+          serviceAgentRepoMigratableDORepoConfig.nameUtils,
+          yield* ServiceAgentRepos,
         );
       case 'AggregateChain':
         return yield* (yield* AggregateChains).getRepo({
@@ -137,24 +129,6 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
             systemId,
           },
         });
-      case 'AggregateAgentVersionRepo':
-        return yield* agentTableReader(
-          'AGGREGATE_AGENT_VERSION_REPO',
-          aggregateAgentVersionRepoNameUtils,
-          yield* AggregateAgentVersionRepos,
-        );
-      case 'ServiceAgentVersionRepo':
-        return yield* agentTableReader(
-          'SERVICE_AGENT_VERSION_REPO',
-          serviceAgentVersionRepoNameUtils,
-          yield* ServiceAgentVersionRepos,
-        );
-      case 'ServiceAgentVersionChain':
-        return yield* agentTableReader(
-          'SERVICE_AGENT_VERSION_CHAIN',
-          serviceAgentVersionChainNameUtils,
-          yield* ServiceAgentVersionChains,
-        );
       case 'ServiceChain':
         return yield* (yield* ServiceChains).getRepo({
           key: {
@@ -204,12 +178,6 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
             systemId,
           },
         });
-      case 'AggregateAgentVersionChain':
-        return yield* agentTableReader(
-          'AGGREGATE_AGENT_VERSION_CHAIN',
-          aggregateAgentVersionChainNameUtils,
-          yield* AggregateAgentVersionChains,
-        );
       case 'ServiceActorVersionChain':
         return yield* (yield* ServiceActorVersionChains).getRepo({
           key: {

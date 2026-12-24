@@ -1,37 +1,20 @@
 import type { IAggregateAgentRelease } from '@zerospin/core/agent/types';
-import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { finalizeContractLineage } from '@zerospin/core/contracts/make/constructContractRelease';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
-import {
-  AgentEnrollmentWorker,
-  AggregateAgentVersionChain,
-  AggregateAgentVersionRepo,
-} from '@zerospin/system-worker';
+import { AgentEnrollmentWorker } from '@zerospin/system-worker';
 import {
   agentWorkerConfig,
   type IAgentWorkerConfig,
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import { env } from 'cloudflare:workers';
 
-import { AggregateAgentNodeRepo } from './AggregateAgentNodeRepo.js';
+import { AggregateAgentRepo } from './AggregateAgentRepo.js';
 
-/** Install only the selected executable and its declared owner in these physical namespaces. */
-export function makeAggregateAgentWorker({
-  agentRelease,
-  aggregateRelease,
-}: {
+export function makeAggregateAgentWorker(props: {
   agentRelease: IAggregateAgentRelease;
-  aggregateRelease: IAnyAggregateRelease;
 }): ReturnType<typeof bindAggregateAgentWorker> {
-  if (
-    agentRelease.aggregateName !== aggregateRelease.name ||
-    agentRelease.aggregateVersion !== aggregateRelease.version
-  ) {
-    throw new Error('Agent and owner release identity mismatch');
-  }
-  for (const contract of Object.values(aggregateRelease.contracts)) {
-    finalizeContractLineage(contract);
-  }
+  const { agentRelease } = props;
+  const { aggregateName, aggregateVersion, agentName, agentVersion } =
+    agentRelease;
   const systemSpecHash = env.ZEROSPIN_SYSTEM_SPEC_HASH;
   const name = env.ZEROSPIN_SYSTEM_NAME;
   if ((!systemSpecHash && !env.ZEROSPIN_HOSTED_REGISTRATION) || !name) {
@@ -39,31 +22,23 @@ export function makeAggregateAgentWorker({
       'AgentWorker requires the System name and accepted SystemSpec hash',
     );
   }
-  const config = {
-    ...makeConfig({
+  const { managedRuntime } = makeConfig({
+    system: { name, aggregates: {}, services: {} },
+  });
+  return {
+    ...bindAggregateAgentWorker({
+      managedRuntime,
+      systemSpecHash,
       system: {
-        name,
         services: {},
         aggregates: {
-          [aggregateRelease.name]: {
-            releases: { [aggregateRelease.version]: aggregateRelease },
-            agents: { [agentRelease.agentName]: agentRelease },
-          },
+          [aggregateName]: { agents: { [agentName]: agentRelease } },
         },
       },
     }),
-    systemSpecHash,
-  };
-  return {
-    ...bindAggregateAgentWorker(config),
     AgentWorker: class extends AgentEnrollmentWorker {
       protected override get hostedRelease() {
-        return {
-          aggregateName: agentRelease.aggregateName,
-          aggregateVersion: agentRelease.aggregateVersion,
-          agentName: agentRelease.agentName,
-          agentVersion: agentRelease.agentVersion,
-        };
+        return { aggregateName, aggregateVersion, agentName, agentVersion };
       }
     },
   };
@@ -71,19 +46,11 @@ export function makeAggregateAgentWorker({
 
 export function bindAggregateAgentWorker(config: IAgentWorkerConfig): {
   AgentWorker: typeof AgentEnrollmentWorker;
-  AggregateAgentVersionChain: typeof AggregateAgentVersionChain;
-  AggregateAgentVersionRepo: typeof AggregateAgentVersionRepo;
-  AggregateAgentNodeRepo: typeof AggregateAgentNodeRepo;
+  AggregateAgentRepo: typeof AggregateAgentRepo;
 } {
   return {
     AgentWorker: AgentEnrollmentWorker,
-    AggregateAgentNodeRepo: class extends AggregateAgentNodeRepo {
-      static override readonly [agentWorkerConfig] = config;
-    },
-    AggregateAgentVersionRepo: class extends AggregateAgentVersionRepo {
-      static override readonly [agentWorkerConfig] = config;
-    },
-    AggregateAgentVersionChain: class extends AggregateAgentVersionChain {
+    AggregateAgentRepo: class extends AggregateAgentRepo {
       static override readonly [agentWorkerConfig] = config;
     },
   };

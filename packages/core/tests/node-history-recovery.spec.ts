@@ -25,6 +25,10 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
 import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
+import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeMigratableNodeDatabase } from '@zerospin/core/Node/makeMigratableNodeDatabase';
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { nodeMigrationLedger } from '@zerospin/core/Node/nodeMigrationLedger';
@@ -484,6 +488,11 @@ const refusedOpens = [
     name: 'ambiguous producer',
     sql: sql`INSERT INTO nodeMetadata SELECT * FROM nodeMetadata`,
     code: 'node-storage-identity-mismatch',
+  },
+  {
+    name: 'unrecognized upload prerequisite on an original',
+    sql: sql`ALTER TABLE commands ADD COLUMN requiredUpload TEXT NOT NULL DEFAULT 'upload_one'`,
+    code: 'node-storage-upgrade-schema-mismatch',
   },
   {
     name: 'unexpected index',
@@ -1448,8 +1457,25 @@ function standaloneStorage(
   });
 }
 const gameStorage = standaloneStorage(gameSessionDefinition, gameRequest.path);
+const note = makeModelVersion(
+  defineModel({ name: 'note', abbreviation: 'nte' }),
+  {
+    version: 1,
+    attributes: {
+      counterId: modelRef({
+        model: {
+          name: counterV1.modelName,
+          abbreviation: counterV1.abbreviation,
+        },
+        relation: 'counter',
+        inverse: 'notes',
+      }),
+    },
+    indexes: [],
+  },
+);
 const draftStorage = Effect.gen(function* () {
-  const fault = { projection: false };
+  const fault = { execution: false };
   const contract = makeAggregateContractRelease(
     defineAggregateContract('record'),
     {
@@ -1457,14 +1483,14 @@ const draftStorage = Effect.gen(function* () {
       payload: {},
       result: Schema.Null,
       program: () =>
-        fault.projection
+        fault.execution
           ? Effect.die(makeZerospinError('node-command-input-missing'))
           : Effect.succeed(null),
     },
   );
   const release = makeAggregateRelease(defineAggregate({ name: 'draft' }), {
     version: 1,
-    models,
+    models: { note, counter: counterV1 },
     actors: {},
     system: { record: contract },
   });
@@ -1476,7 +1502,7 @@ const draftStorage = Effect.gen(function* () {
     actorVersion: 1,
     sessionName: 'draft',
     claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
-    models,
+    models: release.models,
     contracts: release.contracts,
   });
   const storage = yield* standaloneStorage(definition, draftRequest.path);
@@ -1521,6 +1547,143 @@ function openBrowserSession(
   });
 }
 
+describe('Standalone execution tables', () => {
+  const child = {
+    id: 'nte_one' as const,
+    createdAt: baselineResource.createdAt,
+    updatedAt: baselineResource.updatedAt,
+    counterId: 'cnt_shared' as const,
+  };
+  const childSeed = Schema.encodeSync(note.resourceJsonCodec)({
+    ...child,
+    modelName: 'note',
+    version: 1,
+  });
+
+  it.effect.each([
+    { conflict: 'storage version', code: 'node-storage-reset-required' },
+    {
+      conflict: 'missing foreign key',
+      code: 'node-storage-upgrade-schema-mismatch',
+    },
+  ])('reports $conflict without replacing the document', ({ conflict, code }) =>
+    Effect.gen(function* () {
+      const { db, open } = yield* draftStorage;
+      const first = yield* open;
+      const next = yield* open;
+      const notice = vi.fn(async () => {});
+      next.subscribeRecoveryNotices(notice);
+      yield* Effect.promise(async () => {
+        const { node } = await first.attach(draftRequest);
+        await node.accept({ ...draftInput, sessionIndex: 1 });
+        await first.stop();
+        await first.closeStorage();
+        if (conflict === 'storage version') {
+          await db.run(sql`PRAGMA user_version = 0`);
+        } else {
+          const unbound = compileSqliteTableDefinition(note.drizzleSchema, {
+            foreignKeys: false,
+          });
+          await db.run(sql`DROP TABLE note`);
+          await db.run(sql.raw(unbound.createTable));
+        }
+        const before = await readUpgradeState(db);
+        await expect(
+          next.attach({ ...draftRequest, discardUnrestorable: true }),
+        ).rejects.toMatchObject({ code });
+        expect(await readUpgradeState(db)).toEqual(before);
+        expect(notice).not.toHaveBeenCalled();
+      });
+    }),
+  );
+
+  it.effect('refuses an orphan retained in an otherwise valid schema', () =>
+    Effect.gen(function* () {
+      const { db, open } = yield* draftStorage;
+      const first = yield* open;
+      const next = yield* open;
+      yield* Effect.promise(async () => {
+        await first.attach({
+          ...draftRequest,
+          resources: [childSeed, ...draftRequest.resources],
+        });
+        await first.stop();
+        await first.closeStorage();
+        // Simulate corruption in the closed file, independent of tab replay.
+        await db.run(sql`PRAGMA foreign_keys = OFF`);
+        await db.run(sql`DELETE FROM counter`);
+        const before = await db.values(sql`SELECT * FROM note`);
+        await expect(next.attach(draftRequest)).rejects.toMatchObject({
+          code: 'node-resource-invalid',
+        });
+        expect(await db.values(sql`SELECT * FROM note`)).toEqual(before);
+        expect(await db.values(sql`SELECT * FROM counter`)).toEqual([]);
+      });
+    }),
+  );
+
+  it.effect('rolls back a cold reset with a dangling seed', () =>
+    Effect.gen(function* () {
+      const { db, open } = yield* draftStorage;
+      const first = yield* open;
+      const next = yield* open;
+      yield* Effect.promise(async () => {
+        const { node } = await first.attach(draftRequest);
+        await node.accept({ ...draftInput, sessionIndex: 1 });
+        await first.stop();
+        await first.closeStorage();
+        const before = await readUpgradeState(db);
+        await expect(
+          next.attach({ ...draftRequest, resources: [childSeed], reset: true }),
+        ).rejects.toMatchObject({ code: 'node-persistence-failed' });
+        expect(await readUpgradeState(db)).toEqual(before);
+        expect(await db.select().from(note.drizzleSchema)).toEqual([]);
+      });
+    }),
+  );
+
+  it.effect(
+    'enforces the durable foreign key across reopen without a tab',
+    () =>
+      Effect.gen(function* () {
+        const { db, open } = yield* draftStorage;
+        const first = yield* open;
+        const next = yield* open;
+        const row = yield* note.table.encodeRow(child);
+        const conflict = {
+          cause: { code: 19, message: 'FOREIGN KEY constraint failed' },
+        };
+        yield* Effect.promise(async () => {
+          await first.attach({
+            ...draftRequest,
+            resources: [childSeed, ...draftRequest.resources],
+          });
+          expect(
+            await db.all(sql`PRAGMA foreign_key_list("note")`),
+          ).toMatchObject([{ table: 'counter', from: 'counterId', to: 'id' }]);
+          await expect(
+            db.delete(counterV1.drizzleSchema).run(),
+          ).rejects.toMatchObject(conflict);
+          await first.stop();
+          await first.closeStorage();
+
+          // Foreign key enforcement is connection-local. Simulate SQLite's
+          // default on a fresh handle to the same file.
+          await db.run(sql`PRAGMA foreign_keys = OFF`);
+          await next.attach(draftRequest);
+          const dangling = { ...row, id: 'nte_two', counterId: 'cnt_missing' };
+          await expect(
+            db.insert(note.drizzleSchema).values(dangling).run(),
+          ).rejects.toMatchObject(conflict);
+          expect(await db.select().from(note.drizzleSchema)).toEqual([row]);
+          expect(await db.values(sql`SELECT id FROM counter`)).toEqual([
+            ['cnt_shared'],
+          ]);
+        });
+      }),
+  );
+});
+
 describe('Standalone authoritative execution controls', () => {
   it.effect('keeps pause on a cold reset of the same storage binding', () =>
     Effect.gen(function* () {
@@ -1537,9 +1700,7 @@ describe('Standalone authoritative execution controls', () => {
           reset: true,
         });
         expect(second.boundNodeId).not.toBe(first.boundNodeId);
-        expect(
-          (await second.node.synchronizationProgress()).metadata.pushPaused,
-        ).toBe(true);
+        expect((await second.node.readMetadata()).pushPaused).toBe(true);
       });
     }),
   );
@@ -1552,15 +1713,16 @@ describe('Standalone authoritative execution controls', () => {
     'retains paused originals and executes one manual command without unpausing',
     () =>
       Effect.gen(function* () {
-        const storage = yield* openTestDb({});
-        const db = nodeDb(storage.db.$client);
-        const node = yield* openAggregate(db);
+        const { open } = yield* draftStorage;
+        const runtime = yield* open;
+        const { node } = yield* Effect.promise(() =>
+          runtime.attach(draftRequest),
+        );
+        yield* Effect.promise(() => node.setPushPaused(true));
+        yield* runtime.drainProgram();
         yield* Effect.promise(async () => {
-          await node.initialize(true);
-          await node.initializeBaseline({ ...baseline, aggregateIndex: 0 });
-          await node.setPushPaused(true);
-          await node.accept({ ...aggregateInput, sessionIndex: 1 });
-          await node.accept({ ...aggregateInput, ...secondInput });
+          await node.accept({ ...draftInput, sessionIndex: 1 });
+          await node.accept({ ...draftInput, sessionIndex: 2 });
         });
         const execution = {
           node,
@@ -1784,7 +1946,7 @@ describe('Standalone authoritative execution controls', () => {
   );
 
   it.effect.each([false, true])(
-    'retains a pending original after an authored projection failure (discardUnrestorable=%s)',
+    'reopens paused originals without evaluating authored code (discardUnrestorable=%s)',
     discardUnrestorable =>
       Effect.gen(function* () {
         const { db, open, fault } = yield* draftStorage;
@@ -1799,13 +1961,20 @@ describe('Standalone authoritative execution controls', () => {
           await attachment.node.accept({ ...draftInput, sessionIndex: 1 });
           await first.stop();
           await first.closeStorage();
-          fault.projection = true;
+          fault.execution = true;
           const before = await readStorage(db);
           const notice = vi.fn(async () => {});
           restored.subscribeRecoveryNotices(notice);
-          await expect(
-            restored.attach({ ...draftRequest, discardUnrestorable }),
-          ).rejects.toMatchObject({ code: 'node-optimistic-view-failed' });
+          const reopened = await restored.attach({
+            ...draftRequest,
+            discardUnrestorable,
+          });
+          expect(reopened.boundNodeId).toBe(attachment.boundNodeId);
+          expect(await reopened.node.snapshot()).toMatchObject({
+            pushIndex: 1,
+            outcomeIndex: 0,
+            resources: [baselineResource],
+          });
           expect(notice).not.toHaveBeenCalled();
           expect(await readStorage(db)).toEqual(before);
         });
@@ -2197,29 +2366,6 @@ describe('Standalone authoritative execution controls', () => {
       }),
   );
 
-  it.effect(
-    'reports an incompatible storage replacement only after validation',
-    () =>
-      Effect.gen(function* () {
-        const { db, open } = yield* gameStorage;
-        const first = yield* open;
-        const restored = yield* open;
-        yield* Effect.promise(async () => {
-          const original = await first.attach(gameRequest);
-          await first.stop();
-          await first.closeStorage();
-          await db.run(sql`PRAGMA user_version = 0`);
-          const notice = vi.fn(async () => {});
-          restored.subscribeRecoveryNotices(notice);
-          const attached = await restored.attach(gameRequest);
-          expect(attached.boundNodeId).not.toBe(original.boundNodeId);
-          expect((await attached.node.snapshot()).metadata.aggregateIndex).toBe(
-            0,
-          );
-          expect(notice).toHaveBeenCalledExactlyOnceWith(resetWarning);
-        });
-      }),
-  );
   /*
    * 1. Recover an original with claims different from the current attachment.
    * 2. Execute it, then hold delivery of a second command's refusal.
@@ -2253,7 +2399,7 @@ describe('Standalone authoritative execution controls', () => {
         expect(accept).not.toHaveBeenCalled();
         expect(drain).not.toHaveBeenCalled();
 
-        // 1 — The original reaches AggregateNode before the recovery subscription.
+        // 1 — The original reaches StandaloneAggregateNode before the recovery subscription.
         yield* Effect.promise(() => attachment.node.setPushPaused(true));
         const original = {
           ...createGame,
@@ -2352,9 +2498,7 @@ describe('Standalone authoritative execution controls', () => {
               },
             ],
           });
-          const refused = await attachment.node.snapshot({
-            authoritative: true,
-          });
+          const refused = await attachment.node.snapshot();
           expect(refused.resources).toEqual(executed.resources);
 
           // 3 — The old delivery completes only after the replacement owns the partition.
@@ -2370,10 +2514,7 @@ describe('Standalone authoritative execution controls', () => {
           await expect(api.pushNow()).rejects.toMatchObject({
             code: 'standalone-capability-stale',
           });
-          expect(
-            (await replacement.node.synchronizationProgress()).metadata
-              .pushPaused,
-          ).toBe(true);
+          expect((await replacement.node.readMetadata()).pushPaused).toBe(true);
         });
         accept.mockClear();
         drain.mockClear();

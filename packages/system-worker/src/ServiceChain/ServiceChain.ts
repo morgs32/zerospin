@@ -100,7 +100,10 @@ import {
 } from './admitExternalContinuation.js';
 import { admitFromServiceNode } from './admitFromServiceNode/admitFromServiceNode.js';
 import { admitRecordedServiceCommand } from './admitRecordedServiceCommand.js';
-import { admitServiceAgentCommandTx } from './admitServiceAgentCommandTx.js';
+import {
+  admitServiceAgentCommandTx,
+  matchesServiceAgentProducer,
+} from './admitServiceAgentCommandTx.js';
 import { compactServiceHistory } from './compactServiceHistory.js';
 import {
   enrollServiceReleases,
@@ -842,7 +845,7 @@ export class ServiceChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
@@ -863,7 +866,7 @@ export class ServiceChain
       }).pipe(
         mapParseError({
           code: 'agent-node-producer-version-invalid',
-          prefix: 'Invalid Agent Node producer version',
+          prefix: 'Invalid Agent producer version',
         }),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
@@ -878,7 +881,7 @@ export class ServiceChain
   }
 
   async admitFromServiceAgentNode(
-    input: Parameters<typeof admitServiceAgentCommandTx>[1],
+    input: Omit<Parameters<typeof admitServiceAgentCommandTx>[1], 'key'>,
   ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -899,12 +902,7 @@ export class ServiceChain
           }),
         );
         const { source, command } = props;
-        if (
-          source.systemId !== this.key.systemId ||
-          source.serviceName !== this.key.serviceName ||
-          command.serviceName !== source.serviceName ||
-          command.agentName !== source.agentName
-        ) {
+        if (!matchesServiceAgentProducer(this.key, source, command)) {
           return yield* makeZerospinError('service-command-producer-mismatch');
         }
         const readPosition = () =>
@@ -938,7 +936,7 @@ export class ServiceChain
             : undefined;
         return yield* admitServiceAgentCommandTx(
           this.db,
-          props,
+          { ...props, key: this.key },
           registered,
         ).pipe(this.repoAlarms.commitWithRecovery);
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),

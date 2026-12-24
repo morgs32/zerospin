@@ -50,7 +50,8 @@ These compiler-only checks are included in the test command and never execute.
 [Session staging](../packages/core/tests/session-staging-inverses.spec.ts)
 checks Aggregate rollback and decodes the stored move and delete inverses.
 For Service, `installServiceNodeView` restores both inverses when a delta
-removes the destination folder. Replay leaves the entry in its original folder.
+removes the destination folder. Replay keeps the predicted move even when
+the destination is no longer visible.
 The next delivery covers the command and clears the stored inverses.
 
 ## Choosing recovery cases

@@ -3,7 +3,6 @@ import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperatio
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
-import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -13,10 +12,7 @@ import {
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
-import {
-  aggregateAgentProjectionDbConfig,
-  aggregateProjectionDbConfig,
-} from '../aggregateProjectionDbConfig.js';
+import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import {
   resolveAggregateProjectionView,
   type IAggregateProjectionKey,
@@ -25,7 +21,7 @@ import {
 import { prepareEvaluatedCommandForReplay } from './prepareEvaluatedCommandForReplay.js';
 
 /*
- * An Aggregate Actor or Agent projection applies the owner’s recorded model
+ * An Aggregate Actor projection applies the owner’s recorded model
  * operations. Each page commits selected publications, resources and the
  * checkpoint together.
  *
@@ -45,8 +41,10 @@ export const applyEvaluatedCommandsTx = makeTx(
   },
 ) {
   const { rows, aggregateRelease, key } = props;
-  const view = yield* resolveAggregateProjectionView({ key, aggregateRelease });
-  const { selectionBindings } = view;
+  const readResources = yield* resolveAggregateProjectionView({
+    key,
+    aggregateRelease,
+  });
   tx.run(sql.raw('PRAGMA defer_foreign_keys = ON;'));
   const { schema, tables } = aggregateProjectionDbConfig;
   const head = tx
@@ -77,16 +75,7 @@ export const applyEvaluatedCommandsTx = makeTx(
   }
 
   // 2 — A relation can change visibility even for a row the command never touched.
-  const selection = {
-    db: tx,
-    models:
-      view.kind === 'agent' ? view.exposedModels : aggregateRelease.models,
-    exposedModels: view.exposedModels,
-    requireReferenceClosure: view.requireReferenceClosure,
-    selections: view.selections,
-    identity: selectionBindings,
-  };
-  let previousSelectedResources = yield* readSelectedResources(selection);
+  let previousSelectedResources = yield* readResources(tx);
 
   // 3 — Validate before skipping duplicates. Repeating outgoing operations here
   // would dispatch work already owned by the original execution.
@@ -115,8 +104,8 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
 
-    // 4 — Even an empty delta can resolve an Actor push or an Agent prediction.
-    const nextSelectedResources = yield* readSelectedResources(selection);
+    // 4 — An empty delta can resolve an Actor push and advance the projection checkpoint.
+    const nextSelectedResources = yield* readResources(tx);
     const delta = makeSelectedResourceDelta({
       before: previousSelectedResources,
       after: nextSelectedResources,
@@ -126,46 +115,26 @@ export const applyEvaluatedCommandsTx = makeTx(
       dispositionChainHash: nextDispositionChainHash,
     };
     const publication = { ...checkpoint, id, commandName, delta };
-    if ('actorName' in key) {
-      const commandResolution =
-        evaluatedCommand.kind === 'actor' &&
-        evaluatedCommand.actorName === key.actorName &&
-        evaluatedCommand.actorVersion === key.actorVersion &&
-        evaluatedCommand.claims.userId === key.userId &&
-        evaluatedCommand.claims.aggregateId === key.aggregateId
-          ? {
-              nodeId: evaluatedCommand.nodeId,
-              pushIndex: evaluatedCommand.pushIndex,
-              sessionName: evaluatedCommand.sessionName,
-              claims: evaluatedCommand.claims,
-              failure:
-                outcome.result._tag === 'Failure'
-                  ? outcome.result.failure
-                  : null,
-            }
-          : null;
-      const row = yield* tables.exposedCommandOutbox
-        .encodeRow({ ...publication, commandResolution })
-        .pipe(Effect.orDie);
-      tx.insert(schema.exposedCommandOutbox).values(row).run();
-    } else {
-      const row =
-        yield* aggregateAgentProjectionDbConfig.tables.exposedCommandOutbox
-          .encodeRow({
-            ...publication,
-            pushIndex:
-              evaluatedCommand.kind === 'agent' &&
-              evaluatedCommand.agentName === key.agentName &&
-              evaluatedCommand.agentVersion === key.agentVersion &&
-              evaluatedCommand.aggregateVersion === key.aggregateVersion
-                ? evaluatedCommand.pushIndex
-                : null,
-          })
-          .pipe(Effect.orDie);
-      tx.insert(aggregateAgentProjectionDbConfig.schema.exposedCommandOutbox)
-        .values(row)
-        .run();
-    }
+    const commandResolution =
+      evaluatedCommand.kind === 'actor' &&
+      evaluatedCommand.aggregateVersion === key.aggregateVersion &&
+      evaluatedCommand.actorName === key.actorName &&
+      evaluatedCommand.actorVersion === key.actorVersion &&
+      evaluatedCommand.claims.userId === key.userId &&
+      evaluatedCommand.claims.aggregateId === key.aggregateId
+        ? {
+            nodeId: evaluatedCommand.nodeId,
+            pushIndex: evaluatedCommand.pushIndex,
+            sessionName: evaluatedCommand.sessionName,
+            claims: evaluatedCommand.claims,
+            failure:
+              outcome.result._tag === 'Failure' ? outcome.result.failure : null,
+          }
+        : null;
+    const row = yield* tables.exposedCommandOutbox
+      .encodeRow({ ...publication, commandResolution })
+      .pipe(Effect.orDie);
+    tx.insert(schema.exposedCommandOutbox).values(row).run();
 
     // Advancing without the frozen publication would skip this delta on retry.
     tx.insert(schema.materializationHead)

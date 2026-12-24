@@ -1,4 +1,3 @@
-import { makeZerospinError } from '@zerospin/error';
 import type { Query } from 'drizzle-orm';
 import { durableSQLiteCodecs } from 'drizzle-orm/durable-sqlite/codecs';
 import { SQLiteDialect } from 'drizzle-orm/sqlite-core/dialect';
@@ -8,7 +7,6 @@ import {
 } from 'drizzle-orm/sqlite-core/query-builders/query';
 import { SQLiteSession } from 'drizzle-orm/sqlite-core/session';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import { bindDatabaseDefinition } from '../../drizzle/definition/bindDatabaseDefinition.ts';
@@ -89,7 +87,7 @@ export function makeActorContractReadDb(props: {
   });
   const definition = bindDatabaseDefinition(
     mapValues(actor.exposedModels, model => model.table),
-    names,
+    { physicalTableNames: names, projectedModels: actor.exposedModels },
   );
   const schemas = renderDrizzleSchemas(definition, true);
   const relations = renderDrizzleRelations(definition, schemas);
@@ -116,29 +114,6 @@ export function makeActorContractReadDb(props: {
     sql: `with ${selections.map(selection => selection.sql).join(', ')}`,
     params: selections.flatMap(selection => selection.params),
   };
-  for (const edge of definition.references) {
-    const source = dialect.escapeName(edge.source.physicalName);
-    const destination = dialect.escapeName(edge.destination.physicalName);
-    const reference = dialect.escapeName(edge.sourceColumn);
-    const primaryKey = dialect.escapeName(edge.destinationColumn);
-    const missing = db._.session
-      .prepareQuery(
-        {
-          sql: `${visible.sql} select 1 from ${source} as actor_source where actor_source.${reference} is not null and not exists (select 1 from ${destination} as actor_destination where actor_destination.${primaryKey} = actor_source.${reference}) limit 1`,
-          params: visible.params,
-        },
-        'arrays',
-        false,
-        'all',
-      )
-      .all();
-    if (
-      Schema.decodeUnknownSync(Schema.Array(Schema.Unknown))(missing).length !==
-      0
-    ) {
-      throw makeZerospinError('projection-projected-resource-invalid');
-    }
-  }
   return scopeContractReadDb(
     {
       read: (model, options, first) =>
