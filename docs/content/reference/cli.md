@@ -12,14 +12,14 @@ Use `pnpm exec zerospin --help` or `pnpm exec zerospin <command> --help` for the
 
 ## Commands and arguments
 
-| Command                | Inputs                                                                             | Successful result                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `zerospin dev`         | `--port <number>`, `--clean`, `--state-dir <directory>`, `--shared-r2 <directory>` | Local Workerd session running after `SystemWorker` accepts and initializes the System |
-| `zerospin studio`      | `--port <number>`                                                                  | Declaration Board opens on the selected port or Portless URL                          |
-| `zerospin seed <file>` | Required module path resolved from the current project                             | Reports “Seed program completed” after the program succeeds                           |
-| `zerospin deploy`      | No authored command-specific options                                               | Run ID, progress, and promoted Worker version after initialization                    |
+| Command                 | Inputs                                                                             | Successful result                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `zerospin dev`          | `--port <number>`, `--clean`, `--state-dir <directory>`, `--shared-r2 <directory>` | Local Workerd session running after `SystemWorker` accepts and initializes the System |
+| `zerospin studio`       | `--port <number>`                                                                  | Declaration Board opens on the selected port or Portless URL                          |
+| `zerospin seed <file>`  | Required module path resolved from the current project                             | Reports “Seed program completed” after the program succeeds                           |
+| `zerospin deploy`       | No authored command-specific options                                               | Run ID, progress, and promoted Worker version after initialization                    |
 | `zerospin cloud deploy` | Instance secret and optional Cloud API base                                        | Serving deployment ID after activation or verified reuse                              |
-| `zerospin package`     | `--platform ios`                                                                   | Writes an executable iPhone System package to `dist/zerospin-system.zip`              |
+| `zerospin package`      | `--platform ios`                                                                   | Writes an executable iPhone System package to `dist/zerospin-system.zip`              |
 
 `zerospin configure-agents-md [--directory <path>] [--check | --dry-run]` installs or checks the System registry approval rule in the selected directory's AGENTS.md.
 
