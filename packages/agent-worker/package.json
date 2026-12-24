@@ -14,10 +14,10 @@
       "import": "./dist/AgentWorker.js",
       "default": "./dist/AgentWorker.js"
     },
-    "./AgentNodeRepos": {
-      "types": "./dist/AgentNodeRepos.d.ts",
-      "import": "./dist/AgentNodeRepos.js",
-      "default": "./dist/AgentNodeRepos.js"
+    "./AgentRepos": {
+      "types": "./dist/AgentRepos.d.ts",
+      "import": "./dist/AgentRepos.js",
+      "default": "./dist/AgentRepos.js"
     },
     "./makeAggregateAgentWorker": {
       "types": "./dist/makeAggregateAgentWorker.d.ts",

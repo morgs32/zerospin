@@ -33,9 +33,10 @@ apply its model-data invariant throughout this task.
    IDs. Recognized refusals remain silent. Validation cannot reserve authority or
    predict admission or the execution outcome. Staging reevaluates.
 3. Aggregate and service staging return an `IResult` synchronously after local
-   optimistic work commits to the session's journal. The session owns background
-   delivery, Node persistence and reconciliation. Staging success does not prove
-   server execution. Branch on
+   optimistic work commits in the Session replica and the browser attempts a
+   best-effort journal write. If journaling fails and the tab closes before
+   Node retention, the edit can be lost. The Session owns background handoff
+   and reconciliation. Branch on
    `_tag`: `Failure` carries `failure`; `Success` carries the Session submission in `success`.
    Retain `(success.sessionId, success.sessionIndex)` for correlation; it has no canonical ID. `success.stagingOutcome.result` is the local
    result. The addressed release originally executes the admitted command and
@@ -46,7 +47,7 @@ apply its model-data invariant throughout this task.
    `AggregateNode.accept` and `ServiceNode.accept` retain the immutable original
    with the Node's `nodeId`, a new `nodeIndex` and a private `pushIndex`. The
    receiving AggregateChain or ServiceChain assigns the canonical `id` on first
-   admission. Standalone AggregateNode derives its local execution ID from its
+   admission. `StandaloneAggregateNode` derives its local execution ID from its
    own `nodeId` and `pushIndex`. The Node can resolve the original from the
    selected final, even when no resources changed. The Session reconciles its
    overlay when it installs the covering Node view. The addressed release’s
@@ -88,8 +89,7 @@ const createProduct = Effect.fn('createProduct')(function* () {
 ```
 
 Names and payloads infer only from `release.system`. The method validates and
-encodes immutable ID-less input when the operation is constructed. Each Effect execution, including an authored retry after an ambiguous timeout, admits a new command and awaits that invocation's outcome. Reusing an ordinary release in an Actor or Agent
-map does not grant System execution. A seed module exports one named `seeds`
+encodes immutable ID-less input when the operation is constructed. Each Effect execution, including an authored retry after an ambiguous timeout, admits a new command and awaits that invocation's outcome. An Actor grant does not confer System execution. A seed module exports one named `seeds`
 program of type `ISeedProgram`; it owns sequential execution and must fail on a
 business Failure before submitting the next command.
 
@@ -107,4 +107,8 @@ verified content conflict fails the wait and preserves the parent outcome. Admis
 For failure presentation, confirmation, or uncertain delivery, read
 [completion boundaries](references/completion-boundaries.md).
 
-During `onWake`, `yield* stageCommand(commandRef, payload)` runs the granted ordinary contract locally using the Agent’s identity and its exact owner binding. The typed local result and optimistic model changes are available inside the transaction. The owner performs authoritative execution and dispatches external requests. The Agent installation retains each prediction by private push position. Its selected history retires the matching prediction even when the exposed delta is empty.
+An Agent declares `commandSchedules` for Agent-only owner contracts. Each
+`dueAt({ row })` returns an integer timestamp or `null` from committed fields.
+When a deadline arrives, Zerospin enqueues `{ resourceId, dueAt }` with the
+original timestamp. The owner contract rechecks eligibility and performs any
+writes. The Agent observes committed changes and receives no result callback.

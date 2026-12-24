@@ -185,6 +185,47 @@ describe('connected Native Session', () => {
     expect(native.push).not.toHaveBeenCalledWith(true);
   });
 
+  // 1. Commit a conflict before installation. 2. Reopen the same replica.
+  it('reconciles a model conflict without reporting it to a new Session', async () => {
+    const native = await connectedSession();
+    const { session } = native;
+    session.stage('createGame', { id: 'gam_one' });
+    const { producer, commandCoverage } = await native.allocation;
+    const { sessionId, sessionIndex, commandName } = commandCoverage[0]!;
+    const failure = {
+      ...publicError,
+      code: 'operation-unique-conflict',
+      message: 'Game already exists',
+    };
+    // 1. The held allocation keeps the final out of the originating Session.
+    await producer.receiveCommand({
+      id: 'cmd_conflict',
+      commandName,
+      pushIndex: 1,
+      aggregateIndex: 1,
+      dispositionChainHash: '1'.repeat(64),
+      delta: { upserted: [], deleted: [] },
+      failure,
+    });
+    await session.dispose();
+    await native.deliver();
+
+    // 2. The saved submission identity still matches the private resolution.
+    await native.freshView();
+    const reopened = await makeNativeSession({ ...game, changed: vi.fn() });
+    onTestFinished(reopened.dispose);
+    expect(native.snapshots.at(-1)?.commandCoverage).toMatchObject([
+      { sessionId, sessionIndex, resolution: { failure } },
+    ]);
+    expect(reopened.snapshot()).toMatchObject({
+      initialized: true,
+      resources: { game: [] },
+      node: { outcomeIndex: 1, uncertainHandoffs: 0 },
+      failure: null,
+    });
+    expect(native.accept).toHaveBeenCalledOnce();
+  });
+
   // 1. Deny automatic synchronization. 2. Deliver the stale allocation.
   it.each([
     ['node-authentication-rejected', otherUser],

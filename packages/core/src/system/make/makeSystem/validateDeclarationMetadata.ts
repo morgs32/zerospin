@@ -81,6 +81,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
           );
         }
         if (
+          contract.agentResource !== undefined ||
           (contract.external !== undefined) !== external ||
           (!claims && contract.claims !== undefined)
         ) {

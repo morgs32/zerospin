@@ -43,6 +43,12 @@ export default defineConfig(props => {
             : {}),
           resolve: {
             alias: {
+              '@zerospin/agent-worker/runtime/makeAgentImport': fileURLToPath(
+                new URL(
+                  './packages/agent-worker/src/runtime/makeAgentImport.ts',
+                  import.meta.url,
+                ),
+              ),
               '@zerospin/owner-release-worker': fileURLToPath(
                 new URL('./packages/owner-release-worker/src', import.meta.url),
               ),

@@ -1,0 +1,157 @@
+import type { IDb } from '@zerospin/core/drizzle/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
+import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeZerospinError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
+import * as Schedule from 'effect/Schedule';
+
+import type { IExpectedAgentInstallation } from '../../agentRepo/agentRuntimeTypes.js';
+import { getAggregateAgentRepo } from '../../AggregateAgentRepo/getAggregateAgentRepo.js';
+import { getServiceAgentRepo } from '../../ServiceAgentRepo/getServiceAgentRepo.js';
+import {
+  installationPrefix,
+  readAgentImportAttempt,
+  type IAgentInstallation,
+} from '../registerSystemSpec/recordAgentInstallations.js';
+import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
+import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
+
+/** Resolve a fresh Repo stub on retry. Cloudflare can assign the new SystemRepo before the Repo. */
+const initializeAgentRepo = Effect.fn('SystemRepo.initializeAgentRepo')(
+  function* <E>(props: {
+    getRepo: Effect.Effect<
+      Pick<
+        Effect.Success<ReturnType<typeof getAggregateAgentRepo>>,
+        'initialize'
+      >,
+      E
+    >;
+    binding: IExpectedAgentInstallation;
+    importAttempt: number;
+    stillPending: Effect.Effect<
+      boolean,
+      Effect.Error<ReturnType<typeof requireCurrentSystemSpec>>
+    >;
+  }) {
+    const { getRepo, binding, importAttempt, stillPending } = props;
+    const attempt = Effect.gen(function* () {
+      if (!(yield* stillPending)) return null;
+      const repo = yield* getRepo;
+      if (!(yield* stillPending)) return null;
+      return yield* Effect.promise(() =>
+        repo.initialize({ expectedBinding: binding, importAttempt }),
+      ).pipe(
+        Effect.catchDefect(error =>
+          error instanceof Error &&
+          error.message === 'agent-node-deployment-pending'
+            ? Effect.fail(makeZerospinError('agent-node-deployment-pending'))
+            : Effect.die(error),
+        ),
+        Effect.flatMap(readRpcEnvelope),
+      );
+    });
+    // Allow the default five-minute assignment window. Retry only this specific
+    // mismatch, including its constructor rejection before an RPC can respond.
+    return yield* attempt.pipe(
+      Effect.retry({
+        schedule: Schedule.spaced('1 second'),
+        times: 310,
+        while: error =>
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'agent-node-deployment-pending',
+      }),
+    );
+  },
+);
+
+/*
+ * SystemRepo waits for the AgentRepos selected at registration. A lost
+ * activation reply leaves work here for the next initialization.
+ *
+ * 1. Capture the installations for this SystemSpec.
+ * 2. Initialize each Repo at its stable address.
+ * 3. Clear each acknowledged installation.
+ * 4. Report failures and any work added during the calls.
+ */
+export const initializeAgentRepos = Effect.fn(
+  'SystemRepo.initializeAgentRepos',
+)(function* (props: {
+  systemId: string;
+  db: IDb<typeof systemRepoDbConfig>;
+  kv: DurableObjectStorage['kv'];
+  system: ISystemSpec;
+}) {
+  const { db, systemId, system, kv } = props;
+
+  // 1 — An old deployment must leave the new selection intact.
+  const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
+  yield* checkCurrentSelection;
+  const importAttempt = readAgentImportAttempt(kv);
+  const pending = new Map(
+    kv.list<IAgentInstallation>({ prefix: installationPrefix }),
+  );
+
+  // 2 — Versions bind the installation. Changing one reuses the same Repo.
+  const errors = yield* Effect.forEach(
+    pending,
+    ([key, installation]) =>
+      Effect.gen(function* () {
+        const { agentName, agentVersion } = installation;
+        const service = 'serviceName' in installation;
+        const binding = service
+          ? { serviceVersion: installation.serviceVersion, agentVersion }
+          : { aggregateVersion: installation.aggregateVersion, agentVersion };
+        const repo = service
+          ? getServiceAgentRepo({
+              key: {
+                systemId,
+                serviceName: installation.serviceName,
+                agentName,
+              },
+            })
+          : getAggregateAgentRepo({
+              key: {
+                systemId,
+                aggregateName: installation.aggregateName,
+                aggregateId: installation.aggregateId,
+                agentName,
+              },
+            });
+        const error = yield* initializeAgentRepo({
+          getRepo: repo,
+          binding,
+          importAttempt,
+          // A newer attempt with the same hash can finish while this one
+          // waits for Worker assignment or opens a fresh AgentRepo.
+          stillPending: Effect.gen(function* () {
+            yield* checkCurrentSelection;
+            if (!kv.get(key)) return false;
+            if (readAgentImportAttempt(kv) !== importAttempt) {
+              return yield* makeZerospinError('system-spec-not-accepted');
+            }
+            return true;
+          }),
+        });
+        if (error !== null) return `${JSON.stringify(installation)}: ${error}`;
+
+        // 3 — A delayed activation reply cannot clear a newer selection.
+        yield* checkCurrentSelection;
+        kv.delete(key);
+        return null;
+      }).pipe(Effect.exit),
+    { concurrency: 8 },
+  );
+
+  // 4 — A recorded deadline error needs an explicit retry. RPC failures propagate.
+  const failures: string[] = [];
+  for (const result of errors) {
+    if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
+    if (result.value !== null) failures.push(result.value);
+  }
+  // A new request for the same catalog must keep its own recovery alarm.
+  const covered = readAgentImportAttempt(kv) === importAttempt;
+  return { failures, covered };
+});

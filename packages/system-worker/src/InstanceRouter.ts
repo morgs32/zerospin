@@ -12,13 +12,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { AgentSubscription } from './agentSubscriptions/agentSubscriptions.js';
+import { getAggregateAgentRepo } from './AggregateAgentRepo/getAggregateAgentRepo.js';
 import { getAggregateVersionRepo } from './AggregateVersionRepo/getAggregateVersionRepo.js';
 import { openNamedAggregateApi } from './AggregateVersionRepo/readAggregateApi.js';
 import { getEmittingSystemSpec } from './ownerOperations/getEmittingSystemSpec.js';
-import {
-  getAggregateAgentVersionRepo,
-  getServiceAgentVersionRepo,
-} from './ownerOperations/releaseRepoNamespaces.js';
+import { getServiceAgentRepo } from './ServiceAgentRepo/getServiceAgentRepo.js';
 import { getServiceVersionRepo } from './ServiceVersionRepo/getServiceVersionRepo.js';
 import { getInstanceSystemId } from './workerConfiguration/getInstanceSystemId.js';
 
@@ -103,11 +101,16 @@ export class InstanceRouter extends WorkerEntrypoint<
     )(props, { onExcessProperty: 'error' });
     const source = { systemId: getInstanceSystemId(), ...release, aggregateId };
     const repo = await Effect.runPromise(
-      getAggregateAgentVersionRepo({
-        key: { ...source, agentName, agentVersion },
+      getAggregateAgentRepo({
+        key: {
+          systemId: source.systemId,
+          aggregateName: release.aggregateName,
+          aggregateId,
+          agentName,
+        },
       }),
     );
-    return await repo.agentVersionChainFanoutSubscriber(source);
+    return await repo.agentFanoutSubscriber(source, agentVersion);
   }
 
   async openServiceAgentProjection(props: typeof AgentSubscription.Type) {
@@ -122,10 +125,14 @@ export class InstanceRouter extends WorkerEntrypoint<
     });
     const source = { systemId: getInstanceSystemId(), ...release };
     const repo = await Effect.runPromise(
-      getServiceAgentVersionRepo({
-        key: { ...source, ...agent },
+      getServiceAgentRepo({
+        key: {
+          systemId: source.systemId,
+          serviceName: release.serviceName,
+          agentName: agent.agentName,
+        },
       }),
     );
-    return await repo.agentVersionRepoFanoutSubscriber(source);
+    return await repo.agentFanoutSubscriber(source, agent.agentVersion);
   }
 }

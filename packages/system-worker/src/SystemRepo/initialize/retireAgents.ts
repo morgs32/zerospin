@@ -1,19 +1,21 @@
-import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import type { IDb } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { and, eq, lte } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import { getAggregateAgentRepo } from '../../AggregateAgentRepo/getAggregateAgentRepo.js';
 import { AggregateChain } from '../../AggregateChain/AggregateChain.js';
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
   getAggregateVersionChain,
   getServiceVersionChain,
 } from '../../ownerOperations/releaseRepoNamespaces.js';
+import { getServiceAgentRepo } from '../../ServiceAgentRepo/getServiceAgentRepo.js';
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
-import type { IAgentInstallation } from '../registerSystemSpec/recordAgentInstallations.js';
 import { removalKey } from '../registerSystemSpec/recordAgentRetirements.js';
+import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 const {
@@ -40,46 +42,6 @@ function serviceRetirement(row: typeof services.$inferSelect) {
   );
 }
 
-/** All predecessor subscriptions through this version can release their retained fanout cursors. */
-export function acknowledgeAgentRetirements(
-  tx: ITx<typeof systemRepoDbConfig>,
-  installation: IAgentInstallation,
-  throughVersion: number,
-  kv: DurableObjectStorage['kv'],
-) {
-  if ('aggregateName' in installation) {
-    tx.update(aggregates)
-      .set({ admissionRetired: true })
-      .where(
-        and(
-          eq(aggregates.aggregateName, installation.aggregateName),
-          eq(aggregates.aggregateId, installation.aggregateId),
-          eq(aggregates.agentName, installation.agentName),
-          eq(aggregates.admissionRetired, false),
-          lte(aggregates.agentVersion, throughVersion),
-        ),
-      )
-      .run();
-  } else {
-    tx.update(services)
-      .set({ admissionRetired: true })
-      .where(
-        and(
-          eq(services.serviceName, installation.serviceName),
-          eq(services.agentName, installation.agentName),
-          eq(services.admissionRetired, false),
-          lte(services.agentVersion, throughVersion),
-        ),
-      )
-      .run();
-  }
-  const key = removalKey(installation);
-  const removedVersion = kv.get<number>(key);
-  if (removedVersion !== undefined && removedVersion <= throughVersion) {
-    kv.delete(key);
-  }
-}
-
 export function hasPendingAgentSubscriptionCleanup(
   db: IDb<typeof systemRepoDbConfig>,
 ) {
@@ -87,108 +49,152 @@ export function hasPendingAgentSubscriptionCleanup(
     db
       .select({ agentVersion: aggregates.agentVersion })
       .from(aggregates)
-      .where(eq(aggregates.admissionRetired, true))
       .limit(1)
       .get() ||
     db
       .select({ agentVersion: services.agentVersion })
       .from(services)
-      .where(eq(services.admissionRetired, true))
       .limit(1)
       .get()
   );
 }
 
+type IRetirement =
+  | typeof aggregates.$inferSelect
+  | typeof services.$inferSelect;
+
 /*
- * An Agent removal must block late pushes even if its Node never wakes.
- * SystemRepo obtains that guarantee from each root Chain.
+ * The removal marker names the highest version to fence at this address.
+ * Each outgoing installation has its own subscription row, including
+ * replacements that must keep their admission grant until activation.
+ */
+function needsRemoval(kv: DurableObjectStorage['kv'], row: IRetirement) {
+  return kv.get<number>(removalKey(row)) === row.agentVersion;
+}
+
+type IRemovalContext = {
+  db: IDb<typeof systemRepoDbConfig>;
+  systemId: string;
+  system: ISystemSpec;
+};
+
+function aggregateAgentRemoval(
+  props: IRemovalContext & { row: typeof aggregates.$inferSelect },
+) {
+  const { systemId, system, row, db } = props;
+  const { aggregateName, aggregateId, agentName } = row;
+  const key = { systemId, aggregateName, aggregateId };
+  return {
+    chain: AggregateChain.getRepo({ key }),
+    abandonedRepo: system.aggregateAgents[aggregateName]?.[agentName]
+      ? null
+      : getAggregateAgentRepo({ key: { ...key, agentName } }),
+    recordRetirement: () =>
+      db
+        .update(aggregates)
+        .set({ admissionRetired: true })
+        .where(aggregateRetirement(row))
+        .run(),
+  };
+}
+
+function serviceAgentRemoval(
+  props: IRemovalContext & { row: typeof services.$inferSelect },
+) {
+  const { systemId, system, row, db } = props;
+  const { serviceName, agentName } = row;
+  const key = { systemId, serviceName };
+  return {
+    chain: getServiceChain({ key }),
+    abandonedRepo: system.serviceAgents[serviceName]?.[agentName]
+      ? null
+      : getServiceAgentRepo({ key: { ...key, agentName } }),
+    recordRetirement: () =>
+      db
+        .update(services)
+        .set({ admissionRetired: true })
+        .where(serviceRetirement(row))
+        .run(),
+  };
+}
+
+/*
+ * SystemRepo waits for the removal acknowledgements before reporting readiness.
  *
- * 1. Find the highest version to retire at each address.
- * 2. Close admission through that version.
- * 3. Allow cleanup of the old subscriptions.
+ * 1. Find the last removed version at each address.
+ * 2. Close admission through that version, including delayed activation.
+ * 3. Clear the idle AgentRepo unless a replacement owns the address.
+ * 4. Release the exact subscription row for background retirement.
  */
 export const retireAgentProducers = Effect.fn(
   'SystemRepo.retireAgentProducers',
-)(function* (props: {
-  db: IDb<typeof systemRepoDbConfig>;
-  systemId: string;
-  kv: DurableObjectStorage['kv'];
-  system: ISystemSpec;
-  recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
-}) {
+)(function* (
+  props: IRemovalContext & {
+    kv: DurableObjectStorage['kv'];
+    recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
+  },
+) {
   const { db, systemId, kv, system, recoveryRegistry } = props;
+  const checkCurrentSelection = requireCurrentSystemSpec(db, system.hash);
 
-  // 1 — A later catalog can re-add the Agent before the removal is acknowledged.
-  const removals = new Map<string, IAgentInstallation>();
+  // 1 — A later removal can subsume a stalled removal at the same address.
   const pending = [
-    ...db
-      .select()
-      .from(aggregates)
-      .where(eq(aggregates.admissionRetired, false))
-      .all(),
-    ...db
-      .select()
-      .from(services)
-      .where(eq(services.admissionRetired, false))
-      .all(),
+    ...db.select().from(aggregates).all(),
+    ...db.select().from(services).all(),
   ];
   for (const row of pending) {
-    const key = removalKey(row);
-    const selected =
-      'aggregateName' in row
-        ? system.aggregateAgents[row.aggregateName]?.[row.agentName]
-        : system.serviceAgents[row.serviceName]?.[row.agentName];
-    if (selected && kv.get<number>(key) !== row.agentVersion) continue;
-    if ((removals.get(key)?.agentVersion ?? 0) < row.agentVersion) {
-      removals.set(key, row);
-    }
-  }
-
-  // 2 — Retiring a stalled replacement also blocks its predecessor.
-  for (const row of removals.values()) {
+    if (!needsRemoval(kv, row)) continue;
     const { agentName, agentVersion } = row;
-    const chain =
+    const removal =
       'aggregateName' in row
-        ? yield* AggregateChain.getRepo({
-            key: {
-              systemId,
-              aggregateId: row.aggregateId,
-              aggregateName: row.aggregateName,
-            },
-          })
-        : yield* getServiceChain({
-            key: { systemId, serviceName: row.serviceName },
-          });
-    yield* Effect.promise(() =>
-      chain.retireAgentVersion({ agentName, agentVersion }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+        ? aggregateAgentRemoval({ systemId, system, db, row })
+        : serviceAgentRemoval({ systemId, system, db, row });
 
-    // 3 — A lost reply retries retirement. Preserve any newer removal.
-    yield* Effect.sync(() =>
-      db.transaction(tx =>
-        acknowledgeAgentRetirements(tx, row, agentVersion, kv),
-      ),
-    ).pipe(recoveryRegistry.commitWithRecovery);
+    // 2 — Persist the Chain acknowledgement before contacting the AgentRepo.
+    if (!row.admissionRetired) {
+      const chain = yield* removal.chain;
+      yield* Effect.promise(() =>
+        chain.retireAgentVersion({ agentName, agentVersion }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      yield* checkCurrentSelection;
+      removal.recordRetirement();
+    }
+
+    // 3 — A successor discards the previous installation before importing.
+    if (removal.abandonedRepo) {
+      const repo = yield* removal.abandonedRepo;
+      yield* checkCurrentSelection;
+      yield* Effect.promise(() =>
+        repo.initialize({
+          expectedBinding: null,
+          removedAgentVersion: agentVersion,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+    }
+
+    // 4 — A delayed acknowledgement must leave a newer removal pending.
+    yield* Effect.gen(function* () {
+      yield* checkCurrentSelection;
+      if (needsRemoval(kv, row)) kv.delete(removalKey(row));
+    }).pipe(recoveryRegistry.commitWithRecovery);
   }
 });
 
 /*
- * Once admission closes, release each exact owner VersionChain cursor.
- * A failure leaves that row for recovery without delaying other removals.
+ * Replacement ends the old subscription independently of import and activation.
+ * A removal keeps its row until both the Chain and the AgentRepo acknowledge.
  */
 export const retireAgentSubscriptions = Effect.fn(
   'SystemRepo.retireAgentSubscriptions',
-)(function* (db: IDb<typeof systemRepoDbConfig>, systemId: string) {
-  const aggregateRows = db
-    .select()
-    .from(aggregates)
-    .where(eq(aggregates.admissionRetired, true))
-    .all();
-  const serviceRows = db
-    .select()
-    .from(services)
-    .where(eq(services.admissionRetired, true))
-    .all();
+)(function* (props: {
+  db: IDb<typeof systemRepoDbConfig>;
+  systemId: string;
+  kv: DurableObjectStorage['kv'];
+}) {
+  const { db, systemId, kv } = props;
+  const ready = (row: IRetirement) => !needsRemoval(kv, row);
+  const aggregateRows = db.select().from(aggregates).all().filter(ready);
+  const serviceRows = db.select().from(services).all().filter(ready);
   const removals = [
     ...aggregateRows.map(row =>
       Effect.gen(function* () {

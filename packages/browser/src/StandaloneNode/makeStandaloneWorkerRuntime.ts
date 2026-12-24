@@ -1,8 +1,5 @@
 import { RoutePattern } from '@remix-run/route-pattern';
-import {
-  AggregateNode,
-  type IAggregateNodeSnapshot,
-} from '@zerospin/core/AggregateNode/AggregateNode';
+import { type IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import type { IAggregateNodeBaseline } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
@@ -12,10 +9,11 @@ import {
   hashDispositionChain,
 } from '@zerospin/core/contracts/dispositionChainHash';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import { drainStandaloneCommands } from '@zerospin/core/StandaloneNode/drainStandaloneCommands';
-import { makeStandaloneModelView } from '@zerospin/core/StandaloneNode/makeStandaloneModelView';
+import { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
 import {
   normalizeSystemAppLayer,
   type ISystemAppLayerError,
@@ -40,8 +38,8 @@ import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { closeNodeStorageOwner } from '../Node/closeNodeStorageOwner.ts';
 import type { INodeExecution } from '../Node/nodeExecution.ts';
 import type { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
-import { resetNodeStorage } from '../Node/resetNodeStorage.ts';
 
+import { makeCommittedContractReads } from './makeCommittedContractReads.ts';
 import type { IStandaloneSessionAttachment } from './StandaloneBrowserSessionApi.ts';
 import {
   encodeStandaloneClaims,
@@ -74,6 +72,10 @@ export function makeStandaloneWorkerRuntime(props: {
     openStorage,
     openMemory,
   } = props;
+  assertValidModels({
+    models: execution.sessionDefinition.models,
+    context: 'makeStandaloneWorkerRuntime',
+  });
   let discardAttempted = false;
   const isUnreadable = (failure: unknown) =>
     isZerospinError(failure) &&
@@ -99,7 +101,7 @@ export function makeStandaloneWorkerRuntime(props: {
   const cleanupFailures: unknown[] = [];
   let owner:
     | {
-        node: AggregateNode;
+        node: StandaloneAggregateNode;
         close(): Promise<void>;
         stop(): Promise<void>;
         execute(
@@ -256,9 +258,8 @@ export function makeStandaloneWorkerRuntime(props: {
         };
       };
 
-      // 2 — The same worker layer supplies authoritative execution and prediction.
-      // The tab's runtime cannot outlive its document.
-      const replacedStorage = owner === undefined && request.reset === true;
+      // 2 — The SharedWorker owns execution after the staging document closes.
+      const coldReset = owner === undefined && request.reset === true;
       if (owner === undefined) {
         const appLayer =
           execution.layer === undefined
@@ -279,8 +280,8 @@ export function makeStandaloneWorkerRuntime(props: {
         const runtime = ManagedRuntime.make(
           Layer.mergeAll(NanoIdFactory, UlidMonotonicFactory, appLayer),
         );
-        let projection:
-          | Awaited<ReturnType<typeof makeStandaloneModelView>>
+        let committedReads:
+          | Awaited<ReturnType<typeof makeCommittedContractReads>>
           | undefined;
         try {
           const identity = {
@@ -297,18 +298,17 @@ export function makeStandaloneWorkerRuntime(props: {
             definitionHash: await hashNodeValue(lock),
           };
           await runtime.runPromise(Effect.void, { signal: lifetime.signal });
-          const view = (projection = await makeStandaloneModelView({
+          const reads = (committedReads = await makeCommittedContractReads({
             sessionDefinition,
             openMemory,
-            runSync: program => runtime.runSync(program),
           }));
-          const node = new AggregateNode(
+          const node = new StandaloneAggregateNode(
             storage.db,
             { identity, lock },
-            view,
             sessionDefinition,
             {
               storageKey: retainedIdentity,
+              withContractReads: reads.withContractReads,
               validate: async command => {
                 const { aggregateId: commandAggregateId } =
                   encodeStandaloneClaims(
@@ -322,55 +322,46 @@ export function makeStandaloneWorkerRuntime(props: {
                 }
               },
             },
+            reads,
           );
-          const replacement = request.reset ? await baseline() : undefined;
+          const replacement = coldReset ? await baseline() : undefined;
           assertCurrent();
           let fresh: boolean | undefined;
-          const initializeNode = async () => {
-            fresh = await node.initialize(true, replacement);
-            await node.assertStandaloneRetainedCommands();
-            if (
-              (fresh && !request.reset) ||
-              !hasAggregateNodeCheckpoint(
-                (await node.synchronizationProgress()).metadata,
-              )
-            ) {
-              await node.initializeBaseline(await baseline());
+          try {
+            fresh = await node.initialize();
+            if (replacement) {
+              // A cold reset uses the same constrained transaction as a live reset.
+              assertCurrent();
+              await node.reset(replacement);
+            } else {
+              await node.assertStandaloneRetainedCommands();
+              if (
+                fresh ||
+                !hasAggregateNodeCheckpoint(await node.readMetadata())
+              ) {
+                await node.initializeBaseline(await baseline());
+              }
             }
             await node.snapshot();
             assertCurrent();
-          };
-          try {
-            await initializeNode();
           } catch (error) {
             if (
-              isZerospinError(error) &&
-              error.code === 'node-storage-reset-required'
+              fresh === true ||
+              request.reset === true ||
+              !mayDiscard(error, request.discardUnrestorable === true)
             ) {
-              assertCurrent();
-              await resetNodeStorage({ db: storage.db, assertCurrent });
-              await initializeNode();
-              recovered = true;
-            } else {
-              if (
-                fresh === true ||
-                request.reset === true ||
-                !mayDiscard(error, request.discardUnrestorable === true)
-              ) {
-                throw error;
-              }
-              await node.assertStandaloneRecoveryIdentity();
-              // Validate caller seeds before replacing any retained standalone rows.
-              const clean = await baseline();
-              assertCurrent();
-              discardAttempted = true;
-              await node.reset(clean);
-              await node.snapshot();
-              assertCurrent();
-              recovered = true;
+              throw error;
             }
+            await node.assertStandaloneRecoveryIdentity();
+            // Validate caller seeds before replacing any retained standalone rows.
+            const clean = await baseline();
+            assertCurrent();
+            discardAttempted = true;
+            await node.reset(clean);
+            await node.snapshot();
+            assertCurrent();
+            recovered = true;
           }
-          const ownedSessionDefinition = sessionDefinition;
           class StandaloneOwner {
             readonly node = node;
 
@@ -392,10 +383,6 @@ export function makeStandaloneWorkerRuntime(props: {
             execute(manual = false, expectedNodeId?: string) {
               return runtime.runPromiseExit(
                 drainStandaloneCommands({
-                  sessionDefinition: ownedSessionDefinition,
-                  db: storage.db,
-                  withContractReads: view.withContractReads,
-                  aggregateId,
                   node,
                   manual,
                   ...(expectedNodeId === undefined ? {} : { expectedNodeId }),
@@ -407,7 +394,7 @@ export function makeStandaloneWorkerRuntime(props: {
           owner = new StandaloneOwner();
         } catch (error) {
           await closeNodeStorageOwner({
-            ...(projection === undefined ? {} : { node: projection }),
+            ...(committedReads === undefined ? {} : { node: committedReads }),
             runtime,
             storage,
           }).catch(cleanupError => {
@@ -472,13 +459,12 @@ export function makeStandaloneWorkerRuntime(props: {
 
       // 4 — An existing owner needs peer acknowledgements before rotating nodeId.
       let boundNodeId = snapshot.metadata.nodeId;
-      if (request.reset && !replacedStorage) {
+      if (request.reset && !coldReset) {
         const release = await owner.node.prepareReset(lifetime.signal);
         try {
           await owner.node.reset(await baseline());
           await release(true);
-          boundNodeId = (await owner.node.synchronizationProgress()).metadata
-            .nodeId;
+          boundNodeId = (await owner.node.readMetadata()).nodeId;
         } finally {
           await release();
         }

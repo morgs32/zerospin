@@ -45,7 +45,7 @@ export const admitFromServiceNodeTx = makeTx(
           'command-admission-contract-unavailable',
         );
       }
-      yield* checkAdmissionGrant(command, registered);
+      yield* checkAdmissionGrant({ command, systemSpec: registered });
       const admitted = yield* appendServiceCommand(tx, command);
       replies.push({ _tag: 'Admitted', id: admitted.id });
       yield* advanceServiceNodePushIndex(tx, command, admitted.id);

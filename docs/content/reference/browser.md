@@ -53,7 +53,7 @@ These six functions are exported by both `@zerospin/sdk/browser` and `@zerospin/
 | `validateServiceSessionCommand`   | Same inputs                          | Synchronous `IResult<void, ...>` from a rehearsal that retains no operations                      |
 | `makeServiceSessionModelId`       | `{ session, model }`                 | Typed prefixed resource ID from the initialized service session                                   |
 
-Standalone sessions use the Aggregate helpers. Agent projections and Nodes run on the backend. Automatic Agent commands are recorded by authored callbacks and delivered by AggregateAgentNodeRepo or ServiceAgentNodeRepo to canonical command execution.
+Standalone sessions use the Aggregate helpers. Backend Agents [schedule commands](/reference/sdk#agent-command-schedules) from committed owner rows. Browser predictions cannot trigger or cancel a schedule.
 
 Successful staging commits the original command, local changes and inverses
 in the Session replica. Read `success.sessionId`, `success.sessionIndex` and
@@ -75,9 +75,10 @@ same creation.
 
 ### What survives a reload
 
-A browser journal write is best effort and follows the replica commit. Closing
-the document before either journal persistence or Node retention can lose an
-edit. A supported runtime can recover connected originals from either store
+After the replica commits, the browser attempts a best-effort `localStorage`
+journal write before staging returns. A failed write leaves staging successful.
+Closing the tab before SharedWorker retention can then lose the edit.
+A supported runtime can recover connected originals from either store
 under the same authenticated binding and producer. Recovery requires no
 HTTP service worker, Vite plugin or shutdown hook. An unavailable connection
 preserves work for retry. [Definitive Actor denial](/handbook/actors-and-authorization#handle-revocation-and-outages)
@@ -89,6 +90,18 @@ Only an installed subscription snapshot or delta records the matching
 cleanup. Submission can return before or after installation. A gap or
 subscriber overflow causes a fresh snapshot with outstanding command coverage.
 An earlier snapshot that lacks an allocation cannot clear the original.
+
+After retention, what a peer reads depends on the Session.
+
+- **Connected Aggregate or Service.** `AggregateNode` and `ServiceNode` share
+  retained offline edits. A live peer and a reopened tab on the same binding
+  see each prediction once, even before the owner executes the command.
+- **Standalone Aggregate.** Only the originating tab keeps its pending
+  prediction. The SharedWorker retains the original in shared `pushIndex`
+  order. Peers read committed changes and their own predictions. If replay
+  becomes impossible, the tab hides that prediction while the original
+  awaits execution. Only the live originating Session reports a final refusal.
+
 See [staging through execution](/handbook/sessions-and-synchronization#know-what-success-means).
 
 ### Read connected progress
@@ -111,14 +124,14 @@ AggregateChain or ServiceChain independently records the original execution's
 
 ## Session definitions
 
-A definition factory validates and captures executable declarations; it does not open storage or start connections. Independently versioned Agent declarations use `makeAggregateAgentRelease` or `makeServiceAgentRelease`.
+A definition factory validates and captures executable declarations; it does not open storage or start connections. The [Agent release factories](/reference/sdk#agent-command-schedules) declare backend schedules independently of browser Sessions.
 
 | Export from `@zerospin/browser`  | Configuration                                                                                            | Instance use                                                          |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker         |
 | `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `aggregates[name].agents` under the Agent name            |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, db, selections, contracts, ...ownerBinding }`                                | Register in `services[name].agents` under the Agent name              |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, aggregateName, aggregateVersion, commandSchedules }`                         | Register in `aggregates[name].agents` under the Agent name            |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, serviceName, serviceVersion, commandSchedules }`                             | Register in `services[name].agents` under the Agent name              |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
@@ -129,69 +142,6 @@ A connected worker verifies every attachment separately before selecting the Nod
 explains identity, database ownership and resuming a saved checkpoint.
 
 Backend API URL and publishable key come from the browser Layer; publishable keys use `Redacted.make(value)`. Secret keys belong on the server.
-
-### Agent wake rules
-
-An Agent release binds one exact owner name
-and version and declares its view, ordinary contract grants and callbacks.
-In [`makeSystem`](/handbook/releases-and-systems#register-agents), add
-`agents: { reservations: reservationsAgentV1 }` alongside `releases` on the
-`promotion` Service. The same structure applies to Aggregates. Agent grants use
-the Agent's own identity and require owner-declared claims-free ordinary contracts.
-
-Registering a SystemSpec records the selected Agent version as used. If initialization
-fails, retry the same version to resume its producer sequence. Removing the
-selection or replacing it permanently retires that version for this owner and
-Agent name. To restore its behavior later, select a higher version with that code.
-Each Chain can still admit pushes from the earlier version until initialization
-updates its local installation.
-
-Agent selections use structured conditions over fields in their declared view.
-Relation conditions see the related model’s selected rows. Agent releases reject
-`where.RAW` and cycles between selections. Each entry in `wakeRules` names an existing selection. Its deterministic `wakeAt({ row, db })` calculates a deadline from confirmed selected rows. A child-only update can change its parent’s deadline. The Agent Node runs due wakes on the backend. See [testing authored behavior](/guides/test-authored-behavior).
-
-Import an owner contract as a type and use the same reference in the Agent’s `contracts` map and in `stageCommand`. The exact owner release supplies the executable contract. Inside `onWake`, the synchronous query database includes the Agent’s pending optimistic changes.
-
-```ts
-const releaseReservation = makeAgentCommandRef<
-  typeof releaseUncommittedReservationV1
->('releaseUncommittedReservation', 1);
-
-const agent = makeServiceAgentRelease({
-  serviceName: 'promotion',
-  serviceVersion: 1,
-  agentName: 'reservations',
-  agentVersion: 1,
-  sessionName: 'reservations',
-  db,
-  contracts: { releaseUncommittedReservation: releaseReservation },
-  selections: {
-    promotionReservation: db.findMany(promotionReservationV1, {
-      where: { status: { eq: 'reserved' }, purchaseId: { isNull: true } },
-    }),
-  },
-  wakeRules: {
-    reservationExpiry: {
-      selection: 'promotionReservation',
-      wakeAt: ({ row }) => row.expiresAt,
-      onWake: {
-        program: ({ resourceId, at, stageCommand }) =>
-          Effect.gen(function* () {
-            yield* stageCommand(releaseReservation, {
-              reservationId: resourceId,
-              expectedExpiresAt: at,
-            });
-          }),
-        onFailure: ({ failure }) => Effect.fail(failure),
-      },
-    },
-  },
-});
-```
-
-The Node runs due wakes from its committed schedule. A cancellation that the Node has already applied prevents the callback. A cancellation still in transit can race the alarm. In the example, the `releaseUncommittedReservation` contract must check that the reservation is still uncommitted and that `expectedExpiresAt` matches the current deadline before releasing it.
-
-When an attempt is required, call `stageCommand` even if a local settings row suggests skipping it. A successful `onWake` consumes the occurrence even when it stages nothing. Editing a related row without changing the deadline preserves that consumed state. Removal or a `null` deadline cancels a pending wake. A different timestamp, or a return from `null`, schedules a new occurrence.
 
 ### Wire the executable SharedWorker
 
@@ -311,12 +261,13 @@ and the [HTML worker startup algorithm](https://html.spec.whatwg.org/multipage/w
 
 Each concrete constructor creates an independent cold facade:
 
-| Constructor                                           | Inputs beside pure `definition`                                                           |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `makeConnectedAggregateSession`                       | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`, optional `diagnostics`        |
-| `makeConnectedServiceSession`                         | `sharedWorkerUrl`, `layer`, `connectedUser`, optional `diagnostics`                       |
-| `makeStandaloneAggregateSession`                      | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources` and a layer when required |
-| `makeMockAggregateSession` / `makeMockServiceSession` | `claims`, optional `resources` and a layer when required; no transport                    |
+| Constructor                      | Inputs beside pure `definition`                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`, optional `diagnostics`        |
+| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`, `connectedUser`, optional `diagnostics`                       |
+| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources` and a layer when required |
+| `makeMockAggregateSession`       | `claims`, optional `resources` and `standalone`, and a layer when required                |
+| `makeMockServiceSession`         | `claims`, optional `resources` and a layer when required                                  |
 
 Fixed selection, identity, backup path, and seed inputs belong to that instance. A credentials callback should read the latest credentials without changing those fixed inputs.
 
@@ -395,7 +346,13 @@ The facade has no public `accept`, `pushNow`, `awaitEvaluatedCommand`, or mutabl
 
 ## Mock session instance
 
-[`makeMockAggregateSession({ definition, claims, resources?, layer? })`](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/makeMockAggregateSession.ts) and `makeMockServiceSession` own real in-memory sessions from their corresponding pure definitions. Claims and seeded resources are decoded values; each supplied resource must include the model's framework fields. Initialize and dispose it with the same explicit ownership as other manually constructed sessions. It needs no worker factory, API configuration or credentials.
+[`makeMockAggregateSession({ definition, claims, resources?, standalone?, layer? })`](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/makeMockAggregateSession.ts) and `makeMockServiceSession` own real in-memory sessions from their corresponding pure definitions. Claims and seeded resources are decoded values; each supplied resource must include the model's framework fields. Initialize and dispose it with the same explicit ownership as other manually constructed sessions. It needs no worker factory, API configuration or credentials.
+
+Mocks use connected Actor views by default. To exercise complete local references,
+pass `standalone: true` to `makeMockAggregateSession` or `useMockAggregateSession`.
+The real `makeStandaloneAggregateSession` checks that its definition includes both
+ends of every `modelRef` before opening storage. The System name alone does
+not determine which reference rules apply.
 
 The `layer` property is optional only when replay requires no services beyond the built-in session runtime. If a declared program needs application services, the factory requires a layer providing them and preserves its services in `runSync`/`runPromise`. In React, use `useMockAggregateSession(definition, options)` or [`useMockServiceSession`](/reference/react#mock-sessions). Publish the handle through `SessionProvider` and keep the same `SessionReady` and `useSession(definition)` readers used by connected acquisition.
 
@@ -417,16 +374,21 @@ Readiness and failure still flow through the ordinary managed handle and
 
 This opt-in does not reset healthy state, generic exceptions, worker/WASM or
 storage access failures, foreign identity, invalid input seeds, or a failed
-attempt's replacement. A page reload opens the same partition with a new owner. Existing incompatible SQLite-version recovery remains
-framework-owned. Explicit standalone `reset()` remains a deliberate operation
-on a nonfailed facade.
+attempt's replacement. A page reload opens the same partition with a new owner.
+Explicit standalone `reset()` replaces rows on a compatible partition.
+
+On open, the standalone owner checks the fixed SQLite version and physical
+schema, including [model references](/handbook/models-and-ids#choose-a-local-reference-or-a-typed-id).
+A version conflict reports `node-storage-reset-required`. A missing foreign
+key reports `node-storage-upgrade-schema-mismatch`. Both leave the stored rows
+and original commands intact, even with `discardUnrestorable: true`. Incompatible
+partitions require empty storage or a separately approved upgrade.
 
 After an automatic replacement succeeds and its new snapshot validates, affected
 live connections receive the nonterminal `standalone-state-reset` notice through
 the session store with `origin: 'recovery'`. React's existing `onFailure` observer
 receives the same notice, including when cold initialization resets storage before
-the page has a Node subscription. This covers opt-in retained-state recovery and existing
-incompatible-storage replacement. Its message is: “Your saved local document could
+the page has a Node subscription. The notice reads “Your saved local document could
 not be restored and was reset to its initial state.”
 
 The notice does not make readiness fail or block successful recovery. A concurrent

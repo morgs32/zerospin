@@ -7,20 +7,23 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
-import type {
-  AggregateNode,
-  IAggregateNodeSnapshot,
-} from '../AggregateNode/AggregateNode.ts';
+import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { hasAggregateNodeCheckpoint } from '../AggregateNode/hasAggregateNodeCheckpoint.ts';
 import type { IAggregateNodeCommand } from '../AggregateNode/types.ts';
-import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
+import type {
+  IAggregateExposedCommand,
+  IAggregateSessionDefinition,
+} from '../aggregateSession/types.ts';
 import { applyOperationTx } from '../contracts/applyOperationTx.ts';
 import { decodeAndAdaptPayload } from '../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import {
   encodeDispositionTuple,
   hashDispositionChain,
 } from '../contracts/dispositionChainHash.ts';
-import { encodeBusinessFailure } from '../contracts/failureCodec.ts';
+import {
+  encodeCommandRefusal,
+  type IFailure,
+} from '../contracts/failureCodec.ts';
 import {
   evaluatePreparedContract,
   isOrdinaryContract,
@@ -33,19 +36,8 @@ import type { IEncodedResourceShape } from '../models/types.ts';
 import { nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { makeResourceFromEncodedRow } from '../Node/resourceEnvelope.ts';
 
-/** A scoped refusal is command outcome data; other single typed failures stay in the execution channel. */
-function isNonBusinessCause<E>(cause: Cause.Cause<E>): boolean {
-  return cause.reasons.every(
-    reason =>
-      !Cause.isFailReason(reason) ||
-      typeof reason.error !== 'object' ||
-      reason.error === null ||
-      !('scope' in reason.error),
-  );
-}
-
 /*
- * Evaluate the original inside AggregateNode.executeNext's transaction.
+ * Evaluate the original inside StandaloneAggregateNode.executeNext's transaction.
  * 1. Resolve the command against the bound Standalone definition.
  * 2. Apply the program under a savepoint and read back affected rows.
  * 3. Undo writes on refusal and classify the error.
@@ -176,25 +168,13 @@ export const executeStandaloneCommand = makeFn(
     };
   }).pipe(Effect.scoped);
 
-  // 3 — Only an encodable business refusal can close this position.
-  // Infrastructure failures must escape so the Node transaction rolls back.
+  // 3 — Only declared refusals and recognized model conflicts close this
+  // position. Storage failures must abort the outer transaction for retry.
   const exit = yield* Effect.exit(execution);
-  let failure: Effect.Success<ReturnType<typeof encodeBusinessFailure>> | null =
-    null;
+  let failure: IFailure | null = null;
   if (Exit.isFailure(exit)) {
     yield* Effect.promise(() => db.run(sql`ROLLBACK TO standalone_command`));
-    if (isNonBusinessCause(exit.cause)) {
-      return yield* Effect.failCause(exit.cause);
-    }
-    const reason = exit.cause.reasons[0];
-    if (
-      exit.cause.reasons.length !== 1 ||
-      reason === undefined ||
-      !Cause.isFailReason(reason)
-    ) {
-      return yield* Effect.die(exit.cause);
-    }
-    failure = yield* encodeBusinessFailure(contract, reason.error);
+    failure = yield* encodeCommandRefusal({ contract, cause: exit.cause });
   }
   yield* Effect.promise(() => db.run(sql`RELEASE standalone_command`));
 
@@ -227,5 +207,5 @@ export const executeStandaloneCommand = makeFn(
       ? exit.value.delta
       : { upserted: [], deleted: [] },
     failure,
-  } satisfies Parameters<AggregateNode['receiveCommand']>[0];
+  } satisfies IAggregateExposedCommand;
 });

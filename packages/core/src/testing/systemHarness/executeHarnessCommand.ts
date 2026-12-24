@@ -3,12 +3,13 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { resolveAgentCommand } from '../../agent/makeAgentCommandRef.ts';
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import {
   evaluatePreparedContract,
   isAggregateContract,
+  isClaimsFreeOrdinaryContract,
+  isNonExternalContract,
   isOrdinaryContract,
   isServiceContract,
 } from '../../contracts/make/constructContractRelease.ts';
@@ -20,7 +21,6 @@ import { encodeContractResult } from '../../contracts/resultCodec.ts';
 import type {
   IAggregateCommand,
   IContractFailure,
-  IContractRelease,
   IServiceCommand,
 } from '../../contracts/types.ts';
 import { validateAggregateCommand } from '../../contracts/validateAggregateCommand.ts';
@@ -96,22 +96,22 @@ export const resolveHarnessPrincipal = Effect.fn(
         : system.services[store.release.name]?.agents?.[command.agentName];
     if (
       agent === undefined ||
+      agent.agentName !== command.agentName ||
       agent.agentVersion !== command.agentVersion ||
       ('aggregateVersion' in agent
         ? agent.aggregateVersion
         : agent.serviceVersion) !== store.release.version ||
-      resolveAgentCommand<IContractRelease>(
-        agent.contracts[command.commandName],
-        store.release.contracts,
-      ) !== contract
+      agent.commandSchedules[command.commandName]?.contract !== contract ||
+      contract.agentResource === undefined ||
+      contract.claims !== undefined ||
+      'claims' in command
     ) {
       return yield* forbidden();
     }
   } else if (command.kind === 'system') {
     if (
       (store.release.system[command.commandName] !== contract && !framework) ||
-      !isOrdinaryContract(contract) ||
-      contract.claims !== undefined
+      !isClaimsFreeOrdinaryContract(contract)
     ) {
       return yield* forbidden();
     }
@@ -137,7 +137,7 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
     if (!isAggregateContract(contract)) {
       return yield* makeZerospinError('contract-family-mismatch');
     }
-    if (!isOrdinaryContract(contract)) {
+    if (!isNonExternalContract(contract)) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
     const invocation = yield* prepareAggregateInvocation({
@@ -184,7 +184,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
     if (!isServiceContract(contract)) {
       return yield* makeZerospinError('contract-family-mismatch');
     }
-    if (!isOrdinaryContract(contract)) {
+    if (!isNonExternalContract(contract)) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
     const invocation = yield* prepareServiceInvocation({

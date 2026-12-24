@@ -1,5 +1,5 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import { isOrdinaryContract } from '@zerospin/core/contracts/make/constructContractRelease';
+import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
 import type { IAggregateCommand } from '@zerospin/core/contracts/types';
 /** Ordinary actors execute only contracts exposed by their actor in this release. */
 export function findExecutionContract(
@@ -13,7 +13,7 @@ export function findExecutionContract(
         ]
       : executionAggregateRelease.contracts[command.commandName];
   return contract !== undefined &&
-    isOrdinaryContract(contract) &&
+    isNonExternalContract(contract) &&
     (command.kind === 'actor' || contract.claims === undefined)
     ? contract
     : undefined;

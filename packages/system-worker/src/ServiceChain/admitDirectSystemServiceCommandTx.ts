@@ -30,7 +30,7 @@ export const admitDirectSystemServiceCommandTx = makeTx(
       prefix: 'Invalid direct System input',
     }),
   );
-  yield* checkAdmissionGrant(command, registered);
+  yield* checkAdmissionGrant({ command, systemSpec: registered });
   if (command.serviceName !== key.serviceName) {
     return yield* makeZerospinError('service-command-scope-mismatch');
   }

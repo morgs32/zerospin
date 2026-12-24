@@ -7,7 +7,7 @@ import { AggregateContractRelease } from '../AggregateContractRelease.ts';
 import { adaptPayload } from '../decodeAndAdaptPayload/adaptPayload/adaptPayload.ts';
 import {
   isAggregateContract,
-  isOrdinaryContract,
+  isNonExternalContract,
 } from '../make/constructContractRelease.ts';
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import type {
@@ -44,7 +44,7 @@ export function prepareAggregateInvocation<
     ) {
       return yield* makeZerospinError('contract-aggregate-id-required');
     }
-    if (!isOrdinaryContract(contract)) {
+    if (!isNonExternalContract(contract)) {
       return yield* makeZerospinError('external-contract-kind-mismatch');
     }
     if (command.commandName !== contract.commandName) {

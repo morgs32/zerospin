@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import type {
-  AggregateAgentNodeRepo,
-  ServiceAgentNodeRepo,
-} from '@zerospin/agent-worker/AgentNodeRepos';
+  AggregateAgentRepo,
+  ServiceAgentRepo,
+} from '@zerospin/agent-worker/AgentRepos';
 import {
   getOwnerReleaseBindingName,
   getOwnerReleaseWorkerName,
@@ -38,8 +38,8 @@ declare global {
   namespace Cloudflare {
     // Test bindings expose the concrete classes in their owning Worker.
     interface Env {
-      AGGREGATE_AGENT_NODE_REPO: DurableObjectNamespace<AggregateAgentNodeRepo>;
-      SERVICE_AGENT_NODE_REPO: DurableObjectNamespace<ServiceAgentNodeRepo>;
+      AGGREGATE_AGENT_REPO: DurableObjectNamespace<AggregateAgentRepo>;
+      SERVICE_AGENT_REPO: DurableObjectNamespace<ServiceAgentRepo>;
       AGGREGATE_VERSION_REPO: DurableObjectNamespace<IAggregateVersionRepoInstance>;
       SERVICE_VERSION_REPO: DurableObjectNamespace<
         Omit<IServiceVersionRepoInstance, 'executeCommandSubscriber'>
@@ -215,7 +215,13 @@ const replayParallelRelease = serviceRelease(
   'reservationsV2.ts',
   'reservationsV2',
 );
-const replayReleases = [materializationRelease, replayParallelRelease];
+const replayOriginalRelease = serviceRelease(
+  'reservations',
+  1,
+  'reservationsV1.ts',
+  'reservationsV1',
+);
+const replayReleases = [replayOriginalRelease, replayParallelRelease];
 const lifecycleService = serviceRelease(
   'reservations',
   1,
@@ -377,10 +383,6 @@ const fixturePlacements: Readonly<
     releases: projectionReleases,
     runner: sharedReservationsV1.release,
   },
-  'service-projections-agent': {
-    releases: projectionReleases,
-    runner: 'agent',
-  },
   'service-adapter-failures': {
     releases: serviceAdapterReleases,
     runner: serviceAdapterV2.release,
@@ -391,7 +393,7 @@ const fixturePlacements: Readonly<
   },
   'service-replay': {
     releases: replayReleases,
-    runner: materializationRelease.release,
+    runner: replayOriginalRelease.release,
   },
   'service-replay-historical': {
     releases: replayReleases,
@@ -536,28 +538,12 @@ const workerOptions = {
       className: 'AggregateVersionArchive',
       useSQLite: true,
     },
-    SERVICE_AGENT_NODE_REPO: {
-      className: 'ServiceAgentNodeRepo',
+    SERVICE_AGENT_REPO: {
+      className: 'ServiceAgentRepo',
       useSQLite: true,
     },
-    SERVICE_AGENT_VERSION_REPO: {
-      className: 'ServiceAgentVersionRepo',
-      useSQLite: true,
-    },
-    SERVICE_AGENT_VERSION_CHAIN: {
-      className: 'ServiceAgentVersionChain',
-      useSQLite: true,
-    },
-    AGGREGATE_AGENT_NODE_REPO: {
-      className: 'AggregateAgentNodeRepo',
-      useSQLite: true,
-    },
-    AGGREGATE_AGENT_VERSION_REPO: {
-      className: 'AggregateAgentVersionRepo',
-      useSQLite: true,
-    },
-    AGGREGATE_AGENT_VERSION_CHAIN: {
-      className: 'AggregateAgentVersionChain',
+    AGGREGATE_AGENT_REPO: {
+      className: 'AggregateAgentRepo',
       useSQLite: true,
     },
     SYSTEM_REPO: { className: 'SystemRepo', useSQLite: true },
@@ -624,7 +610,6 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
       'service-external-delivery-pinned',
     ],
     'service-history-subscribers': ['service-history-subscribers-v2'],
-    'service-projections': ['service-projections-agent'],
     'service-publication': ['service-publication-v1'],
     'service-replay': ['service-replay-historical'],
     'service-time': ['service-time-replay-clock'],
@@ -891,7 +876,6 @@ async function makeFixturePlacement(
     },
     serviceBindings: {
       ...ownerBindings,
-      ...(agentName === undefined ? {} : { ZEROSPIN_AGENT_WORKER: agentName }),
       ...(externalDeliveryOlder && externalDeliveryNewer
         ? {
             EXTERNAL_DELIVERY_V1_CONTROL: {
@@ -928,7 +912,6 @@ async function makeFixturePlacement(
           },
           serviceBindings: {
             ...ownerBindings,
-            ZEROSPIN_AGENT_WORKER: agentName,
           },
           r2Buckets: ['BUCKET'],
         };
@@ -1060,8 +1043,13 @@ async function makeFixturePlacement(
             configPath,
             undefined,
             {
-              ...(project === 'agent-node-aggregate'
-                ? { pauseAggregateAgentRetirement: true }
+              ...(instrumentedAgent
+                ? {
+                    agentOwner:
+                      'aggregateName' in owner.release
+                        ? 'Aggregate'
+                        : 'Service',
+                  }
                 : {}),
               ...(pauseServiceOriginals
                 ? {
@@ -1201,8 +1189,11 @@ async function makeFixturePlacement(
       ),
     );
   }
-  if (project === 'service-queries') {
-    // The test hosts a native SystemApi on release 1 and reads both owner releases.
+  if (
+    project === 'service-queries' ||
+    project === 'service-replay-historical'
+  ) {
+    // Query and replay tests observe both releases from one Worker.
     Object.assign(options.serviceBindings, ownerBindings);
   }
   if (project === 'service-replay') {
@@ -1308,20 +1299,85 @@ function agentFixtureCatalog(
         return accepted;
       }
 
+      async alarm() {
+        // Tests that drive SystemRepo.onAlarm explicitly own the dispatch order.
+        if (await fixtureEnv.BUCKET.head('agent-test/manual-catalog-alarms')) return;
+        return super.alarm();
+      }
+
       ${
         observeServiceAgentRegistration
           ? `
         async registerRepo(props) {
-          if (props.registration.repoType === 'ServiceAgentNodeRepo') {
+          if (props.registration.repoType === 'ServiceAgentRepo') {
             const key = 'service-agent-test/registration/' + crypto.randomUUID();
             await fixtureEnv.BUCKET.put(key, JSON.stringify(props));
           }
           return super.registerRepo(props);
         }
       `
-          : ''
+          : `
+        async getAggregateAgentInstallationsForStartup(aggregateName, aggregateId) {
+          const selected = await super.getAggregateAgentInstallationsForStartup(aggregateName, aggregateId);
+          const control = 'agent-test/observe-startup';
+          if (await fixtureEnv.BUCKET.head(control)) {
+            await fixtureEnv.BUCKET.put(control + '/' + aggregateId, JSON.stringify(selected));
+          }
+          return selected;
+        }
+      `
       }
     }
+  `;
+}
+
+// Exercise the real Chain before altering or withholding its acknowledgement.
+function agentAdmissionReply(prefix: string) {
+  return `
+        if (result.result._tag !== 'Success') return result;
+        if (mode === 'hold') {
+          await env.BUCKET.put('${prefix}/admitted', JSON.stringify(result.result.success));
+          while (await env.BUCKET.head('${prefix}/admission-fault')) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          return result;
+        }
+        if (mode === 'after') throw new Error('admission acknowledgement interrupted');
+        if (!mode) return result;
+        if (mode === 'previous') {
+          result.result.success = await (await env.BUCKET.get('${prefix}/valid-reply')).json();
+          return result;
+        }
+        const progress = result.result.success;
+        await env.BUCKET.put('${prefix}/valid-reply', JSON.stringify(progress));
+        if (mode === 'wrong-version') progress.agentVersion += 1;
+        if (mode === 'short-checkpoint') progress.acknowledgedPushIndex = input.pushIndex - 1;
+        if (mode === 'malformed') result.result.success = null;
+        if (mode === 'fractional') progress.acknowledgedPushIndex += 0.5;
+        if (mode === 'unexpected-field') progress.unexpected = true;
+        return result;
+  `;
+}
+
+function agentRetirementFaults(prefix: string) {
+  return `
+      async retireAgentVersion(input) {
+        const hold = 'agent-test/hold-retirement';
+        if (await env.BUCKET.head(hold)) {
+          await env.BUCKET.put('agent-test/retiring', JSON.stringify(input));
+          while (await env.BUCKET.head(hold)) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+        }
+        const result = await super.retireAgentVersion(input);
+        await env.BUCKET.put('${prefix}/retirement/' + crypto.randomUUID(), JSON.stringify(input));
+        const fault = '${prefix}/lose-retirement-reply';
+        if (result.result._tag === 'Success' && await env.BUCKET.head(fault)) {
+          await env.BUCKET.delete(fault);
+          throw new Error('lost retirement acknowledgement');
+        }
+        return result;
+      }
   `;
 }
 
@@ -1330,7 +1386,9 @@ function serviceAgentRootFaults() {
     import { env } from 'cloudflare:workers';
     import { ServiceChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
     export class ServiceChain extends OwnerChain {
+      ${agentRetirementFaults('service-agent-test')}
       async activateAgentVersion(input) {
+        if (await env.BUCKET.head('agent-test/forbid-activation')) throw new Error('Repeated activation');
         const result = await super.activateAgentVersion(input);
         if (input.agentVersion === 2 && await env.BUCKET.head('service-agent-test/lose-activation-reply')) {
           throw new Error('activation acknowledgement interrupted');
@@ -1344,17 +1402,7 @@ function serviceAgentRootFaults() {
         const mode = await fault?.text();
         if (mode === 'before') throw new Error('admission unavailable');
         const result = await super.admitFromServiceAgentNode(input);
-        if (result.result._tag === 'Success' && (mode === 'wrong-version' || mode === 'short-checkpoint')) {
-          await env.BUCKET.put('service-agent-test/valid-reply', JSON.stringify(result.result.success));
-          return { ...result, result: { _tag: 'Success', success: {
-            agentVersion: mode === 'wrong-version' ? input.command.agentVersion + 1 : input.command.agentVersion,
-            acknowledgedPushIndex: mode === 'short-checkpoint' ? input.pushIndex - 1 : input.pushIndex,
-          } } };
-        }
-        if (mode === 'after' && result.result._tag === 'Success') {
-          throw new Error('admission acknowledgement interrupted');
-        }
-        return result;
+        ${agentAdmissionReply('service-agent-test')}
       }
     }
   `;
@@ -1397,35 +1445,22 @@ function aggregateAgentRootFaults() {
         const mode = await (await env.BUCKET.get('aggregate-agent-test/admission-fault'))?.text();
         if (mode === 'before') throw new Error('admission unavailable');
         const result = await super.admitFromAggregateAgentNode(input);
-        if (result.result._tag === 'Success' && (mode === 'wrong-version' || mode === 'short-checkpoint')) {
-          await env.BUCKET.put('aggregate-agent-test/valid-reply', JSON.stringify(result.result.success));
-          return { ...result, result: { _tag: 'Success', success: {
-            agentVersion: mode === 'wrong-version' ? input.command.agentVersion + 1 : input.command.agentVersion,
-            acknowledgedPushIndex: mode === 'short-checkpoint' ? input.pushIndex - 1 : input.pushIndex,
-          } } };
-        }
-        if (result.result._tag === 'Success' &&
-            await env.BUCKET.head('aggregate-agent-test/lose-admission-reply')) {
-          throw new Error('lost admission reply');
-        }
-        return result;
+        ${agentAdmissionReply('aggregate-agent-test')}
       }
 
       async activateAgentVersion(input) {
+        if (await env.BUCKET.head('agent-test/forbid-activation')) throw new Error('Repeated activation');
         if (input.agentVersion === 2 && await env.BUCKET.head('aggregate-agent-test/before-activation/' + this.key.aggregateId))
           throw new Error('activation interrupted before commit');
-        return super.activateAgentVersion(input);
-      }
-      async retireAgentVersion(input) {
-        const result = await super.retireAgentVersion(input);
-        await env.BUCKET.put('aggregate-agent-test/retirement/' + crypto.randomUUID(), JSON.stringify(input));
-        const fault = 'aggregate-agent-test/lose-retirement-reply';
-        if (result.result._tag === 'Success' && await env.BUCKET.head(fault)) {
-          await env.BUCKET.delete(fault);
-          throw new Error('lost retirement acknowledgement');
+        const result = await super.activateAgentVersion(input);
+        if (input.agentVersion === 2 && result.result._tag === 'Success') {
+          await env.BUCKET.put('aggregate-agent-test/activation/' + crypto.randomUUID(), this.key.aggregateId);
         }
+        if (await env.BUCKET.head('aggregate-agent-test/lose-activation-reply/' + this.key.aggregateId))
+          throw new Error('activation acknowledgement interrupted');
         return result;
       }
+      ${agentRetirementFaults('aggregate-agent-test')}
     }
   `;
 }
@@ -1585,7 +1620,6 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ...ownerBindings,
         PINNED_OLDER_OWNER: older,
         PINNED_NEWER_OWNER: newer,
-        ZEROSPIN_AGENT_WORKER: agent,
       },
       workers: [
         {
@@ -1601,7 +1635,6 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
             ...agentNamespaces,
             ...bindNamespaces(rootNamespaces, stable),
           },
-          serviceBindings: { ...ownerBindings, ZEROSPIN_AGENT_WORKER: agent },
           r2Buckets: { BUCKET: bucket },
         },
         pinnedOwner(older, olderRelease, olderScript, olderSpec.hash),
@@ -1822,7 +1855,7 @@ async function bundleTestWorker(
   configFactory?: string,
   options?: {
     withOwnerFaults?: boolean;
-    pauseAggregateAgentRetirement?: boolean;
+    agentOwner?: 'Aggregate' | 'Service';
     evaluateConfig?: boolean;
     pauseServiceOriginals?: boolean;
     observeServiceReplayFrom?: string;
@@ -1831,7 +1864,7 @@ async function bundleTestWorker(
 ): Promise<string> {
   const wrapOwner =
     options?.withOwnerFaults ||
-    options?.pauseAggregateAgentRetirement ||
+    options?.agentOwner ||
     options?.gateDestinationOutcome ||
     options?.observeServiceReplayFrom !== undefined;
   const { outputFiles } = await build({
@@ -1843,15 +1876,81 @@ async function bundleTestWorker(
               import OwnerReleaseWorker from 'pinned-owner';
               export * from 'pinned-owner';
               ${
-                options?.pauseAggregateAgentRetirement
+                options?.agentOwner
                   ? `
-                import { AggregateVersionChain as ReleaseHistory } from 'pinned-owner';
-                export class AggregateVersionChain extends ReleaseHistory {
+                import {
+                  ${options.agentOwner}VersionRepo as OwnerRepo,
+                  ${options.agentOwner}VersionChain as ReleaseHistory,
+                } from 'pinned-owner';
+                export class ${options.agentOwner}VersionRepo extends OwnerRepo {
+                  get ${options.agentOwner === 'Aggregate' ? 'finalizeCommandSubscriber' : 'executeCommandSubscriber'}() {
+                    const subscriber = super.${options.agentOwner === 'Aggregate' ? 'finalizeCommandSubscriber' : 'executeCommandSubscriber'};
+                    return new class extends RpcTarget {
+                      async receive(input) {
+                        if (await env.BUCKET.head('agent-test/pause-execution')) {
+                          throw new Error('Agent test paused owner execution');
+                        }
+                        return subscriber.receive(input);
+                      }
+                    }();
+                  }
+                  async readPage(cursor, minimumIndex) {
+                    const mode = await (await env.BUCKET.get('agent-test/import'))?.text();
+                    if (mode === 'interrupt' && cursor !== null) {
+                      await env.BUCKET.put('agent-test/interrupted', JSON.stringify(cursor));
+                      throw new Error('Agent import interrupted');
+                    }
+                    if (mode === 'forbid' || (mode === 'resume' && cursor === null)) {
+                      throw new Error('Agent import restarted');
+                    }
+                    const reply = await super.readPage(cursor, minimumIndex);
+                    if (mode?.startsWith('invalid-') && reply.result._tag === 'Success') {
+                      const page = reply.result.success;
+                      if (cursor === null) {
+                        // First commit a valid prefix. Corrupt only the final owner page.
+                        page.rows = page.rows.slice(0, 1);
+                        page.checkpoint = null;
+                      } else if (mode === 'invalid-duplicate') page.rows.push(page.rows[0]);
+                      else if (mode === 'invalid-identity') page.rows[0].resourceId = 'arv_other';
+                      else if (mode === 'invalid-checkpoint') page.checkpoint.caughtUpThrough = 0;
+                      else if (mode === 'invalid-deleted') page.rows[0].deleted = 'false';
+                    }
+                    return reply;
+                  }
+                }
+                export class ${options.agentOwner}VersionChain extends ReleaseHistory {
+                  async enrollAgentFromImportedCheckpoint(input) {
+                    if (this.key.aggregateId !== undefined && this.key.aggregateId !== 'acc_agent') {
+                      return super.enrollAgentFromImportedCheckpoint(input);
+                    }
+                    const gate = 'agent-test/enrollment';
+                    let mode = await (await env.BUCKET.get(gate))?.text();
+                    if (mode) await env.BUCKET.put('agent-test/offered', JSON.stringify(input));
+                    while (mode === 'hold') {
+                      await new Promise(resolve => setTimeout(resolve, 20));
+                      mode = await (await env.BUCKET.get(gate))?.text();
+                    }
+                    if (mode === 'before') throw new Error('Enrollment interrupted');
+                    const reply = await super.enrollAgentFromImportedCheckpoint(input);
+                    if (mode === 'hold-reply' && reply.result._tag === 'Success') {
+                      await env.BUCKET.put('agent-test/enrolled', JSON.stringify(input));
+                      while (await env.BUCKET.head(gate)) {
+                        await new Promise(resolve => setTimeout(resolve, 20));
+                      }
+                    }
+                    if (mode === 'after') throw new Error('Lost enrollment reply');
+                    return reply;
+                  }
                   async retireAgentSubscription(input) {
                     if (await env.BUCKET.head('aggregate-agent-test/pause-retirement/' + this.key.aggregateId)) {
                       throw new Error('pause subscription retirement');
                     }
-                    return super.retireAgentSubscription(input);
+                    const reply = await super.retireAgentSubscription(input);
+                    if (await env.BUCKET.head('agent-test/lose-retirement')) {
+                      await env.BUCKET.put('agent-test/retired', JSON.stringify({ ...this.key, ...input }));
+                      throw new Error('Lost retirement reply');
+                    }
+                    return reply;
                   }
                 }
               `
@@ -1912,8 +2011,26 @@ async function bundleTestWorker(
                 }
               }
               `
-                  : options?.observeServiceReplayFrom !== undefined
+                  : options?.agentOwner
                     ? `
+                      export default class extends OwnerReleaseWorker {
+                        async validate${options.agentOwner}Admission(systemId, command) {
+                          const pause = 'agent-test/validate-v1';
+                          if (command.kind === 'agent' && command.agentVersion === 1 && await env.BUCKET.head(pause)) {
+                            await env.BUCKET.put('agent-test/validating', JSON.stringify(command));
+                            while (await env.BUCKET.head(pause)) {
+                              await new Promise(resolve => setTimeout(resolve, 20));
+                            }
+                          }
+                          if (await env.BUCKET.head('agent-test/unavailable')) {
+                            throw new Error('Owner validation unavailable');
+                          }
+                          return super.validate${options.agentOwner}Admission(systemId, command);
+                        }
+                      }
+                    `
+                    : options?.observeServiceReplayFrom !== undefined
+                      ? `
                         import { observeReplayFixture } from ${JSON.stringify(options.observeServiceReplayFrom)};
                         export default class extends OwnerReleaseWorker {
                           async fetch(request) {
@@ -1921,7 +2038,7 @@ async function bundleTestWorker(
                           }
                         }
                       `
-                    : 'export default OwnerReleaseWorker;'
+                      : 'export default OwnerReleaseWorker;'
               }
             `,
             resolveDir: process.cwd(),

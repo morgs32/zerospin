@@ -35,9 +35,10 @@ import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import type { IExpectedAgentInstallation } from '../agentNodeRepo/agentNodeRuntimeTypes.js';
-import { aggregateAgentNodeRepoMigratableDORepoConfig } from '../AggregateAgentNodeRepo/aggregateAgentNodeRepoMigratableDORepoConfig.js';
+import type { IExpectedAgentInstallation } from '../agentRepo/agentRuntimeTypes.js';
+import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import type { IHostedDeploymentAttempt } from '../hostedDeploymentAttempt.js';
+import { preflightRepoStorage } from '../makeMigratableDORepo/initializeMigratableSchema.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
@@ -49,7 +50,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import { serviceAgentNodeRepoMigratableDORepoConfig } from '../ServiceAgentNodeRepo/serviceAgentNodeRepoMigratableDORepoConfig.js';
+import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
 import { requireWorkerVersion } from '../workerConfiguration/requireWorkerVersion.js';
 import {
   frameworkWorkerRuntime,
@@ -77,6 +78,7 @@ import {
 import {
   decodeHostedDeployment,
   hostedDeployment,
+  readPendingHostedSpec,
 } from './hostedDeployment/hostedDeployment.js';
 import { initialize, initializeOwners } from './initialize/initialize.js';
 import {
@@ -87,13 +89,17 @@ import {
   preflightAcceptedSystemSpec,
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
+import {
+  preflightAgentRegistrations,
+  preflightSelectedAgentStorage,
+} from './preflightAgentRegistrations.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
-import { checkServiceAgentHistoryAlarm } from './registerHostedRepo/checkServiceAgentHistoryAlarm.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
 import { readAcceptedSystemSpecs } from './registerSystemSpec/readAcceptedSystemSpecs.js';
 import {
+  hasPendingAgentInstallation,
   recordFailedAggregateAgentInstallation,
   type IAgentInstallation,
 } from './registerSystemSpec/recordAgentInstallations.js';
@@ -231,12 +237,27 @@ function readSystemWorkerStorageLayout(
   const { repos } = systemRepoDbConfig.schema;
   const empty =
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
-    ('AggregateChain', 'ServiceChain', 'AggregateAgentNodeRepo', 'ServiceAgentNodeRepo',
+    ('AggregateChain', 'ServiceChain', 'AggregateAgentRepo', 'ServiceAgentRepo',
      'AggregateVersionRepo', 'AggregateVersionChain', 'AggregateVersionArchive',
      'ServiceVersionRepo', 'ServiceVersionChain', 'ServiceVersionArchive') LIMIT 1`) ===
       undefined && catalogHasNoOwners(db);
   return empty ? SYSTEM_WORKER_STORAGE_LAYOUT : (stored ?? null);
 }
+
+const preflightWorkerStorage = Effect.fn('SystemRepo.preflightWorkerStorage')(
+  function* (props: {
+    db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'];
+    storage: DurableObjectStorage;
+    systemId: string;
+  }) {
+    const { db, storage, systemId } = props;
+    const layout = readSystemWorkerStorageLayout(db, storage);
+    if (layout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
+      return yield* systemWorkerStorageLayoutMismatch('SystemRepo', layout);
+    }
+    return yield* preflightAgentRegistrations({ db, systemId });
+  },
+);
 
 /** Prior owners can create materializations until cutover, even without a current actor registration. */
 function hasUserBoundActorStorage(
@@ -310,7 +331,7 @@ const SystemRepoBase: ReturnType<
   namespaceBinding: 'SYSTEM_REPO',
   deferActivation: workerEnv =>
     workerEnv.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true,
-  preflight: ({ db, storage }) =>
+  preflight: ({ db, storage, key }) =>
     preflightRecordedCommandStorage({ db, storage }).pipe(
       Effect.andThen(preflightAggregateHistoryStorage({ db, storage })),
       Effect.andThen(() =>
@@ -333,14 +354,9 @@ const SystemRepoBase: ReturnType<
               makeZerospinError('actor-user-projection-storage-reset-required'),
             ),
       ),
-      Effect.andThen(() => {
-        const layout = readSystemWorkerStorageLayout(db, storage);
-        return layout === SYSTEM_WORKER_STORAGE_LAYOUT
-          ? Effect.void
-          : Effect.fail(
-              systemWorkerStorageLayoutMismatch('SystemRepo', layout),
-            );
-      }),
+      Effect.andThen(
+        preflightWorkerStorage({ db, storage, systemId: key.systemId }),
+      ),
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
@@ -380,7 +396,11 @@ export class SystemRepo extends SystemRepoBase {
     super(ctx, workerEnv);
     this.recoveryRegistry.register(
       'retireAgentSubscriptions',
-      retireAgentSubscriptions(this.db, this.key.systemId),
+      retireAgentSubscriptions({
+        db: this.db,
+        systemId: this.key.systemId,
+        kv: this.ctx.storage.kv,
+      }),
       () => hasPendingAgentSubscriptionCleanup(this.db),
     );
     this.recoveryRegistry.register(
@@ -451,7 +471,6 @@ export class SystemRepo extends SystemRepoBase {
   #awaitHostedReadiness(
     attempt: IHostedDeploymentAttempt,
     system?: ISystemSpec,
-    retryFailed = false,
   ) {
     const key = JSON.stringify([attempt.acceptanceOrder, attempt.attemptId]);
     const running = this.#hostedReadiness.get(key);
@@ -464,7 +483,6 @@ export class SystemRepo extends SystemRepoBase {
         recoveryRegistry: this.recoveryRegistry,
         ...(system ? { system } : {}),
         attempt,
-        retryFailed,
       }),
     ).finally(() => this.#hostedReadiness.delete(key));
     this.#hostedReadiness.set(key, readiness);
@@ -533,7 +551,7 @@ export class SystemRepo extends SystemRepoBase {
       ).pipe(
         Effect.andThen(
           initialize({
-            retryLaterAggregates: expectedVersionId === undefined,
+            explicitRetry: expectedVersionId === undefined,
             systemId: this.key.systemId,
             db: this.db,
             kv: this.ctx.storage.kv,
@@ -557,6 +575,38 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
+  // Re-read the live tables and ledger even when the serving Repo is warm.
+  // Repeating this effect inside the write gate closes the inspection gap.
+  readonly #preflightServingStorage = preflightRepoStorage({
+    ctx: this.ctx,
+    db: this.db,
+    dbConfig: this.dbConfig,
+    migrations: SystemRepoBase.migratableDORepoConfig.migrations,
+    isBootstrapped: false,
+  }).pipe(
+    Effect.andThen(
+      preflightWorkerStorage({
+        db: this.db,
+        storage: this.ctx.storage,
+        systemId: this.key.systemId,
+      }),
+    ),
+  );
+
+  // A cold child may be finishing startup and waiting for registration.
+  // Inspect it outside the SystemRepo gate, then recheck the local catalog
+  // inside the gate. Each Agent repeats its SQL check under its own gate.
+  readonly #preflightDeploymentStorage = (candidate: ISystemSpec | undefined) =>
+    this.#preflightServingStorage.pipe(
+      Effect.flatMap(registrations =>
+        preflightSelectedAgentStorage({
+          db: this.db,
+          registrations,
+          candidate,
+        }),
+      ),
+    );
+
   /** Only the private Instance entrypoint can attest the provider state of a hosted deployment. */
   async hostedDeployment(key: string, input: unknown) {
     if (
@@ -566,6 +616,17 @@ export class SystemRepo extends SystemRepoBase {
       throw new Error('hosted-deployment-unauthorized');
     }
     const command = decodeHostedDeployment(input);
+    if (
+      command.action === 'inspect' ||
+      command.action === 'begin' ||
+      command.action === 'commit'
+    ) {
+      const candidate =
+        command.action === 'commit'
+          ? readPendingHostedSpec(this.ctx.storage.kv, command.attemptId)
+          : command.spec;
+      await runWorkerPromise(this.#preflightDeploymentStorage(candidate));
+    }
     return hostedDeployment({
       command,
       db: this.db,
@@ -575,11 +636,15 @@ export class SystemRepo extends SystemRepoBase {
       commitWithRecovery: persist =>
         this.ctx.blockConcurrencyWhile(() =>
           runWorkerPromise(
-            Effect.sync(persist).pipe(this.repoAlarms.commitWithRecovery),
+            this.#preflightServingStorage.pipe(
+              Effect.andThen(
+                Effect.sync(persist).pipe(this.repoAlarms.commitWithRecovery),
+              ),
+            ),
           ),
         ),
-      awaitReadiness: (system, retryFailed, attempt) =>
-        this.#awaitHostedReadiness(attempt, system, retryFailed),
+      awaitReadiness: (system, attempt) =>
+        this.#awaitHostedReadiness(attempt, system),
     });
   }
 
@@ -595,16 +660,26 @@ export class SystemRepo extends SystemRepoBase {
       throw new Error('Hosted registration requires an ordered deployment');
     }
     const { spec, ownerReleases = [] } = props;
+    const checked = await runWorkerPromise(
+      this.#preflightDeploymentStorage(spec).pipe(makeWorkerRpcEnvelope),
+    );
+    if (checked.result._tag === 'Failure') return checked;
+
     return this.ctx.blockConcurrencyWhile(() =>
       runWorkerPromise(
-        registerSystemSpec({
-          db: this.db,
-          systemId: this.key.systemId,
-          spec,
-          ownerReleases,
-          kv: this.ctx.storage.kv,
-          commitWithRecovery: this.repoAlarms.commitWithRecovery,
-        }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+        this.#preflightServingStorage.pipe(
+          Effect.andThen(
+            registerSystemSpec({
+              db: this.db,
+              systemId: this.key.systemId,
+              spec,
+              ownerReleases,
+              kv: this.ctx.storage.kv,
+              commitWithRecovery: this.repoAlarms.commitWithRecovery,
+            }),
+          ),
+          makeWorkerRpcEnvelope,
+        ),
       ),
     );
   }
@@ -909,10 +984,6 @@ export class SystemRepo extends SystemRepoBase {
               'The serving SystemRepo lacks archive-backed Aggregate history storage.',
           });
         }
-        const layout = readSystemWorkerStorageLayout(db, ctx.storage);
-        if (layout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
-          return yield* systemWorkerStorageLayoutMismatch('SystemRepo', layout);
-        }
         if (
           !hasUserBoundActorStorage(
             db,
@@ -931,7 +1002,10 @@ export class SystemRepo extends SystemRepoBase {
             kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
           hasServiceBranchStorage: kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
         });
-      }).pipe(makeWorkerRpcEnvelope),
+      }).pipe(
+        Effect.tap(this.#preflightDeploymentStorage(input)),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -1004,6 +1078,23 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
+  /** A cold Chain must leave covered imports and their retries to SystemRepo. */
+  async getAggregateAgentInstallationsForStartup(
+    aggregateName: string,
+    aggregateId: string,
+  ) {
+    const selected =
+      await this.getSelectedAggregateAgentInstallations(aggregateName);
+    return selected.filter(
+      installation =>
+        !hasPendingAgentInstallation(this.ctx.storage.kv, {
+          aggregateName,
+          aggregateId,
+          ...installation,
+        }),
+    );
+  }
+
   async getSelectedServiceAgentInstallations(serviceName: string) {
     const spec = await this.#selectedAgentSpec();
     return Object.values(
@@ -1066,23 +1157,6 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  checkServiceAgentHistoryAlarm(credential: string, request: unknown) {
-    if (
-      !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
-      credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
-    ) {
-      throw new Error('Unrecognized hosted registration issuer');
-    }
-    return runWorkerPromise(
-      checkServiceAgentHistoryAlarm(
-        this.db,
-        this.ctx.storage.kv,
-        this.key.systemId,
-        request,
-      ),
-    );
-  }
-
   getHostedSystemSpec(credential: string, scope: unknown, versionId: unknown) {
     if (
       !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
@@ -1124,16 +1198,16 @@ export class SystemRepo extends SystemRepoBase {
         // A Node can retain an earlier accepted package across unrelated deployments.
         // Its executing selection must match this SystemWorker and the current catalog.
         if (
-          registration.repoType === 'AggregateAgentNodeRepo' ||
-          registration.repoType === 'ServiceAgentNodeRepo'
+          registration.repoType === 'AggregateAgentRepo' ||
+          registration.repoType === 'ServiceAgentRepo'
         ) {
           const serving = readExecutingSystemSpec();
           if (serving.hash !== readCurrentSystemSpecHash(this.db)) {
             return yield* makeZerospinError('agent-node-deployment-pending');
           }
           const select =
-            registration.repoType === 'AggregateAgentNodeRepo'
-              ? yield* aggregateAgentNodeRepoMigratableDORepoConfig.nameUtils
+            registration.repoType === 'AggregateAgentRepo'
+              ? yield* aggregateAgentRepoMigratableDORepoConfig.nameUtils
                   .parseName(registration.repoName)
                   .pipe(
                     Effect.map(
@@ -1143,7 +1217,7 @@ export class SystemRepo extends SystemRepoBase {
                           null,
                     ),
                   )
-              : yield* serviceAgentNodeRepoMigratableDORepoConfig.nameUtils
+              : yield* serviceAgentRepoMigratableDORepoConfig.nameUtils
                   .parseName(registration.repoName)
                   .pipe(
                     Effect.map(

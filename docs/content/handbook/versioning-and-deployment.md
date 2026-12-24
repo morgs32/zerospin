@@ -43,9 +43,10 @@ Keep current-source examples on one workspace revision. These docs do not promis
 
 ## Add functionality through a new release
 
-Adding a new contract is the normal way to add functionality. Declare the new
-contract, grant it to the intended Actor, Agent or System entry point, and
-compose a new aggregate/service release that includes it. Recorded provider work
+Compose a new Aggregate or Service release with the new contract. Grant
+ordinary commands to the intended Actor or System entry point. For scheduled
+work, register an [Agent-only contract](/handbook/contracts-and-operations#agent-only-contracts)
+and bind the Agent to that release. Recorded provider work
 also needs its exact backend external implementation in that release's
 `external` map. Keep the existing releases registered while consumers adopt the
 new release.
@@ -97,12 +98,13 @@ accepted SystemSpec does not provide executable support.
 
 Use the supported authoring functions for each declaration:
 
-| Function                                                            | Change                                                                                                              |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `upgradeModelVersion`                                               | New model version with attribute/index patch; `null` removes an existing attribute                                  |
-| `upgradeAggregateContractRelease` / `upgradeServiceContractRelease` | New canonical contract release with payload/model patch, explicit program, and payload `up`/optional `down` Effects |
-| `updateAggregateActorRelease`                                       | New aggregate actor release with explicitly changed fields and merged named contracts/selections                    |
-| `updateServiceActorRelease`                                         | New service actor release; selections merge, while overridden capability fields use the supplied declarations       |
+| Function                                                                      | Change                                                                                                              |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `upgradeModelVersion`                                                         | New model version with attribute/index patch; `null` removes an existing attribute                                  |
+| `upgradeAggregateContractRelease` / `upgradeServiceContractRelease`           | New canonical contract release with payload/model patch, explicit program, and payload `up`/optional `down` Effects |
+| `upgradeAggregateAgentContractRelease` / `upgradeServiceAgentContractRelease` | Higher contract version with the same resource and automatic identity adapters in both directions                   |
+| `updateAggregateActorRelease`                                                 | New aggregate actor release with explicitly changed fields and merged named contracts/selections                    |
+| `updateServiceActorRelease`                                                   | New service actor release; selections merge, while overridden capability fields use the supplied declarations       |
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 
@@ -205,7 +207,7 @@ Changing an ID selects another System and leaves the old System's data in place.
 
 Author each initial Aggregate and Service release with the intended models,
 contracts, Actors, Agents and external implementations. Bind sessions, System
-API callers, Agent Nodes and command destinations to the new System and its
+API callers, AgentRepos and command destinations to the new System and its
 exact release versions. Seed the fresh System and use commands for subsequent
 model changes. Starting at version 1 is appropriate for a new history. Retained
 history requires the original declarations and their evolution paths.

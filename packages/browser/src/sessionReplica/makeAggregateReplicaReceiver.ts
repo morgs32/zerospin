@@ -52,6 +52,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
   'makeAggregateReplicaReceiver',
 )(function* <D extends IAggregateSessionDefinition>(props: {
   session: IAggregateSession<D>;
+  standalone?: boolean;
   sessionId: ISessionId;
   replica: Effect.Success<ReturnType<typeof openAggregateReplica<D>>>;
   execution: ISessionExecution<
@@ -91,6 +92,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
     execution,
     stagedCommandOutbox,
     current,
+    standalone = false,
     boundClaims,
     replica,
     observer,
@@ -259,6 +261,7 @@ export const makeAggregateReplicaReceiver = Effect.fn(
           }
 
           const result = yield* installAggregateNodeView({
+            standalone,
             db,
             definition,
             sessionId,

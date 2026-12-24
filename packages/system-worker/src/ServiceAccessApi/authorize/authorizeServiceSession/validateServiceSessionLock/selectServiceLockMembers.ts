@@ -50,12 +50,13 @@ export const selectServiceLockMembers = Effect.fn('selectServiceLockMembers')(
       try: () =>
         assertValidModels({
           models,
+          projected: true,
           context: `Service session ${lock.sessionName}`,
         }),
       catch: () =>
         unsupported(
           'models',
-          'The selected session model graph must contain every referenced public model',
+          'The selected Service session models have incompatible definitions',
         ),
     });
     const contracts = yield* Effect.all(

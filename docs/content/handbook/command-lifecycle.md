@@ -28,7 +28,24 @@ Publication and original acknowledgement can happen in either order after the ex
 
 A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. An older covered push returns `{ _tag: 'AlreadyAdmitted' }`. Only the latest ID survives in that Node’s checkpoint. For each retry, `AggregateChain` compares the command name, contract version and encoded payload with the admitted command. A conflict rejects the page. After compaction, `AggregateChain` uses the checkpoint ID to locate the latest input in published `AggregateVersionChain` history. For an older push it reads history pages by `nodeId` and `pushIndex`. A full backlog delays fresh admission while covered pushes remain recoverable. A rejected attempt creates no admitted command or durable admission audit record.
 
-The `kind` field identifies the invocation. Actor commands carry the submitting identity and claims. Agent pushes use the active installation’s version and separate producer checkpoint. Their reply carries `agentVersion` and `acknowledgedPushIndex`. A direct System invocation, recorded command or external continuation uses a claims-free System command. A continuation’s authority comes from its recorded operation and declared branch. For external continuations, `externalOrigin` preserves the parent ID and operation index.
+The `kind` field identifies the invocation. Actor commands carry the submitting identity and claims. A direct System invocation, recorded command or external continuation uses a claims-free System command. A continuation’s authority comes from its recorded operation and declared branch. For external continuations, `externalOrigin` preserves the parent ID and operation index.
+
+## Admit an Agent command
+
+`AggregateChain.admitFromAggregateAgentNode` and
+`ServiceChain.admitFromServiceAgentNode` check the producer and active
+installation. For a fresh `pushIndex`, the Chain requires the next consecutive
+position and the exact release and contract version granted by the Agent’s
+[command schedule](/reference/sdk#agent-command-schedules). The command
+must be claims-free. The Chain checks the resource ID and integer `dueAt`
+and rejects extra payload fields. A rejection leaves both the admitted
+commands and producer position unchanged.
+
+The Chain commits the admitted command and producer position together.
+Its reply contains `agentVersion` and `acknowledgedPushIndex`. A covered
+retry from that active installation can recover the acknowledgement
+without another admission. Each release replays admitted commands through
+its own contract lineage, independently of current schedules.
 
 ## Execute the oldest pending original
 
@@ -37,6 +54,10 @@ The `kind` field identifies the invocation. Actor commands carry the submitting 
 3. `materializeCommandTx` checks contiguous progress and samples `finalizedAt` for the original. Guards, the program and model writes share this transaction and logical time. A contract extension reads after the base writes. Both sets of writes roll back together on refusal. The original freezes outgoing work in authored operation order without calling a provider in the transaction.
 4. The VersionRepo commits resource changes, its change index and `materializationHead` with the complete evaluated command in its publication outbox. An evaluated command preserves the admitted input and adds ordered `operations`, `outcome` and a release-local `dispositionChainHash`. A declared failure has no operations. A defect that aborts materialization leaves the original pending and blocks later originals on this Chain.
 5. The subscriber returns that evaluated command. The Chain’s `recordOriginalCommandOutcomeTx` compares the admitted input, verifies the preceding position is finalized, then saves `outcome` and the pending command and external deliveries with the new finalized position. A repeated identical outcome creates no new deliveries. Both success and failure let the next original proceed.
+
+If two commands create different rows with the same unique key, the first write can succeed and the second can fail. `applyOperationTx` reports `operation-unique-conflict` for a model uniqueness violation. `AggregateVersionRepo` and `ServiceVersionRepo` roll back the entire command, including its extension, and commit a failed `outcome` with no operations. No outgoing work survives. The checkpoint advances and the next command can run. A uniqueness error writing a framework table or a storage defect aborts the transaction and leaves the command pending.
+
+Only the addressed release supplies the originating Session’s private resolution. The live Session receives the failure once. Agent commands have no execution callback.
 
 A lost execution reply can leave the resources ahead of the finalized position. Redelivery recovers the exact result from the publication outbox or [version history](/handbook/version-history). Missing committed output stops recovery. Running the program again could duplicate its effects.
 

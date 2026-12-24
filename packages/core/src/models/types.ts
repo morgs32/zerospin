@@ -261,6 +261,7 @@ type IModelReferenceCheck<
   DESCRIPTOR extends IPrimitiveDescriptor,
   MODELS extends IAnyModels,
   FIELD extends string,
+  PROJECTED extends boolean,
 > = DESCRIPTOR extends {
   references: {
     tableName: infer NAME extends string;
@@ -278,12 +279,14 @@ type IModelReferenceCheck<
           : ITypeError<`ref "${FIELD}" must retain models.${NAME} ID contract`>
         : ITypeError<`ref "${FIELD}" must retain models.${NAME} ID contract`>
       : ITypeError<`ref "${FIELD}" must name the model id column`>
-    : ITypeError<`ref "${FIELD}" model is not registered on controller models`>
+    : PROJECTED extends true
+      ? never
+      : ITypeError<`ref "${FIELD}" model is not registered on controller models`>
   : never;
 
 export type IAssertValidModels<
   MODELS extends IAnyModels,
-  ALL_MODELS extends IAnyModels = MODELS,
+  PROJECTED extends boolean = false,
 > = string extends keyof MODELS
   ? MODELS
   : {
@@ -293,8 +296,9 @@ export type IAssertValidModels<
                 [ATTRIBUTE in keyof MODELS[KEY]['attributes'] &
                   string]: IModelReferenceCheck<
                   MODELS[KEY]['attributes'][ATTRIBUTE],
-                  ALL_MODELS,
-                  `${KEY}.${ATTRIBUTE}`
+                  MODELS,
+                  `${KEY}.${ATTRIBUTE}`,
+                  PROJECTED
                 >;
               }[keyof MODELS[KEY]['attributes'] & string]
             : ITypeError<`models key "${KEY}" must equal model.modelName`>

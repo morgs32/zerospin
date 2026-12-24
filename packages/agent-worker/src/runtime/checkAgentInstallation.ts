@@ -1,17 +1,17 @@
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
-import type { IExpectedAgentInstallation } from '@zerospin/system-worker/agentNodeRepo/agentNodeRuntimeTypes';
+import type { IExpectedAgentInstallation } from '@zerospin/system-worker/agentRepo/agentRuntimeTypes';
 import { env } from 'cloudflare:workers';
 import { getTableName } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
-/** A warm Node rechecks its selection before activation, each wake and command delivery. */
+/** A warm AgentRepo rechecks its selection before activation, each wake and command delivery. */
 export const checkAgentInstallation = Effect.fn(
-  'AgentNodeRepo.checkAgentInstallation',
+  'AgentRepo.checkAgentInstallation',
 )(function* (props: {
-  repoType: 'AggregateAgentNodeRepo' | 'ServiceAgentNodeRepo';
+  repoType: 'AggregateAgentRepo' | 'ServiceAgentRepo';
   repoName: string;
   schema: Readonly<Record<string, SQLiteTable>>;
   agentName: string;

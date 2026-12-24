@@ -15,6 +15,19 @@ export const AgentSubscription = Schema.Struct({
   agentName: Schema.NonEmptyString,
   agentVersion: VersionSchema,
 });
+export const AggregateAgentProjectionKeySchema = Schema.Struct({
+  ...AgentSubscription.fields,
+  systemId: Schema.NonEmptyString,
+  aggregateId: Schema.NonEmptyString,
+  aggregateName: Schema.NonEmptyString,
+  aggregateVersion: VersionSchema,
+});
+export const ServiceAgentProjectionKeySchema = Schema.Struct({
+  ...AgentSubscription.fields,
+  systemId: Schema.NonEmptyString,
+  serviceName: Schema.NonEmptyString,
+  serviceVersion: VersionSchema,
+});
 export const ImportedAgentEnrollment = Schema.Struct({
   ...AgentSubscription.fields,
   checkpoint: ImportedResourceCheckpointSchema,

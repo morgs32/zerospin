@@ -154,6 +154,7 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
   const restart = scenario.get('restart');
   const workerId = crypto.randomUUID();
   let writer: string | undefined;
+  let holdingWriter = false;
   const gates = new Map(
     ['first', 'second', 'return', 'third', 'install'].map(
       key => [key, Promise.withResolvers<void>()] as const,
@@ -163,6 +164,18 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
   const { accept, subscribe } = node;
   node.accept = async function (command, ...args) {
     channel.postMessage(command.sessionIndex);
+    if (
+      restart === 'conflict' &&
+      command.sessionId === writer &&
+      !holdingWriter
+    ) {
+      holdingWriter = true;
+      channel.postMessage('held');
+      await gates.get('return')?.promise;
+      const allocation = await accept.call(this, command, ...args);
+      channel.postMessage('return');
+      return allocation;
+    }
     if (restart === 'cross-tab') {
       const allocation = await accept.call(this, command, ...args);
       if (command.sessionId === writer && command.sessionIndex === 1) {
@@ -189,6 +202,19 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
       {
         ...subscriber,
         async view(delivery) {
+          if (restart === 'conflict') {
+            const installed = await subscriber.view(delivery);
+            for (const entry of delivery.commandCoverage) {
+              if (installed !== 'gap' && entry.resolution !== null) {
+                channel.postMessage(
+                  entry.sessionId === subscriber.sessionId
+                    ? 'originResolved'
+                    : 'recoveryResolved',
+                );
+              }
+            }
+            return installed;
+          }
           if (restart === 'cross-tab') {
             if (subscriber.sessionId !== writer) {
               return subscriber.view(delivery);
@@ -267,6 +293,7 @@ export async function prepare(
   runId: string,
   apiUrl = `https://plan283-production-host-${runId}.invalid`,
   seedCounter = true,
+  pushPaused = true,
 ) {
   const aggregateId = `host-${runId}`;
   const claims = { aggregateId, userId: runId, memberId: runId };
@@ -335,7 +362,7 @@ export async function prepare(
           ]
         : [],
     });
-    await node.setPushPaused(true);
+    await node.setPushPaused(pushPaused);
     nodeId = (await node.snapshot()).metadata.nodeId;
     await aggregateSessionDiscovery.remember(
       request,
@@ -1167,7 +1194,52 @@ export function makeHostHistory() {
   };
 }
 
-export function installAggregateRecoveryBackend(finalize = false) {
+export function counterFinalization(scenario: URLSearchParams) {
+  return scenario.get('restart') === 'conflict'
+    ? 'conflict'
+    : scenario.has('finalize');
+}
+
+export function counterDeliveryFields(
+  finalize: boolean | 'conflict',
+  id: string,
+  amount: number,
+) {
+  if (finalize === 'conflict') {
+    return {
+      commandName: 'createCounter',
+      failure: {
+        _tag: 'ZerospinError',
+        code: 'operation-unique-conflict',
+        message: 'The counter already exists.',
+        status: null,
+        extra: null,
+      },
+      delta: { upserted: [], deleted: [] },
+    };
+  }
+  return {
+    commandName: 'increment',
+    failure: null,
+    delta: {
+      upserted: [
+        {
+          modelName: 'counter',
+          version: 1,
+          id,
+          amount,
+          createdAt: '2026-10-27T00:00:00.000Z',
+          updatedAt: '2026-10-27T01:00:00.000Z',
+        },
+      ],
+      deleted: [],
+    },
+  };
+}
+
+export function installAggregateRecoveryBackend(
+  finalize: boolean | 'conflict' = false,
+) {
   const history = makeHostHistory();
   let firstSnapshot = true;
   class Session extends RpcTarget {
@@ -1395,23 +1467,9 @@ export function installAggregateRecoveryBackend(finalize = false) {
       const { id, index } = assignment;
       const final = {
         id,
-        commandName: 'increment',
         aggregateIndex: index,
         dispositionChainHash: index.toString(16).padStart(64, '0'),
-        failure: null,
-        delta: {
-          upserted: [
-            {
-              modelName: 'counter',
-              version: 1,
-              id: 'cnt_host',
-              amount: command.pushIndex,
-              createdAt: '2026-10-27T00:00:00.000Z',
-              updatedAt: '2026-10-27T01:00:00.000Z',
-            },
-          ],
-          deleted: [],
-        },
+        ...counterDeliveryFields(finalize, 'cnt_host', command.pushIndex),
       };
       return [
         {

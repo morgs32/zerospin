@@ -1,8 +1,8 @@
-import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
 import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
+import type { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { RpcTarget, type RpcStub } from 'capnweb';
@@ -26,9 +26,9 @@ import type { encodeStandaloneClaims } from './standaloneIdentity.ts';
 import { subscribe } from './subscribe/subscribe.ts';
 
 export type IStandaloneSessionAttachment = {
-  node: AggregateNode;
+  node: StandaloneAggregateNode;
   boundNodeId: Awaited<
-    ReturnType<AggregateNode['snapshot']>
+    ReturnType<StandaloneAggregateNode['snapshot']>
   >['metadata']['nodeId'];
   claims: ReturnType<typeof encodeStandaloneClaims>['encoded'];
 };
@@ -116,7 +116,7 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
 
   private async readCurrentMetadata() {
     this.check();
-    const { metadata } = await this.attachment.node.synchronizationProgress();
+    const metadata = await this.attachment.node.readMetadata();
     this.check();
     if (metadata.nodeId !== this.attachment.boundNodeId) {
       throw makeZerospinError('standalone-capability-stale');

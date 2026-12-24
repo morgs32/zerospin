@@ -9,6 +9,7 @@ import { openTestDb } from '../../../tests/support/openTestDb.ts';
 import { cartV1 } from '../src/zerospin/aggregates/user/models/cart/CartV1.ts';
 import { purchaseV1 } from '../src/zerospin/aggregates/user/models/purchase/PurchaseV1.ts';
 import { shopperActorV1 } from '../src/zerospin/services/promotion/actors/shopperActorV1.ts';
+import { reservationExpiry } from '../src/zerospin/services/promotion/promotionPolicy.ts';
 import { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
 import { system } from '../src/zerospin/system.ts';
 
@@ -128,40 +129,104 @@ describe('Shopping promotion reservations', () => {
       }),
   );
 
-  const releaseUncommittedReservation = {
+  const expireReservation = {
     ...promotion,
     kind: 'agent',
     agentName: 'reservations',
     agentVersion: 1,
     pushIndex: 1,
     contractVersion: 1,
-    commandName: 'releaseUncommittedReservation',
+    commandName: 'expireReservation',
   } as const;
-  const expiry = { reservationId: 'prv_one', expectedExpiresAt: 600000 };
-  const wake = {
-    grant: releaseUncommittedReservation,
+  const expiry = { resourceId: 'prv_one', dueAt: 600000 };
+  const refusal = {
+    grant: expireReservation,
     code: 'promotion-reservation-not-releasable',
     now: 600000,
   };
+
+  // 1. Drain past expiry. 2. Submit the same payload at the next Agent position.
+  it.effect('releases once on a late drain using the original deadline', () =>
+    Effect.gen(function* () {
+      const { push, rows, flush } = yield* shopping;
+      yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
+
+      // 1. Only the original 600000 ms deadline can match this reservation.
+      yield* TestClock.adjust('11 minutes');
+      yield* flush();
+      const released = yield* rows;
+      expect(released).toMatchObject([
+        { ...unclaimed, status: 'released', expiresAt: 600000 },
+      ]);
+
+      // 2. Position 2 is available only if the two drains admitted one expiry.
+      yield* flush();
+      const repeated = yield* Effect.exit(
+        push({
+          ...expireReservation,
+          id: 'cmd_repeat',
+          pushIndex: 2,
+          payload: expiry,
+        }),
+      );
+      expect(Exit.findErrorOption(repeated)).toMatchObject({
+        value: { code: refusal.code },
+      });
+      expect(yield* rows).toEqual(released);
+    }),
+  );
+
+  it('has no expiry for a purchased reservation still marked reserved', () => {
+    expect(
+      reservationExpiry({
+        status: 'reserved',
+        purchaseId: purchase.purchaseId,
+        expiresAt: expiry.dueAt,
+      }),
+    ).toBeNull();
+  });
+
+  // 1. Capture expiry. 2. Change eligibility. 3. Deliver the original expiry late.
   it.effect.each([
     { grant: commitPromotion, payload: purchase, status: 'committed' },
     { grant: releasePromotion, payload: unclaimed, status: 'released' },
   ])(
-    'refuses a due wake after the reservation was $status',
+    'refuses a delayed expiry after the reservation was $status',
     ({ grant, payload, status }) =>
       Effect.gen(function* () {
-        const { push, rows } = yield* shopping;
-        yield* push({ ...reservePromotion, id: 'cmd_hold', payload: hold });
+        const { push, rows, flush } = yield* shopping;
+
+        // 1. Capture the deadline returned by reservePromotion.
+        const reserved = yield* push({
+          ...reservePromotion,
+          id: 'cmd_hold',
+          payload: hold,
+        });
+        const original = {
+          resourceId: reserved.reservationId,
+          dueAt: reserved.expiresAt,
+        };
+        expect(original).toEqual(expiry);
+
+        // 2. Commit or release one millisecond before expiry.
+        yield* TestClock.adjust(599999);
         yield* push({ ...grant, id: 'cmd_decide', payload });
-        yield* TestClock.adjust('10 minutes');
+        yield* flush();
         const before = yield* rows;
-        expect(before).toMatchObject([{ status, expiresAt: 600000 }]);
+        expect(before).toMatchObject([
+          { ...payload, status, expiresAt: 600000 },
+        ]);
+
+        // 3. Drain past expiry. Cancellation leaves position 1 free for late delivery.
+        yield* TestClock.adjust(2);
+        yield* flush();
         const refused = yield* Effect.exit(
-          push({ ...wake.grant, id: 'cmd_due', payload: expiry }),
+          push({ ...expireReservation, id: 'cmd_due', payload: original }),
         );
         expect(Exit.findErrorOption(refused)).toMatchObject({
-          value: { code: wake.code },
+          value: { code: refusal.code },
         });
+        yield* flush();
         expect(yield* rows).toEqual(before);
       }),
   );
@@ -355,16 +420,16 @@ describe('Shopping promotion reservations', () => {
   );
 
   it.effect.each([
-    { name: 'early expiry', ...wake, now: 599999, payload: expiry },
+    { name: 'early expiry', ...refusal, now: 599999, payload: expiry },
     {
       name: 'stale expiry',
-      ...wake,
-      payload: { ...expiry, expectedExpiresAt: 599999 },
+      ...refusal,
+      payload: { ...expiry, dueAt: 599999 },
     },
     {
       name: 'unknown reservation',
-      ...wake,
-      payload: { ...expiry, reservationId: 'prv_missing' },
+      ...refusal,
+      payload: { ...expiry, resourceId: 'prv_missing' },
     },
     {
       name: 'commit at expiry',

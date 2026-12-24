@@ -1,10 +1,13 @@
 import { PrimitiveKind, resolvePrimaryKey, Table, type IPrimitiveDescriptor, type IAnyTable, type IAnyTables, type IDrizzleIndexConfig } from '@zerospin/shapes';
 import { mapValues } from 'es-toolkit';
 
+import type { IAnyModels } from '../../models/types.ts';
+
 export type IBoundTable = Readonly<{
   key: string;
   table: IAnyTable;
   physicalName: string;
+  projected: boolean;
   primaryKeyColumn: string | undefined;
   indexes: readonly Readonly<IDrizzleIndexConfig>[];
 }>;
@@ -20,20 +23,29 @@ export type IBoundDatabaseDefinition = Readonly<{
   references: readonly IBoundReference[];
 }>;
 
+export type IDatabaseBindingOptions<TABLES extends IAnyTables> = {
+  physicalTableNames?: Partial<Record<keyof TABLES & string, string>> | undefined;
+  projectedModels?: IAnyModels | undefined;
+};
+
 /** Bind authored identity, physical names, keys, relations and indexes once. */
-export function bindDatabaseDefinition<TABLES extends IAnyTables>(tables: TABLES, physicalTableNames: Partial<Record<keyof TABLES & string, string>> = {}): IBoundDatabaseDefinition {
+export function bindDatabaseDefinition<TABLES extends IAnyTables>(
+  tables: TABLES,
+  options: IDatabaseBindingOptions<TABLES> = {},
+): IBoundDatabaseDefinition {
+  const { physicalTableNames, projectedModels } = options;
   const identities = new Map<IAnyTable, IBoundTable>();
   const logicalTables = new Map<string, IBoundTable>();
   const physicalNames = new Set<string>();
   const indexNames = new Set<string>();
-  mapValues(physicalTableNames, (_name, key) => {
+  mapValues(physicalTableNames ?? {}, (_name, key) => {
     if (!Object.hasOwn(tables, key)) throw new Error(`Unknown physical table registry key "${key}"`);
   });
   const boundTables: Record<string, IBoundTable> = mapValues(tables, (table, registryKey) => {
     const key = String(registryKey);
     if (!(table instanceof Table)) throw new Error(`Database table "${key}" must be a Table declaration`);
     if (key === '' || identities.has(table)) throw new Error(`Invalid or duplicate table registry identity "${key}"`);
-    const physicalName = physicalTableNames[registryKey as keyof TABLES & string] ?? table.name;
+    const physicalName = physicalTableNames?.[registryKey as keyof TABLES & string] ?? table.name;
     if (typeof physicalName !== 'string' || physicalName === '' || physicalName.includes('\0') || physicalNames.has(physicalName)) throw new Error(`Invalid or duplicate physical table name "${physicalName}"`);
     physicalNames.add(physicalName);
     const primaryKey = resolvePrimaryKey(table, false);
@@ -46,7 +58,8 @@ export function bindDatabaseDefinition<TABLES extends IAnyTables>(tables: TABLES
       indexNames.add(name);
       return Object.freeze({ ...index, name });
     });
-    const bound = Object.freeze({ key, table, physicalName, primaryKeyColumn: primaryKey?.columnName, indexes: Object.freeze(indexes) });
+    const projected = projectedModels !== undefined && Object.hasOwn(projectedModels, key);
+    const bound = Object.freeze({ key, table, physicalName, projected, primaryKeyColumn: primaryKey?.columnName, indexes: Object.freeze(indexes) });
     if (logicalTables.has(table.name)) throw new Error(`Table name "${table.name}" is registered more than once`);
     identities.set(table, bound);
     logicalTables.set(table.name, bound);
@@ -58,6 +71,8 @@ export function bindDatabaseDefinition<TABLES extends IAnyTables>(tables: TABLES
     const reference = descriptor.references;
     if (reference === undefined) return;
     const destination = logicalTables.get(reference.tableName);
+    // A visible ID does not grant access to the related model or any internal table.
+    if (source.projected && !destination?.projected) return;
     if (destination === undefined || destination.primaryKeyColumn === undefined) throw new Error(`Reference "${source.table.name}.${sourceColumn}" must reference a registered table with one primary key`);
     const referencedKey = resolvePrimaryKey(destination.table)!;
     if (

@@ -11,6 +11,8 @@ import {
   readSystemWorkerStorageLayoutBinding,
   readWorkerVersionBindings,
 } from './readWorkerVersionBindings.js';
+import { requireNamespace } from './requireNamespace.js';
+import { requireOwnerReleaseBinding } from './requireOwnerReleaseBinding.js';
 import { runWranglerCommand } from './runWranglerCommand.js';
 import {
   matchesSystemTrafficIntent,
@@ -26,7 +28,7 @@ export const writeSystemWorkerTraffic = makeFn('writeSystemWorkerTraffic')(
   ) {
     if (intent.phase === 'promote') {
       const candidate = intent.versions[0];
-      if (!candidate) {
+      if (!candidate || !intent.preparation) {
         return yield* makeZerospinError(
           'zerospin-system-traffic-record-invalid',
         );
@@ -41,6 +43,19 @@ export const writeSystemWorkerTraffic = makeFn('writeSystemWorkerTraffic')(
           `Staged SystemWorker version ${candidate.version_id}`,
           layout,
         );
+      }
+      // A recovered promotion must retain the same Agent and owner storage as
+      // the reviewed deployment before the candidate can handle a request.
+      const systemWorkerName = workspace.project.generatedConfig.name;
+      for (const namespace of intent.preparation.namespaces) {
+        yield* requireNamespace(bindings, namespace, systemWorkerName);
+      }
+      for (const { release } of intent.preparation.ownerReleases) {
+        yield* requireOwnerReleaseBinding({
+          bindings,
+          release,
+          systemWorkerName,
+        });
       }
     }
     yield* record.write(intent);

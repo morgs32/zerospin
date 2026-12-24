@@ -113,7 +113,8 @@ export function makeAggregateContractRelease<
         CLAIMS,
         GUARD_REQUIREMENTS,
         { aggregateId: string },
-        OPERATIONS
+        OPERATIONS,
+        undefined
       > & { readonly external?: never }
     > &
       ([CLAIMS] extends [never]

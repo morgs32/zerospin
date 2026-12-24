@@ -29,6 +29,16 @@ identity, Standalone execution and Native lifetimes.
 
 ## Know what success means
 
+A successful staging call means the calling tab can read its prediction.
+The tab attempts a `localStorage` journal write before returning. If that write
+fails and the tab closes before the SharedWorker retains the original, the
+edit can be lost. Retention gives the Node the original to execute or deliver.
+It says nothing about whether the command will succeed.
+
+The following sequence applies to connected Sessions. In [Standalone browser
+Sessions](/handbook/session-hosts#execute-in-a-standalone-worker),
+`StandaloneAggregateNode.executeNext` commits the result locally without a Chain.
+
 | Boundary                     | Durable or local fact                                                                                                                            | What remains                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | Local staging                | The Aggregate or Service session committed its own command, `stagingOutcome: { result, completedAt }` and optimistic model changes synchronously | Node retention, canonical admission and execution                                           |
@@ -82,9 +92,10 @@ to the admitting Chain can happen in either order. Only the original execution's
    optimistic projection. After retaining an original, the Node applies its
    prediction once. To reconcile a batch of finals, it undoes predictions in
    reverse order, applies new confirmed changes and replays unresolved originals
-   once in Node order. If a move now refers to a missing parent, replay rolls
-   back that prediction at its savepoint. The deletion stays visible and the
-   original can replay when the parent returns. If the projection transaction
+   once in Node order. A predicted move can keep its destination ID when
+   the destination leaves the selection. If the command requires that row
+   through `db.findFirstOrThrow`, replay rolls back the prediction at its
+   savepoint and keeps the original pending. If the projection transaction
    itself fails, the Node rebuilds from committed resources and originals.
    Retained finals and progress stay intact.
 
@@ -132,6 +143,10 @@ journal intact. Installing A replays B over the shared draft. When B's own
 allocation arrives, the shared prediction takes over. The subject stays
 visible once throughout. ServiceNode follows the same rule.
 
+While offline, a connected Node shares retained predictions with live tabs.
+A tab reopening before owner execution sees those edits in its initial
+snapshot. The Node rebuilds them from the retained originals if it restarts.
+
 `AggregateNode.subscribe` and `ServiceNode.subscribe` capture a snapshot and
 register its live tail under the same SQL gate. The snapshot includes the
 visible projection, binding, delivery generation, progress and explicit
@@ -165,12 +180,14 @@ transaction per delivery.
    with outstanding coverage. Conflicting input, coordinates or hashes fail
    installation.
 2. For a delta, undo local predictions in reverse order and apply the
-   complete upserts and deletions. Node predictions and subscribed Session
-   replicas index model references so undoing a draft creation can check
-   its attachments without scanning unrelated rows. A snapshot replaces
-   the projection.
+   complete upserts and deletions. A snapshot replaces the projection.
+   Connected staging, installation and replay permit
+   [references outside the selection](/handbook/selected-views#references-in-a-partial-view)
+   even when both models are exposed.
 3. Merge allocations and final resolutions, advance the checkpoint and replay
-   only this Session's uncovered originals once in `sessionIndex` order.
+   local originals in `sessionIndex` order. Connected Sessions replay only
+   originals the Node has yet to cover. Standalone tabs replay every unresolved
+   original of their own, including those the Node has already retained.
    Refresh their inverses while preserving the input and `stagingOutcome`.
    A replay refusal leaves the command pending with `null` inverses until
    replay can succeed. A successful replay with no writes has `[]`.
@@ -204,8 +221,15 @@ Pass the stable user ID and credential callback to the connected-user provider. 
 `dispose()` releases the facade. To clear the saved user and revoke every offline resume reference for the origin, call `clearConnectedUser()`.
 
 A standalone session has local claims, a backup path and optional seed
-resources. It executes in its own AggregateNode. Aggregate and Service Agents
-run on backend Nodes. [Inspect an Agent in Studio](/guides/studio#inspect-an-agent)
+resources. Its [StandaloneAggregateNode](/handbook/session-hosts#execute-in-a-standalone-worker)
+executes commands in shared order. For example, if two tabs each increment a
+paused counter from 7, each shows 8. After the first command commits, its tab
+still shows 8 and the other tab replays its increment to show 9. Both show 9
+after the second commit.
+
+Backend [AgentRepos](/handbook/checkpointed-agent-initialization) calculate
+deadlines from committed owner changes. A predicted deletion in a browser
+cannot suppress a reminder that the owner still needs to send.
 
 During [connected recovery](/handbook/failures-and-recovery#connected-session-recovery),
 the session withdraws readiness until it can install a usable view. A potential

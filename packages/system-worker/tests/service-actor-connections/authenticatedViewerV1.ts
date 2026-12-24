@@ -5,16 +5,16 @@ import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { reservationNoteV1 as reservationNote } from '../service-queries/reservationNoteV1.ts';
 
-const reservationQueries = makeQueryDbVersion({ models: { reservation } });
+const noteQueries = makeQueryDbVersion({ models: { reservationNote } });
 
 export const authenticatedViewerV1 = makeServiceActorRelease(
   { name: 'authenticatedViewer' },
   {
     version: 1,
-    db: reservationQueries,
-    exposedModels: { reservation },
+    db: noteQueries,
+    exposedModels: { reservationNote },
     authentication: {
       claimsSchema: Schema.Struct({ role: Schema.String }),
       credentialsSchema: Schema.Struct({ token: Schema.String }),
@@ -36,9 +36,9 @@ export const authenticatedViewerV1 = makeServiceActorRelease(
     },
     contracts: {},
     selections: {
-      reservation: reservationQueries.findMany(reservation, {
+      reservationNote: noteQueries.findMany(reservationNote, {
         where: {
-          id: { eq: sql.placeholder('userId') },
+          reservationId: { eq: sql.placeholder('userId') },
         },
       }),
     },

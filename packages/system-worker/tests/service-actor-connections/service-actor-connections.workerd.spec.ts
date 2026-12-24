@@ -37,6 +37,7 @@ import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import { genesisDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 
 import type {
   ActorConnectionTestSystemRepo,
@@ -468,8 +469,8 @@ const authenticatedLock = makeServiceSessionLock({
     system.services.reservations.releases[1].actors.authenticatedViewer
       .claimsSchema,
   contracts: {},
-  models: { reservation },
-  modelNames: ['reservation'],
+  models: { reservationNote: reservationNoteV1 },
+  modelNames: ['reservationNote'],
 });
 const authenticatedSession = {
   sessionName: authenticatedLock.sessionName,
@@ -521,7 +522,7 @@ it.each([
   },
 );
 
-it('authenticates read-only Service claims before issuing and forwarding one exact socket admission', async () => {
+it('authenticates a notes-only Service Session and restores its socket without the reservation model', async () => {
   const api = serviceApi();
   const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
   const access = await api.admit({
@@ -609,6 +610,7 @@ it('authenticates read-only Service claims before issuing and forwarding one exa
   ).toEqual([
     { ...authenticatedViewer, phase: 'awaiting-resume', issuedNodeId: null },
   ]);
+  await evictDurableObject(authenticatedChain, { webSockets: 'hibernate' });
   connection.socket.send(
     JSON.stringify({ ...resume, nodeId: 'node_authenticated' }),
   );

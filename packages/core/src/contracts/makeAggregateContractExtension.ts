@@ -38,7 +38,10 @@ export function isAggregateContractExtension(
 
 /** Bind a server-only program to the exact shared contract it extends. */
 export function makeAggregateContractExtension<
-  const CONTRACT extends IAggregateContractRelease,
+  const CONTRACT extends IAggregateContractRelease & {
+    readonly external?: never;
+    readonly agentResource?: never;
+  },
   const MODELS extends IReadProjections,
   const OPERATIONS extends IAggregateOperationDefinitions,
   ERROR extends IContractFailure,

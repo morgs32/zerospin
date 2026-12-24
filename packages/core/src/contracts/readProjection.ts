@@ -30,11 +30,16 @@ export type IAssertReadProjections<PROJECTIONS extends IReadProjections> = {
 };
 
 export type IAssertReadProjectionPatch<
+  MODELS extends IReadProjections,
   PATCH extends Readonly<Record<string, IReadProjection | null>>,
 > = {
   readonly [NAME in keyof PATCH]: PATCH[NAME] extends IReadProjection
     ? IAssertReadProjections<{ [KEY in NAME]: PATCH[NAME] }>[NAME]
-    : PATCH[NAME];
+    : PATCH[NAME] extends null
+      ? NAME extends keyof MODELS
+        ? null
+        : never
+      : PATCH[NAME];
 };
 
 /** A query capability does not provide model mutation descriptors. */

@@ -15,7 +15,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
-import { serviceAgentVersionRepoNameUtils } from '../../src/ServiceAgentVersionRepo/serviceAgentVersionRepoName.ts';
+import { serviceAgentRepoMigratableDORepoConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.ts';
 import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
@@ -420,16 +420,16 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
   await expect
     .poll(async () => (await slow.getInitializationStatus()).result)
     .toMatchObject({ success: { status: 'ready' } });
-  const agent = env.SERVICE_AGENT_VERSION_REPO.getByName(
+  const agent = env.SERVICE_AGENT_REPO.getByName(
     Effect.runSync(
-      serviceAgentVersionRepoNameUtils.makeName({
-        ...release,
+      serviceAgentRepoMigratableDORepoConfig.nameUtils.makeName({
+        systemId: release.systemId,
+        serviceName: release.serviceName,
         agentName: 'projection-reader',
-        agentVersion: 1,
       }),
     ),
   );
-  expect((await agent.finishEnrollment()).result._tag).toBe('Success');
+  expect((await agent.initialize()).result._tag).toBe('Success');
   const commands: IEvaluatedServiceCommand[] = [];
   let previousDispositionChainHash = genesisDispositionChainHash();
   for (let serviceIndex = 1; serviceIndex <= 67; serviceIndex++) {

@@ -95,9 +95,11 @@ export type IValidActorContracts<
   MODELS extends IAnyModels,
   CLAIMS,
 > = {
-  [K in keyof CONTRACTS]: CONTRACTS[K] extends {
-    readonly external: IExternalContractDefinition;
-  }
+  [K in keyof CONTRACTS]: CONTRACTS[K] extends
+    | {
+        readonly external: IExternalContractDefinition;
+      }
+    | { readonly agentResource: unknown }
     ? never
     : K extends CONTRACTS[K]['commandName']
       ? ([IInvalidReadProjectionNames<CONTRACTS[K]['models'], MODELS>] extends [

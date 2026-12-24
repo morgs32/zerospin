@@ -143,8 +143,8 @@ select the newest version.
 
 Models and Contracts now show the selected declaration's exact scope. Actor
 model tables preserve its `exposedModels` field shapes, including limited
-models. Agent model tables describe its own declared models. Contract tables
-show only its granted contract versions. Other Actors and Agents remain
+models. For Agents, each command schedule identifies the model, required
+fields and granted contract version. Other Actors and Agents remain
 available for switching. The label beside the owner heading clears the filter;
 switching owners also clears it. Reload and browser history preserve selection.
 Unavailable selections provide a clear action rather than choosing another

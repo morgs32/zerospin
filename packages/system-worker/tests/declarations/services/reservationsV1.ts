@@ -6,6 +6,7 @@ import {
   recordReservationObservation,
   recordReservationWorkV1,
 } from '../contracts/recordReservationWorkV1.ts';
+import { observeReservationExpiryV1 } from '../contracts/service/observeReservationExpiryV1.ts';
 import { reservationV1 } from '../models/reservationV1.ts';
 import { operatorV1 } from '../serviceActors/operatorV1.ts';
 
@@ -21,6 +22,9 @@ export const reservationsV1 = makeServiceRelease(reservationService, {
     createReservation: createReservationV1,
     performReservationWork: performReservationWorkV1,
   },
-  contracts: { recordReservationObservation },
+  contracts: {
+    recordReservationObservation,
+    observeReservationExpiry: observeReservationExpiryV1,
+  },
   external: { recordReservationWork: recordReservationWorkV1 },
 });

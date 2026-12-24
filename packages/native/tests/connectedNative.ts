@@ -9,11 +9,12 @@ import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import { onTestFinished, vi } from 'vitest';
 
 import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSessionDefinition.ts';
-import { openMemory } from '../../../tests/support/openTestDb.ts';
 import { decodeAggregateNativeSessionInputs } from '../src/decodeAggregateNativeSessionInputs.ts';
 import { makeNativeNodeDb } from '../src/makeNativeNodeDb.ts';
 import { makeNativeSession } from '../src/makeNativeSession.ts';
 import * as native from '../src/openNativeSqlite.ts';
+
+import { nativeSqliteFile } from './nativeSqliteFile.ts';
 
 export const game = {
   sessionDefinition: gameSessionDefinition,
@@ -33,11 +34,9 @@ export const inputs = decodeAggregateNativeSessionInputs(game);
 
 // Keep both files across opens and replace only the in-memory Node view.
 export async function nativeFiles(request = inputs.request) {
-  const clients: ISqliteClient[] = [];
   onTestFinished(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    for (const client of clients) client.sqlite3.close(client.db);
   });
   const { identity } = await makeAggregateNodeDefinition(
     request,
@@ -71,17 +70,7 @@ export async function nativeFiles(request = inputs.request) {
   vi.spyOn(rpc, 'newSyncRpcSession').mockReturnValue(gateway);
   const files = new Map<string, ISqliteClient>();
   async function create(name: string) {
-    const client = await openMemory();
-    clients.push(client);
-    files.set(name, {
-      ...client,
-      sqlite3: {
-        ...client.sqlite3,
-        statements: (db, query) =>
-          client.sqlite3.statements(db, query, { unscoped: true }),
-        close: () => {},
-      },
-    });
+    files.set(name, await nativeSqliteFile());
   }
   const nodeName = `node_${key}`;
   const replicaName = `session_${key}`;

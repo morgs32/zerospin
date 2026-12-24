@@ -720,7 +720,7 @@ export const defaultErrorMessages = new Map<string, string>([
   ],
   [
     'projection-projected-resource-invalid',
-    'A selected projection resource is invalid or omits a required visible reference.',
+    'A selected projection resource is invalid.',
   ],
   [
     'projection-result-index-gap',
@@ -1138,10 +1138,6 @@ export const defaultErrorMessages = new Map<string, string>([
   [
     'standalone-storage-identity-mismatch',
     'The standalone storage path or namespace belongs to a different declared identity.',
-  ],
-  [
-    'standalone-storage-reset-required',
-    'The standalone storage is incompatible with this operation and requires an authorized standalone reset.',
   ],
   [
     'standalone-worker-unavailable',

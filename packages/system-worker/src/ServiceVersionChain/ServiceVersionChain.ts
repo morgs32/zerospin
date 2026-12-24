@@ -18,6 +18,7 @@ import { isEqual } from 'es-toolkit';
 import {
   enrollAgentFromImportedCheckpoint,
   retireAgentSubscription,
+  ServiceAgentProjectionKeySchema,
   type AgentSubscription,
   type ImportedAgentEnrollment,
 } from '../agentSubscriptions/agentSubscriptions.js';
@@ -42,7 +43,6 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import { ServiceAgentProjectionKeySchema } from '../ServiceAgentVersionRepo/serviceAgentVersionRepoName.js';
 import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {

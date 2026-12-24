@@ -18,6 +18,7 @@ import { makeAggregatePendingReader } from './makeAggregatePendingReader.ts';
 export const openAggregateReplica = Effect.fn('openAggregateReplica')(
   function* <D extends IAggregateSessionDefinition>(props: {
     session: IAggregateSession<D>;
+    standalone: boolean;
     sessionId: ISessionId;
     signal: AbortSignal;
   }) {
@@ -27,6 +28,7 @@ export const openAggregateReplica = Effect.fn('openAggregateReplica')(
     const lock = makeAggregateSessionSpec(definition).aggregateSessionLock;
     const dbConfig = makeResourceDbConfig({
       models,
+      projected: !props.standalone,
       otherTables: aggregateSessionRepoDbConfig.tables,
     });
     const client = yield* Effect.acquireRelease(

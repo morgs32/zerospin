@@ -14,8 +14,8 @@ the selected rows before and after the command to discover that difference.
 An Actor projection belongs to a System, owner release, Actor release and
 verified `userId`. An Aggregate also includes the `aggregateId`. Two sessions
 for that user can share the same projection while retaining different
-contract selections and private command results. An Agent projection
-uses the bound Agent name and version in place of the Actor and user.
+contract selections and private command results. [Agent projections](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
+derive their fields from command schedules on committed rows.
 
 | Responsibility                            | Aggregate                    | Service                    |
 | ----------------------------------------- | ---------------------------- | -------------------------- |
@@ -27,8 +27,19 @@ The owner release Worker hosts the Actor projection so it can run authored
 queries and codecs in the same transaction as the row changes. The Repo
 keeps the owner resources needed for selection, including rows hidden from
 the user. Only selected resources and exposed fields cross the session
-boundary. AgentWorker hosts separate Agent projection Repos and VersionChains
-that deliver to [backend Agent Nodes](/handbook/checkpointed-agent-initialization).
+boundary.
+
+## References in a partial view
+
+A visible Entry can expose `folderId` while the Actor omits Folder entirely.
+If the Actor exposes both models, its selections can still hide that folder.
+A nested read of `folder` then returns `null` even when `folderId` is required.
+The ID grants no access to the folder or its fields.
+
+When a folder leaves the selection, the delta removes it from the view.
+The Entry keeps its ID and `folderId`. Only the owner can determine whether
+the folder was deleted. An authored check such as `db.findFirstOrThrow`
+can require the row to be visible before a command proceeds.
 
 ## Enroll at the first checkpoint
 
@@ -172,6 +183,9 @@ One delivery can span several originals and finals. An empty delta can
 still advance progress, allocate a command or deliver its resolution.
 Other Sessions see the shared rows. Private command evidence goes only
 to the originating Session or an attachment recovering an exact original.
+A recovering attachment uses that evidence to reconcile the command. Only
+the live Session that staged it reports a refusal, once. If that Session
+has closed, the refusal stays in command history without a new notification.
 
 If a subscriber falls behind, the Node can capture another local snapshot
 from its current projection and retained command evidence. It needs no

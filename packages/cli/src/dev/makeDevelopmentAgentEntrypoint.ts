@@ -8,8 +8,8 @@ export function makeDevelopmentAgentEntrypoint(
       ? 'const bindAgents = makeDevelopmentAgentWorker;'
       : `import { makeDevelopmentAgentWorker as bindAgents } from ${JSON.stringify(frameworkMain)};`,
     `import project from ${JSON.stringify(configPath)};`,
-    'const {AgentWorker, AggregateAgentVersionRepo, AggregateAgentVersionChain, AggregateAgentNodeRepo, ServiceAgentVersionRepo, ServiceAgentVersionChain, ServiceAgentNodeRepo} = bindAgents(project);',
+    'const {AgentWorker, AggregateAgentRepo, ServiceAgentRepo} = bindAgents(project);',
     'export default AgentWorker;',
-    'export {AggregateAgentVersionRepo, AggregateAgentVersionChain, AggregateAgentNodeRepo, ServiceAgentVersionRepo, ServiceAgentVersionChain, ServiceAgentNodeRepo};',
+    'export {AggregateAgentRepo, ServiceAgentRepo};',
   ].join('\n');
 }

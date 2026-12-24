@@ -55,6 +55,7 @@ export const openAggregateNativeNodeOwner = Effect.fn(
   if (signal.aborted) return yield* Effect.interrupt;
   const config = makeResourceDbConfig({
     models: sessionDefinition.models,
+    projected: true,
     otherTables: aggregateSessionRepoDbConfig.tables,
   });
   const replicaDbConfig = {

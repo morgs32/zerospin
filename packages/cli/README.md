@@ -51,7 +51,11 @@ release Workers. It stages the candidate at 0%, verifies the exact Worker
 deployment and promotes the candidate. It verifies the serving version and
 owner bindings before asking SystemRepo to accept its SystemSpec.
 
-Each Agent receives an independently deployed AgentWorker with its own Node and projection namespaces.
+Each named Agent has a deployed AgentWorker with one AggregateAgentRepo or
+ServiceAgentRepo namespace. The generated module imports its selected Agent.
+The AgentRepo reads committed rows from the bound owner release and installs
+its schedule before activation. Development hosts both classes on one local
+AgentWorker.
 Redeploys keep the serving placement and namespace IDs. After promotion the
 CLI verifies the executing SystemRepo version, finishes AgentWorker activation,
 and initializes the System. The first deploy opens ingress after initialization.

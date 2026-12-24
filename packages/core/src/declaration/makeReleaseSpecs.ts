@@ -2,11 +2,7 @@ import { encodeShape } from '@zerospin/shapes';
 import { mapValues } from 'es-toolkit';
 
 import type { IAgentReleaseSpec } from '../agent/AgentReleaseSpecSchema.ts';
-import type { IAgentCommandRef } from '../agent/makeAgentCommandRef.ts';
-import type {
-  IAggregateAgentRelease,
-  IServiceAgentRelease,
-} from '../agent/types.ts';
+import type { IScheduleBindings } from '../agent/types.ts';
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import { projectOperationSpecs } from '../contracts/operationSchema.ts';
@@ -17,7 +13,6 @@ import {
 import type { IAnyContracts } from '../contracts/types.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
-import { projectModelSpec } from '../system/project/projectModelSpec.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
 type IAggregateSpecDeclaration = Pick<
@@ -50,10 +45,11 @@ type IServiceSpecDeclaration = Pick<
   | 'extensions'
 > & { readonly contracts: IAnyContracts };
 
-type IAgentSpecDeclaration = Pick<
-  IAggregateAgentRelease | IServiceAgentRelease,
-  'agentName' | 'agentVersion' | 'db' | 'contracts' | 'wakeRules' | 'selections'
->;
+type IAgentSpecDeclaration = {
+  agentName: string;
+  agentVersion: number;
+  commandSchedules: IScheduleBindings;
+};
 
 /** Compile portable owner facts after native declaration validation. */
 export function makeAggregateSpec(
@@ -133,33 +129,24 @@ function projectReleaseApi(
   };
 }
 
-function projectAgentFacts(
-  agent: IAgentSpecDeclaration,
-  ownerReleaseVersion: number,
-) {
-  return {
-    name: agent.agentName,
-    agentVersion: agent.agentVersion,
-    selectionSemantics: 'selected-rows' as const,
-    contracts: projectSortedRecord(
-      agent.contracts,
-      (ref: IAgentCommandRef) => ref.version,
-    ),
-    ownerReleaseVersion,
-    wakeRules: projectSortedRecord(agent.wakeRules, rule => rule.modelName),
-    selections: projectSortedRecord(agent.selections, selection => ({
-      modelName: selection.model.modelName,
-      definition: selection.definition,
-    })),
-    models: projectSortedRecord(agent.db.models, projectModelSpec),
-  };
-}
-
 export function makeAgentReleaseSpec(
   agent: IAgentSpecDeclaration,
   ownerReleaseVersion: number,
 ): IAgentReleaseSpec {
-  return projectAgentFacts(agent, ownerReleaseVersion);
+  return {
+    name: agent.agentName,
+    agentVersion: agent.agentVersion,
+    ownerReleaseVersion,
+    commandSchedules: projectSortedRecord(
+      agent.commandSchedules,
+      ({ contract, model, fields }) => ({
+        contractVersion: contract.version,
+        modelName: model.modelName,
+        modelVersion: model.version,
+        fields: [...fields].sort(),
+      }),
+    ),
+  };
 }
 
 function projectExtensions(

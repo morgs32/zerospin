@@ -24,10 +24,7 @@ import type { IAggregateProjectionBroadcast } from '../aggregateProjection/types
 import { filterAggregateBrowserCommand } from '../filterAggregateBrowserCommand/filterAggregateBrowserCommand.js';
 import { AggregateProjectionReposLive } from '../repoServices/AggregateProjectionReposLive.js';
 
-import type {
-  IAggregateAgentExposedPublication,
-  IAggregateExposedPublication,
-} from './aggregateExposedPublication.js';
+import type { IAggregateExposedPublication } from './aggregateExposedPublication.js';
 import {
   sameActorAttachment,
   type IAggregateSessionConnectionState,
@@ -223,10 +220,7 @@ export class AggregateSessionChain {
    */
   appendExposedCommands(props: {
     sourceKey: IAggregateProjectionKey;
-    commands: readonly (
-      | IAggregateExposedPublication
-      | IAggregateAgentExposedPublication
-    )[];
+    commands: readonly IAggregateExposedPublication[];
   }): Effect.Effect<
     void,
     Effect.Error<ReturnType<AggregateActorHistory['appendExposedCommands']>>

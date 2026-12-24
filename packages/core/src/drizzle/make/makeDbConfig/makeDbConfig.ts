@@ -3,14 +3,17 @@ import * as Brand from 'effect/Brand';
 import { mapValues } from 'es-toolkit';
 
 import type { IAnyModels } from '../../../models/types.ts';
-import { bindDatabaseDefinition } from '../../definition/bindDatabaseDefinition.ts';
+import { bindDatabaseDefinition, type IDatabaseBindingOptions } from '../../definition/bindDatabaseDefinition.ts';
 import { compileSqliteTableDefinition } from '../../definition/compileSqliteTableDefinition.ts';
 import { renderDrizzleSchemas } from '../../definition/renderDrizzleSchemas.ts';
 import { renderDrizzleRelations } from '../../definition/renderDrizzleRelations.ts';
 import type { IDbConfig, IDrizzleRelationsFromModels, IInferDrizzleSchemaFromTables, IResourceDbConfig } from '../../types.ts';
 
-function compileDatabaseConfig<TABLES extends IAnyTables>(tables: TABLES, physicalTableNames?: Partial<Record<keyof TABLES & string, string>>) {
-  const graph = bindDatabaseDefinition(tables, physicalTableNames);
+function compileDatabaseConfig<TABLES extends IAnyTables>(
+  tables: TABLES,
+  options: IDatabaseBindingOptions<TABLES>,
+) {
+  const graph = bindDatabaseDefinition(tables, options);
   const schema = renderDrizzleSchemas<TABLES>(graph);
   const querySchema = renderDrizzleSchemas<TABLES, true>(graph, true);
   const relations = renderDrizzleRelations<TABLES>(graph, querySchema);
@@ -24,7 +27,7 @@ export function makeDbConfig<TABLES extends IAnyTables>(props: {
 }): IDbConfig<IInferDrizzleSchemaFromTables<TABLES>, IDrizzleRelationsFromModels<IAnyModels, TABLES, true>, TABLES> {
   const { tables, physicalTableNames } = props;
 
-  return compileDatabaseConfig(tables, physicalTableNames);
+  return compileDatabaseConfig(tables, { physicalTableNames });
 }
 
 /** Refuse reserved registry collisions before composing model and internal tables. */
@@ -38,11 +41,12 @@ export function composeResourceTables<MODELS extends IAnyModels, OTHER_TABLES ex
   return { ...modelTables, ...otherTables } as { [KEY in keyof MODELS]: MODELS[KEY]['table'] } & OTHER_TABLES;
 }
 
-export function makeResourceDbConfig<MODELS extends IAnyModels>(props: { models: MODELS; otherTables?: undefined }): IResourceDbConfig<MODELS, Record<never, never>>;
-export function makeResourceDbConfig<MODELS extends IAnyModels, OTHER_TABLES extends IAnyTables>(props: { models: MODELS; otherTables: OTHER_TABLES }): IResourceDbConfig<MODELS, OTHER_TABLES>;
-export function makeResourceDbConfig<MODELS extends IAnyModels, OTHER_TABLES extends IAnyTables>(props: { models: MODELS; otherTables?: OTHER_TABLES }) {
-  const { models, otherTables } = props;
+export function makeResourceDbConfig<MODELS extends IAnyModels, PROJECTED extends boolean = false>(props: { models: MODELS; projected?: PROJECTED; otherTables?: undefined }): IResourceDbConfig<MODELS, Record<never, never>, PROJECTED>;
+export function makeResourceDbConfig<MODELS extends IAnyModels, OTHER_TABLES extends IAnyTables, PROJECTED extends boolean = false>(props: { models: MODELS; projected?: PROJECTED; otherTables: OTHER_TABLES }): IResourceDbConfig<MODELS, OTHER_TABLES, PROJECTED>;
+export function makeResourceDbConfig<MODELS extends IAnyModels, OTHER_TABLES extends IAnyTables>(props: { models: MODELS; projected?: boolean; otherTables?: OTHER_TABLES }) {
+  const { models, otherTables, projected } = props;
 
   const tables = composeResourceTables(models, otherTables);
-  return Brand.nominal<IResourceDbConfig<MODELS, OTHER_TABLES>>()(compileDatabaseConfig(tables) as unknown as IResourceDbConfig<MODELS, OTHER_TABLES>);
+  const config = compileDatabaseConfig(tables, { projectedModels: projected ? models : undefined });
+  return Brand.nominal<IResourceDbConfig<MODELS, OTHER_TABLES>>()(config as unknown as IResourceDbConfig<MODELS, OTHER_TABLES>);
 }

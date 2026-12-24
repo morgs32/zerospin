@@ -22,7 +22,7 @@ export const prepareAggregateAdmission = Effect.fn(
   if (!registered) {
     return yield* makeZerospinError('command-admission-contract-unavailable');
   }
-  yield* checkAdmissionGrant(command, registered);
+  yield* checkAdmissionGrant({ command, systemSpec: registered });
   enrollPinnedAggregatePredecessors(
     tx,
     registered,

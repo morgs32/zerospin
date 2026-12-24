@@ -16,7 +16,7 @@ import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
-import { retryFailedAggregateInstallations } from '../registerSystemSpec/recordAgentInstallations.js';
+import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
 import {
   PENDING_OWNER_INITIALIZATION,
@@ -24,7 +24,7 @@ import {
   type systemRepoDbConfig,
 } from '../systemRepoDbConfig.js';
 
-import { initializeAgentNodes } from './initializeAgentNodes.js';
+import { initializeAgentRepos } from './initializeAgentRepos.js';
 import { retireAgentProducers } from './retireAgents.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
@@ -92,7 +92,7 @@ const initializeServices = Effect.fn('SystemRepo.initializeServices')(
     // 1 — Use the deployment's recorded work when present. An omitted Service can
     // still require an empty membership update.
     const services =
-      hosted?.services ??
+      hosted?.owners?.services ??
       Object.values(
         mapValues(system.services, (service, serviceName) => ({
           serviceName,
@@ -167,7 +167,6 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
     system?: ISystemSpec;
     attempt?: IHostedDeploymentAttempt;
-    retryFailed?: boolean;
   }) {
     const {
       systemId,
@@ -176,14 +175,13 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       attempt,
       recoveryRegistry,
       system: supplied,
-      retryFailed = false,
     } = props;
 
     // 1 — Require the same hash and, for a hosted attempt, the matching acceptance
     // order before starting its work.
     const system = supplied ?? (yield* readInitializationSpec(db));
     yield* requireCurrentSystemSpec(db, system.hash);
-    const pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
+    let pending = kv.get<IOwnerInitialization>(PENDING_OWNER_INITIALIZATION);
     if (pending) {
       const { hosted } = pending;
       if (
@@ -197,7 +195,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
 
       // 2 — Service startup can yield to a competing deployment. Recheck the
       // pending record before visiting hosted Aggregate instances.
-      if (hosted || !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) {
+      if (hosted?.owners || (!hosted && !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY)) {
         yield* initializeServices(systemId, system, hosted);
       }
       const current = kv.get<IOwnerInitialization>(
@@ -206,7 +204,20 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       if ((hosted || current) && !isEqual(current, pending)) {
         return yield* makeZerospinError('system-spec-not-accepted');
       }
-      if (hosted) yield* initializeHostedAggregates(db, systemId, system);
+      if (hosted?.owners) {
+        yield* initializeHostedAggregates(db, systemId, system);
+        // A reply can be lost anywhere in Agent initialization. Retain the
+        // attempt for alarm recovery, but never reopen completed owners.
+        if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
+          return yield* makeZerospinError('system-spec-not-accepted');
+        }
+        const { acceptanceOrder, attemptId } = hosted;
+        pending = {
+          hash: system.hash,
+          hosted: { acceptanceOrder, attemptId, owners: null },
+        };
+        kv.put(PENDING_OWNER_INITIALIZATION, pending);
+      }
       yield* requireCurrentSystemSpec(db, system.hash);
     }
     // Verified reuse can still retry an Agent that failed on a later Aggregate.
@@ -215,10 +226,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     // a failed installation on a later Aggregate.
     const catalog = { db, system, systemId, kv, recoveryRegistry };
     yield* retireAgentProducers(catalog);
-    const { failures, covered } = yield* initializeAgentNodes({
-      ...catalog,
-      retryFailed,
-    });
+    const { failures, covered } = yield* initializeAgentRepos(catalog);
 
     // 4 — After the remote calls, a newer initialization request must keep its own
     // recovery marker.
@@ -235,13 +243,13 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
 );
 
 export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
-  retryLaterAggregates: boolean;
+  explicitRetry: boolean;
   systemId: string;
   kv: DurableObjectStorage['kv'];
   db: IDb<typeof systemRepoDbConfig>;
   recoveryRegistry: Pick<IRecoveryRegistry, 'commitWithRecovery'>;
 }) {
-  const { systemId, recoveryRegistry, db, kv, retryLaterAggregates } = props;
+  const { systemId, recoveryRegistry, db, kv, explicitRetry } = props;
   const system = yield* readInitializationSpec(db);
   yield* requireCurrentSystemSpec(db, system.hash).pipe(
     Effect.map(() =>
@@ -254,7 +262,7 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
             hash: system.hash,
           });
         }
-        if (retryLaterAggregates) retryFailedAggregateInstallations(kv, system);
+        if (explicitRetry) requestAgentImportAttempt(kv, system);
       }),
     ),
     recoveryRegistry.commitWithRecovery,
@@ -265,6 +273,5 @@ export const initialize = makeFn('SystemRepo.initialize')(function* (props: {
     kv,
     recoveryRegistry,
     system,
-    retryFailed: true,
   });
 });

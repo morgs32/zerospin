@@ -11,7 +11,11 @@ export function validateActorModels(props: {
   canonicalModels: IAnyModels;
 }): void {
   const { actorName, exposedModels, canonicalModels } = props;
-  assertValidModels({ models: exposedModels, context: `Actor ${actorName}` });
+  assertValidModels({
+    models: exposedModels,
+    context: `Actor ${actorName}`,
+    projected: true,
+  });
   mapValues(exposedModels, (model, modelName) =>
     validateModelVisibility({
       model,

@@ -19,7 +19,7 @@ export function renderDrizzleRelations<TABLES extends IAnyTables>(definition: IB
       const destinationColumn = destination[edge.destinationColumn]!;
       const one = builder.one[edge.destination.key] as IRelationFactory;
       const inverse = ((edge.descriptor.primaryKey === true || edge.descriptor.unique === true) ? builder.one[edge.source.key] : builder.many[edge.source.key]) as IRelationFactory;
-      result[edge.source.key]![edge.descriptor.references!.relation] = one({ from: sourceColumn, to: destinationColumn, optional: edge.descriptor.nullable === true });
+      result[edge.source.key]![edge.descriptor.references!.relation] = one({ from: sourceColumn, to: destinationColumn, optional: edge.source.projected || edge.descriptor.nullable === true });
       result[edge.destination.key]![edge.descriptor.references!.inverse] = inverse({ from: destinationColumn, to: sourceColumn, ...((edge.descriptor.primaryKey === true || edge.descriptor.unique === true) ? { optional: true } : {}) });
     }
     return result;

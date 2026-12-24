@@ -3,6 +3,7 @@ import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSes
 import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
+import { makeCommittedContractReads } from '@zerospin/browser/StandaloneNode/makeCommittedContractReads';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
@@ -33,7 +34,6 @@ import {
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
@@ -46,7 +46,6 @@ import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stag
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSessionFailureReporter } from '@zerospin/core/sessionFailure/makeSessionFailureReporter';
 import type { ISessionLifecycleState } from '@zerospin/core/sessionFailure/types';
-import { makeStandaloneModelView } from '@zerospin/core/StandaloneNode/makeStandaloneModelView';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -72,7 +71,7 @@ import { gameSessionDefinition } from '../../../examples/tic-tac-toe/src/gameSes
 import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
-import { openReplica } from './nodeDb.ts';
+import { nodeDb, openReplica } from './nodeDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
 const folderV1 = makeModelVersion(folder, {
@@ -114,6 +113,114 @@ const originalEntry = {
   details: { labels: ['first', '雪'], enabled: true },
 };
 const genesisHash = '0'.repeat(64);
+
+describe('Model write failures', () => {
+  it.effect.each([
+    {
+      code: 'operation-unique-conflict',
+      operation: {
+        model: folderV1,
+        modelVersion: 1,
+        operationName: 'create',
+        resourceId: 'fld_duplicate',
+        body: { attributes: { label: 'Taken' } },
+      },
+    },
+    {
+      code: 'operation-row-not-found',
+      operation: {
+        model: folderV1,
+        modelVersion: 1,
+        operationName: 'update',
+        resourceId: 'fld_missing',
+        body: { attributes: { label: 'Edited' } },
+      },
+    },
+    {
+      code: 'operation-referential-integrity-failed',
+      operation: {
+        model: entryV1,
+        modelVersion: 1,
+        operationName: 'create',
+        resourceId: 'ent_orphan',
+        body: {
+          attributes: {
+            folderId: 'fld_missing',
+            note: null,
+            details: originalEntry.details,
+          },
+        },
+      },
+    },
+  ] as const)(
+    'returns $code through the asynchronous Node database',
+    ({ code, operation }) =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb(models);
+        db.insert(folderV1.drizzleSchema)
+          .values(
+            yield* folderV1.table.encodeRow({
+              id: 'fld_first',
+              label: 'Taken',
+              createdAt,
+              updatedAt,
+            }),
+          )
+          .run();
+        const failure = yield* Effect.flip(
+          applyOperationTx({
+            tx: nodeDb(db.$client),
+            operation,
+            appliedAt: updatedAt,
+          }),
+        );
+        expect(failure.code).toBe(code);
+        expect(db.select().from(folderV1.drizzleSchema).all()).toMatchObject([
+          { id: 'fld_first', label: 'Taken' },
+        ]);
+        expect(db.select().from(entryV1.drizzleSchema).all()).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    'keeps a framework uniqueness failure during a model write on the defect channel',
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openTestDb(models);
+        db.run(sql`CREATE TABLE audit (id TEXT PRIMARY KEY)`);
+        db.run(sql`INSERT INTO audit VALUES ('existing')`);
+        db.run(sql`CREATE TRIGGER audit_folder AFTER INSERT ON folder
+        BEGIN INSERT INTO audit VALUES ('existing'); END`);
+        const exit = yield* makeTx('insertAuditedFolder')(function* (tx) {
+          yield* applyOperationTx({
+            tx,
+            operation: {
+              model: folderV1,
+              modelVersion: 1,
+              operationName: 'create',
+              resourceId: 'fld_one',
+              body: {
+                attributes: { label: 'UNIQUE constraint failed: folder.label' },
+              },
+            },
+            appliedAt: updatedAt,
+          });
+        })(db).pipe(Effect.exit);
+        if (Exit.isSuccess(exit)) {
+          throw new Error('Expected the audit write to fail');
+        }
+        expect(exit.cause.reasons).toMatchObject([
+          {
+            _tag: 'Die',
+            defect: {
+              cause: { message: 'UNIQUE constraint failed: audit.id' },
+            },
+          },
+        ]);
+        expect(db.select().from(folderV1.drizzleSchema).all()).toEqual([]);
+      }),
+  );
+});
 
 describe('Committed model notifications', () => {
   it.effect(
@@ -273,44 +380,23 @@ const entriesSession = {
   models,
 } as const;
 
-describe('StandaloneNode committed models and pending replay', () => {
-  const removeFolder = makeAggregateContractRelease(
-    defineAggregateContract('removeFolder'),
-    {
-      version: 1,
-      payload: { destination: primitives.text() },
-      operations: {
-        remove: folderV1.operations.delete,
-        move: entryV1.operations.move,
-      },
-      program: Effect.fn('removeFolder')(function* ({ payload, operations }) {
-        yield* operations.remove({ resourceId: 'fld_old' });
-        if (payload.destination === 'new') {
-          yield* operations.move(move);
-        }
-      }),
-    },
-  );
+describe('Standalone committed contract reads', () => {
   const definition = makeAggregateSessionDefinition<ISystem>()({
     ...entriesSession,
-    contracts: { removeFolder },
+    contracts: {},
   });
-  const openView = Effect.acquireRelease(
+  const openReads = Effect.acquireRelease(
     Effect.promise(() =>
-      makeStandaloneModelView({
-        sessionDefinition: definition,
-        openMemory,
-        runSync: Effect.runSyncWith(Context.empty()),
-      }),
+      makeCommittedContractReads({ sessionDefinition: definition, openMemory }),
     ),
-    view => Effect.sync(() => view.close()),
+    reads => Effect.sync(() => reads.close()),
   );
 
   it.effect('rejects suspension during authoritative evaluation', () =>
     Effect.gen(function* () {
-      const view = yield* openView;
+      const reads = yield* openReads;
       const exit = yield* Effect.exit(
-        view.withContractReads(() => Effect.promise(() => Promise.resolve(1))),
+        reads.withContractReads(() => Effect.promise(() => Promise.resolve(1))),
       );
       expect(Exit.findErrorOption(exit)).toMatchObject({
         value: { code: 'program-must-be-synchronous' },
@@ -322,70 +408,16 @@ describe('StandaloneNode committed models and pending replay', () => {
     'preserves row selection across an update and a reload from the same rows',
     () =>
       Effect.gen(function* () {
-        const view = yield* openView;
-        view.rebuild([oldFolder, newFolder], []);
+        const reads = yield* openReads;
+        reads.replace([oldFolder, newFolder]);
         const first = () =>
-          view.withContractReads(db => db.findFirst(folderV1));
+          reads.withContractReads(db => db.findFirst(folderV1));
         const renamed = { ...oldFolder, label: 'Renamed' };
-        view.reconcile([{ upserted: [renamed], deleted: [] }], new Set());
+        reads.apply({ upserted: [renamed], deleted: [] });
         const warm = yield* first();
-        view.rebuild([renamed, newFolder], []);
+        reads.replace([renamed, newFolder]);
         expect(warm).toBeDefined();
         expect(warm?.id).toBe((yield* first())?.id);
-      }),
-  );
-
-  it.effect(
-    'refuses only the original with a missing reference and predicts the following move',
-    () =>
-      Effect.gen(function* () {
-        const view = yield* openView;
-        const entry = yield* encodeRowAsResource(entryV1, originalEntry);
-        const baseline = [oldFolder, newFolder, entry];
-        view.rebuild(baseline, []);
-        const command = {
-          ...member,
-          ...aggregate,
-          sessionId,
-          claims: admitted.claims,
-          id: null,
-          nodeId: 'node_entries',
-          nodeIndex: 1,
-          pushIndex: 1,
-          sessionIndex: 1,
-          kind: 'actor',
-          commandName: 'removeFolder',
-          contractVersion: 1,
-          payload: '{"destination":"new"}',
-          stagingOutcome: {
-            result: null,
-            completedAt: updatedAt.toISOString(),
-          },
-        } as const;
-        const refused = { ...command, payload: '{"destination":"missing"}' };
-        expect(view.append(refused)).toEqual({ upserted: [], deleted: [] });
-        expect(view.snapshot()).toEqual(baseline);
-        view.append({
-          ...command,
-          sessionIndex: 2,
-          pushIndex: 2,
-          nodeIndex: 2,
-        });
-        const prediction = view.snapshot();
-        expect(prediction).toMatchObject([
-          { id: newFolder.id },
-          { id: entry.id, folderId: newFolder.id },
-        ]);
-        const committed = yield* view.withContractReads(db =>
-          db.findFirst(entryV1),
-        );
-        expect(committed?.folderId).toBe(oldFolder.id);
-        expect(view.snapshot()).toEqual(prediction);
-        expect(view.reconcile([], new Set([1]))).toEqual({
-          upserted: [],
-          deleted: [],
-        });
-        expect(view.snapshot()).toEqual(prediction);
       }),
   );
 });
@@ -1047,9 +1079,70 @@ describe('Service Session staging', () => {
       }),
     );
   }
-  // 1. Move to the destination. 2. Delete it. 3. Restore it and replay under deferred references.
   it.effect(
-    'keeps a Service move pending across a missing destination and a deferred parent deletion',
+    'installs the winning label and keeps a conflicting rename pending',
+    () =>
+      Effect.gen(function* () {
+        const rename = makeServiceContractRelease(
+          defineServiceContract('rename'),
+          {
+            version: 1,
+            payload: { label: primitives.text() },
+            operations: { rename: folderV1.operations.update },
+            program: ({ payload, operations }) =>
+              operations.rename({
+                resourceId: oldFolder.id,
+                attributes: payload,
+              }),
+          },
+        );
+        const definition = makeServiceSessionDefinition({
+          ...service,
+          models,
+          contracts: { rename },
+        });
+        const db = yield* openReplica(
+          models,
+          serviceSessionRepoDbConfig.tables,
+        );
+        const replica = { db, definition, sessionId } as const;
+        const installed = yield* installServiceNodeView({
+          ...replica,
+          delivery: initial,
+        });
+        yield* stageServiceSessionCommandTx({
+          ...replica,
+          contract: rename,
+          claims,
+          payload: { label: 'Claimed' },
+        }).pipe(withCuidFactory);
+        const original = db.select().from(commands).get();
+        expect(original?.inverseOperations).toEqual(expect.any(String));
+
+        yield* installServiceNodeView({
+          ...replica,
+          installed,
+          delivery: {
+            ...deletion,
+            delta: {
+              upserted: [{ ...newFolder, label: 'Claimed' }],
+              deleted: [],
+            },
+          },
+        });
+        expect(readGraph(db).folders).toMatchObject([
+          { id: oldFolder.id, label: 'Old' },
+          { id: newFolder.id, label: 'Claimed' },
+        ]);
+        expect(db.select().from(commands).all()).toEqual([
+          { ...original, inverseOperations: null },
+        ]);
+      }),
+  );
+
+  // 1. Move an entry. 2. Hide its destination. 3. Restore it and replay the authored deletion.
+  it.effect(
+    'keeps a Service move visible when the destination leaves the selection',
     () =>
       Effect.gen(function* () {
         // 1 — The command uses the original destination even when it later disappears.
@@ -1098,21 +1191,19 @@ describe('Service Session staging', () => {
         expect(readGraph(db).entries).toMatchObject([
           { folderId: newFolder.id },
         ]);
-        // 2 — The delivered deletion commits even though replay is refused.
-        const refused = yield* installServiceNodeView({
+        // 2 — The visible ID survives even when the destination leaves the selection.
+        const filtered = yield* installServiceNodeView({
           ...replica,
           installed,
           delivery: deletion,
         });
-        if (refused === 'gap') throw new Error('Expected deletion');
-        expect(db.select().from(commands).all()).toEqual([
-          { ...original, inverseOperations: null },
-        ]);
+        if (filtered === 'gap') throw new Error('Expected deletion');
+        expect(db.select().from(commands).all()).toEqual([original]);
         expect(readGraph(db)).toMatchObject({
-          entries: [{ folderId: oldFolder.id }],
+          entries: [{ folderId: newFolder.id }],
           folders: [{ id: oldFolder.id }],
         });
-        // 3 — Undo moves the entry back before restoring its old folder.
+        // 3 — Seeing the consolidated destination now triggers the authored deletion.
         const restored = {
           ...deletion,
           afterNodeIndex: 1,
@@ -1129,7 +1220,7 @@ describe('Service Session staging', () => {
         };
         const active = yield* installServiceNodeView({
           ...replica,
-          installed: refused,
+          installed: filtered,
           delivery: restored,
         });
         if (active === 'gap') throw new Error('Expected reactivation');

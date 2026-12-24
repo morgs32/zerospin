@@ -48,6 +48,7 @@ function checkOwnerOperationReply(
       declaration.contracts[reply.commandName] !== reply.contractVersion ||
       contract === undefined ||
       contract.external !== undefined ||
+      contract.agentResource !== undefined ||
       contract.claimsJsonSchema !== null
     ) {
       return false;

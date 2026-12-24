@@ -23,6 +23,7 @@ export type IExternalContinuation<
   contract: CONTRACT & {
     readonly external?: undefined;
     readonly claims?: undefined;
+    readonly agentResource?: never;
   };
   payload: {
     bivarianceHack(
@@ -84,12 +85,19 @@ export interface IExternalContractDefinition<SERVICES = unknown> {
 /** Selected principal grants retain exact ordinary contracts; invalid entries never disappear. */
 export function assertOrdinaryContracts(
   contracts: Readonly<
-    Record<string, Pick<IContractRelease, 'commandName' | 'external'>>
+    Record<
+      string,
+      Pick<IContractRelease, 'commandName' | 'external' | 'agentResource'>
+    >
   >,
   context: string,
 ): void {
   mapValues(contracts, (contract, name) => {
-    if (name !== contract.commandName || contract.external !== undefined) {
+    if (
+      name !== contract.commandName ||
+      contract.external !== undefined ||
+      contract.agentResource !== undefined
+    ) {
       throw new Error(
         `${context} contract ${name} must be an exact ordinary contract`,
       );

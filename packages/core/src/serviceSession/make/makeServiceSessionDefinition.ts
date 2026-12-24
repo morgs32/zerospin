@@ -8,6 +8,7 @@ import { isServiceContract } from '../../contracts/make/constructContractRelease
 import type {
   IServiceContractRelease,
   IServiceContracts,
+  IUnscheduledGrants,
 } from '../../contracts/types.ts';
 import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
@@ -75,9 +76,9 @@ export function makeServiceSessionDefinition<
     serviceVersion: SERVICE_VERSION;
     sessionName: DEFINITION_NAME;
     claimsSchema?: CLAIMS;
-    contracts?: CONTRACTS;
+    contracts?: CONTRACTS & IUnscheduledGrants<NoInfer<CONTRACTS>>;
     models: MODELS &
-      IAssertValidModels<NoInfer<MODELS>> & {
+      IAssertValidModels<NoInfer<MODELS>, true> & {
         [K in keyof MODELS]: MODELS[K];
       };
   } & (keyof CONTRACTS extends never ? unknown : { contracts: CONTRACTS }) &
@@ -137,7 +138,11 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
   });
   const models = { ...authoredModels };
   const modelNames = Object.keys(models);
-  assertValidModels({ models, context: 'makeServiceSessionDefinition' });
+  assertValidModels({
+    models,
+    context: 'makeServiceSessionDefinition',
+    projected: true,
+  });
   return {
     kind: 'service',
     systemName,

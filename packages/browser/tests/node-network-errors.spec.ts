@@ -626,7 +626,6 @@ describe('Node network errors', () => {
     () =>
       Effect.gen(function* () {
         stubLocalStorage();
-        const originating = vi.fn();
         const sent: number[] = [];
         const subscriber = makeOutboxSubscriber({
           schema: AggregateNodeCommandSchema,
@@ -651,12 +650,11 @@ describe('Node network errors', () => {
             isCurrent: () => true,
           }),
           isActive: () => true,
-          originating,
         });
         // 1 — Start with no recovered work, then observe a write from another Session.
         recovery.bind('node_one');
         yield* recovery.drain;
-        expect(originating).not.toHaveBeenCalled();
+        expect(sent).toEqual([]);
         const journal = makeStagedCommandJournal({
           prefix: 'aggregate',
           identityKey: 'owner',

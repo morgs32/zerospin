@@ -38,7 +38,28 @@ SQL columns and cannot appear in row filters, ordering or indexes. Resource
 codecs validate that complete identity before installation and reconstruct it
 for export. Create operations provide attributes and a resource ID.
 
-Primitive descriptors determine runtime validation and storage encoding, not just TypeScript autocomplete. Declare nullability and defaults using the actual primitive's options. Use `modelId({ model })` for a stable model ID value, or `primitives.id({ abbreviation })` for other prefixed IDs; when a model relation is required, follow the model-backed form in [Shopping's cart item](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts).
+Primitive descriptors determine runtime validation and storage encoding.
+Declare nullability and defaults using each primitive's options.
+
+## Choose a local reference or a typed ID
+
+Use `modelRef({ model, relation, inverse })` for a local relationship. Each
+Aggregate release, Service release and standalone definition must declare a
+version of both models. For example, [Shopping's Cart Item](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/models/cartItem/CartItemV1.ts)
+references its Cart through `cartId`. The owner database, standalone tab replica
+and durable standalone database enforce this relationship with SQLite foreign
+keys. A non-null `cartId` must
+identify an existing Cart. Remove or move its items before deleting that Cart.
+A refused standalone stage leaves the tab's rows and pending originals unchanged.
+
+A connected Session can expose `cartId` even when the Cart is outside the
+[Actor's selected view](/handbook/selected-views#references-in-a-partial-view).
+The owner checks the stored reference during command execution.
+
+Use `modelId({ model })` when an ID can stand alone. The same Cart Item stores
+`productId` using the Product ID prefix. The marketplace owns Product, so the
+Cart can store that ID without a local Product model or row. Use
+`primitives.id({ abbreviation })` for other prefixed IDs.
 
 ## Generate and retain IDs
 
@@ -73,7 +94,9 @@ Team Chatroom uses the Clerk user ID as the stable suffix for a Team membership.
 
 ## Query against model declarations
 
-Actor and Agent releases declare the rows to project with `db.findMany(itemV1, options)` on a `makeQueryDbVersion({ models })` database. That call describes complete model rows. The Actor or Agent captures the description when its release is declared. Contract and extension programs pass the same imported declaration to their scoped read-only `db` using `db.findFirst(model, options)`, `db.findFirstOrThrow(model, options)` or `db.findMany(model, options)`. These scoped methods return synchronous Effects. For a missing row, the optional read succeeds with `undefined` and the required read fails with `sdk.RowNotFound.make()`. Declare `failures: { rowNotFound: sdk.RowNotFound }` in a contract that propagates this refusal. `findMany` returns an array.
+An Actor release captures a whole-row selection with `db.findMany(itemV1, options)` on a `makeQueryDbVersion({ models })` database. An [Agent schedule](/reference/sdk#agent-command-schedules) names a registered model and the specific fields its deadline calculation needs.
+
+Contract and extension programs pass the same imported declaration to their scoped read-only `db` using `db.findFirst(model, options)`, `db.findFirstOrThrow(model, options)` or `db.findMany(model, options)`. These scoped methods return synchronous Effects. For a missing row, the optional read succeeds with `undefined` and the required read fails with `sdk.RowNotFound.make()`. Declare `failures: { rowNotFound: sdk.RowNotFound }` in a contract that propagates this refusal. `findMany` returns an array.
 
 React reads the initialized session's projection using [`useLiveQuery`](/reference/react#uselivequery). That projection contains the actor's selected data, so a row absent in the browser may be outside its selection rather than globally absent. Authoritative guards must consult authoritative data for ownership or uniqueness decisions.
 

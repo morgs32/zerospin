@@ -70,17 +70,32 @@ export const createNote = makeAggregateContractRelease(
 
 This example teaches the program shape. A production owner adds its actor and authorization rules; the [first-feature guide](/guides/build-first-feature) does that for the game.
 
-Grant an ordinary contract through explicit Actor, Agent or owner `system` maps.
-The same exact canonical release may appear in several maps; it has no fixed
-invocation kind or principal name. Each command's `kind` records the grant used.
-Actor grants validate the contract's claims against that Actor's identity. Agent
-and System grants reject claims-dependent contracts. External implementations
-belong only in the owner's `external` map.
+Grant ordinary contracts through Actor or owner `system` maps. Actor grants
+validate claims against the Actor's identity. System grants require claims-free
+contracts. External implementations belong only in the owner's `external` map.
 
-The owner derives its execution-facing `contracts` inventory from those maps.
-Repeated references to one canonical object coalesce; different objects or
-versions under the same command name reject during construction. Declaring the
-contract or recording its operation does not grant an invocation path.
+The owner combines explicit `contracts` entries with these grants and external
+implementations in its execution inventory. A name must resolve to one canonical
+object per release. Registration alone grants no permission to invoke it.
+
+## Agent-only contracts
+
+Register a scheduled command in the owner's `contracts` map. Pass the unversioned
+model identity to the [Agent contract factory](/reference/sdk#contract-authoring)
+as `resource`. Its abbreviation types `payload.resourceId`. The other payload
+field, `dueAt`, records the original scheduled time even if execution runs late.
+Only an Agent with a [matching schedule](/reference/sdk#agent-command-schedules)
+can submit a fresh command. Actor and System grants, recorded command
+destinations and continuation branches cannot use this contract.
+The owner declares its own reads, operations and dependencies. For example,
+the owner can recheck whether a reservation has already been purchased and
+return `{ released: false }` under its result codec or report a declared failure.
+
+The portable contract carries the resource name and abbreviation in
+`agentResource`. Changing either, or switching between ordinary and Agent-only
+invocation, requires a new command name. Agent-only upgrades preserve both
+payload fields in either direction. Every release evaluates its own program
+when replaying an admitted command.
 
 ## Version identity and historical decoding
 
@@ -92,7 +107,7 @@ validate the source and every intermediate decoded value during replay. Ordinary
 upgrades inherit omitted declaration fields and patch payload/model maps by key
 (`null` removes a field). Omitted `up` declares an identity step whose source
 and destination codecs still run; supply an adapter when values must change.
-`down` is explicit and is never inherited from another edge. Retained command
+An ordinary `down` adapter is explicit on each edge. Retained command
 bytes and recorded model operations are not rewritten.
 
 Each external request version pairs an exact pure definition with a backend

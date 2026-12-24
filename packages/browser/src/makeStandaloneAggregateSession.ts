@@ -2,7 +2,9 @@ import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeA
 import type {
   IAggregateSession,
   IAggregateSessionDefinition,
+  IStandaloneAggregateSessionDefinition,
 } from '@zerospin/core/aggregateSession/types';
+import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import type { IAggregateSessionReplayRequirements } from '@zerospin/core/sessionExecution/requirements';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
@@ -62,7 +64,9 @@ export function makeStandaloneAggregateSession<
   L extends Layer.Layer<never, IAnyError, never> = Layer.Layer<never>,
   const P extends string = string,
 >(
-  props: { definition: D } & IStandaloneAggregateSessionInputs<D, L, P>,
+  props: {
+    definition: IStandaloneAggregateSessionDefinition<D>;
+  } & IStandaloneAggregateSessionInputs<D, L, P>,
 ): IAggregateSession<D, ISessionRuntimeServices | Layer.Success<L>> & {
   readonly systemName: D['systemName'];
   readonly claimsSchema: D['claimsSchema'];
@@ -85,6 +89,10 @@ export function makeStandaloneAggregateSession<
   ) {
     throw makeZerospinError('standalone-shared-worker-required');
   }
+  assertValidModels({
+    models: definition.models,
+    context: 'makeStandaloneAggregateSession',
+  });
   const layer = getApplicationLayer(suppliedLayer);
   const boundInitialization = decodeStandaloneInputs(definition, {
     claims: initialClaims,
@@ -187,6 +195,7 @@ export function makeStandaloneAggregateSession<
           },
         });
         const replica = yield* openAggregateSessionReplica({
+          standalone: true,
           session,
           sessionId,
           execution,

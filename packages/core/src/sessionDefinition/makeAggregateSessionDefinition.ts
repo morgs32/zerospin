@@ -12,6 +12,7 @@ import { isAggregateContract } from '../contracts/make/constructContractRelease.
 import type {
   IAggregateContractRelease,
   IAggregateContracts,
+  IUnscheduledGrants,
 } from '../contracts/types.ts';
 import { validateContractModels } from '../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
@@ -112,8 +113,8 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     props: P &
       ICheckedSession<SYSTEM, NoInfer<P>> & {
         http?: never;
-        models: IAssertValidModels<NoInfer<P['models']>>;
-        contracts: {
+        models: IAssertValidModels<NoInfer<P['models']>, true>;
+        contracts: IUnscheduledGrants<P['contracts']> & {
           [K in keyof P['contracts'] &
             string]: K extends P['contracts'][K]['commandName']
             ? IAssertContractOperationsInModels<P['contracts'][K], P['models']>
@@ -156,7 +157,11 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     for (const contract of Object.values(contracts ?? {})) {
       Schema.decodeUnknownSync(Schema.declare(isAggregateContract))(contract);
     }
-    assertValidModels({ models, context: 'makeAggregateSessionDefinition' });
+    assertValidModels({
+      models,
+      context: 'makeAggregateSessionDefinition',
+      projected: true,
+    });
     if (
       aggregateName === undefined ||
       aggregateVersion === undefined ||

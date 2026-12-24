@@ -115,10 +115,11 @@ be hidden behind a readiness gate merely to display notifications.
 
 Successful automatic standalone replacement emits `standalone-state-reset`
 through this observer after the replacement snapshot validates. The notice stays
-nonterminal and does not prevent readiness. It covers cold/warm opt-in recovery
-and existing incompatible-storage replacement; concurrent repair that avoids
-replacement, failed replacement, and explicit manual reset emit no reset-success
-notice. Later healthy attachments do not receive an old notice.
+nonterminal and does not prevent readiness. It covers cold and warm opt-in
+recovery. Incompatible fixed storage blocks initialization and remains intact.
+Concurrent repair that avoids replacement, failed replacement and explicit
+manual reset emit no reset-success notice. Later healthy attachments do not
+receive an old notice.
 
 ```tsx
 useStandaloneAggregateSession(guestSessionDefinition, guestOptions, {

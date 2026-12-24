@@ -33,7 +33,11 @@ The harness accepts complete Actor, Agent and System commands through `push`.
 Actor commands carry captured claims and their complete Node/session/push tuple;
 execution checks their exact grant, runs owner guards with Actor context and
 uses captured Actor selections for contract reads. Agent and System commands
-require their corresponding explicit grants and receive null claims. The Layer
+receive null claims. The Agent’s `commandSchedules` grant Agent-only contracts.
+To test scheduling, push the owner command, advance `TestClock` past the deadline,
+call `harness.flush()` and query the committed row. To test a delayed delivery,
+push the Agent command with its original `{ resourceId, dueAt }` after changing
+eligibility. Check that only the intended work occurred. The Layer
 factory's `executeServiceCommand(release, input)` remains System-only and returns
 an `outcome`. The harness does not verify credential authentication or distributed
 admission; test those at their actual runtime boundaries.

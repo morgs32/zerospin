@@ -10,7 +10,7 @@ import type { IAggregateSessionReplayRequirements } from '../sessionExecution/re
 import { aggregateSessionRepoDbConfig } from './aggregateSessionRepoDbConfig.ts';
 import type { IAggregateSessionDefinition, ISessionId } from './types.ts';
 
-/** Replay only this replica's originals not covered by its installed Node view. */
+/** Replay the replica's local predictions in Session order. */
 type IProps<
   D extends IAggregateSessionDefinition = IAggregateSessionDefinition,
 > = {
@@ -18,6 +18,7 @@ type IProps<
   rows: readonly (typeof aggregateSessionRepoDbConfig.tables.commands.codec.Type)[];
   sessionId: ISessionId;
   definition: D;
+  standalone?: boolean | undefined;
   aggregateId: string;
   claims: Readonly<Record<string, unknown>>;
 };
@@ -44,6 +45,7 @@ export function replayLocalAggregateCommandsTx(
         return yield* makeZerospinError('pending-command-contract-missing');
       }
       const inverses = yield* replayAggregateCommandTx({
+        standalone: props.standalone,
         tx,
         definition,
         aggregateId,

@@ -8,8 +8,9 @@ import type { IAnyModels } from './types.ts';
 export function assertValidModels<MODELS extends IAnyModels>(props: {
   models: MODELS;
   context: string;
+  projected?: boolean;
 }): void {
-  const { models, context } = props;
+  const { models, context, projected } = props;
 
   const tables = mapValues(models, (model, registryKey) => {
     const key = String(registryKey);
@@ -20,5 +21,7 @@ export function assertValidModels<MODELS extends IAnyModels>(props: {
     }
     return model.table;
   });
-  bindDatabaseDefinition(tables);
+  bindDatabaseDefinition(tables, {
+    projectedModels: projected ? models : undefined,
+  });
 }

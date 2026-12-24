@@ -115,7 +115,7 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               project.systemSpec.hash,
             )
           ) {
-            yield* verifyServingSystem(workspace, deployment, priorTraffic);
+            yield* verifyServingSystem({ workspace, deployment, priorTraffic });
             deployment = yield* writeSystemWorkerTraffic(
               workspace,
               traffic,
@@ -162,11 +162,11 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               bootstrapPending,
             )
           : deployment;
-        const serving = yield* verifyServingSystem(
+        const serving = yield* verifyServingSystem({
           workspace,
           deployment,
           priorTraffic,
-        );
+        });
         if (serving.bootstrap && !firstDeploy) {
           return yield* makeZerospinError({
             code: 'zerospin-bootstrap-record-missing',
@@ -236,19 +236,16 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
                       'zerospin-system-traffic-record-invalid',
                     );
                   }
-                  const worker = yield* prepareAgentWorker(
+                  const worker = yield* prepareAgentWorker({
                     workspace,
-                    bindings,
-                    {
-                      ...saved,
-                      added: false,
-                    },
-                  );
-                  return yield* worker.stage(
-                    yield* worker.provision,
-                    [],
-                    saved,
-                  );
+                    servingBindings: bindings,
+                    plan: { ...saved, added: false },
+                  });
+                  return yield* worker.stage({
+                    incumbent: yield* worker.provision,
+                    services: [],
+                    recovery: saved,
+                  });
                 }),
               );
               return {
@@ -259,10 +256,10 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
                 ownerPins: preparation.ownerReleases,
               };
             }
-            const prepared = yield* prepareSystemWorkerCandidate(
+            const prepared = yield* prepareSystemWorkerCandidate({
               workspace,
               serving,
-            );
+            });
             const candidate = yield* stageSystemWorkerUpdate(
               workspace,
               serving.deployment,

@@ -65,7 +65,7 @@ visible together. Advancing progress alone would skip the move on retry.
    resumption cannot write after the transaction ends.
 2. `withSavepoint` lets a program undo its changes while the enclosing
    transaction records a refusal. Use the enclosing transaction's handle
-   for this work. A nested `makeTx` is rejected. `rehearseResult` deliberately
+   for this work. A nested `makeTx` is rejected. `rehearse` deliberately
    rolls back even a successful evaluation.
 3. On failure, the transaction rolls back before the caller receives the
    Effect's full failure cause. A SQL failure is reported separately.

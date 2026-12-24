@@ -79,7 +79,7 @@ export function makeSystemHarness(
       yield* Effect.scope,
     );
     const stores = yield* makeHarnessStores(system);
-    const agents = yield* makeHarnessAgents(system, provideReleaseLayer);
+    const agents = yield* makeHarnessAgents(system);
     const flushing = yield* Semaphore.make(1);
     const queue: IQueuedHarnessWork[] = [];
     let flushExecutions: number | null = null;
@@ -302,7 +302,10 @@ export function makeSystemHarness(
                   }
                 } else {
                   work.id ??= executor.assignCommandId(work.command);
-                  yield* executor.execute({ ...work.command, id: work.id });
+                  yield* executor.execute(
+                    { ...work.command, id: work.id },
+                    'scheduled',
+                  );
                 }
                 queue.shift();
               }

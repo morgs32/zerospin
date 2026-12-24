@@ -187,15 +187,14 @@ Declare scoped error schemas at their actual use sites: `ContractError` for cont
 ## Keep exact release capabilities explicit
 
 Register the completed Actor release on its Aggregate or Service release. The
-owner derives ordinary support from that Actor's explicit contracts and other
-Actor, Agent and `system` grants. A contract appearing only in historical
-SystemSpec metadata grants no fresh invocation. Public contracts bind the Actor's
-exposed model declarations and compatible claims. Actor maps accept ordinary
-contracts; external implementations belong in the owner's `external` map.
+owner combines Actor grants with its declared contracts. A contract appearing
+only in historical SystemSpec metadata grants no fresh invocation. Public
+contracts bind the Actor’s exposed models and compatible claims. External
+implementations belong in the owner’s `external` map.
 
-Reusing the same claims-free canonical contract in an Actor, Agent and System map
-is allowed. Each map grants only its own invocation path: an Actor grant alone
-cannot authorize Agent or System execution. Changing an unrelated owner
+An Actor and `system` can each grant the same claims-free ordinary contract.
+An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate
+Agent-only contract. Changing an unrelated owner
 `system` or `external` grant does not change the Actor's selected session lock.
 
 The full claims object binds the authenticated session and private results. Each Actor can declare additional fields in `authentication.claimsSchema` for authorization and commands. Additional claims never partition the projection.
