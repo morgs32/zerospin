@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/owner-release-worker",
-  "version": "1.0.0-alpha.28",
+  "version": "1.0.0-alpha.29",
   "private": false,
   "type": "module",
   "sideEffects": false,

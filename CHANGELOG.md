@@ -1,3 +1,11 @@
+## 1.0.0-alpha.29
+
+Aggregate and Service Agents now schedule commands from committed rows. Register Agent-only contracts in the owner release’s `contracts` map. Define each Agent’s `commandSchedules` with a contract, model, fields and `dueAt({ row })`. Recheck eligibility when the owner executes the command with `{ resourceId, dueAt }`.
+
+Standalone Aggregate Sessions show pending predictions only in the originating tab. Connected Aggregate and Service Sessions still share retained offline edits across tabs and after reopening.
+
+Run deployment preflight before upgrading. The SystemWorker requires the `committed-agent-repos-v2` layout. If the existing layout is incompatible, preserve the serving installation and use empty affected storage or a separately approved upgrade.
+
 ## 1.0.0-alpha.28
 
 Aggregate and Service Agent Nodes now decode pending commands when multiple wakes are due in one alarm. Each wake can see commands staged by earlier wakes before selected history arrives.
