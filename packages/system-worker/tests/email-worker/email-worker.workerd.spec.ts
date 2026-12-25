@@ -3,14 +3,17 @@ import { newSyncRpcSession } from '@zerospin/core/utils/getApi/newSyncRpcSession
 import { makeActorApi } from '@zerospin/sdk/server';
 import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
+import { getTableName } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { beforeAll, expect, it, vi } from 'vitest';
 
+import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { AggregateChain } from '../../src/SystemWorker.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
+import { deliveryV1 } from './deliveryV1.ts';
 import type EmailWorker from './EmailWorker.ts';
 import { mailboxV1 } from './mailboxV1.ts';
 
@@ -52,7 +55,29 @@ async function readMailboxState(aggregateId: string, nextIndex: number) {
       ...(await Effect.runPromise(api.getRepoRegistrations({ repoType }))),
     );
   }
-  return { nextCommand: result.success, producers, registrations };
+  const repo = await Effect.runPromise(
+    getAggregateVersionRepo({
+      key: {
+        systemId,
+        aggregateName: 'mailbox',
+        aggregateVersion: 1,
+        aggregateId,
+      },
+    }),
+  );
+  const deliveries = await repo.getRepoTableRows({
+    tableName: getTableName(deliveryV1.drizzleSchema),
+  });
+  if (deliveries.result._tag === 'Failure') {
+    expect.fail(deliveries.result.failure.code);
+  }
+  return {
+    nextCommand: result.success,
+    producers,
+    registrations,
+    deliveries: deliveries.result.success.rows,
+    verified: (await env.BUCKET.head('verified/' + aggregateId)) !== null,
+  };
 }
 
 it('delivers one identity-bound reference from a Worker without an Instance secret', async () => {
@@ -63,6 +88,10 @@ it('delivers one identity-bound reference from a Worker without an Instance secr
   );
   expect(results).toEqual(['Success', 'aggregate-authentication-failed']);
   expect(await readMailboxState('permitted', 2)).toEqual({
+    verified: true,
+    deliveries: [
+      expect.objectContaining({ id: 'dlv_first', workerId: 'inbound' }),
+    ],
     nextCommand: null,
     producers: [],
     registrations: [],
@@ -116,6 +145,8 @@ it.each([
       ]),
     ).toEqual([code]);
     expect(await readMailboxState(aggregateId, 1)).toEqual({
+      verified: false,
+      deliveries: [],
       nextCommand: null,
       producers: [],
       registrations: [],
@@ -191,6 +222,8 @@ it.each([
     expect(http).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
     expect(await readMailboxState(aggregateId, 1)).toEqual({
+      verified: false,
+      deliveries: [],
       nextCommand: null,
       producers: [],
       registrations: [],
