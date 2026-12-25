@@ -1,4 +1,4 @@
-import { SessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
   AgentAggregateSubmissionSchema,
@@ -73,11 +73,11 @@ import {
 import { readPublishedPush } from '../readPublishedPush.js';
 import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
 import { resourcePageRequest } from '../resourceBranch/readResourceChangePage.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
 } from '../resourceBranch/resourceBranch.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -125,6 +125,7 @@ import { readReplayPage } from './readReplayPage.js';
 import { recordOriginalCommandOutcomeTx } from './recordOriginalCommandOutcomeTx.js';
 import type { IAggregateNodeRegistration } from './registerAggregateNodeTx.js';
 import { registerNode } from './registerNode/registerNode.js';
+import { requireSessionAccess } from './requireSessionAccess.js';
 import type { IAdmittedAggregateCommand } from './types.js';
 
 export class AggregateChain
@@ -883,7 +884,7 @@ export class AggregateChain
             sessionName: Schema.NonEmptyString,
             actorName: Schema.NonEmptyString,
             actorVersion: VersionSchema,
-            claims: SessionIdentityClaimsSchema,
+            claims: AggregateActorFactsSchema,
             create: Schema.Boolean,
           }) satisfies Schema.Schema<IAggregateNodeRegistration>,
         )(props, { onExcessProperty: 'error' }).pipe(
@@ -1258,6 +1259,9 @@ export class AggregateChain
         return yield* makeZerospinError('aggregate-command-scope-mismatch');
       }
       const systemSpec = yield* this.#validateFreshCommand(command);
+      if ('claims' in command) {
+        yield* requireSessionAccess({ ...this.key, ...command });
+      }
       return yield* admitDirectAggregateCommandTx(this.db, {
         command,
         key: this.key,

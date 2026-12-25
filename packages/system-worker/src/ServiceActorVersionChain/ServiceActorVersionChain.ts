@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
+import * as Semaphore from 'effect/Semaphore';
 import {
   Server,
   type Connection,
@@ -19,11 +19,12 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { broadcastServiceCommands } from '../serviceProjection/broadcastServiceCommands.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
 
 import { type appendExposedCommands } from './appendExposedCommands.js';
+import { accessClose } from './authorizeSocket.js';
 import type { IServiceConnectionState } from './connectionState.js';
 import { disposeConnection } from './disposeConnection.js';
 import { onConnect } from './onConnect/onConnect.js';
@@ -102,6 +103,9 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     return reconcileConnectionLocks(this.db, <T>() => this.getConnections<T>());
   }
 
+  // Asynchronous policy reads must not let a later append overtake this one on live sockets.
+  readonly #publication = Semaphore.makeUnsafe(1);
+
   /** Commit complete selected history before acknowledgement; sockets follow that durable append. */
   async appendExposedCommands(
     props: Omit<Parameters<typeof appendExposedCommands>[1], 'key'>,
@@ -117,6 +121,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
           }),
         ),
         Effect.asVoid,
+        this.#publication.withPermits(1),
         effect => makeWorkerRpcEnvelope(effect),
       ),
     );
@@ -210,19 +215,21 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
               report: status => this.#reportInitialization(connection, status),
             }),
           ),
-          Effect.onExit(exit =>
-            Exit.isFailure(exit)
-              ? Effect.sync(() =>
-                  disposeConnection({
-                    db: this.db,
-                    connection,
-                    code: 4004,
-                    reason: 'service-session-admission-invalid',
-                  }),
-                )
-              : Effect.void,
+          Effect.catchCause(cause =>
+            Effect.sync(() => {
+              const reason = cause.reasons[0];
+              const close =
+                reason?._tag === 'Fail' ? accessClose(reason.error) : undefined;
+              disposeConnection({
+                db: this.db,
+                connection,
+                ...(close ?? {
+                  code: 4004,
+                  reason: 'service-session-admission-invalid',
+                }),
+              });
+            }),
           ),
-          Effect.catchCause(() => Effect.void),
         ),
       ),
     );

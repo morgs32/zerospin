@@ -161,6 +161,7 @@ export function makeServiceWorkerRuntime(props: {
       if (cleanupFailures.length > 0) throw cleanupFailures[0];
       const { request, definition, revision, online, retryConnection } = input;
       const { claims } = definition.identity;
+      let openProof = input.online ? input.verified.openProof : undefined;
       if ((await sessionKey(definition.identity)) !== storageSessionKey) {
         throw makeZerospinError({
           code: 'node-attachment-identity-mismatch',
@@ -194,7 +195,11 @@ export function makeServiceWorkerRuntime(props: {
         nodeId: string | null = null,
       ) => {
         const snapshot = await awaitConnectionStep(
-          serviceNodeNetwork(request, admission).snapshot(nodeId),
+          serviceNodeNetwork(request, {
+            admission,
+            boundClaims: claims,
+            openProof,
+          }).snapshot(nodeId),
           recoverySignal,
         );
         const verified = await makeServiceNodeDefinition(
@@ -259,11 +264,7 @@ export function makeServiceWorkerRuntime(props: {
           'ws-service-session-commands',
           async () => {
             const refreshed = await BrowserRpc.run(
-              serviceNodeNetwork(
-                request,
-                input.verified.admission,
-                claims,
-              ).ticketProgram(),
+              serviceNodeNetwork(request, input.verified).ticketProgram(),
             );
             if (
               localDevelopmentHistory(request.apiUrl, refreshed)?.id !==
@@ -479,11 +480,11 @@ export function makeServiceWorkerRuntime(props: {
                   throw makeZerospinError('node-authentication-cancelled');
                 }
                 const ticket = await BrowserRpc.run(
-                  serviceNodeNetwork(
-                    request,
+                  serviceNodeNetwork(request, {
                     admission,
-                    definition.identity.claims,
-                  ).ticketProgram(),
+                    boundClaims: claims,
+                    openProof,
+                  }).ticketProgram(),
                 );
                 if (signal.aborted) {
                   throw makeZerospinError({
@@ -494,11 +495,16 @@ export function makeServiceWorkerRuntime(props: {
                   request,
                   ticket.claims,
                 );
+                if (signal.aborted) {
+                  throw makeZerospinError('node-authentication-cancelled');
+                }
+                openProof = ticket.openProof;
                 return {
                   status: 'verified',
                   value: {
                     admission,
                     identity: verified.identity,
+                    openProof,
                     ticket: ticket.ticket,
                     developmentHistory: localDevelopmentHistory(
                       request.apiUrl,
@@ -963,7 +969,7 @@ export function makeServiceWorkerRuntime(props: {
               snapshot.nodeIndex === 0 &&
               snapshot.pushIndex === 0;
             const registration = await awaitConnectionStep(
-              serviceNodeNetwork(request, verified.admission, claims).register(
+              serviceNodeNetwork(request, verified).register(
                 snapshot.metadata.nodeId,
                 canCreateRegistration,
                 verified.developmentHistory?.id,

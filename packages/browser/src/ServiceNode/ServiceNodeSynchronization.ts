@@ -335,15 +335,10 @@ export class ServiceNodeSynchronization {
         catch: connectionFailure,
       });
       this.connectingNodeId = before.metadata.nodeId;
-      const admission = verified.admission;
       const registration = yield* Effect.tryPromise({
         try: () =>
           attempt.wait(
-            serviceNodeNetwork(
-              this.request,
-              admission,
-              verified.identity.claims,
-            ).register(
+            serviceNodeNetwork(this.request, verified).register(
               before.metadata.nodeId,
               false,
               verified.developmentHistory?.id,
@@ -357,11 +352,8 @@ export class ServiceNodeSynchronization {
       const socketOrTicket =
         verified.readySocket?.take() ??
         verified.ticket ??
-        (yield* serviceNodeNetwork(
-          this.request,
-          admission,
-          verified.identity.claims,
-        ).ticketProgram()).ticket;
+        (yield* serviceNodeNetwork(this.request, verified).ticketProgram())
+          .ticket;
       delete verified.ticket;
       if (!attempt.active()) {
         if (typeof socketOrTicket !== 'string') socketOrTicket.close();
@@ -539,11 +531,7 @@ export class ServiceNodeSynchronization {
                     this.authentication.authenticate(),
                   );
                   const registration = await attempt.wait(
-                    serviceNodeNetwork(
-                      this.request,
-                      verified.admission,
-                      verified.identity.claims,
-                    ).register(
+                    serviceNodeNetwork(this.request, verified).register(
                       before.metadata.nodeId,
                       false,
                       verified.developmentHistory?.id,
@@ -591,11 +579,7 @@ export class ServiceNodeSynchronization {
                     this.authentication.authenticate(),
                   );
                   const registration = await attempt.wait(
-                    serviceNodeNetwork(
-                      this.request,
-                      verified.admission,
-                      verified.identity.claims,
-                    ).register(
+                    serviceNodeNetwork(this.request, verified).register(
                       before.metadata.nodeId,
                       false,
                       verified.developmentHistory?.id,

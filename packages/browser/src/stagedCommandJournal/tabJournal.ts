@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { publicRpcError, restoreRpcError } from '../Node/publicRpcError.ts';
+import { serviceSessionUserId } from '../ServiceNode/serviceSessionUserId.ts';
 
 import { makeStagedCommandJournal } from './makeStagedCommandJournal.ts';
 
@@ -86,7 +87,11 @@ export function makeTabJournal<COMMAND extends INodeStream['command']>(props: {
       try {
         check();
         const { claims, nodeId, offset } = decodeRead(input);
-        if ((props.localAccountId ?? claims.userId) !== userId) {
+        if (
+          (prefix === 'service'
+            ? serviceSessionUserId(claims)
+            : (props.localAccountId ?? claims.userId)) !== userId
+        ) {
           throw makeZerospinError('node-authentication-identity-mismatch');
         }
         if (prefix === 'aggregate') {

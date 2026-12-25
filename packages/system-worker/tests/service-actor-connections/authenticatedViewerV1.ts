@@ -16,7 +16,27 @@ export const authenticatedViewerV1 = makeActor({
   definition: defineServiceActor({ name: 'authenticatedViewer' }),
   version: 1,
   db: noteQueries,
-  session: { exposedModels: { reservationNote } },
+  session: {
+    exposedModels: { reservationNote },
+    initialize: props =>
+      Effect.gen(function* () {
+        const { identity, claims, executeCommand } = props;
+        if (claims.role !== 'provision' && claims.role !== 'failed-provision') {
+          return;
+        }
+        const outcome = yield* executeCommand({
+          commandName: 'createReservation',
+          contractVersion: 1,
+          payload: {
+            reservationId: identity.userId,
+            expiresAt: claims.role === 'failed-provision' ? -2 : 60000,
+          },
+        });
+        if (outcome.result._tag === 'Failure') {
+          return yield* makeZerospinError('reservation-initialization-failed');
+        }
+      }),
+  },
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     claimsSchema: Schema.Struct({ role: Schema.String }),
@@ -24,13 +44,18 @@ export const authenticatedViewerV1 = makeActor({
     authenticate: ({ credentials }) => {
       if (
         credentials.token !== 'reader' &&
+        credentials.token !== 'provision' &&
+        credentials.token !== 'failed-provision' &&
         credentials.token !== 'invalid-result'
       ) {
         return Effect.fail(makeZerospinError('fixture-credentials-refused'));
       }
       return Effect.succeed({
         identity: { userId: 'rsv_authenticated' },
-        claims: { role: 'reader' },
+        claims: { role: credentials.token },
+        ...(credentials.token === 'provision'
+          ? { expiresAt: Date.UTC(2100, 0, 1) }
+          : {}),
         ...(credentials.token === 'invalid-result' ? { untrusted: true } : {}),
       });
     },

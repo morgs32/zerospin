@@ -7,7 +7,7 @@ import { mapValues } from 'es-toolkit';
 
 import type { IDb, IProjectedRelations } from '../../drizzle/types.ts';
 import type { IPredicateDependencies } from '../../models/reads/predicateDependencies.ts';
-import type { IAnyModels, IModel } from '../../models/types.ts';
+import type { IAnyModels } from '../../models/types.ts';
 import {
   matchesReadModel,
   type IReadModel,
@@ -151,57 +151,36 @@ type IFindResults<ROW> = {
   many: Effect.Effect<ROW[]>;
 };
 
-/** An authorizer can supply a model from the owner release beyond the Actor's declared query graph. */
-type IReadModelGraph<
-  M extends IReadModels,
-  MODEL extends IReadModel,
-  OWNER extends boolean,
-> = OWNER extends true ? M & Record<MODEL['modelName'], MODEL> : M;
-
 type IFindRows<
   M extends IReadModels,
   MODE extends keyof IFindResults<unknown>,
-  OWNER extends boolean,
 > = <
-  MODEL extends M[keyof M] | (OWNER extends true ? IModel : never),
+  MODEL extends M[keyof M],
   const Q extends IContractReadOptions<
-    IReadModelGraph<M, MODEL, OWNER>,
-    MODEL['modelName'] & keyof IReadModelGraph<M, MODEL, OWNER> & string
+    M,
+    MODEL['modelName'] & keyof M & string
   > = {},
 >(
   model: MODEL,
   options?: Q &
     IExactContractReadOptions<
-      IReadModelGraph<M, MODEL, OWNER>,
-      MODEL['modelName'] & keyof IReadModelGraph<M, MODEL, OWNER> & string,
+      M,
+      MODEL['modelName'] & keyof M & string,
       NoInfer<Q>
     >,
 ) => IFindResults<
-  IContractReadResult<
-    IReadModelGraph<M, MODEL, OWNER>,
-    MODEL['modelName'] & keyof IReadModelGraph<M, MODEL, OWNER> & string,
-    Q
-  >
+  IContractReadResult<M, MODEL['modelName'] & keyof M & string, Q>
 >[MODE];
 
-interface IScopedReadDb<M extends IReadModels, OWNER extends boolean> {
+/** Contract and Actor reads are closed over the declared models. */
+export interface IContractReadDb<M extends IReadModels = IReadModels> {
   readonly models: {
     readonly [K in keyof M]: Readonly<Pick<M[K], 'modelName' | 'table'>>;
   };
-  readonly findFirst: IFindRows<this['models'], 'first', OWNER>;
-  readonly findFirstOrThrow: IFindRows<this['models'], 'required', OWNER>;
-  readonly findMany: IFindRows<this['models'], 'many', OWNER>;
+  readonly findFirst: IFindRows<this['models'], 'first'>;
+  readonly findFirstOrThrow: IFindRows<this['models'], 'required'>;
+  readonly findMany: IFindRows<this['models'], 'many'>;
 }
-
-/** Contract and session reads are closed over their declared projection. */
-export type IContractReadDb<M extends IReadModels = IReadModels> =
-  IScopedReadDb<M, false>;
-
-/** The owning Release validates any explicit model passed during Actor authorization. */
-export type IActorAuthorizationReadDb<M extends IReadModels> = IScopedReadDb<
-  M,
-  true
->;
 
 type IReadSource = {
   dependencies?: IPredicateDependencies | undefined;

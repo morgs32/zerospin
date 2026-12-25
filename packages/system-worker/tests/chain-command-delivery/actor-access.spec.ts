@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
@@ -6,7 +7,6 @@ import {
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdSchema } from '@zerospin/core/models/make/makeIdSchema';
@@ -56,25 +56,24 @@ const holder = makeActor({
   session: { exposedModels: {} },
   selections: {},
   contracts: {},
-  sessionAccess: {
-    aggregateApis: { directory: organization },
-    check: Effect.fn(function* (props) {
+  aggregateApis: { directory: organization },
+  authorize: props =>
+    Effect.gen(function* () {
       const {
         db,
-        userId,
+        identity: { userId },
         aggregateApis: { directory },
       } = props;
       const remote = directory('team').isMember({ userId });
-      if (!isReservationId(userId)) return yield* new SessionAccessDenied();
+      if (!isReservationId(userId)) return yield* new ActorAccessDenied();
       const row = yield* db.findFirst(agentReservation, {
         where: { id: { eq: userId } },
       });
       yield* checked(userId);
       if (!row || (row.expiresAt === 0 && !(yield* remote))) {
-        return yield* new SessionAccessDenied();
+        return yield* new ActorAccessDenied();
       }
     }),
-  },
 });
 const systemDb = makeQueryDbVersion({ models: { agentReservation } });
 const first = makeAggregate({
@@ -108,7 +107,7 @@ const second = upgradeAggregate({
   models: { agentReservation },
 });
 const system = makeSystem({
-  name: 'cached-access',
+  name: 'actor-access',
   aggregates: {
     account: { releases: { 1: first, 2: second } },
     organization: { releases: { 1: organization } },
@@ -139,7 +138,17 @@ const key = {
   aggregateVersion: 2,
   aggregateId: 'acc_test',
 };
-const bob = { actorName: 'holder', userId: 'arv_bob' };
+const bob = {
+  actorName: 'holder',
+  origin: 'session' as const,
+  claims: {
+    aggregateId: key.aggregateId,
+    identity: { userId: 'arv_bob' },
+    claims: {},
+    projection: {},
+    identityBindings: {},
+  },
+};
 const reservationChange = {
   kind: 'actor',
   origin: 'system',
@@ -161,7 +170,7 @@ const grantBob = {
   aggregateIndex: 1,
   payload: JSON.stringify({
     action: 'create',
-    reservationId: bob.userId,
+    reservationId: bob.claims.identity.userId,
     expiresAt: 500,
   }),
 } as const;
@@ -170,7 +179,7 @@ const expireBob = {
   id: 'cmd_expire',
   payload: JSON.stringify({
     action: 'update',
-    reservationId: bob.userId,
+    reservationId: bob.claims.identity.userId,
     expiresAt: 0,
   }),
 } as const;
@@ -198,20 +207,20 @@ const activate = Effect.gen(function* () {
 });
 
 // 1. Catch up through a missing row's insertion. 2. Commit Carol's change
-// and roll back Bob's. 3. Check Bob again with a fresh predicate cache.
+// and roll back Bob's. 3. Check Bob again after a rollback.
 it.effect(
-  'invalidates only matching committed decisions and checks again on activation',
+  'evaluates the committed membership on every attempt, including after a rollback',
   () =>
     Effect.gen(function* () {
       const { db, replay, activation, check } = yield* activate;
-      // 1. A committed V1 command discards V2's cached miss without running the callback.
+      // 1. A committed V1 command changes V2 membership without running the callback.
       expect(yield* check(bob)).toBe(false);
       expect(yield* check(bob)).toBe(false);
       yield* replayCommand({ ...replay, command: grantBob });
-      expect(checked).toHaveBeenCalledTimes(1);
-      expect(yield* check(bob)).toBe(true);
-      expect(yield* check(bob)).toBe(true);
       expect(checked).toHaveBeenCalledTimes(2);
+      expect(yield* check(bob)).toBe(true);
+      expect(yield* check(bob)).toBe(true);
+      expect(checked).toHaveBeenCalledTimes(4);
 
       // 2. Carol's commit and Bob's rolled-back update leave Bob's grant intact.
       yield* replayCommand({
@@ -237,17 +246,17 @@ it.effect(
       expect((yield* Effect.exit(updateBob))._tag).toBe('Failure');
       db.run(sql`DROP TRIGGER abort_replay`);
       expect(yield* check(bob)).toBe(true);
-      expect(checked).toHaveBeenCalledTimes(2);
+      expect(checked).toHaveBeenCalledTimes(6);
 
-      // 3. An activation does not inherit another activation's predicate cache.
+      // 3. A new activation reads the same committed state.
       expect(yield* makeSessionAccessCheck(activation)(bob)).toBe(true);
-      expect(checked).toHaveBeenCalledTimes(3);
+      expect(checked).toHaveBeenCalledTimes(7);
     }).pipe(Effect.provide(services)),
 );
 
-// 1. Reuse a local decision. 2. Switch to the provider and retry after an outage.
+// 1. Use local membership. 2. Switch to the provider and retry after an outage.
 it.effect(
-  'only an executed provider read prevents reuse, including after an outage',
+  'runs remote reads only when needed and retries an unavailable dependency',
   () =>
     Effect.gen(function* () {
       const { replay, check } = yield* activate;
@@ -255,11 +264,11 @@ it.effect(
         result: { _tag: 'Success', success: true },
       }));
       Object.assign(env, { INSTANCE_ROUTER: { readNamedAggregateApi } });
-      // 1. Constructing the provider read still allows local reuse.
+      // 1. Constructing the provider read does not contact the provider.
       yield* replayCommand({ ...replay, command: grantBob });
       expect(yield* check(bob)).toBe(true);
       expect(yield* check(bob)).toBe(true);
-      expect(checked).toHaveBeenCalledTimes(1);
+      expect(checked).toHaveBeenCalledTimes(2);
       expect(readNamedAggregateApi).not.toHaveBeenCalled();
 
       // 2. Neither an outage nor a successful provider read is cached.
@@ -267,7 +276,7 @@ it.effect(
         ...replay,
         command: { ...expireBob, aggregateIndex: 2 },
       });
-      expect(checked).toHaveBeenCalledTimes(1);
+      expect(checked).toHaveBeenCalledTimes(2);
       readNamedAggregateApi.mockRejectedValueOnce(new Error('offline'));
       expect(yield* Effect.exit(check(bob))).toMatchObject({
         _tag: 'Failure',
@@ -280,13 +289,13 @@ it.effect(
       expect(yield* check(bob)).toBe(true);
       expect(yield* check(bob)).toBe(true);
       expect(readNamedAggregateApi).toHaveBeenCalledTimes(3);
-      expect(checked).toHaveBeenCalledTimes(4);
+      expect(checked).toHaveBeenCalledTimes(5);
     }).pipe(Effect.provide(services)),
 );
 
 // 1. Pause a miss. 2. Commit the grant. 3. Resume the stale check.
 it.effect(
-  'a decision suspended after a local read cannot repopulate the cache after a matching commit',
+  'rechecks a local membership change after a suspended policy read completes',
   () =>
     Effect.gen(function* () {
       const { replay, check } = yield* activate;
@@ -300,13 +309,13 @@ it.effect(
       // 1. Wait until the check has read the missing row.
       const pending = yield* Effect.forkChild(check(bob));
       yield* Deferred.await(read);
-      // 2. Cache the grant before the first check finishes.
+      // 2. Observe the grant before the first check finishes.
       yield* replayCommand({ ...replay, command: grantBob });
       expect(yield* check(bob)).toBe(true);
       // 3. The old result must leave the new decision intact.
       yield* Deferred.succeed(resume, undefined);
       expect(yield* Fiber.join(pending)).toBe(false);
       expect(yield* check(bob)).toBe(true);
-      expect(checked).toHaveBeenCalledTimes(2);
+      expect(checked).toHaveBeenCalledTimes(3);
     }).pipe(Effect.provide(services)),
 );

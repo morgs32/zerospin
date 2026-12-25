@@ -7,7 +7,7 @@ import {
   registerAggregateNodeTx,
   type IAggregateNodeRegistration,
 } from '../registerAggregateNodeTx.js';
-import { requireRegisteredSessionAccess } from '../sessionAccess.js';
+import { requireRegisteredSessionAccess } from '../requireSessionAccess.js';
 
 /** Bind a Node only after checking the release and current Actor access. */
 export const registerNode = Effect.fn('AggregateChain.registerNode')(

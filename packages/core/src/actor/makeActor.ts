@@ -1,7 +1,6 @@
 import type * as Schema from 'effect/Schema';
 
 import { AggregateActorDefinition } from '../aggregateActor/defineAggregateActor.ts';
-import type { IAggregateActorSessionAccess } from '../aggregateActor/types.ts';
 import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
 import type { IAssertContractOperationsInModels } from '../contracts/assertOperationsUseModels.ts';
 import type { IExternalContractDefinition } from '../contracts/externalContract.ts';
@@ -97,7 +96,7 @@ export function makeActor<
         authentication?: never;
         session?: never;
         authorize?: never;
-        sessionAccess?: never;
+        aggregateApis?: never;
       }
     : {
         authentication: IAuthentication<
@@ -112,7 +111,8 @@ export function makeActor<
           IDENTITY,
           EXTRA['Type'],
           ACCESS,
-          R
+          R,
+          DEPENDENCIES
         >;
         session?: {
           exposedModels: MODELS;
@@ -123,9 +123,7 @@ export function makeActor<
             EXTRA['Type']
           >;
         };
-        sessionAccess?: K extends 'aggregate'
-          ? IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>
-          : never;
+        aggregateApis?: DEPENDENCIES;
       }),
 ): NoInfer<
   IActorRelease<

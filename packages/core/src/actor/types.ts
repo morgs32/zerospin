@@ -2,9 +2,11 @@ import type { IAnyError } from '@zerospin/error';
 import type { IInferDecodedRow } from '@zerospin/shapes';
 import type { Effect, Schema } from 'effect';
 
-import type { SessionAccessDenied } from '../aggregateActor/SessionAccessDenied.ts';
-import type { IAggregateActorSessionAccess } from '../aggregateActor/types.ts';
-import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
+import type { ActorAccessDenied } from '../actor/ActorAccessDenied.ts';
+import type {
+  IAggregateApiDependencies,
+  IBoundAggregateApis,
+} from '../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type { IContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IAnyOwnerGuard } from '../contracts/ownerGuards.ts';
@@ -51,9 +53,12 @@ export type IAuthorization<
   CLAIMS,
   ACCESS,
   R,
+  DEPENDENCIES extends IAggregateApiDependencies = {},
 > = (
-  props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS>,
-) => Effect.Effect<ACCESS, IAnyError | SessionAccessDenied, R>;
+  props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS> & {
+    aggregateApis: IBoundAggregateApis<DEPENDENCIES>;
+  },
+) => Effect.Effect<ACCESS, IAnyError | ActorAccessDenied, R>;
 
 export type IInitialization<
   K,
@@ -118,8 +123,10 @@ export type IActorRelease<
         IDENTITY,
         EXTRA['Type'],
         ACCESS,
-        R
+        R,
+        DEPENDENCIES
       >;
+      readonly aggregateApis?: DEPENDENCIES;
       readonly __authorizeRequirements?: R;
       readonly session: MODELS extends IAnyModels
         ? {
@@ -132,14 +139,7 @@ export type IActorRelease<
             >;
           }
         : undefined;
-    } & (K extends 'aggregate'
-      ? {
-          readonly sessionAccess?: IAggregateActorSessionAccess<
-            DB['models'],
-            DEPENDENCIES
-          >;
-        }
-      : {}));
+    });
 
 /** Runtime lookup erases individual callback inputs after the declaration has been checked. */
 export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
@@ -169,10 +169,11 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
         }['bivarianceHack'];
       }
     | undefined;
+  readonly aggregateApis?: IAggregateApiDependencies;
   readonly authorize?: {
     bivarianceHack(
       props: unknown,
-    ): Effect.Effect<unknown, IAnyError | SessionAccessDenied, unknown>;
+    ): Effect.Effect<unknown, IAnyError | ActorAccessDenied, unknown>;
   }['bivarianceHack'];
   readonly __authorizeRequirements?: unknown;
 };

@@ -31,7 +31,6 @@ export function captureLocalAggregateInputs(
     identity,
     identityBindings: definition.identityBindings,
     projection: {},
-    claims: {},
   };
   if (!Schema.is(definition.claimsSchema)(claims)) {
     throw makeZerospinError('command-claims-invalid');
@@ -52,5 +51,8 @@ export function captureLocalServiceInputs(
       { onExcessProperty: 'error' },
     )(input),
   );
-  return { claims: { identity, claims: {} }, resources };
+  return {
+    claims: { identity, identityBindings: definition.identityBindings },
+    resources,
+  };
 }

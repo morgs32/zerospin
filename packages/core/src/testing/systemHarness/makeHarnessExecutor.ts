@@ -11,8 +11,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { authorizeIdentityActor } from '../../aggregateActor/authorizeIdentityActor.ts';
-import { type checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
+import { authorizeActor } from '../../actor/authorizeActor.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import type {
@@ -127,7 +126,7 @@ export function makeHarnessExecutor(props: {
     inputCommand: ISystemHarnessCommand;
     scheduled: boolean;
     principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
-    access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
+    access: Effect.Effect<boolean, IAnyError> | undefined;
   }) {
     const { store, inputCommand, principal, access } = props;
     const { contract } = principal;
@@ -272,7 +271,7 @@ export function makeHarnessExecutor(props: {
         framework: source === 'continuation',
       });
       const { actor, claims } = principal;
-      let access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
+      let access: Effect.Effect<boolean, IAnyError> | undefined;
       if (
         store.kind === 'aggregate' &&
         actor?.kind === 'aggregate' &&
@@ -285,15 +284,18 @@ export function makeHarnessExecutor(props: {
         ) {
           return yield* makeZerospinError('command-claims-unsupported');
         }
-        access = authorizeIdentityActor({
-          aggregateRelease: store.release,
+        access = authorizeActor({
+          release: store.release,
           actor,
           aggregateId: store.aggregateId,
           readAggregateApi,
           db: store.db,
           facts: claims,
           provideLayer: provideReleaseLayer,
-        }).pipe(Effect.provide(yield* Effect.context<unknown>()));
+        }).pipe(
+          Effect.map(result => result.allowed),
+          Effect.provide(yield* Effect.context<unknown>()),
+        );
       }
       // Session admission already checked access before assigning pushIndex.
       if (

@@ -43,7 +43,6 @@ const claims = {
   projection: {},
   aggregateId: 'red',
   identity,
-  claims: member ? {} : { role: 'moderator' },
   identityBindings: {
     sendMessage: {
       contractVersion: 2,
@@ -79,16 +78,11 @@ class TeamGateway extends RpcTarget {
         : assertion === 'expiring' || assertion === 'idle'
           ? deadline
           : null;
-    const role =
-      assertion === 'editor' || assertion === 'selected'
-        ? 'editor'
-        : 'moderator';
     this.response = {
       ...authenticated,
       claims: {
         ...claims,
         ...(this.expiresAt === null ? {} : { expiresAt: this.expiresAt }),
-        claims: member ? {} : { role },
         projection: assertion === 'selected' ? { organizationId } : {},
         identity:
           assertion === 'newOrg'

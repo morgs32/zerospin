@@ -12,6 +12,7 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
+import { accessClose, authorizeSocket } from '../authorizeSocket.js';
 import type { IServiceConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
 import { readServiceConnectionCapabilities } from '../readServiceConnectionCapabilities.js';
@@ -83,6 +84,8 @@ export const replayServiceSocketCommands = Effect.fn(
     stateRequired({ type: 'state-required', reason: 'node-identity-mismatch' });
     return;
   }
+  const allowed = authorizeSocket({ db, key, connection, admission });
+  if (!(yield* allowed) || !retainsCapabilities(admission)) return;
   if (env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true') {
     const chain = yield* getServiceChain({
       key: { systemId: key.systemId, serviceName: key.serviceName },
@@ -97,7 +100,15 @@ export const replayServiceSocketCommands = Effect.fn(
         claims: admission.claims,
         create: false,
       }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    ).pipe(
+      Effect.flatMap(readRpcEnvelope),
+      Effect.catch(error => {
+        const close = accessClose(error);
+        if (!close) return Effect.fail(error);
+        disposeConnection({ db, connection, ...close });
+        return Effect.succeed(false);
+      }),
+    );
     if (!retainsCapabilities(admission)) return;
     if (!registered) {
       stateRequired({
@@ -119,6 +130,7 @@ export const replayServiceSocketCommands = Effect.fn(
       ),
     );
   if (!retainsCapabilities(admission)) return;
+  if (!(yield* allowed) || !retainsCapabilities(admission)) return;
   const current = history.readHead();
   if (
     checkpoint?.dispositionChainHash !== resume.dispositionChainHash ||
@@ -180,6 +192,7 @@ export const replayServiceSocketCommands = Effect.fn(
       if (page.commands.length === 0 || page.outcomeThrough <= outcomeIndex) {
         return yield* makeZerospinError('node-outcome-gap');
       }
+      if (!(yield* allowed) || !active()) return;
       connection.send(
         JSON.stringify({ type: 'commands', commands: page.commands }),
       );
@@ -196,6 +209,7 @@ export const replayServiceSocketCommands = Effect.fn(
       if (commands.length === 0) {
         return yield* makeZerospinError('session-replay-gap');
       }
+      if (!(yield* allowed) || !active()) return;
       connection.send(JSON.stringify({ type: 'commands', commands }));
       const last = commands.at(-1)!;
       serviceIndex = last.serviceIndex;
@@ -216,6 +230,7 @@ export const replayServiceSocketCommands = Effect.fn(
 
     // 4 — An intervening publication forces another pass. Keep the final check,
     // completion frame and live marker in one synchronous turn.
+    if (!(yield* allowed)) return;
     const live = yield* Effect.sync(() => {
       if (!active()) return true;
       const head = history.readHead();

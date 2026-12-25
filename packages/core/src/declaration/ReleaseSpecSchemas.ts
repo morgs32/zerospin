@@ -23,7 +23,7 @@ const jsonSchema = Schema.Unknown.check(
 );
 
 export const ActorSpecSchema = Schema.Struct({
-  sessionAccess: Schema.optionalKey(
+  authorize: Schema.optionalKey(
     Schema.Struct({
       aggregateApis: Schema.Record(
         Schema.String,
@@ -179,9 +179,6 @@ export function checkActorSpec(
   addressFields: readonly string[],
 ) {
   const fields = new Set(addressFields);
-  if (!fields.has('aggregateId') && actor.sessionAccess) {
-    return 'Only Aggregate Actors can declare sessionAccess';
-  }
   const identity = actor.authentication?.identity;
   if (
     fields.has('aggregateId') &&
@@ -290,7 +287,7 @@ export function checkActorSpec(
   if (actor.name === 'system') {
     return actor.authentication ||
       actor.session ||
-      actor.sessionAccess ||
+      actor.authorize ||
       actor.identityBindings
       ? 'System Actor cannot declare authentication, authorization or a Session'
       : true;

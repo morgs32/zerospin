@@ -1,6 +1,6 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { prefixId } from '@zerospin/core/models/prefixId';
 import { makeZerospinError } from '@zerospin/error';
@@ -30,7 +30,9 @@ export const moderatorV1 = makeActor({
     authenticate: Effect.fn('moderator.authenticate')(function* (props) {
       const { aggregateId, credentials } = props;
       const { assertion } = credentials;
-      const timed = aggregateId === 'renewal' || aggregateId === 'idle-reader';
+      const timed = ['renewal', 'failed-open', 'idle-reader'].includes(
+        aggregateId,
+      );
       if (
         assertion !== 'bob-moderator' &&
         assertion !== 'bob-reader' &&
@@ -65,12 +67,12 @@ export const moderatorV1 = makeActor({
         identity.organizationId !== 'org_acme' ||
         claims.role !== 'moderator'
       ) {
-        return yield* new SessionAccessDenied();
+        return yield* new ActorAccessDenied();
       }
       const member = yield* db.findFirst(membershipV1, {
         where: { id: { eq: prefixId(membershipV1, identity.userId) } },
       });
-      if (!member) return yield* new SessionAccessDenied();
+      if (!member) return yield* new ActorAccessDenied();
     }),
 
   db,
@@ -79,7 +81,11 @@ export const moderatorV1 = makeActor({
     initialize: props =>
       Effect.gen(function* () {
         const { aggregateId, identity, executeCommand } = props;
-        if (!['renewal', 'opening', 'opening-conflict'].includes(aggregateId)) {
+        if (
+          !['renewal', 'failed-open', 'opening', 'opening-conflict'].includes(
+            aggregateId,
+          )
+        ) {
           return;
         }
         // Every invocation issues a command, even when the welcome message already exists.

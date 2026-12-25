@@ -94,15 +94,11 @@ export interface IAggregateVersionRepo {
   getRepoTableRows(props: {
     tableName: string;
   }): Promise<IRpcEnvelope<IRepoTableData, IZerospinErrorJson>>;
-  checkSessionAccess(
-    props:
-      | { actorName: string; userId: string }
-      | {
-          actorName: string;
-          claims: Readonly<Record<string, unknown>>;
-          sessionName: string;
-        },
-  ): Promise<IRpcEnvelope<number | null, IZerospinErrorJson>>;
+  checkSessionAccess(props: {
+    actorName: string;
+    origin: 'direct' | 'session';
+    claims: Readonly<Record<string, unknown>>;
+  }): Promise<IRpcEnvelope<number | null, IZerospinErrorJson>>;
   authorizeAggregateSession(props: {
     sessionName: string;
     claims: Readonly<Record<string, unknown>>;
@@ -111,8 +107,7 @@ export interface IAggregateVersionRepo {
     IRpcEnvelope<
       {
         aggregateSessionLock: IAggregateSessionLock;
-        sessionAccess: boolean;
-        identityBindings?: IIdentityBindings;
+        identityBindings: IIdentityBindings;
       },
       IZerospinErrorJson
     >

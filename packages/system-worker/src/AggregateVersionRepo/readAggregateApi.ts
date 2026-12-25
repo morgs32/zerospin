@@ -14,6 +14,7 @@ import {
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
@@ -53,11 +54,7 @@ export async function readGrantedNamedAggregateApi(
     aggregateName,
     aggregateVersion,
   } = selection;
-  if (
-    !('aggregateName' in release) ||
-    release.aggregateName !== caller.aggregateName ||
-    release.aggregateVersion !== caller.aggregateVersion
-  ) {
+  if (!isEqual(release, caller)) {
     throw new Error(
       'Named Aggregate API caller does not match the bound release',
     );
@@ -89,20 +86,17 @@ export async function readGrantedNamedAggregateApi(
   return { result };
 }
 
-export function readAggregateApi(props: {
-  aggregateName: string;
-  aggregateVersion: number;
-  actorName: string;
-}): IAggregateApiRead {
-  const { aggregateName, aggregateVersion, actorName } = props;
-  const caller = { aggregateName, aggregateVersion };
+export function readAggregateApi(
+  props: IOwnerRelease & { actorName: string },
+): IAggregateApiRead {
+  const { actorName, ...caller } = props;
   return (alias, release, aggregateId, method, input) =>
     Effect.tryPromise({
       try: () => {
         const address = {
           caller,
           actorName,
-          callback: 'sessionAccess',
+          callback: 'authorize',
           alias,
           aggregateId,
           aggregateName: release.name,

@@ -1,12 +1,12 @@
 import { expect, it } from '@effect/vitest';
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
-import type { IAggregateActorSessionAccess } from '@zerospin/core/aggregateActor/types';
+import type { IAggregateActorAuthorization } from '@zerospin/core/aggregateActor/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
@@ -37,7 +37,7 @@ import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
-const check = vi.fn<IAggregateActorSessionAccess['check']>(() => Effect.void);
+const check = vi.fn<IAggregateActorAuthorization>(() => Effect.void);
 const program = vi.fn(() => Effect.void);
 const update = makeContract({
   definition: defineAggregateContract('update'),
@@ -53,7 +53,7 @@ const member = makeActor({
   selections: {},
   session: { exposedModels: {} },
   contracts: { update },
-  sessionAccess: { check },
+  authorize: check,
 });
 const actors = { member };
 const first = makeAggregate({
@@ -190,7 +190,7 @@ it.effect(
       expect(check).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           aggregateId: key.aggregateId,
-          userId: binding.userId,
+          identity: { userId: binding.userId },
         }),
       );
       expect(program).not.toHaveBeenCalled();
@@ -202,7 +202,7 @@ it.effect(
       // 2. Lose the committed reply before AggregateChain stores the outcome.
       const committed = yield* attempt;
       expect(committed.outcome.result._tag).toBe('Success');
-      check.mockReturnValue(Effect.fail(new SessionAccessDenied()));
+      check.mockReturnValue(Effect.fail(new ActorAccessDenied()));
       const restart = {
         ...props,
         checkSessionAccess: makeSessionAccessCheck({
@@ -243,7 +243,7 @@ it.effect(
       expect(program).toHaveBeenCalledTimes(1);
       recordOriginalCommandOutcomeTx(chain, [2], [denied], key);
       expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
-      expect(check).toHaveBeenCalledTimes(3);
+      expect(check).toHaveBeenCalledTimes(4);
       expect(replayThrough.mock.calls).toEqual([[0], [0], [1], [1]]);
 
       // 4. Replay respects the recorded denial without a fresh check.
@@ -264,7 +264,7 @@ it.effect(
         expect(program).toHaveBeenCalledTimes(2);
       }
       expect(readAggregateMaterializationHead(parallel).aggregateIndex).toBe(2);
-      expect(check).toHaveBeenCalledTimes(3);
+      expect(check).toHaveBeenCalledTimes(4);
     }).pipe(
       Effect.provide([
         Layer.effectContext(managedRuntime.contextEffect),

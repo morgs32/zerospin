@@ -53,8 +53,8 @@ import {
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isLocalRelease } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import type { IOriginalDeliveryWorker } from '../ownerOperations/ownerReleaseWorkerBindings.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
@@ -77,6 +77,7 @@ import {
 } from '../serviceReplayAdapter/prepareServiceReplayInput.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
+import { requireServiceAccess } from '../ServiceVersionRepo/requireServiceAccess.js';
 import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 import type {
   IServiceOriginalCommandReceiver,
@@ -771,6 +772,13 @@ export class ServiceChain
             prefix: 'Invalid Service Node registration',
           }),
         );
+        // Reject a changed producer binding before consulting the requested release.
+        const registered = yield* registerServiceNodeTx(this.db, {
+          ...registration,
+          create: false,
+        });
+        yield* requireServiceAccess({ ...this.key, ...registration });
+        if (registered || !registration.create) return registered;
         return yield* registerServiceNodeTx(this.db, registration);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -1162,6 +1170,9 @@ export class ServiceChain
         }),
       );
       const registered = yield* this.#validateFreshCommand(command);
+      if ('claims' in command) {
+        yield* requireServiceAccess({ ...this.key, ...command });
+      }
       return yield* admitDirectServiceCommandTx(
         this.db,
         {

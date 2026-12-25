@@ -1,7 +1,7 @@
 import { AggregateSessionSnapshotSchema } from '@zerospin/core/aggregateSession/AggregateActorCommandSchema/AggregateActorCommandSchema';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
-import type { IAggregateSessionOpenProof } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import type { IAggregateSessionSnapshot } from '@zerospin/core/aggregateSession/types';
+import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { decodeRpcOutcome } from '@zerospin/core/utils/decodeRpcOutcome';
 import {
@@ -29,7 +29,7 @@ export const fetchAggregateSessionSnapshot = makeFn(
   aggregateVersion: number;
   sessionName: string;
   nodeId: string;
-  openProof?: IAggregateSessionOpenProof | undefined;
+  openProof?: ISessionOpenProof | undefined;
   expectedClaims?: Readonly<Record<string, unknown>> | undefined;
   aggregateSessionLock: IAggregateSessionLock;
 }): Effect.fn.Return<

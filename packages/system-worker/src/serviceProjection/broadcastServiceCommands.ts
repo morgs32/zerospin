@@ -2,9 +2,11 @@ import type { IDb } from '@zerospin/core/drizzle/types';
 import { filterServiceBrowserCommand } from '@zerospin/core/serviceSession/filterServiceBrowserCommand';
 import { System } from '@zerospin/core/system/System';
 import * as Effect from 'effect/Effect';
+import { isEqual, omit } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import type { appendExposedCommands } from '../ServiceActorVersionChain/appendExposedCommands.js';
+import { authorizeSocket } from '../ServiceActorVersionChain/authorizeSocket.js';
 import type { IServiceConnectionState } from '../ServiceActorVersionChain/connectionState.js';
 import { disposeConnection } from '../ServiceActorVersionChain/disposeConnection.js';
 import { readServiceConnectionCapabilities } from '../ServiceActorVersionChain/readServiceConnectionCapabilities.js';
@@ -21,16 +23,22 @@ export const broadcastServiceCommands = Effect.fn(
 }) {
   const { db, key, broadcasts, connections } = props;
   const system = yield* System;
-  for (const { output, owner } of broadcasts) {
-    for (const connection of connections()) {
-      yield* Effect.sync(() => {
-        const admitted = readServiceConnectionCapabilities({
-          db,
-          key,
-          system,
-          connection,
-        });
-        if (admitted === null) {
+  if (!broadcasts.length) return;
+  // Capture live recipients before the first await. A later join replays this whole append.
+  const recipients = Array.from(connections(), connection => ({
+    connection,
+    admitted: readServiceConnectionCapabilities({
+      db,
+      key,
+      system,
+      connection,
+    }),
+  }));
+  yield* Effect.forEach(
+    recipients,
+    ({ connection, admitted }) =>
+      Effect.gen(function* () {
+        const invalid = () =>
           disposeConnection({
             db,
             connection,
@@ -41,22 +49,56 @@ export const broadcastServiceCommands = Effect.fn(
               reason: 'connection-state-invalid',
             },
           });
+        if (admitted === null) {
+          invalid();
           return;
         }
         if (admitted.state.phase !== 'live') return;
-        connection.send(
-          JSON.stringify({
-            type: 'commands',
-            commands: [
-              filterServiceBrowserCommand(
-                output,
-                admitted.models,
-                admitted.state,
-                owner,
-              ),
-            ],
-          }),
-        );
+        if (
+          !(yield* authorizeSocket({
+            db,
+            key,
+            connection,
+            admission: admitted.state,
+          }))
+        ) {
+          return;
+        }
+        const current = readServiceConnectionCapabilities({
+          db,
+          key,
+          system,
+          connection,
+        });
+        if (connection.readyState !== 1) return;
+        if (
+          current?.state.phase !== 'live' ||
+          // A concurrent push may start or finish while this read is pending.
+          !isEqual(
+            omit(current.state, ['admissionPushIndex']),
+            omit(admitted.state, ['admissionPushIndex']),
+          ) ||
+          !isEqual(current.models, admitted.models) ||
+          !isEqual(current.contractVersions, admitted.contractVersions)
+        ) {
+          invalid();
+          return;
+        }
+        for (const { output, owner } of broadcasts) {
+          connection.send(
+            JSON.stringify({
+              type: 'commands',
+              commands: [
+                filterServiceBrowserCommand(
+                  output,
+                  admitted.models,
+                  admitted.state,
+                  owner,
+                ),
+              ],
+            }),
+          );
+        }
       }).pipe(
         Effect.catchCause(() =>
           Effect.sync(() => {
@@ -72,7 +114,7 @@ export const broadcastServiceCommands = Effect.fn(
             }
           }),
         ),
-      );
-    }
-  }
+      ),
+    { concurrency: 'unbounded', discard: true },
+  );
 });

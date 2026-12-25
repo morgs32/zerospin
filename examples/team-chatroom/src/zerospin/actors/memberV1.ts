@@ -1,8 +1,8 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { prefixId } from '@zerospin/core/models/prefixId';
-import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { authentication } from '../authenticate.ts';
@@ -30,7 +30,7 @@ export const memberV1 = makeActor({
       const member = yield* db.findFirst(membershipV1, {
         where: { id: { eq: prefixId(membershipV1, identity.userId) } },
       });
-      if (!member) return yield* makeZerospinError('team-member-not-found');
+      if (!member) return yield* new ActorAccessDenied();
     }),
   selections: {
     membership: db.findMany(membershipV1),

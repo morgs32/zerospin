@@ -71,7 +71,10 @@ import * as Semaphore from 'effect/Semaphore';
 
 import { readReleaseApi } from '../readReleaseApi.js';
 
-import { authorizeServiceSession } from './authorizeServiceSession/authorizeServiceSession.js';
+import {
+  authorizeServiceSession,
+  checkServiceAccess,
+} from './authorizeServiceSession/authorizeServiceSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import { executeCommandRows } from './executeCommand/executeCommandRows.js';
@@ -512,10 +515,30 @@ export class ServiceVersionRepo
     );
   }
 
+  async checkSessionAccess(
+    props: Parameters<IServiceVersionRepo['checkSessionAccess']>[0],
+  ): ReturnType<IServiceVersionRepo['checkSessionAccess']> {
+    return this.#pinnedReads.run('checkSessionAccess', () =>
+      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        checkServiceAccess({
+          release: this.#getRelease(),
+          db: this.db,
+          subject: props,
+          materialization: { repo: this, key: this.key },
+        }).pipe(makeWorkerRpcEnvelope),
+      ),
+    );
+  }
+
   async authorizeServiceSession(
     props: Omit<
       Parameters<typeof authorizeServiceSession>[0],
-      'db' | 'serviceName' | 'serviceVersion' | 'execution'
+      | 'materialization'
+      | 'execution'
+      | 'db'
+      | 'serviceName'
+      | 'serviceVersion'
+      | 'systemId'
     >,
   ): Promise<
     IRpcEnvelope<
@@ -527,14 +550,17 @@ export class ServiceVersionRepo
     return this.#pinnedReads.run('authorizeServiceSession', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         authorizeServiceSession({
+          materialization: { repo: this, key: this.key },
+          ...this.key,
+          execution: this.#execution,
           serviceSessionLock,
           sessionName,
           claims,
-          serviceName: this.key.serviceName,
-          serviceVersion: this.key.serviceVersion,
           db: this.db,
-          execution: this.#execution,
-        }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+        }).pipe(
+          Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
+          makeWorkerRpcEnvelope,
+        ),
       ),
     );
   }

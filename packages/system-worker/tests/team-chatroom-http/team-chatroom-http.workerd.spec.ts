@@ -391,7 +391,7 @@ function credentials(cookie: string) {
 
 it.each([
   ['expired sessions', expired, 'aggregate-authentication-failed'],
-  ['non-members', bob, 'aggregate-authorization-failed'],
+  ['non-members', bob, 'session-access-revoked'],
 ] as const)(
   'withholds snapshots and socket tickets for %s',
   async (_, cookie, code) => {
@@ -424,9 +424,13 @@ it('admits a WebSocket command and projects the verified member over the supplie
     aggregateId,
     credentials: credentials(alice),
   });
+  const nodeId = 'node_signed_in_alice';
   const { session, snapshot } = await vi.waitUntil(async () => {
     const session = await access.openSession(sessionRequest);
-    const { result } = await session.getSnapshot(snapshotRequest);
+    const { result } = await session.getSnapshot({
+      args: [{ nodeId }],
+      traceContext: null,
+    });
     if (result._tag === 'Success') return { session, snapshot: result.success };
     if (result.failure.code !== 'actor-initializing') {
       throw new Error(result.failure.message);
@@ -434,7 +438,7 @@ it('admits a WebSocket command and projects the verified member over the supplie
   }, 10000);
   const { aggregateIndex, claims, dispositionChainHash, resolvedThrough } =
     snapshot;
-  expect(claims.userId).toBe('user_alice');
+  expect(claims.identity).toMatchObject({ userId: 'user_alice' });
   const { result } = await session.createWebSocketTicket(ticketRequest);
   if (result._tag === 'Failure') expect.fail(result.failure.message);
   const ticket = encodeURIComponent(result.success.ticket);
@@ -451,7 +455,6 @@ it('admits a WebSocket command and projects the verified member over the supplie
   socket.addEventListener('message', event => {
     frames.push(decode(event.data));
   });
-  const nodeId = 'node_signed_in_alice';
   socket.accept();
   try {
     await vi.waitUntil(() => frames.some(f => f.type === 'ready'), 10000);
@@ -522,7 +525,10 @@ it('admits a WebSocket command and projects the verified member over the supplie
       });
     await expect
       .poll(async () => {
-        const { result } = await session.getSnapshot(snapshotRequest);
+        const { result } = await session.getSnapshot({
+          args: [{ nodeId }],
+          traceContext: null,
+        });
         if (result._tag === 'Success') {
           return result.success.resources.find(
             row => row.id === 'msg_alice_actor',

@@ -162,7 +162,7 @@ export async function openServiceEdits(
   restart?: string,
   previous?: IServiceHostPrepared,
 ) {
-  const id = previous?.claims.userId ?? crypto.randomUUID();
+  const id = previous?.claims.identity.userId ?? crypto.randomUUID();
   const prepared =
     previous ??
     (await prepareServiceHost(
@@ -175,7 +175,7 @@ export async function openServiceEdits(
     restart === 'resident'
       ? await connectServiceHost(prepared, url, {
           request: prepared.request,
-          userId: prepared.claims.userId,
+          userId: prepared.claims.identity.userId,
           revision: prepared.revision,
           offline: false,
         })

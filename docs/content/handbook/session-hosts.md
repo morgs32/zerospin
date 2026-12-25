@@ -34,7 +34,7 @@ can execute System commands directly on the device.
    `resolveAggregateNode` or `resolveServiceNode` gets credentials from this tab
    and requests a ticket. The returned claims must match the selected user and
    any previously bound claims. A protected Aggregate Actor also checks
-   [current access](/handbook/actors-and-authorization#check-ongoing-aggregate-access).
+   [current access](/handbook/actors-and-authorization#check-ongoing-actor-access).
 3. **Acquire storage.** The worker uses the verified identity to join a live
    Node or open its database under an exclusive lease. An online Node opening
    a socket waits for Actor readiness. A new producer has a `nodeId` before

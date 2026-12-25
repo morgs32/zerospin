@@ -226,6 +226,15 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.executeServiceQuery(...args));
     }
 
+    async checkServiceSessionAccess(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['checkServiceSessionAccess']
+      >
+    ): ReturnType<IServiceOperations['checkServiceSessionAccess']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.checkSessionAccess(...args));
+    }
+
     async authorizeServiceSession(
       ...[key, ...args]: Parameters<
         IServiceOperations['authorizeServiceSession']

@@ -1,6 +1,6 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { prefixId } from '@zerospin/core/models/prefixId';
 import { makeZerospinError } from '@zerospin/error';
@@ -40,7 +40,7 @@ export const memberV2 = makeActor({
       const member = yield* db.findFirst(membershipV1, {
         where: { id: { eq: prefixId(membershipV1, identity.userId) } },
       });
-      if (!member) return yield* new SessionAccessDenied();
+      if (!member) return yield* new ActorAccessDenied();
     }),
   db,
   session: { exposedModels: models },

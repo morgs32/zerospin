@@ -107,6 +107,12 @@ export interface IServiceVersionRepo {
   getRepoTableRows(props: {
     tableName: string;
   }): Promise<IRpcEnvelope<IRepoTableData, IZerospinErrorJson>>;
+  checkSessionAccess(props: {
+    actorName: string;
+    actorVersion: number;
+    origin: 'direct' | 'session';
+    claims: Readonly<Record<string, unknown>>;
+  }): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   authorizeServiceSession(props: {
     serviceSessionLock: IServiceSessionLock;
     sessionName: string;

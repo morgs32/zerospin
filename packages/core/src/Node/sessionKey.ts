@@ -1,22 +1,26 @@
 import * as Schema from 'effect/Schema';
 
+import { serviceSessionBinding } from '../identity/assertSessionClaims.ts';
 import {
   canonicalSessionIdentity,
   sessionIdentity,
 } from '../identity/sameSessionIdentity.ts';
 
-/** Preserve Aggregate work across an expiry or role change for the same verified Actor. */
+/** Preserve Node work across an expiry or role change for the same verified Actor. */
 export function sessionKey(identity: unknown) {
   if (
     typeof identity === 'object' &&
     identity !== null &&
-    'aggregateName' in identity &&
+    ('aggregateName' in identity || 'serviceName' in identity) &&
     'claims' in identity &&
     Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity.claims)
   ) {
     return hashNodeValue({
       ...identity,
-      claims: sessionIdentity(identity.claims),
+      claims:
+        'aggregateName' in identity
+          ? sessionIdentity(identity.claims)
+          : serviceSessionBinding(identity.claims),
     });
   }
   return hashNodeValue(identity);

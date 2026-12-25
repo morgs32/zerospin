@@ -125,6 +125,7 @@ type IJoinedSocket = {
   socket: WebSocket;
   frames: IServiceSocketServerMessage[];
   closeCode?: number;
+  closeReason?: string;
 };
 const sockets: WebSocket[] = [];
 const decodeFrame = Schema.decodeUnknownSync(
@@ -139,6 +140,7 @@ function observe({ webSocket: socket }: Response) {
   });
   socket.addEventListener('close', event => {
     state.closeCode = event.code;
+    state.closeReason = event.reason;
   });
   socket.accept();
   sockets.push(socket);
@@ -368,6 +370,117 @@ it.each([
   },
 );
 
+it('withholds protected Service operations, fresh admissions and live frames after revocation', async () => {
+  const access = await serviceApi().admit({
+    ...actorIdentity,
+    credentials: { token: 'reader' },
+  });
+  const session = await access.authorize({
+    sessionName: 'viewer',
+    serviceSessionLock: lock,
+  });
+  const live = await openSocket('revoked_live');
+  const waiting = await openSocket('revoked_resume');
+  for (const socket of [live, waiting]) {
+    await expect.poll(() => socket.frames.at(-1)?.type).toBe('ready');
+  }
+  live.socket.send(JSON.stringify(resume));
+  await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
+  const revoked = await source.executeDirectCommand({
+    command: {
+      ...release,
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
+      commandName: 'createReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({
+        reservationId: claims.identity.userId,
+        expiresAt: -1,
+      }),
+    },
+  });
+  expect(revoked.result).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
+  const denied = {
+    _tag: 'Failure',
+    failure: { code: 'session-access-revoked' },
+  };
+  expect(
+    (
+      await session.createWebSocketTicket({
+        args: [{ serviceVersion: 1 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject(denied);
+  expect(await readTickets()).toEqual([]);
+  expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject(
+    denied,
+  );
+  expect(
+    (
+      await session.getBrowserCommands({
+        args: [{ serviceVersion: 1, afterServiceIndex: 0 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject(denied);
+  expect(
+    (
+      await source.registerNode({
+        nodeId: viewer.nodeId,
+        serviceVersion: 1,
+        sessionName: 'viewer',
+        ...actorIdentity,
+        claims,
+        create: true,
+      })
+    ).result,
+  ).toMatchObject(denied);
+  const command = {
+    ...viewer,
+    kind: 'actor' as const,
+    commandName: 'probeCapability',
+    contractVersion: 1,
+    pushIndex: 1,
+    payload: '{}',
+  };
+  expect(
+    (await source.admitFromServiceNode({ commands: [command] })).result,
+  ).toMatchObject(denied);
+  expect(
+    (
+      await source.admitDirectCommand({
+        command: {
+          ...release,
+          kind: 'actor',
+          origin: 'direct',
+          ...actorIdentity,
+          claims,
+          commandName: 'probeCapability',
+          contractVersion: 1,
+          payload: '{}',
+        },
+      })
+    ).result,
+  ).toMatchObject(denied);
+  expect((await source.getServiceCommand({ serviceIndex: 2 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  waiting.socket.send(JSON.stringify(resume));
+  const joining = await openSocket('revoked_join');
+  for (const socket of [waiting, live, joining]) {
+    await expect.poll(() => socket.closeCode).toBe(4003);
+    expect(socket.closeReason).toBe('session-access-revoked');
+    expect(delivered(socket)).toEqual([]);
+  }
+});
+
 it('replays a Service command published between ready and resume before the first socket push', async () => {
   const { socket, frames } = observe(
     await chain.fetch('https://actor/socket', { headers }),
@@ -541,6 +654,118 @@ it.each([
   },
 );
 
+it('withholds the ticket when the Service System grant returns a failure', async () => {
+  const access = await serviceApi().admit({
+    ...authenticatedActor,
+    credentials: { token: 'failed-provision' },
+  });
+  const session = await access.authorize(authenticatedSession);
+  expect(
+    (
+      await session.createWebSocketTicket({
+        args: [{ serviceVersion: 1 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-initialization-failed' },
+  });
+  expect(await readTickets()).toEqual([]);
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 1 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      origin: 'system',
+      outcome: {
+        result: {
+          _tag: 'Failure',
+          failure: { code: 'reservation-create-refused' },
+        },
+      },
+    },
+  });
+});
+
+it('provisions a read-only Service Session through the exact System grant on fresh open', async () => {
+  const access = await serviceApi().admit({
+    ...authenticatedActor,
+    credentials: { token: 'provision' },
+  });
+  const session = await access.authorize(authenticatedSession);
+  const issued = await session.createWebSocketTicket({
+    args: [{ serviceVersion: 1 }],
+    traceContext: null,
+  });
+  if (issued.result._tag !== 'Success') {
+    expect.fail(JSON.stringify(issued.result));
+  }
+  const { openProof, claims: expectedClaims } = issued.result.success;
+  const untimed = await serviceApi().admit({
+    ...authenticatedActor,
+    credentials: { token: 'reader' },
+  });
+  const dropped = await untimed.authorize({
+    ...authenticatedSession,
+    expectedClaims,
+    openProof,
+  });
+  expect(
+    (
+      await dropped.createWebSocketTicket({
+        args: [{ serviceVersion: 1 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-access-expired' },
+  });
+  const forged = await access.authorize({
+    ...authenticatedSession,
+    expectedClaims,
+    openProof: { ...openProof, signature: 'invalid' },
+  });
+  expect(
+    (
+      await forged.createWebSocketTicket({
+        args: [{ serviceVersion: 1 }],
+        traceContext: null,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-claims-mismatch' },
+  });
+  const renewed = await access.authorize({
+    ...authenticatedSession,
+    expectedClaims,
+    openProof,
+  });
+  const next = await renewed.createWebSocketTicket({
+    args: [{ serviceVersion: 1 }],
+    traceContext: null,
+  });
+  expect(next.result._tag).toBe('Success');
+  expect((await source.getServiceCommand({ serviceIndex: 2 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 1 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
+      commandName: 'createReservation',
+      contractVersion: 1,
+    },
+  });
+});
+
 it('authenticates a notes-only Service Session and restores its socket without the reservation model', async () => {
   const api = serviceApi();
   const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
@@ -556,6 +781,10 @@ it('authenticates a notes-only Service Session and restores its socket without t
   if (issued.result._tag !== 'Success') {
     expect.fail('Expected a session ticket');
   }
+  expect(issued.result.success.claims).toEqual({
+    identity: authenticatedClaims.identity,
+    identityBindings: {},
+  });
   const tickets = await readTickets();
   expect(tickets).toHaveLength(1);
   expect(
@@ -597,7 +826,12 @@ it('authenticates a notes-only Service Session and restores its socket without t
   await expect.poll(() => connection.frames.at(-1)?.type).toBe('ready');
   expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject({
     _tag: 'Success',
-    success: { ...authenticatedViewer, serviceIndex: 0, resources: [] },
+    success: {
+      ...authenticatedViewer,
+      claims: issued.result.success.claims,
+      serviceIndex: 0,
+      resources: [],
+    },
   });
   expect(fetch.mock.contexts[0]).toMatchObject({ key: authenticatedKey });
   const forwarded = fetch.mock.calls[0]![0];

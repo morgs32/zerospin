@@ -1,3 +1,4 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -11,6 +12,8 @@ import { createReservationV1 as createReservation } from '../declarations/contra
 import { performReservationWorkV1 as performReservationWork } from '../declarations/contracts/performReservationWorkV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
+import { organizationV1 } from './organizationV1.ts';
+
 const reservationQueries = makeQueryDbVersion({ models: { reservation } });
 
 export const operatorV1 = makeActor({
@@ -23,11 +26,15 @@ export const operatorV1 = makeActor({
     credentialsSchema: Schema.Struct({ passcode: Schema.NumberFromString }),
     claimsSchema: Schema.Struct({ department: Schema.String }),
     authenticate: ({ credentials }) =>
-      credentials.passcode === 2468 || credentials.passcode === 2469
+      [2468, 2469, 2470].includes(credentials.passcode)
         ? Effect.succeed({
             identity: {
               userId:
-                credentials.passcode === 2469 ? 'refused' : 'service reader',
+                credentials.passcode === 2469
+                  ? 'refused'
+                  : credentials.passcode === 2470
+                    ? 'carol'
+                    : 'service reader',
             },
             claims: { department: 'finance' },
           })
@@ -37,10 +44,22 @@ export const operatorV1 = makeActor({
     performReservationWork,
     createReservation,
   },
-  authorize: ({ identity }) =>
-    identity.userId === 'refused'
-      ? Effect.fail(makeZerospinError('fixture-service-authorization-refused'))
-      : Effect.void,
+  aggregateApis: { organization: organizationV1 },
+  authorize: props =>
+    Effect.gen(function* () {
+      const {
+        identity: { userId },
+        aggregateApis: { organization },
+      } = props;
+      if (userId === 'refused') return yield* new ActorAccessDenied();
+      if (userId === 'carol') {
+        const allowed = yield* organization('organization').canAccessMailbox({
+          mailboxId: 'mailbox',
+          userId,
+        });
+        if (!allowed) return yield* new ActorAccessDenied();
+      }
+    }),
   selections: {
     reservation: reservationQueries.findMany(reservation),
   },

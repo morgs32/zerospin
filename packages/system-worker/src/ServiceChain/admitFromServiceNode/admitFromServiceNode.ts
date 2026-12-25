@@ -9,6 +9,7 @@ import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryR
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
 import { readPublishedPush } from '../../readPublishedPush.js';
+import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import type { makeChainReleaseWork } from '../../SystemRepo/releaseUse/makeChainReleaseWork.js';
 import { readReplayCommandsPage } from '../readReplayCommandsPage.js';
 import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
@@ -80,6 +81,7 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
         Effect.andThen(() =>
           validateReleaseAdmission({ ...command, origin: 'session' }),
         ),
+        Effect.tap(() => requireServiceAccess({ ...key, ...command })),
         Effect.catch(error =>
           readServiceNodeProducer(db, command).pipe(
             Effect.flatMap(position =>

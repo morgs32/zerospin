@@ -1,3 +1,4 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -29,6 +30,24 @@ export const capabilityViewerV1 = makeActor({
         claims: { role: 'reader' },
       }),
   },
+  authorize: props =>
+    Effect.gen(function* () {
+      const { db, identity, claims } = props;
+      if (
+        'sessionName' in props ||
+        'executeCommand' in props ||
+        'aggregateId' in props
+      ) {
+        return yield* new ActorAccessDenied();
+      }
+      const denied = yield* db.findFirst(reservation, {
+        where: { id: 'rsv_selected', expiresAt: -1 },
+      });
+      if (denied && identity.userId === denied.id && claims.role === 'reader') {
+        return yield* new ActorAccessDenied();
+      }
+      return { role: claims.role };
+    }),
   contracts: {
     createReservation,
     performReservationWork,

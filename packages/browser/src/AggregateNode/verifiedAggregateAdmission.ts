@@ -2,7 +2,7 @@ import type {
   IAggregateNodeDefinition,
   IAggregateNodeIdentity,
 } from '@zerospin/core/AggregateNode/types';
-import type { IAggregateSessionOpenProof } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import type { ISystemEnvironmentId } from '@zerospin/core/system/types';
@@ -27,7 +27,7 @@ export type IVerifiedAggregateAdmission = {
   readySocket?: IReadyActorSocket;
   environment: ISystemEnvironmentId;
   ticket?: string;
-  renewal?: { openProof: IAggregateSessionOpenProof } | undefined;
+  renewal?: { openProof: ISessionOpenProof } | undefined;
   admission: IAggregateAuthenticationRequest;
   identity: IAggregateNodeIdentity;
 };

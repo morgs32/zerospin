@@ -27,7 +27,6 @@ const grant = {
 const claims = {
   aggregateId,
   identity: { userId: 'user_bob', organizationId: 'org_acme' },
-  claims: { role: 'moderator' },
   projection: {},
   identityBindings: { sendMessage: grant },
 };
@@ -35,6 +34,7 @@ const claims = {
 describe('retained Team Session identity', () => {
   it.each([
     ['unverified account alias', { userId: 'user_alice' }],
+    ['private policy claims', { claims: { role: 'moderator' } }],
     ['missing bindings', { identityBindings: undefined }],
     ['missing grant', { identityBindings: {} }],
     [
@@ -86,9 +86,7 @@ describe('retained Team Session identity', () => {
           .identity,
       );
     const initial = await key(claims);
-    expect(
-      await key({ ...claims, claims: { role: 'editor' }, expiresAt: 1 }),
-    ).toBe(initial);
+    expect(await key({ ...claims, expiresAt: 1 })).toBe(initial);
     expect(
       await key({
         ...claims,

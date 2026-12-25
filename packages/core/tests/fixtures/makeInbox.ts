@@ -1,7 +1,7 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
@@ -70,10 +70,21 @@ export function makeInbox() {
     },
     selections: {},
     contracts: { append },
-    sessionAccess: {
-      aggregateApis: { directory: organizationV1 },
-      check: Effect.fn(function* (props) {
-        const { aggregateId, userId, aggregateApis } = props;
+    aggregateApis: { directory: organizationV1 },
+    authorize: props =>
+      Effect.gen(function* () {
+        const {
+          aggregateId,
+          identity: { userId },
+          aggregateApis,
+        } = props;
+        assert<
+          Equals<
+            keyof typeof props,
+            'aggregateId' | 'identity' | 'claims' | 'aggregateApis' | 'db'
+          >
+        >();
+
         const api = aggregateApis.directory('team');
         assert<Equals<keyof typeof api, 'canAccessMailbox'>>();
         assert<
@@ -86,9 +97,8 @@ export function makeInbox() {
         if (userId === 'local') return;
         const allowed = yield* read;
         assert<Equals<typeof allowed, boolean>>();
-        if (!allowed) return yield* new SessionAccessDenied();
+        if (!allowed) return yield* new ActorAccessDenied();
       }),
-    },
   });
 
   const mailboxV1 = makeAggregate({

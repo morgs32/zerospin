@@ -1,5 +1,5 @@
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
-import type { IAggregateSessionOpenProof } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
@@ -16,7 +16,7 @@ export function getAggregateSessionApi(props: {
   authentication: IAggregateAuthenticationRequest;
   expectedUserId?: string | undefined;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
-  openProof?: IAggregateSessionOpenProof | undefined;
+  openProof?: ISessionOpenProof | undefined;
 }) {
   const {
     apiUrl,

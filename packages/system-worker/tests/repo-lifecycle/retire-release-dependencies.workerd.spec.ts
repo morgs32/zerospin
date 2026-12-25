@@ -1,9 +1,9 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -27,6 +27,7 @@ import {
 } from '../../src/SystemRepo/registerSystemSpec/registerSystemSpecTx.ts';
 import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
+import { organizationV1 } from '../native-system-api/organizationV1.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
 
 import { accountV1 } from './accountV1.ts';
@@ -309,6 +310,7 @@ it('identifies both the external contract and the exact Service API method it re
       aggregates: {
         account: { releases: { 1: accountV1 } },
         reports: { releases: { 1: reportsV1 } },
+        organization: { releases: { 1: organizationV1 } },
       },
       services: { reservations: { releases: { 1: reservationsV1 } } },
     }),
@@ -344,22 +346,21 @@ it('identifies both the external contract and the exact Service API method it re
   });
 });
 
-it('keeps an idle sessionAccess provider pinned until the older caller retires', async () => {
+it('keeps an idle authorize provider pinned until the older caller retires', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const reader = upgradeActor({
     from: viewerV1,
     version: 2,
-    sessionAccess: {
-      aggregateApis: { membership: accountV1 },
-      check: Effect.fn(function* (props) {
+    aggregateApis: { membership: accountV1 },
+    authorize: props =>
+      Effect.gen(function* () {
         const {
-          userId,
+          identity: { userId },
           aggregateApis: { membership },
         } = props;
         const { count } = yield* membership(userId).countReservations('all');
-        if (!count) return yield* new SessionAccessDenied();
+        if (!count) return yield* new ActorAccessDenied();
       }),
-    },
   });
   const inboxV1 = makeAggregate({
     definition: { name: 'inbox' },
@@ -369,7 +370,7 @@ it('keeps an idle sessionAccess provider pinned until the older caller retires',
   const local = upgradeActor({
     from: reader,
     version: 3,
-    sessionAccess: { check: () => Effect.void },
+    authorize: () => Effect.void,
   });
   const inboxV2 = upgradeAggregate({
     version: 2,
@@ -397,7 +398,7 @@ it('keeps an idle sessionAccess provider pinned until the older caller retires',
       blockers: ['accountSummary', 'countReservations'].map(method => ({
         status: 'dependency',
         source,
-        caller: 'viewer.sessionAccess.membership',
+        caller: 'viewer.authorize.membership',
         binding: 'read',
         release: provider,
         method,

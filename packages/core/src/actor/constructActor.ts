@@ -75,6 +75,9 @@ const ActorFields = {
   session: Schema.optionalKey(SessionSchema),
   authentication: Schema.optionalKey(AuthenticationPolicySchema),
   authorize: Schema.optionalKey(FunctionSchema),
+  aggregateApis: Schema.optionalKey(
+    Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
+  ),
 };
 const AggregateProps = Schema.Struct({
   ...ActorFields,
@@ -87,14 +90,6 @@ const AggregateProps = Schema.Struct({
         Schema.String,
         Schema.declare(isAggregateContract),
       ),
-    }),
-  ),
-  sessionAccess: Schema.optionalKey(
-    Schema.Struct({
-      aggregateApis: Schema.optionalKey(
-        Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
-      ),
-      check: FunctionSchema,
     }),
   ),
 });
@@ -213,7 +208,7 @@ function captureActor(props: {
     capturedSelections,
   });
   if (name === 'system') {
-    if (authentication || session || authorize || 'sessionAccess' in decoded) {
+    if (authentication || session || authorize || decoded.aggregateApis) {
       throw new Error(
         'System Actor cannot declare authentication, authorization or a Session',
       );
@@ -222,6 +217,11 @@ function captureActor(props: {
   }
   if (!authentication) {
     throw new Error(`Actor ${name} requires authentication with makeIdentity`);
+  }
+  if (decoded.aggregateApis && !authorize) {
+    throw new Error(
+      'Declare the authorization policy with its pinned Aggregate APIs',
+    );
   }
   const claims = authentication.claimsSchema ?? Schema.Struct({});
   const claimsSchema = makeClaims(authentication.identity, claims);

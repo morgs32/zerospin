@@ -3,8 +3,9 @@ import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
-import { requireRegisteredSessionAccess } from '../../AggregateChain/sessionAccess.js';
+import { requireRegisteredSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
 import { getEmittingSystemSpec } from '../../ownerOperations/getEmittingSystemSpec.js';
+import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { consumeSessionWebSocketTicket } from '../sessionWebSocketTickets/consumeSessionWebSocketTicket.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
@@ -93,10 +94,17 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
     // 3 — The user can lose access between issuance and the upgrade. A failed
     // check cannot authorize forwarding.
     const spent = admission.success;
-    if (spent.kind === 'aggregateActor') {
+    const allowed = yield* Effect.gen(function* () {
+      if (spent.kind === 'serviceActor') {
+        return yield* requireServiceAccess({
+          ...spent,
+          ...spent.serviceSessionLock,
+          systemId,
+        });
+      }
       const { actorName, actorVersion } = spent.aggregateSessionLock.origin;
       const { aggregateName, aggregateVersion } = spent;
-      const allowed = yield* getEmittingSystemSpec({
+      return yield* getEmittingSystemSpec({
         aggregateName,
         aggregateVersion,
       }).pipe(
@@ -107,22 +115,19 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
               systemId,
               actorName,
               actorVersion,
-              sessionName: spent.aggregateSessionLock.sessionName,
             },
             spec,
           }),
         ),
-        Effect.result,
       );
-      if (Result.isFailure(allowed)) {
-        return Response.json(
-          { message: 'Failed to admit WebSocket connection' },
-          {
-            status:
-              allowed.failure.code === 'session-access-revoked' ? 401 : 503,
-          },
-        );
-      }
+    }).pipe(Effect.result);
+    if (Result.isFailure(allowed)) {
+      return Response.json(
+        { message: 'Failed to admit WebSocket connection' },
+        {
+          status: allowed.failure.code === 'session-access-revoked' ? 401 : 503,
+        },
+      );
     }
 
     // 4 — The forwarding step rebuilds the private headers from the stored

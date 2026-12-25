@@ -10,6 +10,9 @@ import * as Schema from 'effect/Schema';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
+import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
+import { serviceSessionIdentity } from '../../sessionIdentity.js';
+import { signSessionOpen } from '../../sessionOpenProof.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -62,6 +65,7 @@ export const createWebSocketTicket = rpcMethod({
         key: { systemId },
       });
       // retain the full declaration lock and exact Actor Chain admission
+      yield* requireServiceAccess({ ...authResults, ...serviceSessionLock });
       const ticket = yield* Effect.promise(() =>
         systemRepo.createSessionWebSocketTicket({
           admission: {
@@ -79,7 +83,11 @@ export const createWebSocketTicket = rpcMethod({
       const developmentHistory = readDevelopmentHistory(systemId);
       return {
         ticket,
-        claims,
+        openProof: yield* Effect.promise(() => signSessionOpen(authResults)),
+        claims: serviceSessionIdentity(
+          claims,
+          serviceSessionLock.identityBindings,
+        ),
         environment: env.ZEROSPIN_ENVIRONMENT,
         ...(developmentHistory === undefined ? {} : { developmentHistory }),
       };

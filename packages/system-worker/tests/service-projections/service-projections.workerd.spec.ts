@@ -442,7 +442,6 @@ it('reports a SQLite constraint conflict during final install and preserves the 
 
 it('constructs AggregateSessionApi with snapshot access and no administrative Service reads', () => {
   const api = new AggregateSessionApi({
-    sessionAccess: false,
     systemId: getInstanceSystemId(),
     aggregateName: 'account',
     aggregateVersion: 1,

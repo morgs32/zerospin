@@ -19,6 +19,7 @@ import {
 } from '../../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { IdentityShapeSchema } from '../../identity/AuthenticationPolicySchema.ts';
+import { IdentityBindingsSchema } from '../../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../../identity/types.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
@@ -33,7 +34,7 @@ import type { IServiceSessionDefinition } from '../types.ts';
 function serviceClaimsSchema<I extends IIdentityShape>(identity: I) {
   return Schema.Struct({
     identity: makeShapeCodecs(identity).portableCompleteCodec,
-    claims: Schema.Record(Schema.String, Schema.Json),
+    identityBindings: IdentityBindingsSchema,
     expiresAt: Schema.optionalKey(Schema.Finite),
   });
 }

@@ -16,11 +16,11 @@ export function makeActorSpec(
   return {
     name: actor.name,
     version: actor.version,
-    ...('sessionAccess' in actor && actor.sessionAccess
+    ...(actor.aggregateApis
       ? {
-          sessionAccess: {
+          authorize: {
             aggregateApis: projectSortedRecord(
-              actor.sessionAccess.aggregateApis ?? {},
+              actor.aggregateApis,
               provider => ({
                 aggregateName: provider.name,
                 aggregateVersion: provider.version,

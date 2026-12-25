@@ -1,4 +1,4 @@
-import { AggregateSessionOpenProofSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import { SessionOpenProofSchema } from '@zerospin/core/identity/SessionOpenProofSchema';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schedule from 'effect/Schedule';
@@ -110,7 +110,7 @@ export const aggregateNodeNetwork = (
         }).pipe(
           Effect.tap(ticket => {
             if (request.localAccountId === undefined) return Effect.void;
-            if (!Schema.is(AggregateSessionOpenProofSchema)(ticket.openProof)) {
+            if (!Schema.is(SessionOpenProofSchema)(ticket.openProof)) {
               return Effect.fail(
                 makeZerospinError('session-identity-binding-invalid'),
               );

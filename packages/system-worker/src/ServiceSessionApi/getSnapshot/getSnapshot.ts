@@ -8,6 +8,8 @@ import * as Schema from 'effect/Schema';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceActorVersionRepos } from '../../repoServices/ServiceActorVersionRepos.js';
+import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
+import { serviceSessionIdentity } from '../../sessionIdentity.js';
 import { Initialized } from '../Initialized.js';
 /** Acquire the admitted selected owner and decode its single coherent snapshot at the wire boundary. */
 export const getSnapshot = rpcMethod({
@@ -30,6 +32,11 @@ export const getSnapshot = rpcMethod({
   function* (args) {
     const [{ nodeId }] = args;
     const session = yield* Initialized;
+    const check = requireServiceAccess({
+      ...session,
+      ...session.serviceSessionLock,
+    });
+    yield* check;
     const view = yield* (yield* ServiceActorVersionRepos).getRepo({
       key: {
         systemId: session.systemId,
@@ -48,11 +55,16 @@ export const getSnapshot = rpcMethod({
         serviceSessionLock: session.serviceSessionLock,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
+    yield* check;
     const developmentHistory = readDevelopmentHistory(session.systemId);
     return yield* Schema.decodeUnknownEffect(
       Schema.toType(ServiceSessionSnapshotSchema),
     )({
       ...snapshot,
+      claims: serviceSessionIdentity(
+        session.claims,
+        session.serviceSessionLock.identityBindings,
+      ),
       environment: env.ZEROSPIN_ENVIRONMENT,
       ...(developmentHistory === undefined ? {} : { developmentHistory }),
     }).pipe(
