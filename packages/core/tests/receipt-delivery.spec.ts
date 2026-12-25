@@ -632,6 +632,7 @@ describe('Optimistic receipt operations', () => {
     }),
   );
 
+  const claims = { identity: { userId: 'member' }, identityBindings: {} };
   const definition = makeServiceSessionDefinition({
     identity: makeIdentity({ userId: primitives.text() }),
     ...session,
@@ -663,7 +664,7 @@ describe('Optimistic receipt operations', () => {
             definition,
             contract: requestReceiptV1,
             payload,
-            claims: { identity: { userId: 'member' }, identityBindings: {} },
+            claims,
           });
         })(db).pipe(
           Effect.provideService(CuidFactory, allocate),
@@ -693,7 +694,7 @@ describe('Optimistic receipt operations', () => {
             tx,
             definition,
             command: stage.command,
-            claims: { identity: { userId: 'member' }, identityBindings: {} },
+            claims,
             stagedAt: new Date(stage.command.stagingOutcome.completedAt),
           });
         })(db).pipe(
@@ -742,7 +743,7 @@ describe('Optimistic receipt operations', () => {
             definition,
             contract,
             payload: {},
-            claims: { identity: { userId: 'member' }, identityBindings: {} },
+            claims,
           });
         })(db).pipe(Effect.exit);
         expect(Exit.findErrorOption(rejected)).toMatchObject({

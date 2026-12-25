@@ -1281,8 +1281,13 @@ const connectedNodes = [
       ...aggregateMismatches,
       { field: 'aggregateId', changed: { aggregateId: 'another' } },
       {
-        field: 'claims',
-        changed: { claims: { aggregateId: 'recovery', memberId: 'another' } },
+        field: 'identity',
+        changed: {
+          claims: {
+            ...aggregateBinding.claims,
+            identity: { userId: 'another' },
+          },
+        },
       },
     ],
     rejected: { ...rejectedA, aggregateIndex: 1 },
@@ -1299,7 +1304,12 @@ const connectedNodes = [
     index: 'serviceIndex',
     mismatches: [
       ...serviceMismatches,
-      { field: 'claims', changed: { claims: { memberId: 'another' } } },
+      {
+        field: 'identity',
+        changed: {
+          claims: { ...serviceBinding.claims, identity: { userId: 'another' } },
+        },
+      },
     ],
     rejected: { ...rejectedA, serviceIndex: 1 },
     foreign: { ...foreignFinal, serviceIndex: 2 },

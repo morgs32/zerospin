@@ -77,16 +77,20 @@ describe('Game guest credentials', () => {
       aggregateId: address,
       instanceId: 'gam_' + gameId,
     };
-    expect(await authenticateGameGuest(token, jwk, address)).toEqual(claims);
+    expect(await authenticateGameGuest(token, jwk, address)).toEqual({
+      ...claims,
+      expiresAt: issuedAt + 60 * 60_000,
+    });
     vi.setSystemTime(issuedAt + 60 * 60_000);
     await expect(
       authenticateGameGuest(token, jwk, address),
     ).rejects.toMatchObject({ code: 'ERR_JWT_EXPIRED' });
     const renewed = await issueGuestToken(request(userId, cookie));
     const guest = decodeGameGuest(await renewed.json());
-    expect(await authenticateGameGuest(guest.token, jwk, address)).toEqual(
-      claims,
-    );
+    expect(await authenticateGameGuest(guest.token, jwk, address)).toEqual({
+      ...claims,
+      expiresAt: issuedAt + 120 * 60_000,
+    });
   });
 
   it('keeps a replacement guest out of the previous game', async () => {

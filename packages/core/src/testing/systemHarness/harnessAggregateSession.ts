@@ -51,7 +51,7 @@ export interface IHarnessAggregateSession<
       claims: Readonly<Record<string, unknown>>;
     };
     readonly contracts: CONTRACTS;
-    readonly access: Effect.Effect<boolean, IAnyError> | undefined;
+    readonly access: Effect.Effect<boolean, IAnyError>;
     readonly executor: IHarnessExecutor;
     readonly context: Context.Context<unknown>;
     pushIndex: number;
@@ -207,35 +207,32 @@ export const openHarnessAggregateSession = Effect.fn(
     return execution.outcome;
   });
 
-  let access;
-  if (actor.authentication.identity) {
-    if (
-      !actor.identityBindings ||
-      !isEqual(
-        pick(actor.identityBindings, Object.keys(contracts)),
-        actorClaims.identityBindings,
-      )
-    ) {
-      return yield* makeZerospinError('session-identity-binding-invalid');
-    }
-    access = requireUnexpired(actorClaims).pipe(
-      Effect.andThen(
-        authorizeActor({
-          release,
-          actor,
-          aggregateId,
-          readAggregateApi,
-          db: store.db,
-          facts: actorClaims,
-          provideLayer: provideReleaseLayer,
-        }),
-      ),
-      Effect.tap(() => requireUnexpired(actorClaims)),
-      Effect.map(result => result._tag === 'Authorized'),
-      Effect.provide(context),
-    );
+  if (
+    !actor.identityBindings ||
+    !isEqual(
+      pick(actor.identityBindings, Object.keys(contracts)),
+      actorClaims.identityBindings,
+    )
+  ) {
+    return yield* makeZerospinError('session-identity-binding-invalid');
   }
-  if (access && !(yield* access)) {
+  const access = requireUnexpired(actorClaims).pipe(
+    Effect.andThen(
+      authorizeActor({
+        release,
+        actor,
+        aggregateId,
+        readAggregateApi,
+        db: store.db,
+        facts: actorClaims,
+        provideLayer: provideReleaseLayer,
+      }),
+    ),
+    Effect.tap(() => requireUnexpired(actorClaims)),
+    Effect.map(result => result._tag === 'Authorized'),
+    Effect.provide(context),
+  );
+  if (!(yield* access)) {
     return yield* makeZerospinError('session-access-revoked');
   }
   const { initialize } = actor.session;
@@ -299,8 +296,7 @@ export function executeAggregateSessionCommand<
       payload,
       encodedClaims: binding.actorCommandFields.claims,
     });
-    const { access } = binding;
-    if (access && !(yield* access)) {
+    if (!(yield* binding.access)) {
       return yield* makeZerospinError('session-access-revoked');
     }
     const execution = yield* binding.executor.execute({

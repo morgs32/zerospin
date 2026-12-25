@@ -68,19 +68,36 @@ async function handle(request: Request, env: IAvatarEnvironment) {
   if (request.method === 'PUT') return uploadAvatar(request, api, env, id);
   return new Response(null, { status: 405 });
 }
+function callApi<A>(operation: Effect.Effect<A, { code: string }>) {
+  return Effect.runPromise(
+    operation.pipe(
+      Effect.catch(error =>
+        Effect.succeed(
+          new Response(
+            error.code === 'command-admission-uncertain'
+              ? 'Command status is unknown. Check the current avatar before trying again.'
+              : 'The avatar service is unavailable.',
+            { status: 503 },
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 async function readAvatar(
   api: ISystemApi,
   env: IAvatarEnvironment,
   id: `ast_${string}`,
 ) {
   const user = api.getAggregateApi(userAggregateV2, aggregateId);
-  const avatar = await Effect.runPromise(user.queries.currentAvatar({}));
+  const avatar = await callApi(user.queries.currentAvatar({}));
+  if (avatar instanceof Response) return avatar;
   if (avatar._tag === 'Failure') return new Response(null, { status: 503 });
   if (avatar.success !== id) return new Response(null, { status: 404 });
   const assets = api.getServiceApi(assetsV1);
-  const result = await Effect.runPromise(
-    assets.queries.findAsset({ assetId: id }),
-  );
+  const result = await callApi(assets.queries.findAsset({ assetId: id }));
+  if (result instanceof Response) return result;
   if (result._tag === 'Failure') return new Response(null, { status: 503 });
   const asset = result.success;
   if (!asset?.ready || asset.ownerAggregateId !== aggregateId) {
@@ -128,7 +145,8 @@ async function uploadAvatar(
     });
   }
   const user = api.getAggregateApi(userAggregateV2, aggregateId);
-  const exists = await Effect.runPromise(user.queries.userExists({}));
+  const exists = await callApi(user.queries.userExists({}));
+  if (exists instanceof Response) return exists;
   if (exists._tag === 'Failure') return new Response(null, { status: 503 });
   if (!exists.success) {
     return new Response('Open the username session first.', { status: 404 });
@@ -137,7 +155,7 @@ async function uploadAvatar(
   const sha256 = hex(digest);
   const objectKey = 'avatars/' + id;
   const assets = api.getServiceApi(assetsV1).actors.system();
-  const reservation = await Effect.runPromise(
+  const reservation = await callApi(
     assets.reserveAsset({
       assetId: id,
       ownerAggregateId: aggregateId,
@@ -147,6 +165,7 @@ async function uploadAvatar(
       sha256,
     }),
   );
+  if (reservation instanceof Response) return reservation;
   if (reservation.result._tag === 'Failure') {
     return new Response(reservation.result.failure.message, { status: 409 });
   }
@@ -168,13 +187,15 @@ async function uploadAvatar(
       });
     }
   }
-  const ready = await Effect.runPromise(assets.markAssetReady({ assetId: id }));
+  const ready = await callApi(assets.markAssetReady({ assetId: id }));
+  if (ready instanceof Response) return ready;
   if (ready.result._tag === 'Failure') {
     return new Response(ready.result.failure.message, { status: 503 });
   }
-  const selected = await Effect.runPromise(
+  const selected = await callApi(
     user.actors.system().setAvatar({ assetId: id }),
   );
+  if (selected instanceof Response) return selected;
   if (selected.result._tag === 'Failure') {
     return new Response(selected.result.failure.message, { status: 503 });
   }

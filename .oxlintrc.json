@@ -40,6 +40,7 @@
     {
       "files": [
         "examples/tic-tac-toe/tests/**/*.ts",
+        "examples/username/tests/**/*.ts",
         "packages/core/tests/**/*.ts",
         "packages/native/tests/**/*.ts",
         "packages/storybook/tests/**/*.ts"

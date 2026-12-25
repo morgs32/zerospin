@@ -28,7 +28,7 @@ export const human = makeActor({
       Effect.tryPromise({
         try: async () => {
           const { env } = await import('cloudflare:workers');
-          const { userId, instanceId } = await authenticateGameGuest(
+          const { userId, instanceId, expiresAt } = await authenticateGameGuest(
             credentials.token,
             JSON.parse(env.EXAMPLE_VERIFICATION_JWK),
             aggregateId,
@@ -36,6 +36,7 @@ export const human = makeActor({
           return {
             identity: { userId },
             claims: { instanceId },
+            expiresAt,
           };
         },
         catch: () => makeZerospinError('game-guest-unauthorized'),

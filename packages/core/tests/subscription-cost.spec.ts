@@ -618,7 +618,7 @@ describe('Subscription cost', () => {
               definition,
               contract,
               sessionId,
-              claims: { identity: { userId: 'member' }, identityBindings: {} },
+              claims: bound.claims,
               payload: { subject },
             });
             commands.push(command);

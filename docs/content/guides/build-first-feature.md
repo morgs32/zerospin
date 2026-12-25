@@ -111,7 +111,7 @@ Use the [full contract](https://github.com/morgs32/zerospin/blob/main/examples/t
 
 ## 4. Give the actor an identity and selected view
 
-The browser and the `human` Actor import `playerIdentity` from `src/playerIdentity.ts`. The backend verifies the guest token and returns `{ identity: { userId }, claims: { instanceId } }`. The Aggregate address is `<guest UUID>.<game UUID>`. The Actor’s `authorize` checks the guest against the address on both direct and Session calls.
+The browser and the `human` Actor import `playerIdentity` from `src/playerIdentity.ts`. The backend verifies the guest token and returns `{ identity: { userId }, claims: { instanceId }, expiresAt }`. It converts the verified JWT `exp` from seconds to milliseconds. At that deadline the Session needs fresh credentials to submit new commands or sync protected data. The Aggregate address is `<guest UUID>.<game UUID>`. The Actor’s `authorize` checks the guest against the address on both direct and Session calls.
 
 The Actor’s `createGame` and `playX` guards compare `payload.id` with `claims.instanceId`. The `savePosition` guard checks `payload.gameId`. These checks stay on the backend. The shared program reads the game row selected from the Aggregate address.
 

@@ -232,7 +232,6 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       });
     });
     return Object.freeze({
-      ...decodedProps,
       identity: Object.freeze(identity),
       identityBindings: bindings,
       aggregateName,

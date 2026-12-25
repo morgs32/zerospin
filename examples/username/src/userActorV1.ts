@@ -58,7 +58,7 @@ export const userActorV1 = makeActor({
         },
         catch: () => makeZerospinError('avatar-verification-key-invalid'),
       });
-      yield* Effect.tryPromise({
+      const { payload } = yield* Effect.tryPromise({
         try: () =>
           jwtVerify(credentials.token, key, {
             algorithms: ['ES256'],
@@ -69,7 +69,14 @@ export const userActorV1 = makeActor({
           }),
         catch: () => makeZerospinError('avatar-token-invalid'),
       });
-      return { identity: { userId }, claims: {} };
+      if (typeof payload.exp !== 'number') {
+        return yield* makeZerospinError('avatar-token-invalid');
+      }
+      return {
+        identity: { userId },
+        claims: {},
+        expiresAt: payload.exp * 1000,
+      };
     }),
   },
 

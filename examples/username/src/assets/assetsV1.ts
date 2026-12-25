@@ -1,5 +1,6 @@
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { assetsSystemActorV1 } from './assetsSystemActorV1';
@@ -15,15 +16,17 @@ export const assetsV1 = makeService({
     findAsset: {
       input: Schema.Struct({ assetId: assetV1.table.codec.fields.id }),
       execute: (db, { assetId }) =>
-        db.findFirst(assetV1, {
-          where: { id: { eq: assetId } },
-          columns: {
-            ready: true,
-            ownerAggregateId: true,
-            objectKey: true,
-            contentType: true,
-          },
-        }),
+        db
+          .findFirst(assetV1, {
+            where: { id: { eq: assetId } },
+            columns: {
+              ready: true,
+              ownerAggregateId: true,
+              objectKey: true,
+              contentType: true,
+            },
+          })
+          .pipe(Effect.map(asset => asset ?? null)),
     },
   },
   actors: {
