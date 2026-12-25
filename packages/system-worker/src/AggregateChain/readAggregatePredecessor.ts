@@ -11,16 +11,17 @@ import { readAggregateEnrollment } from './readAggregateEnrollment.js';
 /** Read the predecessor and inclusive replay watermark captured for a rebuild at enrollment. */
 export const readAggregatePredecessor = Effect.fn(
   'AggregateChain.readAggregatePredecessor',
-)(function* (
-  db: IDb,
-  aggregateName: string,
-  props: { aggregateVersion: number },
-  recoveryRegistry: IRecoveryRegistry,
-  activate: () => Promise<void>,
-) {
+)(function* (props: {
+  db: IDb;
+  aggregateName: string;
+  input: { aggregateVersion: number };
+  recoveryRegistry: IRecoveryRegistry;
+  activate: () => Promise<void>;
+}) {
+  const { db, aggregateName, input, recoveryRegistry, activate } = props;
   const { aggregateVersion } = yield* Schema.decodeUnknownEffect(
     Schema.Struct({ aggregateVersion: VersionSchema }),
-  )(props).pipe(
+  )(input).pipe(
     mapParseError({
       code: 'aggregate-predecessor-release-invalid',
       prefix: 'Invalid Aggregate predecessor request',

@@ -859,12 +859,12 @@ export class ServiceChain
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const { delivery, registered } = yield* prepareRecordedServiceDelivery(
-          this,
-          aggregateCommandProducer,
-          props,
-          this.#validateRecordedCommand,
-        );
+        const { delivery, registered } = yield* prepareRecordedServiceDelivery({
+          chain: this,
+          producer: aggregateCommandProducer,
+          input: props,
+          validateFresh: this.#validateRecordedCommand,
+        });
         return yield* admitRecordedServiceCommand(
           this.db,
           {
@@ -889,12 +889,12 @@ export class ServiceChain
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const { delivery, registered } = yield* prepareRecordedServiceDelivery(
-          this,
-          serviceCommandProducer,
-          props,
-          this.#validateRecordedCommand,
-        );
+        const { delivery, registered } = yield* prepareRecordedServiceDelivery({
+          chain: this,
+          producer: serviceCommandProducer,
+          input: props,
+          validateFresh: this.#validateRecordedCommand,
+        });
         return yield* admitRecordedServiceCommand(
           this.db,
           {

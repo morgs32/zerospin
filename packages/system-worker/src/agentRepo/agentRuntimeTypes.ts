@@ -10,7 +10,7 @@ import type {
 import type { aggregateAgentRepoDbConfig } from '../AggregateAgentRepo/aggregateAgentRepoDbConfig.js';
 import type { serviceAgentRepoDbConfig } from '../ServiceAgentRepo/serviceAgentRepoDbConfig.js';
 
-const ExpectedAgentInstallation = Schema.NullOr(
+export const ExpectedAgentInstallation = Schema.NullOr(
   Schema.Union([
     Schema.Struct({
       agentVersion: VersionSchema,

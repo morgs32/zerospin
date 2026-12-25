@@ -18,11 +18,7 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { RepoTypeSchema } from '@zerospin/core/system/RepoTypeSchema';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
-import type {
-  IRepoRegistration,
-  IRepoType,
-  ISystemSpec,
-} from '@zerospin/core/system/types';
+import type { IRepoType, ISystemSpec } from '@zerospin/core/system/types';
 import {
   makeZerospinError,
   mapParseError,
@@ -36,7 +32,7 @@ import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import type { IExpectedAgentInstallation } from '../agentRepo/agentRuntimeTypes.js';
+import { ExpectedAgentInstallation } from '../agentRepo/agentRuntimeTypes.js';
 import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import type { IHostedDeploymentAttempt } from '../hostedDeploymentAttempt.js';
 import { preflightRepoStorage } from '../makeMigratableDORepo/initializeMigratableSchema.js';
@@ -162,6 +158,7 @@ const repoRegistration = Schema.Struct({
     tableNames: Schema.Array(Schema.String),
   }),
   systemSpecHash: OwnerReleaseIdentitySchema.fields.specHash,
+  agentInstallation: Schema.optionalKey(ExpectedAgentInstallation),
 });
 const acceptedSystemSpecSelection = Schema.Union([
   Schema.Undefined,
@@ -754,9 +751,12 @@ export class SystemRepo extends SystemRepoBase {
   #activateReleaseUse = Effect.fn('SystemRepo.activateReleaseUse')(
     function* (
       this: SystemRepo,
-      hosted: IHostedReadIdentity | undefined,
-      registration: IReleaseUseRegistration,
+      props: {
+        hosted: IHostedReadIdentity | undefined;
+        registration: IReleaseUseRegistration;
+      },
     ) {
+      const { hosted, registration } = props;
       if (hosted === undefined) return yield* Effect.promise(this.activate);
       if (
         !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
@@ -803,7 +803,7 @@ export class SystemRepo extends SystemRepoBase {
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
-        yield* this.#activateReleaseUse(hosted, registration);
+        yield* this.#activateReleaseUse({ hosted, registration });
         const { storage } = this.ctx;
         return yield* storage.transactionSync(() => {
           if (isReleaseRetired(storage.kv, registration.release)) {
@@ -836,7 +836,7 @@ export class SystemRepo extends SystemRepoBase {
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
-        yield* this.#activateReleaseUse(hosted, registration);
+        yield* this.#activateReleaseUse({ hosted, registration });
         this.ctx.storage.transactionSync(() => {
           this.ctx.storage.kv.delete(releaseUseKey(registration));
         });
@@ -1187,17 +1187,13 @@ export class SystemRepo extends SystemRepoBase {
     }
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
-        registerHostedRepo(
-          this.db,
-          this.ctx.storage.kv,
-          this.activate,
-          this.key.systemId,
-          {
-            scope,
-            registration,
-            versionId,
-          },
-        ),
+        registerHostedRepo({
+          db: this.db,
+          kv: this.ctx.storage.kv,
+          activate: this.activate,
+          systemId: this.key.systemId,
+          input: { scope, registration, versionId },
+        }),
       ),
     );
   }
@@ -1215,9 +1211,11 @@ export class SystemRepo extends SystemRepoBase {
     }
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
-        getHostedSystemSpec(this.db, this.ctx.storage.kv, this.activate, {
-          scope,
-          versionId,
+        getHostedSystemSpec({
+          db: this.db,
+          kv: this.ctx.storage.kv,
+          activate: this.activate,
+          input: { scope, versionId },
         }),
       ),
     );
@@ -1238,15 +1236,13 @@ export class SystemRepo extends SystemRepoBase {
    *
    * 1. Run the bound domain operation.
    */
-  async registerRepo(props: {
-    registration: IRepoRegistration;
-    systemSpecHash: string;
-    agentInstallation?: IExpectedAgentInstallation;
-  }) {
+  async registerRepo(props: typeof repoRegistration.Type) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const { registration, systemSpecHash } =
-          yield* Schema.decodeUnknownEffect(repoRegistration)(props).pipe(
+        const { registration, systemSpecHash, agentInstallation } =
+          yield* Schema.decodeUnknownEffect(repoRegistration)(props, {
+            onExcessProperty: 'error',
+          }).pipe(
             mapParseError({
               code: 'system-spec-invalid',
               prefix: 'Invalid Repo registration',
@@ -1285,9 +1281,9 @@ export class SystemRepo extends SystemRepoBase {
                     ),
                   );
           const selected = select(serving);
-          if (!isEqual(props.agentInstallation, selected)) {
+          if (!isEqual(agentInstallation, selected)) {
             // A removed Node can cold-start its last accepted executable solely to stop.
-            if (selected === null && props.agentInstallation) {
+            if (selected === null && agentInstallation) {
               const { retained } = yield* readAcceptedSystemSpecs(this.db);
               const compiled = retained.find(
                 spec => spec.hash === systemSpecHash,
@@ -1297,8 +1293,8 @@ export class SystemRepo extends SystemRepoBase {
               );
               if (
                 compiled &&
-                isEqual(select(compiled), props.agentInstallation) &&
-                props.agentInstallation.agentVersion === latest
+                isEqual(select(compiled), agentInstallation) &&
+                agentInstallation.agentVersion === latest
               ) {
                 return latest;
               }

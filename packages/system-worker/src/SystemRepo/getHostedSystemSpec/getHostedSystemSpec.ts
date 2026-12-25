@@ -14,12 +14,13 @@ import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 export const getHostedSystemSpec = Effect.fn('SystemRepo.getHostedSystemSpec')(
-  function* (
-    db: IDb<typeof systemRepoDbConfig>,
-    kv: DurableObjectStorage['kv'],
-    activate: () => Promise<void>,
-    input: { scope: unknown; versionId: unknown },
-  ) {
+  function* (props: {
+    db: IDb<typeof systemRepoDbConfig>;
+    kv: DurableObjectStorage['kv'];
+    activate: () => Promise<void>;
+    input: { scope: unknown; versionId: unknown };
+  }) {
+    const { db, kv, activate, input } = props;
     const { scope, versionId } = yield* Schema.decodeUnknownEffect(
       HostedReleaseRequestSchema,
     )(input, {
