@@ -578,13 +578,13 @@ export class AggregateChain
     >
   > {
     return runWorkerPromise(
-      readAggregatePredecessor(
-        this.db,
-        this.key.aggregateName,
-        props,
-        this.recoveryRegistry,
-        this.activate,
-      ).pipe(makeWorkerRpcEnvelope),
+      readAggregatePredecessor({
+        db: this.db,
+        aggregateName: this.key.aggregateName,
+        input: props,
+        recoveryRegistry: this.recoveryRegistry,
+        activate: this.activate,
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -736,13 +736,13 @@ export class AggregateChain
       Effect.gen({ self: this }, function* () {
         // 1 — The watermark can include commands still awaiting execution. A
         // later admission cannot extend this bounded wait.
-        const point = yield* readAggregatePredecessor(
-          this.db,
-          this.key.aggregateName,
-          props,
-          this.recoveryRegistry,
-          this.activate,
-        );
+        const point = yield* readAggregatePredecessor({
+          db: this.db,
+          aggregateName: this.key.aggregateName,
+          input: props,
+          recoveryRegistry: this.recoveryRegistry,
+          activate: this.activate,
+        });
         if (point.aggregateIndex === 0) return;
         yield* executeCommandsThrough({
           db: this.db,

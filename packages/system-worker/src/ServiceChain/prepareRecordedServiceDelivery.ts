@@ -14,23 +14,24 @@ import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
 export const prepareRecordedServiceDelivery = Effect.fn(
   'ServiceChain.prepareRecordedServiceDelivery',
-)(function* <SOURCE extends { systemId: string }, E, R>(
+)(function* <SOURCE extends { systemId: string }, E, R>(props: {
   chain: {
     db: IDb<typeof serviceChainDbConfig>;
     key: { systemId: string };
     activate: () => Promise<void>;
-  },
+  };
   producer: {
     schema: Schema.Codec<SOURCE>;
     address: (source: SOURCE) => string;
-  },
-  input: unknown,
+  };
+  input: unknown;
   validateFresh: (
     command: typeof RecordedServiceInputSchema.Type,
     source: string,
     position: typeof deliveryPositionSchema.Type,
-  ) => Effect.Effect<ISystemSpec, E, R>,
-) {
+  ) => Effect.Effect<ISystemSpec, E, R>;
+}) {
+  const { chain, producer, input, validateFresh } = props;
   const {
     source,
     position,

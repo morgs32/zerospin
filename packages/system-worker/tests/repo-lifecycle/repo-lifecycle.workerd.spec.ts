@@ -2903,17 +2903,30 @@ it('rejects malformed catalog requests before activating a cold SystemRepo', asy
     _tag: 'Failure',
     failure: { code: 'service-build-input-invalid' },
   });
-  expect(
-    (
-      await repo.registerRepo({
-        registration,
-        systemSpecHash: 'malformed',
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'system-spec-invalid' },
-  });
+  const malformedRegistrations = [
+    { reason: 'malformed SystemSpec hash', systemSpecHash: 'malformed' },
+    {
+      reason: 'invalid Agent version',
+      systemSpecHash: catalogSpec.hash,
+      agentInstallation: { agentVersion: 0, serviceVersion: 1 },
+    },
+    {
+      reason: 'ambiguous Agent owner',
+      systemSpecHash: catalogSpec.hash,
+      agentInstallation: {
+        agentVersion: 1,
+        serviceVersion: 1,
+        aggregateVersion: 1,
+      },
+    },
+  ];
+  for (const { reason, ...input } of malformedRegistrations) {
+    const reply = await repo.registerRepo({ registration, ...input });
+    expect(reply.result, reason).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-invalid' },
+    });
+  }
   await runInDurableObject(repo, async instance => {
     const missing = await instance.getRepoTableRows({ tableName: 'missing' });
     expect(missing.result).toMatchObject({
