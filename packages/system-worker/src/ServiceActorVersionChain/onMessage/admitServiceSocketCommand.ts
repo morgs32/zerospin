@@ -56,7 +56,7 @@ export const admitServiceSocketCommand = Effect.fn(
       command.actorName !== key.actorName ||
       command.actorVersion !== key.actorVersion ||
       sessionName !== state.sessionName ||
-      !isEqual(command.claims, state.claims) ||
+      !isEqual(command.claims.identity, state.claims.identity) ||
       command.serviceName !== key.serviceName ||
       command.serviceVersion !== key.serviceVersion ||
       !Object.hasOwn(contractVersions, command.commandName) ||
@@ -66,7 +66,9 @@ export const admitServiceSocketCommand = Effect.fn(
     }
     const chain = yield* getServiceChain({ key });
     const acknowledgements = yield* Effect.promise(() =>
-      chain.admitFromServiceNode({ commands: [command] }),
+      chain.admitFromServiceNode({
+        commands: [{ ...command, claims: state.claims }],
+      }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     const acknowledgement = acknowledgements[0];
     if (acknowledgements.length !== 1 || acknowledgement === undefined) {

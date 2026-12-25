@@ -42,12 +42,15 @@ const reservation = await Effect.runPromise(
     });
     yield* harness.push({
       id: 'cmd_reserve_one',
-      kind: 'system',
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: promotionServiceReleaseV1.actors.system.version,
+      origin: 'system',
       serviceName: promotionServiceReleaseV1.name,
       serviceVersion: promotionServiceReleaseV1.version,
       commandName: 'reservePromotion',
       contractVersion:
-        promotionServiceReleaseV1.system.reservePromotion.version,
+        promotionServiceReleaseV1.actors.system.contracts.reservePromotion.version,
       payload: {
         id: 'prv_one',
         aggregateId: 'user_one',
@@ -81,7 +84,7 @@ command and external operations become runnable only after the model transaction
 commits. Supply a stable `id` for the occurrence. These local executions do not
 retain Chain history or prove distributed admission and duplicate recovery.
 
-A System command requires an exact `release.system` grant. Actor commands
+A System command requires an exact `release.actors.system.contracts` grant. Session commands
 carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` and
 `pushIndex`. The harness validates the Actor grant, runs owner guards and
 scopes reads to the Actor’s selected rows and exposed columns. Exercise
@@ -226,7 +229,7 @@ Use the optional `layer` factory to replace a provider, as in the
 [payment decline and uncertainty tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/promotion-checkout.spec.ts).
 The factory receives `executeServiceQuery` and
 `executeServiceCommand(release, { contractName, payload })`. The command method accepts only the exact registered
-release's `system` grants and returns
+release’s `actors.system.contracts` grants and returns
 `outcome: { result: Success | Failure, finalizedAt }` directly; business Failure
 remains outcome data. It uses the same typed preparation as the administrative
 SystemApi. These are local execution results, without retained Chain history. The provider request and

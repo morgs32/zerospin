@@ -49,7 +49,7 @@ const key = {
   actorVersion: 1,
   userId: 'rsv_selected',
 };
-const claims = { userId: 'rsv_selected', role: 'reader' };
+const claims = { identity: { userId: key.userId }, claims: { role: 'reader' } };
 const actor = system.services.reservations.releases[1].actors.capabilityViewer;
 const lock = makeServiceSessionLock({
   identity: actor.authentication.identity,
@@ -454,12 +454,16 @@ it.each([
     mismatch,
   ],
   ['session name', { sessionName: 'other' }, mismatch],
-  ['user', { claims: { ...claims, userId: 'other' } }, mismatch],
-  ['extra claim', { claims: { ...claims, extra: true } }, invalidClaims],
-  ['missing role', { claims: { userId: key.userId } }, invalidClaims],
+  ['user', { claims: { ...claims, identity: { userId: 'other' } } }, mismatch],
+  [
+    'extra claim',
+    { claims: { ...claims, claims: { ...claims.claims, extra: true } } },
+    invalidClaims,
+  ],
+  ['missing role', { claims: { ...claims, claims: {} } }, invalidClaims],
   [
     'extra lock field',
-    { serviceSessionLock: { ...lock, serviceName: 'other' } },
+    { serviceSessionLock: { ...lock, extra: true } },
     'service-session-lock-encode-failed',
   ],
   [
@@ -1012,7 +1016,10 @@ it('archives complete private publications through lost replies and rollover whi
       ).result,
     ).toEqual({ _tag: 'Success', success });
   }
-  const changed = { ...archiveOwner, claims: { ...claims, role: 'changed' } };
+  const changed = {
+    ...archiveOwner,
+    claims: { ...claims, claims: { role: 'changed' } },
+  };
   expect(
     (
       await chain.getResolvedThrough({
@@ -1136,7 +1143,10 @@ it('bounds pending Actor publications before resource changes and drains them be
         reservationId: 'rsv_selected',
         expiresAt: serviceIndex,
       }),
-      kind: 'system',
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
       outcome,
       dispositionChainHash,
       operations: [

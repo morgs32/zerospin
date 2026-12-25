@@ -162,7 +162,6 @@ export const authorizeAggregateSession = Effect.fn(
         aggregateId,
         aggregateName,
         aggregateVersion,
-        kind: 'system',
       },
     }).pipe(
       Effect.tapError(error =>

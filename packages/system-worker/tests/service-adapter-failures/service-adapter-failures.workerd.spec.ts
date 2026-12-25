@@ -64,7 +64,10 @@ const reservationInput = {
 } as const;
 const command = {
   id: 'cmd_replay',
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   commandName: 'createReservation',
   contractVersion: 1,
   payload: JSON.stringify(reservationInput),
@@ -78,9 +81,10 @@ const command = {
 } as const satisfies IServiceCommandOccurrence;
 const actor = {
   kind: 'actor',
+  origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { userId: 'one', department: 'billing' },
+  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
   nodeId: 'node_replay',
   sessionName: 'operator',
   pushIndex: 1,
@@ -109,7 +113,17 @@ const program = {
 it.each([
   ['missing local contract', work, unsupportedContract],
   ['missing local Actor grant', actor, unsupportedContract],
-  ['disconnected lineage', observation, unsupportedContract],
+  [
+    'disconnected lineage',
+    {
+      ...observation,
+      kind: 'continuation',
+      origin: 'external',
+      branch: 'onSuccess',
+      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+    },
+    unsupportedContract,
+  ],
   ['guard', guard, { ...createRefused, message: 'Guard refused replay' }],
   [
     'program',
@@ -186,7 +200,10 @@ const invalidActor = 'actor-version-unsupported';
 const invalidClaims = 'service-command-claims-invalid';
 const invalidPrepared = 'service-replay-prepared-input-invalid';
 const forged = { ...prepared, actorClaims: actor.claims };
-const claims = { ...actor, claims: { ...actor.claims, userId: 42 } };
+const claims = {
+  ...actor,
+  claims: { ...actor.claims, identity: { userId: 42 } },
+};
 const excess = { ...actor, claims: { ...actor.claims, extra: true } };
 const external = { commandName: 'recordReservationWork' };
 
@@ -203,7 +220,13 @@ it.each([
   ['external contract', external, 'external-contract-kind-mismatch'],
   [
     'missing mapper failure',
-    { payload: null },
+    {
+      kind: 'continuation',
+      origin: 'external',
+      branch: 'onSuccess',
+      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+      payload: null,
+    },
     'service-command-payload-failure-missing',
   ],
   ['Actor name', { ...actor, actorName: 'auditor' }, invalidActor],

@@ -40,7 +40,11 @@ const admitCommandContinuationTx = makeTx(
   if (continuation !== null) {
     const { failure, ...input } = continuation;
     const aggregateVersion = delivery.command.continuation?.ownerVersion;
-    if (aggregateVersion === undefined) {
+    if (
+      aggregateVersion === undefined ||
+      !delivery.command.continuation ||
+      !delivery.destinationOutcome
+    ) {
       return yield* makeZerospinError('command-continuation-unregistered');
     }
     const command = {
@@ -48,7 +52,15 @@ const admitCommandContinuationTx = makeTx(
       aggregateName: key.aggregateName,
       aggregateId: key.aggregateId,
       aggregateVersion,
-      kind: 'system' as const,
+      kind: 'continuation' as const,
+      origin: 'command' as const,
+      branch:
+        delivery.destinationOutcome.result._tag === 'Success'
+          ? ('onSuccess' as const)
+          : ('onFailure' as const),
+      declaration: delivery.command.continuation.declaration,
+      sourceIndex: delivery.sourceIndex,
+      operationIndex: delivery.operationIndex,
     };
     yield* appendAggregateCommand(tx, command, failure);
   }

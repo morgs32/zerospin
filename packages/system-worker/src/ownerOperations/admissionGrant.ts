@@ -10,6 +10,7 @@ import type {
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeEffectSchema } from '@zerospin/shapes';
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -57,14 +58,19 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     let grant;
     if (command.kind === 'actor') {
       const actorVersion = release.actors[command.actorName];
+      const actor =
+        owner.actorVersions[command.actorName]?.[command.actorVersion];
+      const authenticated =
+        command.origin === 'session' || command.origin === 'direct';
       if (
-        command.actorName !== 'system' &&
-        actorVersion === command.actorVersion
+        actorVersion === command.actorVersion &&
+        actor?.version === actorVersion &&
+        actor.name === command.actorName &&
+        authenticated === (actor.authentication !== undefined) &&
+        authenticated === (command.actorName !== 'system') &&
+        (command.origin !== 'session' || actor.session !== undefined)
       ) {
-        grant =
-          owner.actorVersions[command.actorName]?.[actorVersion]?.contracts[
-            command.commandName
-          ];
+        grant = actor.contracts[command.commandName];
       }
     } else if (command.kind === 'agent') {
       const agent =
@@ -74,17 +80,12 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         : systemSpec.serviceAgents[command.serviceName]?.[command.agentName];
       if (
         installed?.agentVersion === command.agentVersion &&
+        ('aggregateVersion' in installed
+          ? installed.aggregateVersion
+          : installed.serviceVersion) === version &&
         agent?.ownerReleaseVersion === version
       ) {
         grant = agent.commandSchedules[command.commandName]?.contractVersion;
-      }
-    } else {
-      const systemVersion = release.actors.system;
-      if (systemVersion !== undefined) {
-        grant =
-          owner.actorVersions.system?.[systemVersion]?.contracts[
-            command.commandName
-          ];
       }
     }
     if (
@@ -92,7 +93,7 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
       contract.version !== command.contractVersion ||
       !matchesAgentInvocation(command, contract.agentResource) ||
       contract.external !== undefined ||
-      (command.kind !== 'actor' && contract.claimsJsonSchema !== null)
+      (!('claims' in command) && contract.claimsJsonSchema !== null)
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
@@ -106,6 +107,14 @@ export const checkAdmissionGrant = Effect.fn('checkAdmissionGrant')(function* (
 ) {
   const { command } = props;
   const contract = yield* resolveAdmissionGrant(props);
+  // Remote validation and recovery arming can both cross the deadline.
+  if (
+    'claims' in command &&
+    typeof command.claims.expiresAt === 'number' &&
+    command.claims.expiresAt <= (yield* Clock.currentTimeMillis)
+  ) {
+    return yield* makeZerospinError('session-access-expired');
+  }
   if (contract.agentResource !== undefined) {
     const payload = makeEffectSchema(
       agentContractPayload(contract.agentResource),

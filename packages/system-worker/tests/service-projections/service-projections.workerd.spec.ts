@@ -48,7 +48,6 @@ const actorKey = {
   userId: 'one',
 };
 const createReservation = {
-  kind: 'system',
   serviceName: release.serviceName,
   serviceVersion: 1,
   commandName: 'createReservation',

@@ -2,51 +2,51 @@ import type { IExternalOperationPosition } from '@zerospin/core/contracts/Comman
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import * as Effect from 'effect/Effect';
 
+import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
 import {
   awaitInvocationDelivery,
   evaluateForegroundCommand,
 } from '../../externalOperations/evaluateForegroundCommand.js';
 import { externalOperationAt } from '../../externalOperations/externalOperationAt.js';
-import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import {
   readAdmittedExternalContinuation,
-  type IServiceContinuationHistory,
+  type IAggregateContinuationHistory,
 } from '../admitExternalContinuation.js';
+import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
 import { executeCommandsThrough } from '../executeCommandsThrough/executeCommandsThrough.js';
-import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
-import type { IServiceCommandOccurrence } from '../types.js';
+import type { IAdmittedAggregateCommand } from '../types.js';
 
 type ICommandPosition = Pick<
-  IServiceCommandOccurrence,
-  'serviceIndex' | 'serviceVersion'
+  IAdmittedAggregateCommand,
+  'aggregateIndex' | 'aggregateVersion'
 >;
 
-export const executeDirectSystemCommand = Effect.fn(
-  'ServiceChain.executeDirectSystemCommand',
+export const executeDirectCommand = Effect.fn(
+  'AggregateChain.executeDirectCommand',
 )(function* <E, R>(
-  props: IServiceContinuationHistory<E, R> & {
+  props: IAggregateContinuationHistory<E, R> & {
     admission: Effect.Effect<ICommandPosition, E, R>;
     callerLifetime?: ReadableStream<Uint8Array> | undefined;
-    executeCommandOutbox: Parameters<
+    finalizeCommandOutbox: Parameters<
       typeof executeCommandsThrough
-    >[0]['executeCommandOutbox'];
+    >[0]['finalizeCommandOutbox'];
   },
 ) {
   const command = yield* props.admission;
   const evaluate = Effect.fn(function* ({
-    serviceIndex,
-    serviceVersion,
+    aggregateIndex,
+    aggregateVersion,
   }: ICommandPosition) {
     yield* executeCommandsThrough({
       db: props.db,
-      serviceIndex,
-      executeCommandOutbox: props.executeCommandOutbox,
+      aggregateIndex,
+      finalizeCommandOutbox: props.finalizeCommandOutbox,
     });
-    const repo = yield* getServiceVersionRepo({
-      key: { ...props.key, serviceVersion },
+    const repo = yield* getAggregateVersionRepo({
+      key: { ...props.key, aggregateVersion },
     });
     return yield* Effect.promise(() =>
-      repo.awaitEvaluatedCommand({ serviceIndex }),
+      repo.awaitEvaluatedCommand({ aggregateIndex }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
   });
   const settle = Effect.fn(function* (
@@ -54,9 +54,9 @@ export const executeDirectSystemCommand = Effect.fn(
     parent: ICommandPosition,
   ) {
     const { externalOperationOutbox, pendingExternalOperations } =
-      serviceChainDbConfig.schema;
-    const repo = yield* getServiceVersionRepo({
-      key: { ...props.key, serviceVersion: parent.serviceVersion },
+      aggregateChainDbConfig.schema;
+    const repo = yield* getAggregateVersionRepo({
+      key: { ...props.key, aggregateVersion: parent.aggregateVersion },
     });
     const submission = yield* awaitInvocationDelivery(
       () => {
@@ -80,7 +80,7 @@ export const executeDirectSystemCommand = Effect.fn(
     return yield* readAdmittedExternalContinuation(
       props,
       position,
-      parent.serviceIndex,
+      parent.aggregateIndex,
       submission,
     );
   });

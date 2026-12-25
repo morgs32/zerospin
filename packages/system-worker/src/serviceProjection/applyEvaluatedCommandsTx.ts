@@ -37,6 +37,7 @@ export const applyEvaluatedCommandsTx = makeTx(
         const { kind } = command;
         const ownsResolution =
           kind === 'actor' &&
+          command.origin === 'session' &&
           command.serviceVersion === key.serviceVersion &&
           command.actorName === key.actorName &&
           command.actorVersion === key.actorVersion &&

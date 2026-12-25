@@ -1,7 +1,8 @@
 import {
-  DirectSystemAggregateCommandSchema,
-  DirectSystemServiceCommandSchema,
+  continuationFields,
   ExternalOperationPositionSchema,
+  RecordedAggregateInputSchema,
+  RecordedServiceInputSchema,
   type IExternalOperationPosition,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
@@ -35,7 +36,9 @@ export const ServiceExternalContinuationSchema = Schema.Struct({
   parentServiceIndex: PositiveIndex,
   ...ExternalOperationPositionSchema.fields,
   command: Schema.Struct({
-    ...DirectSystemServiceCommandSchema.fields,
+    ...RecordedServiceInputSchema.fields,
+    ...continuationFields,
+    origin: Schema.Literal('external'),
     payload: Schema.NullOr(Schema.String),
   }),
   failure: Schema.NullOr(PublicFailureSchema),
@@ -44,7 +47,9 @@ export const AggregateExternalContinuationSchema = Schema.Struct({
   parentAggregateIndex: PositiveIndex,
   ...ExternalOperationPositionSchema.fields,
   command: Schema.Struct({
-    ...DirectSystemAggregateCommandSchema.fields,
+    ...RecordedAggregateInputSchema.fields,
+    ...continuationFields,
+    origin: Schema.Literal('external'),
     payload: Schema.NullOr(Schema.String),
   }),
   failure: Schema.NullOr(PublicFailureSchema),

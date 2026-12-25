@@ -41,7 +41,10 @@ it('rejects the first Aggregate read and admission when retirement commits befor
   );
   const command = {
     ...release,
-    kind: 'system',
+    kind: 'actor',
+    actorName: 'system',
+    actorVersion: 1,
+    origin: 'system',
     aggregateId,
     commandName: 'observeTime',
     contractVersion: 1,
@@ -60,7 +63,7 @@ it('rejects the first Aggregate read and admission when retirement commits befor
       await grant.promise;
       return register.call(this, registration);
     });
-  const admission = chain.admitDirectSystemCommand({ command });
+  const admission = chain.admitDirectCommand({ command });
   const read = repo.executeAggregateQuery(query);
   const retired = { _tag: 'Success', success: { release, status: 'retired' } };
   try {
@@ -85,8 +88,13 @@ it('rejects the first Aggregate read and admission when retirement commits befor
   expect(await read).toMatchObject({ result: rejection });
   expect(
     (
-      await chain.admitDirectSystemCommand({
-        command: { ...command, aggregateVersion: 2, contractVersion: 2 },
+      await chain.admitDirectCommand({
+        command: {
+          ...command,
+          aggregateVersion: 2,
+          actorVersion: 2,
+          contractVersion: 2,
+        },
       })
     ).result,
   ).toMatchObject({ _tag: 'Success', success: { aggregateIndex: 1 } });

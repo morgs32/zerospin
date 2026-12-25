@@ -33,12 +33,15 @@ it('holds the emitting release through frozen command delivery after parent comp
     .mockRejectedValue(new Error('Reservations admission is unavailable'));
   const command = {
     ...dispatcher,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 2,
+    origin: 'system' as const,
     commandName: 'dispatchReservation',
     contractVersion: 1,
     payload,
   };
-  const { result: parent } = await source.admitDirectSystemCommand({ command });
+  const { result: parent } = await source.admitDirectCommand({ command });
   if (parent._tag !== 'Success') expect.fail(JSON.stringify(parent));
   expect(parent.success.serviceIndex).toBe(1);
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
@@ -66,7 +69,6 @@ it('holds the emitting release through frozen command delivery after parent comp
     ...reservations,
     commandName: 'createReservation',
     contractVersion: 1,
-    kind: 'system',
     payload,
   };
   expect(JSON.parse(deliveries[0]!.command)).toEqual({

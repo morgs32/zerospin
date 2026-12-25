@@ -53,7 +53,10 @@ it.effect.each([1, 2])(
       const parent = db.transaction(tx =>
         Effect.runSync(
           appendAggregateCommand(tx, {
-            kind: 'system',
+            kind: 'actor',
+            origin: 'system',
+            actorName: 'system',
+            actorVersion: 1,
             aggregateName: source.aggregateName,
             aggregateId: source.aggregateId,
             aggregateVersion: sourceVersion,
@@ -82,7 +85,6 @@ it.effect.each([1, 2])(
                 command: {
                   type: 'aggregate',
                   command: {
-                    kind: 'system',
                     aggregateName: 'account',
                     contractVersion: 1,
                     payload: '{}',

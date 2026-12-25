@@ -482,7 +482,10 @@ const fixturePlacements: Readonly<
     runner: lifecycleService.release,
   },
   'service-command-admission': {
-    releases: [sharedReservationsV1],
+    releases: [
+      sharedReservationsV1,
+      serviceRelease('audit', 1, 'auditV1.ts', 'auditV1'),
+    ],
     runner: 'system',
   },
   'retained-command-admission': {

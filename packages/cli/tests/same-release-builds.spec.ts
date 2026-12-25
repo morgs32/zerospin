@@ -637,13 +637,16 @@ it('retains a live Service build for in-flight work while queued work starts on 
     expect(accepted.result.success).toBe(first);
     const bookings = await chain();
     const book = {
-      kind: 'system',
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
       ...service,
       commandName: 'Book',
       contractVersion: 1,
     };
     const stay = { checkIn: 1000, nights: 2 };
-    const alice = await bookings.admitDirectSystemCommand({
+    const alice = await bookings.admitDirectCommand({
       command: {
         ...book,
         payload: JSON.stringify({ ...stay, reservationId: 'rsv_alice' }),
@@ -657,7 +660,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
     expect(await rows()).toMatchObject([{ ...aliceRow, mappedBy: 'pending' }]);
     const queue = ['rsv_staging', 'rsv_rollback', 'rsv_bob'];
     for (const [index, reservationId] of queue.entries()) {
-      const { result } = await bookings.admitDirectSystemCommand({
+      const { result } = await bookings.admitDirectCommand({
         command: {
           ...book,
           payload: JSON.stringify({ ...stay, reservationId }),

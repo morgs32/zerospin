@@ -23,9 +23,12 @@ export const operatorV1 = makeActor({
     credentialsSchema: Schema.Struct({ passcode: Schema.NumberFromString }),
     claimsSchema: Schema.Struct({ department: Schema.String }),
     authenticate: ({ credentials }) =>
-      credentials.passcode === 2468
+      credentials.passcode === 2468 || credentials.passcode === 2469
         ? Effect.succeed({
-            identity: { userId: 'service reader' },
+            identity: {
+              userId:
+                credentials.passcode === 2469 ? 'refused' : 'service reader',
+            },
             claims: { department: 'finance' },
           })
         : Effect.fail(makeZerospinError('fixture-passcode-invalid')),

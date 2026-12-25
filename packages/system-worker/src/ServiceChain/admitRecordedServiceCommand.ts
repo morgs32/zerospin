@@ -1,4 +1,4 @@
-import type { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { RecordedServiceInputSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -12,6 +12,7 @@ import {
 } from '../commandOperations/recordedCommandProducer.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
+import { recordedAuthority } from '../ownerOperations/validateReleaseAdmission.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import { readServiceCommand } from './readServiceCommand.js';
@@ -24,7 +25,7 @@ type IRecordedDelivery = {
   key: IServiceKey;
   source: string;
   position: IRecordedPosition;
-  command: typeof DirectSystemServiceCommandSchema.Type;
+  command: typeof RecordedServiceInputSchema.Type;
 };
 
 /** Recheck progress after remote validation, then advance the checkpoint with admission. */
@@ -43,8 +44,18 @@ const admitRecordedCommandTx = makeTx('ServiceChain.admitRecordedCommandTx')(
     if (!registered) {
       return yield* makeZerospinError('command-admission-contract-unavailable');
     }
-    yield* checkAdmissionGrant({ command, systemSpec: registered });
-    const admitted = yield* appendServiceCommand(tx, command);
+    const recorded = {
+      ...command,
+      source,
+      ...position,
+      origin: 'recorded' as const,
+    };
+    const input = {
+      ...recorded,
+      ...(yield* recordedAuthority({ command: recorded, registered })),
+    };
+    yield* checkAdmissionGrant({ command: input, systemSpec: registered });
+    const admitted = yield* appendServiceCommand(tx, input);
     const destinationIndex = admitted.serviceIndex;
     writeRecordedPosition(tx, source, position, destinationIndex);
     return { destinationIndex, id: admitted.id };
@@ -76,7 +87,11 @@ export const admitRecordedServiceCommand = Effect.fn(
     return yield* makeZerospinError('service-admitted-history-missing');
   }
   if (
-    retained.kind !== 'system' ||
+    retained.kind !== 'actor' ||
+    retained.origin !== 'recorded' ||
+    retained.source !== source ||
+    retained.sourceIndex !== position.sourceIndex ||
+    retained.operationIndex !== position.operationIndex ||
     retained.serviceName !== command.serviceName ||
     retained.serviceVersion !== command.serviceVersion ||
     retained.commandName !== command.commandName ||

@@ -1,3 +1,4 @@
+import type { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -6,20 +7,22 @@ import { isEqual } from 'es-toolkit';
 
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
+export interface IServiceNodeRegistration {
+  nodeId: string;
+  serviceVersion: number;
+  sessionName: string;
+  actorName: string;
+  actorVersion: number;
+  claims: typeof ActorFactsSchema.Type;
+  create: boolean;
+}
+
 /** Register a fresh producer or verify an existing producer without advancing it. */
 export const registerServiceNodeTx = makeTx(
   'ServiceChain.registerServiceNodeTx',
 )(function* (
   tx: ITx<typeof serviceChainDbConfig>,
-  props: {
-    nodeId: string;
-    serviceVersion: number;
-    sessionName: string;
-    actorName: string;
-    actorVersion: number;
-    claims: Readonly<Record<string, unknown>>;
-    create: boolean;
-  },
+  props: IServiceNodeRegistration,
 ) {
   const {
     nodeId,
@@ -40,7 +43,7 @@ export const registerServiceNodeTx = makeTx(
       saved.sessionName !== sessionName ||
       saved.actorName !== actorName ||
       saved.actorVersion !== actorVersion ||
-      !isEqual(saved.claims, claims)
+      !isEqual(saved.claims.identity, claims.identity)
     ) {
       return yield* makeZerospinError('node-admission-identity-mismatch');
     }

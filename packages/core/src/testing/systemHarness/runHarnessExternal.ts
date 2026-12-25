@@ -44,6 +44,9 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
     });
     return yield* executor.executeContinuation(work.store, {
       ...continuation,
+      kind: 'continuation',
+      origin: 'external',
+      branch: externalOutcome._tag === 'Success' ? 'onSuccess' : 'onFailure',
       externalOrigin: work.externalOrigin,
       id: executor.assignCommandId(
         work.store.kind === 'aggregate'

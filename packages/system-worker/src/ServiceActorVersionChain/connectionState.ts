@@ -1,3 +1,4 @@
+import { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import * as Schema from 'effect/Schema';
 
@@ -7,7 +8,7 @@ const admission = {
   serviceVersion: VersionSchema,
   actorName: Schema.NonEmptyString,
   actorVersion: VersionSchema,
-  claims: Schema.Record(Schema.String, Schema.Unknown),
+  claims: ActorFactsSchema,
   sessionName: Schema.NonEmptyString,
 };
 export const ServiceConnectionStateSchema = Schema.Union([

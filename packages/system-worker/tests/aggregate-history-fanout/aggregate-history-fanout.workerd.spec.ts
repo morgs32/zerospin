@@ -116,8 +116,14 @@ const versionArchive = (id: string, firstAggregateIndex: number) =>
   );
 
 function viewer(aggregateId: string) {
-  const claims = { aggregateId, userId: 'one' };
-  const key = { ...versionKey(aggregateId), ...actor, userId: claims.userId };
+  const claims = {
+    aggregateId,
+    identity: { userId: 'one' },
+    claims: {},
+    projection: {},
+    identityBindings: {},
+  };
+  const key = { ...versionKey(aggregateId), ...actor, userId: 'shared' };
   const repoName = Effect.runSync(
     aggregateActorVersionRepoNameUtils.makeName(key),
   );
@@ -211,7 +217,8 @@ async function initializeActorProjection(
 
 it('blocks retirement through a cached Aggregate session snapshot and retains its published history after retirement', async () => {
   const catalog = await registerAccount();
-  const { key, history, repoName, repo } = viewer('acc_retireSnapshot');
+  const { key, history, browserHistory, repoName, repo } =
+    viewer('acc_retireSnapshot');
   const api = new AggregateApi({
     ...release,
     ...actor,
@@ -219,7 +226,7 @@ it('blocks retirement through a cached Aggregate session snapshot and retains it
   });
   const access = await api.authenticate({
     aggregateId: key.aggregateId,
-    credentials: { userId: key.userId },
+    credentials: { userId: 'one' },
   });
   const session = await access.openSession({
     sessionName: 'viewer',
@@ -230,7 +237,7 @@ it('blocks retirement through a cached Aggregate session snapshot and retains it
   const admitted = await source.admitFromServiceChain({
     source: { systemId: key.systemId, serviceName: 'dispatcher' },
     position: { sourceIndex: 1, operationIndex: 0 },
-    command: { ...receive, aggregateId: key.aggregateId, kind: 'system' },
+    command: { ...receive, aggregateId: key.aggregateId },
   });
   if (admitted.result._tag === 'Failure') {
     expect.fail(admitted.result.failure.message);
@@ -298,7 +305,7 @@ it('blocks retirement through a cached Aggregate session snapshot and retains it
     ).result,
   ).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'owner-release-retired' },
+    failure: { code: 'session-access-unavailable' },
   });
   expect(
     (
@@ -307,6 +314,13 @@ it('blocks retirement through a cached Aggregate session snapshot and retains it
         traceContext: null,
       })
     ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-access-unavailable' },
+  });
+  expect(
+    (await browserHistory.getBrowserCommands({ afterAggregateIndex: 0 }))
+      .result,
   ).toMatchObject({
     _tag: 'Success',
     success: {
@@ -368,8 +382,14 @@ it('replays an Aggregate command published between ready and resume before the f
 
     const source = aggregateChain('acc_replay');
     const command = { ...receive, aggregateId: owner.aggregateId };
-    const admitted = await source.admitDirectSystemCommand({
-      command: { ...command, kind: 'system' },
+    const admitted = await source.admitDirectCommand({
+      command: {
+        ...command,
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
+      },
     });
     if (admitted.result._tag !== 'Success') {
       expect.fail(JSON.stringify(admitted));
@@ -386,6 +406,19 @@ it('replays an Aggregate command published between ready and resume before the f
       .toBe('Success');
     expect(frames.map(frame => frame.type)).toEqual(['initializing', 'ready']);
     const nodeId = 'node_replay';
+    for (const producer of [nodeId, 'node_peer']) {
+      expect(
+        (
+          await source.registerNode({
+            ...actor,
+            ...session,
+            aggregateVersion: 1,
+            nodeId: producer,
+            create: true,
+          })
+        ).result,
+      ).toEqual({ _tag: 'Success', success: true });
+    }
     await expect.poll(() => peer.frames.at(-1)?.type).toBe('ready');
     const resume = {
       type: 'resume',
@@ -508,7 +541,16 @@ it.each([
     { aggregateIndex: 2, contractVersion: 0 },
     'aggregate-original-delivery-invalid',
   ],
-  [{ payload: null }, 'aggregate-original-delivery-invalid'],
+  [
+    {
+      kind: 'continuation',
+      origin: 'external',
+      branch: 'onSuccess',
+      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+      payload: null,
+    },
+    'aggregate-original-delivery-invalid',
+  ],
 ] as const)(
   'refuses an original with %j before execution',
   async (changed, code) => {
@@ -523,12 +565,19 @@ it.each([
     const before = await state();
     const command: IAdmittedAggregateCommand = {
       ...receive,
-      kind: 'system',
+      ...('payload' in changed
+        ? changed
+        : {
+            kind: 'actor' as const,
+            actorName: 'system' as const,
+            actorVersion: 1,
+            origin: 'system' as const,
+          }),
       id: 'cmd_retry',
       aggregateId: 'acc_retry',
       aggregateIndex: 1,
       outcome: null,
-      ...changed,
+      ...('payload' in changed ? {} : changed),
     };
     expect((await subscriber.receive([command])).result).toMatchObject({
       _tag: 'Failure',
@@ -545,7 +594,10 @@ it('recovers a delivered Aggregate original after a lost acknowledgement without
   // This subscriber receives the full pending input even if AggregateChain cannot supply it again.
   const command: IAdmittedAggregateCommand = {
     ...receive,
-    kind: 'system',
+    kind: 'actor',
+    actorName: 'system',
+    actorVersion: 1,
+    origin: 'system',
     id: 'cmd_retry',
     aggregateId: 'acc_retry',
     aggregateIndex: 1,
@@ -617,7 +669,6 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     command: {
       ...receive,
       aggregateId: 'acc_handoff',
-      kind: 'system' as const,
     },
   };
   const first = (await source.admitFromServiceChain(delivery)).result;
@@ -792,7 +843,14 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   });
 }, 15_000);
 
-const systemInput = { ...receive, kind: 'system' as const, operations: [] };
+const systemInput = {
+  ...receive,
+  kind: 'actor' as const,
+  actorName: 'system' as const,
+  actorVersion: 1,
+  origin: 'system' as const,
+  operations: [],
+};
 
 function dispositions(count: number) {
   let previousDispositionChainHash = genesisDispositionChainHash();
@@ -1185,7 +1243,7 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
     'Success',
   );
   const archive = actorArchive(sourceKey, 1);
-  const claims = { ...viewerClaims, authorization: { role: 'reader' } };
+  const claims = { ...viewerClaims, claims: { role: 'reader' } };
   const commands = [1, 2, 3].map(aggregateIndex =>
     Schema.decodeUnknownSync(Schema.toType(AggregateExposedPublicationSchema))({
       aggregateIndex,
@@ -1197,7 +1255,7 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
         nodeId: aggregateIndex === 2 ? 'node_foreign' : 'node_actorArchive',
         pushIndex: aggregateIndex === 3 ? 2 : 1,
         sessionName: 'viewer',
-        claims,
+        claims: { aggregateId: claims.aggregateId, identity: claims.identity },
         failure: aggregateIndex === 3 ? null : denied,
       },
     }),
@@ -1293,12 +1351,25 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
     _tag: 'Success',
     success: 2,
   });
+  expect(
+    (
+      await history.getResolvedThrough({
+        ...recovery,
+        claims: { ...viewerClaims, claims: { role: 'writer' } },
+      })
+    ).result,
+  ).toEqual({ _tag: 'Success', success: 2 });
   for (const changed of [
     { actorName: 'auditor' },
     { actorVersion: 2 },
-    { claims: viewerClaims },
-    { claims: { ...claims, extra: true } },
-    { claims: { ...claims, authorization: { role: 'writer' } } },
+    { claims: { ...claims, identity: { userId: 'two' } } },
+    {
+      claims: {
+        ...claims,
+        identity: { ...claims.identity, organizationId: 'other' },
+      },
+    },
+    { claims: { ...claims, aggregateId: 'acc_other' } },
     { sessionName: 'anotherSession' },
   ]) {
     const reply = await history.getResolvedThrough({ ...recovery, ...changed });
@@ -1576,11 +1647,24 @@ it('withholds Aggregate private replay when retained capabilities disappear duri
   } = viewer('acc_actorPrivacy');
   await initializeActorProjection(repo);
   const nodeId = 'node_actorPrivacy';
+  const source = aggregateChain(sourceKey.aggregateId);
+  expect(
+    (
+      await source.registerNode({
+        ...actor,
+        sessionName: 'viewer',
+        aggregateVersion: 1,
+        nodeId,
+        claims,
+        create: true,
+      })
+    ).result,
+  ).toEqual({ _tag: 'Success', success: true });
   const commandResolution = {
     nodeId,
     pushIndex: 1,
     sessionName: 'viewer',
-    claims,
+    claims: { aggregateId: claims.aggregateId, identity: claims.identity },
     failure: denied,
   };
   const publication = await history.appendExposedCommands({
@@ -1728,7 +1812,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
     { ...actor, claims },
     { ...actor, claims, actorName: 'auditor' },
     { ...actor, claims, actorVersion: 2 },
-    { ...actor, claims: { ...claims, userId: 'two' } },
+    { ...actor, claims: { ...claims, identity: { userId: 'two' } } },
     { ...actor, claims: { ...claims, aggregateId: 'acc_other' } },
   ];
   const commands = dispositions(65).map((row, index) => {
@@ -1740,7 +1824,8 @@ it('bounds real Actor projection publications, including empty deltas, and drain
       ...position,
       ...origin,
       kind: 'actor' as const,
-      nodeId: 'node_pending',
+      origin: 'session' as const,
+      nodeId: index === 3 ? 'node_other' : 'node_pending',
       sessionName: 'viewer',
       pushIndex: 1,
       operations: [],
@@ -1785,12 +1870,12 @@ it('bounds real Actor projection publications, including empty deltas, and drain
   expect(pending.map(row => row.delta)).toEqual(Array(64).fill(emptyDelta));
   expect(
     pending.flatMap(row => (row.commandResolution ? [row.aggregateIndex] : [])),
-  ).toEqual([1]);
+  ).toEqual([1, 4]);
   expect(pending[0]?.commandResolution).toEqual({
     nodeId: 'node_pending',
     sessionName: 'viewer',
     pushIndex: 1,
-    claims,
+    claims: { identity: claims.identity, aggregateId: claims.aggregateId },
     failure: null,
   });
   const tail = commands.slice(64);
@@ -1845,7 +1930,7 @@ it('keeps cold Actor history available under the actual retired System while ref
     nodeId,
     pushIndex: 1,
     sessionName: 'viewer',
-    claims,
+    claims: { aggregateId: claims.aggregateId, identity: claims.identity },
     failure: null,
   };
   const publication = {

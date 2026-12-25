@@ -11,7 +11,7 @@ export const decodeAndValidateActorClaims = makeFn(
   command: typeof RetainedServiceCommandSchema.Type,
   actor: IAnyServiceActorRelease | undefined,
 ) {
-  if (actor === undefined || command.kind !== 'actor') return undefined;
+  if (actor === undefined || !('claims' in command)) return undefined;
   if (!actor.claimsSchema) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }

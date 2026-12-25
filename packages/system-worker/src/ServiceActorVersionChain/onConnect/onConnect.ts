@@ -1,3 +1,4 @@
+import { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import { makeZerospinError } from '@zerospin/error';
@@ -47,7 +48,7 @@ export const onConnect = Effect.fn('ServiceActorVersionChain.onConnect')(
       serviceSessionLock: lock,
     });
     const claims = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+      Schema.fromJsonString(ActorFactsSchema),
     )(request.headers.get('x-zerospin-claims'), {
       onExcessProperty: 'error',
     });

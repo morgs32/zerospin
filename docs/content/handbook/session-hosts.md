@@ -265,7 +265,8 @@ database and Archive. The host runs ordinary System-granted model operations.
    disabled. For an existing installation, `SystemRuntime.open` locks the source
    and validates initialization on an isolated copy before serving it.
 2. **Execute and recover.** `createNativeSystem` drains earlier work before
-   `admitDirectSystemAggregateCommandTx` admits a command. `materializeCommandTx`
+   `admitDirectAggregateCommandTx` admits the command with the release’s
+   System Actor version and `origin: 'system'`. `materializeCommandTx`
    commits model changes and pending publication. The host records the original
    outcome, appends evaluated history to the Archive, advances the subscriber
    and compacts the Chain. It removes pending delivery last. If interrupted

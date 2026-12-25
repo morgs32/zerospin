@@ -23,7 +23,7 @@ export function filterServiceBrowserCommand(
         sessionName: string;
         pushIndex: number;
       }
-    | { kind: 'agent' | 'system' | 'external' },
+    | { kind: 'agent' | 'continuation' },
 ): IServiceExposedCommand {
   const owns =
     recipient !== undefined &&

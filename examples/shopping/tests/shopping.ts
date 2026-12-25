@@ -19,6 +19,7 @@ export const user = {
 export const shopper = {
   ...user,
   kind: 'actor',
+  origin: 'session',
   actorName: 'user',
   actorVersion: 1,
   claims: {
@@ -38,6 +39,7 @@ export const marketplace = {
 const catalog = {
   ...marketplace,
   kind: 'actor',
+  origin: 'session',
   actorName: 'catalog',
   actorVersion: 1,
   claims: { identity: { userId: user.aggregateId }, claims: {} },
@@ -83,7 +85,10 @@ export const promotionDb = sdk.makeQueryDbVersion({
 
 export const releasePromotion = {
   ...promotion,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   commandName: 'releasePromotion',
   contractVersion: 1,
 } as const;

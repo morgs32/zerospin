@@ -1,3 +1,4 @@
+import type { SessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { sameSessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
@@ -12,7 +13,7 @@ export interface IAggregateNodeRegistration {
   sessionName: string;
   actorName: string;
   actorVersion: number;
-  claims: Readonly<Record<string, unknown>>;
+  claims: typeof SessionIdentityClaimsSchema.Type;
   create: boolean;
 }
 

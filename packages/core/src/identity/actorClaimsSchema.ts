@@ -30,7 +30,7 @@ export function aggregateIdentityClaims<
   });
 }
 
-export function serviceIdentityClaims<
+export function actorIdentityClaims<
   IDENTITY extends IIdentityShape,
   EXTRA extends IClaimsSchema,
 >(identity: IDENTITY, claims: EXTRA) {

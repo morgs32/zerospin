@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema';
 
 import { agentNodeProducerDbConfig } from '../agentNodeProducer/agentNodeProducerDbConfig.js';
 import { recordedCommandProducerDbConfig } from '../commandOperations/recordedCommandProducer.js';
+import { commandProvenanceShape } from '../commandProvenance.js';
 
 export const serviceChainDbConfig = makeDbConfig({
   tables: {
@@ -48,8 +49,7 @@ export const serviceChainDbConfig = makeDbConfig({
       shape: {
         id: primitives.text({ unique: true }),
         commandName: primitives.text(),
-        parentCommandId: primitives.text({ nullable: true }),
-        operationIndex: primitives.integer({ nullable: true }),
+        ...commandProvenanceShape,
         payload: primitives.text({ nullable: true }),
         payloadFailure: primitives.json({
           schema: PublicFailureSchema,
@@ -57,18 +57,6 @@ export const serviceChainDbConfig = makeDbConfig({
         }),
         contractVersion: primitives.integer(),
         serviceVersion: primitives.integer(),
-        nodeId: primitives.text({ nullable: true }),
-        kind: primitives.enum({ values: ['actor', 'agent', 'system'] }),
-        actorName: primitives.text({ nullable: true }),
-        actorVersion: primitives.integer({ nullable: true }),
-        claims: primitives.json({
-          schema: Schema.Record(Schema.String, Schema.Unknown),
-          nullable: true,
-        }),
-        agentName: primitives.text({ nullable: true }),
-        agentVersion: primitives.integer({ nullable: true }),
-        sessionName: primitives.text({ nullable: true }),
-        pushIndex: primitives.integer({ nullable: true }),
         serviceIndex: primitives.integer({ primaryKey: true }),
         outcome: primitives.json({
           schema: CommandOutcomeSchema,

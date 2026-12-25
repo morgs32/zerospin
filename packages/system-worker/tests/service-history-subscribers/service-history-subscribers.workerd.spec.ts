@@ -59,9 +59,10 @@ const command = Schema.decodeUnknownSync(
     expiresAt: 60_000,
   }),
   kind: 'actor',
+  origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { userId: 'one', department: 'billing' },
+  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
   nodeId: 'node_actor_binding',
   sessionName: 'operator',
   pushIndex: 1,
@@ -156,12 +157,14 @@ it('sends the private resolution only to the issuing Actor and user', async () =
     (await history.appendEvaluatedCommands({ commands: [command] })).result
       ._tag,
   ).toBe('Success');
-  if (command.kind !== 'actor') expect.fail('Expected the Actor command');
+  if (command.kind !== 'actor' || command.origin !== 'session') {
+    expect.fail('Expected the Actor command');
+  }
   const resolution = {
     nodeId: command.nodeId,
     sessionName: command.sessionName,
     pushIndex: command.pushIndex,
-    claims: { userId: 'one', department: 'billing' },
+    claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
     failure: null,
   };
   const members = [

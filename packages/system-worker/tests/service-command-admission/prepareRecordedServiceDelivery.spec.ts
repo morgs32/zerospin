@@ -19,7 +19,6 @@ vi.mock('../../src/workerConfiguration/workerConfiguration.js', () => ({
 
 const key = { systemId: 'shopping', serviceName: 'reservations' };
 const command = {
-  kind: 'system',
   serviceName: 'reservations',
   serviceVersion: 1,
   commandName: 'reserve',
@@ -120,7 +119,11 @@ describe('Recorded Service delivery', () => {
           ),
         );
         expect(Result.getOrThrow(Exit.findError(error))).toBe(unavailable);
-        expect(validate).toHaveBeenCalledExactlyOnceWith(command);
+        expect(validate).toHaveBeenCalledExactlyOnceWith(
+          command,
+          serviceCommandProducer.address(source),
+          position,
+        );
         expect(db.select().from(checkpoints).all()).toEqual([]);
 
         const checkpoint = {

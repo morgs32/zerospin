@@ -15,7 +15,7 @@ import { assert, type Equals } from 'tsafe';
 type IGuardKeys = 'kind' | 'claims' | 'db' | 'failures' | 'payload';
 type IProgramKeys = IGuardKeys | 'operations';
 type IExtensionKeys = IProgramKeys | 'commandId';
-type IKind = 'actor' | 'agent' | 'system';
+type IKind = 'actor' | 'agent' | 'continuation';
 type IAggregateId = IAggregateCommand['aggregateId'];
 
 export function contractInputTypes() {

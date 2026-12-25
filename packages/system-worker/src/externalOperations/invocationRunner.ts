@@ -242,7 +242,10 @@ export function makeInvocationRunner<
         command: {
           ...destination,
           ...continuation,
-          kind: 'system',
+          kind: 'continuation',
+          origin: 'external',
+          branch:
+            externalOutcome._tag === 'Success' ? 'onSuccess' : 'onFailure',
         },
         failure,
       });

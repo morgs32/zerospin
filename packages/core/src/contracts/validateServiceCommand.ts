@@ -45,7 +45,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     ) {
       return yield* makeZerospinError('service-command-actor-forbidden');
     }
-    if (claims === undefined) {
+    if (actor.authentication && claims === undefined) {
       return yield* makeZerospinError('service-command-claims-invalid');
     }
     yield* runAuthoredCallback({
@@ -58,7 +58,8 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
             }),
             command,
             payload,
-            claims,
+            identity: claims?.identity,
+            claims: claims?.claims ?? {},
             failures: contract.failures,
           }) ?? Effect.void,
       ),

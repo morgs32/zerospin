@@ -34,16 +34,14 @@ Aggregate `authorize` receives `claims`, `aggregateId`, `sessionName`, owner mod
 queries and `executeCommand`. Authentication cannot execute commands. In the
 authorizer, use `const user = yield* db.findFirst(userV1, options)` to read the committed row.
 
-If admission requires a User row, read it, execute an ordinary owner-registered
-creation command explicitly granted by `release.system` only when absent, inspect the returned `outcome.result._tag`, then
-read again before granting access. Pass only
-`{ commandName, contractVersion, payload }` to `executeCommand`. Use the exact
-ordinary contract's name/version; the bound owner's `system` map grants execution, validates and encodes the payload,
-and supplies `kind: 'system'`. The callback accepts ordinary claims-free System grants and checks the permitted
-fields before admission. Keep this
-provisioning command out of public actor and session contract maps. Never create
-an actor solely to issue an authorization command or to keep that command out of
-another actor’s public contract map; use a claims-free system command instead.
+If admission requires a User row, read it first. When the row is absent, call
+`executeCommand` with `{ commandName, contractVersion, payload }` for a claims-free
+creation command granted by `release.actors.system.contracts`. Inspect
+`outcome.result._tag` and read the row again before granting access. The bound
+Aggregate release validates and encodes the payload. The admitted command has
+`kind: 'actor'`, `actorName: 'system'`, the bound System Actor version and
+`origin: 'system'`. Keep this provisioning command out of public Actor and
+Session grants.
 
 The creation command's own transaction owns uniqueness. Accept only its declared
 already-existing outcome when a concurrent creation wins; propagate other

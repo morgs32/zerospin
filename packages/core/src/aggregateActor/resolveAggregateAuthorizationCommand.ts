@@ -29,8 +29,10 @@ export const resolveAggregateAuthorizationCommand = Effect.fn(
       prefix: 'Invalid authorization command',
     }),
   );
+  const actor = aggregateRelease.actors.system;
+  if (!actor) return yield* makeZerospinError('authorization-command-invalid');
   const contract = yield* getByKeyOrThrow({
-    record: aggregateRelease.actors.system?.contracts ?? {},
+    record: actor.contracts,
     key: command.commandName,
     recordKind: 'aggregate System grants',
   });
@@ -58,5 +60,14 @@ export const resolveAggregateAuthorizationCommand = Effect.fn(
   ) {
     return yield* makeZerospinError('authorization-command-claims-required');
   }
-  return { command, contract };
+  return {
+    command: {
+      ...command,
+      kind: 'actor' as const,
+      origin: 'system' as const,
+      actorName: 'system' as const,
+      actorVersion: actor.version,
+    },
+    contract,
+  };
 });

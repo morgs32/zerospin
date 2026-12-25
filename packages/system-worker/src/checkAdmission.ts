@@ -28,7 +28,7 @@ export const checkAdmission = makeFn('checkAdmission')(function* (props: {
       message: `Unknown submitted contract ${command.commandName}@${command.contractVersion}`,
     });
   }
-  yield* Schema.decodeEffect(
+  return yield* Schema.decodeEffect(
     Schema.fromJsonString(makeEffectSchema(submitted.payload)),
   )(command.payload, { onExcessProperty: 'error' }).pipe(
     mapParseError({

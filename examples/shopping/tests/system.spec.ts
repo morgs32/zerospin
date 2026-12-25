@@ -349,7 +349,10 @@ describe('Shopping checkout', () => {
         const exit = yield* Effect.exit(
           contract.evaluate({
             command: {
-              kind: 'system',
+              kind: 'actor',
+              actorName: 'system',
+              actorVersion: 1,
+              origin: 'system',
               id: 'cmd_stale_quote',
               ...user,
               commandName: contract.commandName,
@@ -650,7 +653,10 @@ describe('Purchase quote binding', () => {
 
   const address = {
     ...user,
-    kind: 'system',
+    kind: 'actor',
+    actorName: 'system',
+    actorVersion: 1,
+    origin: 'system',
     commandName: 'applyPurchaseQuote',
     contractVersion: 1,
   } as const;
@@ -752,7 +758,10 @@ describe('Shopping Product creation', () => {
         });
         yield* harness.push({
           id: 'cmd_existing_seed_product',
-          kind: 'system',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 1,
+          origin: 'system',
           ...marketplace,
           commandName: 'createProduct',
           contractVersion: 1,

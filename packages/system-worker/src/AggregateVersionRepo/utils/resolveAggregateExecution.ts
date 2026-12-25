@@ -63,9 +63,9 @@ export const resolveAggregateExecution = makeFn(
     }
     const actorClaims = preparedReplayPayload.actorClaims ?? undefined;
     if (
-      (command.kind === 'actor' &&
+      ('claims' in command &&
         actorClaims?.aggregateId !== command.aggregateId) ||
-      (command.kind !== 'actor' && actorClaims !== undefined)
+      (!('claims' in command) && actorClaims !== undefined)
     ) {
       return yield* makeZerospinError(
         'aggregate-replay-prepared-payload-invalid',

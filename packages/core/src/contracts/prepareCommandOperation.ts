@@ -78,7 +78,6 @@ export const prepareCommandOperation = Effect.fn('prepareCommandOperation')(
       commandName: contract.commandName,
       contractVersion: contract.version,
       payload,
-      kind: 'system',
     };
     const recorded = yield* Schema.decodeUnknownEffect(RecordedCommandSchema)(
       aggregate

@@ -161,10 +161,13 @@ const program = Effect.fn('program')(function* () {
 The constructor binds an exact browser-safe owner definition, explicit release
 version and completed ordinary contract without actor claims. System construction
 and original preparation require the same owner definition on the completed
-release and the same exact contract object in its `system` map. Aggregate destinations require `aggregateId` in addition to payload.
-The source runtime supplies scalar `kind: 'system'`. An ordinary
-recorded command keeps that kind even when emitted by a continuation. Source
-Actor claims are never another owner's authority. The source transaction freezes the destination, release, contract and encoded
+release and the same contract object in `release.actors.system.contracts`.
+Aggregate destinations require `aggregateId` in addition to payload.
+The destination Chain resolves its own System Actor version. It records
+`kind: 'actor'`, `actorName: 'system'`, `origin: 'recorded'` and the source
+operation position, even when a continuation emitted the command. Source
+Actor claims stay with the source. The source transaction freezes the
+destination, release, contract and encoded
 payload with its model changes, result and outcome. The receiving Chain assigns
 the destination command ID on first admission. Source refusal
 retains no pending commands.

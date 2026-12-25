@@ -1,4 +1,4 @@
-import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { RecordedAggregateInputSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
@@ -11,6 +11,7 @@ import {
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { recordedAuthority } from '../ownerOperations/validateReleaseAdmission.js';
 
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
@@ -28,7 +29,7 @@ type IRecordedDelivery = {
   key: IAggregateKey;
   source: string;
   position: IRecordedPosition;
-  command: typeof DirectSystemAggregateCommandSchema.Type;
+  command: typeof RecordedAggregateInputSchema.Type;
 };
 
 /** Recheck progress after remote validation, then advance the checkpoint with admission. */
@@ -47,8 +48,21 @@ const admitRecordedCommandTx = makeTx('AggregateChain.admitRecordedCommandTx')(
     ) {
       return yield* makeZerospinError('aggregate-command-owner-mismatch');
     }
-    yield* prepareAggregateAdmission(tx, command, registered);
-    const admitted = yield* appendAggregateCommand(tx, command);
+    if (!registered) {
+      return yield* makeZerospinError('command-admission-contract-unavailable');
+    }
+    const recorded = {
+      ...command,
+      source,
+      ...position,
+      origin: 'recorded' as const,
+    };
+    const input = {
+      ...recorded,
+      ...(yield* recordedAuthority({ command: recorded, registered })),
+    };
+    yield* prepareAggregateAdmission(tx, input, registered);
+    const admitted = yield* appendAggregateCommand(tx, input);
     const destinationIndex = admitted.aggregateIndex;
     writeRecordedPosition(tx, source, position, destinationIndex);
     return { destinationIndex, id: admitted.id };
@@ -82,7 +96,11 @@ export const admitRecordedAggregateCommand = Effect.fn(
   });
   if (!retained) return yield* makeZerospinError('aggregate-history-missing');
   if (
-    retained.kind !== 'system' ||
+    retained.kind !== 'actor' ||
+    retained.origin !== 'recorded' ||
+    retained.source !== source ||
+    retained.sourceIndex !== position.sourceIndex ||
+    retained.operationIndex !== position.operationIndex ||
     retained.aggregateId !== command.aggregateId ||
     retained.aggregateName !== command.aggregateName ||
     retained.aggregateVersion !== command.aggregateVersion ||

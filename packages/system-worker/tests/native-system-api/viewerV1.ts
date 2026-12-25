@@ -1,5 +1,6 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
+import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeZerospinError } from '@zerospin/error';
@@ -34,10 +35,8 @@ export const viewerV1 = makeActor({
     },
   },
   authorize: ({ identity }) =>
-    identity.userId === 'refused'
-      ? Effect.fail(
-          makeZerospinError('fixture-aggregate-authorization-refused'),
-        )
+    identity.userId === 'denied'
+      ? Effect.fail(new SessionAccessDenied())
       : Effect.void,
   selections: { agentReservation: accountQueries.findMany(agentReservationV1) },
   contracts: {},

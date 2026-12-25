@@ -25,7 +25,7 @@ const extendCounter = makeAggregateContractExtension(createCounter, {
       row === undefined ||
       payload.fail ||
       (payload.id === 'ctr_good' &&
-        (!commandId.startsWith('cmd_') || kind !== 'system'))
+        (!commandId.startsWith('cmd_') || kind !== 'actor'))
     ) {
       return yield* failures.refused.make({ message: 'Extension refused' });
     }

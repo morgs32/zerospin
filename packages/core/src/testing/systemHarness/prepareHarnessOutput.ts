@@ -21,26 +21,30 @@ export const prepareHarnessOutput = Effect.fn('prepareHarnessOutput')(
   function* (props: {
     store: IHarnessStore;
     command: ISystemHarnessCommand;
-    extension?: true;
+    extensionOffset?: number;
     operations: readonly IContractOutput[];
   }) {
-    const { store, command, extension, operations } = props;
+    const { store, command, extensionOffset, operations } = props;
     const work: IHarnessWork[] = [];
     const modelOperations: {
       operation: IPreparedHarnessOutput['modelOperations'][number]['operation'];
       operationIndex: number;
     }[] = [];
 
-    for (const [operationIndex, operation] of operations.entries()) {
+    for (const [index, operation] of operations.entries()) {
+      const operationIndex = (extensionOffset ?? 0) + index;
       if (operation.operationName === 'command') {
         work.push({
           kind: 'command',
+          operationIndex,
           command: yield* prepareCommandOperation({
             operation,
             sourceRelease: store.release,
             declaration: {
               commandName: command.commandName,
-              ...(extension ? { extension } : {}),
+              ...(extensionOffset === undefined
+                ? {}
+                : { extension: true as const }),
             },
           }),
           store,

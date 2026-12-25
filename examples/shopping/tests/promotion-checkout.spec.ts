@@ -258,7 +258,14 @@ describe('Promotion checkout', () => {
       }),
   );
 
-  const origin = { ...user, kind: 'system', contractVersion: 1 } as const;
+  const origin = {
+    ...user,
+    kind: 'actor',
+    actorName: 'system',
+    actorVersion: 1,
+    origin: 'system',
+    contractVersion: 1,
+  } as const;
   const committed = { ...purchase, aggregateId: 'user_one', committed: true };
   const release = [
     {

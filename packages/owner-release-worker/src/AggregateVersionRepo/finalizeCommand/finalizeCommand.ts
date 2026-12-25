@@ -132,7 +132,7 @@ export const finalizeCommand = Effect.fn(
         recordKind: 'listed versions',
       });
       let accessGranted = true;
-      if (command.kind === 'actor') {
+      if (command.kind === 'actor' && command.origin === 'session') {
         const { actorName, claims, sessionName } = command;
         const actor = aggregateRelease.actors[actorName];
         if (actor?.authentication?.identity) {

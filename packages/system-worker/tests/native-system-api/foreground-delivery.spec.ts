@@ -19,7 +19,9 @@ const submission = {
   ...position,
   parentServiceIndex: 1,
   command: {
-    kind: 'system',
+    kind: 'continuation',
+    origin: 'external',
+    branch: 'onSuccess',
     serviceName: 'reservations',
     serviceVersion: 1,
     commandName: 'recordReservationObservation',

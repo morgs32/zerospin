@@ -118,6 +118,7 @@ export const applyEvaluatedCommandsTx = makeTx(
     const publication = { ...checkpoint, id, commandName, delta };
     const commandResolution =
       evaluatedCommand.kind === 'actor' &&
+      evaluatedCommand.origin === 'session' &&
       evaluatedCommand.aggregateVersion === key.aggregateVersion &&
       evaluatedCommand.actorName === key.actorName &&
       evaluatedCommand.actorVersion === key.actorVersion &&

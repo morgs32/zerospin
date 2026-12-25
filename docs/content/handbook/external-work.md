@@ -42,7 +42,7 @@ program checks the current owner state before applying model changes.
 
 ### Foreground execution and alarm recovery
 
-`executeDirectSystemCommand` waits for exact admission of each external continuation
+`executeDirectCommand` waits for exact admission of each external continuation
 and recursively drives evaluation of its external descendants. It returns the
 parent command’s outcome when those evaluations finish. Disconnecting ends the
 caller’s wait. The Chain continues to deliver outstanding assignments, and
@@ -91,7 +91,7 @@ yield * operations.updateMembership({ payload: membership });
 
 Aggregate destinations use `{ aggregate: ownerDefinition, version: 1 }` and require
 `aggregateId` when recording. The exact owner definition and claims-free ordinary
-contract must be granted in that release's `system` map. System construction and
+contract must be granted in that release's `actors.system.contracts`. System construction and
 original preparation check both object identities. Original source execution
 freezes the destination address, release, contract and encoded payload with its
 source changes and `outcome`. The receiving Chain assigns the command ID on
@@ -234,7 +234,7 @@ Read the [ordinary Shopping checkout](https://github.com/morgs32/zerospin/blob/m
 ## Register declarations explicitly
 
 The owner release’s `contracts` inventory includes explicitly listed versions
-and contracts declared in its Actor, System and external grants. Register each
+and contracts declared in its Actor and external grants. Register each
 ordinary operation follow-up explicitly in `contracts`. Its recorded operation
 and branch grant invocation. A successor can keep a contract in its inventory
 for replay after removing the branch that produced it. Agent-only contracts cannot act as continuations.
@@ -242,7 +242,7 @@ Their fresh invocation requires a [command schedule](/reference/sdk#agent-comman
 Each backend external implementation is registered in `release.external`. The
 implementation retains its pure object as `contract.external.definition`. Every emitted definition must resolve to that
 same-family implementation. Actor claims checks inspect the resolved implementation.
-The pinned version repo submits the selected ordinary System command with
+The pinned version repo submits the selected continuation with
 the parent command’s canonical `id`, `operationIndex` and parent Chain position. The Chain validates
 the submitted release, parent position and branch against its frozen assignment.
 The admitted continuation uses its own guard and program with canonical owner

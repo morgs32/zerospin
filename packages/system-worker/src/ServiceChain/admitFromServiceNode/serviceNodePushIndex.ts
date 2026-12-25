@@ -2,10 +2,11 @@ import type { ServiceNodePushSchema } from '@zerospin/core/contracts/CommandSche
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { isEqual } from 'es-toolkit';
 
+import { readServiceCommandOccurrence } from '../readServiceCommandOccurrence.js';
 import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
 
 /** Producer checkpoints survive removal of old command rows; they carry no outcome evidence. */
@@ -33,7 +34,7 @@ export const readServiceNodeProducer = Effect.fn('readServiceNodeProducer')(
         saved.sessionName !== command.sessionName ||
         saved.actorName !== command.actorName ||
         saved.actorVersion !== command.actorVersion ||
-        !isEqual(saved.claims, command.claims))
+        !isEqual(saved.claims.identity, command.claims.identity))
     ) {
       return yield* makeZerospinError('node-admission-identity-mismatch');
     }
@@ -68,3 +69,21 @@ export const advanceServiceNodePushIndex = Effect.fn(
     })
     .run();
 });
+
+export function readLocalServicePush(
+  db: Pick<ITx<typeof serviceChainDbConfig>, 'select'>,
+  command: typeof ServiceNodePushSchema.Type,
+) {
+  const { commands } = serviceChainDbConfig.schema;
+  const row = db
+    .select()
+    .from(commands)
+    .where(
+      and(
+        eq(commands.nodeId, command.nodeId),
+        eq(commands.pushIndex, command.pushIndex),
+      ),
+    )
+    .get();
+  return row && readServiceCommandOccurrence(row, command);
+}

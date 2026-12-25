@@ -36,7 +36,7 @@ export const evaluateServiceCommand = makeFn(
     if (actor === undefined) {
       return yield* makeZerospinError('service-command-actor-forbidden');
     }
-    const identity = actorClaims?.identity;
+    const identity = actor.name === 'system' ? {} : actorClaims?.identity;
     if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
       return yield* makeZerospinError('service-command-claims-invalid');
     }

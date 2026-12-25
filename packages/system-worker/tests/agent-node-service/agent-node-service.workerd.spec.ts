@@ -94,7 +94,10 @@ const reservation = {
 const change = {
   ...address,
   serviceVersion: 1,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   commandName: 'changeServiceReservation',
   contractVersion: 1,
 } as const;
@@ -195,7 +198,7 @@ it('routes storage checks, initialization, delivery and table reads to the bound
       })
     ).result,
   ).toEqual(ready);
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -412,7 +415,7 @@ it.each([
       .mockRejectedValue(new Error('hold background installation'));
     for (const reservationId of ['arv_1', 'arv_2']) {
       const payload = JSON.stringify({ ...reservation, reservationId });
-      await source().executeDirectSystemCommand({
+      await source().executeDirectCommand({
         command: { ...change, payload },
       });
     }
@@ -462,7 +465,7 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
       ...reservation,
       reservationId: 'arv_' + i,
     });
-    const result = await source().executeDirectSystemCommand({
+    const result = await source().executeDirectCommand({
       command: { ...change, payload },
     });
     expect(result.result).toMatchObject({ success: { result: success } });
@@ -477,6 +480,8 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
     }
   }
 
+  // Publish the second page while background Agent installation is still held.
+  await source().onAlarm();
   background.mockRestore();
   await expect.poll(ownerTip).toBe(121);
   const history = ownerHistory();
@@ -522,7 +527,7 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
     action: 'update',
     expiresAt: now + 2000,
   });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(122);
@@ -569,7 +574,7 @@ async function state() {
 }
 
 it('admits a hosted wake once from a warm pinned AgentRepo without registering again', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -603,7 +608,7 @@ it('admits a hosted wake once from a warm pinned AgentRepo without registering a
 });
 
 it('holds a cold hosted wake until the Agent Worker pin is accepted', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -680,7 +685,7 @@ it('keeps projected rows when a null deadline cancels a scheduled command', asyn
       expiresAt,
       action: index === 0 ? 'create' : 'update',
     });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(index + 1);
@@ -723,7 +728,13 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   const recorded = {
     source: { ...address, systemId: ownerKey.systemId },
     position: { sourceIndex: 1, operationIndex: 0 },
-    command: { ...change, payload: createPayload },
+    command: {
+      ...address,
+      serviceVersion: 1,
+      commandName: change.commandName,
+      contractVersion: 1,
+      payload: createPayload,
+    },
   };
   const first = (await chain.admitFromServiceChain(recorded)).result;
   if (first._tag === 'Failure') throw new Error(first.failure.message);
@@ -738,7 +749,7 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
     nodeId: 'node_ordering',
     actorName: 'operator',
     actorVersion: 1,
-    claims: { userId: 'one', department: 'billing' },
+    claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
   };
   expect(
     (await chain.registerNode({ ...binding, create: true })).result,
@@ -759,10 +770,11 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   vi.mocked(Date.now).mockReturnValue(now + 1_000);
   await agentRepo().onAlarm();
   await expect.poll(() => commandAt(3)).toMatchObject({ kind: 'agent' });
-  const direct = await chain.executeDirectSystemCommand({
+  const direct = await chain.executeDirectCommand({
     command: {
       ...change,
       serviceVersion: 2,
+      actorVersion: 2,
       commandName: 'performReservationWork',
       payload: JSON.stringify({
         reservationId: 'rsv_provider',
@@ -782,11 +794,11 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
   expect(
     rows.map(row => [row?.serviceVersion, row?.kind, row?.commandName]),
   ).toEqual([
-    [1, 'system', 'changeServiceReservation'],
+    [1, 'actor', 'changeServiceReservation'],
     [2, 'actor', 'createReservation'],
     [1, 'agent', 'expireServiceReservation'],
-    [2, 'system', 'performReservationWork'],
-    [2, 'system', 'recordReservationObservation'],
+    [2, 'actor', 'performReservationWork'],
+    [2, 'continuation', 'recordReservationObservation'],
   ]);
   const ids = rows.map(row => row?.id);
   for (const id of ids) expect(id).toMatch(commandId);
@@ -806,7 +818,7 @@ it('restores the 10:00 wake after a 9:59 recovery alarm and admits the Service A
   for (const [index, expiresAt] of [ten + 60_000, ten].entries()) {
     const action = index === 0 ? 'create' : 'update';
     const payload = JSON.stringify({ ...reservation, expiresAt, action });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(index + 1);
@@ -917,7 +929,7 @@ testWithSeparateAgentWorker(
     // The split Worker has its own clock and cannot see the runner's mock.
     vi.restoreAllMocks();
     const dueAt = Date.now() - 1;
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: {
         ...change,
         payload: JSON.stringify({ ...reservation, expiresAt: dueAt }),
@@ -949,7 +961,7 @@ it.each(['replacement', 'removal and reinstallation'] as const)(
     for (const reservationId of ['arv_1', 'arv_2', 'arv_3']) {
       const expiresAt =
         reservationId === 'arv_3' ? now + 3000 : reservation.expiresAt;
-      await source().executeDirectSystemCommand({
+      await source().executeDirectCommand({
         command: {
           ...change,
           payload: JSON.stringify({ ...reservation, reservationId, expiresAt }),
@@ -1115,7 +1127,7 @@ it.each(['replacement', 'removal and reinstallation'] as const)(
 );
 
 it('rearms an identical deadline behind a frozen delivery in producer order', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1134,7 +1146,7 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
       action: 'update',
       expiresAt,
     });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(offset + 2);
@@ -1187,7 +1199,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     getServiceVersionRepo({ key: { ...ownerKey, serviceVersion: 2 } }),
   );
   expect((await secondOwner.awaitStartup()).result._tag).toBe('Success');
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1302,6 +1314,16 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     _tag: 'Success',
     success: expected,
   });
+  const producers = await tableRows('agentNodeProducers');
+  const changed = await source().admitFromServiceAgentNode({
+    ...submitted,
+    command: { ...submitted.command, payload: submitted.command.payload + ' ' },
+  });
+  expect(changed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'node-admission-conflict' },
+  });
+  expect(await tableRows('agentNodeProducers')).toEqual(producers);
   expect(
     (await source().admitFromServiceAgentNode({ ...submitted, pushIndex: 3 }))
       .result,
@@ -1379,7 +1401,7 @@ const decodeEvaluated = Schema.decodeUnknownSync(
 );
 // 1. Lose V1 retirement. 2. Freeze V2 delivery. 3. Retry stale calls. 4. Replay V1 output.
 it('keeps the replacement delivery frozen when the predecessor’s evaluation arrives twice', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1533,7 +1555,7 @@ describeDelivery?.('Agent delivery through 43', () => {
         action: index === 1 ? 'create' : 'update',
         expiresAt: index <= 40 ? now + index : now + (index - 40) * 1000,
       });
-      await source().executeDirectSystemCommand({
+      await source().executeDirectCommand({
         command: { ...change, payload },
       });
     }
@@ -1781,7 +1803,7 @@ describeDelivery?.('Agent delivery through 43', () => {
       action: 'update',
       expiresAt: now + 9000,
     });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(46);
@@ -1903,7 +1925,7 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
 // 1. Install an overdue import. 2. Commit cancellation while the first alarm is running.
 it('cancels an overdue import when deletion wins after the alarm reads its deadline', async () => {
   // 1. Leave the overdue occurrence pending.
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: {
       ...change,
       payload: JSON.stringify({ ...reservation, expiresAt: now - 1 }),
@@ -1920,7 +1942,7 @@ it('cancels an overdue import when deletion wins after the alarm reads its deadl
   try {
     await expect.poll(enqueue.phase).toBe('selected');
     // 2. The committed deletion cancels the scheduled command.
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: {
         ...change,
         payload: JSON.stringify({
@@ -1947,7 +1969,7 @@ it('cancels an overdue import when deletion wins after the alarm reads its deadl
 
 // 1. Publish cancellation. 2. Run expiry before delivery. 3. Check the refusal.
 it('attempts expiry when the alarm wins before a published cancellation reaches the Agent', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1956,7 +1978,7 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
   const publication = vi
     .spyOn(ServiceAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('hold cancellation'));
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: {
       ...change,
       payload: JSON.stringify({ ...reservation, action: 'delete' }),
@@ -2009,7 +2031,7 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
 it.each(['empty page', 'skipped position'])(
   'retries a gap (%s) while a local expiry still runs',
   async fault => {
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload: createPayload },
     });
     await expect.poll(ownerTip).toBe(1);
@@ -2044,7 +2066,7 @@ it.each(['empty page', 'skipped position'])(
         reservationId,
         expiresAt,
       });
-      await source().executeDirectSystemCommand({
+      await source().executeDirectCommand({
         command: { ...change, payload },
       });
     }
@@ -2080,7 +2102,7 @@ it.each(['empty page', 'skipped position'])(
 );
 
 it('keeps a consumed deadline consumed through other edits, and rearms when it changes', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -2094,7 +2116,7 @@ it('keeps a consumed deadline consumed through other edits, and rearms when it c
     { action: 'update' },
   ]) {
     const payload = JSON.stringify({ ...reservation, ...edit });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
   }
@@ -2115,7 +2137,7 @@ it('keeps a consumed deadline consumed through other edits, and rearms when it c
     action: 'update',
     expiresAt: now + 5000,
   });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(5);
@@ -2137,7 +2159,7 @@ it('retains a wake and rolls back its command when consumption cannot commit', a
   const occurrences = [
     { commandName: expiry.commandName, resourceId: 'arv_1', dueAt: deadline },
   ];
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -2185,10 +2207,10 @@ it('persists initialization failure, pauses alarms, and retries through System i
   };
   const log = vi.spyOn(console, 'error');
   schedule.failAt = invalid.expiresAt;
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: JSON.stringify(invalid) },
   });
   await expect.poll(ownerTip).toBe(2);
@@ -2235,7 +2257,7 @@ it('persists initialization failure, pauses alarms, and retries through System i
     });
     expect(await state()).toEqual(failed);
   }
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: {
       ...change,
       payload: JSON.stringify({
@@ -2271,7 +2293,7 @@ it('freezes the next deadline while the first admission reply is held', async ()
     ['arv_1', now + 1000],
     ['arv_2', now + 1250],
   ] as const) {
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: {
         ...change,
         payload: JSON.stringify({ ...reservation, reservationId, expiresAt }),
@@ -2338,10 +2360,10 @@ it('freezes the next deadline while the first admission reply is held', async ()
 }, 20000);
 
 it('resumes a Service Agent with a frozen delivery and a future deadline', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: {
       ...change,
       payload: JSON.stringify({
@@ -2632,7 +2654,7 @@ it('refuses an unsupported retained Agent layout before contacting the System ca
 
 it('resumes the frozen delivery after redeploy without rearming its consumed wake', async () => {
   const catalog = systemRepo();
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -2747,7 +2769,7 @@ it.each([
     fault: 'before',
     tip: 2,
     binding: { serviceVersion: 2, agentVersion: 2 },
-    secondCommandKind: 'system',
+    secondCommandKind: 'actor',
   },
   {
     transition: 'remove',
@@ -2761,7 +2783,7 @@ it.each([
   async ({ fault, tip, binding, secondCommandKind }) => {
     const removed = binding === null;
     await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload: createPayload },
     });
     await expect.poll(ownerTip).toBe(1);
@@ -2781,7 +2803,7 @@ it.each([
     const old = await firstAdmission();
     expect((await state()).pending).toHaveLength(1);
     // A future deadline lets us observe installation separately from new delivery.
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: {
         ...change,
         payload: JSON.stringify({

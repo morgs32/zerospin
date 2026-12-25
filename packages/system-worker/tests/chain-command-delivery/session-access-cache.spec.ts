@@ -141,7 +141,10 @@ const key = {
 };
 const bob = { actorName: 'holder', userId: 'arv_bob' };
 const reservationChange = {
-  kind: 'system',
+  kind: 'actor',
+  origin: 'system',
+  actorName: 'system',
+  actorVersion: 1,
   aggregateName: 'account',
   aggregateId: key.aggregateId,
   aggregateVersion: 1,

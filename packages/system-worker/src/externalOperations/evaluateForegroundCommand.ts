@@ -121,7 +121,12 @@ export const findPublishedExternalCommand = Effect.fn(
   'findPublishedExternalCommand',
 )(function* <
   C extends
-    | { kind: 'system'; externalOrigin?: IExternalOperationPosition }
+    | {
+        kind: 'continuation';
+        origin: 'external';
+        externalOrigin: IExternalOperationPosition;
+      }
+    | { kind: 'continuation'; origin: 'command' }
     | { kind: 'actor' | 'agent' },
   E,
   R,
@@ -142,7 +147,8 @@ export const findPublishedExternalCommand = Effect.fn(
     });
     const child = page.rows.find(
       ({ row }) =>
-        row.kind === 'system' &&
+        row.kind === 'continuation' &&
+        row.origin === 'external' &&
         row.externalOrigin?.parentCommandId === position.parentCommandId &&
         row.externalOrigin.operationIndex === position.operationIndex,
     );

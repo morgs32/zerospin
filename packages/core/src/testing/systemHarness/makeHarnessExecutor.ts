@@ -16,7 +16,7 @@ import { type checkAggregateSessionAccess } from '../../aggregateActor/checkAggr
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import type {
-  IExternalOperationPosition,
+  CommandSchema,
   RetainedAggregateCommandSchema,
   RetainedServiceCommandSchema,
 } from '../../contracts/CommandSchema.ts';
@@ -92,6 +92,18 @@ export function makeHarnessExecutor(props: {
   } = props;
   const cache = new Map<string, IHarnessExecution>();
   const lastUuidByChain = new Map<string, string>();
+  const indexByChain = new Map<string, number>();
+  // The same Chain orders every release, including commands that ended in refusal.
+  const advanceChain = (store: IHarnessStore) => {
+    const key = JSON.stringify(
+      store.kind === 'aggregate'
+        ? [store.release.name, store.aggregateId]
+        : [store.release.name],
+    );
+    const index = (indexByChain.get(key) ?? 0) + 1;
+    indexByChain.set(key, index);
+    return index;
+  };
   const assignCommandId = (
     address:
       | { aggregateName: string; aggregateId: string }
@@ -210,7 +222,6 @@ export function makeHarnessExecutor(props: {
         finalizedAt,
       };
       resultExit = Exit.succeed(exit.value.value);
-      queue.push(...exit.value.work);
     } else if (denied) {
       outcome = {
         result: { _tag: 'Failure', failure: yield* encodeError(denied) },
@@ -231,6 +242,10 @@ export function makeHarnessExecutor(props: {
       outcome: structuredClone(outcome),
     };
     cache.set(key, execution);
+    const sourceIndex = advanceChain(store);
+    if (Exit.isSuccess(exit)) {
+      for (const work of exit.value.work) queue.push({ ...work, sourceIndex });
+    }
     // A refusal also consumes the position. A later projection
     // failure must not allow another command to reuse that position.
     if (command.kind === 'agent') {
@@ -327,22 +342,11 @@ export function makeHarnessExecutor(props: {
       continuation: (
         | typeof EncodedContinuationPayloadSchema.Type
         | typeof FailedContinuationPayloadSchema.Type
-      ) & {
-        id: ISystemHarnessCommand['id'];
-        externalOrigin?: IExternalOperationPosition;
-      },
+      ) &
+        Extract<typeof CommandSchema.Type, { kind: 'continuation' }>,
     ) {
-      const { id, commandName, contractVersion, payload, failure } =
-        continuation;
-      const common = {
-        ...(continuation.externalOrigin
-          ? { externalOrigin: continuation.externalOrigin }
-          : {}),
-        id,
-        commandName,
-        contractVersion,
-        kind: 'system' as const,
-      };
+      const { payload, failure, ...common } = continuation;
+      const { id, commandName } = common;
       const command =
         store.kind === 'aggregate'
           ? {
@@ -364,7 +368,7 @@ export function makeHarnessExecutor(props: {
       }
 
       // Failed payload mappers skip execute(), but the continuation
-      // still needs a valid System invocation before retaining its failure.
+      // still needs a declared continuation before retaining its failure.
       const retained = { ...command, payload };
       const key = commandKey(store, id);
       const previous = cache.get(key);
@@ -392,6 +396,7 @@ export function makeHarnessExecutor(props: {
         },
       };
       cache.set(key, execution);
+      advanceChain(store);
       return execution;
     },
   );

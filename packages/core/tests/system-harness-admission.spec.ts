@@ -103,7 +103,7 @@ describe('Service harness admission', () => {
         );
         expect(commandIds).toEqual([id, id]);
         expect(new Set(commandIds).size).toBe(2);
-        expect(commandKinds).toEqual(['system', 'system']);
+        expect(commandKinds).toEqual(['actor', 'actor']);
       }),
   );
 });
@@ -122,6 +122,7 @@ describe('Aggregate harness admission', () => {
     aggregateId: claims.aggregateId,
     claims,
     kind: 'actor',
+    origin: 'session',
     commandName: 'append',
     contractVersion: 1,
     payload: {},
@@ -491,13 +492,21 @@ describe('Scheduled Agent harness admission', () => {
     Effect.gen(function* () {
       const { harness, calls } = yield* setup;
       const system = yield* Effect.exit(
-        harness.push({ ...original, ...delivery, kind: 'system' }),
+        harness.push({
+          ...original,
+          ...delivery,
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 1,
+          origin: 'system',
+        }),
       );
       const actor = yield* Effect.exit(
         harness.push({
           ...original,
           ...binding,
           kind: 'actor',
+          origin: 'session',
           nodeId: 'node_first',
           pushIndex: 1,
           aggregateId: 'box',

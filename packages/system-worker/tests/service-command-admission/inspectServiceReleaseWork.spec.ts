@@ -95,7 +95,6 @@ describe('Service release work', () => {
             command: {
               type: 'service',
               command: {
-                kind: 'system',
                 serviceName,
                 serviceVersion: 2,
                 commandName: 'reserve',

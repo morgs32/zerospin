@@ -109,9 +109,12 @@ it('replays reservations at their original time but refuses new ones at expiry',
     payload: JSON.stringify({ reservationId: 'rsv_before', expiresAt }),
     serviceName: 'reservations',
     serviceVersion: 1,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 1,
+    origin: 'system' as const,
   };
-  const { result: first } = await source.admitDirectSystemCommand({ command });
+  const { result: first } = await source.admitDirectCommand({ command });
   if (first._tag === 'Failure') expect.fail(JSON.stringify(first));
   expect(first.success.serviceIndex).toBe(1);
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
@@ -144,7 +147,7 @@ it('replays reservations at their original time but refuses new ones at expiry',
   expect(await readRows()).toEqual(committed);
   expect(await readReservations(repo, active())).toEqual([]);
 
-  const { result: second } = await source.admitDirectSystemCommand({
+  const { result: second } = await source.admitDirectCommand({
     command: {
       ...command,
       payload: JSON.stringify({ reservationId: 'rsv_after', expiresAt }),
@@ -180,7 +183,10 @@ const clockInput = {
   commandName: 'observeTime',
   serviceName: 'reservations',
   serviceIndex: 1,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   payload: '{}',
 } as const;
 const fresh = { mode: 'original' } as const;
@@ -193,7 +199,17 @@ testReplayClock.each([
   [{ serviceIndex: 1.5 }, 'service-execution-gap', fresh],
   [{ serviceIndex: 2 }, 'service-execution-gap', fresh],
   [{ contractVersion: 0 }, 'service-input-invalid', fresh],
-  [{ payload: null }, 'service-command-payload-failure-missing', fresh],
+  [
+    {
+      kind: 'continuation',
+      origin: 'external',
+      branch: 'onSuccess',
+      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+      payload: null,
+    },
+    'service-command-payload-failure-missing',
+    fresh,
+  ],
 ] as const)(
   'rejects Service materialization with %j (%s)',
   async (changed, code, input) => {
