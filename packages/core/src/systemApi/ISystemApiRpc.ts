@@ -4,8 +4,8 @@ import type { RpcTarget } from 'capnweb';
 
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
 import type {
-  DirectSystemAggregateCommandSchema,
-  DirectSystemServiceCommandSchema,
+  DirectAggregateCommandSchema,
+  DirectServiceCommandSchema,
 } from '../contracts/CommandSchema.ts';
 import type { IReadQueryResult } from '../models/reads/ReadQuerySchema.ts';
 import type { IOwnerReleaseIdentity } from '../system/ownerReleaseDeployment.ts';
@@ -33,12 +33,12 @@ export interface ISystemApiRpc extends RpcTarget {
   ): Promise<ILinkedRpcEnvelope<IReadQueryResult, IZerospinErrorJson>>;
   executeSystemAggregateCommand(
     request: IRpcRequest<
-      [{ command: typeof DirectSystemAggregateCommandSchema.Encoded }]
+      [{ command: typeof DirectAggregateCommandSchema.Encoded }]
     >,
   ): Promise<ILinkedRpcEnvelope<ICommandOutcome, IZerospinErrorJson>>;
   executeServiceCommand(
     request: IRpcRequest<
-      [{ command: typeof DirectSystemServiceCommandSchema.Encoded }]
+      [{ command: typeof DirectServiceCommandSchema.Encoded }]
     >,
   ): Promise<ILinkedRpcEnvelope<ICommandOutcome, IZerospinErrorJson>>;
   executeAggregateQuery(

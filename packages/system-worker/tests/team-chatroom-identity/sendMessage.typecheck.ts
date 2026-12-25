@@ -1,9 +1,11 @@
 import type { IAggregateSession } from '@zerospin/core/aggregateSession/types';
-import type { ISystemApi } from '@zerospin/core/systemApi/ISystemApi';
 import {
   stageAggregateSessionCommand,
   validateAggregateSessionCommand,
 } from '@zerospin/sdk/browser';
+import { makeSystemApi } from '@zerospin/sdk/server';
+
+import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
 
 import type { memberTeamSession } from './memberTeamSession.ts';
 import type { moderatorTeamSession } from './moderatorTeamSession.ts';
@@ -11,7 +13,10 @@ import { teamV2 } from './teamV2.ts';
 
 declare const member: IAggregateSession<typeof memberTeamSession>;
 declare const moderator: IAggregateSession<typeof moderatorTeamSession>;
-declare const api: ISystemApi;
+const api = makeSystemApi({
+  url: 'https://instance.test',
+  secretKey: 'sk_dev',
+});
 
 const payload = {
   messageId: 'msg_hello',
@@ -48,14 +53,44 @@ validateAggregateSessionCommand({
   // @ts-expect-error Validation and staging expose the same writable fields.
   payload: supplied,
 });
-api.executeSystemAggregateCommand(teamV2, {
-  aggregateId: 'red',
-  contractName: 'sendMessage',
-  payload: supplied,
+const team = api.getAggregateApi(teamV2, 'red');
+team.actors.system().sendMessage(supplied);
+// @ts-expect-error System must supply a complete payload.
+team.actors.system().sendMessage(payload);
+// @ts-expect-error System cannot assert user facts.
+team.actors.system({ identity: {}, claims: {} });
+const direct = team.actors.member({
+  identity: { userId: 'user_alice' },
+  claims: {},
 });
-api.executeSystemAggregateCommand(teamV2, {
-  aggregateId: 'red',
-  contractName: 'sendMessage',
-  // @ts-expect-error The System caller has no Session to supply this field.
-  payload,
+direct.sendMessage(payload);
+team.actors.member({
+  identity: { userId: 'user_alice' },
+  // @ts-expect-error A member has no policy claims.
+  claims: { admin: true },
 });
+// @ts-expect-error A direct member also cannot supply the sender.
+direct.sendMessage(supplied);
+team.actors.moderator({
+  // @ts-expect-error The moderator requires an organization as well as a user.
+  identity: { userId: 'user_bob' },
+  claims: { role: 'moderator' },
+});
+// @ts-expect-error The Actor only grants sendMessage.
+direct.addTeamMember({ userId: 'user_bob' });
+// @ts-expect-error An Aggregate binding requires an ID.
+api.getAggregateApi(teamV2);
+const service = api.getServiceApi(reservationsV1);
+service.queries.countReservations('all');
+// @ts-expect-error Only authored methods are available.
+service.queries.findAll();
+const operator = service.actors.operator({
+  identity: { userId: 'alice' },
+  claims: { department: 'finance' },
+  expiresAt: 123,
+});
+operator.createReservation({ reservationId: 'rsv_one', expiresAt: 100 });
+// @ts-expect-error The trusted API accepts facts only.
+service.actors.operator({ credentials: { passcode: 2468 } });
+// @ts-expect-error A Service has no Aggregate address.
+api.getServiceApi(reservationsV1, 'red');

@@ -1,6 +1,10 @@
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
-import { makeZerospinError } from '@zerospin/error';
+import {
+  makeZerospinError,
+  prettyUnknownFailure,
+  type IZerospinError,
+} from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import type { IEvaluatedAggregateOperation } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
@@ -38,12 +42,27 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
 ) {
   const evaluateTree = (
     command: C,
-  ): Effect.Effect<ICommandOutcome, E | SE, R | SR> =>
+  ): Effect.Effect<
+    ICommandOutcome,
+    IZerospinError<'command-wait-failed'> | SE,
+    R | SR
+  > =>
     Effect.gen(function* () {
       // 1 — Resolve siblings concurrently by parent ID and operation index. A
       // conflict interrupts sibling waits while the successful result remains
       // the parent's outcome.
-      const evaluated = yield* evaluate(command);
+      // Admission is durable. In particular, an execution-time authorization outage
+      // must not look like the same outage before the Chain assigned a position.
+      const evaluated = yield* evaluate(command).pipe(
+        Effect.mapError(error =>
+          makeZerospinError({
+            code: 'command-wait-failed',
+            message:
+              'The Chain admitted the command but could not return its outcome.',
+            cause: prettyUnknownFailure(error),
+          }),
+        ),
+      );
       const external = evaluated.operations.filter(
         operation => operation.operationName === 'external',
       );

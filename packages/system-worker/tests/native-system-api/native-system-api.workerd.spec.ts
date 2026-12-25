@@ -21,14 +21,14 @@ import {
 } from '@zerospin/logger';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
-import { createServerClient } from '@zerospin/sdk/server';
+import { makeSystemApi } from '@zerospin/sdk/server';
 import {
   encodeShape,
   makeDrizzleSchemaFromTable,
   primitives,
 } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { serialize } from 'capnweb';
+import { newHttpBatchRpcResponse, RpcTarget, serialize } from 'capnweb';
 import {
   evictDurableObject,
   reset,
@@ -683,7 +683,8 @@ describeSystem?.('Organization access to Mailbox', () => {
     {
       access: 'revoked',
       revoked: true,
-      result: denied,
+      // This command was admitted before revocation and finalized by the Actor.
+      result: { _tag: 'Failure', failure: { code: 'actor-access-denied' } },
       messages: ['earlier', 'next'],
     },
   ])(
@@ -1093,37 +1094,72 @@ describeSystem?.('Native typed SystemApi', () => {
   it('selects exact release methods over one authenticated HTTP batch per call', async () => {
     await initializeApi();
     const fetch = routeHttp();
-    const client = createServerClient({ url, secretKey: 'sk_dev' });
+    const client = makeSystemApi({ url, secretKey: 'sk_dev' });
     const account = client.getAggregateApi(accountRelease, 'alice');
     const reservations = client.getServiceApi(service);
 
-    expect(await account.countReservations('all')).toEqual(emptyReservations);
-    expect(await reservations.countReservations('all')).toEqual(
-      emptyReservations,
-    );
+    const read = account.queries.countReservations('all');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await Effect.runPromise(read)).toEqual(emptyReservations.result);
+    expect(
+      await Effect.runPromise(reservations.queries.countReservations('all')),
+    ).toEqual(emptyReservations.result);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it('fails the Effect for a malformed named query reply', async () => {
+    class Queries extends RpcTarget {
+      countReservations() {
+        return {};
+      }
+    }
+    class Gateway extends RpcTarget {
+      getServiceApi() {
+        return new Queries();
+      }
+    }
+    using fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation((input, init) =>
+        newHttpBatchRpcResponse(new Request(input, init), new Gateway()),
+      );
+    const api = makeSystemApi({ url, secretKey: 'sk_dev' }).getServiceApi(
+      service,
+    );
+    const failure = await Effect.runPromise(
+      api.queries.countReservations('all').pipe(Effect.flip),
+    );
+    expect(failure).toMatchObject({ code: 'release-query-response-invalid' });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
   it('rejects malformed Aggregate API input over HTTP', async () => {
     await initializeApi();
     routeHttp();
-    const api = createServerClient({
+    const api = makeSystemApi({
       url,
       secretKey: 'sk_dev',
     }).getAggregateApi(accountRelease, 'alice');
-    // @ts-expect-error Exercise server input decoding with a mismatched wire payload.
-    await expect(api.countReservations(0)).rejects.toThrow(/all/);
+    await expect(
+      // @ts-expect-error Exercise server input decoding with a mismatched wire payload.
+      Effect.runPromise(api.queries.countReservations(0)),
+    ).rejects.toThrow(/all/);
   });
   it('rejects a publishable key for Aggregate and Service HTTP methods', async () => {
     await initializeApi();
     routeHttp();
     using aggregateLookup = vi.spyOn(aggregateRepos, 'getAggregateVersionRepo');
     using serviceLookup = vi.spyOn(serviceRepos, 'getServiceVersionRepo');
-    const client = createServerClient({ url, secretKey: 'pk_dev' });
+    const client = makeSystemApi({ url, secretKey: 'pk_dev' });
     await expect(
-      client.getAggregateApi(accountRelease, 'alice').countReservations('all'),
+      Effect.runPromise(
+        client
+          .getAggregateApi(accountRelease, 'alice')
+          .queries.countReservations('all'),
+      ),
     ).rejects.toThrow('A secret API key is required');
     await expect(
-      client.getServiceApi(service).countReservations('all'),
+      Effect.runPromise(
+        client.getServiceApi(service).queries.countReservations('all'),
+      ),
     ).rejects.toThrow('A secret API key is required');
     expect(aggregateLookup).not.toHaveBeenCalled();
     expect(serviceLookup).not.toHaveBeenCalled();
@@ -1364,23 +1400,30 @@ describeSystem?.('Native typed SystemApi', () => {
   });
 
   it('allocates fresh ordered IDs on successful and refused Service executions', async () => {
-    const api = await initializeApi();
+    await initializeApi();
+    const fetch = routeHttp();
+    const api = makeSystemApi({ url, secretKey: 'sk_dev' });
+    const bound = api.getServiceApi(service);
+    const facts = {
+      identity: { userId: 'alice' },
+      claims: { department: 'finance' },
+    };
+    const operator = bound.actors.operator(facts);
+    const system = bound.actors.system();
+    expect(fetch).not.toHaveBeenCalled();
     for (const [execution, result] of [
       [
-        api.executeServiceCommand(service, {
-          contractName: 'performReservationWork',
-          payload: {
-            reservationId: 'rsv_outcome',
-            expiresAt: 10_000,
-            mode: 'noop',
-          },
+        operator.performReservationWork({
+          reservationId: 'rsv_outcome',
+          expiresAt: 10_000,
+          mode: 'noop',
         }),
         { _tag: 'Success' },
       ],
       [
-        api.executeServiceCommand(service, {
-          contractName: 'createReservation',
-          payload: { reservationId: 'rsv_refused', expiresAt: -2 },
+        system.createReservation({
+          reservationId: 'rsv_refused',
+          expiresAt: -2,
         }),
         { _tag: 'Failure', failure: { code: 'reservation-create-refused' } },
       ],
@@ -1407,36 +1450,244 @@ describeSystem?.('Native typed SystemApi', () => {
       expect(command?.id).toMatch(
         new RegExp(`^cmd_reservations_${uuidV7}$`, 'u'),
       );
+      expect(command).toMatchObject(
+        serviceIndex <= 2
+          ? {
+              kind: 'actor',
+              actorName: 'operator',
+              origin: 'direct',
+              claims: facts,
+            }
+          : { kind: 'actor', actorName: 'system', origin: 'system' },
+      );
+      expect(command).not.toHaveProperty('nodeId');
       ids.push(command?.id);
     }
     expect(ids).toEqual([...new Set(ids)].sort());
   });
-  it('allocates a second Service command after losing the committed reply', async () => {
-    const api = await initializeApi();
+  const reservationInput = {
+    reservationId: 'rsv_private',
+    expiresAt: 100,
+  } as const;
+  const operatorFacts = {
+    identity: { userId: 'alice' },
+    claims: { department: 'finance' },
+  };
+  const trustedApi = makeSystemApi({ url, secretKey: 'sk_dev' }).getServiceApi(
+    service,
+  );
+  const publicApi = makeSystemApi({ url, secretKey: 'pk_dev' }).getServiceApi(
+    service,
+  );
+  it.each([
+    [
+      'a public key with System',
+      publicApi.actors.system(),
+      'publishable-key-not-allowed',
+    ],
+    [
+      'a public key with an operator',
+      publicApi.actors.operator(operatorFacts),
+      'publishable-key-not-allowed',
+    ],
+    [
+      'expired facts',
+      trustedApi.actors.operator({ ...operatorFacts, expiresAt: 0 }),
+      'session-access-expired',
+    ],
+    [
+      'a revoked operator',
+      trustedApi.actors.operator({
+        ...operatorFacts,
+        identity: { userId: 'refused' },
+      }),
+      'session-access-revoked',
+    ],
+  ] as const)(
+    'rejects %s before Service admission',
+    async (_, caller, code) => {
+      await initializeApi();
+      routeHttp();
+      const chain = serviceChain();
+      const before = await serviceProgress(chain);
+      const failure = await Effect.runPromise(
+        caller.createReservation(reservationInput).pipe(Effect.flip),
+      );
+      expect(failure).toMatchObject({ code });
+      expect(await serviceProgress(chain)).toEqual(before);
+    },
+  );
+
+  it('rejects undeclared Service claims at the RPC boundary without advancing admission', async () => {
+    await initializeApi();
     const chain = serviceChain();
-    const execute = api.executeServiceCommand(service, {
-      contractName: 'performReservationWork',
-      payload: {
-        reservationId: 'rsv_ambiguous',
-        expiresAt: 10_000,
-        mode: 'noop',
-      },
+    const before = await serviceProgress(chain);
+    const invalid = await new SystemApi(
+      getInstanceSystemId(),
+    ).executeServiceCommand({
+      traceContext: null,
+      args: [
+        {
+          command: {
+            serviceName: 'reservations',
+            serviceVersion: 1,
+            commandName: 'createReservation',
+            contractVersion: 1,
+            actorName: 'operator',
+            actorVersion: 1,
+            kind: 'actor',
+            origin: 'direct',
+            claims: {
+              ...operatorFacts,
+              claims: { ...operatorFacts.claims, admin: true },
+            },
+            payload: JSON.stringify(reservationInput),
+          },
+        },
+      ],
     });
-    let discard = true;
-    const result = await Effect.runPromise(
-      execute.pipe(
-        Effect.flatMap(outcome => {
-          if (!discard) return Effect.succeed(outcome);
-          discard = false;
-          return Effect.fail('simulated ambiguous timeout');
-        }),
-        Effect.retry({ times: 1 }),
+    expect(invalid.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-command-claims-invalid' },
+    });
+    expect(await serviceProgress(chain)).toEqual(before);
+  });
+
+  it('returns a finalized Service guard refusal and creates no reservation', async () => {
+    await initializeApi();
+    routeHttp();
+    const observer = trustedApi.actors.operator({
+      ...operatorFacts,
+      claims: { department: 'audit' },
+    });
+    const refused = await Effect.runPromise(
+      observer.createReservation(reservationInput),
+    );
+    expect(refused).toMatchObject({
+      result: { _tag: 'Failure', failure: { code: 'actor-guard-failed' } },
+      finalizedAt: expect.any(Date),
+    });
+    expect(
+      await Effect.runPromise(trustedApi.queries.countReservations('all')),
+    ).toEqual(emptyReservations.result);
+  });
+
+  it('binds the customer on a direct-only Service grant without authenticating credentials', async () => {
+    await initializeApi();
+    const fetch = routeHttp();
+    const facts = { identity: { userId: 'alice' }, claims: {} };
+    const customer = trustedApi.actors.customer(facts);
+    const payload = { expiresAt: 60_000 } as const;
+    // @ts-expect-error Even the correct booking identity belongs to the Actor.
+    const forged = customer.reserveSeat({ ...payload, bookedBy: 'alice' });
+    expect(await Effect.runPromise(forged.pipe(Effect.flip))).toMatchObject({
+      code: 'actor-protected-payload-field',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    const outcome = await Effect.runPromise(customer.reserveSeat(payload));
+    expect(outcome.result._tag).toBe('Success');
+    const admitted = await Effect.runPromise(
+      readRpcEnvelope(
+        await serviceChain().getServiceCommand({ serviceIndex: 1 }),
       ),
     );
-    expect(result.result._tag).toBe('Success');
+    expect(admitted).toMatchObject({
+      commandName: 'reserveSeat',
+      actorName: 'customer',
+      actorVersion: 1,
+      origin: 'direct',
+      claims: facts,
+      outcome,
+    });
+    expect(JSON.parse(admitted!.payload!)).toEqual({
+      ...payload,
+      bookedBy: 'alice',
+    });
+    expect(
+      await Effect.runPromise(trustedApi.queries.countReservations('all')),
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { count: 1 },
+    });
+  });
+
+  it('identifies a failed wait when execution loses access to a dependency after admission', async () => {
+    await initializeApi();
+    const fetch = routeHttp();
+    const chain = serviceChain();
+    const api = makeSystemApi({ url, secretKey: 'sk_dev' }).getServiceApi(
+      service,
+    );
+    const operator = api.actors.operator({
+      identity: { userId: 'alice' },
+      claims: { department: 'finance' },
+    });
+    const outage = await runInDurableObject(chain, instance =>
+      vi
+        .spyOn(instance.executeCommandOutbox, 'drain')
+        .mockReturnValue(
+          Effect.fail(makeZerospinError('session-access-unavailable')),
+        ),
+    );
+    try {
+      const failure = await Effect.runPromise(
+        operator
+          .createReservation({
+            reservationId: 'rsv_wait',
+            expiresAt: 100,
+          })
+          .pipe(Effect.flip),
+      );
+      expect(failure).toMatchObject({ code: 'command-wait-failed' });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      outage.mockRestore();
+    }
+    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
+    expect(
+      (await chain.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toMatchObject({
+      success: { outcome: { result: { _tag: 'Success' } } },
+    });
+    expect((await chain.getServiceCommand({ serviceIndex: 2 })).result).toEqual(
+      { _tag: 'Success', success: null },
+    );
+  });
+
+  it('reports a lost reply without resubmission and allocates a fresh ID on the next call', async () => {
+    await initializeApi();
+    const chain = serviceChain();
+    const fetch = routeHttp().mockImplementationOnce(async (input, init) => {
+      const reply = await SELF.fetch(input, init);
+      await reply.text();
+      throw new Error('lost reply');
+    });
+    const reservations = makeSystemApi({
+      url,
+      secretKey: 'sk_dev',
+    }).getServiceApi(service);
+    const systemActor = reservations.actors.system();
+    const payload = {
+      reservationId: 'rsv_ambiguous',
+      expiresAt: 10_000,
+      mode: 'noop',
+    } as const;
+    const failure = await Effect.runPromise(
+      systemActor.performReservationWork(payload).pipe(Effect.flip),
+    );
+    expect(failure).toMatchObject({ code: 'command-admission-uncertain' });
+    expect(fetch).toHaveBeenCalledTimes(1);
     const first = await Effect.runPromise(
       readRpcEnvelope(await chain.getServiceCommand({ serviceIndex: 1 })),
     );
+    expect((await chain.getServiceCommand({ serviceIndex: 2 })).result).toEqual(
+      { _tag: 'Success', success: null },
+    );
+    const result = await Effect.runPromise(
+      systemActor.performReservationWork(payload),
+    );
+    expect(result.result._tag).toBe('Success');
+    expect(fetch).toHaveBeenCalledTimes(2);
     const second = await Effect.runPromise(
       readRpcEnvelope(await chain.getServiceCommand({ serviceIndex: 2 })),
     );
@@ -1578,6 +1829,36 @@ describeSystem?.('Native typed SystemApi', () => {
     expect(await serviceProgress(chain)).toMatchObject({
       progress: { lastIndex: 2, lastUuidV7: second.id.slice(-36) },
     });
+  });
+
+  it('refuses undeclared fields on a zero-field System command before admission', async () => {
+    await initializeApi();
+    const api = new SystemApi(getInstanceSystemId());
+    const owner = aggregateChain('acc_empty');
+    const before = await aggregateProgress(owner);
+    const { result } = await api.executeSystemAggregateCommand({
+      traceContext: null,
+      args: [
+        {
+          command: {
+            ...account,
+            aggregateId: 'acc_empty',
+            actorName: 'system',
+            actorVersion: 1,
+            origin: 'system',
+            kind: 'actor',
+            commandName: 'requestCount',
+            contractVersion: 1,
+            payload: '{"unexpected":true}',
+          },
+        },
+      ],
+    });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-chain-command-invalid' },
+    });
+    expect(await aggregateProgress(owner)).toEqual(before);
   });
 
   const invalidProvenance = [

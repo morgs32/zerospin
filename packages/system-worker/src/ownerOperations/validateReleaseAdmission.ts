@@ -8,7 +8,7 @@ import {
   RecordedServiceAdmissionSchema,
   ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
-import { actorIdentityClaims } from '@zerospin/core/identity/actorClaimsSchema';
+import { directActorFacts } from '@zerospin/core/identity/actorClaimsSchema';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
@@ -99,10 +99,7 @@ export const validateNativeAggregateAdmission = Effect.fn(
     }
     const schema =
       command.origin === 'direct'
-        ? actorIdentityClaims(
-            actor.authentication.identity,
-            actor.authentication.claimsSchema ?? Schema.Struct({}),
-          )
+        ? directActorFacts(actor.authentication)
         : actor.claimsSchema;
     const claims = yield* Schema.decodeUnknownEffect(schema)(command.claims, {
       onExcessProperty: 'error',
@@ -161,7 +158,10 @@ export const validateNativeServiceAdmission = Effect.fn(
     if (!actor.authentication || !actor.claimsSchema) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
-    const schema = actor.claimsSchema;
+    const schema =
+      command.origin === 'direct'
+        ? directActorFacts(actor.authentication)
+        : actor.claimsSchema;
     const claims = yield* Schema.decodeUnknownEffect(schema)(command.claims, {
       onExcessProperty: 'error',
     }).pipe(

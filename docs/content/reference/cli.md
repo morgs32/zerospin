@@ -172,18 +172,13 @@ import { marketplaceServiceReleaseV1 } from './services/marketplace/marketplaceS
 
 export const seeds: ISeedProgram = api =>
   Effect.gen(function* () {
-    const outcome = yield* api.executeServiceCommand(
-      marketplaceServiceReleaseV1,
-      {
-        contractName: 'createProduct',
-        payload: {
-          id: 'prd_one',
-          name: 'T-shirt',
-          description: 'Classic cotton tee',
-          price: 2000,
-        },
-      },
-    );
+    const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
+    const outcome = yield* marketplace.actors.system().createProduct({
+      id: 'prd_one',
+      name: 'T-shirt',
+      description: 'Classic cotton tee',
+      price: 2000,
+    });
     if (outcome.result._tag === 'Failure') {
       return yield* Effect.fail(outcome.result.failure);
     }
@@ -192,7 +187,7 @@ export const seeds: ISeedProgram = api =>
 
 The loader invokes the function once, validates that it returned an Effect and
 runs that program through the existing CLI failure boundary. The program owns
-explicit sequential calls such as `api.executeServiceCommand(release, input)`.
+the order of its [direct Actor calls](/reference/sdk#trusted-direct-commands).
 After every call it must inspect `outcome.result`; business Failure stops later
 submissions. A successful procedure displays “Seed program completed”, including
 when its result is void.

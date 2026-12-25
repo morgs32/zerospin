@@ -45,6 +45,9 @@
   "exclude": [],
   "references": [
     {
+      "path": "../sdk"
+    },
+    {
       "path": "../system-worker"
     },
     {

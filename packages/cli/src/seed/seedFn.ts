@@ -1,13 +1,10 @@
-import type { ISeedProgram } from '@zerospin/core/systemApi/ISeedProgram';
-import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
-import { getApi } from '@zerospin/core/utils/getApi/getApi';
-import { makeSystemApi } from '@zerospin/core/utils/getSystemApi/makeSystemApi';
 import {
   isZerospinError,
   makeZerospinError,
   prettyUnknownFailure,
   type IAnyError,
 } from '@zerospin/error';
+import { makeSystemApi, type ISeedProgram } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Path from 'effect/Path';
@@ -85,13 +82,13 @@ export const seedFn = Effect.fn('seedFn')(function* (props: {
     ),
   );
 
-  // 2 — Obtain SystemApi through the gateway and distinguish submission failure
-  // from an invalid module. No batch rollback spans these calls.
-  const rpc = yield* getApi<ISystemGatewayRpc>(zerospinSystemUrl)(gateway =>
-    gateway.getSystemApi({ zerospinSecretKey }),
-  );
+  // 2 — Bind once. Each invocation authenticates its own request.
+  const api = makeSystemApi({
+    url: zerospinSystemUrl,
+    secretKey: zerospinSecretKey,
+  });
   yield* Effect.suspend(() => {
-    const program = seeds(makeSystemApi({ rpc }));
+    const program = seeds(api);
     return Effect.isEffect(program)
       ? program
       : Effect.fail(

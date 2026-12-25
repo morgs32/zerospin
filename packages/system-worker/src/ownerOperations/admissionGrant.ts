@@ -56,6 +56,7 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
       return yield* makeZerospinError('command-admission-contract-unavailable');
     }
     let grant;
+    let identityBindings;
     if (command.kind === 'actor') {
       const actorVersion = release.actors[command.actorName];
       const actor =
@@ -71,6 +72,8 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         (command.origin !== 'session' || actor.session !== undefined)
       ) {
         grant = actor.contracts[command.commandName];
+        identityBindings =
+          actor.identityBindings?.[command.commandName]?.identityBindings;
       }
     } else if (command.kind === 'agent') {
       const agent =
@@ -96,7 +99,7 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
-    return contract;
+    return { contract, identityBindings };
   },
 );
 
@@ -105,7 +108,7 @@ export const checkAdmissionGrant = Effect.fn('checkAdmissionGrant')(function* (
   props: IAdmissionGrantRequest,
 ) {
   const { command } = props;
-  const contract = yield* resolveAdmissionGrant(props);
+  const { contract } = yield* resolveAdmissionGrant(props);
   // Remote validation and recovery arming can both cross the deadline.
   if (
     'claims' in command &&

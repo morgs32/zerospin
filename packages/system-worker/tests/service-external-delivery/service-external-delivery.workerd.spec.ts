@@ -5,6 +5,7 @@ import {
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeSystemApi } from '@zerospin/sdk/server';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { newWebSocketRpcSession } from 'capnweb';
 import {
@@ -17,6 +18,7 @@ import {
 import { env } from 'cloudflare:workers';
 import { getTableName, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
@@ -1261,19 +1263,85 @@ it('redelivers the original mapper failure from published history after reservat
   }
 }, 15_000);
 
+it('interrupts only the HTTP wait while ServiceChain finishes the admitted descendants', async () => {
+  const control = getRepoControl();
+  await control.holdEnqueue(2);
+  using waiter = vi.spyOn(ServiceChain.prototype, 'executeDirectCommand');
+  using fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  const api = makeSystemApi({
+    url: 'https://instance.test',
+    secretKey: 'sk_dev',
+  });
+  const reservations = api.getServiceApi(
+    system.services.reservations.releases[1],
+  );
+  const caller = Effect.runFork(
+    reservations.actors.system().performReservationWork({
+      reservationId: 'rsv_foreground',
+      expiresAt: 45,
+      mode: 'success',
+    }),
+  );
+  try {
+    await expect
+      .poll(readOutbox, window)
+      .toMatchObject([{ parentServiceIndex: 2, enqueueIndex: 2 }]);
+    const [pending] = await readOutbox();
+    const position = operationPosition(pending);
+    await expect
+      .poll(() => control.getInspectionCount(position), window)
+      .toBeGreaterThan(0);
+    await Effect.runPromise(Fiber.interrupt(caller));
+    const [request] = fetch.mock.calls[0]!;
+    expect(request instanceof Request && request.signal.aborted).toBe(true);
+    await expect(waiter.mock.results[0]?.value).resolves.toMatchObject({
+      result: {
+        _tag: 'Failure',
+        failure: { code: 'foreground-caller-disconnected' },
+      },
+    });
+    const stopped = await control.getInspectionCount(position);
+    await control.holdEnqueue(null);
+    await expect.poll(readCompactedThrough, window).toBe(3);
+    // admitExternalContinuation reads the frozen submission once. No caller polling resumes.
+    expect(await control.getInspectionCount(position)).toBe(stopped + 1);
+    expect(await readCommand(3)).toMatchObject({
+      outcome: {
+        result: {
+          _tag: 'Failure',
+          failure: { code: 'fixture-continuation-failed' },
+        },
+      },
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    await control.holdEnqueue(null);
+    await Effect.runPromise(Fiber.interrupt(caller));
+  }
+});
+
 it('waits through published descendants and returns the parent outcome when the grandchild refuses', async () => {
   const control = getRepoControl();
   await control.holdParentEvaluation(true);
-  const foreground = source().executeDirectCommand({
-    command: {
-      ...reservationWork,
-      payload: JSON.stringify({
-        reservationId: 'rsv_foreground',
-        expiresAt: 45,
-        mode: 'success',
-      }),
-    },
+  using fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  const api = makeSystemApi({
+    url: 'https://instance.test',
+    secretKey: 'sk_dev',
   });
+  const reservations = api.getServiceApi(
+    system.services.reservations.releases[1],
+  );
+  const foreground = Effect.runPromise(
+    reservations.actors.system().performReservationWork({
+      reservationId: 'rsv_foreground',
+      expiresAt: 45,
+      mode: 'success',
+    }),
+  );
   try {
     await expect.poll(readCompactedThrough, window).toBe(3);
     expect(await control.getCompletedEvaluations()).toEqual([]);
@@ -1285,7 +1353,8 @@ it('waits through published descendants and returns the parent outcome when the 
 
   const parent = await readCommand(1);
   expect(parent?.outcome).toMatchObject({ result: { _tag: 'Success' } });
-  expect(outcome.result).toEqual({ _tag: 'Success', success: parent?.outcome });
+  expect(outcome).toEqual(parent?.outcome);
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(await readCommand(3)).toMatchObject({
     commandName: 'rejectProbeObservation',
     payload: JSON.stringify({ reservationId: 'rsv_foreground_child' }),

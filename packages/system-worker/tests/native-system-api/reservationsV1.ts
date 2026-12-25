@@ -9,6 +9,7 @@ import {
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
+import { customerV1 } from './customerV1.ts';
 import { operatorV1 } from './operatorV1.ts';
 import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
@@ -38,6 +39,7 @@ export const reservationsV1 = makeService({
   actors: {
     system: reservationsSystemActorV1,
     operator: operatorV1,
+    customer: customerV1,
   },
 
   contracts: { recordReservationObservation },

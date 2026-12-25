@@ -1,12 +1,9 @@
 import { openAsBlob } from 'node:fs';
 
 import { prefixId } from '@zerospin/core/models/prefixId';
-import type { ISeedProgram } from '@zerospin/core/systemApi/ISeedProgram';
 import { localMediaLibraryStorage } from '@zerospin/media-library/local';
-import { createServerClient } from '@zerospin/sdk/server';
+import type { ISeedProgram } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
-
-import { instanceSettings } from '../server/instance.ts';
 
 import { messageV1 } from './models/messageV1.ts';
 import { attachments as library } from './modules/attachments.ts';
@@ -26,15 +23,13 @@ export const seeds: ISeedProgram = api =>
       ['red', red],
       ['blue', blue],
     ] as const) {
-      const result = yield* api.executeSystemAggregateCommand(teamV1, {
-        aggregateId,
-        contractName: 'addTeamMember',
-        payload: { userId },
-      });
-      if (result.result._tag === 'Failure') {
-        return yield* Effect.fail(result.result.failure);
+      const team = api.getAggregateApi(teamV1, aggregateId);
+      const outcome = yield* team.actors.system().addTeamMember({ userId });
+      if (outcome.result._tag === 'Failure') {
+        return yield* Effect.fail(outcome.result.failure);
       }
     }
+    const user = api.getAggregateApi(userV1, red);
     const attachments: { assetId: string }[] = [];
     for (const [name, type] of [
       ['sample.txt', 'text/plain'],
@@ -47,38 +42,26 @@ export const seeds: ISeedProgram = api =>
         { userId: red, assetId: name },
         new File([blob], name, { type }),
       );
-      const registration = yield* api.executeSystemAggregateCommand(userV1, {
-        aggregateId: red,
-        contractName: 'registerAsset',
-        payload: { assetId },
-      });
+      const registration = yield* user.actors
+        .system()
+        .registerAsset({ assetId });
       if (registration.result._tag === 'Failure') {
         return yield* Effect.fail(registration.result.failure);
       }
       attachments.push({ assetId });
     }
-    const sent = yield* api.executeSystemAggregateCommand(teamV1, {
-      aggregateId: 'red',
-      contractName: 'sendMessage',
-      payload: {
-        messageId: prefixId(messageV1, 'welcome'),
-        senderUserId: red,
-        body: 'Here are the notes and image for our team.',
-        attachments,
-      },
+    const team = api.getAggregateApi(teamV1, 'red');
+    const messageId = prefixId(messageV1, 'welcome');
+    const sent = yield* team.actors.system().sendMessage({
+      messageId,
+      senderUserId: red,
+      body: 'Here are the notes and image for our team.',
+      attachments,
     });
     if (sent.result._tag === 'Failure') {
       return yield* Effect.fail(sent.result.failure);
     }
-    const config = instanceSettings(process.env);
-    const instance = createServerClient({
-      url: config.ZEROSPIN_SYSTEM_URL,
-      secretKey: config.ZEROSPIN_SECRET_KEY,
-    });
-    const team = instance.getAggregateApi(teamV1, 'red');
-    const { result } = yield* Effect.promise(() =>
-      team.welcomeAttachments({ messageId: prefixId(messageV1, 'welcome') }),
-    );
+    const result = yield* team.queries.welcomeAttachments({ messageId });
     if (result._tag === 'Failure') {
       throw new Error('Could not read welcome attachments');
     }

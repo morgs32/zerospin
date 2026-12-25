@@ -134,8 +134,7 @@ export type { IBrowserCommand } from '@zerospin/core/contracts/BrowserCommandSch
 export { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 export { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 
-export type { ISystemApi } from '@zerospin/core/systemApi/ISystemApi';
-export type { ISeedProgram } from '@zerospin/core/systemApi/ISeedProgram';
+export type { ISystemApi, ISeedProgram } from './server/types.js';
 
 export { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
 export { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';

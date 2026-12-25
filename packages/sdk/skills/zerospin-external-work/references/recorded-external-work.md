@@ -98,9 +98,7 @@ export class PaymentProvider extends Context.Service<
 
 export const processExternalPaymentV1 = sdk.makeExternalContract({
   definition: processExternalPaymentDefinitionV1,
-  request: Effect.fn('processExternalPayment.request')(function* ({
-    payload,
-  }) {
+  request: Effect.fn('processExternalPayment.request')(function* ({ payload }) {
     const provider = yield* PaymentProvider;
     return yield* provider.pay({ key: payload.key, total: payload.total });
   }),
@@ -225,43 +223,21 @@ release and methods on the implementation. For example,
 provides `serviceApis.users.findUsername(name)` in the request callback.
 The declaration records the pinned dependency in the SystemSpec.
 
-Use the existing administrative `getSystemApi` facade for backend reads of
-declared service models. Keep the exact release and typed selection explicit:
+In a trusted backend, select the exact release and call a named method.
 
 ```ts
-import { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
-import { makeQueryDbVersion } from '@zerospin/sdk';
-import { Effect } from 'effect';
+import { makeSystemApi } from '@zerospin/sdk/server';
 
-const readProducts = Effect.fn('readProducts')(function* () {
-  const api = yield* getSystemApi();
-  const db = makeQueryDbVersion({ models: { product: productV1 } });
-  return yield* api.executeServiceQuery({
-    serviceName: 'marketplace',
-    serviceVersion: 1,
-    query: db.findMany(productV1, {
-      where: { id: { in: productIds } },
-    }),
-  });
-});
+const api = makeSystemApi({ url, secretKey });
+const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
+const readProducts = marketplace.queries.findQuoteProducts({ productIds });
 ```
 
-The configured administrative capability supplies System authority; the selection
-supplies model facts, projection and local row mapping. Service releases have no
-named query registry. This read creates no admitted command, `serviceIndex` or
-command `outcome`. It observes current committed materialization; it does not
-reserve data, drain admitted backlog or make a later command atomic with that
-observation. Recheck necessary domain facts in the owning command.
-
-Native callers acquire `getNativeSystemApi(systemId)` from
-`@zerospin/system-worker/getNativeSystemApi` and call the same typed
-`api.executeServiceQuery({ serviceName, serviceVersion, query })` interface.
-Selection preparation, result validation and row mapping belong to the typed
-SystemApi methods; the native adapter consumes linked envelopes. Do not supply a
-per-read transport callback, add a loopback URL, duplicate the mapper, or pass
-administrative credentials to the browser. Browser data comes from authenticated
-service actor selections and local session queries. Provider observations become
-model changes only through their registered continuation.
+The read Effect yields an `IResult` from committed state. It creates no
+command or reservation. Recheck facts that must still hold in the owning
+command. Keep Instance secrets on the server. Browser data comes from
+authenticated Service Actor selections and local Session queries. Provider
+observations become model changes through their registered continuation.
 
 ## Retry and completion
 

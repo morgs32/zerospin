@@ -38,8 +38,8 @@ To test scheduling, push the owner command, advance `TestClock` past the deadlin
 call `harness.flush()` and query the committed row. To test a delayed delivery,
 push the Agent command with its original `{ resourceId, dueAt }` after changing
 eligibility. Check that only the intended work occurred. The Layer
-factory's `executeServiceCommand(release, input)` remains System-only and returns
-an `outcome`. The harness does not verify credential authentication or distributed
+factory's `getServiceApi(release).actors.system()` exposes named commands
+that yield an `ICommandOutcome`. The harness does not verify credential authentication or distributed
 admission; test those at their actual runtime boundaries.
 Contained tests verify authored behavior, not Durable Object delivery, browser
 synchronization, or production behavior.

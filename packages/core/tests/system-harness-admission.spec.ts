@@ -78,13 +78,26 @@ describe('Service harness admission', () => {
     const api = yield* Deferred.await(boundApi);
     return { props, release, api, commandIds };
   });
-  const input = { contractName: 'readCommandId', payload: {} } as const;
   it.effect('refuses a lookalike release before the extension runs', () =>
     Effect.gen(function* () {
       const { api, props, commandIds } = yield* setup;
       const other = makeService({ definition: orders, ...props });
-      const error = yield* Effect.flip(api.executeServiceCommand(other, input));
+      const error = yield* Effect.flip(
+        api.getServiceApi(other).actors.system().readCommandId({}),
+      );
       expect(error.code).toBe('system-harness-owner-unregistered');
+      expect(commandIds).toEqual([]);
+    }),
+  );
+  it.effect('refuses excess fields on an empty direct payload', () =>
+    Effect.gen(function* () {
+      const { api, release, commandIds } = yield* setup;
+      const actor = api.getServiceApi(release).actors.system();
+      const error = yield* Effect.flip(
+        // @ts-expect-error A zero-field payload rejects unexpected input at both boundaries.
+        actor.readCommandId({ unexpected: true }),
+      );
+      expect(error.code).toBe('validate-command-payload-failed');
       expect(commandIds).toEqual([]);
     }),
   );
@@ -93,7 +106,10 @@ describe('Service harness admission', () => {
     () =>
       Effect.gen(function* () {
         const { api, release, commandIds } = yield* setup;
-        const invocation = api.executeServiceCommand(release, input);
+        const invocation = api
+          .getServiceApi(release)
+          .actors.system()
+          .readCommandId({});
         const outcomes = yield* Effect.all([invocation, invocation], {
           concurrency: 2,
         });

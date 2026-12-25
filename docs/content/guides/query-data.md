@@ -41,10 +41,13 @@ fails the query. Use stored row fields in filters and ordering. Contract reads
 and portable read requests also validate column/filter/order names against the
 bound model table, including relations.
 
-On a database declared with `makeQueryDbVersion({ models })`, `findFirst` and
-`findMany` describe administrative reads. Pass the description to
-`systemApi.executeAggregateQuery` or `systemApi.executeServiceQuery` to read
-committed rows from the addressed release. That release must match the
+In a trusted backend, use [named release reads](/reference/sdk#release-api-reads)
+such as `yield* api.getServiceApi(marketplaceV1).queries.findQuoteProducts({ productIds })`.
+
+For a local System harness, build a selection with `makeQueryDbVersion({ models })`
+and `findFirst` or `findMany`. Pass the selection to
+`harness.systemApi.executeAggregateQuery` or `harness.systemApi.executeServiceQuery`
+to read committed rows from the addressed release. That release must match the
 declarations for the root model and every relation the selection or filter
 traverses. Actor selections accept `findMany(model, options?)` with
 complete rows and optional `where`, `orderBy`, `limit`, or `offset`. Published

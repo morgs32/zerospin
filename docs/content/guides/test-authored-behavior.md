@@ -227,12 +227,12 @@ credentials are needed.
 
 Use the optional `layer` factory to replace a provider, as in the
 [payment decline and uncertainty tests](https://github.com/morgs32/zerospin/blob/main/examples/shopping/tests/promotion-checkout.spec.ts).
-The factory receives `executeServiceQuery` and
-`executeServiceCommand(release, { contractName, payload })`. The command method accepts only the exact registered
-release’s `actors.system.contracts` grants and returns
-`outcome: { result: Success | Failure, finalizedAt }` directly; business Failure
-remains outcome data. It uses the same typed preparation as the administrative
-SystemApi. These are local execution results, without retained Chain history. The provider request and
+The factory receives `executeServiceQuery` and `getServiceApi`. Call
+`api.getServiceApi(release).actors.system().createProduct(product)` to
+exercise the same named Service command as a seed. The harness checks the
+registered release and exposes only System grants. Each invocation yields
+a local `ICommandOutcome`, including any finalized business refusal. The
+harness keeps no Chain history. The provider request and
 recorded continuation still use the real declared codecs and programs. A real
 network provider supplied by an application retains its real side effects, so
 choose deterministic services deliberately.
