@@ -157,7 +157,6 @@ const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
   ...aggregateAddress,
   models,
   contracts: aggregate.contracts,
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
 });
 const serviceDefinition = makeServiceSessionDefinition({
   identity: makeIdentity({ userId: primitives.text() }),
@@ -165,7 +164,6 @@ const serviceDefinition = makeServiceSessionDefinition({
   ...serviceAddress,
   models,
   contracts: service.contracts,
-  claimsSchema: Schema.Struct({ memberId: Schema.String }),
 });
 
 function readCounters(db: ISqliteDrizzleDb) {
@@ -194,7 +192,12 @@ export const openAggregatePair = Effect.gen(function* () {
     ...connection,
     ...aggregateAddress,
     aggregateId: 'pair',
-    claims: { aggregateId: 'pair' },
+    claims: {
+      aggregateId: 'pair',
+      identity: { userId: 'member' },
+      projection: {},
+      identityBindings: {},
+    },
   };
   const { db, readProjection, view } = yield* storage;
   const projection = yield* Effect.promise(() =>
@@ -263,7 +266,7 @@ export const openServicePair = Effect.gen(function* () {
   const identity = {
     ...connection,
     ...serviceAddress,
-    claims: { memberId: 'member' },
+    claims: { identity: { userId: 'member' }, identityBindings: {} },
   };
   const { db, readProjection, view } = yield* storage;
   const projection = yield* Effect.promise(() =>

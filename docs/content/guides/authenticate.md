@@ -1,6 +1,6 @@
 ---
 title: Authenticate and switch accounts
-description: Verify credentials into actor claims, refresh tokens without changing identity, and clean up sessions on sign-out.
+description: Bind a verified Actor identity, refresh tokens without changing identity, and clean up sessions on sign-out.
 order: 7
 ---
 
@@ -8,68 +8,58 @@ order: 7
 
 You need an identity provider, a backend actor that verifies its credentials, and a browser session bound to that actor. This guide follows Shopping's real Clerk integration.
 
-Shopping uses `clerkCredentialsSchema = Schema.Struct({ token: Schema.String })` and verified claims `{ userId }`. Its user Aggregate Actor returns the requested `aggregateId` after verifying the subject owns it. Zerospin provides both required fields in the Aggregate Actor claims schema. Declare only additional fields in `authentication.claimsSchema`.
+Shopping declares `shopperIdentity` with `makeIdentity({ userId: primitives.text() })`. Each Session imports that same browser-safe declaration. Only the backend imports the credential verifier or handles policy claims.
 
 ## Verify on the backend
 
 Configure **server-only** `CLERK_JWT_KEY` with your instance's PEM verification key and `CLERK_AUTHORIZED_PARTIES` with its allowed session origins. The [verification module](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/verifyClerkIdentity.ts) calls Clerk's `verifyToken`, checks the origin allowlist, and decodes the verified `sub` into a nonempty branded Clerk user ID.
 
-The shopper actor derives claims from that verified value:
+The [User Actor](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts) uses the same login as the Service Actors. It also checks the address of the requested cart.
 
-```ts title="shopperActorV1.ts — authentication"
-authentication: {
+```ts title="verifyClerkIdentity.ts"
+export const shoppingLogin = {
+  identity: shopperIdentity,
   credentialsSchema: clerkCredentialsSchema,
-  authenticate: ({ credentials }) =>
+  authenticate: ({
+    credentials,
+  }: {
+    credentials: typeof clerkCredentialsSchema.Type;
+  }) =>
     verifyClerkIdentity(credentials).pipe(
-      Effect.map(userId => ({ userId })),
+      Effect.map(userId => ({ identity: { userId }, claims: {} })),
     ),
-},
+};
 ```
 
-`Effect.map` transforms the successful verified value. It cannot make an unverified browser-supplied user ID trustworthy. Keep the verification module and worker bindings out of the browser graph.
+```ts title="userActorV1.ts — Actor policy"
+authentication: shoppingLogin,
+authorize: ({ identity, aggregateId }) =>
+  identity.userId === aggregateId
+    ? Effect.void
+    : Effect.fail(new sdk.ActorAccessDenied()),
+```
 
-Actor selections use the derived ID; actor write guards recheck ownership against authoritative data. Authentication identifies the caller, while selections and guards decide what that caller may read and change. See [Actors and authorization](/handbook/actors-and-authorization).
+A trusted backend may supply verified facts directly. The release checks `authorize` for that call too. Keep ownership checks here so that every authenticated route enforces them. See [Actors and authorization](/handbook/actors-and-authorization).
 
 ## Replace placeholder authentication for a shared collection
 
-Suppose Alice and Ben share a family slide collection. Both use the same
-`aggregateId` and sign in with separate accounts. A placeholder that returns
-`{ aggregateId, userId: credentials.token }` lets the browser choose both values.
-`credentialsSchema` checks the shape of the token. The actor still needs to
-verify who presented it and whether that person belongs to this collection.
-
-For a small, fixed family collection, the application can keep a read-only
-membership list in its server code. The strings below stand for the collection
-ID and the two accounts’ verified provider subject IDs. The membership check
-runs inside the Aggregate actor’s `authentication.authenticate` callback,
-after token verification and before it returns claims.
+Alice and Ben share one collection. They sign in with separate accounts. Reuse the verifier and check the verified subject against the requested collection. This example uses a fixed membership list on the backend.
 
 ```ts
 const collectionMembers = new Map<string, ReadonlySet<string>>([
   ['family-slides', new Set(['user_alice', 'user_ben'])],
 ]);
-
-// In the collection's Aggregate actor release:
-authentication: {
-  credentialsSchema: clerkCredentialsSchema,
-  authenticate: ({ aggregateId, credentials }) =>
-    verifyClerkIdentity(credentials).pipe(
-      Effect.flatMap(userId =>
-        collectionMembers.get(aggregateId)?.has(userId)
-          ? Effect.succeed({ aggregateId, userId })
-          : Effect.fail(sdk.makeZerospinError('collection-access-denied')),
-      ),
-    ),
-},
 ```
 
-When Ben requests `family-slides`, the verifier returns `user_ben` and the
-membership check succeeds. The Gateway returns an authenticated actor on which
-Ben can call `openSession`. If another signed-in user requests the same
-collection, their token verifies, but their subject is absent from the set.
-`authenticate` fails with `collection-access-denied`. The caller receives no
-authenticated actor handle and cannot open a session to read slides or submit
-edits through that request. An unknown collection ID produces the same failure.
+```ts title="Collection Actor policy"
+authentication: shoppingLogin,
+authorize: ({ identity, aggregateId }) =>
+  collectionMembers.get(aggregateId)?.has(identity.userId)
+    ? Effect.void
+    : Effect.fail(new sdk.ActorAccessDenied()),
+```
+
+Ben can open `family-slides`. An unknown collection or a verified subject outside the set produces `ActorAccessDenied`. For membership that can change, read current state in `authorize`. The release checks it again before each uncommitted original execution. An unavailable membership read leaves the command pending.
 
 ## Request a fresh token when the session needs credentials
 
@@ -88,7 +78,7 @@ unpersonalized shell and mount the provider with `auth` omitted.
 `useConnectedUser()` returns the selected user or `null` after discovery.
 Shopping supplies the selected `userId` as its personal cart's `aggregateId`.
 Catalog and Promotion need no address. Each session's verified snapshot
-determines its claims and offline eligibility. Put `SessionReady` and the app's
+binds the verified identity used for offline work. Put `SessionReady` and the app's
 error boundary around the part of the route that actually needs that session.
 
 ## Switching accounts and removing offline access

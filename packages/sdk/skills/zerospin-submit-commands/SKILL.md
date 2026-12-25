@@ -69,8 +69,7 @@ apply its model-data invariant throughout this task.
 
 Canonical commands have scalar `kind` and applicable fields at the command
 root. Session submissions require their complete Node tuple. Direct calls and
-automatic Agent commands omit that tuple. An external invocation produces a claims-free
-System continuation. The pinned version repo submits it with the parent command’s canonical `id`, `operationIndex` and parent Chain position. The originating Chain assigns the continuation its own canonical `id` on admission.
+automatic Agent commands omit that tuple. An external result selects a declared branch and submits a `kind: 'continuation'` command without an Actor grant. The pinned version repo submits it with the parent command’s canonical `id`, `operationIndex` and parent Chain position. The originating Chain assigns the continuation its own canonical `id` on admission.
 
 ## Trusted direct execution
 

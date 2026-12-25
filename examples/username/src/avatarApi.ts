@@ -1,16 +1,12 @@
-import { SecretKey } from '@zerospin/core/services/SecretKey';
-import { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
-import { makeQueryDbVersion, prefixId, ZerospinApiUrl } from '@zerospin/sdk';
+import { prefixId } from '@zerospin/sdk/browser';
+import { makeSystemApi, type ISystemApi } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
-import * as Redacted from 'effect/Redacted';
-import { SignJWT, importPKCS8 } from 'jose';
+import { importPKCS8, SignJWT } from 'jose';
 
 import { assetsV1 } from './assets/assetsV1';
 import { assetV1 } from './assets/AssetV1';
-import { avatarId, avatarV1 } from './avatarV1';
 import { userAggregateV2 } from './userAggregateV2';
 import { avatarDemoAggregateId as aggregateId, userId } from './userId';
-import { userV1 } from './userV1';
 
 interface IObjectMetadata {
   size: number;
@@ -34,12 +30,6 @@ export interface IAvatarEnvironment {
     get(key: string): Promise<{ body: ReadableStream } | null>;
   };
 }
-type ISystemApi = Effect.Success<ReturnType<typeof getSystemApi>>;
-const owner = { aggregateName: 'user', aggregateVersion: 2, aggregateId };
-const userDb = makeQueryDbVersion({
-  models: { user: userV1, avatar: avatarV1 },
-});
-const assetsDb = makeQueryDbVersion({ models: { asset: assetV1 } });
 const maxBytes = 5 * 1024 * 1024;
 const hex = (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(bytes), value =>
@@ -70,12 +60,10 @@ async function handle(request: Request, env: IAvatarEnvironment) {
     )?.[1];
   if (!suffix) return new Response(null, { status: 404 });
   const id = prefixId(assetV1, suffix);
-  const api = await Effect.runPromise(
-    getSystemApi().pipe(
-      Effect.provideService(ZerospinApiUrl, env.USERNAME_SYSTEM_URL),
-      Effect.provideService(SecretKey, Redacted.make('sk_dev')),
-    ),
-  );
+  const api = makeSystemApi({
+    url: env.USERNAME_SYSTEM_URL,
+    secretKey: 'sk_dev',
+  });
   if (request.method === 'GET') return readAvatar(api, env, id);
   if (request.method === 'PUT') return uploadAvatar(request, api, env, id);
   return new Response(null, { status: 405 });
@@ -85,24 +73,19 @@ async function readAvatar(
   env: IAvatarEnvironment,
   id: `ast_${string}`,
 ) {
-  const avatar = await Effect.runPromise(
-    api.executeAggregateQuery({
-      ...owner,
-      query: userDb.findFirst(avatarV1, {
-        where: { id: { eq: avatarId } },
-      }),
-    }),
+  const user = api.getAggregateApi(userAggregateV2, aggregateId);
+  const avatar = await Effect.runPromise(user.queries.currentAvatar({}));
+  if (avatar._tag === 'Failure') return new Response(null, { status: 503 });
+  if (avatar.success !== id) return new Response(null, { status: 404 });
+  const assets = api.getServiceApi(assetsV1);
+  const result = await Effect.runPromise(
+    assets.queries.findAsset({ assetId: id }),
   );
-  if (avatar?.assetId !== id) return new Response(null, { status: 404 });
-  const asset = await Effect.runPromise(
-    api.executeServiceQuery({
-      serviceName: 'assets',
-      serviceVersion: 1,
-      query: assetsDb.findFirst(assetV1, { where: { id: { eq: id } } }),
-    }),
-  );
-  if (!asset?.ready || asset.ownerAggregateId !== aggregateId)
+  if (result._tag === 'Failure') return new Response(null, { status: 503 });
+  const asset = result.success;
+  if (!asset?.ready || asset.ownerAggregateId !== aggregateId) {
     return new Response(null, { status: 404 });
+  }
   const object = await env.AVATARS.get(asset.objectKey);
   return object
     ? new Response(object.body, {
@@ -121,14 +104,17 @@ async function uploadAvatar(
   id: `ast_${string}`,
 ) {
   const contentType = request.headers.get('Content-Type') ?? '';
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(contentType))
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(contentType)) {
     return new Response('Choose a PNG, JPEG or WebP photo.', { status: 415 });
+  }
   const length = Number(request.headers.get('Content-Length'));
-  if (!Number.isInteger(length) || length < 1 || length > maxBytes)
+  if (!Number.isInteger(length) || length < 1 || length > maxBytes) {
     return new Response('Choose a photo up to 5 MiB.', { status: 413 });
+  }
   const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== length)
+  if (bytes.byteLength !== length) {
     return new Response('Incomplete photo.', { status: 400 });
+  }
   const signature = hex(bytes.slice(0, 12));
   const matches =
     contentType === 'image/png'
@@ -136,36 +122,34 @@ async function uploadAvatar(
       : contentType === 'image/jpeg'
         ? signature.startsWith('ffd8ff')
         : signature.startsWith('52494646') && signature.endsWith('57454250');
-  if (!matches)
+  if (!matches) {
     return new Response('File contents do not match the photo type.', {
       status: 415,
     });
-  const user = await Effect.runPromise(
-    api.executeAggregateQuery({
-      ...owner,
-      query: userDb.findFirst(userV1, { where: { id: { eq: userId } } }),
-    }),
-  );
-  if (!user)
+  }
+  const user = api.getAggregateApi(userAggregateV2, aggregateId);
+  const exists = await Effect.runPromise(user.queries.userExists({}));
+  if (exists._tag === 'Failure') return new Response(null, { status: 503 });
+  if (!exists.success) {
     return new Response('Open the username session first.', { status: 404 });
+  }
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const sha256 = hex(digest);
   const objectKey = 'avatars/' + id;
+  const assets = api.getServiceApi(assetsV1).actors.system();
   const reservation = await Effect.runPromise(
-    api.executeServiceCommand(assetsV1, {
-      contractName: 'reserveAsset',
-      payload: {
-        assetId: id,
-        ownerAggregateId: aggregateId,
-        objectKey,
-        size: length,
-        contentType,
-        sha256,
-      },
+    assets.reserveAsset({
+      assetId: id,
+      ownerAggregateId: aggregateId,
+      objectKey,
+      size: length,
+      contentType,
+      sha256,
     }),
   );
-  if (reservation.result._tag === 'Failure')
+  if (reservation.result._tag === 'Failure') {
     return new Response(reservation.result.failure.message, { status: 409 });
+  }
   const written = await env.AVATARS.put(objectKey, bytes, {
     onlyIf: new Headers({ 'If-None-Match': '*' }),
     sha256: digest,
@@ -178,28 +162,22 @@ async function uploadAvatar(
       stored.httpMetadata?.contentType !== contentType ||
       !stored.checksums.sha256 ||
       hex(stored.checksums.sha256) !== sha256
-    )
+    ) {
       return new Response('Stored photo conflicts with this upload.', {
         status: 409,
       });
+    }
   }
-  const ready = await Effect.runPromise(
-    api.executeServiceCommand(assetsV1, {
-      contractName: 'markAssetReady',
-      payload: { assetId: id },
-    }),
-  );
-  if (ready.result._tag === 'Failure')
+  const ready = await Effect.runPromise(assets.markAssetReady({ assetId: id }));
+  if (ready.result._tag === 'Failure') {
     return new Response(ready.result.failure.message, { status: 503 });
+  }
   const selected = await Effect.runPromise(
-    api.executeSystemAggregateCommand(userAggregateV2, {
-      aggregateId,
-      contractName: 'setAvatar',
-      payload: { assetId: id },
-    }),
+    user.actors.system().setAvatar({ assetId: id }),
   );
-  if (selected.result._tag === 'Failure')
+  if (selected.result._tag === 'Failure') {
     return new Response(selected.result.failure.message, { status: 503 });
+  }
   return new Response(null, { status: 204 });
 }
 

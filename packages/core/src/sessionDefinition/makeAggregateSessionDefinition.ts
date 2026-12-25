@@ -1,6 +1,5 @@
 import type { ITypeError } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
-import * as SchemaAST from 'effect/SchemaAST';
 import { mapValues } from 'es-toolkit';
 
 import { aggregateSessionClaims } from '../aggregateSession/sessionIdentityBindings.ts';
@@ -22,7 +21,6 @@ import {
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { IdentityShapeSchema } from '../identity/AuthenticationPolicySchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import type { IClaimsSchema } from '../identity/types.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
 import { isModel } from '../models/make/makeModel.ts';
@@ -44,17 +42,7 @@ const ContractSchema = Schema.declare(
 
 const ModelsRecordSchema = Schema.Record(Schema.String, CanonicalModelSchema);
 
-const ClaimsSchema = Schema.declare(
-  (
-    input: unknown,
-  ): input is Schema.Struct<
-    Readonly<Record<string, Schema.Codec<unknown, unknown>>>
-  > =>
-    Schema.isSchema(input) && 'fields' in input && input.ast._tag === 'Objects',
-);
-
 const AggregateSessionPropsSchema = Schema.Struct({
-  claimsSchema: ClaimsSchema,
   aggregateName: Schema.String,
   aggregateVersion: VersionSchema,
   actorName: Schema.String,
@@ -71,7 +59,7 @@ type IAggregateSessionDefinitionProps = {
   actorName: string;
   actorVersion: number;
   identity: IIdentityShape;
-  claimsSchema?: IClaimsSchema;
+  claimsSchema?: never;
   models: IAnyModels;
   aggregateName: string;
   aggregateVersion: number;
@@ -152,13 +140,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     P['contracts'],
     P['models'],
     P['aggregateVersion'],
-    'claimsSchema' extends keyof P
-      ?
-          | Extract<P['claimsSchema'], IClaimsSchema>
-          | (undefined extends P['claimsSchema']
-              ? ReturnType<typeof aggregateSessionClaims<P['identity']>>
-              : never)
-      : ReturnType<typeof aggregateSessionClaims<P['identity']>>,
+    ReturnType<typeof aggregateSessionClaims<P['identity']>>,
     P['identity']
   > & {
     readonly actorName: P['actorName'];
@@ -166,7 +148,6 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
   };
   function defineSession(props: IAggregateSessionDefinitionProps): unknown {
     const {
-      claimsSchema: customClaimsSchema,
       sessionName,
       actorName,
       actorVersion,
@@ -177,6 +158,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       contracts,
     } = props;
     for (const field of [
+      'claimsSchema',
       'authentication',
       'authorize',
       'guards',
@@ -221,18 +203,12 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       contracts,
       identity,
     });
-    if (Object.keys(bindings).length && customClaimsSchema !== undefined) {
-      throw new Error('Protected commands require the Session identity schema');
-    }
-    const claimsSchema =
-      customClaimsSchema ?? aggregateSessionClaims(identity, bindings);
     const decodedProps = Schema.decodeUnknownSync(AggregateSessionPropsSchema)(
       {
         sessionName,
         actorName,
         actorVersion,
         models,
-        claimsSchema,
         aggregateName,
         aggregateVersion,
         contracts,
@@ -244,8 +220,6 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       `Aggregate session ${sessionName}`,
     );
     mapValues(decodedProps.contracts, (contract, name) => {
-      // An identity Actor owns its private claims schema. Composition checks
-      // the grant there, and staging decodes the authenticated policy claims.
       if (name !== contract.commandName) {
         throw new Error(
           `Contract key ${name} must match ${contract.commandName}`,
@@ -257,21 +231,8 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
         context: `Aggregate session ${sessionName}`,
       });
     });
-    const field = claimsSchema.fields.aggregateId;
-    const ast = field === undefined ? undefined : SchemaAST.toType(field.ast);
-    if (
-      ast === undefined ||
-      ast.context?.isOptional ||
-      (ast._tag !== 'String' &&
-        !(ast._tag === 'Literal' && typeof ast.literal === 'string'))
-    ) {
-      throw new Error(
-        'Aggregate session identity must contain a required string aggregateId',
-      );
-    }
-    const { claimsSchema: _, ...definition } = decodedProps;
     return Object.freeze({
-      ...definition,
+      ...decodedProps,
       identity: Object.freeze(identity),
       identityBindings: bindings,
       aggregateName,
@@ -280,7 +241,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       actorVersion,
       sessionName,
       systemName,
-      claimsSchema,
+      claimsSchema: aggregateSessionClaims(identity, bindings),
       contracts: Object.freeze({ ...contracts }),
       models: Object.freeze({ ...models }),
       modelNames: Object.freeze(Object.keys(models)),

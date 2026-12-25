@@ -46,12 +46,10 @@ changing `system.ts`.
    Omitted `up` passes the decoded payload through with destination validation;
    supply it for a real transformation or custom error mapping. A stricter
    validator can reject retained history without changing its stored bytes.
-   Guards and programs receive the original decoded `command` as well as the
-   `payload` adapted for the executing contract. Use `command.contractVersion`
-   when behavior depends on the source version. For typed access to known source
-   payloads, narrow with `Schema.is(contract.knownCommandSchema)(command)`;
-   a later version unknown to this declaration has an unknown payload. Admission
-   validates authority separately from the command data supplied to a callback.
+   Shared guards and programs receive the adapted `payload`. To recover a
+   protected value from the original verified facts, use an ordinary payload
+   adapter with `{ payload, history }`. Actor adapters evolve identity and
+   claims together. A mismatch between the adapted binding and identity stops replay.
    `down` remains explicit when reverse adaptation is needed. An ordinary `down` can return `DownAdapterRefused` from the SDK for
    valid input the older contract cannot represent. After validating the source
    command, replay records a release-local unsupported outcome and advances.
@@ -66,8 +64,9 @@ changing `system.ts`.
    A command descriptor pins an owner definition, release version and ordinary
    contract object; update all three registrations together when that binding
    changes.
-4. Use `upgradeActor({ from, ... })` to patch models, contracts and selections.
-   Empty maps preserve access. Use `null` to remove a key. Adopt the Actor with
+4. Use `upgradeActor({ from, ... })` to change the database, exposed models,
+   selections, guards or grants. Move an active grant into `deprecated.contracts`.
+   Only a later upgrade can set that deprecated entry to `null`. Adopt the Actor with
    `upgradeAggregate` or `upgradeService` and exactly one predecessor, named
    by `branchFrom` or `rebuildFrom`. Grant removal preserves owner inventory.
    Rebuild selections against the chosen query database and preserve exact
@@ -76,7 +75,7 @@ changing `system.ts`.
    them. [Call the Zerospin constructor directly for each release](../zerospin-parallel-models/SKILL.md#call-zerospin-constructors-directly).
    Reuse unchanged declarations; advancing an owner release does not require
    bumping them. Update intended
-   `@zerospin/browser` session owner/actor versions, claims, models and public
+   `@zerospin/browser` Session owner/Actor versions, identity, models and public
    contracts deliberately. For a Service, evaluate changes to `canonical`
    separately from updating session bindings.
    Older releases that lack its command retain a local unsupported outcome and

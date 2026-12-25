@@ -6,7 +6,7 @@ order: 6
 
 ## Releases compose executable declarations
 
-An aggregate release is the authored combination of models, contracts, actors, and owner guards for one aggregate version. A service release is the corresponding combination for one service version. Neither is a live connection or a package release.
+An aggregate release is the authored combination of models, contracts and Actors for one aggregate version. A service release is the corresponding combination for one service version. Neither is a live connection or a package release.
 
 Choose distinct names for Aggregates and Services in a System. For example, once a
 System instance accepts an Aggregate named `inventory`, it reserves `inventory`
@@ -37,7 +37,7 @@ Use the vocabulary consistently:
 | `actorName` and `actorVersion` | The capability's exact authored identity                           |
 | `contractName`                 | A registry key identifying the contract you call                   |
 | `contractVersion`              | The exact command schema/program version retained with the command |
-| `sessionDefinition`            | Browser executable declarations and host configuration             |
+| `sessionDefinition`            | Browser-safe identity, selected versions, models and contracts     |
 | `systemName`                   | The authored system name                                           |
 | `systemId`                     | The deployed system's durable identity                             |
 
@@ -64,12 +64,12 @@ zerospin.config.ts
 src/zerospin/
   system.ts
   teamV1.ts
-  attachmentsV1.ts
+  userV1.ts
 ```
 
 In `system.ts`, import the release values and export
 `const system = makeSystem({ ... })`. Team Chatroom registers `teamV1` as version 1
-of the Team Aggregate and `attachmentsV1` as version 1 of the Attachments Service.
+of the Team Aggregate and `userV1` as version 1 of the User Aggregate.
 
 In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`
 alongside the deployment's `systemId` and Wrangler bindings. Import each
@@ -222,7 +222,7 @@ See [how the catalog commits](/handbook/system-runtime#what-the-catalog-commits)
 
 ## Supply backend dependencies
 
-Supply Effect services required by a release's guards, authorization, or external requests through `layer` on `makeAggregate` or `makeService`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's User releases reuse [`ShoppingProvidersLive`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/ShoppingProvidersLive.ts) for payment and shipping.
+Supply Effect services required by Actor guards, authorization, or external requests through `layer` on `makeAggregate` or `makeService`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's User releases reuse [`ShoppingProvidersLive`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/ShoppingProvidersLive.ts) for payment and shipping.
 
 The server acquires the Layer lazily for each release. Releases can bind different implementations of the same service. The Layer is executable configuration and is excluded from the portable SystemSpec.
 

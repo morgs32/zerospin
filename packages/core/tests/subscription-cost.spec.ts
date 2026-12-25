@@ -41,7 +41,6 @@ import { makeLiveQuery } from '@zerospin/live-query/makeLiveQuery';
 import { CuidFactory, primitives, type IAnyTables } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 
@@ -102,7 +101,12 @@ const actor = {
 const binding = { ...actor, systemName: 'mail' };
 const aggregate = { aggregateName: 'mailbox', aggregateVersion: 1 } as const;
 const service = { serviceName: 'mailbox', serviceVersion: 1 } as const;
-const claims = { aggregateId: 'one' };
+const claims = {
+  aggregateId: 'one',
+  identity: { userId: 'member' },
+  projection: {},
+  identityBindings: {},
+};
 const identity = {
   ...binding,
   apiUrl: 'https://mail.example',
@@ -294,7 +298,6 @@ describe('Subscription cost', () => {
         ...actor,
         models: {},
         contracts: { record },
-        claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
       });
       const {
         db: { $client: durable },
@@ -351,7 +354,7 @@ describe('Subscription cost', () => {
           node.accept({
             ...aggregate,
             ...actor,
-            ...claims,
+            aggregateId: claims.aggregateId,
             id: null,
             nodeId: null,
             nodeIndex: null,
@@ -431,7 +434,6 @@ describe('Subscription cost', () => {
             ...aggregate,
             models,
             contracts: { create, edit },
-            claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
           });
           const { durable, optimistic, projection, db } = yield* openProjection(
             aggregateSessionRepoDbConfig.tables,
@@ -439,7 +441,7 @@ describe('Subscription cost', () => {
           const bound = {
             ...identity,
             ...aggregate,
-            ...claims,
+            aggregateId: claims.aggregateId,
             claims,
           };
           const node = new AggregateNode(
@@ -559,12 +561,15 @@ describe('Subscription cost', () => {
             ...service,
             models,
             contracts: { create, edit },
-            claimsSchema: Schema.Struct({}),
           });
           const { durable, optimistic, projection, db } = yield* openProjection(
             serviceSessionRepoDbConfig.tables,
           );
-          const bound = { ...identity, ...service, claims: {} };
+          const bound = {
+            ...identity,
+            ...service,
+            claims: { identity: { userId: 'member' }, identityBindings: {} },
+          };
           const node = new ServiceNode(
             nodeDb(durable),
             { identity: bound, lock: makeServiceSessionLock(definition) },
@@ -613,7 +618,7 @@ describe('Subscription cost', () => {
               definition,
               contract,
               sessionId,
-              claims: {},
+              claims: { identity: { userId: 'member' }, identityBindings: {} },
               payload: { subject },
             });
             commands.push(command);

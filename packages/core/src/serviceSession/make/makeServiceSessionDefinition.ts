@@ -20,7 +20,6 @@ import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { IdentityShapeSchema } from '../../identity/AuthenticationPolicySchema.ts';
 import { IdentityBindingsSchema } from '../../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../../identity/makeIdentity.ts';
-import type { IClaimsSchema } from '../../identity/types.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import { isModel } from '../../models/make/makeModel.ts';
@@ -41,20 +40,11 @@ const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
 );
 const ModelsRecordSchema = Schema.Record(Schema.String, CanonicalModelSchema);
-const ClaimsSchema = Schema.declare(
-  (
-    input: unknown,
-  ): input is Schema.Struct<
-    Readonly<Record<string, Schema.Codec<unknown, unknown>>>
-  > =>
-    Schema.isSchema(input) && 'fields' in input && input.ast._tag === 'Objects',
-);
 export const ServiceSessionPropsSchema = Schema.Struct({
   identity: IdentityShapeSchema,
   systemName: Schema.String,
   actorName: Schema.String,
   actorVersion: VersionSchema,
-  claimsSchema: Schema.optionalKey(ClaimsSchema),
   serviceName: Schema.String,
   serviceVersion: VersionSchema,
   sessionName: Schema.String,
@@ -81,39 +71,32 @@ export function makeServiceSessionDefinition<
   const SERVICE_VERSION extends number,
   const DEFINITION_NAME extends string,
   const MODELS extends IAnyModels,
-  const CLAIMS extends IClaimsSchema = ReturnType<
-    typeof serviceClaimsSchema<IDENTITY>
-  >,
   const CONTRACTS extends IServiceContracts = {},
->(
-  props: {
-    systemName: SYSTEM_NAME;
-    identity: IDENTITY;
-    actorName: ACTOR_NAME;
-    actorVersion: ACTOR_VERSION;
-    serviceName: SERVICE_NAME;
-    serviceVersion: SERVICE_VERSION;
-    sessionName: DEFINITION_NAME;
-    claimsSchema?: CLAIMS;
-    contracts?: CONTRACTS &
-      IUnscheduledGrants<NoInfer<CONTRACTS>> & {
-        [K in keyof CONTRACTS & string]: K extends CONTRACTS[K]['commandName']
-          ? IInvalidReadProjectionNames<
-              CONTRACTS[K]['models'],
-              MODELS
-            > extends never
-            ? IAssertContractOperationsInModels<CONTRACTS[K], MODELS>
-            : never
-          : never;
-      };
-    models: MODELS &
-      IAssertValidModels<NoInfer<MODELS>, true> & {
-        [K in keyof MODELS]: MODELS[K];
-      };
-  } & (ReturnType<typeof serviceClaimsSchema<IDENTITY>> extends CLAIMS
-    ? unknown
-    : { claimsSchema: CLAIMS }),
-): Readonly<
+>(props: {
+  systemName: SYSTEM_NAME;
+  identity: IDENTITY;
+  actorName: ACTOR_NAME;
+  actorVersion: ACTOR_VERSION;
+  serviceName: SERVICE_NAME;
+  serviceVersion: SERVICE_VERSION;
+  sessionName: DEFINITION_NAME;
+  claimsSchema?: never;
+  contracts?: CONTRACTS &
+    IUnscheduledGrants<NoInfer<CONTRACTS>> & {
+      [K in keyof CONTRACTS & string]: K extends CONTRACTS[K]['commandName']
+        ? IInvalidReadProjectionNames<
+            CONTRACTS[K]['models'],
+            MODELS
+          > extends never
+          ? IAssertContractOperationsInModels<CONTRACTS[K], MODELS>
+          : never
+        : never;
+    };
+  models: MODELS &
+    IAssertValidModels<NoInfer<MODELS>, true> & {
+      [K in keyof MODELS]: MODELS[K];
+    };
+}): Readonly<
   Omit<
     IServiceSessionDefinition<
       SYSTEM_NAME,
@@ -121,7 +104,7 @@ export function makeServiceSessionDefinition<
       DEFINITION_NAME,
       MODELS,
       SERVICE_VERSION,
-      CLAIMS
+      ReturnType<typeof serviceClaimsSchema<IDENTITY>>
     >,
     'contracts' | 'actorName' | 'actorVersion' | 'identity'
   > & {
@@ -150,7 +133,6 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     serviceName,
     serviceVersion,
     sessionName,
-    claimsSchema = serviceClaimsSchema(decodedProps.identity),
     contracts = {},
     models: authoredModels,
   } = decodedProps;
@@ -162,12 +144,6 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     contracts,
     identity: decodedProps.identity,
   });
-  if (
-    Object.keys(identityBindings).length &&
-    decodedProps.claimsSchema !== undefined
-  ) {
-    throw new Error('Protected commands require the Session identity schema');
-  }
   assertOrdinaryContracts(contracts, `Service session ${sessionName}`);
   mapValues(contracts, (contract, name) => {
     if (name !== contract.commandName) {
@@ -195,7 +171,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     systemName,
     actorName,
     actorVersion,
-    claimsSchema,
+    claimsSchema: serviceClaimsSchema(decodedProps.identity),
     serviceName,
     serviceVersion,
     sessionName,

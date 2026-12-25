@@ -568,7 +568,6 @@ describe('Optimistic receipt operations', () => {
         identity: makeIdentity({ userId: primitives.text() }),
         ...session,
         ...aggregate,
-        claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
         contracts: { mixedReceipt },
       });
       expect(makeAggregateSessionLock(definition)).toEqual({
@@ -582,7 +581,12 @@ describe('Optimistic receipt operations', () => {
         },
       });
       const aggregateId = 'receipt_one';
-      const claims = { aggregateId };
+      const claims = {
+        aggregateId,
+        identity: { userId: 'member' },
+        projection: {},
+        identityBindings: {},
+      };
       const command = {
         ...actor,
         ...aggregate,
@@ -632,7 +636,6 @@ describe('Optimistic receipt operations', () => {
     identity: makeIdentity({ userId: primitives.text() }),
     ...session,
     ...address,
-    claimsSchema: Schema.Struct({}),
     contracts: { requestReceipt: requestReceiptV1 },
   });
   it.effect(
@@ -660,7 +663,7 @@ describe('Optimistic receipt operations', () => {
             definition,
             contract: requestReceiptV1,
             payload,
-            claims: {},
+            claims: { identity: { userId: 'member' }, identityBindings: {} },
           });
         })(db).pipe(
           Effect.provideService(CuidFactory, allocate),
@@ -690,7 +693,7 @@ describe('Optimistic receipt operations', () => {
             tx,
             definition,
             command: stage.command,
-            claims: {},
+            claims: { identity: { userId: 'member' }, identityBindings: {} },
             stagedAt: new Date(stage.command.stagingOutcome.completedAt),
           });
         })(db).pipe(
@@ -739,7 +742,7 @@ describe('Optimistic receipt operations', () => {
             definition,
             contract,
             payload: {},
-            claims: {},
+            claims: { identity: { userId: 'member' }, identityBindings: {} },
           });
         })(db).pipe(Effect.exit);
         expect(Exit.findErrorOption(rejected)).toMatchObject({

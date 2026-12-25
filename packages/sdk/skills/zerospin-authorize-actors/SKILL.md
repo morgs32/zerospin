@@ -18,7 +18,7 @@ First load `pnpm exec intent load @zerospin/sdk#zerospin-parallel-models` and
 apply its model-data invariant throughout this task.
 
 1. Define connected Actors through `@zerospin/sdk`. Require credentials and verify the user in `authentication.authenticate`. Return `{ identity, claims, expiresAt? }` and verify the requested Aggregate in policy.
-2. Put additional authenticated fields in `authentication.claimsSchema`. Zerospin supplies the required fields. Keep verification callbacks and provider secrets outside browser imports. Standalone Aggregate sessions accept locally supplied claims.
+2. Share one pure `makeIdentity` shape between `authentication.identity` and each Session definition. Declare any private policy facts in `authentication.claimsSchema`. Keep provider code on the backend. Standalone Aggregate Sessions take local `identity` and `aggregateId`.
 3. Declare each actor's `selections` object directly in its version declaration.
    Never extract selection maps into separate files, import or spread shared
    selection maps, or assemble them through selection builders. Keep actor-specific
@@ -27,10 +27,13 @@ apply its model-data invariant throughout this task.
    Keep the actor query database canonical. Declare `session.exposedModels` separately for
    exposed fields, using valid limited models when hiding attributes. Selections
    use canonical `findMany` queries returning complete rows; no `columns`, `with`
-   or `extras`. Bind rows with Drizzle's `sql.placeholder('userId')` and, for Aggregate Actors,
-   `sql.placeholder('aggregateId')`. Each Actor release has one projection per user within its owner. An empty initial selection map exposes no rows. Public contracts require their
-   projected read fields to be exposed; a model they mutate must still be fully
-   exposed. Expose only intended commands in the actor's contract map.
+   or `extras`. Bind Drizzle placeholders to verified string identity fields
+   and, for Aggregates, `aggregateId`. Within an Actor and owner release,
+   exposed selections partition views only by the identity values they use.
+   Each Node keeps its own pending work and private outcomes.
+   Select every model used by shared reads or mutations, including private
+   models and deprecated grants. A Session can choose the active commands
+   whose reads and mutations fit its exposed models, including none.
 4. Use read-only `authorize` at Session open, ongoing access, command admission
    and fresh original execution. Yield `new ActorAccessDenied()` for a definitive
    refusal. Propagate unavailable reads so pending work stays in order. For
@@ -42,12 +45,12 @@ apply its model-data invariant throughout this task.
    identity or claims. Keep business rules in shared guards and programs.
    Neither shared callbacks nor extensions receive `kind` or `claims`. Extensions
    retain `commandId`. Freeze any business identity needed later in payload.
-6. Use `upgradeActor({ from, contracts, models, selections })` to patch a
-   previous Actor. Omitted keys survive. Set an existing entry to `null` to
-   remove it. The owner adopts that Actor with `upgradeAggregate` or
-   `upgradeService`. Removing a grant leaves the owner's canonical contract
-   available for other grants and replay. Use the runtime declarations for
-   executable callbacks and the compiled SystemSpec for portable metadata.
+6. Use `upgradeActor({ from, ... })` for changes to `db`, selections,
+   `session.exposedModels`, guards or grants. Move an active grant into
+   `deprecated.contracts` to withdraw it while retaining replay support.
+   A later upgrade can set that deprecated entry to `null`. Adopt the Actor
+   with `upgradeAggregate` or `upgradeService`. Other releases and the owner’s
+   executable contract remain independent.
 7. Register exact actors/contracts/releases and run existing type/build checks
    plus relevant accepted/denied behavior. Report missing runtime evidence.
 

@@ -65,8 +65,7 @@ workspace selection are separate application facts.
 For Storybook, use a definition whose `identity` supplies all local facts.
 The [List System definition](/guides/guest-to-account#1-declare-the-local-release)
 works with `useMockAggregateSession(listStorySessionDefinition, { aggregateId: 'demo', identity: { userId: 'alice' } })`.
-The connected Tic-Tac-Toe definition above requires additional server claims.
-A mock cannot supply those claims. See [the mock reference](/reference/react#mock-sessions).
+Tic Tac Toe can reuse its connected definition with a local `identity` and `aggregateId`. A mock predicts shared commands without running the backend Actor’s authentication or guards. See [mock Sessions](/reference/react#mock-sessions).
 
 ## Keep browser initialization behind a client boundary
 

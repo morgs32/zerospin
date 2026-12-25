@@ -199,11 +199,7 @@ const owner = {
   aggregateVersion: 1,
   aggregateId: 'player.one',
 } as const;
-const claims = {
-  userId: 'player',
-  aggregateId: owner.aggregateId,
-  instanceId: 'gam_one',
-} as const;
+const claims = { instanceId: 'gam_one' } as const;
 const human = {
   ...owner,
   kind: 'actor',
@@ -213,7 +209,7 @@ const human = {
   sessionName: 'gameSession',
   claims: {
     aggregateId: owner.aggregateId,
-    identity: { userId: claims.userId },
+    identity: { userId: 'player' },
     claims,
     projection: {},
     identityBindings: {},
@@ -649,6 +645,14 @@ describe('Game ownership', () => {
       code: 'aggregate-command-scope-mismatch',
     },
     {
+      name: 'a different player at the same game address',
+      principal: {
+        ...actor,
+        claims: { ...human.claims, identity: { userId: 'other' } },
+      },
+      code: 'session-access-revoked',
+    },
+    {
       name: 'wrong instance',
       principal: {
         ...actor,
@@ -704,7 +708,7 @@ describe('Game ownership', () => {
             claims: {
               ...human.claims,
               aggregateId,
-              claims: { userId: 'player', aggregateId, instanceId },
+              claims: { instanceId },
             },
             payload: { id: instanceId },
           });

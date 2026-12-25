@@ -57,7 +57,6 @@ import type { ISystem } from '@zerospin/core/system/types';
 import type { ISystemApi } from '@zerospin/core/systemApi/ISystemApi';
 import type { ISystemHarnessApi } from '@zerospin/core/testing/systemHarness/types';
 import type { IApiFailure } from '@zerospin/core/utils/getApi/getApi';
-import type { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
 import { primitives } from '@zerospin/shapes';
 import type { getNativeSystemApi } from '@zerospin/system-worker/getNativeSystemApi';
 import * as Context from 'effect/Context';
@@ -701,7 +700,6 @@ export function integerVersionExamples() {
 
 /** Administrative reads preserve the selected rows and the public API error channel. */
 export function typedReadExamples(api: ISystemApi) {
-  assert<Equals<Effect.Success<ReturnType<typeof getSystemApi>>, ISystemApi>>();
   assert<Equals<ReturnType<typeof getNativeSystemApi>, ISystemApi>>();
   assert<
     Equals<

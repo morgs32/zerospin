@@ -1630,7 +1630,12 @@ const draftRequest = {
   sessionName: 'draft',
   pattern: '/draft',
   path: '/draft',
-  claims: { aggregateId: 'draft' },
+  claims: {
+    aggregateId: 'draft',
+    identity: { userId: 'member' },
+    projection: {},
+    identityBindings: {},
+  },
   resources: [Schema.encodeSync(counterV1.resourceJsonCodec)(baselineResource)],
 };
 const draftInput = {
@@ -1737,7 +1742,6 @@ const draftStorage = Effect.gen(function* () {
     actorName: 'guest',
     actorVersion: 1,
     sessionName: 'draft',
-    claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
     models: release.models,
     contracts: release.contracts,
   });

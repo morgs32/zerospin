@@ -52,7 +52,6 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
-import * as Schema from 'effect/Schema';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
@@ -69,7 +68,7 @@ vi.mock('@zerospin/browser/makeMockAggregateSession', () => ({
   makeMockAggregateSession: construct,
 }));
 
-const accountDefinition = makeAggregateSessionDefinition<ISystem>()({
+const account = {
   identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'react-lifetime',
   sessionName: 'account',
@@ -77,12 +76,12 @@ const accountDefinition = makeAggregateSessionDefinition<ISystem>()({
   aggregateVersion: 1,
   actorName: 'user',
   actorVersion: 1,
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
   models: {},
   contracts: {},
-});
+} as const;
+const accountDefinition = makeAggregateSessionDefinition<ISystem>()(account);
 const guestDefinition = makeAggregateSessionDefinition<ISystem>()({
-  ...accountDefinition,
+  ...account,
   sessionName: 'guest',
   aggregateName: 'guest',
 });
@@ -466,7 +465,7 @@ describe('React live queries', () => {
         });
 
         const definition = makeAggregateSessionDefinition<ISystem>()({
-          ...accountDefinition,
+          ...account,
           models,
           contracts: { close },
         });
@@ -499,7 +498,12 @@ describe('React live queries', () => {
             actorName: 'user',
             actorVersion: 1,
             sessionName: 'account',
-            claims: { aggregateId: 'one' },
+            claims: {
+              aggregateId: 'one',
+              identity: { userId: 'member' },
+              projection: {},
+              identityBindings: {},
+            },
             definitionHash: 'room',
           },
           metadata: {

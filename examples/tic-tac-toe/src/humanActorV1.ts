@@ -1,13 +1,15 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeZerospinError } from '@zerospin/error';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { createGame } from './contracts/createGameV1';
 import { playX } from './contracts/playXV1';
-import { claimsSchema, credentialsSchema, game } from './gameV1';
+import { game } from './gameV1';
 import { authenticateGameGuest } from './guestClaims';
 import { isValidMove } from './isValidMove';
 import { playerIdentity } from './playerIdentity';
@@ -20,8 +22,8 @@ export const human = makeActor({
   definition: defineAggregateActor({ name: 'human' }),
   authentication: {
     identity: playerIdentity,
-    credentialsSchema,
-    claimsSchema,
+    credentialsSchema: Schema.Struct({ token: Schema.String }),
+    claimsSchema: Schema.Struct({ instanceId: Schema.String }),
     authenticate: ({ aggregateId, credentials }) =>
       Effect.tryPromise({
         try: async () => {
@@ -33,7 +35,7 @@ export const human = makeActor({
           );
           return {
             identity: { userId },
-            claims: { userId, aggregateId, instanceId },
+            claims: { instanceId },
           };
         },
         catch: () => makeZerospinError('game-guest-unauthorized'),
@@ -41,6 +43,10 @@ export const human = makeActor({
   },
   version: 1,
   db,
+  authorize: ({ aggregateId, identity }) =>
+    aggregateId.split('.')[0] === identity.userId
+      ? Effect.void
+      : Effect.fail(new ActorAccessDenied()),
   session: { exposedModels: db.models },
   selections: {
     game: db.findMany(game, {

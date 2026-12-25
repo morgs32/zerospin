@@ -1,7 +1,7 @@
 # Ordinary create command
 
 This reduced Tic Tac Toe example uses the public SDK/browser entrypoint. Reuse
-the application's canonical model. Verify the game identity in the Actor
+the application's canonical model. Check `identity.userId` against the guest in `aggregateId` during `authorize`
 and compare `payload.id` to `claims.instanceId` in its `createGame` guard.
 Keep the shared contract portable.
 
@@ -42,13 +42,8 @@ export const createGame = sdk.makeContract({
     invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
   },
   payload: { id: sdk.modelId({ model: gameModel }) },
-  guard: Effect.fn('createGame.guard')(function* ({
-    failures,
-    db,
-  }) {
-    if (
-      (yield* db.findFirst(game)) !== undefined
-    ) {
+  guard: Effect.fn('createGame.guard')(function* ({ failures, db }) {
+    if ((yield* db.findFirst(game)) !== undefined) {
       return yield* failures.invalidMove.make({ extra: null });
     }
   }),
@@ -85,7 +80,7 @@ offer New game with a separate Game identity.
   identity must determine the selected game row.
 - Add those same definitions and that actor to the existing aggregate release.
   Preserve other registrations. The ordinary guard is evaluated authoritatively;
-  add a separate owner guard only for additional owner policy.
+  put caller-specific checks in the Actor guard.
 - Add that same `createGame` object to the existing browser session's public
   contracts. The actor, owner and browser all use one ordinary declaration and
   program, including when it records command or pure external operations.

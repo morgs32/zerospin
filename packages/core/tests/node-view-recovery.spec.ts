@@ -222,7 +222,6 @@ const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
   ...system,
   aggregateName: aggregateRelease.name,
   aggregateVersion: aggregateRelease.version,
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
   models,
   contracts: aggregateRelease.contracts,
 });
@@ -231,7 +230,6 @@ const serviceDefinition = makeServiceSessionDefinition({
   ...system,
   serviceName: serviceRelease.name,
   serviceVersion: serviceRelease.version,
-  claimsSchema: Schema.Struct({ memberId: Schema.String }),
   models,
   contracts: serviceRelease.contracts,
 });
@@ -253,11 +251,16 @@ const aggregateBinding = {
   aggregateId: 'recovery',
   aggregateName: 'recovery',
   aggregateVersion: 1,
-  claims: { aggregateId: 'recovery' },
+  claims: {
+    aggregateId: 'recovery',
+    identity: { userId: 'member' },
+    projection: {},
+    identityBindings: {},
+  },
 };
 const serviceBinding = {
   serviceName: 'recovery',
-  claims: { memberId: 'member' },
+  claims: { identity: { userId: 'member' }, identityBindings: {} },
 };
 const aggregateInput = { ...original, ...aggregateBinding };
 const serviceInput = { ...original, ...serviceBinding };
@@ -1703,7 +1706,17 @@ describe('Aggregate Session view installation', () => {
       ({ field, changed }) => [field, changed] as const,
     ),
     ['systemName', { systemName: 'another' }],
-    ['claims.aggregateId', { claims: { aggregateId: 'another' } }],
+    [
+      'claims.aggregateId',
+      {
+        claims: {
+          aggregateId: 'another',
+          identity: { userId: 'member' },
+          projection: {},
+          identityBindings: {},
+        },
+      },
+    ],
     ['metadata.aggregateId', {}, { aggregateId: 'another' }],
     ['aggregateIndex', {}, { aggregateIndex: null }],
     ['dispositionChainHash', {}, { dispositionChainHash: null }],

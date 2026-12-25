@@ -25,7 +25,6 @@ import { CuidFactory, primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import {
   allocation,
@@ -36,7 +35,6 @@ import {
   invalidSnapshots,
   member,
   memberClaims,
-  memberFields,
   models,
   observeReplica,
   openReplicaDb,
@@ -68,11 +66,10 @@ const definition = makeAggregateSessionDefinition<ISystem>()({
   ...member,
   aggregateName: release.name,
   aggregateVersion: release.version,
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String, ...memberFields }),
   models,
   contracts: release.contracts,
 });
-const claims = { ...memberClaims, aggregateId: 'account' };
+const claims = { ...memberClaims, projection: {}, aggregateId: 'account' };
 const initial: Extract<IAggregateNodeDelivery, { _tag: 'Snapshot' }> = {
   ...snapshot,
   identity: {
@@ -228,7 +225,7 @@ describe('Aggregate browser replica', () => {
           outbox,
         } = yield* openFixture();
         hooks.claims = admitted =>
-          Object.assign(admitted, { memberId: 'callback-only' });
+          Object.assign(admitted, { identity: { userId: 'callback-only' } });
         receiver.view(initial);
         expect(identity.claims).toEqual(claims);
         expect(getState().initialized?.claims).toEqual(claims);

@@ -22,7 +22,7 @@ Publication and original acknowledgement can happen in either order after the ex
 
 ## Admit a page once
 
-1. The Chain checks the Node’s owner release, Session, Actor version and stable identity against its producer binding. `AggregateChain` also checks current access for protected Actors. The Node must keep the same input bound to each `pushIndex` across retries.
+1. The Chain checks the Node’s owner release, Session, Actor version and stable identity against its producer binding. `AggregateChain` and `ServiceChain` check current Actor access before fresh admission. The Node must keep the same input bound to each `pushIndex` across retries.
 2. Fresh positions require a valid release and contract grant. A synchronous transaction rechecks progress after remote validation. A gap or a later invalid entry prevents the page from partially advancing producers.
 3. For the next consecutive push, `appendAggregateCommand` or `appendServiceCommand` assigns an `aggregateIndex` or `serviceIndex` and a canonical `cmd_<authoredName>_<uuidv7>` ID. The append, last UUID, producer position and latest ID commit together. The UUID increases within that Chain even if the clock moves backwards. Different Chains generate IDs independently. It exposes approximate time but omits the instance ID and Chain position.
 

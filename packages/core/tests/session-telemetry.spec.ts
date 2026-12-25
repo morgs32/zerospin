@@ -20,7 +20,6 @@ import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
@@ -163,7 +162,6 @@ describe('Session telemetry', () => {
             ...member,
             aggregateName: 'account',
             aggregateVersion: 1,
-            claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
           }),
         }),
     },
@@ -178,7 +176,6 @@ describe('Session telemetry', () => {
             ...member,
             serviceName: 'catalog',
             serviceVersion: 1,
-            claimsSchema: Schema.Struct({}),
           }),
         }),
     },

@@ -1,4 +1,3 @@
-import { isIdentitySession } from '@zerospin/core/identity/sameSessionIdentity';
 import { coreAbbreviations } from '@zerospin/core/utils/coreAbbreviations';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { mapParseError } from '@zerospin/error';
@@ -75,13 +74,7 @@ export const createWebSocketTicket = rpcMethod({
       const developmentHistory = readDevelopmentHistory(systemId);
       return {
         ticket,
-        ...(isIdentitySession(claims)
-          ? {
-              openProof: yield* Effect.promise(() =>
-                signSessionOpen(authResults),
-              ),
-            }
-          : {}),
+        openProof: yield* Effect.promise(() => signSessionOpen(authResults)),
         claims: aggregateSessionIdentity(claims),
         aggregateId,
         environment: env.ZEROSPIN_ENVIRONMENT,

@@ -9,14 +9,6 @@ import { IdentityBindingsSchema } from './IdentityBindingsSchema.ts';
 import type { IIdentityShape } from './makeIdentity.ts';
 import type { IClaimsSchema } from './types.ts';
 
-export const serviceActorClaimsSchema = Schema.Struct({
-  userId: Schema.String,
-});
-export const aggregateActorClaimsSchema = Schema.Struct({
-  ...serviceActorClaimsSchema.fields,
-  aggregateId: Schema.String,
-});
-
 /** The connected protocol encodes identity independently of mutable policy claims. */
 export function aggregateIdentityClaims<
   IDENTITY extends IIdentityShape,

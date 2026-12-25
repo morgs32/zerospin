@@ -185,8 +185,7 @@ function Story() {
 }
 ```
 
-Mock and connected hooks can share a definition when it needs no additional
-server claims. Mocks use decoded identity and optional complete resource seeds in a local
+Mock and connected hooks can share a Session definition. Mocks use decoded identity and optional complete resource seeds in a local
 in-memory SQLite replica, without API configuration, credentials or SharedWorker.
 Supply `layer` whenever authored execution requires application services. Connected
 layers additionally provide `PublishableKey` and `ZerospinApiUrl`.
@@ -219,9 +218,9 @@ Call the hook inside `SessionReady` after reading its Session with `useSession(d
 
 ## useClaims
 
-`useClaims(session)` subscribes to admitted aggregate claims or published service claims. It returns the concrete claims type from the session store and updates when that published capability changes. Call it in explicitly readiness-gated UI; an unpublished store throws `session-not-initialized`.
+`useClaims(session)` subscribes to the Session’s public identity, payload bindings and optional expiry. Aggregate Sessions also carry `aggregateId` and projection values. Call it inside `SessionReady`. An unpublished store throws `session-not-initialized`.
 
-In a connected Session, `useClaims` reads the Actor-verified claims. A local Session exposes the supplied identity without backend verification. Use `useConnectedUser` to select a route before opening its sessions. See [authentication](/guides/authenticate).
+The Actor verifies the connected identity. Backend policy claims and access decisions remain private. A local Session uses the identity you supply. Use `useConnectedUser` to select a route before opening its Sessions. See [authentication](/guides/authenticate).
 
 ## Command helpers
 

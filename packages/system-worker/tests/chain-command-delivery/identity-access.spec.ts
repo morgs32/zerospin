@@ -6,7 +6,6 @@ import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggreg
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import {
-  isIdentitySession,
   sameSessionIdentity,
   sessionIdentity,
 } from '@zerospin/core/identity/sameSessionIdentity';
@@ -317,18 +316,3 @@ it.effect(
       ).toMatchObject({ count: 1, mismatches: 1 });
     }).pipe(Effect.provide(Layer.effectContext(managedRuntime.contextEffect))),
 );
-
-it('keeps V1 application claims out of the identity and expiry protocol', () => {
-  const claims = {
-    userId: 'alice',
-    aggregateId: 'red',
-    identity: { subject: 'alice' },
-    identityBindings: {},
-    expiresAt: 100,
-  };
-  expect(isIdentitySession(claims)).toBe(false);
-  expect(sessionIdentity(claims)).toBe(claims);
-  expect(sameSessionIdentity(claims, { ...claims, expiresAt: 200 })).toBe(
-    false,
-  );
-});

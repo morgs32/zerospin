@@ -14,12 +14,6 @@ export const game = sdk.makeModel({
   },
   indexes: [],
 });
-export const gameClaimsSchema = Schema.Struct({ instanceId: Schema.String });
-export const claimsSchema = Schema.Struct({
-  ...sdk.aggregateActorClaimsSchema.fields,
-  ...gameClaimsSchema.fields,
-});
-export const credentialsSchema = Schema.Struct({ token: Schema.String });
 
 export function outcome(board: string): 'playing' | 'X' | 'O' | 'draw' {
   for (const [a, b, c] of [

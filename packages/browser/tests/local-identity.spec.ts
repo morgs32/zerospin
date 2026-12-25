@@ -1,5 +1,6 @@
 import { expect, it } from '@effect/vitest';
 import {
+  makeAggregateSessionDefinition,
   makeMockAggregateSession,
   makeMockServiceSession,
   makeServiceSessionDefinition,
@@ -58,10 +59,42 @@ it.each([
   },
 );
 
-it('refuses a custom Service schema that could strip the protected identity', () => {
+it('keeps the verified identity in a read-only Aggregate Session', () => {
+  const {
+    identity,
+    systemName,
+    sessionName,
+    actorName,
+    actorVersion,
+    aggregateName,
+    aggregateVersion,
+  } = memberTeamSession;
   expect(() =>
-    makeServiceSessionDefinition({ ...inbox, claimsSchema: Schema.Struct({}) }),
-  ).toThrow('Protected commands require the Session identity schema');
+    makeAggregateSessionDefinition()({
+      identity,
+      systemName,
+      sessionName,
+      actorName,
+      actorVersion,
+      aggregateName,
+      aggregateVersion,
+      models: {},
+      contracts: {},
+      // @ts-expect-error The Session derives the client schema from its identity.
+      claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
+    }),
+  ).toThrow('claimsSchema');
+});
+
+it('keeps the verified identity in a read-only Service Session', () => {
+  expect(() =>
+    makeServiceSessionDefinition({
+      ...inbox,
+      contracts: {},
+      // @ts-expect-error The Session derives the client schema from its identity.
+      claimsSchema: Schema.Struct({}),
+    }),
+  ).toThrow('claimsSchema');
 });
 
 it('binds the mock Service sender before validation, prediction and journal insertion', async () => {

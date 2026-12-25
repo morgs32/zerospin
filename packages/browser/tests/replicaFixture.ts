@@ -60,13 +60,9 @@ export const member = {
   actorVersion: 1,
   sessionName: 'member',
 };
-export const memberFields = {
-  memberId: Schema.String,
-  authorization: Schema.Struct({ role: Schema.String }),
-};
 export const memberClaims = {
-  memberId: 'member',
-  authorization: { role: 'reader' },
+  identity: { userId: 'member' },
+  identityBindings: {},
 };
 export const baseline = {
   modelName: 'counter',
@@ -170,17 +166,17 @@ export function invalidSnapshots(
       {
         identity: {
           ...identity,
-          claims: { ...identity.claims, memberId: null },
+          claims: { ...identity.claims, identity: { userId: null } },
         },
       },
       mismatch,
     ],
     [
-      'different role',
+      'different member',
       {
         identity: {
           ...identity,
-          claims: { ...identity.claims, authorization: { role: 'writer' } },
+          claims: { ...identity.claims, identity: { userId: 'other' } },
         },
       },
       mismatch,

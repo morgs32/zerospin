@@ -86,7 +86,7 @@ retain Chain history or prove distributed admission and duplicate recovery.
 
 A System command requires an exact `release.actors.system.contracts` grant. Session commands
 carry `actorName`, `actorVersion`, captured `claims`, `nodeId`, `sessionName` and
-`pushIndex`. The harness validates the Actor grant, runs owner guards and
+`pushIndex`. The harness validates the Actor grant, runs Actor guards and
 scopes reads to the Actor’s selected rows and exposed columns. Exercise
 external continuations through emitted work and `flush()`.
 
@@ -146,7 +146,13 @@ const aggregateId = 'user_one';
 const session = yield* harness.openAggregateSession({
   definition: shopperSessionDefinition,
   aggregateId,
-  claims: { userId: aggregateId, aggregateId },
+  claims: {
+    aggregateId,
+    identity: { userId: aggregateId },
+    claims: {},
+    projection: {},
+    identityBindings: shopperSessionDefinition.identityBindings,
+  },
 });
 const outcome = yield* executeAggregateSessionCommand({
   session,
