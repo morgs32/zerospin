@@ -1,4 +1,10 @@
-import { existsSync, readdirSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { expect, it } from 'vitest';
@@ -27,8 +33,26 @@ it('rejects a full release conflict after SDK and CLI startup and removes both p
     ];
     if (directories.length === 1) {
       expect(args).toEqual(install);
-      // Use the built SDK and CLI for their real startup checks.
-      symlinkSync(resolve('node_modules'), join(cwd, 'node_modules'), 'dir');
+      // Simulate npm's package links and executable shim for the built CLI.
+      const modules = join(cwd, 'node_modules');
+      mkdirSync(join(modules, '.bin'), { recursive: true });
+      mkdirSync(join(modules, '@zerospin'));
+      for (const name of ['sdk', 'cli']) {
+        symlinkSync(
+          resolve('packages', name),
+          join(modules, '@zerospin', name),
+          'dir',
+        );
+      }
+      writeFileSync(
+        join(modules, '.bin', 'zerospin'),
+        [
+          '#!/bin/sh',
+          'exec node "$(dirname "$0")/../@zerospin/cli/dist/cli.js" "$@"',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
       return;
     }
     expect(args).toEqual([...install, `@zerospin/storybook@${version}`]);

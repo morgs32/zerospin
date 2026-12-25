@@ -505,8 +505,7 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
         .orderBy(schema.archives.firstServiceIndex)
         .all(),
     );
-  const archiveStored = Promise.withResolvers<void>();
-  const releaseArchive = Promise.withResolvers<void>();
+  let releaseArchive: (() => void) | undefined;
   let lostArchiveReply = false;
   const appendArchive = ServiceVersionArchive.prototype.appendEvaluatedCommands;
   const archiveSends = vi
@@ -515,8 +514,9 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
       const first = props.commands[0]?.serviceIndex;
       if (first === 1) {
         const reply = await appendArchive.call(this, props);
-        archiveStored.resolve();
-        await releaseArchive.promise;
+        await new Promise<void>(resolve => {
+          releaseArchive = resolve;
+        });
         return reply;
       }
       if (
@@ -575,18 +575,16 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     commands: commands.slice(0, 64),
   });
   try {
-    await archiveStored.promise;
-    expect(
-      (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
-    ).toMatchObject({ success: { rows: [], lastIndex: 0 } });
-    expect(
-      (await history.getEvaluatedCommand({ serviceIndex: 64 })).result,
-    ).toEqual({ _tag: 'Success', success: null });
+    await expect.poll(() => releaseArchive !== undefined).toBe(true);
+    const page = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+    expect(page.result).toMatchObject({ success: { rows: [], lastIndex: 0 } });
+    const point = await history.getEvaluatedCommand({ serviceIndex: 64 });
+    expect(point.result).toEqual({ _tag: 'Success', success: null });
     expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
     expect(await agents()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
     expect(attempts).toEqual([]);
   } finally {
-    await runInDurableObject(archiveFor(1), () => releaseArchive.resolve());
+    await runInDurableObject(archiveFor(1), () => releaseArchive?.());
   }
   expect((await firstPage).result._tag).toBe('Success');
   const secondPage = { commands: commands.slice(64, 128) };
@@ -600,14 +598,11 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   expect(
     (await history.getEvaluatedCommandPage({ afterIndex: 63 })).result,
   ).toMatchObject({ success: { rows: [commands[63]], lastIndex: 64 } });
-  expect((await history.getInputCheckpoint({ serviceIndex: 65 })).result).toEqual({
-    _tag: 'Success',
-    success: null,
-  });
+  const unpublished = await history.getInputCheckpoint({ serviceIndex: 65 });
+  expect(unpublished.result).toEqual({ _tag: 'Success', success: null });
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe(
-      'Success',
-    );
+    const reply = await history.appendEvaluatedCommands(secondPage);
+    expect(reply.result._tag).toBe('Success');
   }
   expect(archiveSends).toHaveBeenCalledTimes(5);
   await checkAppend(

@@ -296,9 +296,12 @@ testV1(
     );
     const history = env.SERVICE_VERSION_CHAIN.getByName(name);
     expect((await history.getInputCheckpoint()).result._tag).toBe('Success');
-    expect((await catalog.preflightDeployment(spec)).result._tag).toBe('Success');
+    const compatible = await catalog.preflightDeployment(spec);
+    expect(compatible.result._tag).toBe('Success');
     await runInDurableObject(history, (_, { storage }) => {
-      storage.sql.exec('CREATE TABLE commands (serviceIndex INTEGER PRIMARY KEY)');
+      storage.sql.exec(
+        'CREATE TABLE commands (serviceIndex INTEGER PRIMARY KEY)',
+      );
       storage.sql.exec(
         'CREATE TABLE archiveFanoutSubscribers (singletonId INTEGER PRIMARY KEY, acknowledgedServiceIndex INTEGER NOT NULL)',
       );
@@ -596,15 +599,18 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       rows: [{ serviceIndex: 1 }],
       lastIndex: 2,
     });
-    expect(
-      (await history.getEvaluatedCommandPage({ afterIndex: 1, maxIndex: 2 }))
-        .result,
-    ).toMatchObject({ success: { rows: [{ serviceIndex: 2 }], lastIndex: 2 } });
-    expect(
-      await runInDurableObject(history, ({ db, schema }) =>
-        db.select().from(schema.archives).all(),
-      ),
-    ).toEqual([{ firstServiceIndex: 2 }]);
+    const suffix = await history.getEvaluatedCommandPage({
+      afterIndex: 1,
+      maxIndex: 2,
+    });
+    expect(suffix.result).toMatchObject({
+      success: { rows: [{ serviceIndex: 2 }], lastIndex: 2 },
+    });
+    const archives = await history.getRepoTableRows({ tableName: 'archives' });
+    expect(archives.result).toMatchObject({
+      _tag: 'Success',
+      success: { rows: [{ firstServiceIndex: 2 }] },
+    });
     for (const [boundary, maxIndex] of [
       ['past inherited prefix', 2],
       ['reversed range', 0],

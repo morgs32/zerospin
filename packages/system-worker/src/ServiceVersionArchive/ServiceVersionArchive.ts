@@ -124,9 +124,8 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
                   )
                   .get();
                 if (stored !== undefined) {
-                  if (
-                    !isEqual(decodeServiceHistoryCommand(stored), command)
-                  ) {
+                  const retained = decodeServiceHistoryCommand(stored);
+                  if (!isEqual(retained, command)) {
                     throw makeZerospinError(
                       'service-evaluated-command-mismatch',
                     );
@@ -188,9 +187,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
           .from(this.schema.commands)
           .where(eq(this.schema.commands.serviceIndex, serviceIndex))
           .get();
-        return row === undefined
-          ? null
-          : decodeServiceHistoryCommand(row);
+        return row === undefined ? null : decodeServiceHistoryCommand(row);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
