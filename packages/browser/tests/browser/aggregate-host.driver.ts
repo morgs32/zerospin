@@ -62,6 +62,7 @@ import {
   verifyAggregatePublicRecovery,
   waitForReplica,
 } from '../aggregate-public.browser';
+import { chatUserTeamSession } from '../chatUserTeamSession.ts';
 import {
   connectServiceHost,
   prepareServiceHost,
@@ -1074,7 +1075,8 @@ export async function openTeamChat(
 ) {
   const clockChannel = assertion === 'idle' ? crypto.randomUUID() : undefined;
   const member = actor === 'member';
-  const definition = member ? memberTeamSession : moderatorTeamSession;
+  const memberSession = account ? chatUserTeamSession : memberTeamSession;
+  const definition = member ? memberSession : moderatorTeamSession;
   const userId = account ?? (member ? 'user_alice' : 'user_bob');
   const { revision } = await selectConnectedUser(userId);
   const session = makeConnectedAggregateSession({

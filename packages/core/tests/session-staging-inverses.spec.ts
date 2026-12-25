@@ -386,19 +386,21 @@ const entriesSession = {
   aggregateName: 'staging',
   aggregateVersion: 1,
   ...member,
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
   models,
 } as const;
+const readOnlyEntries = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
+  ...entriesSession,
+  contracts: {},
+});
 
 describe('Standalone committed contract reads', () => {
-  const definition = makeAggregateSessionDefinition<ISystem>()({
-    identity: makeIdentity({ userId: primitives.text() }),
-    ...entriesSession,
-    contracts: {},
-  });
   const openReads = Effect.acquireRelease(
     Effect.promise(() =>
-      makeCommittedContractReads({ sessionDefinition: definition, openMemory }),
+      makeCommittedContractReads({
+        sessionDefinition: readOnlyEntries,
+        openMemory,
+      }),
     ),
     reads => Effect.sync(() => reads.close()),
   );
@@ -767,6 +769,7 @@ describe('Aggregate Session staging', () => {
     const sessionDefinition = makeAggregateSessionDefinition<ISystem>()({
       identity: makeIdentity({ userId: primitives.text() }),
       ...entriesSession,
+      claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
       contracts: { moveThenDelete: contract },
     });
     for (const folder of [oldFolder, newFolder]) {
@@ -1691,17 +1694,24 @@ describe('Session lifetime ownership', () => {
       await lifecycle.dispose();
     }
   });
+  it('rejects a definition requiring additional claims before acquiring a replica', () => {
+    expect(() =>
+      makeMockAggregateSession({
+        aggregateId: 'test',
+        identity: { userId: 'alice' },
+        definition: gameSessionDefinition,
+      }),
+    ).toThrow(expect.objectContaining({ code: 'command-claims-invalid' }));
+  });
+
   it.each([
     {
       name: 'Aggregate',
       open: () =>
         makeMockAggregateSession({
-          definition: gameSessionDefinition,
-          claims: {
-            userId: 'player',
-            aggregateId: 'game-lifetime',
-            instanceId: 'game_lifetime',
-          },
+          definition: readOnlyEntries,
+          aggregateId: 'entries-lifetime',
+          identity: { userId: 'user_lifetime' },
         }),
     },
     {
@@ -1709,12 +1719,7 @@ describe('Session lifetime ownership', () => {
       open: () =>
         makeMockServiceSession({
           definition: catalogSessionDefinition,
-          claims: Schema.decodeUnknownSync(
-            catalogSessionDefinition.claimsSchema,
-          )({
-            identity: { userId: 'user_lifetime' },
-            claims: {},
-          }),
+          identity: { userId: 'user_lifetime' },
         }),
     },
   ])(
@@ -1725,7 +1730,7 @@ describe('Session lifetime ownership', () => {
       try {
         await session.initialize();
         const before = session.store.getState().initialized;
-        expect(before).not.toBeNull();
+        expect(before?.claims.identity).toEqual({ userId: 'user_lifetime' });
         const disposed = session.dispose();
         expect(session.store.getState().initialized).toBeNull();
         await disposed;
@@ -1758,7 +1763,6 @@ const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   actorName: 'user',
   actorVersion: 1,
   sessionName: 'user',
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
   models: {},
   contracts: { readGreeting },
 });
@@ -1767,7 +1771,8 @@ describe('Aggregate contract-only command session', () => {
   function greetingSession() {
     const actual = makeMockAggregateSession({
       definition: greetingSessionDefinition,
-      claims: { aggregateId: 'user_one' },
+      aggregateId: 'user_one',
+      identity: { userId: 'user_one' },
       layer: Layer.succeed(StagingGreeting, 'hello'),
     });
     const session: IAggregateCommandSession<{

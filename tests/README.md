@@ -87,7 +87,7 @@ Team Chatroom's `sendMessage` appears in two suites:
 1. **Local staging (Node).**
    [sendMessage.spec.ts](../examples/team-chatroom/tests/sendMessage.spec.ts)
    calls `stageAggregateSessionCommand` on a mock Aggregate Session. Only the
-   local SQLite WASM file can load. The sender comes from claims. Retrying
+   local SQLite WASM file can load. The sender comes from the local identity. Retrying
    leaves one message and two pending attachments. Conflicting retries leave
    the message, attachments and command rows unchanged.
 2. **Connected execution (workerd).**

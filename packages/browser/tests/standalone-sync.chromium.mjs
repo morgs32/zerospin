@@ -92,7 +92,7 @@ afterAll(async () => {
     }
   }
 });
-const open = async () => {
+const open = async (handle = 'alice') => {
   const page = new Bun.WebView({
     backend: {
       type: 'chrome',
@@ -104,16 +104,17 @@ const open = async () => {
   await page.navigate(`${url}/index.html`);
   await evaluate(
     page,
-    async ({ url, runId }) => {
+    async ({ url, runId, handle }) => {
       globalThis.fixture = await import(
         `${url}/fixture/standalone-sync.browser.js`
       );
       globalThis.counter = await globalThis.fixture.openCounter(
         runId,
         `${url}/fixture/standalone-sync.worker.js?run=${runId}`,
+        handle,
       );
     },
-    { url, runId },
+    { url, runId, handle },
   );
   return page;
 };
@@ -358,6 +359,97 @@ function assertRefusal(pending, refused, code) {
   assert.deepEqual(refused.files, pending.files);
   assert.deepEqual(refused.folders, pending.folders);
 }
+
+/*
+ * 1. Refuse every supplied sender, then retain Alice's original without executing it.
+ * 2. Restore the pending original under Bob and commit it under Alice's identity.
+ * 3. Reopen the committed row without an authentication request.
+ */
+test('standalone retains the bound sender and address across reopen', async () => {
+  // 1 — Keep the original pending through the first shutdown.
+  const page = await open();
+  const observed = await evaluate(page, async () => {
+    const { session, read, initialJournal, setPushPaused } = globalThis.counter;
+    await setPushPaused({ pushPaused: true });
+    const payload = { id: 'fil_note', amount: 12 };
+    const denied = ['alice', 'other', undefined].map(senderUserId => {
+      const supplied = { ...payload, senderUserId };
+      const result = globalThis.fixture.stageAggregateSessionCommand({
+        session,
+        contractName: 'createFile',
+        payload: supplied,
+      });
+      return result.failure?.code;
+    });
+    const before = {
+      amount: read().amount,
+      journal: initialJournal.read().length,
+    };
+    const staged = globalThis.fixture.stageAggregateSessionCommand({
+      session,
+      contractName: 'createFile',
+      payload,
+    });
+    return {
+      denied,
+      before,
+      staged,
+      predicted: read().sender,
+      original: initialJournal.read()[0],
+    };
+  });
+  assert.deepEqual(
+    observed.denied,
+    Array(3).fill('session-protected-payload-field'),
+  );
+  assert.deepEqual(observed.before, { amount: 7, journal: 0 });
+  assert.equal(observed.staged.success.sessionIndex, 1);
+  assert.equal(observed.staged.success.payload.senderUserId, 'alice');
+  assert.equal(observed.predicted, 'alice');
+  assert.equal(observed.original.aggregateId, runId);
+  assert.equal(JSON.parse(observed.original.payload).senderUserId, 'alice');
+  await visible(page, 12, 0, 1);
+  const pending = await inspect(page);
+  assert.deepEqual(pending.backendRequests, []);
+  assert.deepEqual(
+    await page.evaluate('globalThis.fixture.backendRequests'),
+    [],
+  );
+  await page.close();
+
+  // 2 — Check the same producer on a new SharedWorker before executing.
+  const replacement = await open('bob');
+  await visible(replacement, 7, 0, 1);
+  const restored = await inspect(replacement);
+  assert.notEqual(restored.generation, pending.generation);
+  assert.equal(restored.metadata.nodeId, pending.metadata.nodeId);
+  assert.equal(restored.metadata.aggregateId, runId);
+  assert.deepEqual(restored.commands, pending.commands);
+  assert.equal(restored.commands[0].claims.identity.handle, 'alice');
+  assert.equal(restored.commands[0].payload, observed.original.payload);
+  await evaluate(replacement, () => globalThis.counter.pushNow());
+  assert.equal((await visible(replacement, 12, 1)).sender, 'alice');
+  const committed = await inspect(replacement);
+  assert.equal(committed.sender, 'alice');
+  assert.deepEqual(committed.backendRequests, []);
+  assert.deepEqual(
+    await replacement.evaluate('globalThis.fixture.backendRequests'),
+    [],
+  );
+  await replacement.close();
+
+  // 3 — Read the durable sender without any connection to an identity provider.
+  await using reopened = await open();
+  assert.equal((await visible(reopened, 12, 1)).sender, 'alice');
+  const saved = await inspect(reopened);
+  assert.notEqual(saved.generation, committed.generation);
+  assert.equal(saved.metadata.nodeId, pending.metadata.nodeId);
+  assert.deepEqual(saved.backendRequests, []);
+  assert.deepEqual(
+    await reopened.evaluate('globalThis.fixture.backendRequests'),
+    [],
+  );
+}, 45_000);
 
 const deletionRaces = [
   {

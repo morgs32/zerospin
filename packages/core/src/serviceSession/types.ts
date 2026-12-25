@@ -20,6 +20,7 @@ import type {
   IResourceDrizzleSchemasFromModels,
   ISqliteDrizzleDb,
 } from '../drizzle/types.ts';
+import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type { IAnyModels, IEncodedResourceShape } from '../models/types.ts';
 import type { IDevelopmentHistory } from '../Node/DevelopmentHistorySchema.ts';
@@ -53,6 +54,7 @@ export type IServiceSessionDefinition<
   actorName: string;
   actorVersion: number;
   identity: IIdentityShape;
+  identityBindings: IIdentityBindings;
   claimsSchema: CLAIMS;
   sessionName: DEFINITION_NAME;
   contracts: Readonly<Record<string, IServiceContractRelease>>;

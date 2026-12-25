@@ -1,26 +1,11 @@
-import { makeShapeCodecs, type IShape } from '@zerospin/shapes';
+import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
-import type {
-  IIdentityField,
-  IIdentityShape,
-} from '../identity/makeIdentity.ts';
-import type { IInferPayloadInput } from '../models/types.ts';
+import type { IIdentityShape } from '../identity/makeIdentity.ts';
 
 import type { IAggregateSessionLock } from './AggregateSessionLockSchema.ts';
-
-type IProtectedKeys<SHAPE extends IShape> = {
-  [K in keyof SHAPE]: SHAPE[K] extends IIdentityField ? K : never;
-}[keyof SHAPE];
-
-/** Forbid protected keys even on an already typed object with extra properties. */
-export type IAggregateSessionPayload<SHAPE extends IShape> = IInferPayloadInput<
-  Omit<SHAPE, IProtectedKeys<SHAPE>>
-> & {
-  [K in IProtectedKeys<SHAPE>]?: never;
-};
 
 // A continuation of the exact open, kept out of command and storage identity.
 export const AggregateSessionOpenProofSchema = Schema.Struct({

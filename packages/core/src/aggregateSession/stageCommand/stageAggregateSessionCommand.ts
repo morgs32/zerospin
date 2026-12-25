@@ -8,13 +8,13 @@ import type {
   IInferContractResult,
   IInferFailure,
 } from '../../contracts/types.ts';
+import type { ISessionPayload } from '../../sessionExecution/bindSessionPayload.ts';
 import { runSessionPreflight } from '../../sessionExecution/runSessionPreflight.ts';
 import { getAggregateSessionContract } from '../executionDefinition.ts';
 import {
   aggregateSessionUnavailable,
   makeSessionResult,
 } from '../makeSessionResult.ts';
-import type { IAggregateSessionPayload } from '../sessionIdentityBindings.ts';
 import type { IAggregateCommandSession } from '../types.ts';
 
 import { stageAggregateSessionCommandTx } from './stageAggregateSessionCommandTx/stageAggregateSessionCommandTx.ts';
@@ -30,7 +30,7 @@ export function stageAggregateSessionCommand<
   } & {
     [KEY in keyof NoInfer<CONTRACTS> & string]: {
       contractName: KEY;
-      payload: IAggregateSessionPayload<
+      payload: ISessionPayload<
         NonNullable<
           NoInfer<CONTRACTS>[KEY]['__payloads']
         >[NoInfer<CONTRACTS>[KEY]['version']]

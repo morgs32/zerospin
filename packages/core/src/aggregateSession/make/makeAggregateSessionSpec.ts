@@ -3,7 +3,10 @@ import type { IAggregateSessionDefinition } from '../types.ts';
 import { makeAggregateSessionLock } from './makeAggregateSessionLock.ts';
 
 export function makeAggregateSessionSpec(
-  definition: Omit<IAggregateSessionDefinition, 'systemName'>,
+  definition: Omit<
+    IAggregateSessionDefinition,
+    'systemName' | 'identityBindings'
+  >,
 ) {
   const aggregateSessionLock = makeAggregateSessionLock(definition);
   const modelNames: readonly string[] = definition.modelNames.toSorted();

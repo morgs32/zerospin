@@ -18,9 +18,9 @@ import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 
 import { applicationLayer } from './browserSession/applicationLayer.ts';
+import { captureLocalServiceInputs } from './browserSession/decodeSessionInputs.ts';
 import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
 import { bindMockServiceCommands } from './mockSession/bindMockServiceCommands.ts';
-import { captureMockInputs } from './mockSession/captureMockInputs.ts';
 import { seedMockResourcesTx } from './mockSession/seedMockResourcesTx.ts';
 import type {
   IMockBrowserSessionInputs,
@@ -51,17 +51,11 @@ export function makeMockServiceSession<
   initialize(): Promise<void>;
   dispose(): Promise<void>;
 } {
-  const {
-    definition: sessionDefinition,
-    layer,
-    claims: initialClaims,
-    resources: initialResources,
-  } = props;
-  const inputs = captureMockInputs(sessionDefinition, {
-    claims: initialClaims,
-    ...(initialResources === undefined ? {} : { resources: initialResources }),
-  });
-  const { claims, resources } = inputs;
+  const { definition: sessionDefinition, layer, ...inputs } = props;
+  const { claims, resources } = captureLocalServiceInputs(
+    sessionDefinition,
+    inputs,
+  );
   const encodedClaims = Object.freeze(
     Schema.encodeSync(sessionDefinition.claimsSchema)(structuredClone(claims)),
   );

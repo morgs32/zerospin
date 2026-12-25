@@ -16,11 +16,10 @@ import type { IAnyError } from '@zerospin/error';
 import { makeIdFromAbbreviation } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
-import * as Schema from 'effect/Schema';
 
 import { applicationLayer } from './browserSession/applicationLayer.ts';
+import { captureLocalAggregateInputs } from './browserSession/decodeSessionInputs.ts';
 import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
-import { captureMockInputs } from './mockSession/captureMockInputs.ts';
 import { seedMockResourcesTx } from './mockSession/seedMockResourcesTx.ts';
 import type {
   IMockBrowserSessionInputs,
@@ -33,7 +32,10 @@ export type IMockAggregateSessionInputs<
   D extends IAggregateSessionDefinition,
   L extends Layer.Layer<never, IAnyError, never> = Layer.Layer<never>,
 > = IMockBrowserSessionInputs<NoInfer<D>> &
-  IMockBrowserSessionLayer<NoInfer<D>, L> & { standalone?: boolean };
+  IMockBrowserSessionLayer<NoInfer<D>, L> & {
+    aggregateId: string;
+    standalone?: boolean;
+  };
 
 /** Construct a cold seeded mock aggregate with its existing local execution semantics. */
 export function makeMockAggregateSession<
@@ -51,16 +53,11 @@ export function makeMockAggregateSession<
     definition: sessionDefinition,
     standalone = false,
     layer,
-    claims: initialClaims,
-    resources: initialResources,
+    ...inputs
   } = props;
-  const inputs = captureMockInputs(sessionDefinition, {
-    claims: initialClaims,
-    ...(initialResources === undefined ? {} : { resources: initialResources }),
-  });
-  const { claims, resources } = inputs;
-  const aggregateId = Schema.decodeUnknownSync(Schema.String)(
-    claims.aggregateId,
+  const { aggregateId, claims, resources } = captureLocalAggregateInputs(
+    sessionDefinition,
+    inputs,
   );
   let lifecycle: ReturnType<typeof makeSessionLifecycle<unknown, never>>;
   const session = makeAggregateSession<D, unknown>({

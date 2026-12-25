@@ -18,7 +18,8 @@ commands with `SessionReady definition={gameSessionDefinition}`.
 `useSession(gameSessionDefinition)` reads the ready session.
 `useSessionState(gameSessionDefinition)` observes availability outside the gate. Hooks start after commit and own disable, replacement and disposal.
 Identity changes update hook options without remounting the provider's public
-children. Mock hooks use the same definition and consumers with local claims/seeds.
+children. For [mock hooks](/reference/react#mock-sessions), use a definition
+that needs no additional server claims. Supply a local identity and optional seed rows.
 
 Outside React, pass `{ definition, layer, ...inputs }` to the concrete browser
 constructor. Await `initialize()` before using the session and `dispose()`
@@ -220,7 +221,7 @@ Pass the stable user ID and credential callback to the connected-user provider. 
 
 `dispose()` releases the facade. To clear the saved user and revoke every offline resume reference for the origin, call `clearConnectedUser()`.
 
-A standalone session has local claims, a backup path and optional seed
+A standalone session has a local identity, an Aggregate address, a backup path and optional seed
 resources. Its [StandaloneAggregateNode](/handbook/session-hosts#execute-in-a-standalone-worker)
 executes commands in shared order. For example, if two tabs each increment a
 paused counter from 7, each shows 8. After the first command commits, its tab

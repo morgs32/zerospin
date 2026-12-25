@@ -3,7 +3,10 @@ import type { IServiceSessionDefinition } from '../types.ts';
 import { makeServiceSessionLock } from './makeServiceSessionLock.ts';
 
 export function makeServiceSessionSpec(
-  definition: Omit<IServiceSessionDefinition, 'systemName'>,
+  definition: Omit<
+    IServiceSessionDefinition,
+    'systemName' | 'identityBindings'
+  >,
 ) {
   const serviceSessionLock = makeServiceSessionLock(definition);
   const modelNames: readonly string[] = definition.modelNames.toSorted();

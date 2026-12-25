@@ -46,7 +46,7 @@ apply its model-data invariant throughout this task.
    worker registers pure declarations through `makeSharedWorker` with its own
    execution layer. Keep host-only imports out of that graph.
 2. Construct each independent owner with
-   the concrete constructor with `{ definition, layer, ...hostAndInstanceInputs }`. Construction is cold. Aggregate selection, claims,
+   the concrete constructor with `{ definition, layer, ...hostAndInstanceInputs }`. Construction is cold. Aggregate selection, local identity,
    seed resources and backup path remain fixed. Connected sessions take a
    selected-user binding with user ID, revision and optional credential callback.
    An online snapshot must verify that user ID. Offline mode resolves only an
@@ -58,9 +58,9 @@ apply its model-data invariant throughout this task.
    old runtime-hash stores remain untouched and are not adopted automatically.
    Standalone persistence is partitioned by authored owner/actor versions,
    session name, resolved backup path and the complete canonical session lock.
-   Changed locked model, contract or claims-schema facts select fresh storage;
-   the same scope, path and lock reopen their retained partition. Incidental
-   claims values outside the path and runtime/build identity do not split it.
+   Changed locked model, contract or identity fields select fresh storage.
+   The same scope, path and lock reopen their retained partition. Identity
+   values outside the path and runtime/build identity do not split it.
 3. A connected Aggregate or Service opens offline only when the app supplies
    an offline connected-user binding. Resolve the saved user's exact session
    reference and check its revision before exposing local data. Missing
@@ -196,6 +196,10 @@ tab before Node retention can lose the edit. Connected `AggregateNode` and
 `ServiceNode` share retained predictions with live and reopened tabs on the
 same binding. They submit originals to `AggregateChain` and `ServiceChain`.
 
+Pass explicit `identity` to mock and standalone constructors and a separate
+`aggregateId` for Aggregates. Omit all identity-bound payload keys, including
+when validating a command or passing a variable.
+
 In Standalone, `StandaloneAggregateNode.accept` retains originals in shared
 order. Each tab sees only its own predictions over committed rows. Installing
 the allocation ends handoff retries. Keep the prediction until resolution
@@ -213,7 +217,8 @@ import type { system } from './system';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import { createGameV1 } from './contracts/createGameV1';
 import { playXV1 } from './contracts/playXV1';
-import { claimsSchema, gameV1 } from './gameV1';
+import { gameV1 } from './gameV1';
+import { playerIdentity } from './playerIdentity';
 
 export const gameSessionDefinition = makeAggregateSessionDefinition<
   typeof system
@@ -226,7 +231,7 @@ export const gameSessionDefinition = makeAggregateSessionDefinition<
   actorVersion: 1,
   models: { game: gameV1 },
   contracts: { createGame: createGameV1, playX: playXV1 },
-  claimsSchema,
+  identity: playerIdentity,
 });
 ```
 
@@ -256,7 +261,7 @@ update direct imports, and delete the props module rather than retaining an alia
 ```ts
 // catalogSessionDefinition.ts: system binding is checked with the declaration.
 import { makeServiceSessionDefinition } from '@zerospin/browser';
-import { userClaims } from './claims';
+import { shopperIdentity } from './shopperIdentity';
 import { productV1 } from './services/marketplace/models/product/ProductV1';
 
 export const catalogSessionDefinition = makeServiceSessionDefinition({
@@ -266,7 +271,7 @@ export const catalogSessionDefinition = makeServiceSessionDefinition({
   actorName: 'catalog',
   actorVersion: 1,
   sessionName: 'catalogSession',
-  claimsSchema: userClaims,
+  identity: shopperIdentity,
   models: { product: productV1 },
   contracts: {},
 });

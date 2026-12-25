@@ -4,26 +4,30 @@ import type {
   IAggregateSession,
   IAggregateSessionDefinition,
 } from '@zerospin/core/aggregateSession/types';
-import type { IClaimsSchema } from '@zerospin/core/identity/types';
+import type { IIdentityShape } from '@zerospin/core/identity/makeIdentity';
 import type { IAnyModels, IInferResource } from '@zerospin/core/models/types';
 import type {
   IServiceSession,
   IServiceSessionDefinition,
 } from '@zerospin/core/serviceSession/types';
-import type { ITypeError } from '@zerospin/shapes';
+import type { IInferDecodedRow, ITypeError } from '@zerospin/shapes';
 
 import type { ISessionRuntimeServices } from '../sessionRuntime.ts';
 
 export type IStandaloneSessionInitialization<
-  C extends IClaimsSchema,
+  IDENTITY extends IIdentityShape,
   M extends IAnyModels,
   P extends string,
 > = {
-  claims: C['Type'];
+  identity: IInferDecodedRow<IDENTITY>;
+  aggregateId: string;
+  claims?: never;
   backupPath: RoutePattern<P> &
-    (C['Type'] extends NonNullable<CreateHrefArgs<P>[0]>
+    (IInferDecodedRow<IDENTITY> & { aggregateId: string } extends NonNullable<
+      CreateHrefArgs<P>[0]
+    >
       ? unknown
-      : ITypeError<'Backup path parameters must be string or number fields in the claims schema'>);
+      : ITypeError<'Backup path parameters must be aggregateId or string or number fields in the identity'>);
   resources?: Partial<{ [K in keyof M]: readonly IInferResource<M[K]>[] }>;
 };
 /** A portable UI facade contains no transport configuration. */

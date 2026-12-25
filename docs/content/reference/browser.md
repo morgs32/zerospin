@@ -30,8 +30,8 @@ The [browser SDK barrel](https://github.com/morgs32/zerospin/blob/main/packages/
 
 | Task                          | Browser-safe exports                                                                                                                                                                                                |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Models and queries            | `defineModel`, `makeModel`, `upgradeModel`, `makeQueryDbVersion`, `makeId`, `makeIdSchema`, `prefixId`, `primitives`                                                                                  |
-| Contracts                     | `defineAggregateContract`, `defineServiceContract`, `makeContract`, `upgradeContract`, `makeGuard`                   |
+| Models and queries            | `defineModel`, `makeModel`, `upgradeModel`, `makeQueryDbVersion`, `makeId`, `makeIdSchema`, `prefixId`, `primitives`                                                                                                |
+| Contracts                     | `defineAggregateContract`, `defineServiceContract`, `makeContract`, `upgradeContract`, `makeGuard`                                                                                                                  |
 | Reads and resource operations | `db.findFirst`, `db.findFirstOrThrow`, `db.findMany` on a scoped read database. Model declarations expose `operations.create/update/delete/move` descriptors                                                        |
 | Result/failure recognition    | `resolveContractResult`, `resolveFailure`, `resolveSessionFailure`, `ZerospinSuccess`                                                                                                                               |
 | Layer dependencies            | `ZerospinApiUrl`, `PublishableKey`, `CuidFactory`, `NanoIdFactory`                                                                                                                                                  |
@@ -126,12 +126,12 @@ AggregateChain or ServiceChain independently records the original execution's
 
 A definition factory validates and captures executable declarations; it does not open storage or start connections. The [Agent release factories](/reference/sdk#agent-command-schedules) declare backend schedules independently of browser Sessions.
 
-| Export from `@zerospin/browser`  | Configuration                                                                                            | Instance use                                                          |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, models/contracts and claims schema | Shared executable session definition for tab, Node and worker         |
-| `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, models/contracts and claims schema   | Shared executable service session definition for tab, Node and worker |
-| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, aggregateName, aggregateVersion, commandSchedules }`                         | Register in `aggregates[name].agents` under the Agent name            |
-| `makeServiceAgentRelease`        | `{ agentName, agentVersion, serviceName, serviceVersion, commandSchedules }`                             | Register in `services[name].agents` under the Agent name              |
+| Export from `@zerospin/browser`  | Configuration                                                                                          | Instance use                                                          |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `makeAggregateSessionDefinition` | Pure System/session name, aggregate name/version, actor name/version, `identity`, models and contracts | Shared executable session definition for tab, Node and worker         |
+| `makeServiceSessionDefinition`   | Pure System/session name, service name/version, actor name/version, `identity`, models and contracts   | Shared executable service session definition for tab, Node and worker |
+| `makeAggregateAgentRelease`      | `{ agentName, agentVersion, aggregateName, aggregateVersion, commandSchedules }`                       | Register in `aggregates[name].agents` under the Agent name            |
+| `makeServiceAgentRelease`        | `{ agentName, agentVersion, serviceName, serviceVersion, commandSchedules }`                           | Register in `services[name].agents` under the Agent name              |
 
 Aggregate, service, and standalone session definitions can compose explicit declaration modules where supported; duplicate names or invalid emitted model scope are rejected. Keep each authored definition in its own file and its application Layer in a separate module.
 
@@ -147,8 +147,9 @@ Backend API URL and publishable key come from the browser Layer; publishable key
 
 Export one pure session definition per defining file and import that same object
 from the tab and its worker entrypoint. Definitions include `systemName` and the
-exact owner, Actor, models, contracts and claims schema; do not derive them by
-importing backend Actor releases. Construction starts no worker or database.
+exact owner, Actor, `identity`, models and contracts. Declare the identity fields
+directly or import the shared identity declaration. Local hosts use the default
+schema derived from `identity`. Keep backend Actor releases out of browser bundles. Construction starts no worker or database.
 `makeSharedWorker` registers one definition for that executable entrypoint:
 
 ```ts title="src/game.node.worker.ts"
@@ -261,13 +262,13 @@ and the [HTML worker startup algorithm](https://html.spec.whatwg.org/multipage/w
 
 Each concrete constructor creates an independent cold facade:
 
-| Constructor                      | Inputs beside pure `definition`                                                           |
-| -------------------------------- | ----------------------------------------------------------------------------------------- |
-| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`, optional `diagnostics`        |
-| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`, `connectedUser`, optional `diagnostics`                       |
-| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources` and a layer when required |
-| `makeMockAggregateSession`       | `claims`, optional `resources` and `standalone`, and a layer when required                |
-| `makeMockServiceSession`         | `claims`, optional `resources` and a layer when required                                  |
+| Constructor                      | Inputs beside pure `definition`                                                                            |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`, optional `diagnostics`                         |
+| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`, `connectedUser`, optional `diagnostics`                                        |
+| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `aggregateId`, `identity`, `backupPath`, optional `resources` and a layer when required |
+| `makeMockAggregateSession`       | `aggregateId`, `identity`, optional `resources` and `standalone`, and a layer when required                |
+| `makeMockServiceSession`         | `identity`, optional `resources` and a layer when required                                                 |
 
 Fixed selection, identity, backup path, and seed inputs belong to that instance. A credentials callback should read the latest credentials without changing those fixed inputs.
 
@@ -346,7 +347,9 @@ The facade has no public `accept`, `pushNow`, `awaitEvaluatedCommand`, or mutabl
 
 ## Mock session instance
 
-[`makeMockAggregateSession({ definition, claims, resources?, standalone?, layer? })`](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/makeMockAggregateSession.ts) and `makeMockServiceSession` own real in-memory sessions from their corresponding pure definitions. Claims and seeded resources are decoded values; each supplied resource must include the model's framework fields. Initialize and dispose it with the same explicit ownership as other manually constructed sessions. It needs no worker factory, API configuration or credentials.
+[`makeMockAggregateSession({ definition, aggregateId, identity, resources?, standalone?, layer? })`](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/makeMockAggregateSession.ts) and `makeMockServiceSession` own real in-memory sessions from their corresponding pure definitions. Supply the decoded `identity` declared by the Session even when the Session has no commands. Only Aggregates take an `aggregateId`. Each seeded resource must include the model's framework fields. Initialize and dispose it with the same explicit ownership as other manually constructed sessions. It needs no worker factory, API configuration or credentials.
+
+Both mocks validate and stage commands in memory. The Session fills protected fields from the captured identity before prediction. Omit those fields from the caller payload. Supplying a protected key, even with the same value or `undefined`, returns `session-protected-payload-field` without a prediction or command row. Local identity grants no backend access.
 
 Mocks use connected Actor views by default. To exercise complete local references,
 pass `standalone: true` to `makeMockAggregateSession` or `useMockAggregateSession`.
@@ -357,6 +360,8 @@ not determine which reference rules apply.
 The `layer` property is optional only when replay requires no services beyond the built-in session runtime. If a declared program needs application services, the factory requires a layer providing them and preserves its services in `runSync`/`runPromise`. In React, use `useMockAggregateSession(definition, options)` or [`useMockServiceSession`](/reference/react#mock-sessions). Publish the handle through `SessionProvider` and keep the same `SessionReady` and `useSession(definition)` readers used by connected acquisition.
 
 ## Worker entry and storage
+
+A standalone Session takes the same `identity` and separate `aggregateId` as an Aggregate mock. `backupPath` parameters can use `aggregateId` and string or number fields of `identity`. Keep the resolved path and address stable to [reopen a document](/handbook/session-hosts#execute-in-a-standalone-worker).
 
 Standalone constructor inputs accept `discardUnrestorable: true` when the
 application explicitly treats its local document as disposable. The default is

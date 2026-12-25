@@ -6,21 +6,38 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
-import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { counter } from './aggregate-host.browser.ts';
 import { archiveFileV1 } from './standalone-sync/archiveFileV1.ts';
-import { createFileV1 } from './standalone-sync/createFileV1.ts';
+import { author, createFileV1 } from './standalone-sync/createFileV1.ts';
 import { deleteFolderV1 } from './standalone-sync/deleteFolderV1.ts';
 import { fileV1 } from './standalone-sync/fileV1.ts';
 import { folderV1 } from './standalone-sync/folderV1.ts';
+
+// Both the page and the SharedWorker import this module before opening the Session.
+export const backendRequests: string[] = [];
+const fetchAsset = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (input, init) => {
+  const url = new URL(
+    input instanceof Request ? input.url : String(input),
+    globalThis.location.href,
+  );
+  if (
+    url.origin !== globalThis.location.origin ||
+    !url.pathname.endsWith('.wasm')
+  ) {
+    backendRequests.push(url.pathname);
+    throw new Error('Standalone Session attempted a backend request');
+  }
+  return fetchAsset(input, init);
+};
 
 export const contractReads: number[] = [];
 export const counterTable = makeDrizzleSchemaFromTable(counter.table);
@@ -56,17 +73,16 @@ const increment = makeContract({
 });
 
 export const folderTable = folderV1.drizzleSchema;
-export const fileTable = fileV1.drizzleSchema;
+export const fileTable = makeDrizzleSchemaFromTable(fileV1.table);
 
 export const definition = makeAggregateSessionDefinition<ISystem>()({
-  identity: makeIdentity({ userId: primitives.text() }),
+  identity: author,
   systemName: 'standalone',
   aggregateName: 'draft',
   aggregateVersion: 1,
   actorName: 'guest',
   actorVersion: 1,
   sessionName: 'counter',
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
   models: { counter, folder: folderV1, file: fileV1 },
   contracts: {
     increment,
@@ -77,15 +93,20 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
 });
 
 /** Use the same run ID for two documents and their replacement owner. */
-export async function openCounter(runId: string, workerUrl: string) {
+export async function openCounter(
+  runId: string,
+  workerUrl: string,
+  handle: string,
+) {
   if (!/^standalone-sync-[a-z0-9-]+$/.test(runId)) {
     throw new Error('Disposable fixture ID required');
   }
   const session = makeStandaloneAggregateSession({
     definition,
     sharedWorkerUrl: workerUrl,
-    claims: { aggregateId: runId },
-    backupPath: RoutePattern.parse(`/${runId}`),
+    aggregateId: runId,
+    identity: { handle, folder: 'drafts' },
+    backupPath: RoutePattern.parse('/:folder/:aggregateId'),
     resources: {
       folder: [
         {
@@ -133,7 +154,7 @@ export async function openCounter(runId: string, workerUrl: string) {
     session,
     initialJournal: makeStagedCommandJournal({
       prefix: 'aggregate',
-      identityKey: await standaloneStorageKey(definition, `/${runId}`),
+      identityKey: await standaloneStorageKey(definition, `/drafts/${runId}`),
       nodeId,
       decode: Schema.decodeUnknownSync(AggregateNodeCommandSchema),
     }),
@@ -147,6 +168,10 @@ export async function openCounter(runId: string, workerUrl: string) {
       return {
         failures,
         folders: db.select({ id: folderTable.id }).from(folderTable).all(),
+        sender: db
+          .select({ sender: fileTable.senderUserId })
+          .from(fileTable)
+          .get()?.sender,
         files: db.select({ id: fileTable.id }).from(fileTable).all(),
         amount: db
           .select()

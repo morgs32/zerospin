@@ -1,3 +1,4 @@
+import { RoutePattern } from '@remix-run/route-pattern';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import type {
   IAggregateSession,
@@ -18,7 +19,7 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
-import { decodeStandaloneInputs } from './browserSession/decodeSessionInputs.ts';
+import { captureLocalAggregateInputs } from './browserSession/decodeSessionInputs.ts';
 import type { IStandaloneSessionInitialization } from './browserSession/types.ts';
 import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
 import { openAggregateSessionReplica } from './sessionReplica/openAggregateSessionReplica.ts';
@@ -56,7 +57,7 @@ export type IStandaloneAggregateSessionInputs<
         never
       >;
     }) &
-  IStandaloneSessionInitialization<D['claimsSchema'], D['models'], P>;
+  IStandaloneSessionInitialization<D['identity'], D['models'], P>;
 
 /** Construct a cold persistent local aggregate without backend transport. */
 export function makeStandaloneAggregateSession<
@@ -79,9 +80,8 @@ export function makeStandaloneAggregateSession<
     layer: suppliedLayer,
     sharedWorkerUrl,
     discardUnrestorable = false,
-    claims: initialClaims,
     backupPath,
-    resources: initialResources,
+    ...inputs
   } = props;
   if (
     definition.systemName !== STANDALONE_SYSTEM_NAME ||
@@ -94,11 +94,11 @@ export function makeStandaloneAggregateSession<
     context: 'makeStandaloneAggregateSession',
   });
   const layer = getApplicationLayer(suppliedLayer);
-  const boundInitialization = decodeStandaloneInputs(definition, {
-    claims: initialClaims,
-    backupPath,
-    ...(initialResources === undefined ? {} : { resources: initialResources }),
-  });
+  const boundInitialization = captureLocalAggregateInputs(definition, inputs);
+  const pattern = RoutePattern.parse(
+    Schema.decodeUnknownSync(Schema.instanceOf(RoutePattern))(backupPath)
+      .source,
+  );
   let lifecycle: ReturnType<typeof makeSessionLifecycle<unknown, never>>;
   const session = makeAggregateSession<D, unknown>({
     sessionDefinition: definition,
@@ -108,7 +108,7 @@ export function makeStandaloneAggregateSession<
       runPromise: (program, options) => lifecycle.runPromise(program, options),
     },
   });
-  let captured: typeof boundInitialization | undefined;
+  let started = false;
   let resetting: Promise<void> | undefined;
   let epoch = 0;
   lifecycle = makeSessionLifecycle<unknown, never>({
@@ -126,23 +126,20 @@ export function makeStandaloneAggregateSession<
       session.release();
     },
   });
-  const start = (
-    initialization: NonNullable<typeof captured>,
-    reset: boolean,
-  ) =>
+  const start = (reset: boolean) =>
     lifecycle.initialize(({ execution, signal }) =>
       Effect.gen(function* () {
         const { claims, encoded } = encodeStandaloneClaims(
           definition,
-          initialization.claims,
+          boundInitialization.claims,
         );
-        const path = standalonePath(initialization.backupPath, claims);
+        const path = standalonePath(pattern, claims);
         const key = yield* Effect.promise(() =>
           standaloneStorageKey(definition, path),
         );
         const models = definition.models;
         const resources: IEncodedResourceShape[] = [];
-        mapValues(initialization.resources ?? {}, (rows, name) => {
+        mapValues(boundInitialization.resources ?? {}, (rows, name) => {
           const model = models[name];
           if (model === undefined) {
             throw makeZerospinError('standalone-resource-model-invalid');
@@ -153,7 +150,7 @@ export function makeStandaloneAggregateSession<
         });
         const attachment = {
           sessionName: definition.sessionName,
-          pattern: initialization.backupPath.source,
+          pattern: pattern.source,
           path,
           claims: encoded,
           resources,
@@ -210,38 +207,29 @@ export function makeStandaloneAggregateSession<
   const initialize = () => {
     const state = session.store.getState();
     if (state.status === 'failed') return Promise.reject(state.failure);
-    const initialization = boundInitialization;
     if (resetting !== undefined) {
       throw makeZerospinError('session-already-mounted');
     }
-    const copy = {
-      ...initialization,
-      claims: structuredClone(initialization.claims),
-      ...(initialization.resources === undefined
-        ? {}
-        : { resources: structuredClone(initialization.resources) }),
-    };
-    const started = start(copy, false);
-    captured = copy;
-    return started;
+    const result = start(false);
+    started = true;
+    return result;
   };
   const reset = (): Promise<void> => {
     const state = session.store.getState();
     if (state.status === 'failed') return Promise.reject(state.failure);
     if (resetting !== undefined) return resetting;
-    if (captured === undefined) {
+    if (!started) {
       return Promise.reject(
         makeZerospinError('standalone-initialization-required'),
       );
     }
-    const initialization = captured;
     const current = ++epoch;
     resetting = (async () => {
       await lifecycle.dispose();
       if (current !== epoch) {
         throw makeZerospinError('session-initialization-canceled');
       }
-      await start(initialization, true);
+      await start(true);
     })().finally(() => {
       resetting = undefined;
     });

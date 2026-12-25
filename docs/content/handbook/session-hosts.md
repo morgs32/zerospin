@@ -172,8 +172,10 @@ A schema upgrade and a damaged database require different decisions.
 A Standalone owner is selected by Aggregate and Actor releases, session name,
 generated backup path and complete session lock. Each attachment must prove
 the same Aggregate ID. Changing the lock opens a separate partition. Changing
-an incidental claim outside the path leaves the partition intact. Each retained
-original keeps its own invocation claims.
+an identity field outside the path leaves the partition intact. The tab and
+SharedWorker resolve path parameters from `aggregateId` and the local identity.
+Neither calls an identity provider. Each retained original keeps the binding
+and completed payload from the tab that staged it.
 
 1. `stageAggregateSessionCommand` applies the prediction in the calling tab
    and attempts a localStorage journal write before returning. If the write
@@ -185,7 +187,7 @@ original keeps its own invocation claims.
 3. `drainStandaloneCommands` calls `StandaloneAggregateNode.executeNext` under
    the Node’s SQL gate. Manual execution advances one command and keeps pause
    set. `executeStandaloneCommand` evaluates the oldest pending original with
-   its own claims against committed rows. `makeCommittedContractReads` keeps
+   its original sender against committed rows. `makeCommittedContractReads` keeps
    a synchronous copy because the durable SQLite connection is asynchronous.
 4. The Node commits resource changes, resolution and checkpoint together.
    A declared refusal or a model conflict rolls back every write in the command.

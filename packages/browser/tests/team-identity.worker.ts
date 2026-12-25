@@ -13,6 +13,7 @@ import {
   sqliteWasmUrl,
   type IHostBackendObservation,
 } from './aggregate-host.browser.ts';
+import { chatUserTeamSession } from './chatUserTeamSession.ts';
 
 // Model the two verified wire responses. The actual credentials and grant
 // compilation are exercised separately by the workerd test.
@@ -31,10 +32,13 @@ if (clockChannel) {
 const member = params.get('actor') === 'member';
 const senderKey = params.get('senderKey') ?? 'userId';
 const sender = member ? 'user_alice' : 'user_bob';
-const sessionDefinition = member ? memberTeamSession : moderatorTeamSession;
+const memberSession =
+  senderKey === 'chatUserId' ? chatUserTeamSession : memberTeamSession;
+const sessionDefinition = member ? memberSession : moderatorTeamSession;
+const organizationId = 'org_acme';
 const identity = member
   ? { [senderKey]: sender }
-  : { [senderKey]: sender, organizationId: 'org_acme' };
+  : { [senderKey]: sender, organizationId };
 const claims = {
   projection: {},
   aggregateId: 'red',
@@ -65,7 +69,7 @@ class TeamGateway extends RpcTarget {
   }
 
   authenticate(request: { credentials: { assertion?: string } }) {
-    // Exercise an authorization-only change, then a selection using role,
+    // Exercise an authorization-only change, then an organization selection,
     // and finally another organization for the same local account.
     const { assertion } = request.credentials;
     this.assertion = assertion;
@@ -85,7 +89,7 @@ class TeamGateway extends RpcTarget {
         ...claims,
         ...(this.expiresAt === null ? {} : { expiresAt: this.expiresAt }),
         claims: member ? {} : { role },
-        projection: assertion === 'selected' ? { role } : {},
+        projection: assertion === 'selected' ? { organizationId } : {},
         identity:
           assertion === 'newOrg'
             ? { ...identity, organizationId: 'org_omega' }

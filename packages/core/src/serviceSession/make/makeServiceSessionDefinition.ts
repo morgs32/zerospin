@@ -123,7 +123,7 @@ export function makeServiceSessionDefinition<
       SERVICE_VERSION,
       CLAIMS
     >,
-    'contracts' | 'actorName' | 'actorVersion'
+    'contracts' | 'actorName' | 'actorVersion' | 'identity'
   > & {
     identity: IDENTITY;
     actorName: ACTOR_NAME;
@@ -157,11 +157,17 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
   if (actorName === 'system') {
     throw new Error('System Actor cannot open a Session');
   }
-  compileIdentityBindings({
+  const identityBindings = compileIdentityBindings({
     actorName,
     contracts,
     identity: decodedProps.identity,
   });
+  if (
+    Object.keys(identityBindings).length &&
+    decodedProps.claimsSchema !== undefined
+  ) {
+    throw new Error('Protected commands require the Session identity schema');
+  }
   assertOrdinaryContracts(contracts, `Service session ${sessionName}`);
   mapValues(contracts, (contract, name) => {
     if (name !== contract.commandName) {
@@ -185,9 +191,10 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     context: 'makeServiceSessionDefinition',
     projected: true,
   });
-  return {
+  return Object.freeze({
     kind: 'service',
     identity: Object.freeze(decodedProps.identity),
+    identityBindings,
     systemName,
     actorName,
     actorVersion,
@@ -195,8 +202,8 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     serviceName,
     serviceVersion,
     sessionName,
-    contracts: { ...contracts },
+    contracts: Object.freeze({ ...contracts }),
     models,
     modelNames,
-  };
+  });
 }

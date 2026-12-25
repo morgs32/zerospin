@@ -33,13 +33,8 @@ async function openTeam(
   allowOnlyLocalSqliteWasm();
   const session = makeMockAggregateSession({
     definition: teamSession,
-    claims: {
-      aggregateId: 'red',
-      identity: { userId },
-      projection: {},
-      claims: {},
-      identityBindings: {},
-    },
+    aggregateId: 'red',
+    identity: { userId },
     resources: {
       message: history,
       membership: [member],
@@ -64,7 +59,7 @@ async function openTeam(
 }
 
 describe('Team offline send', () => {
-  it('stages both attachments once and takes the author from claims even on retry', async () => {
+  it('stages both attachments once and takes the author from identity even on retry', async () => {
     const { session, read } = await openTeam('alice');
     const first = stageAggregateSessionCommand({
       session,

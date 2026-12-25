@@ -1,5 +1,4 @@
-import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { compileDescriptor } from '@zerospin/shapes';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -8,12 +7,13 @@ import { prepareAggregateInvocation } from '../contracts/prepare/prepareAggregat
 import type { IAggregateContractRelease } from '../contracts/types.ts';
 import { validateCurrentPayload } from '../contracts/validatePayload.ts';
 import { protectedKeys } from '../identity/makeIdentity.ts';
+import { bindSessionPayload } from '../sessionExecution/bindSessionPayload.ts';
 
 import { getAggregateSessionContract } from './executionDefinition.ts';
 import type { IInitializedAggregateSession } from './makeInitializedAggregateSession.ts';
 import { SessionIdentityClaimsSchema } from './sessionIdentityBindings.ts';
 
-/** Prepare input against the canonical contract and private admitted claims. */
+/** Prepare input against the canonical contract and the bound Session identity. */
 export const prepareAggregateSessionCommand = Effect.fn(
   'prepareAggregateSessionCommand',
 )(function* <CONTRACT extends IAggregateContractRelease>(props: {
@@ -67,44 +67,17 @@ export const validateAggregateSessionPayload = Effect.fn(
   encodedClaims: Readonly<Record<string, unknown>>;
 }) {
   const { contract, payload, encodedClaims: claims } = props;
-  // Test presence before object spread, schema stripping, or default application.
   const fields = protectedKeys(contract.payload);
-  let input = payload;
-  if (fields.length) {
-    if (
-      payload === null ||
-      typeof payload !== 'object' ||
-      Array.isArray(payload)
-    ) {
-      return yield* makeZerospinError('validate-command-payload-failed');
-    }
-    if (fields.some(field => field in payload)) {
-      return yield* makeZerospinError('session-protected-payload-field');
-    }
-    if (!Schema.is(SessionIdentityClaimsSchema)(claims)) {
-      return yield* makeZerospinError('session-identity-binding-invalid');
-    }
-    const grant = claims.identityBindings[contract.commandName];
-    if (!grant || grant.contractVersion !== contract.version) {
-      return yield* makeZerospinError('session-identity-binding-invalid');
-    }
-    const complete: Record<string, unknown> = { ...payload };
-    for (const field of fields) {
-      const source = grant.identityBindings[field];
-      const descriptor = contract.payload[field];
-      if (!source || !descriptor || !Object.hasOwn(claims.identity, source)) {
-        return yield* makeZerospinError('session-identity-binding-invalid');
-      }
-      complete[field] = yield* Schema.decodeUnknownEffect(
-        compileDescriptor(descriptor).portableCodec,
-      )(claims.identity[source]).pipe(
-        mapParseError({
-          code: 'session-identity-binding-invalid',
-          prefix: 'Invalid authenticated payload field',
-        }),
-      );
-    }
-    input = complete;
+  if (!fields.length) return yield* validateCurrentPayload(contract, payload);
+  if (!Schema.is(SessionIdentityClaimsSchema)(claims)) {
+    return yield* makeZerospinError('session-identity-binding-invalid');
   }
-  return yield* validateCurrentPayload(contract, input);
+  const complete = yield* bindSessionPayload({
+    contract,
+    payload,
+    fields,
+    encodedIdentity: claims.identity,
+    identityBindings: claims.identityBindings,
+  });
+  return yield* validateCurrentPayload(contract, complete);
 });

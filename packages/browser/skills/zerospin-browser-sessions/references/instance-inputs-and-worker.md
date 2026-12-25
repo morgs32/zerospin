@@ -4,13 +4,13 @@ This reference applies when constructing a new session family or supplying its
 SharedWorker entrypoint. The pure definition retains domain declarations. Constructors receive host wiring,
 application layers, identity and seed inputs separately.
 
-| Constructor                      | Inputs beside the pure `definition`                                                        |
-| -------------------------------- | ------------------------------------------------------------------------------------------ |
-| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`                                 |
-| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`, `connectedUser`                                                |
-| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `claims`, `backupPath`, optional `resources`, and `layer` when required |
-| `makeMockAggregateSession`       | `claims`, optional `resources`, and `layer` when required; no transport                    |
-| `makeMockServiceSession`         | `claims`, optional `resources`, and `layer` when required; no transport                    |
+| Constructor                      | Inputs beside the pure `definition`                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `makeConnectedAggregateSession`  | `sharedWorkerUrl`, `layer`, `aggregateId`, `connectedUser`                                                  |
+| `makeConnectedServiceSession`    | `sharedWorkerUrl`, `layer`, `connectedUser`                                                                 |
+| `makeStandaloneAggregateSession` | `sharedWorkerUrl`, `aggregateId`, `identity`, `backupPath`, optional `resources`, and `layer` when required |
+| `makeMockAggregateSession`       | `aggregateId`, `identity`, optional `resources`, and `layer` when required; no transport                    |
+| `makeMockServiceSession`         | `identity`, optional `resources`, and `layer` when required; no transport                                   |
 
 Credential providers return `Effect.Effect<Credentials, IAnyError>` with no
 unprovided services. A captured provider may obtain a refreshed token; it cannot
@@ -45,12 +45,12 @@ pre-baseline runtime-hash files with their compatible clients. An authenticated
 local development clean selects its successor file under the same lease.
 Standalone and Native retain their own storage policies.
 
-Standalone `backupPath` uses a `RoutePattern` whose parameters name string or
-number fields in the claims schema. Authored aggregate/Actor versions, session
+Standalone `backupPath` uses a `RoutePattern` whose parameters name `aggregateId` or string or
+number fields in `identity`. Authored aggregate/Actor versions, session
 name, resolved backup path and the complete canonical `aggregateSessionLock`
 select one worker name, database namespace and namespace lease. Changes to locked
-models, public contracts or the claims schema open another partition; returning
-to the same scope, path and lock reopens its retained data. Incidental claims
+models, public contracts or the identity shape open another partition. Returning
+to the same scope, path and lock reopens its retained data. Identity
 values outside the resolved path and runtime/build identity are excluded. Builds
 using the same namespace wait for its current owner; different lock partitions
 can initialize independently.
@@ -78,7 +78,7 @@ cleanup change does not change keys, seeds or stored rows.
 initialize from these captured seeds. First adoption of lock-based partitioning
 changes every prior standalone key; old databases remain untouched, with no
 lookup, migration, deletion or fallback. `session.reset()` rebuilds only the
-current definition's partition using captured claims and seed rows; it does not
+current definition's partition using captured identity and seed rows. It does not
 transfer data between locks. Choose this only when the application's task
 requires a reset; it discards that partition's standalone data and retained
 history.
@@ -168,7 +168,9 @@ services. Keep host-only services out of this layer. The worker name selects
 aggregate, service, or standalone execution, and it must match the definition.
 
 `makeMockAggregateSession` and `makeMockServiceSession` accept their pure definition,
-decoded claims and optional complete resource seeds, without worker or API wiring.
+explicit `identity` and optional complete resource seeds without worker or API wiring.
+Pass `aggregateId` separately for an Aggregate. Omit protected fields in validation
+and staging. Both mocks predict using the captured local identity.
 Their `layer` is required when replay needs services beyond the built-in runtime.
 Supplied services remain available through the returned session's typed execution
 methods. Initialize and dispose each mock facade with its owning UI lifetime.

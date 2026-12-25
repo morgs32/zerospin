@@ -12,6 +12,7 @@ export const fileV1 = makeModel({
   attributes: {
     folderId: modelRef({ model: folder, relation: 'folder', inverse: 'files' }),
     name: primitives.text(),
+    senderUserId: primitives.text(),
   },
   indexes: [{ name: 'file_path', columns: ['folderId', 'name'], unique: true }],
 });

@@ -26,9 +26,11 @@ import type {
   IServiceContractRelease,
 } from '../contracts/types.ts';
 import type { ITx } from '../drizzle/types.ts';
+import { protectedKeys } from '../identity/makeIdentity.ts';
 import type { IInverseOperation } from '../models/InverseOperationSchema.ts';
 import type { IServiceNodeCommand } from '../ServiceNode/types.ts';
 import { applyOptimisticOperationsTx } from '../sessionExecution/applyOptimisticOperationsTx.ts';
+import { bindSessionPayload } from '../sessionExecution/bindSessionPayload.ts';
 import { evaluateSynchronousSavepoint } from '../sessionExecution/evaluateSynchronousSavepoint.ts';
 
 import type { IServiceSessionDefinition } from './types.ts';
@@ -81,20 +83,40 @@ export function evaluateServiceSessionCommandTx(
           if (!isOrdinaryContract(contract)) {
             return yield* makeZerospinError('external-contract-kind-mismatch');
           }
+          const encodedClaims = yield* Schema.encodeEffect(
+            definition.claimsSchema,
+          )(claims).pipe(
+            mapParseError({
+              code: 'service-session-claims-invalid',
+              prefix: 'Invalid service session claims',
+            }),
+          );
+          const fields = protectedKeys(contract.payload);
+          let boundPayload = payload;
+          if (fields.length) {
+            const identity = encodedClaims.identity;
+            if (
+              !Schema.is(Schema.Record(Schema.String, Schema.Json))(identity)
+            ) {
+              return yield* makeZerospinError(
+                'session-identity-binding-invalid',
+              );
+            }
+            boundPayload = yield* bindSessionPayload({
+              contract,
+              payload,
+              fields,
+              encodedIdentity: identity,
+              identityBindings: definition.identityBindings,
+            });
+          }
           const command = yield* encodeCommand({
             contract,
             command: {
               commandName: contract.commandName,
               contractVersion: contract.version,
-              payload,
-              claims: yield* Schema.encodeEffect(definition.claimsSchema)(
-                claims,
-              ).pipe(
-                mapParseError({
-                  code: 'service-session-claims-invalid',
-                  prefix: 'Invalid service session claims',
-                }),
-              ),
+              payload: boundPayload,
+              claims: encodedClaims,
               serviceName: definition.serviceName,
               kind: 'actor',
               actorName: definition.actorName,
@@ -102,6 +124,7 @@ export function evaluateServiceSessionCommandTx(
               sessionName: definition.sessionName,
             },
           });
+          // Retain omissions in the original. Only evaluation applies ordinary field defaults.
           const decodedPayload = yield* decodeAndAdaptPayload(contract, {
             command,
           });

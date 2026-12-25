@@ -68,8 +68,8 @@ export const executeStandaloneCommand = makeFn(
     checkpoint,
   } = props;
 
-  // 1 — The recovering attachment can have different incidental claims.
-  // Only the original claims describe the invocation.
+  // 1 — Another attachment can recover this document. Use the original
+  // command's identity and completed payload even if that attachment differs.
   if (command.aggregateId !== aggregateId) {
     return yield* makeZerospinError('aggregate-command-scope-mismatch');
   }

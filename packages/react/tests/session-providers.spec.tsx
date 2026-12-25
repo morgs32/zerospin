@@ -967,10 +967,12 @@ describe('managed React sessions', () => {
 
   function MockApp({ children = <Reader /> }: { children?: ReactNode }) {
     const account = useMockAggregateSession(accountDefinition, {
-      claims: { aggregateId: 'account' },
+      aggregateId: 'account',
+      identity: { userId: 'reader' },
     });
     const guest = useMockAggregateSession(guestDefinition, {
-      claims: { aggregateId: 'guest' },
+      aggregateId: 'guest',
+      identity: { userId: 'reader' },
     });
     return (
       <SessionProvider session={account}>
@@ -1072,7 +1074,8 @@ describe('managed React sessions', () => {
   it('shadows a ready outer session with an inactive provider for the same definition', async () => {
     function NestedApp() {
       const outer = useMockAggregateSession(accountDefinition, {
-        claims: { aggregateId: 'outer' },
+        aggregateId: 'outer',
+        identity: { userId: 'reader' },
       });
       const inner = useMockAggregateSession(accountDefinition, () => null);
       return (

@@ -11,7 +11,7 @@ import * as Schema from 'effect/Schema';
 import { makeServiceReplicaValidator } from '../sessionReplica/makeServiceReplicaValidator.ts';
 import type { openServiceReplica } from '../sessionReplica/openServiceReplica.ts';
 
-/** Rehearse local validation while refusing transport-dependent work before staging. */
+/** Validate and stage against the same in-memory replica without a transport. */
 export const bindMockServiceCommands = Effect.fn('bindMockServiceCommands')(
   function* <D extends IServiceSessionDefinition>(props: {
     session: IServiceSession<D, D['models'], unknown>;

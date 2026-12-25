@@ -10,7 +10,10 @@ import { getAggregateSessionModels } from '../executionDefinition.ts';
 import type { IAggregateSessionDefinition } from '../types.ts';
 
 export const makeAggregateSessionLock = (
-  sessionDefinition: Omit<IAggregateSessionDefinition, 'systemName'>,
+  sessionDefinition: Omit<
+    IAggregateSessionDefinition,
+    'systemName' | 'identityBindings'
+  >,
 ): IAggregateSessionLock => {
   return {
     aggregateName: sessionDefinition.aggregateName,

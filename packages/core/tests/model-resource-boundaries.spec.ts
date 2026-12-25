@@ -166,7 +166,6 @@ describe('Persisted model references', () => {
     actorName: 'guest',
     actorVersion: 1,
     sessionName: 'cart',
-    claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
     contracts: {},
   } as const;
 
@@ -224,7 +223,8 @@ describe('Persisted model references', () => {
             models: incomplete,
           }),
           sharedWorkerUrl: '/worker.js',
-          claims: { aggregateId: 'one' },
+          aggregateId: 'one',
+          identity: { userId: 'reader' },
           backupPath: RoutePattern.parse('/cart'),
         }),
     },
@@ -420,7 +420,8 @@ describe('Persisted model references', () => {
         models: shoppingModels,
         contracts: { editCart },
       }),
-      claims: { aggregateId: 'one' },
+      aggregateId: 'one',
+      identity: { userId: 'reader' },
     });
     try {
       await session.initialize();
@@ -479,7 +480,8 @@ describe('Persisted model references', () => {
             ...standalone,
             ...guest,
           }),
-          claims: { aggregateId: 'one' },
+          aggregateId: 'one',
+          identity: { userId: 'reader' },
           resources,
         }),
     },
@@ -492,7 +494,7 @@ describe('Persisted model references', () => {
             ...guest,
             ...service,
           }),
-          claims: { identity: { userId: 'one' }, claims: {} },
+          identity: { userId: 'reader' },
           resources,
         }),
     },
@@ -528,7 +530,8 @@ describe('Persisted model references', () => {
       const session = makeMockAggregateSession({
         definition,
         standalone: true,
-        claims: { aggregateId: 'one' },
+        aggregateId: 'one',
+        identity: { userId: 'reader' },
       });
       try {
         await session.initialize();

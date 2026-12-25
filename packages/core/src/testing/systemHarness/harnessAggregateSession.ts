@@ -14,7 +14,6 @@ import { authorizeIdentityActor } from '../../aggregateActor/authorizeIdentityAc
 import { type checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
 import { resolveAggregateAuthorizationCommand } from '../../aggregateActor/resolveAggregateAuthorizationCommand.ts';
 import { validateAggregateSessionPayload } from '../../aggregateSession/prepareAggregateSessionCommand.ts';
-import type { IAggregateSessionPayload } from '../../aggregateSession/sessionIdentityBindings.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
@@ -25,6 +24,7 @@ import type { makeOwnerReleaseLayerProvider } from '../../execution/provideRelea
 import { runAuthoredCallback } from '../../execution/runAuthoredCallback.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { MonotonicFactory } from '../../services/MonotonicFactory.ts';
+import type { ISessionPayload } from '../../sessionExecution/bindSessionPayload.ts';
 import type { ISystem } from '../../system/types.ts';
 import { coreAbbreviations } from '../../utils/coreAbbreviations.ts';
 
@@ -266,7 +266,7 @@ export function executeAggregateSessionCommand<
   props: { session: IHarnessAggregateSession<CONTRACTS> } & {
     [NAME in keyof NoInfer<CONTRACTS> & string]: {
       contractName: NAME;
-      payload: IAggregateSessionPayload<
+      payload: ISessionPayload<
         NonNullable<CONTRACTS[NAME]['__payloads']>[CONTRACTS[NAME]['version']]
       >;
     };

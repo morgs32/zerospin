@@ -14,6 +14,7 @@ import { makeInMemorySQLite3 } from '@zerospin/core/drizzle/make/makeInMemorySQL
 import { eq, sql } from 'drizzle-orm';
 
 import {
+  backendRequests,
   contractReads,
   counterTable,
   definition,
@@ -28,7 +29,8 @@ if (runId === null || !/^standalone-sync-[a-z0-9-]+$/.test(runId)) {
 const worker = parseSharedWorkerName(String(Reflect.get(globalThis, 'name')));
 if (
   worker.kind !== 'standalone' ||
-  worker.sessionKey !== (await standaloneStorageKey(definition, `/${runId}`))
+  worker.sessionKey !==
+    (await standaloneStorageKey(definition, `/drafts/${runId}`))
 ) {
   throw new Error('Standalone fixture namespace mismatch');
 }
@@ -105,8 +107,12 @@ makeWorkerConnections(() => {
         generation,
         refreshFaults,
         reads: contractReads,
+        backendRequests,
         metadata,
         folders: await db.select({ id: folderTable.id }).from(folderTable),
+        sender: (
+          await db.select({ sender: fileTable.senderUserId }).from(fileTable)
+        )[0]?.sender,
         files: await db.select({ id: fileTable.id }).from(fileTable),
         amount: resource?.amount,
         commands,

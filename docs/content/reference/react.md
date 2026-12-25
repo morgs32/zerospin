@@ -32,7 +32,7 @@ Keep executable backend configuration and server SDK modules outside the client 
 
 ## Managed sessions and stable UI
 
-Pure session definitions declare models, contracts, claims and exact revisions.
+Pure session definitions declare identity, models, contracts and exact revisions.
 Call a concrete hook with the definition and separate host/instance options:
 `useConnectedAggregateSession`, `useConnectedServiceSession`,
 `useStandaloneAggregateSession`, `useMockAggregateSession` or
@@ -100,7 +100,7 @@ different definitions; the nearest provider for a definition supplies its reader
 Options may also be a resolver: `() => accountId && ({ ...accountOptions })`.
 `null`, `undefined`, `false` and `''` disable the session. Continue calling the hook
 unconditionally; disabling revokes the old capability and releases its resources.
-Changing fixed identity, definition, layer, host, claims, seed or backup inputs
+Changing fixed identity, definition, layer, host, seed or backup inputs
 replaces the internal session without keying the application subtree.
 `getCredentials` reads the latest committed callback without replacing identity.
 Keep layers and definitions stable and import definitions directly from their
@@ -169,14 +169,15 @@ preserves the selection. Apps can offer the same operation offline as
 
 ```tsx
 function Story() {
-  const session = useMockAggregateSession(gameSessionDefinition, {
-    claims: fixtureClaims,
+  const session = useMockAggregateSession(teamSession, {
+    aggregateId: 'red',
+    identity: { userId: 'alice' },
     resources: fixtureResources,
     layer: storyApplicationLayer,
   });
   return (
     <SessionProvider session={session}>
-      <SessionReady definition={gameSessionDefinition} fallback={<Loading />}>
+      <SessionReady definition={teamSession} fallback={<Loading />}>
         <Editor />
       </SessionReady>
     </SessionProvider>
@@ -184,14 +185,14 @@ function Story() {
 }
 ```
 
-Mock and connected hooks use the same pure definition, provider and consumer
-hooks. Mocks use decoded claims and optional complete resource seeds in a local
+Mock and connected hooks can share a definition when it needs no additional
+server claims. Mocks use decoded identity and optional complete resource seeds in a local
 in-memory SQLite replica, without API configuration, credentials or SharedWorker.
 Supply `layer` whenever authored execution requires application services. Connected
 layers additionally provide `PublishableKey` and `ZerospinApiUrl`.
-After seed, edit through commands. Aggregate mocks perform optimistic local
-execution without proving canonical admission or completion. Service mocks allow
-local validation but refuse submission. External providers are not simulated.
+Both mock hooks support validation and prediction in memory. Supply `aggregateId`
+separately to the Aggregate hook. Omit protected fields from each command payload.
+The Session binds them from `identity`. Mocks never contact a Chain or provider.
 
 `useLiveQuery({ session, key?, query })` returns `{ data, updatedAt }`. Put changing
 inputs in `key`. An optional read succeeds with `undefined` for a missing row. Use `useClaims(session)` only in readiness-gated content.
@@ -220,7 +221,7 @@ Call the hook inside `SessionReady` after reading its Session with `useSession(d
 
 `useClaims(session)` subscribes to admitted aggregate claims or published service claims. It returns the concrete claims type from the session store and updates when that published capability changes. Call it in explicitly readiness-gated UI; an unpublished store throws `session-not-initialized`.
 
-Use `useClaims` to read the Actor-verified claims of the ready session. Use `useConnectedUser` to select a route before opening its sessions. See [authentication](/guides/authenticate).
+In a connected Session, `useClaims` reads the Actor-verified claims. A local Session exposes the supplied identity without backend verification. Use `useConnectedUser` to select a route before opening its sessions. See [authentication](/guides/authenticate).
 
 ## Command helpers
 

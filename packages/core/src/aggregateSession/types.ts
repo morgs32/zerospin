@@ -21,6 +21,7 @@ import type {
   IResourceDrizzleSchemasFromModels,
   ISqliteDrizzleDb,
 } from '../drizzle/types.ts';
+import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type {
   IAggregateId,
@@ -52,6 +53,7 @@ export type IAggregateSessionDefinition<
   CLAIMS extends Schema.Struct<
     Readonly<Record<string, Schema.Codec<unknown, unknown>>>
   > = Schema.Struct<Readonly<Record<string, Schema.Codec<unknown, unknown>>>>,
+  IDENTITY extends IIdentityShape = IIdentityShape,
 > = Readonly<{
   readonly __initializeRequirements?:
     | IInferContractExecutionRequirements<CONTRACTS[keyof CONTRACTS]>
@@ -61,7 +63,8 @@ export type IAggregateSessionDefinition<
   aggregateVersion: AGGREGATE_VERSION;
   actorName: string;
   actorVersion: number;
-  identity: IIdentityShape;
+  identity: IDENTITY;
+  identityBindings: IIdentityBindings;
   claimsSchema: CLAIMS;
   sessionName: DEFINITION_NAME;
   contracts: Readonly<CONTRACTS>;
@@ -84,6 +87,7 @@ export type IAnyAggregateSessionDefinition<INITIALIZE_REQUIREMENTS = never> =
     actorName: string;
     actorVersion: number;
     identity: IIdentityShape;
+    identityBindings: IIdentityBindings;
     claimsSchema: Schema.Struct<
       Readonly<Record<string, Schema.Codec<unknown, unknown>>>
     >;

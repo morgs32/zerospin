@@ -51,7 +51,7 @@ definition={definition} fallback={...}>`.
    after reset fencing. Completion/failure uses the same managed handle; no consumer
    storage deletion, private facade access, or reset waiter is needed.
 
-6. Changes to fixed identity, definition, layer, host inputs, claims, seeds or
+6. Changes to fixed identity, definition, layer, host inputs, seeds or
    backup path replace only the internal session generation. Do not key the app
    or public page to replace an account. Credential acquisition delegates to the
    latest committed callback. Disabling, unmount and identity replacement fence old generations
@@ -63,8 +63,8 @@ definition={definition} fallback={...}>`.
 8. An authored query failure reaches the nearest React error boundary as its original value.
    Siblings retain their Session. Return a self-contained synchronous Effect from
    `query(db, key)`. Put changing inputs in `key`, including nullable inputs.
-   Mock hooks use the same definition and consumers with decoded claims and complete
-   seeds, no transport. Substitute provider services through Effect layers.
+   Mock and standalone hooks use decoded `identity` and optional complete seeds.
+   Pass `aggregateId` separately for Aggregates. Mocks need no transport. Substitute provider services through Effect layers.
 9. Connected Aggregate and Service options accept `diagnostics` for optional startup spans.
    Browser connection failures emit bounded console diagnostics even when that
    option is disabled; Service diagnostics do not add a worker telemetry bridge.

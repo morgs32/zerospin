@@ -7,7 +7,8 @@ import * as Effect from 'effect/Effect';
 
 import { makeSessionResult } from '../aggregateSession/makeSessionResult.ts';
 import type { IInferFailure } from '../contracts/types.ts';
-import type { IAnyModels, IInferPayloadInput } from '../models/types.ts';
+import type { IAnyModels } from '../models/types.ts';
+import type { ISessionPayload } from '../sessionExecution/bindSessionPayload.ts';
 import { runSessionPreflight } from '../sessionExecution/runSessionPreflight.ts';
 
 import { ServiceSessionCommandExecution } from './ServiceSessionCommandExecution.ts';
@@ -22,7 +23,7 @@ export function validateServiceSessionCommand<
 >(props: {
   session: IServiceSession<DEFINITION, MODELS, SERVICES>;
   contractName: NAME;
-  payload: IInferPayloadInput<
+  payload: ISessionPayload<
     NonNullable<
       DEFINITION['contracts'][NAME]['__payloads']
     >[DEFINITION['contracts'][NAME]['version']]

@@ -85,7 +85,7 @@ identity still matches. It cannot replace the verified claims.
 
 Tic-Tac-Toe authenticates a guest token and restricts the requested game to its creator. A new game has a fresh address and the same guest user.
 
-Connected browser Actors require credential verification. Standalone sessions use local claims.
+Connected browser Actors require credential verification. Mock and standalone Sessions bind protected payload fields from explicit local identity. That identity grants no backend access.
 
 ## Check ongoing Aggregate access
 

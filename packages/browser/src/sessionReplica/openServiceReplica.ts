@@ -22,9 +22,13 @@ export const openServiceReplica = Effect.fn('openServiceReplica')(function* <
   signal: AbortSignal;
 }) {
   const { session, signal } = props;
-  const definition = session.sessionDefinition;
-  const models = session.models;
-  const lock = makeServiceSessionSpec(definition).serviceSessionLock;
+  const { sessionDefinition, models } = session;
+  const lock = makeServiceSessionSpec(sessionDefinition).serviceSessionLock;
+  // Evaluate against the same bindings the replica compiled for its lock.
+  const definition = Object.freeze({
+    ...sessionDefinition,
+    identityBindings: lock.identityBindings,
+  });
   const serviceSessionLockKey = yield* makeServiceSessionLockKey(lock);
   const dbConfig = makeResourceDbConfig({
     models,

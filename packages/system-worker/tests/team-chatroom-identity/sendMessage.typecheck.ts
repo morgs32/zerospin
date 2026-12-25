@@ -18,6 +18,13 @@ const payload = {
   body: 'Hello!',
   attachments: [],
 } as const;
+const undefinedSender = { ...payload, senderUserId: undefined };
+stageAggregateSessionCommand({
+  session: member,
+  contractName: 'sendMessage',
+  // @ts-expect-error A present key with undefined is still caller input.
+  payload: undefinedSender,
+});
 const supplied = { ...payload, senderUserId: 'user_alice' };
 stageAggregateSessionCommand({
   session: member,

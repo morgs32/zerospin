@@ -9,7 +9,10 @@ import type { IServiceSessionLock } from '../ServiceSessionLockSchema.ts';
 import type { IServiceSessionDefinition } from '../types.ts';
 
 export const makeServiceSessionLock = (
-  sessionDefinition: Omit<IServiceSessionDefinition, 'systemName'>,
+  sessionDefinition: Omit<
+    IServiceSessionDefinition,
+    'systemName' | 'identityBindings'
+  >,
 ): IServiceSessionLock => ({
   serviceName: sessionDefinition.serviceName,
   serviceVersion: sessionDefinition.serviceVersion,

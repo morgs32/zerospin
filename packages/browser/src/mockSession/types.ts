@@ -6,6 +6,7 @@ import type {
   IServiceSessionReplayRequirements,
 } from '@zerospin/core/sessionExecution/requirements';
 import type { IAnyError } from '@zerospin/error';
+import type { IInferDecodedRow } from '@zerospin/shapes';
 import type { Layer } from 'effect';
 
 import type { ISessionRuntimeServices } from '../sessionRuntime.ts';
@@ -17,7 +18,8 @@ export type IMockBrowserSessionDefinition =
 export type IMockBrowserSessionInputs<
   DEFINITION extends IMockBrowserSessionDefinition,
 > = {
-  claims: DEFINITION['claimsSchema']['Type'];
+  identity: IInferDecodedRow<DEFINITION['identity']>;
+  claims?: never;
   resources?: Partial<{
     [K in keyof DEFINITION['models']]: readonly IInferResource<
       DEFINITION['models'][K]

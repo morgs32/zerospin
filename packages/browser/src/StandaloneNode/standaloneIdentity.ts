@@ -6,6 +6,7 @@ import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
+const IdentitySchema = Schema.Record(Schema.String, Schema.Unknown);
 const StandalonePathParameterTokenSchema = Schema.Struct({
   type: Schema.Literals([':', '*']),
 });
@@ -25,10 +26,13 @@ export function standalonePath(
   ) {
     throw makeZerospinError('standalone-backup-path-invalid');
   }
+  const { aggregateId, identity } = claims;
+  const fields = Schema.is(IdentitySchema)(identity) ? identity : undefined;
   const parameters: Record<string, string | number> = {};
   for (const token of pattern.pathname.tokens) {
     if (!Schema.is(StandalonePathParameterTokenSchema)(token)) continue;
-    const value = claims[token.name];
+    const value =
+      token.name === 'aggregateId' ? aggregateId : fields?.[token.name];
     if (!Schema.is(StandalonePathParameterValueSchema)(value)) {
       throw makeZerospinError('standalone-backup-parameter-invalid');
     }
@@ -37,7 +41,7 @@ export function standalonePath(
   return createHref(pattern, parameters);
 }
 
-/** Path, authored scope, and the complete session lock own storage; claims and builds do not. */
+/** Path, authored scope, and the complete session lock own storage. */
 export function standaloneStorageKey(
   definition: IAggregateSessionDefinition,
   path: string,

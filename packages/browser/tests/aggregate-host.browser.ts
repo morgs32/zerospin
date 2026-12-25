@@ -281,7 +281,6 @@ export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
   actorName: 'guest',
   actorVersion: 1,
   sessionName: 'counter',
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
   models: { counter },
   contracts: { increment },
 });
@@ -1810,7 +1809,14 @@ export async function verifyStandaloneResetNotice(
     throw new Error('Standalone recovery fixture requires a unique plan287 ID');
   }
   const path = `/${runId}`;
-  const claims = { aggregateId: runId };
+  const identity = { userId: 'guest' };
+  const claims = {
+    aggregateId: runId,
+    identity,
+    identityBindings: {},
+    projection: {},
+    claims: {},
+  };
   const key = await standaloneStorageKey(standaloneDefinition, path);
   const namespace = `/zerospin/standalone/${key}`;
   if ((await indexedDB.databases()).some(db => db.name === namespace)) {
@@ -1908,7 +1914,8 @@ export async function verifyStandaloneResetNotice(
   const session = makeStandaloneAggregateSession({
     definition: standaloneDefinition,
     sharedWorkerUrl: workerUrl,
-    claims,
+    aggregateId: runId,
+    identity,
     backupPath: RoutePattern.parse(path),
     resources: { counter: [seed] },
     discardUnrestorable: true,

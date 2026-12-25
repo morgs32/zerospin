@@ -24,11 +24,11 @@ import './username.css';
 const backupPath = RoutePattern.parse('/stories/username/:aggregateId');
 
 function UsernameStory() {
-  const [claims] = useState(() => ({ aggregateId: crypto.randomUUID() }));
+  const [aggregateId] = useState(() => crypto.randomUUID());
   const [failure, setFailure] = useState<string | null>(null);
   const session = useStandaloneAggregateSession(
     usernameStorySessionDefinition,
-    { claims, backupPath, sharedWorkerUrl },
+    { aggregateId, identity: { userId }, backupPath, sharedWorkerUrl },
     { onFailure: error => setFailure(error.message) },
   );
 

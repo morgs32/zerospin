@@ -6,32 +6,31 @@ order: 10
 
 ## Prerequisites
 
-Use a browser with the storage/SharedWorker support described in [the quickstart](/guides/quickstart), current browser packages, browser-safe model/ordinary-contract declarations, and an authenticated destination for the eventual import. A standalone session has local claims and storage but no backend admission or identity-provider authentication.
+Use a browser with the storage/SharedWorker support described in [the quickstart](/guides/quickstart), current browser packages, browser-safe model/ordinary-contract declarations, and an authenticated destination for the eventual import. A standalone session uses explicit local identity and browser storage. It runs without backend admission or identity-provider authentication.
 
 Stackshirts is a concrete product use case: visitors build a design before signing in, then save it to their account. Its design handoff is application-owned and expressed through declared import and clear commands. Use `makeStandaloneAggregateSession` for manual ownership, or `useStandaloneAggregateSession` with `SessionProvider` and `SessionReady` for React ownership.
 
 ## 1. Declare the local release
 
-This small example reuses Tic Tac Toe's real `game` model and `createGame` contract to demonstrate a standalone creation, without a backend opponent. Place it alongside those definitions in the example if experimenting:
+The List System example defines a complete [standalone Session](https://github.com/morgs32/zerospin/blob/main/examples/list-system/src/listStorySessionDefinition.ts). Its `identity` declares the local user. Its models and contracts determine which edits the guest can make.
 
-```ts title="src/guestGameSessionDefinition.ts — pure standalone session definition"
-import type { system } from './system';
+```ts title="src/listStorySessionDefinition.ts"
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
-import { createGame } from './contracts/createGameV1';
-import { claimsSchema, game } from './gameV1';
+import type { ISystem } from '@zerospin/core/system/types';
+import { makeIdentity, primitives } from '@zerospin/sdk/browser';
+import { addListItemV1 } from './addListItemV1';
+import { listItemV1 } from './listItemV1';
 
-export const guestGameSessionDefinition = makeAggregateSessionDefinition<
-  typeof system
->()({
+export const listStorySessionDefinition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'standalone',
-  aggregateName: 'game',
+  aggregateName: 'list',
   aggregateVersion: 1,
-  actorName: 'guest',
+  actorName: 'storybook',
   actorVersion: 1,
-  sessionName: 'guestGame',
-  claimsSchema,
-  models: { game },
-  contracts: { createGame },
+  sessionName: 'listStory',
+  models: { listItem: listItemV1 },
+  contracts: { addListItem: addListItemV1 },
 });
 ```
 
@@ -44,11 +43,11 @@ Standalone execution needs the same executable contracts in the SharedWorker. It
 ```ts title="src/guest.worker.ts — Vite worker entry"
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
 import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url';
-import { guestGameSessionDefinition } from './guestGameSessionDefinition';
+import { listStorySessionDefinition } from './listStorySessionDefinition';
 
 makeSharedWorker({
   sqliteWasmUrl,
-  sessionDefinition: guestGameSessionDefinition,
+  sessionDefinition: listStorySessionDefinition,
 });
 ```
 
@@ -56,7 +55,7 @@ One worker entry registers one session definition. This is Vite asset handling; 
 
 ## 3. Bind a stable guest storage identity
 
-Inside a browser-owned component, establish and retain a guest token, derive the game ID, and bind a backup path:
+Inside a browser-owned component, keep a stable list ID and guest ID. Use them to select a backup path.
 
 ```tsx title="guest owner — using the definition above"
 import { RoutePattern } from '@remix-run/route-pattern';
@@ -66,20 +65,20 @@ import {
   useStandaloneAggregateSession,
 } from '@zerospin/react';
 import workerUrl from './guest.worker?sharedworker&url';
-import { guestGameSessionDefinition } from './guestGameSessionDefinition';
+import { listStorySessionDefinition } from './listStorySessionDefinition';
 
-// claims is { aggregateId: theRetainedGuestToken, instanceId: theGameId }.
-function GuestWorkspace() {
-  const session = useStandaloneAggregateSession(guestGameSessionDefinition, {
+function GuestWorkspace(props: { listId: string; guestId: string }) {
+  const session = useStandaloneAggregateSession(listStorySessionDefinition, {
     sharedWorkerUrl: workerUrl,
-    claims,
-    backupPath: RoutePattern.parse('/guest-games/:aggregateId'),
+    aggregateId: props.listId,
+    identity: { userId: props.guestId },
+    backupPath: RoutePattern.parse('/guest-lists/:userId/:aggregateId'),
   });
   return (
     <SessionProvider session={session}>
       <h1>Your local draft</h1>
       <SessionReady
-        definition={guestGameSessionDefinition}
+        definition={listStorySessionDefinition}
         fallback={<p>Opening the local draft…</p>}
       >
         <GuestEditor />
@@ -89,9 +88,9 @@ function GuestWorkspace() {
 }
 ```
 
-`GuestEditor` is your application component. It reads `GuestuseSession(gameSessionDefinition)`, queries `game`, and stages `createGame` through `stageAggregateSessionCommand` with `claims.instanceId`. The [first-feature guide](/guides/build-first-feature) shows that query and button logic. This local demonstration does not register `playX` or schedule O.
+`GuestEditor` reads `useSession(listStorySessionDefinition)`, queries `listItemV1` and stages `addListItem` through `stageAggregateSessionCommand`. See the [list editor and reopen action](https://github.com/morgs32/zerospin/blob/main/examples/list-system/src/ListSystem.stories.tsx).
 
-The path must begin with `/` and its parameters must resolve from the claims. Authored owner/actor/session scope plus this resolved path identify storage; changing every render's token means opening another draft. Optional `resources` supply initial rows for new/reset storage and must be complete typed resources, including framework fields.
+The path must begin with `/` and its parameters resolve from `aggregateId` or string or number fields of `identity`. Returning to the same path, address and Session lock reopens the document. Optional `resources` supply complete typed rows for new storage, including framework fields.
 
 ## 4. Make account handoff an application contract
 

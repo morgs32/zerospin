@@ -62,9 +62,11 @@ shell and any independent guest session remain mounted. Refreshing `getCredentia
 uses the latest committed callback. Authentication, readiness and guest/account
 workspace selection are separate application facts.
 
-For Storybook, replace the acquisition hook with `useMockAggregateSession` and
-supply decoded claims, complete seeds and any required substituted application
-layer. Keep the same definition, provider and readers. See [the mock reference](/reference/react#mock-sessions).
+For Storybook, use a definition whose `identity` supplies all local facts.
+The [List System definition](/guides/guest-to-account#1-declare-the-local-release)
+works with `useMockAggregateSession(listStorySessionDefinition, { aggregateId: 'demo', identity: { userId: 'alice' } })`.
+The connected Tic-Tac-Toe definition above requires additional server claims.
+A mock cannot supply those claims. See [the mock reference](/reference/react#mock-sessions).
 
 ## Keep browser initialization behind a client boundary
 

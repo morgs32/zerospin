@@ -22,10 +22,7 @@ import {
 } from '../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { IdentityShapeSchema } from '../identity/AuthenticationPolicySchema.ts';
-import {
-  protectedKeys,
-  type IIdentityShape,
-} from '../identity/makeIdentity.ts';
+import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
@@ -162,9 +159,9 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
           | (undefined extends P['claimsSchema']
               ? ReturnType<typeof aggregateSessionClaims<P['identity']>>
               : never)
-      : ReturnType<typeof aggregateSessionClaims<P['identity']>>
+      : ReturnType<typeof aggregateSessionClaims<P['identity']>>,
+    P['identity']
   > & {
-    readonly identity: P['identity'];
     readonly actorName: P['actorName'];
     readonly actorVersion: P['actorVersion'];
   };
@@ -225,13 +222,8 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       contracts,
       identity,
     });
-    const hasIdentity = Object.values(contracts).some(
-      contract => protectedKeys(contract.payload).length > 0,
-    );
-    if (hasIdentity && customClaimsSchema !== undefined) {
-      throw new Error(
-        'Protected commands use the authenticated Actor identity',
-      );
+    if (Object.keys(bindings).length && customClaimsSchema !== undefined) {
+      throw new Error('Protected commands require the Session identity schema');
     }
     const claimsSchema =
       customClaimsSchema ?? aggregateSessionClaims(identity, bindings);
@@ -285,6 +277,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     return Object.freeze({
       ...definition,
       identity: Object.freeze(identity),
+      identityBindings: bindings,
       aggregateName,
       aggregateVersion,
       actorName,

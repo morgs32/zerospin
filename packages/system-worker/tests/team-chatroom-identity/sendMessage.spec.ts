@@ -48,7 +48,8 @@ it.each([
     });
     const session = makeMockAggregateSession({
       definition,
-      claims,
+      aggregateId: 'red',
+      identity: claims.identity,
       resources: {
         membership: [
           {
@@ -74,11 +75,12 @@ it.each([
     } as const;
     const commands = aggregateSessionRepoDbConfig.schema.commands;
     for (const value of [senderUserId, 'user_other', undefined]) {
+      const supplied = { ...payload, senderUserId: value };
       const denied = stageAggregateSessionCommand({
         session,
         contractName: 'sendMessage',
         // @ts-expect-error Exercise untyped callers, including an explicit undefined.
-        payload: { ...payload, senderUserId: value },
+        payload: supplied,
       });
       expect(denied).toMatchObject({
         _tag: 'Failure',

@@ -37,7 +37,8 @@ const items = [
 
 function PopulatedPanel({ theme }: { theme: IZerospinDevtoolsTheme }) {
   const [options] = useState(() => ({
-    claims: { aggregateId: crypto.randomUUID() },
+    aggregateId: crypto.randomUUID(),
+    identity: { userId: 'guest' },
     backupPath,
     sharedWorkerUrl,
   }));

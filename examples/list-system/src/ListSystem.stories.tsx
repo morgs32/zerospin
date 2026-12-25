@@ -27,7 +27,7 @@ import { listStorySessionDefinition } from './listStorySessionDefinition';
 const backupPath = RoutePattern.parse('/stories/list-system/:aggregateId');
 
 function ListSystem() {
-  const [claims] = useState(() => ({ aggregateId: crypto.randomUUID() }));
+  const [aggregateId] = useState(() => crypto.randomUUID());
   const [generation, setGeneration] = useState(0);
 
   return (
@@ -35,21 +35,23 @@ function ListSystem() {
       <h1>List System</h1>
       <ListSession
         key={generation}
-        claims={claims}
+        aggregateId={aggregateId}
         onReopen={() => setGeneration(current => current + 1)}
       />
     </main>
   );
 }
 
-function ListSession(props: {
-  claims: { aggregateId: string };
-  onReopen: () => void;
-}) {
+function ListSession(props: { aggregateId: string; onReopen: () => void }) {
   const [failure, setFailure] = useState<string | null>(null);
   const session = useStandaloneAggregateSession(
     listStorySessionDefinition,
-    { claims: props.claims, backupPath, sharedWorkerUrl },
+    {
+      aggregateId: props.aggregateId,
+      identity: { userId: 'guest' },
+      backupPath,
+      sharedWorkerUrl,
+    },
     { onFailure: error => setFailure(error.message) },
   );
 
