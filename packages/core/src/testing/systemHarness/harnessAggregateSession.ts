@@ -103,7 +103,6 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
         contracts,
         exposedModels: models,
         selections: actor.selections,
-        claimsSchema: actor.authentication.claimsSchema,
         identityBindings: actor.identityBindings,
       });
       return Object.freeze({ ...contracts });
@@ -154,6 +153,7 @@ export const openHarnessAggregateSession = Effect.fn(
     !actor ||
     !actor.authentication ||
     !actor.claimsSchema ||
+    !definition.claimsSchema.fields.identity ||
     !actor.session ||
     actor.version !== actorVersion ||
     !sessionName
@@ -169,10 +169,15 @@ export const openHarnessAggregateSession = Effect.fn(
     code: 'authorization-claims-invalid',
     prefix: 'Invalid Actor claims',
   });
-  const encoded = yield* Schema.encodeUnknownEffect(actor.claimsSchema)(
-    claims,
-    { onExcessProperty: 'error' },
-  ).pipe(parseClaims);
+  // The Session may encode a different local identity type. Validate its wire value
+  // with the addressed Actor before either authorization check.
+  const SessionFacts = Schema.Struct({
+    ...actor.claimsSchema.fields,
+    identity: definition.claimsSchema.fields.identity,
+  });
+  const encoded = yield* Schema.encodeUnknownEffect(SessionFacts)(claims, {
+    onExcessProperty: 'error',
+  }).pipe(parseClaims);
   const encodedClaims = structuredClone(encoded);
   const actorClaims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
     encoded,
@@ -226,7 +231,7 @@ export const openHarnessAggregateSession = Effect.fn(
         }),
       ),
       Effect.tap(() => requireUnexpired(actorClaims)),
-      Effect.map(result => result.allowed),
+      Effect.map(result => result._tag === 'Authorized'),
       Effect.provide(context),
     );
   }

@@ -73,6 +73,7 @@ const moderator = makeActor({
     const { identity, claims } = props;
     yield* completeAuthorizationRead();
     if (claims.role === 'offline') return yield* makeZerospinError('outage');
+    if (claims.role === 'invalid') return { limit: Number.NaN };
     if (identity.organization !== 'red' || claims.role !== 'active') {
       return yield* new ActorAccessDenied();
     }
@@ -166,6 +167,18 @@ it.effect(
       ).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-revoked' } }] },
+      });
+      // Unstorable facts must fail before admission, even when a guard never reads them.
+      expect(
+        yield* Effect.exit(
+          authorizeAggregateSession({
+            ...open,
+            claims: { ...active, claims: { role: 'invalid' } },
+          }),
+        ),
+      ).toMatchObject({
+        _tag: 'Failure',
+        cause: { reasons: [{ error: { code: 'session-access-unavailable' } }] },
       });
       expect(initialize).not.toHaveBeenCalled();
       yield* authorizeAggregateSession({ ...open, claims: active });

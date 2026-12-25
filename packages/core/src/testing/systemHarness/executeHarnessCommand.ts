@@ -3,13 +3,13 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IActorAccess } from '../../actor/ActorAccessSchema.ts';
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
 import { checkActorWrites } from '../../contracts/checkActorWrites.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import {
   evaluatePreparedContract,
   isAggregateContract,
-  isClaimsFreeOrdinaryContract,
   isNonExternalContract,
   isOrdinaryContract,
   isServiceContract,
@@ -125,7 +125,6 @@ export const resolveHarnessPrincipal = Effect.fn(
         : agent.serviceVersion) !== store.release.version ||
       agent.commandSchedules[command.commandName]?.contract !== contract ||
       contract.agentResource === undefined ||
-      contract.claims !== undefined ||
       'claims' in command
     ) {
       return yield* forbidden();
@@ -136,12 +135,12 @@ export const resolveHarnessPrincipal = Effect.fn(
       command.actorName !== 'system' ||
       actor?.version !== command.actorVersion ||
       actor.contracts[command.commandName] !== contract ||
-      !isClaimsFreeOrdinaryContract(contract)
+      !isOrdinaryContract(contract)
     ) {
       return yield* forbidden();
     }
     return { actor, claims: undefined, contract };
-  } else if (!framework || !isClaimsFreeOrdinaryContract(contract)) {
+  } else if (!framework || !isOrdinaryContract(contract)) {
     return yield* forbidden();
   }
   return { actor: undefined, claims: undefined, contract };
@@ -149,7 +148,7 @@ export const resolveHarnessPrincipal = Effect.fn(
 
 type IHarnessPrincipal = Effect.Success<
   ReturnType<typeof resolveHarnessPrincipal>
->;
+> & { actorAccess?: IActorAccess | undefined };
 
 const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
   function* (props: {
@@ -169,7 +168,6 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
     const invocation = yield* prepareAggregateInvocation({
       contract,
       command,
-      claims,
     });
     const selection = yield* validateAggregateCommand({
       aggregateRelease: store.release,
@@ -179,6 +177,7 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
       aggregateId: invocation.command.aggregateId,
       payload: invocation.payload,
       claims,
+      actorAccess: principal.actorAccess,
     });
     const db =
       selection === undefined
@@ -193,7 +192,6 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
       ...evaluated,
       selection,
       payload: invocation.payload,
-      claims: invocation.claims,
       encodedResult: yield* encodeContractResult(contract, evaluated.result),
     };
   },
@@ -217,7 +215,6 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
     const invocation = yield* prepareServiceInvocation({
       contract,
       command,
-      claims,
     });
     const selection = yield* validateServiceCommand({
       serviceRelease: store.release,
@@ -226,6 +223,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
       db: tx,
       payload: invocation.payload,
       claims,
+      actorAccess: principal.actorAccess,
     });
     const db =
       selection === undefined
@@ -240,7 +238,6 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
       ...evaluated,
       selection,
       payload: invocation.payload,
-      claims: invocation.claims,
       encodedResult: yield* encodeContractResult(contract, evaluated.result),
     };
   },
@@ -300,7 +297,6 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   yield* checkActorWrites({ ...shared, phase: 'after' });
   const extensionInput = {
     payload: evaluated.payload,
-    claims: evaluated.claims,
     db: makeContractReadDb({ db: tx, models: store.release.models }),
   };
   const evaluateExtension =
@@ -309,13 +305,11 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
           ...extensionInput,
           aggregateId: command.aggregateId,
           commandId: command.id,
-          kind: command.kind,
         })
       : store.kind === 'service' && 'serviceName' in command
         ? store.release.extensions[command.commandName]?.evaluate({
             ...extensionInput,
             commandId: command.id,
-            kind: command.kind,
           })
         : undefined;
   if (evaluateExtension !== undefined) {

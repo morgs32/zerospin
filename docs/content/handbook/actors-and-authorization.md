@@ -98,7 +98,7 @@ Connected browser Actors require credential verification. Mock and standalone Se
 
 Both Aggregate and Service Actors use `authorize` for fresh opens, renewals,
 Node enrollment, snapshots, resume, catch-up, live delivery and fresh command
-admission. The policy receives the verified `identity` and `claims`, a read-only
+admission and original execution. The policy receives the verified `identity` and `claims`, a read-only
 `db` over the Actor's declared models and any named `aggregateApis`. Only an
 Aggregate Actor receives `aggregateId`. Keep membership private by leaving it
 out of `session.exposedModels`.
@@ -113,10 +113,11 @@ authorize: props => Effect.gen(function* () {
     where: { userId: { eq: identity.userId } },
   });
   if (!member) return yield* new ActorAccessDenied();
+  return { role: member.role };
 }),
 ```
 
-Succeed with `void` or return typed, private access facts. Yield
+Succeed with `void` or return private access facts as a JSON object. Yield
 `new ActorAccessDenied()` only when the verified user has no access.
 Let other failures propagate so an outage withholds the operation and
 leaves pending work available for retry.
@@ -184,13 +185,25 @@ offline through removal and restoration can still resume from its own
 checkpoint, including selected history from the interval. Each queued
 command must pass current access checks.
 
-`AggregateChain` checks admission. Before running an uncommitted original,
-`AggregateVersionRepo.finalizeCommand` checks again. An authorized attempt
-can finish. An interruption before commit requires another check on recovery.
-A denial at execution commits a failure with code `session-access-revoked`
-and no operations. An unavailable check leaves the admitted command pending
-and preserves order. After commit, recovery returns the saved `outcome`.
-Replay never repeats the original external dispatch.
+`AggregateChain` and `ServiceChain` check access and expiry at admission.
+Expiry after admission leaves the command eligible to run.
+`AggregateVersionRepo.finalizeCommand` and `ServiceVersionRepo.executeCommand`
+first recover any committed evaluation. For the next uncommitted original,
+they call `authorize` with the admitted identity and claims. Pinned reads
+finish before the synchronous write transaction starts. A grant at that
+moment lets the attempt finish even if membership changes before commit.
+An interruption before commit requires a fresh check. An unavailable read
+holds that position and every later one pending.
+
+An explicit `ActorAccessDenied` commits a failed `outcome` with code
+`actor-access-denied` and zero operations. An Actor guard can also refuse
+a command after a successful check. The release saves the access facts
+even in that case. Its transaction commits any resource changes, the
+checkpoint with `dispositionChainHash` and the complete evaluation pending
+publication together. The VersionChain retains the evaluated command.
+A retry after commit returns the saved `outcome` and `finalizedAt` without
+checking current access again. Replay uses the recorded decision and
+never repeats the original external dispatch.
 
 ## Selections define the projection
 
@@ -212,11 +225,26 @@ Selections alone do not authorize commands. The admission path verifies that the
 
 ## Apply guards where authority lives
 
-Use three distinct checks:
+Declare `guards` on the Actor in both families. Each guard receives
+`payload`, `failures` and the Actor’s canonical read-only `db`. Aggregate
+guards also receive `aggregateId`. Authenticated guards receive verified
+`identity` and `claims`. Each fact returned by `authorize` is available as
+an Effect. For example, a Mailbox guard can use the role from the membership
+check above.
 
-1. A contract guard validates its own command and declares expected business failures.
-2. An actor's authorization and command rules restrict what the verified identity may do.
-3. Actor guards check the specific granted command against authoritative state.
+```ts
+guards: {
+  deleteMessage: ({ access, failures }) => Effect.gen(function* () {
+    if ((yield* access.role) !== 'admin') {
+      return yield* failures.adminRequired.make({ extra: null });
+    }
+  }),
+},
+```
+
+Declare `adminRequired` on the granted contract. The `system` Actor supplies
+the whole payload and has no identity or claims. Shared contract guards
+enforce business rules using the completed payload and selected reads.
 
 Shopping verifies that `aggregateId` equals the authenticated Clerk subject. Personal cart and purchase commands then execute only within that user aggregate.
 

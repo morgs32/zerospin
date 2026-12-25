@@ -65,6 +65,7 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
   const {
     aggregateIndex,
     outcome,
+    actorAccess: _actorAccess,
     payloadFailure: _payloadFailure,
     ...sourceCommand
   } = command;

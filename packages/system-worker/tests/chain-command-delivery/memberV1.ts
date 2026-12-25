@@ -1,0 +1,38 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
+import { makeZerospinError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
+
+import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
+import { directory } from '../declarations/aggregates/directoryV1.ts';
+
+import { update } from './updateV1.ts';
+
+export const guardCalls: { role: string; keys: string[] }[] = [];
+export const member = makeActor({
+  definition: defineAggregateActor({ name: 'member' }),
+  version: 1,
+  db: viewerV1.db,
+  authentication: viewerV1.authentication,
+  selections: {},
+  session: { exposedModels: {} },
+  contracts: { update },
+  aggregateApis: { directory },
+  authorize: ({ aggregateId, identity, aggregateApis }) =>
+    Effect.gen(function* () {
+      const role = yield* aggregateApis
+        .directory(aggregateId)
+        .role({ userId: identity.userId });
+      if (role === 'removed') return yield* new ActorAccessDenied();
+      return { role };
+    }),
+  guards: {
+    update: props =>
+      Effect.gen(function* () {
+        const role = yield* props.access.role;
+        guardCalls.push({ role, keys: Object.keys(props).sort() });
+        if (role !== 'writer') return yield* makeZerospinError('read-only');
+      }),
+  },
+});

@@ -2,7 +2,6 @@ import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { assertClaimsRequirements } from '../../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import type { IAssertContractOperationsInModels } from '../../contracts/assertOperationsUseModels.ts';
 import { assertOrdinaryContracts } from '../../contracts/externalContract.ts';
@@ -175,9 +174,6 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
       throw new Error(
         `Contract key ${name} must match ${contract.commandName}`,
       );
-    }
-    if (decodedProps.claimsSchema && contract.claims !== undefined) {
-      assertClaimsRequirements(claimsSchema, contract.claims);
     }
     validateContractModels({
       entry: contract,

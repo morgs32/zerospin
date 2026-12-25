@@ -45,18 +45,16 @@ export const resolveInitializationCommand = Effect.fn(
     return yield* makeZerospinError('authorization-command-external');
   }
   if (
-    contract.claims !== undefined ||
     getOperationLeaves(contract.operations).some(
       operation =>
         operation.operationName === 'external' &&
         (release.external[operation.contractName]?.version !==
           operation.contractVersion ||
           release.external[operation.contractName]?.external?.definition
-            .externalOperation !== operation ||
-          release.external[operation.contractName]?.claims !== undefined),
+            .externalOperation !== operation),
     )
   ) {
-    return yield* makeZerospinError('authorization-command-claims-required');
+    return yield* makeZerospinError('authorization-command-external');
   }
   return {
     command: {

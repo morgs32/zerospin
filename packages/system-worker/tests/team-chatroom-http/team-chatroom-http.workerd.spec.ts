@@ -485,7 +485,7 @@ it('admits a WebSocket command and projects the verified member over the supplie
             messageId: 'msg_alice_actor',
             body: 'From Alice',
             attachments: [],
-            senderUserId: 'user_bob',
+            senderUserId: 'user_alice',
           },
         }),
       ),
@@ -500,6 +500,22 @@ it('admits a WebSocket command and projects the verified member over the supplie
         type: 'aggregateCommandAdmissionFailed',
         pushIndex: 1,
         failure: { code: 'aggregate-session-command-contract-unavailable' },
+      });
+    socket.send(
+      JSON.stringify({
+        ...push,
+        command: {
+          ...command,
+          payload: command.payload.replace('user_alice', 'user_bob'),
+        },
+      }),
+    );
+    await expect
+      .poll(() => frames.at(-1))
+      .toMatchObject({
+        type: 'aggregateCommandAdmissionFailed',
+        pushIndex: 1,
+        failure: { code: 'aggregate-session-command-identity-mismatch' },
       });
     const key = {
       systemId: getInstanceSystemId(),

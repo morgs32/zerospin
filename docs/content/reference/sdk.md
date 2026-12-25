@@ -52,7 +52,7 @@ Call each factory directly with one named object. Pass the stable definition to 
 | `makeActor`                                   | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Use the definition for the chosen family. Every Actor except `system` requires authentication.                                                        |
 | `upgradeActor`                                | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, ... }`                                                 | Patch maps by name. The default version is the previous version plus one.                                                                             |
 | `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                  | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
-| `makeGuard`                                   | `{ models, payload: Schema, claims: Schema, failures?, program }`                                                                  | Reusable Effect check taking `{ db, payload, claims }`; scopes its read capability to the declared models                                             |
+| `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                  | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                             |
 
 For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. Adding a command to `deprecated.contracts` withdraws its inherited active grant. An explicit grant in both maps is invalid. The release retains its command inventory for replay.
 
@@ -65,7 +65,9 @@ Omit `session` for direct-only grants. Otherwise declare `session.exposedModels`
 Both families use [`authorize`](/handbook/actors-and-authorization#check-ongoing-actor-access)
 with read-only `db`, verified `identity` and `claims`, and `aggregateApis`.
 Aggregate policies also receive `aggregateId`. Succeed with `void` or private
-access facts. Yield `new ActorAccessDenied()` from `@zerospin/sdk` for a definitive
+access facts in a JSON object. An Actor guard reads each fact as an Effect,
+for example `yield* access.role`. Shared contracts and extensions receive
+neither `kind` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk` for a definitive
 denial. Other failures withhold the operation for retry. Declare named Aggregate
 releases in `aggregateApis` beside the policy to infer their read methods, inputs
 and results. `upgradeActor` inherits the policy and its pins together. When
@@ -79,8 +81,7 @@ Register Agent-only commands in the owner's `contracts` map. Ordinary contracts
 can also be granted through an authenticated Actor or `actors.system`. The owner combines these
 declarations with `external` into one execution inventory. Repeated references
 to one canonical object coalesce. A command name must resolve to one contract
-version in that release. Actor grants validate claims. System grants require
-claims-free ordinary contracts. External implementations belong only in
+version in that release. External implementations belong only in
 `external`. Session definitions and locks contain the selected Actor capabilities.
 
 ## Agent command schedules
@@ -135,7 +136,7 @@ for cancellation and rearming.
 | Export                                                              | Inputs                                                                                                                      | Result and use                                                                                                                           |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `defineAggregateContract` / `defineServiceContract`                 | Command name string                                                                                                         | Canonical immutable definition in the concrete aggregate or service family                                                               |
-| `makeContract`                                                      | `{ definition, version, payload, models?, operations?, claims?, failures?, guard?, result?, program? }`                     | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
+| `makeContract`                                                      | `{ definition, version, payload, models?, operations?, failures?, guard?, result?, program? }`                     | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
 | `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`                       | New declaration and explicit Effect-returned payload conversion edge                                                                     |
 | `makeContract`                                                      | `{ definition, version, resource, models?, operations?, failures?, guard?, result?, program? }`                             | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                      |
 | `upgradeContract`                                                   | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                                             | Inherits the resource and supplies identity payload adapters in both directions.                                                         |

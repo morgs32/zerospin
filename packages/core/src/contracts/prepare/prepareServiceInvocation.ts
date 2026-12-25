@@ -16,8 +16,6 @@ import type {
   IServiceEvaluationCommand,
 } from '../types.ts';
 
-import { prepareContractClaims } from './prepareContractClaims.ts';
-
 /** Establish concrete service input before entering checked evaluation. */
 export function prepareServiceInvocation<
   C extends IServiceContractRelease,
@@ -25,9 +23,8 @@ export function prepareServiceInvocation<
 >(props: {
   contract: C & { readonly external?: undefined };
   command: COMMAND;
-  claims: Readonly<Record<string, unknown>> | null | undefined;
 }) {
-  const { contract, command, claims: inputClaims } = props;
+  const { contract, command } = props;
 
   return Effect.gen(function* () {
     assertSameCoreInstance({
@@ -59,12 +56,10 @@ export function prepareServiceInvocation<
       toVersion: contract.version,
       payload: command.payload,
     });
-    const claims = yield* prepareContractClaims(contract, inputClaims);
     const invocation = {
       contract,
       command,
       payload,
-      claims,
     };
     return Schema.decodeUnknownSync(
       Schema.declare<IPreparedInvocation<C> & { readonly command: COMMAND }>(

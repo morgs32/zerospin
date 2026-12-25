@@ -360,7 +360,6 @@ describe('Shopping checkout', () => {
               payload: continuation,
             },
             db: readDb,
-            claims: null,
           }),
         );
         expect(Exit.findErrorOption(exit)).toMatchObject({
@@ -676,9 +675,7 @@ describe('Purchase quote binding', () => {
         const db = yield* openQuotedCheckout(stored);
         const payload = { snapshot: { ...snapshot, ...change }, quote };
         const command = { ...address, id: 'cmd_stale', payload } as const;
-        const refused = yield* Effect.exit(
-          contract.evaluate({ command, db, claims: null }),
-        );
+        const refused = yield* Effect.exit(contract.evaluate({ command, db }));
         expect(Exit.findErrorOption(refused)).toMatchObject({
           value: { code: 'stale-purchase-quote' },
         });
@@ -706,7 +703,6 @@ describe('Purchase quote binding', () => {
           const { operations } = yield* contract.evaluate({
             command,
             db,
-            claims: null,
           });
           expect(operations).toMatchObject([
             {

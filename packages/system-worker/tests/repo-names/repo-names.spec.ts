@@ -1217,7 +1217,6 @@ function receiptHistory() {
     definition: defineServiceContract('recordReceipt'),
     version: 1,
     payload: { value: primitives.integer() },
-    claims,
   });
   const v2 = upgradeContract({
     from: v1,
@@ -1249,38 +1248,10 @@ function receiptHistory() {
     models: {},
     actors: { reader: actor },
   });
-  return { claims, v2, actor, oldRelease };
+  return { v2, actor, oldRelease };
 }
-describe('Claims-bearing contracts', () => {
-  it('rejects System grants', () => {
-    const { v2 } = receiptHistory();
-    const invalidSystemGrant = makeService({
-      definition: { name: 'receipt-history' },
-      version: 1,
-      models: {},
-      actors: {
-        system: makeActor({
-          definition: defineServiceActor({ name: 'system' }),
-          version: 1,
-          db: makeQueryDbVersion({ models: {} }),
-          selections: {},
-          contracts: { recordReceipt: v2 },
-        }),
-      },
-    });
-    expect(() =>
-      makeSystem({
-        name: 'invalid-grant',
-        aggregates: {},
-        services: {
-          'receipt-history': { releases: { 1: invalidSystemGrant } },
-        },
-      }),
-    ).toThrow(
-      'Actor system contract recordReceipt must be claims-free ordinary',
-    );
-  });
-  it('rejects claims-bearing Actor contracts in Agent schedules', () => {
+describe('Actor contract history', () => {
+  it('rejects ordinary Actor contracts in Agent schedules', () => {
     const { v2 } = receiptHistory();
     expect(() =>
       makeServiceAgentRelease({
@@ -1301,7 +1272,7 @@ describe('Claims-bearing contracts', () => {
     ).toThrow(/recordReceipt.*contract/s);
   });
   it('captures every replay codec while keeping exact release bindings', () => {
-    const { claims, v2, actor, oldRelease } = receiptHistory();
+    const { v2, actor, oldRelease } = receiptHistory();
     const v3 = upgradeContract({ from: v2, version: 3 });
     const release = makeService({
       definition: { name: 'receipt-history' },
@@ -1328,9 +1299,7 @@ describe('Claims-bearing contracts', () => {
     expect(Object.keys(versions)).toEqual(['1', '2', '3']);
     expect(owner.releases[3]?.contracts.recordReceipt).toBe(3);
     expect(historical.payloadShape).not.toEqual(selected.payloadShape);
-    expect(historical.claimsJsonSchema).toEqual(
-      Schema.toJsonSchemaDocument(claims),
-    );
+    expect(historical).not.toHaveProperty('claimsJsonSchema');
     expect(selected).not.toHaveProperty('payloadShapes');
     expect(selected).not.toHaveProperty('failureSchemas');
     expect(selected).not.toHaveProperty('previous');
@@ -1424,7 +1393,7 @@ describe('SystemSpec serialization', () => {
       onSuccess: { commandName: 'recordReceiptDelivery', version: 1 },
       onFailure: { commandName: 'recordReceiptDelivery', version: 1 },
     });
-    expect(external.claimsJsonSchema).toBe(null);
+    expect(external).not.toHaveProperty('claimsJsonSchema');
     expect(decode(JSON.parse(JSON.stringify(spec)))).toEqual(spec);
     expect(Object.isFrozen(spec)).toBe(false);
     expect(Object.isFrozen(owner.contractVersions)).toBe(false);
@@ -1588,12 +1557,6 @@ describe('SDK command preparation', () => {
     {
       name: 'prototype key',
       change: { contractName: 'toString' },
-      code: unavailable,
-    },
-    {
-      name: 'claims-bearing grant',
-      change: {},
-      grant: { claims: {} },
       code: unavailable,
     },
     {

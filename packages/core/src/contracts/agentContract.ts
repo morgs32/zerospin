@@ -65,12 +65,10 @@ export type IAgentContractBehavior<
     IAgentPayload<RESOURCE>,
     IProjectedReadModels<MODELS>,
     [FAILURE] extends [never] ? Record<never, never> : FAILURE,
-    null,
     SCOPE
-  > & { readonly kind: 'agent' },
+  >,
 > = {
   payload?: never;
-  claims?: never;
   up?: never;
   down?: never;
   failures?: FAILURE_CHANGES;
@@ -126,7 +124,6 @@ export type IAgentContractRelease<
     (PREVIOUS extends IContractRelease
       ? NonNullable<PREVIOUS['__failures']>
       : {}),
-  never,
   GUARD_REQUIREMENTS,
   SCOPE,
   OPERATIONS,

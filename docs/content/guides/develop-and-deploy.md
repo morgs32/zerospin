@@ -245,7 +245,10 @@ changes fixed storage or its compatibility is unknown.
 
 ### Check the Agent storage layout
 
-The SystemWorker requires the fixed layout `committed-agent-repos-v2`.
+The SystemWorker requires the fixed layout `actor-execution-access-v1`.
+The Chain, release publication queue and VersionChain tables retain the
+Actor decision for each authenticated original. Older fixed layouts lack
+this evidence.
 Each named AgentRepo stores its import attempt, projected rows, checkpoint,
 deadlines, producer progress, pending deliveries and failure state. The
 [installation walkthrough](/handbook/checkpointed-agent-initialization#when-an-agent-starts)

@@ -22,7 +22,6 @@ export const ContractSpecSchema = Schema.Struct({
   protectedKeys: Schema.optionalKey(
     Schema.NonEmptyArray(Schema.NonEmptyString),
   ),
-  claimsJsonSchema: jsonSchema,
   failureJsonSchema: jsonSchema,
   resultJsonSchema: jsonSchema,
   models: Schema.Record(
@@ -86,10 +85,9 @@ export function checkContractLineage(
     } else if (
       payload !== undefined &&
       (contract.external !== undefined ||
-        contract.claimsJsonSchema !== null ||
         !isEqual(contract.payloadShape, payload))
     ) {
-      failure ??= `Agent-only contract ${contract.commandName} must be claims-free and use the scheduled payload`;
+      failure ??= `Agent-only contract ${contract.commandName} must use the scheduled payload`;
     }
   });
   return failure ?? true;

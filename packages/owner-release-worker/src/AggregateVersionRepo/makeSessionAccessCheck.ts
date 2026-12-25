@@ -55,6 +55,6 @@ export function makeSessionAccessCheck(props: {
         actorName,
       }),
     });
-    return result.allowed;
+    return result._tag === 'Authorized';
   });
 }

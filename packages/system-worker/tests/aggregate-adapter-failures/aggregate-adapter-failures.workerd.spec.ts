@@ -604,6 +604,7 @@ testGameReplay(
             kind: 'actor',
             origin: 'session',
             actorName: 'human',
+            actorAccess: { _tag: 'Authorized', access: {} },
             actorVersion: 2,
             claims: {
               aggregateId: key.aggregateId,
@@ -973,6 +974,7 @@ testFinishedGame(
             kind: 'actor',
             origin: 'session',
             actorName: 'human',
+            actorAccess: { _tag: 'Authorized', access: {} },
             actorVersion: 3,
             claims: {
               aggregateId: key.aggregateId,
@@ -1089,9 +1091,14 @@ testFinishedGame(
             )(finished.content),
           ).toEqual({ board: 'XXXOO....', turn: null });
           const beforeRefusals = db.select().from(positions).all();
-          for (const [gameId, instanceId, positionId] of [
-            ['gam_missing', 'gam_missing', 'pos_missing'],
-            ['gam_finished', 'gam_other', 'pos_wrong_claim'],
+          for (const [gameId, instanceId, positionId, code] of [
+            ['gam_missing', 'gam_missing', 'pos_missing', 'game-unavailable'],
+            [
+              'gam_finished',
+              'gam_other',
+              'pos_wrong_claim',
+              'aggregate-guard-failed',
+            ],
           ] as const) {
             const refused = yield* materializeCommandTx(db, {
               ...originalInput,
@@ -1111,7 +1118,7 @@ testFinishedGame(
             });
             expect(refused?.outcome.result).toMatchObject({
               _tag: 'Failure',
-              failure: { code: 'game-unavailable' },
+              failure: { code },
             });
             expect(refused?.operations).toEqual([]);
             expect(db.select().from(positions).all()).toEqual(beforeRefusals);
@@ -2045,19 +2052,21 @@ testAccountV1.each(['accept', 'refuse'] as const)(
       failures: {
         refused: ContractError.schema({ code: 'external-refused' }),
       },
-      guard: ({ claims, failures }) =>
+      guard: input =>
         Effect.gen(function* () {
-          expect(claims).toBeNull();
+          expect(input).not.toHaveProperty('claims');
+          expect(input).not.toHaveProperty('kind');
           executions.push('guard');
           if (admission === 'refuse') {
-            return yield* failures.refused.make({
+            return yield* input.failures.refused.make({
               message: 'External guard refused',
             });
           }
         }),
-      program: ({ claims }) =>
+      program: input =>
         Effect.sync(() => {
-          expect(claims).toBeNull();
+          expect(input).not.toHaveProperty('claims');
+          expect(input).not.toHaveProperty('kind');
           executions.push('program');
         }),
     });
@@ -2917,6 +2926,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         const outcome = replayOutcome;
         const evaluated = {
           ...admitted,
+          actorAccess: { _tag: 'Authorized' as const, access: {} },
           outcome,
           operations,
           dispositionChainHash: advanceDispositionChainHash({

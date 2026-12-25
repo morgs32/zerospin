@@ -45,8 +45,7 @@ export function prepareSystemServiceCommand<
         !Object.hasOwn(actor.contracts, submitted.contractName) ||
         contract === undefined ||
         contract.external !== undefined ||
-        contract.agentResource !== undefined ||
-        contract.claims !== undefined
+        contract.agentResource !== undefined
       ) {
         return yield* makeZerospinError('administrative-contract-unavailable');
       }

@@ -63,8 +63,7 @@ export function commandSchedulesSchema<CONTRACT extends IContractRelease>(
         ): value is CONTRACT & { readonly agentResource: IAgentResource } =>
           isContract(value) &&
           value.agentResource !== undefined &&
-          value.external === undefined &&
-          value.claims === undefined,
+          value.external === undefined,
       ),
       dueAt: Schema.declare(
         (value): value is IDueAt => typeof value === 'function',

@@ -31,6 +31,7 @@ export const evaluateAggregateCommand = makeFn(
     aggregateId: invocation.command.aggregateId,
     payload: invocation.payload,
     claims: actorClaims,
+    actorAccess: invocation.command.actorAccess,
   });
   const db =
     selection === undefined

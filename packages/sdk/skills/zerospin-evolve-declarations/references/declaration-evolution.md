@@ -20,7 +20,7 @@ constructors for genuinely new declarations. Any independent-history cutover
 requires explicit authorization covering the affected stored history; a
 pre-release label is not that authorization.
 
-Each contract release owns complete singular portable facts: payload, claims,
+Each contract release owns complete singular portable facts: payload,
 failures, result, read models, operations and external response codecs and declared read dependencies.
 Aggregate, Service and Agent Release factories retain native declarations.
 `makeSystemSpec` compiles their detached portable metadata after System validation
@@ -68,7 +68,7 @@ adapter when the decoded value needs conversion. Missing reverse adapters refuse
 reverse adaptation; no inverse is inferred. These are payload transformations,
 not model-row migrations or a promise to support every historic release.
 
-Omitted payload fields, models, operations, claims, failures, result, guard and
+Omitted payload fields, models, operations, failures, result, guard and
 program inherit from the canonical predecessor. Payload and model maps patch by
 key, with `null` removing an entry; operation maps keep omitted entries. Guard
 and program requirements and result types retain their inference. Pass the imported model from the contract's read declaration to each read. If

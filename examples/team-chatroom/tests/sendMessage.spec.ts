@@ -61,10 +61,22 @@ async function openTeam(
 describe('Team offline send', () => {
   it('stages both attachments once and takes the author from identity even on retry', async () => {
     const { session, read } = await openTeam('alice');
+    const before = read();
+    const forged = stageAggregateSessionCommand({
+      session,
+      contractName: 'sendMessage',
+      // @ts-expect-error A caller cannot supply a protected sender.
+      payload: { ...message, senderUserId: 'bob' },
+    });
+    expect(forged).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'session-protected-payload-field' },
+    });
+    expect(read()).toEqual(before);
     const first = stageAggregateSessionCommand({
       session,
       contractName: 'sendMessage',
-      payload: { ...message, senderUserId: 'bob' },
+      payload: message,
     });
     expect(first._tag).toBe('Success');
     const { messages, attachments } = read();
@@ -93,14 +105,13 @@ describe('Team offline send', () => {
     body: 'Queued',
     modelName: 'message',
   } as const;
-  const spoof = { ...message, senderUserId: 'alice' };
   const code = 'sender-not-team-member';
   for (const [userId, history, payload, failure] of [
-    ['', [], spoof, { code, message: 'A verified sender is required.' }],
+    ['', [], message, { code, message: 'A verified sender is required.' }],
     [
       'bob',
       [],
-      spoof,
+      message,
       { code, message: 'Only a Team member can send a message.' },
     ],
     [

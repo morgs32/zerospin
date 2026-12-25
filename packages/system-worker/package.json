@@ -362,6 +362,12 @@
       "import": "./src/AggregateVersionRepo/utils/findExecutionContract.ts",
       "default": "./src/AggregateVersionRepo/utils/findExecutionContract.ts"
     },
+    "./AggregateVersionRepo/utils/decodeAndValidateActorClaims": {
+      "types": "./dist/AggregateVersionRepo/utils/decodeAndValidateActorClaims.d.ts",
+      "workerd": "./src/AggregateVersionRepo/utils/decodeAndValidateActorClaims.ts",
+      "import": "./src/AggregateVersionRepo/utils/decodeAndValidateActorClaims.ts",
+      "default": "./src/AggregateVersionRepo/utils/decodeAndValidateActorClaims.ts"
+    },
     "./AggregateVersionRepo/utils/resolveAggregateExecution": {
       "types": "./dist/AggregateVersionRepo/utils/resolveAggregateExecution.d.ts",
       "workerd": "./src/AggregateVersionRepo/utils/resolveAggregateExecution.ts",

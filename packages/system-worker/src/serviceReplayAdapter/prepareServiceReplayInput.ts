@@ -101,6 +101,7 @@ export const prepareServiceReplayInput = Effect.fn(
   const {
     serviceIndex: _serviceIndex,
     outcome,
+    actorAccess: _actorAccess,
     payloadFailure: _payloadFailure,
     ...input
   } = command;

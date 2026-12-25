@@ -331,7 +331,7 @@ describe('Receipt delivery', () => {
 
   const systemKind = 'Invalid Actor contract version';
   const externalKind =
-    'External grant contract has incompatible external or claims metadata';
+    'External grant contract has incompatible contract metadata';
   const bound = 'Invalid Actor contract version';
   const indirect =
     'Continuation contracts cannot have direct invocation grants';
@@ -412,7 +412,6 @@ describe('Service contract evaluation', () => {
           commandName: 'readNative',
           payload: {},
         },
-        claims: null,
         db: readDb,
       });
       expect(evaluated.result).toEqual({ value: 'native', kind: 'native' });
@@ -459,11 +458,11 @@ describe('Service contract evaluation', () => {
         payload: { name: 'original' },
       } as const;
       const { readDb } = yield* openTestDb({});
-      yield* upgraded.evaluate({ command, claims: null, db: readDb });
+      yield* upgraded.evaluate({ command, db: readDb });
       const payload = { name: 'original', suffix: 'new' };
       expect(adapt).toHaveBeenCalledExactlyOnceWith('original');
       expect(guard).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ kind: 'actor', payload }),
+        expect.objectContaining({ payload }),
       );
       expect(Schema.is(upgraded.knownCommandSchema)(command)).toBe(true);
       expect(
@@ -488,7 +487,6 @@ describe('Service contract evaluation', () => {
             commandName: 'versionedCommand',
             payload: {},
           },
-          claims: null,
           db: readDb,
         })
         .pipe(Effect.flip);
@@ -790,7 +788,7 @@ describe('Exact command destination registration', () => {
     payload: {},
   });
   const mismatch =
-    'Command operation receipts@1.child@1 must reference its exact claims-free ordinary contract System grant in this System';
+    'Command operation receipts@1.child@1 must reference its exact ordinary contract System grant in this System';
 
   it('coalesces identical grants on the same command owner', () => {
     const release = makeService({ definition: owner, ...props, contracts });
@@ -981,7 +979,7 @@ describe('Receipt continuations', () => {
         payload: late,
       } as const;
       const failure = yield* Effect.flip(
-        recordReceiptDelivery.evaluate({ command, db: readDb, claims: null }),
+        recordReceiptDelivery.evaluate({ command, db: readDb }),
       );
       expect(failure).toMatchObject({
         code: 'receipt-not-pending',

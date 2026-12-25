@@ -30,10 +30,10 @@ Keep setup local and concise, with one representative success and rejection
 where those outcomes exist.
 
 The harness accepts complete Actor, Agent and System commands through `push`.
-Actor commands carry captured claims and their complete Node/session/push tuple;
-execution checks their exact grant, runs owner guards with Actor context and
-uses captured Actor selections for contract reads. Agent and System commands
-receive null claims. The Agent’s `commandSchedules` grant Agent-only contracts.
+Session commands carry verified facts and the Node, Session and push position.
+Check the exact grant, Actor guard and selected reads. Exercise a change in
+authorization between admission and execution. Shared callbacks receive the
+complete payload without claims or delivery metadata. The Agent’s `commandSchedules` grant Agent-only contracts.
 To test scheduling, push the owner command, advance `TestClock` past the deadline,
 call `harness.flush()` and query the committed row. To test a delayed delivery,
 push the Agent command with its original `{ resourceId, dueAt }` after changing

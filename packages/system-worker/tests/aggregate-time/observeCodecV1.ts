@@ -22,11 +22,10 @@ export const observeCodec = makeContract({
   definition: defineAggregateContract('observeCodec'),
   version: 1,
   payload: { content: primitives.json({ schema: contentCodec }) },
-  guard: Effect.fn(function* ({ kind, payload }) {
+  guard: Effect.fn(function* ({ payload }) {
     if (
       codecCounts.encodes !== 0 ||
       codecCounts.decodes !== 1 ||
-      kind !== 'actor' ||
       payload.content !== 'value!'
     ) {
       return yield* Effect.die(

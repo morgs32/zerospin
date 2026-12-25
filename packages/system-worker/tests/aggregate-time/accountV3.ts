@@ -12,7 +12,6 @@ const extendCounter = makeAggregateContractExtension(createCounter, {
   operations: { updateCounter: counter.operations.update },
   program: Effect.fn(function* ({
     commandId,
-    kind,
     db,
     payload,
     operations,
@@ -24,8 +23,7 @@ const extendCounter = makeAggregateContractExtension(createCounter, {
     if (
       row === undefined ||
       payload.fail ||
-      (payload.id === 'ctr_good' &&
-        (!commandId.startsWith('cmd_') || kind !== 'actor'))
+      (payload.id === 'ctr_good' && !commandId.startsWith('cmd_'))
     ) {
       return yield* failures.refused.make({ message: 'Extension refused' });
     }

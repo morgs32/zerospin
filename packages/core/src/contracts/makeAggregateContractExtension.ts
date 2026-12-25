@@ -66,6 +66,7 @@ export function makeAggregateContractExtension<
     source,
     props,
     'aggregateContractExtension.evaluate',
+    ({ commandId, aggregateId }) => ({ commandId, aggregateId }),
   );
   extensions.add(extension);
   return extension;

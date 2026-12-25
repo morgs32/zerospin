@@ -256,7 +256,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   ).toEqual([
     {
       commandId: admitted.id,
-      kind: 'actor',
+      hasCaller: false,
       hasNestedCommand: false,
       payload,
     },
@@ -784,7 +784,7 @@ historical.each([
     expected: [
       {
         commandId: retained.id,
-        kind: 'actor',
+        hasCaller: false,
         hasNestedCommand: false,
         payload: { reservationId: 'rsv_historical', expiresAt: 12 },
       },
@@ -848,7 +848,7 @@ historical(
       expect(extensionInputs).toEqual([
         {
           commandId: command.id,
-          kind: 'actor',
+          hasCaller: false,
           hasNestedCommand: false,
           payload: { reservationId: 'rsv_historical', expiresAt: 7 },
         },
@@ -911,14 +911,13 @@ historical.each([
     { commandName: 'recordReservationWork' },
     invalidSource,
   ],
-  [
-    'claims required',
-    { commandName: 'requiresClaims', payload: '{}' },
-    invalidSource,
-  ],
   ['Actor name', { ...actor, actorName: 'auditor' }, invalidSource],
   ['Actor version', { ...actor, actorVersion: 2 }, invalidSource],
-  ['Actor grant', { ...actor, commandName: 'requiresClaims' }, invalidSource],
+  [
+    'Actor grant',
+    { ...actor, commandName: 'recordReservationObservation' },
+    invalidSource,
+  ],
   ['Actor claims', { ...actor, claims: {} }, 'service-command-claims-invalid'],
   ['payload', { payload: '{' }, 'decode-command-payload-failed'],
 ] as const)('refuses an invalid replay source: %s', (_, change, code) => {

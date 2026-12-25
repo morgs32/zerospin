@@ -106,7 +106,7 @@ const authorizeServiceActor = Effect.fn(
   const decision = yield* execution
     ? policy.pipe(execution.withPermits(1))
     : policy;
-  if (!decision.allowed) {
+  if (decision._tag === 'ActorAccessDenied') {
     return yield* makeZerospinError('session-access-revoked');
   }
   yield* requireUnexpired(facts);

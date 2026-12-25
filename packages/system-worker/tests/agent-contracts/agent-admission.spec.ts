@@ -197,7 +197,6 @@ describe('AggregateChain scheduled command admission', () => {
           .run();
         const replay = yield* expireScheduledReservationV1.evaluate({
           command: { ...admitted, payload: decoded },
-          claims: null,
           db: resources.readDb,
         });
         expect(replay.operations).toEqual([]);

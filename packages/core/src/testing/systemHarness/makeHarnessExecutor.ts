@@ -11,6 +11,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import type { IActorAccess } from '../../actor/ActorAccessSchema.ts';
 import { authorizeActor } from '../../actor/authorizeActor.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
@@ -126,7 +127,7 @@ export function makeHarnessExecutor(props: {
     inputCommand: ISystemHarnessCommand;
     scheduled: boolean;
     principal: Effect.Success<ReturnType<typeof resolveHarnessPrincipal>>;
-    access: Effect.Effect<boolean, IAnyError> | undefined;
+    access: Effect.Effect<IActorAccess, IAnyError> | undefined;
   }) {
     const { store, inputCommand, principal, access } = props;
     const { contract } = principal;
@@ -202,15 +203,22 @@ export function makeHarnessExecutor(props: {
     yield* countExecution(command.commandName);
     // Under the store permit, a denial finalizes this original without running
     // its program. An unavailable policy leaves no outcome and can be retried.
+    const actorAccess = access && (yield* access);
     const denied =
-      access && !(yield* access)
-        ? makeZerospinError('session-access-revoked')
+      actorAccess?._tag === 'ActorAccessDenied'
+        ? makeZerospinError('actor-access-denied')
         : undefined;
     const exit = denied
       ? Exit.fail(denied)
       : yield* provideReleaseLayer(
           store.release,
-          Effect.exit(executeHarnessCommand({ store, command, principal })),
+          Effect.exit(
+            executeHarnessCommand({
+              store,
+              command,
+              principal: { ...principal, actorAccess },
+            }),
+          ),
         );
     const finalizedAt = new Date(yield* Clock.currentTimeMillis);
     let outcome: ICommandOutcome;
@@ -271,38 +279,41 @@ export function makeHarnessExecutor(props: {
         framework: source === 'continuation',
       });
       const { actor, claims } = principal;
-      let access: Effect.Effect<boolean, IAnyError> | undefined;
-      if (
-        store.kind === 'aggregate' &&
-        actor?.kind === 'aggregate' &&
-        actor.authentication?.identity
-      ) {
-        if (
-          !claims ||
-          command.kind !== 'actor' ||
-          !('sessionName' in command)
-        ) {
+      let access: Effect.Effect<IActorAccess, IAnyError> | undefined;
+      if (actor?.authentication) {
+        if (!claims) {
           return yield* makeZerospinError('command-claims-unsupported');
         }
-        access = authorizeActor({
-          release: store.release,
-          actor,
-          aggregateId: store.aggregateId,
+        const policy = {
           readAggregateApi,
           db: store.db,
           facts: claims,
           provideLayer: provideReleaseLayer,
-        }).pipe(
-          Effect.map(result => result.allowed),
-          Effect.provide(yield* Effect.context<unknown>()),
-        );
+        };
+        const context = yield* Effect.context<unknown>();
+        if (store.kind === 'aggregate' && actor.kind === 'aggregate') {
+          access = authorizeActor({
+            ...policy,
+            release: store.release,
+            actor,
+            aggregateId: store.aggregateId,
+          }).pipe(Effect.provide(context));
+        } else if (store.kind === 'service' && actor.kind === 'service') {
+          access = authorizeActor({
+            ...policy,
+            release: store.release,
+            actor,
+          }).pipe(Effect.provide(context));
+        } else {
+          return yield* makeZerospinError('contract-family-mismatch');
+        }
       }
       // Session admission already checked access before assigning pushIndex.
       if (
         source === 'push' &&
         access &&
         !cache.has(commandKey(store, command.id)) &&
-        !(yield* access)
+        (yield* access)._tag === 'ActorAccessDenied'
       ) {
         return yield* makeZerospinError('session-access-revoked');
       }

@@ -80,10 +80,6 @@ export function upgradeContract<
     Record<never, never>,
   const FAILURE_PATCH extends IPatch<IFailures> = {},
   FAILURE extends IFailures = IPatched<C['failures'], FAILURE_PATCH>,
-  CLAIMS extends Schema.Codec<
-    Readonly<Record<string, unknown>> | null,
-    unknown
-  > = NonNullable<C['claims']>,
   GUARD_REQUIREMENTS = NonNullable<C['__guardRequirements']>,
   RESULT_SCHEMA extends Schema.Codec<unknown, unknown> | undefined =
     NonNullable<C['result']>,
@@ -93,18 +89,12 @@ export function upgradeContract<
 >(props: {
   from: C;
   resource?: never;
-  claims?: CLAIMS;
   failures?: FAILURE_PATCH & IExistingRemovals<C['failures'], FAILURE_PATCH>;
   guard?: (
     input: IContractInput<
       IPatchedPayload<C['payload'], PATCH>,
       IProjectedReadModels<IPatchedModels<C['models'], NoInfer<MODEL_PATCH>>>,
       [FAILURE] extends [never] ? C['failures'] : NoInfer<FAILURE>,
-      NoInfer<
-        [CLAIMS] extends [never]
-          ? Readonly<Record<string, unknown>> | null
-          : CLAIMS['Type']
-      >,
       IScope<C>
     >,
   ) => Effect.Effect<
@@ -137,13 +127,9 @@ export function upgradeContract<
         IPatchedPayload<C['payload'], PATCH>,
         IProjectedReadModels<IPatchedModels<C['models'], MODEL_PATCH>>,
         [FAILURE] extends [never] ? C['failures'] : NoInfer<FAILURE>,
-        [CLAIMS] extends [never]
-          ? Readonly<Record<string, unknown>> | null
-          : CLAIMS['Type'],
         IScope<C>
       >,
-      NoInfer<IUpdatedOperations<C, OPERATIONS>>,
-      IPatchedPayload<C['payload'], PATCH>
+      NoInfer<IUpdatedOperations<C, OPERATIONS>>
     >,
   ) => PROGRAM &
     NoInfer<
@@ -171,16 +157,12 @@ export function upgradeContract<
     | GUARD_REQUIREMENTS,
     FAILURE,
     NonNullable<C['__failures']> & Record<NEXT_VERSION, FAILURE>,
-    CLAIMS,
     GUARD_REQUIREMENTS,
     IScope<C>,
     IUpdatedOperations<C, OPERATIONS>,
     undefined
   > & { readonly external?: never }
-> &
-  ([CLAIMS] extends [never]
-    ? { readonly claims?: never }
-    : { readonly claims: CLAIMS });
+>;
 export function upgradeContract<
   PREVIOUS extends (IAggregateContractRelease | IServiceContractRelease) & {
     readonly agentResource: IAgentResource;

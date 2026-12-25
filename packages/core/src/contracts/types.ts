@@ -11,7 +11,6 @@ import {
 } from '@zerospin/shapes';
 import type { Effect, Schema } from 'effect';
 
-import type { IIdentityField } from '../identity/makeIdentity.ts';
 import type {
   IInferCommandPayload,
   IInferResource,
@@ -180,7 +179,6 @@ export type IEncodedAppliedOperation = Readonly<{
   previousUpdatedAt: Date | null;
   inverseOperation: string;
 }>;
-export type IContractKind = (typeof CommandSchema.Type)['kind'];
 type IContractOwnerScope<OWNER_SCOPE> = OWNER_SCOPE extends {
   aggregateId?: never;
 }
@@ -191,12 +189,9 @@ export type IContractInput<
   PAYLOAD extends IShape = IShape,
   MODELS extends IReadModels = IReadModels,
   FAILURES extends IFailures = IFailures,
-  CLAIMS = Readonly<Record<string, unknown>> | null,
   OWNER_SCOPE = { aggregateId?: string },
 > = Readonly<{
-  kind: IContractKind;
   db: IContractReadDb<[MODELS] extends [never] ? Record<never, never> : MODELS>;
-  claims: CLAIMS;
   failures: FAILURES;
   payload: string extends keyof PAYLOAD
     ? // oxlint-disable-next-line typescript/no-explicit-any -- erased payload shape intentionally accepts any payload
@@ -209,11 +204,10 @@ export type IContractEvaluationRequest<
   PAYLOAD extends IShape = IShape,
   MODELS extends IReadModels = IReadModels,
   FAILURES extends IFailures = IFailures,
-  CLAIMS = Readonly<Record<string, unknown>> | null,
   OWNER_SCOPE = { aggregateId?: string },
 > = Omit<
-  IContractInput<PAYLOAD, MODELS, FAILURES, CLAIMS, OWNER_SCOPE>,
-  'failures' | 'payload' | 'aggregateId' | 'kind'
+  IContractInput<PAYLOAD, MODELS, FAILURES, OWNER_SCOPE>,
+  'failures' | 'payload' | 'aggregateId'
 > &
   Readonly<{
     command: OWNER_SCOPE extends { aggregateId: string }
@@ -227,13 +221,10 @@ export type IContractExtensionInput<
   PAYLOAD extends IShape = IShape,
   MODELS extends IReadModels = IReadModels,
   FAILURES extends IFailures = IFailures,
-  CLAIMS = Readonly<Record<string, unknown>> | null,
   OWNER_SCOPE = { aggregateId?: string },
 > = Readonly<{
   commandId: ICommand['id'];
-  kind: IContractKind;
   db: IContractReadDb<[MODELS] extends [never] ? Record<never, never> : MODELS>;
-  claims: CLAIMS;
   failures: FAILURES;
   payload: string extends keyof PAYLOAD
     ? // oxlint-disable-next-line typescript/no-explicit-any -- erased payload shape intentionally accepts any payload
@@ -244,7 +235,6 @@ export type IContractExtensionInput<
 
 export type IContractExtensionIdentity = Readonly<{
   commandId: ICommand['id'];
-  kind: IContractKind;
 }>;
 export type IAggregateContractExtensionIdentity = IContractExtensionIdentity &
   Readonly<{
@@ -255,12 +245,10 @@ export type IAggregateContractExtensionInput<
   PAYLOAD extends IShape = IShape,
   MODELS extends IReadModels = IReadModels,
   FAILURES extends IFailures = IFailures,
-  CLAIMS = Readonly<Record<string, unknown>> | null,
 > = IContractExtensionInput<
   PAYLOAD,
   MODELS,
   FAILURES,
-  CLAIMS,
   IAggregateContractExtensionIdentity
 >;
 
@@ -268,12 +256,10 @@ export type IServiceContractExtensionInput<
   PAYLOAD extends IShape = IShape,
   MODELS extends IReadModels = IReadModels,
   FAILURES extends IFailures = IFailures,
-  CLAIMS = Readonly<Record<string, unknown>> | null,
 > = IContractExtensionInput<
   PAYLOAD,
   MODELS,
   FAILURES,
-  CLAIMS,
   IContractExtensionIdentity
 >;
 
@@ -296,18 +282,13 @@ export type IKnownCommand<
 export type IContractProgramInput<
   INPUT,
   OPERATIONS extends IOperationDefinitions = IOperationDefinitions,
-  PAYLOAD extends IShape = {},
-> = ([Extract<PAYLOAD[keyof PAYLOAD], IIdentityField>] extends [never]
-  ? INPUT
-  : Omit<INPUT, 'claims' | 'kind'>) & {
+> = INPUT & {
   readonly operations: IRecordingOperations<
     [OPERATIONS] extends [never] ? Record<never, never> : OPERATIONS
   >;
 };
-// Every program can run with these facts. Only unprotected declarations
-// receive the additional caller context used by their original programs.
 export type IContractProgram = (
-  input: IContractProgramInput<Omit<IContractInput, 'claims' | 'kind'>>,
+  input: IContractProgramInput<IContractInput>,
 ) => Effect.Effect<unknown, IContractFailure, unknown>;
 
 /** Decoded arguments retained after the owning workflow resolves a contract. */
@@ -340,10 +321,6 @@ export interface IContractRelease<
   HISTORICAL_EXECUTION_REQUIREMENTS = unknown,
   FAILURE extends IFailures = IFailures,
   FAILURES extends Record<number, IFailures> = Record<number, FAILURE>,
-  CLAIMS extends Schema.Codec<
-    Readonly<Record<string, unknown>> | null,
-    unknown
-  > = Schema.Codec<Readonly<Record<string, unknown>> | null, unknown>,
   GUARD_REQUIREMENTS = unknown,
   OWNER_SCOPE = {
     aggregateId?: string;
@@ -355,7 +332,6 @@ export interface IContractRelease<
 > {
   readonly agentResource?: Exclude<AGENT_RESOURCE, undefined>;
   readonly external?: IExternalContractDefinition;
-  readonly claims?: CLAIMS;
   readonly failures: FAILURE;
   readonly __failures?: FAILURES;
   readonly __historicalExecutionRequirements?: HISTORICAL_EXECUTION_REQUIREMENTS;
@@ -383,7 +359,6 @@ export interface IContractRelease<
         HISTORICAL_EXECUTION_REQUIREMENTS,
         IFailures,
         Record<number, IFailures>,
-        Schema.Codec<Readonly<Record<string, unknown>> | null, unknown>,
         HISTORICAL_EXECUTION_REQUIREMENTS,
         OWNER_SCOPE
       >
@@ -409,9 +384,6 @@ export interface IContractRelease<
         PAYLOAD,
         IProjectedReadModels<MODELS>,
         FAILURE,
-        [CLAIMS] extends [never]
-          ? Readonly<Record<string, unknown>> | null
-          : CLAIMS['Type'],
         OWNER_SCOPE
       >,
     ): Effect.Effect<
@@ -428,12 +400,6 @@ export interface IContractRelease<
   }['bivarianceHack'];
   readonly result?: Schema.Codec<RESULT, unknown>;
 }
-
-export type IInferContractClaims<CONTRACT extends IContractRelease> = [
-  NonNullable<CONTRACT['claims']>,
-] extends [never]
-  ? Readonly<Record<string, unknown>> | null
-  : NonNullable<CONTRACT['claims']>['Type'];
 
 type IConcreteEvaluation<C extends IContractRelease, COMMAND> = {
   bivarianceHack(

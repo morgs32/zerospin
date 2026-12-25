@@ -91,7 +91,9 @@ export function upgradeActor<
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = ILogin<ACTOR>['identity'],
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
-  ACCESS = Effect.Success<IPreviousAuthorization<ACTOR>>,
+  ACCESS extends void | Schema.JsonObject = Effect.Success<
+    IPreviousAuthorization<ACTOR>
+  >,
   R = Effect.Services<IPreviousAuthorization<ACTOR>>,
   const DEPENDENCIES extends IAggregateApiDependencies = {},
   const CHANGES extends object = {},

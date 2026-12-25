@@ -103,6 +103,7 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
     if (
       retainedCommand === null &&
       command.payload !== null &&
+      command.actorAccess?._tag !== 'ActorAccessDenied' &&
       (sourceRelease === undefined ||
         (command.kind === 'actor' &&
           sourceRelease.actors[command.actorName]?.version !==

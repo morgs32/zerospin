@@ -24,6 +24,9 @@ export function readAdmittedAggregateCommand(
   return {
     ...command,
     aggregateIndex: decodedCommandRow.aggregateIndex,
+    ...(decodedCommandRow.actorAccess === null
+      ? {}
+      : { actorAccess: decodedCommandRow.actorAccess }),
     outcome: decodedCommandRow.outcome,
     ...(decodedCommandRow.payloadFailure === null
       ? {}

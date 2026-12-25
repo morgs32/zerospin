@@ -713,7 +713,6 @@ const entryIdentity = {
 const expectedGuardRead = {
   entry: { id: originalEntry.id, folderId: oldFolder.id },
   folder: { id: oldFolder.id, label: 'Old' },
-  kind: 'actor',
 };
 
 function readGraph(db: ISqliteDrizzleDb) {
@@ -750,9 +749,8 @@ describe('Aggregate Session staging', () => {
       definition: defineAggregateContract('moveThenDelete'),
       ...moveThenDelete,
       payload: { label, token: primitives.json({ schema: codec }) },
-      guard: Effect.fn(function* ({ db, kind, payload }) {
+      guard: Effect.fn(function* ({ db, payload }) {
         observations.push({
-          kind,
           payload,
           ...calls,
           entry: yield* db.findFirst(entryV1),
@@ -1053,9 +1051,8 @@ describe('Service Session staging', () => {
       definition: defineServiceContract('moveThenDelete'),
       ...moveThenDelete,
       payload: { label },
-      guard: Effect.fn(function* ({ db, kind, payload }) {
+      guard: Effect.fn(function* ({ db, payload }) {
         observations.push({
-          kind,
           payload,
           entry: yield* db.findFirst(entryV1),
           folder: yield* db.findFirst(folderV1, {
@@ -1919,18 +1916,18 @@ describe('Fresh harness commands', () => {
       definition: defineAggregateContract('create'),
       version: 1,
       payload,
-      guard: Effect.fn(function* ({ kind, payload }) {
-        observed.push([kind, payload, { ...calls }]);
+      guard: Effect.fn(function* ({ payload }) {
+        observed.push([payload, { ...calls }]);
       }),
-      program: Effect.fn(function* ({ kind, payload }) {
-        observed.push([kind, payload]);
+      program: Effect.fn(function* ({ payload }) {
+        observed.push([payload]);
       }),
     });
     const extension = makeAggregateContractExtension(aggregateCommand, {
       models: {},
       operations: {},
-      program: Effect.fn(function* ({ commandId, kind, payload }) {
-        observed.push([commandId, kind, payload]);
+      program: Effect.fn(function* ({ commandId, payload }) {
+        observed.push([commandId, payload]);
       }),
     });
     const aggregate = makeAggregate({
@@ -1953,11 +1950,11 @@ describe('Fresh harness commands', () => {
       definition: defineServiceContract('create'),
       version: 1,
       payload,
-      guard: Effect.fn(function* ({ kind, payload }) {
-        observed.push([kind, payload]);
+      guard: Effect.fn(function* ({ payload }) {
+        observed.push([payload]);
       }),
-      program: Effect.fn(function* ({ kind, payload }) {
-        observed.push([kind, payload]);
+      program: Effect.fn(function* ({ payload }) {
+        observed.push([payload]);
       }),
     });
     const service = makeService({
@@ -2009,9 +2006,9 @@ describe('Fresh harness commands', () => {
         const harness = yield* makeSystemHarness({ system });
         yield* harness.push({ ...origin, id: 'cmd_default_aggregate' });
         expect(observed).toEqual([
-          ['actor', decoded, { encodes: 1, decodes: 1 }],
-          ['actor', decoded],
-          ['cmd_default_aggregate', 'actor', decoded],
+          [decoded, { encodes: 1, decodes: 1 }],
+          [decoded],
+          ['cmd_default_aggregate', decoded],
         ]);
       }).pipe(withCuidFactory),
   );
@@ -2020,10 +2017,7 @@ describe('Fresh harness commands', () => {
       const { system, observed } = commandsFixture();
       const harness = yield* makeSystemHarness({ system });
       yield* harness.push({ ...destination, id: 'cmd_default_service' });
-      expect(observed).toEqual([
-        ['actor', decoded],
-        ['actor', decoded],
-      ]);
+      expect(observed).toEqual([[decoded], [decoded]]);
     }).pipe(withCuidFactory),
   );
 
@@ -2037,7 +2031,6 @@ describe('Fresh harness commands', () => {
           payload: decoded,
           id: 'cmd_direct_aggregate',
         },
-        claims: null,
       });
       expect(prepared.command.payload).toEqual(decoded);
       expect(calls).toEqual({ encodes: 0, decodes: 0 });
@@ -2091,7 +2084,6 @@ describe('Fresh harness commands', () => {
         const refused = yield* prepareAggregateInvocation({
           contract: aggregateCommand,
           command,
-          claims: null,
         }).pipe(Effect.exit);
         expect(Exit.findErrorOption(refused)).toMatchObject({
           value: { code },
@@ -2119,7 +2111,6 @@ describe('Fresh harness commands', () => {
         const refused = yield* prepareServiceInvocation({
           contract: serviceCommand,
           command,
-          claims: null,
         }).pipe(Effect.exit);
         expect(Exit.findErrorOption(refused)).toMatchObject({
           value: { code },

@@ -54,7 +54,6 @@ export const prepareAggregateSessionCommand = Effect.fn(
       sessionId: initialized.sessionId,
       sessionName: initialized.sessionDefinition.sessionName,
     },
-    claims: initialized.claims,
   });
   return { contract, invocation };
 });

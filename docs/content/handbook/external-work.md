@@ -241,14 +241,14 @@ for replay after removing the branch that produced it. Agent-only contracts cann
 Their fresh invocation requires a [command schedule](/reference/sdk#agent-command-schedules).
 Each backend external implementation is registered in `release.external`. The
 implementation retains its pure object as `contract.external.definition`. Every emitted definition must resolve to that
-same-family implementation. Actor claims checks inspect the resolved implementation.
+same-family implementation.
 The pinned version repo submits the selected continuation with
 the parent command’s canonical `id`, `operationIndex` and parent Chain position. The Chain validates
 the submitted release, parent position and branch against its frozen assignment.
 The admitted continuation uses its own guard and program with canonical owner
 reads and no Actor claims.
 
-The ordinary program receives decoded payload, claims, declared failures, scoped
+The ordinary program receives decoded payload, declared failures, scoped
 reads, named recording methods and aggregate instance identity where applicable.
 Actor commands retain selected rows and columns. Guards cannot record operations;
 reads observe pre-application state throughout collection. Both evaluation contexts

@@ -5,7 +5,6 @@ import {
   isNonExternalContract,
   isServiceContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
-import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
@@ -27,6 +26,7 @@ export const resolveServiceExecution = makeFn(
   command: Exclude<typeof ServiceChainedCommandSchema.Type, { payload: null }>,
   executionRelease: IAnyServiceRelease,
   preparedReplayInput?: IPreparedServiceReplayInput,
+  originalActorClaims?: Readonly<Record<string, unknown>>,
 ) {
   if (executionRelease.name !== command.serviceName) {
     return yield* makeZerospinError('service-version-unsupported');
@@ -54,9 +54,6 @@ export const resolveServiceExecution = makeFn(
     if (executionContract === undefined) {
       return yield* makeZerospinError('service-contract-unsupported');
     }
-    if (command.kind === 'agent' && executionContract.claims !== undefined) {
-      return yield* makeZerospinError('service-command-agent-forbidden');
-    }
     if (
       command.contractVersion < executionContract.version &&
       resolveContractVersion(executionContract, command.contractVersion) ===
@@ -74,7 +71,6 @@ export const resolveServiceExecution = makeFn(
         payload: preparedReplayInput.adaptedPayload,
       },
     });
-    const claims = yield* prepareContractClaims(executionContract, actorClaims);
     return {
       sourceHasExtension: preparedReplayInput.sourceHasExtension,
       executionContract,
@@ -83,7 +79,6 @@ export const resolveServiceExecution = makeFn(
         contract: executionContract,
         command: { ...command, payload: preparedReplayInput.sourcePayload },
         payload,
-        claims,
       },
     };
   }
@@ -113,7 +108,9 @@ export const resolveServiceExecution = makeFn(
           actorVersion: command.actorVersion,
         })
       : undefined;
-  const actorClaims = yield* decodeAndValidateActorClaims(command, actor);
+  const actorClaims =
+    originalActorClaims ??
+    (yield* decodeAndValidateActorClaims(command, actor));
   const validateSourceCommand = Effect.gen(function* () {
     if (
       !isServiceContract(sourceContract) ||
@@ -136,7 +133,6 @@ export const resolveServiceExecution = makeFn(
     yield* prepareServiceInvocation({
       contract: sourceContract,
       command: { ...command, payload },
-      claims: actorClaims,
     });
   });
   const validateDownAdapterRefusal = (failure: unknown) =>
@@ -144,9 +140,6 @@ export const resolveServiceExecution = makeFn(
   if (executionContract === undefined) {
     yield* validateSourceCommand;
     return yield* makeZerospinError('service-contract-unsupported');
-  }
-  if (command.kind === 'agent' && executionContract.claims !== undefined) {
-    return yield* makeZerospinError('service-command-agent-forbidden');
   }
   if (
     resolveContractVersion(executionContract, command.contractVersion) ===
@@ -161,7 +154,6 @@ export const resolveServiceExecution = makeFn(
   const invocation = yield* prepareServiceInvocation({
     contract: executionContract,
     command: { ...command, payload: decodedPayload },
-    claims: actorClaims,
   }).pipe(Effect.tapError(validateDownAdapterRefusal));
   return {
     executionContract,

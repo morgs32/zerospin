@@ -1,12 +1,9 @@
 # Ordinary create command
 
 This reduced Tic Tac Toe example uses the public SDK/browser entrypoint. Reuse
-the application's canonical model and claims definitions when they already
-exist. The fences below are separate defining files.
-
-The existing example actor accepts an anonymous game identity, not an account
-sign-in. In an authenticated application, the actor must derive these claims
-from verified credentials; declaring a claims schema grants no authority.
+the application's canonical model. Verify the game identity in the Actor
+and compare `payload.id` to `claims.instanceId` in its `createGame` guard.
+Keep the shared contract portable.
 
 ```ts title="src/gameModel.ts"
 import * as sdk from '@zerospin/sdk/browser';
@@ -16,7 +13,6 @@ export const gameModel = sdk.defineModel({ name: 'game', abbreviation: 'gam' });
 
 ```ts title="src/gameV1.ts"
 import * as sdk from '@zerospin/sdk/browser';
-import { Schema } from 'effect';
 
 import { gameModel } from './gameModel';
 
@@ -29,11 +25,6 @@ export const game = sdk.makeModel({
   },
   indexes: [],
 });
-
-export const claimsSchema = Schema.Struct({
-  aggregateId: Schema.String,
-  instanceId: Schema.String,
-});
 ```
 
 ```ts title="src/contracts/createGameV1.ts"
@@ -41,26 +32,21 @@ import * as sdk from '@zerospin/sdk/browser';
 import { Effect } from 'effect';
 
 import { gameModel } from '../gameModel';
-import { claimsSchema, game } from '../gameV1';
+import { game } from '../gameV1';
 
 export const createGame = sdk.makeContract({
   definition: sdk.defineAggregateContract('createGame'),
   version: 1,
   models: { game: { model: game, fields: [] } },
-  claims: claimsSchema,
   failures: {
     invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
   },
   payload: { id: sdk.modelId({ model: gameModel }) },
   guard: Effect.fn('createGame.guard')(function* ({
     failures,
-    payload,
-    claims,
     db,
   }) {
     if (
-      claims === null ||
-      payload.id !== claims.instanceId ||
       (yield* db.findFirst(game)) !== undefined
     ) {
       return yield* failures.invalidMove.make({ extra: null });
@@ -75,9 +61,8 @@ export const createGame = sdk.makeContract({
 });
 ```
 
-The payload ID is a `gam_` resource ID. `claims.aggregateId` identifies the owner
-instance; `claims.instanceId` selects this actor's game row. The guard refuses a
-different row identity or repeated creation. Its read scope is `models`; its
+The payload ID is a `gam_` resource ID. The shared guard refuses repeated
+creation within the selected rows. Its read scope is `models`. Its
 mutation permission is the named `operations.createGame` method. That method
 returns a recording Effect, and the omitted result codec means void completion.
 

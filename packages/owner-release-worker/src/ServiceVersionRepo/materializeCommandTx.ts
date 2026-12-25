@@ -3,10 +3,12 @@ import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { encodeError, makeZerospinError } from '@zerospin/error';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import * as Effect from 'effect/Effect';
 
 import type { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 import { executeServiceOccurrence } from './utils/executeServiceOccurrence.js';
@@ -35,11 +37,13 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     } & (
       | {
           mode: 'original';
+          originalActorClaims?: Readonly<Record<string, unknown>> | undefined;
           retainedCommand?: never;
           preparedReplayInput?: never;
         }
       | {
           mode: 'replay';
+          originalActorClaims?: never;
           retainedCommand: IEvaluatedServiceCommand | null;
           preparedReplayInput?: IPreparedServiceReplayInput | undefined;
         }
@@ -61,13 +65,22 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
 
     // 2 — The evaluation savepoint can roll back a refusal while the outer
     // transaction retains the failure and advances through this position.
-    const execution = yield* executeServiceOccurrence(
-      tx,
-      occurrence,
-      serviceRelease,
-      mode,
-      props.preparedReplayInput,
-    );
+    const execution =
+      row.actorAccess?._tag === 'ActorAccessDenied'
+        ? {
+            kind: 'failure' as const,
+            failure: yield* encodeError(
+              makeZerospinError('actor-access-denied'),
+            ),
+          }
+        : yield* executeServiceOccurrence(
+            tx,
+            occurrence,
+            serviceRelease,
+            mode,
+            props.preparedReplayInput,
+            props.originalActorClaims,
+          );
 
     // 3 — An advanced cursor without the complete evaluated command would
     // leave no way to publish after a restart.
@@ -82,9 +95,16 @@ export function materializeCommandTx(
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
-  // Acquire the authored Layer outside the Repo scheduling permit.
+  if (
+    props.mode === 'original' &&
+    'claims' in props.row &&
+    !props.row.actorAccess
+  ) {
+    return Effect.fail(makeZerospinError('session-access-unavailable'));
+  }
   const program = props.commitWithRecovery(materialize(db, props));
   if (
+    props.row.actorAccess?._tag === 'ActorAccessDenied' ||
     props.row.payload === null ||
     (props.mode === 'replay' && props.retainedCommand !== null)
   ) {

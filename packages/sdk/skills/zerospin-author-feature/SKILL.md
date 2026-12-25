@@ -73,8 +73,8 @@ pending work or continuation history in application models.
    Recheck
    existence, ownership and current eligibility on every evaluation. Named
    `operations` grant exact recording permissions; their `resourceId` identifies
-   the resource being changed. Guards read invocation state
-   and claims, refusing through inline declared `failures`. Programs yield or
+   the resource being changed. Guards read selected state and the completed payload,
+   refusing through inline declared `failures`. Programs yield or
    return recording Effects and return only the domain result. Declare its
    result codec when needed; omission means void. Evaluation collects a checked
    batch and applies nothing; the surrounding transaction applies it. Keep

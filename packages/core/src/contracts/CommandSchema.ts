@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
 import * as Tuple from 'effect/Tuple';
 
+import { ActorAccessSchema } from '../actor/ActorAccessSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
@@ -276,6 +277,7 @@ const LowercaseSha256Schema = Schema.String.check(
   Schema.isPattern(/^[a-f0-9]{64}$/u),
 );
 const commandResults = {
+  actorAccess: Schema.optionalKey(ActorAccessSchema),
   payloadFailure: Schema.optionalKey(PublicFailureSchema),
   outcome: Schema.NullOr(CommandOutcomeSchema),
   dispositionChainHash: Schema.NullOr(LowercaseSha256Schema),

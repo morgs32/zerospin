@@ -283,7 +283,6 @@ describe('Tic-Tac-Toe board and computer move', () => {
   );
 
   it.effect.each([
-    { name: 'wrong instance', instanceId: 'gam_other' },
     { name: 'missing game', id: 'gam_missing' as const },
     { name: 'stale board', current: '.........' },
     { name: "O's turn", board: 'X........' },
@@ -300,7 +299,6 @@ describe('Tic-Tac-Toe board and computer move', () => {
     'both X guards refuse $name',
     ({
       id = 'gam_one' as const,
-      instanceId = id,
       board = 'XO.......',
       current = board,
       square = 2,
@@ -311,10 +309,10 @@ describe('Tic-Tac-Toe board and computer move', () => {
         const row = { ...initial, board: current };
         db.insert(config.schema.game).values(row).run();
         const payload = { id, board, square };
-        const identity = { ...claims, instanceId };
+        const identity = { ...claims, instanceId: id };
         const command = { ...session, payload, claims: identity };
         const local = yield* playX
-          .evaluate({ command, claims: identity, db: readDb })
+          .evaluate({ command, db: readDb })
           .pipe(Effect.exit);
         expect(Exit.findErrorOption(local)).toMatchObject({ value: { code } });
         const canonical = yield* validateAggregateCommand({
@@ -354,7 +352,6 @@ describe('Tic-Tac-Toe board and computer move', () => {
         const id = 'gam_one';
         const evaluated = yield* playX.evaluate({
           command: { ...session, payload: { id, board, square } },
-          claims,
           db: readDb,
         });
         expect(evaluated.result).toBeNull();
@@ -655,7 +652,7 @@ describe('Game ownership', () => {
           claims: { ...claims, instanceId: 'gam_two' },
         },
       },
-      code: 'invalid-move',
+      code: 'aggregate-guard-failed',
     },
   ])('refuses creation for $name', ({ principal, code }) =>
     Effect.gen(function* () {

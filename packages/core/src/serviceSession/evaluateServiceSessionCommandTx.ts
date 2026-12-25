@@ -131,7 +131,6 @@ export function evaluateServiceSessionCommandTx(
           const invocation = yield* prepareServiceInvocation({
             contract,
             command: { ...command, payload: decodedPayload },
-            claims,
           });
           const made = yield* evaluatePreparedContract(
             invocation,

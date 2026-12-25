@@ -1,5 +1,7 @@
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { makeZerospinError } from '@zerospin/error';
+import * as Effect from 'effect/Effect';
 
 import { savePositionV1 } from './contracts/savePositionV1';
 import { game } from './gameV1';
@@ -24,4 +26,10 @@ export const humanV2 = upgradeActor({
     }),
   },
   contracts: { savePosition: savePositionV1 },
+  guards: {
+    savePosition: ({ claims, payload }) =>
+      claims.instanceId !== payload.gameId
+        ? Effect.fail(makeZerospinError('game-unavailable'))
+        : Effect.void,
+  },
 });

@@ -1,7 +1,8 @@
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import {
@@ -69,7 +70,19 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     }),
   ).pipe(
     program => provideLayer(release, program),
-    Effect.map(access => ({ allowed: true as const, access })),
+    // Check storage compatibility before admission as well as execution.
+    // Invalid policy data would otherwise stall every retry at this position.
+    Effect.flatMap(facts =>
+      Schema.decodeUnknownEffect(Schema.JsonObject)(
+        facts === undefined ? {} : facts,
+      ).pipe(
+        mapParseError({
+          code: 'actor-access-invalid',
+          prefix: 'Actor access facts must be a JSON object',
+        }),
+      ),
+    ),
+    Effect.map(access => ({ _tag: 'Authorized' as const, access })),
     Effect.catchCause(cause => {
       const reason = cause.reasons[0];
       if (
@@ -78,7 +91,7 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
         Cause.isFailReason(reason) &&
         reason.error instanceof ActorAccessDenied
       ) {
-        return Effect.succeed({ allowed: false as const });
+        return Effect.succeed({ _tag: 'ActorAccessDenied' as const });
       }
       return Effect.fail(
         makeZerospinError({

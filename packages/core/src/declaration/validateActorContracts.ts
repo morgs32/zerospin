@@ -1,7 +1,5 @@
-import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { assertClaimsRequirements } from '../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import { assertReadProjection } from '../contracts/readProjection.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
@@ -10,7 +8,6 @@ import {
   protectedKeys,
   type IIdentityShape,
 } from '../identity/makeIdentity.ts';
-import type { IClaimsSchema } from '../identity/types.ts';
 import type { IAnyModels } from '../models/types.ts';
 
 /** Read requirements are projected; mutation permission remains exact. */
@@ -64,23 +61,16 @@ export function validateContractExternalOperations(props: {
   });
 }
 
-/** Check projected reads, exact mutation models and claims of public Actor contracts. */
+/** Check projected reads, and exact mutation models of public Actor contracts. */
 export function validateActorContracts(props: {
   actorName: string;
   exposedModels: IAnyModels;
   selections: Readonly<Record<string, unknown>>;
   contracts: IAnyContracts;
-  claimsSchema: IClaimsSchema | undefined;
   identityBindings: IIdentityBindings | undefined;
 }): void {
-  const {
-    actorName,
-    exposedModels,
-    selections,
-    contracts,
-    claimsSchema,
-    identityBindings,
-  } = props;
+  const { actorName, exposedModels, selections, contracts, identityBindings } =
+    props;
   mapValues(contracts, (contract, contractName) => {
     if (contractName !== contract.commandName) {
       throw new Error(
@@ -119,12 +109,6 @@ export function validateActorContracts(props: {
     ) {
       throw new Error(
         `Actor ${actorName} contract ${contractName} requires an authenticated identity`,
-      );
-    }
-    if (contract.claims !== undefined) {
-      assertClaimsRequirements(
-        claimsSchema ?? Schema.Struct({}),
-        contract.claims,
       );
     }
   });

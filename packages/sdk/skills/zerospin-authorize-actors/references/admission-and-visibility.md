@@ -6,11 +6,11 @@ checks, or admission-time aggregate provisioning.
 ## Identity and visibility
 
 For a tenant-scoped service, verify the credential's subject and tenant membership
-before returning complete claims. Declare additional claims for policy and commands. The Service Actor selection can bind only verified `userId`. Use a row predicate tied to the user or their membership in the selected models, and validate related-row
+before returning complete claims. Declare additional claims for Actor policy. Bind selections to verified string identity fields. Use a row predicate tied to the user or their membership in the selected models, and validate related-row
 predicates as well. An unfiltered `db.findMany(model)` selects every row of that model.
 
 Read privacy has two independent parts. `selections` choose rows from the
-canonical query database; actor `models` choose exposed fields. To hide a secret
+canonical query database; `session.exposedModels` chooses exposed fields. To hide a secret
 attribute, construct a limited model with `makeLimitedModel`, retaining
 the canonical name, abbreviation, version, framework fields and exact visible
 descriptors/codecs. Keep public reference relationships within the exposed model
@@ -24,41 +24,22 @@ For writes in a shared service, compare the selected resource's canonical owner
 with authenticated claims inside `actor.guards[commandName]`. A filtered cart
 projection alone does not stop a caller from submitting another cart's ID.
 Declare the actor-scoped refusal on the public contract and return it through
-the guard's `failures` constructors. Aggregate policy instead belongs to the
-bound aggregate release's guard map. Ordinary contract guards remain useful for
-shared business rules and are also checked authoritatively.
+the guard's `failures` constructors. Aggregate Actors use the same guard map
+and receive `aggregateId`. Ordinary contract guards enforce shared business
+rules on selected rows.
 
-## Admission provisioning
+## Provision on fresh Session open
 
-Aggregate `authorize` receives `claims`, `aggregateId`, `sessionName`, owner model
-queries and `executeCommand`. Authentication cannot execute commands. In the
-authorizer, use `const user = yield* db.findFirst(userV1, options)` to read the committed row.
+Keep `authorize` read-only. It receives verified `identity` and `claims`, the
+Actor's canonical `db`, pinned `aggregateApis` and, for an Aggregate, `aggregateId`.
+Return private facts in a JSON object for the Actor guard. A fresh original
+rechecks permission outside the write transaction. An interrupted attempt
+must recheck. Recovery after commit uses the saved evaluation.
 
-If admission requires a User row, read it first. When the row is absent, call
-`executeCommand` with `{ commandName, contractVersion, payload }` for a claims-free
-creation command granted by `release.actors.system.contracts`. Inspect
-`outcome.result._tag` and read the row again before granting access. The bound
-Aggregate release validates and encodes the payload. The admitted command has
-`kind: 'actor'`, `actorName: 'system'`, the bound System Actor version and
-`origin: 'system'`. Keep this provisioning command out of public Actor and
-Session grants.
-
-The creation command's own transaction owns uniqueness. Accept only its declared
-already-existing outcome when a concurrent creation wins; propagate other
-refusals. `outcome.result.failure` is a serialized value; convert an unaccepted
-refusal with public `makeZerospinError` before failing the authorizer. Do not overwrite existing profiles or permissions to make
-admission succeed. `executeCommand` returns the retained `ICommandOutcome` directly:
-`{ result: Success | Failure, finalizedAt }`. Its success value is JSON; decode it
-with the ordinary contract codec when needed. Each call admits a fresh System command. AggregateChain waits for its external
-continuations and their external descendants and returns the original command’s
-outcome. API/framework failures use the Effect failure channel, while a
-finalized business refusal remains in `outcome.result`. Authorizer completion is
-`void`, not an uninspected command outcome.
-
-Aggregate authorization runs outside execution permits and transactions, allowing
-same-owner command reentry. A committed creation remains durable if admission
-later refuses. Service authorization has owner query reads but no corresponding
-`executeCommand` capability; do not transfer the aggregate provisioning pattern
-to it.
+In `session.initialize` use `executeCommand({ commandName, contractVersion, payload })`
+with an exact `actors.system.contracts` grant. Check `outcome.result` before
+completing open. Enforce uniqueness inside the creation command so concurrent
+opens can safely provision the same row. Renewal and direct commands skip
+initialization.
 
 See the Handbook on [Actors and authorization](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/actors-and-authorization.md).

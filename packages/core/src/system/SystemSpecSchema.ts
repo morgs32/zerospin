@@ -369,12 +369,11 @@ function validateOwner(
       if (
         release.contracts[commandName] !== version ||
         contract === undefined ||
-        contract.claimsJsonSchema !== null ||
         contract.agentResource !== undefined ||
         contract.external !== undefined
       ) {
         reject(
-          'Operation continuation must match an exact claims-free ordinary contract in the owner release inventory',
+          'Operation continuation must match an exact ordinary contract in the owner release inventory',
         );
       }
     };
@@ -443,7 +442,6 @@ function validateOwner(
       grants: Readonly<Record<string, number>>,
       context: string,
       external: boolean,
-      claims: boolean,
       actor?: IActor,
     ) => {
       mapValues(grants, (contractVersion, commandName) => {
@@ -458,18 +456,15 @@ function validateOwner(
           reject(`${context} contract must match its release binding`);
         } else if (
           contract.agentResource !== undefined ||
-          (contract.external !== undefined) !== external ||
-          (!claims && contract.claimsJsonSchema !== null)
+          (contract.external !== undefined) !== external
         ) {
-          reject(
-            `${context} contract has incompatible external or claims metadata`,
-          );
+          reject(`${context} contract has incompatible contract metadata`);
         } else if (actor) {
           validateContractModels(contract, release, actor);
         }
       });
     };
-    validateGrants(release.external, 'External grant', true, false);
+    validateGrants(release.external, 'External grant', true);
     mapValues(release.external, (contractVersion, commandName) => {
       const request =
         owner.contractVersions[commandName]?.[contractVersion]?.external;
@@ -517,16 +512,9 @@ function validateOwner(
         actor.deprecated.contracts,
         'Deprecated Actor grant',
         false,
-        actor.name !== 'system',
         actor,
       );
-      validateGrants(
-        actor.contracts,
-        'Actor grant',
-        false,
-        actor.name !== 'system',
-        actor,
-      );
+      validateGrants(actor.contracts, 'Actor grant', false, actor);
     });
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];

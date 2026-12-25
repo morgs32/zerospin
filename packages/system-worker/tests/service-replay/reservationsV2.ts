@@ -17,10 +17,10 @@ export const extensionInputs: unknown[] = [];
 export function observeExtensionInput(
   input: IContractExtensionIdentity & { payload: unknown },
 ) {
-  const { commandId, kind, payload } = input;
+  const { commandId, payload } = input;
   extensionInputs.push({
     commandId,
-    kind,
+    hasCaller: 'kind' in input || 'claims' in input,
     payload,
     hasNestedCommand: 'command' in input,
   });

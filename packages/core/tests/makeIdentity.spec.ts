@@ -597,7 +597,7 @@ describe('makeIdentity', () => {
       }),
   );
 
-  it.effect('passes declared policy claims to a protected contract guard', () =>
+  it.effect('passes policy claims and current access to the Actor guard', () =>
     Effect.gen(function* () {
       const roles: string[] = [];
       const claimsSchema = Schema.Struct({ role: Schema.String });
@@ -605,11 +605,6 @@ describe('makeIdentity', () => {
         definition: defineAggregateContract('post'),
         version: 1,
         payload: { author: chat.userId },
-        claims: claimsSchema,
-        guard: ({ claims }) =>
-          Effect.sync(() => {
-            roles.push(claims.role);
-          }),
         program: () => Effect.void,
       });
       const moderator = makeActor({
@@ -628,6 +623,14 @@ describe('makeIdentity', () => {
         db: makeQueryDbVersion({ models: {} }),
         session: { exposedModels: {} },
         selections: {},
+        authorize: ({ claims }) => Effect.succeed({ role: claims.role }),
+        guards: {
+          post: ({ access, claims }) =>
+            Effect.gen(function* () {
+              expect(claims.role).toBe('editor');
+              roles.push(yield* access.role);
+            }),
+        },
         contracts: { post },
       });
       const board = makeAggregate({

@@ -1,3 +1,4 @@
+import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RetainedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
@@ -39,6 +40,7 @@ export const EvaluatedAggregateCommandSchema =
           Schema.isGreaterThan(0),
         ),
         payloadFailure: Schema.optionalKey(PublicFailureSchema),
+        actorAccess: Schema.optionalKey(ActorAccessSchema),
         outcome: CommandOutcomeSchema,
         dispositionChainHash: Schema.String.check(
           Schema.isPattern(/^[a-f0-9]{64}$/u),
@@ -90,6 +92,7 @@ export function encodeAggregateEvaluatedCommandRow(
   return {
     ...command,
     ...encodeCommandProvenance(command),
+    actorAccess: command.actorAccess ?? null,
     payloadFailure: command.payloadFailure ?? null,
   };
 }
@@ -117,6 +120,7 @@ export function decodeAggregateEvaluatedCommandRow(
         ...(row.payloadFailure === null
           ? {}
           : { payloadFailure: row.payloadFailure }),
+        ...(row.actorAccess === null ? {} : { actorAccess: row.actorAccess }),
         outcome: row.outcome,
         dispositionChainHash: row.dispositionChainHash,
         operations: row.operations,

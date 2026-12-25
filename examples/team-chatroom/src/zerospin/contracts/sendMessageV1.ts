@@ -7,6 +7,7 @@ import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { memberIdentity } from '../memberIdentity.ts';
 import { membershipV1 } from '../models/membershipV1.ts';
 import { message } from '../models/message.ts';
 import { messageAttachmentV1 } from '../models/messageAttachmentV1.ts';
@@ -19,7 +20,7 @@ export const sendMessageV1 = makeContract({
   version: 1,
   payload: {
     messageId: modelId({ model: message }),
-    senderUserId: primitives.text({ nullable: true, defaultValue: null }),
+    senderUserId: memberIdentity.userId,
     body: primitives.text(),
     attachments: primitives.json({
       schema: Schema.Array(Schema.Struct({ assetId: Schema.NonEmptyString })),
@@ -48,20 +49,13 @@ export const sendMessageV1 = makeContract({
   },
   program: Effect.fn('sendMessage')(function* ({
     payload,
-    claims,
     aggregateId,
     db,
     failures,
     operations,
   }) {
-    const { messageId, body, attachments } = payload;
-    const senderUserId =
-      claims === null
-        ? payload.senderUserId
-        : Schema.is(Schema.Struct({ userId: Schema.String }))(claims?.identity)
-          ? claims.identity.userId
-          : undefined;
-    if (typeof senderUserId !== 'string' || !senderUserId) {
+    const { messageId, body, attachments, senderUserId } = payload;
+    if (!senderUserId) {
       return yield* failures.senderNotMember.make({
         message: 'A verified sender is required.',
       });

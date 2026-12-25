@@ -64,7 +64,7 @@ export function makeActor<
   >,
   const IDENTITY extends IIdentityShape = IIdentityShape,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
-  ACCESS = void,
+  ACCESS extends void | Schema.JsonObject = void,
   R = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const DEPENDENCIES extends IAggregateApiDependencies = {},

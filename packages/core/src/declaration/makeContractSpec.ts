@@ -26,10 +26,6 @@ export function makeContractSpec(contract: IContractRelease): IContractSpec {
     ...(contract.agentResource === undefined
       ? {}
       : { agentResource: { ...contract.agentResource } }),
-    claimsJsonSchema:
-      contract.claims === undefined
-        ? null
-        : Schema.toJsonSchemaDocument(contract.claims),
     ...(contract.external === undefined
       ? {}
       : {

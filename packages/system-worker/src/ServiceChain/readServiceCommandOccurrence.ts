@@ -23,6 +23,9 @@ export function readServiceCommandOccurrence(
   return {
     ...command,
     serviceIndex: decodedCommandRow.serviceIndex,
+    ...(decodedCommandRow.actorAccess === null
+      ? {}
+      : { actorAccess: decodedCommandRow.actorAccess }),
     outcome: decodedCommandRow.outcome,
     ...(decodedCommandRow.payloadFailure === null
       ? {}
