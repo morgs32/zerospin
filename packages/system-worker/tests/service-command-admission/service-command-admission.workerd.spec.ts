@@ -3,7 +3,7 @@ import { prepareCommandOperation } from '@zerospin/core/contracts/prepareCommand
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
-import { reset, runInDurableObject } from 'cloudflare:test';
+import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, withEnv } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -561,72 +561,156 @@ describe('ServiceChain admission', () => {
     });
   });
 
-  it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
-    const shoppingSpec = makeSystemSpec({
-      system: makeSystem({
-        name: 'shopping',
-        aggregates: { user: { releases: { 1: userAggregateReleaseV1 } } },
-        services: {
-          marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
-          promotion: { releases: { 1: promotionServiceReleaseV1 } },
+  const shoppingSpec = makeSystemSpec({
+    system: makeSystem({
+      name: 'shopping',
+      aggregates: { user: { releases: { 1: userAggregateReleaseV1 } } },
+      services: {
+        marketplace: { releases: { 1: marketplaceServiceReleaseV1 } },
+        promotion: { releases: { 1: promotionServiceReleaseV1 } },
+      },
+    }),
+  });
+  const commitment = {
+    id: 'prv_checkout',
+    aggregateId: 'agg_shop',
+    cartId: 'crt_checkout',
+    purchaseId: 'pur_checkout',
+  } as const;
+  const promotionAddress = { serviceName: 'promotion', serviceVersion: 1 };
+  const promotionChain = () =>
+    env.SERVICE_CHAIN.getByName(`sc_${getInstanceSystemId()}/promotion`);
+  const quoteSource = aggregateCommandProducer.address({
+    systemId: getInstanceSystemId(),
+    aggregateName: 'user',
+    aggregateId: commitment.aggregateId,
+  });
+  const quotePosition = { sourceIndex: 4, operationIndex: 2 };
+
+  it('refuses a registered Shopping command without the Promotion system grant', async () => {
+    const missingGrant = structuredClone(shoppingSpec);
+    const grants =
+      missingGrant.services.promotion!.actorVersions.system![1]!.contracts;
+    expect(Reflect.deleteProperty(grants, 'commitPromotion')).toBe(true);
+    await runInDurableObject(promotionChain(), async instance => {
+      const { db, key, repoAlarms } = instance;
+      const delivery = {
+        key,
+        command: {
+          ...promotionAddress,
+          commandName: 'commitPromotion',
+          contractVersion: 1,
+          payload: JSON.stringify(commitment),
         },
-      }),
+        source: quoteSource,
+        position: quotePosition,
+        commitWithRecovery: repoAlarms.commitWithRecovery,
+      };
+      const before = readAdmission(instance);
+      const refused = await config.managedRuntime.runPromise(
+        Effect.flip(admitRecordedServiceCommand(db, delivery, missingGrant)),
+      );
+      expect(refused).toMatchObject({
+        code: 'command-admission-grant-invalid',
+      });
+      expect(readAdmission(instance)).toEqual(before);
     });
+  });
+
+  // 1. Freeze the quote operation. 2. Admit it. 3. Retry after eviction.
+  it("admits Shopping's frozen commitPromotion once when AggregateChain repeats delivery", async () => {
+    // 1. Use the branch declared by the actual quote continuation.
     const { applyPurchaseQuote } = userAggregateReleaseV1.contracts;
+    const operation = await Effect.runPromise(
+      applyPurchaseQuote.operations.commitPromotion.make({
+        payload: commitment,
+      }),
+    );
     const recorded = await Effect.runPromise(
-      Effect.gen(function* () {
-        const operation =
-          yield* applyPurchaseQuote.operations.commitPromotion.make({
-            payload: {
-              id: 'prv_checkout',
-              aggregateId: 'agg_shop',
-              cartId: 'crt_checkout',
-              purchaseId: 'pur_checkout',
-            },
-          });
-        return yield* prepareCommandOperation({
-          declaration: { commandName: 'applyPurchaseQuote' },
-          sourceRelease: userAggregateReleaseV1,
-          operation,
-        });
+      prepareCommandOperation({
+        declaration: { commandName: 'applyPurchaseQuote' },
+        sourceRelease: userAggregateReleaseV1,
+        operation,
       }),
     );
     if (recorded.type !== 'service') {
       throw new Error('Expected a Service command');
     }
-    const command = recorded.command;
-    expect(command).toMatchObject({
-      serviceName: 'promotion',
-      serviceVersion: 1,
-      commandName: 'commitPromotion',
+    expect(recorded.continuation).toEqual({
+      ownerVersion: 1,
+      declaration: {
+        commandName: 'applyPurchaseQuote',
+        operationKey: 'commitPromotion',
+      },
     });
-    const chain = env.SERVICE_CHAIN.getByName(
-      `sc_${getInstanceSystemId()}/promotion`,
-    );
-    await runInDurableObject(chain, async ({ db, key, schema, repoAlarms }) => {
-      const delivery = {
-        key,
-        command,
-        commitWithRecovery: repoAlarms.commitWithRecovery,
-        source: aggregateCommandProducer.address({
-          systemId: key.systemId,
-          aggregateName: 'user',
-          aggregateId: 'agg_shop',
-        }),
-        position: { sourceIndex: 8, operationIndex: 1 },
-      };
-      // Repeat the same delivery after losing the first admission reply.
-      const first = await config.managedRuntime.runPromise(
-        admitRecordedServiceCommand(db, delivery, shoppingSpec),
-      );
-      expect(
-        await config.managedRuntime.runPromise(
-          admitRecordedServiceCommand(db, delivery, shoppingSpec),
+    const { command } = recorded;
+    expect(command).toMatchObject({
+      ...promotionAddress,
+      commandName: 'commitPromotion',
+      contractVersion: 1,
+    });
+    expect(JSON.parse(command.payload)).toEqual(commitment);
+
+    // 2. Admit the third operation of a single-line quote.
+    const chain = promotionChain();
+    const delivery = { command, source: quoteSource, position: quotePosition };
+    const first = await runInDurableObject(chain, ({ db, key, repoAlarms }) =>
+      config.managedRuntime.runPromise(
+        admitRecordedServiceCommand(
+          db,
+          {
+            ...delivery,
+            key,
+            commitWithRecovery: repoAlarms.commitWithRecovery,
+          },
+          shoppingSpec,
         ),
-      ).toEqual(first);
-      expect(db.select().from(schema.commands).all()).toMatchObject([
-        { id: first.id, commandName: 'commitPromotion', serviceIndex: 1 },
-      ]);
+      ),
+    );
+
+    // 3. Lose the acknowledgement and recover from the durable position.
+    await evictDurableObject(chain);
+    await runInDurableObject(chain, async instance => {
+      const { db, key, repoAlarms } = instance;
+      const retry = await config.managedRuntime.runPromise(
+        admitRecordedServiceCommand(
+          db,
+          {
+            ...delivery,
+            key,
+            commitWithRecovery: repoAlarms.commitWithRecovery,
+          },
+          shoppingSpec,
+        ),
+      );
+      expect(retry).toEqual(first);
+      expect(readAdmission(instance)).toMatchObject({
+        commands: [
+          {
+            ...quotePosition,
+            source: quoteSource,
+            id: first.id,
+            serviceIndex: 1,
+            serviceVersion: 1,
+            commandName: 'commitPromotion',
+            contractVersion: 1,
+            payload: command.payload,
+            kind: 'actor',
+            actorName: 'system',
+            actorVersion: 1,
+            origin: 'recorded',
+            claims: null,
+            sessionName: null,
+            nodeId: null,
+            pushIndex: null,
+          },
+        ],
+        position: { lastIndex: 1 },
+        checkpoints: [
+          { source: quoteSource, ...quotePosition, destinationIndex: 1 },
+        ],
+        producers: [],
+      });
     });
   });
 

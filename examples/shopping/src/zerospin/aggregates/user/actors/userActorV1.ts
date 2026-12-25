@@ -30,13 +30,7 @@ export const userActorV1 = sdk.makeActor({
   authorize: ({ identity, aggregateId }) =>
     identity.userId === aggregateId
       ? Effect.void
-      : Effect.fail(
-          sdk.makeZerospinError({
-            code: 'user-aggregate-identity-mismatch',
-            message:
-              'The user aggregate must belong to the verified Clerk subject.',
-          }),
-        ),
+      : Effect.fail(new sdk.ActorAccessDenied()),
   contracts: {
     addToCart: addToCartV1,
     applyPromotion: applyPromotionV1,

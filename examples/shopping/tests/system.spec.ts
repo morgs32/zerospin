@@ -168,7 +168,7 @@ describe('Shopping cart', () => {
     [
       'verified subject',
       { claims: { ...claims, identity: { userId: 'user_other' } } },
-      'session-access-unavailable',
+      'session-access-revoked',
     ],
     ['addressed User', { claims: other }, mismatch],
     ['System-only contract', { definition: ungranted }, forbidden],
@@ -349,10 +349,13 @@ describe('Shopping checkout', () => {
         const exit = yield* Effect.exit(
           contract.evaluate({
             command: {
-              kind: 'actor',
-              actorName: 'system',
-              actorVersion: 1,
-              origin: 'system',
+              kind: 'continuation',
+              origin: 'external',
+              branch: 'onFailure',
+              externalOrigin: {
+                parentCommandId: 'cmd_checkout',
+                operationIndex: 4,
+              },
               id: 'cmd_stale_quote',
               ...user,
               commandName: contract.commandName,
@@ -479,8 +482,17 @@ describe('Shopping checkout', () => {
         { status: 'released' },
       ]);
 
-      yield* push({ ...checkout, ...positions[3], payload: purchase });
+      const checkoutSnapshot = yield* push({
+        ...checkout,
+        ...positions[3],
+        payload: purchase,
+      });
       yield* flush();
+      expect(checkoutSnapshot).toEqual({
+        cartId: 'crt_one',
+        purchaseId: 'pur_one',
+        items: [{ id: 'pit_one_one', productId: 'prd_one', quantity: 1 }],
+      });
       expect(yield* read).toMatchObject({
         purchases: [
           {
@@ -652,10 +664,10 @@ describe('Purchase quote binding', () => {
 
   const address = {
     ...user,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
-    origin: 'system',
+    kind: 'continuation',
+    origin: 'external',
+    branch: 'onSuccess',
+    externalOrigin: { parentCommandId: 'cmd_checkout', operationIndex: 4 },
     commandName: 'applyPurchaseQuote',
     contractVersion: 1,
   } as const;

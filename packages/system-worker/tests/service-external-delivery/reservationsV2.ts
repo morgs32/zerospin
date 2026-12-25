@@ -24,7 +24,6 @@ export const reservationsV2 = upgradeService({
 
   contracts: {
     requestReservationUsername: null,
-    rejectProbeObservation: null,
     completeReservationProbe: completeReservationProbeV2,
     recordPinnedProbe,
   },

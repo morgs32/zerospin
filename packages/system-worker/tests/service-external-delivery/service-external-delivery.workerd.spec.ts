@@ -1324,7 +1324,9 @@ it('interrupts only the HTTP wait while ServiceChain finishes the admitted desce
   }
 });
 
+// 1. Hold the original reply. 2. Compare outcomes. 3. Replay without the branch.
 it('waits through published descendants and returns the parent outcome when the grandchild refuses', async () => {
+  // 1. Allow publication and compaction before the foreground reply.
   const control = getRepoControl();
   await control.holdParentEvaluation(true);
   using fetch = vi
@@ -1353,11 +1355,19 @@ it('waits through published descendants and returns the parent outcome when the 
   const outcome = await foreground;
   expect(await control.getCompletedEvaluations()).toEqual([1, 2, 3]);
 
+  // 2. A refused grandchild cannot replace the original outcome.
   const parent = await readCommand(1);
   expect(parent?.outcome).toMatchObject({ result: { _tag: 'Success' } });
   expect(outcome).toEqual(parent?.outcome);
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(await readCommand(3)).toMatchObject({
+  const observation = await readCommand(2);
+  const child = await readCommand(3);
+  if (!observation || !child) expect.fail('Missing external continuation');
+  expect(child).toMatchObject({
+    kind: 'continuation',
+    origin: 'external',
+    branch: 'onSuccess',
+    externalOrigin: { parentCommandId: observation.id, operationIndex: 0 },
     commandName: 'rejectProbeObservation',
     payload: JSON.stringify({ reservationId: 'rsv_foreground_child' }),
     outcome: {
@@ -1367,6 +1377,29 @@ it('waits through published descendants and returns the parent outcome when the 
       },
     },
   });
+
+  // 3. V2 removed the emitting extension and its external branch. The recorded
+  // continuation still evaluates through the retained owner contract.
+  const rebuilt = await Effect.runPromise(
+    getServiceVersionChain({ key: { ...fixture, serviceVersion: 2 } }),
+  );
+  await runInDurableObject(source(), instance =>
+    Effect.runPromise(instance.replayCommandsFanout.drain()),
+  );
+  expect(await rebuilt.getEvaluatedCommand({ serviceIndex: 3 })).toMatchObject({
+    result: { _tag: 'Success', success: { ...child, operations: [] } },
+  });
+  expect(
+    await env.EXTERNAL_DELIVERY_V1_CONTROL.getReservationWorkRequests(),
+  ).toEqual(['rsv_foreground']);
+  expect(
+    await env.EXTERNAL_DELIVERY_V2_CONTROL.getReservationWorkRequests(),
+  ).toEqual([]);
+  expect(await readProviderCalls()).toEqual([
+    expect.stringMatching(/^provider\/rsv_foreground_child\/1\//),
+  ]);
+  expect(await readCommand(4)).toBeNull();
+  expect((await readCommand(1))?.outcome).toEqual(outcome);
 });
 
 it('admits a successful ordinary continuation for a recorded provider failure', async () => {

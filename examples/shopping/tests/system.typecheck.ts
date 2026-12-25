@@ -6,6 +6,7 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
+import { promotionSessionDefinition } from '../src/zerospin/promotionSessionDefinition.ts';
 import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import type { PromotionDecisionSchema } from '../src/zerospin/services/promotion/promotionDecision.ts';
 import type { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
@@ -31,6 +32,23 @@ export function agentReleaseInferenceExamples(api: ISystemApi) {
   const service = api.getServiceApi(system.services.promotion.releases[1]);
   // @ts-expect-error An Agent schedule does not grant System execution.
   service.actors.system().expireReservation(payload);
+}
+
+export function checkoutAuthority(api: ISystemApi) {
+  const promotion = api.getServiceApi(system.services.promotion.releases[1]);
+  const shopper = promotion.actors.shopper({
+    identity: { userId: 'user_one' },
+    claims: {},
+  });
+  expectTypeOf<keyof typeof shopper>().toBeNever();
+  expectTypeOf<keyof typeof promotionSessionDefinition.contracts>().toBeNever();
+  const user = api.getAggregateApi(
+    system.aggregates.user.releases[3],
+    'user_one',
+  );
+  const systemActor = user.actors.system();
+  expectTypeOf(systemActor).not.toHaveProperty('applyPromotionCommitment');
+  expectTypeOf(systemActor).not.toHaveProperty('applyPaymentObservation');
 }
 
 export const systemHarnessExamples = Effect.gen(function* () {

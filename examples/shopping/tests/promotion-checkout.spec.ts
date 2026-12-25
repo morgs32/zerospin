@@ -258,14 +258,6 @@ describe('Promotion checkout', () => {
       }),
   );
 
-  const origin = {
-    ...user,
-    kind: 'actor',
-    actorName: 'system',
-    actorVersion: 1,
-    origin: 'system',
-    contractVersion: 1,
-  } as const;
   const committed = { ...purchase, aggregateId: 'user_one', committed: true };
   const release = [
     {
@@ -309,8 +301,18 @@ describe('Promotion checkout', () => {
       const { readDb } = yield* openCheckout({ subtotal: 2001, ...change });
       const { operations } = yield* applyPromotionCommitment.evaluate({
         command: {
-          ...origin,
+          ...user,
           id: 'cmd_commit',
+          kind: 'continuation',
+          origin: 'command',
+          branch: 'onSuccess',
+          sourceIndex: 4,
+          operationIndex: 2,
+          declaration: {
+            commandName: 'applyPurchaseQuote',
+            operationKey: 'commitPromotion',
+          },
+          contractVersion: 1,
           commandName: 'applyPromotionCommitment',
           payload: { ...committed, ...payload },
         },
@@ -327,6 +329,36 @@ describe('Promotion checkout', () => {
     providerTotal: 1001,
   };
   it.effect.each([
+    { commandName: 'applyPromotionCommitment', payload: committed },
+    { commandName: 'applyPaymentObservation', payload: observation },
+  ] as const)('rejects direct system invocation of $commandName', input =>
+    Effect.gen(function* () {
+      const { push, flush, read, pay } = yield* checkoutHarness;
+      const before = yield* read;
+      const refused = yield* Effect.exit(
+        push({
+          ...user,
+          ...input,
+          id: 'cmd_direct',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 1,
+          origin: 'system',
+          contractVersion: 1,
+        }),
+      );
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'system-harness-command-forbidden' },
+      });
+      yield* flush();
+      expect(yield* read).toEqual(before);
+      expect(pay).not.toHaveBeenCalled();
+    }),
+  );
+
+  const mismatchedEvidence =
+    'The provider evidence does not match the payment request.';
+  it.effect.each([
     { name: 'purchase cart', change: { purchaseCartId: 'crt_other' } },
     { name: 'superseded checkout', change: { checkoutPurchaseId: null } },
     { name: 'settled purchase', change: { paymentState: 'paid' } },
@@ -337,8 +369,16 @@ describe('Promotion checkout', () => {
       change: { total: -1 },
       evidence: { total: -1, providerTotal: -1 },
     },
-    { name: 'provider key', evidence: { providerKey: wrongKey } },
-    { name: 'provider total', evidence: { providerTotal: 1000 } },
+    {
+      name: 'provider key',
+      message: mismatchedEvidence,
+      evidence: { providerKey: wrongKey },
+    },
+    {
+      name: 'provider total',
+      message: mismatchedEvidence,
+      evidence: { providerTotal: 1000 },
+    },
     { name: 'missing cart line', hasCartLine: false },
     { name: 'line ID', line: { id: 'pit_other' } },
     { name: 'Product', line: { productId: 'prd_other' } },
@@ -352,6 +392,8 @@ describe('Promotion checkout', () => {
           evidence: {},
           line: {},
           hasCartLine: true,
+          message:
+            'Payment evidence no longer matches its current pending checkout.',
           ...row,
         };
         const { db, config, readDb } = yield* openCheckout({
@@ -384,8 +426,16 @@ describe('Promotion checkout', () => {
         const failure = yield* Effect.exit(
           applyPaymentObservation.evaluate({
             command: {
-              ...origin,
+              ...user,
               id: 'cmd_payment',
+              kind: 'continuation',
+              origin: 'external',
+              branch: 'onSuccess',
+              externalOrigin: {
+                parentCommandId: 'cmd_commit',
+                operationIndex: 1,
+              },
+              contractVersion: 1,
               commandName: 'applyPaymentObservation',
               payload: { ...observation, ...setup.evidence },
             },
@@ -393,7 +443,10 @@ describe('Promotion checkout', () => {
           }),
         );
         expect(Exit.findErrorOption(failure)).toMatchObject({
-          value: { code: 'stale-provider-observation' },
+          value: {
+            code: 'stale-provider-observation',
+            message: setup.message,
+          },
         });
       }),
   );

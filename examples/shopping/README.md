@@ -57,7 +57,15 @@ and leaves the newer state intact.
 
 ## Promotion during checkout
 
-For a purchase with a selected reservation, `user` records a `commitPromotion` command to `promotion@1` alongside the validated quote. AggregateChain retries that same command ID if a delivery reply is lost. Both finalized execution outcomes continue through `applyPromotionCommitment`. A matching commitment can start payment, while execution failure refuses the matching preparing purchase and releases its reservation. A terminal admission refusal is logged separately and produces no checkout continuation. The read-only reservation status panel observes these changes independently. [Quote program](src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) · [Commitment continuation](src/zerospin/aggregates/user/contracts/applyPromotionCommitmentV1.ts) · [Command operation authoring guide](../../docs/content/guides/server-and-external-work.md#send-an-ordinary-command-to-another-release)
+The shopper stages `checkout` on their User Aggregate. Its outcome contains the frozen cart lines. The quote, commitment and payment each have their own outcome. The read-only `promotionSession` uses `shopper@1` to observe only reservations whose `aggregateId` matches its verified `userId`.
+
+1. With a valid quote and a selected reservation, `applyPurchaseQuote` records `commitPromotion` against `promotion@1`. Promotion's `system@1` grant supplies authority. If the delivery reply is lost, ServiceChain recovers the same command ID from the source position. With a valid quote and no reservation, `applyPurchaseQuote` requests payment directly.
+2. A finalized success or failure invokes the corresponding `applyPromotionCommitment` branch. A matching commitment starts payment. A failed commitment refuses the preparing purchase and releases its reservation. An admission refusal produces no continuation.
+3. A payment response invokes `applyPaymentObservation`. Its guard checks the provider key and total against the request. Its program checks the pending purchase and cart lines before settling and redeeming or releasing the reservation. A failed request invokes `markPaymentForReconciliation` instead.
+
+Only the declared branches may invoke these continuations. Even the User `system` Actor cannot call them directly.
+
+[Quote program](src/zerospin/aggregates/user/contracts/applyPurchaseQuoteV1.ts) · [Commitment continuation](src/zerospin/aggregates/user/contracts/applyPromotionCommitmentV1.ts) · [Command operation authoring guide](../../docs/content/guides/server-and-external-work.md#send-an-ordinary-command-to-another-release)
 
 ## Portless
 

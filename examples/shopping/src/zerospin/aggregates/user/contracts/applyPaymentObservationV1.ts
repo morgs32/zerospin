@@ -48,6 +48,19 @@ export const applyPaymentObservationV1 = sdk.makeContract({
       code: 'stale-provider-observation',
     }),
   },
+  guard: Effect.fn('applyPaymentObservationV1.guard')(function* ({
+    payload,
+    failures,
+  }) {
+    if (
+      payload.providerKey !== payload.key ||
+      payload.providerTotal !== payload.total
+    ) {
+      return yield* failures.staleObservation.make({
+        message: 'The provider evidence does not match the payment request.',
+      });
+    }
+  }),
   operations: {
     updatePurchase: purchaseV1.operations.update,
     deleteCartItem: cartItemV1.operations.delete,
@@ -79,9 +92,7 @@ export const applyPaymentObservationV1 = sdk.makeContract({
     if (
       !purchase ||
       !cart ||
-      !matchesPaymentCheckout({ aggregateId, payload, purchase, cart }) ||
-      payload.providerKey !== payload.key ||
-      payload.providerTotal !== payload.total
+      !matchesPaymentCheckout({ aggregateId, payload, purchase, cart })
     ) {
       return yield* failures.staleObservation.make({
         message:
