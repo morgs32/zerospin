@@ -10,8 +10,12 @@ import { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
+import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
+import { encodeError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Option from 'effect/Option';
 import { vi } from 'vitest';
 
 import { counterV1 } from './fixtures/recovery/counter.ts';
@@ -23,6 +27,16 @@ import {
   sessionId,
   withIds,
 } from './fixtures/recovery/counterPair.ts';
+import { createDraftV1 } from './fixtures/recovery/createDraftV1.ts';
+import { draftV1 } from './fixtures/recovery/draftV1.ts';
+import { editDraftV1 } from './fixtures/recovery/editDraftV1.ts';
+import {
+  cleanupDefect,
+  editWithDefectV1,
+} from './fixtures/recovery/editWithDefectV1.ts';
+import { mailboxSystemV1 } from './fixtures/recovery/mailboxSystemV1.ts';
+import { mailboxV1 } from './fixtures/recovery/mailboxV1.ts';
+import { openDraftReplica } from './fixtures/recovery/openDraftReplica.ts';
 
 const deletion = {
   upserted: [],
@@ -72,6 +86,169 @@ const replayed = [
 ];
 
 describe('Expected replay refusal preserves pending originals', () => {
+  /*
+   * 1. Predict both commands and try to deliver Alice's original to Bob.
+   * 2. Execute the create with the private folder relationship available.
+   * 3. Install the refusal while the edit is still local to Alice's tab.
+   */
+  it.effect(
+    'keeps the original offline edit when a wrong-owner draft is rejected',
+    () =>
+      Effect.gen(function* () {
+        const {
+          node,
+          replica,
+          installed,
+          staging,
+          staged,
+          readCommands,
+          readDrafts,
+        } = yield* openDraftReplica('alice');
+        // 1 — Only Alice can retain her original.
+        const created = yield* stageAggregateSessionCommandTx(replica.db, {
+          ...staging,
+          contractName: 'createDraft',
+          contract: createDraftV1,
+          payload: { folderId: 'fld_bob' },
+        });
+        const edit = yield* stageAggregateSessionCommandTx(replica.db, {
+          ...staging,
+          contractName: 'editDraft',
+          contract: editDraftV1,
+          payload: {
+            subject: ' Revised ',
+            link: new URL('https://mail.example/'),
+          },
+        });
+        const original = { subject: ' Revised ', editorId: 'alice' };
+        expect(readDrafts()).toMatchObject([
+          { folderId: 'fld_bob', subject: 'Revised' },
+        ]);
+        expect(JSON.parse(staged[1]!.payload)).toEqual({
+          ...original,
+          editedAt: new Date(0).toISOString(),
+          link: JSON.stringify('https://mail.example/'),
+        });
+        expect(edit.payload).toMatchObject(original);
+        expect(edit.payload.editedAt).toEqual(new Date(0));
+        expect(edit.payload.link?.href).toBe('https://mail.example/');
+        const pendingEdit = readCommands()[1]!;
+        expect(pendingEdit.sessionIndex).toBe(2);
+        expect(pendingEdit.inverseOperations).not.toBeNull();
+        const retained = yield* Effect.promise(() => node.accept(staged[0]!));
+        const other = yield* openDraftReplica('bob');
+        expect(
+          (yield* Effect.promise(() => node.snapshot())).resources,
+        ).toMatchObject([{ id: 'dft_one' }]);
+        expect(
+          (yield* Effect.promise(() => node.snapshot({ authoritative: true })))
+            .resources,
+        ).toEqual([]);
+        yield* Effect.promise(async () => {
+          const before = await other.node.snapshot();
+          await expect(other.node.accept(staged[0]!)).rejects.toMatchObject({
+            code: 'node-command-identity-mismatch',
+          });
+          expect(await other.node.snapshot()).toEqual(before);
+          expect(await other.node.nextPush()).toBeNull();
+        });
+
+        // 2 — The owner checks the private folder and rolls back the draft.
+        const system = makeSystem({
+          name: 'mail',
+          aggregates: { mailbox: { releases: { 1: mailboxV1 } } },
+        });
+        const harness = yield* makeSystemHarness({ system });
+        const { aggregateName, aggregateVersion, aggregateId } = created;
+        const address = { aggregateName, aggregateVersion, aggregateId };
+        yield* harness.push({
+          ...address,
+          id: 'cmd_folder',
+          kind: 'actor',
+          origin: 'system',
+          actorName: 'system',
+          actorVersion: 1,
+          commandName: 'createFolder',
+          contractVersion: 1,
+          payload: { id: 'fld_bob', ownerId: 'bob' },
+        });
+        // The folder consumes a position but is private to the owner.
+        yield* Effect.promise(() =>
+          node.receiveCommand({
+            id: 'cmd_folder',
+            commandName: 'createFolder',
+            aggregateIndex: 1,
+            failure: null,
+            dispositionChainHash: '1'.repeat(64),
+            delta: { upserted: [], deleted: [] },
+          }),
+        );
+        const {
+          sessionIndex: _position,
+          sessionId: _tab,
+          stagingOutcome: _prediction,
+          ...createInput
+        } = created;
+        const refused = yield* Effect.exit(
+          harness.push({
+            ...createInput,
+            id: 'cmd_create',
+            origin: 'session',
+            nodeId: retained.nodeId,
+            pushIndex: retained.pushIndex,
+          }),
+        );
+        const failure = yield* encodeError(
+          Option.getOrThrow(Exit.findErrorOption(refused)),
+        );
+        expect(failure.code).toBe('operation-row-not-found');
+        const drafts = yield* harness.systemApi.executeAggregateQuery({
+          ...address,
+          query: mailboxSystemV1.db.findMany(draftV1),
+        });
+        expect(drafts).toEqual([]);
+
+        // 3 — The edit guard now refuses without consuming its position.
+        yield* Effect.promise(() =>
+          node.receiveCommand({
+            id: 'cmd_create',
+            aggregateIndex: 2,
+            pushIndex: retained.pushIndex,
+            commandName: 'createDraft',
+            failure,
+            dispositionChainHash: '2'.repeat(64),
+            delta: { upserted: [], deleted: [] },
+          }),
+        );
+        const rejected = yield* Effect.promise(() =>
+          node.snapshot({ pendingCommands: staged }),
+        );
+        yield* installAggregateNodeView({
+          ...replica,
+          installed,
+          delivery: { ...rejected, _tag: 'Snapshot', generation: 0 },
+        });
+        expect(readDrafts()).toEqual([]);
+        const [create, pending] = readCommands();
+        expect(create).toMatchObject({ aggregateIndex: 2, pushIndex: 1 });
+        expect(JSON.parse(create!.failure!)).toEqual(failure);
+        expect(pending).toEqual({ ...pendingEdit, inverseOperations: null });
+        const refusedEdit = yield* Effect.exit(
+          stageAggregateSessionCommandTx(replica.db, {
+            ...staging,
+            contractName: 'editDraft',
+            contract: editDraftV1,
+            payload: { subject: 'Too late', link: null },
+          }),
+        );
+        expect(Exit.findErrorOption(refusedEdit)).toMatchObject({
+          value: { scope: 'contract', code: 'row-not-found' },
+        });
+        expect(staged).toHaveLength(2);
+        expect(readCommands()).toEqual([create, pending]);
+      }).pipe(withIds),
+  );
+
   /*
    * 1. Retain two local commands behind a peer's deletion and restoration.
    * 2. Restore the counter without repeating the allocation evidence.
@@ -155,6 +332,53 @@ describe('Expected replay refusal preserves pending originals', () => {
           inverseOperation: '{"attributes":{"amount":10}}',
         });
         expect(replay[1]?.inverseOperations).toMatchObject(resumedInverses);
+      }).pipe(withIds),
+  );
+
+  it.effect(
+    'keeps the installed view when a replay refusal also carries a defect',
+    () =>
+      Effect.gen(function* () {
+        const { replica, installed, initial, readReplica } =
+          yield* openServiceOrigin;
+        const local = {
+          ...replica,
+          definition: {
+            ...replica.definition,
+            contracts: { edit: editWithDefectV1 },
+          },
+        };
+        yield* stageServiceSessionCommandTx({
+          ...local,
+          contract: editWithDefectV1,
+          claims: initial.identity.claims,
+          payload: {},
+        });
+        const before = readReplica();
+        const refused = yield* Effect.exit(
+          installServiceNodeView({
+            ...local,
+            installed,
+            delivery: {
+              ...initial,
+              resources: [first],
+              nodeIndex: 1,
+              metadata: {
+                ...initial.metadata,
+                serviceIndex: 1,
+                dispositionChainHash: removeSecond.dispositionChainHash,
+              },
+            },
+          }),
+        );
+        if (Exit.isSuccess(refused)) {
+          throw new Error('A defect cannot retire a prediction');
+        }
+        expect(refused.cause.reasons).toMatchObject([
+          { _tag: 'Fail', error: { code: 'row-not-found' } },
+          { _tag: 'Die', defect: cleanupDefect },
+        ]);
+        expect(readReplica()).toEqual(before);
       }).pipe(withIds),
   );
 

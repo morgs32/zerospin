@@ -1,3 +1,4 @@
+import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import type {
   IContractRelease,
   IEncodedCommand,
@@ -5,7 +6,6 @@ import type {
 } from '@zerospin/core/contracts/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
-import { makeEffectSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 /** Validate an ordinary contract's submitted version and encoded payload. */
@@ -28,9 +28,10 @@ export const checkAdmission = makeFn('checkAdmission')(function* (props: {
       message: `Unknown submitted contract ${command.commandName}@${command.contractVersion}`,
     });
   }
-  return yield* Schema.decodeEffect(
-    Schema.fromJsonString(makeEffectSchema(submitted.payload)),
-  )(command.payload, { onExcessProperty: 'error' }).pipe(
+  return yield* Schema.decodeEffect(makeCommandPayloadCodec(submitted.payload))(
+    command.payload,
+    { onExcessProperty: 'error' },
+  ).pipe(
     mapParseError({
       code: 'decode-command-payload-failed',
       extra: {

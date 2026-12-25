@@ -1,8 +1,8 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
-import { makeEffectSchema } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { makeCommandPayloadCodec } from '../contracts/makeCommandPayloadCodec.ts';
 import type { IContractRelease } from '../contracts/types.ts';
 
 import type { INodeStream } from './types.ts';
@@ -25,9 +25,9 @@ export function assertNodeCommandPayload(
   // Schema.Struct({}) also accepts non-null primitives and undeclared fields.
   const payload =
     Object.keys(contract.payload).length === 0
-      ? Schema.Record(Schema.String, Schema.Never)
-      : makeEffectSchema(contract.payload);
-  Schema.decodeEffect(Schema.fromJsonString(payload))(command.payload, {
+      ? Schema.fromJsonString(Schema.Record(Schema.String, Schema.Never))
+      : makeCommandPayloadCodec(contract.payload);
+  Schema.decodeEffect(payload)(command.payload, {
     onExcessProperty: 'error',
   }).pipe(
     mapParseError({

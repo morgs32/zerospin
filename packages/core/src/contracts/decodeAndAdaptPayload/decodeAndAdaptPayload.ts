@@ -3,11 +3,11 @@ import {
   mapParseError,
   type IZerospinError,
 } from '@zerospin/error';
-import { makeEffectSchema } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IInferCommandPayload } from '../../models/types.ts';
+import { makeCommandPayloadCodec } from '../makeCommandPayloadCodec.ts';
 import type { IContractRelease } from '../types.ts';
 
 import { adaptPayload } from './adaptPayload/adaptPayload.ts';
@@ -42,8 +42,7 @@ export function decodeAndAdaptPayload(
 ) {
   return Effect.fn('contracts.decodeAndAdaptPayload')(function* () {
     const { commandName, version } = contract;
-    const payloadSchema = makeEffectSchema(contract.payload);
-    const payloadJsonSchema = Schema.fromJsonString(payloadSchema);
+    const payloadJsonSchema = makeCommandPayloadCodec(contract.payload);
     const { command } = props;
 
     if (command.commandName !== commandName) {

@@ -62,7 +62,7 @@ the same failure and side effects on that path. Keep distinct implementations,
 runtime wiring and timing windows that can fail independently. Count helpers
 and fixtures when judging whether the suite got smaller.
 
-- Use a [named input table](../packages/core/tests/node-view-recovery.spec.ts#L1143)
+- Use a [named input table](../packages/core/tests/node-view-recovery.spec.ts#L1319)
   for identical actions and expectations. The fresh-command cases change one
   bound field at a time. Each calls `node.accept(command)`, checks the exact
   refusal and compares command rows, metadata and resources. Exercise every

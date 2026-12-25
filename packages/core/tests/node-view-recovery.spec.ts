@@ -90,6 +90,9 @@ import {
   counterV1,
   models,
 } from './fixtures/recovery/counter.ts';
+import { createDraftV1 } from './fixtures/recovery/createDraftV1.ts';
+import { editDraftV1 } from './fixtures/recovery/editDraftV1.ts';
+import { openDraftReplica } from './fixtures/recovery/openDraftReplica.ts';
 import type { IRecoveryNode } from './fixtures/recovery/types.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 const rejectedIncrement = {
@@ -444,6 +447,158 @@ function readServiceReplica(db: ISqliteDrizzleDb) {
 }
 
 describe('Aggregate Session checkpoint recovery', () => {
+  /*
+   * 1. Deliver both offline originals before the create is refused.
+   * 2. Reopen with only the edit pending at its original position.
+   * 3. Replay on a newly visible draft and resolve the edit independently.
+   */
+  it.effect(
+    'reopens a rejected create with its dependent edit still at push 2',
+    () =>
+      Effect.gen(function* () {
+        const { node, openNode, replica, staging, staged } =
+          yield* openDraftReplica('alice');
+        yield* stageAggregateSessionCommandTx(replica.db, {
+          ...staging,
+          contractName: 'createDraft',
+          contract: createDraftV1,
+          payload: { folderId: 'fld_bob' },
+        });
+        yield* stageAggregateSessionCommandTx(replica.db, {
+          ...staging,
+          contractName: 'editDraft',
+          contract: editDraftV1,
+          payload: { subject: ' Offline ', link: null },
+        });
+        const create = staged[0]!;
+        const edit = staged[1]!;
+        // 1 — The Node owns both predictions when the first outcome arrives.
+        const first = yield* Effect.promise(() => node.accept(create));
+        // A local clock value could replay as a different instant on another device.
+        yield* Effect.promise(async () => {
+          const payload = {
+            ...JSON.parse(edit.payload),
+            editedAt: '2026-12-25T12:00:00',
+          };
+          await expect(
+            node.accept({ ...edit, payload: JSON.stringify(payload) }),
+          ).rejects.toMatchObject({
+            code: 'node-command-invalid',
+          });
+        });
+        const second = yield* Effect.promise(() => node.accept(edit));
+        expect(second).toMatchObject({
+          nodeId: first.nodeId,
+          sessionIndex: 2,
+          nodeIndex: 2,
+          pushIndex: 2,
+        });
+        expect(JSON.parse(edit.payload)).toEqual({
+          editorId: 'alice',
+          subject: ' Offline ',
+          editedAt: new Date(0).toISOString(),
+          link: null,
+        });
+        const failure = {
+          _tag: 'ZerospinError',
+          code: 'operation-row-not-found',
+          message: 'Cannot apply create operation on missing row "dft_one"',
+          status: null,
+          extra: { modelName: 'draft', resourceId: 'dft_one' },
+        } as const;
+        yield* Effect.promise(async () => {
+          expect((await node.snapshot()).resources).toMatchObject([
+            { subject: 'Offline' },
+          ]);
+          await node.receiveCommand({
+            id: assignedA,
+            commandName: 'createDraft',
+            aggregateIndex: 1,
+            pushIndex: 1,
+            failure,
+            dispositionChainHash: finalHash,
+            delta: { upserted: [], deleted: [] },
+          });
+          expect((await node.snapshot()).resources).toEqual([]);
+          await node.close();
+        });
+
+        // 2 — A cold rebuild keeps the edit even without a visible draft.
+        const reopened = yield* openNode;
+        yield* Effect.promise(async () => {
+          await reopened.initializeConnectedStorage(false);
+          const recovered = await reopened.snapshot({
+            pendingCommands: staged,
+          });
+          expect(recovered).toMatchObject({
+            resources: [],
+            pushIndex: 2,
+            outcomeIndex: 1,
+            commandCoverage: [
+              {
+                ...first,
+                resolution: { id: assignedA, aggregateIndex: 1, failure },
+              },
+              { ...second, resolution: null },
+            ],
+          });
+          expect(await reopened.nextPush()).toEqual({ ...edit, ...second });
+          expect(await reopened.accept(edit)).toEqual(second);
+
+          // 3 — A peer creates the draft before the edit resolves.
+          const draft = {
+            modelName: 'draft',
+            version: 1,
+            id: 'dft_one',
+            folderId: 'fld_alice',
+            subject: 'Online',
+            createdAt: new Date(0),
+            updatedAt: new Date(0),
+          };
+          await reopened.receiveCommand({
+            ...foreignFinal,
+            commandName: 'createDraft',
+            aggregateIndex: 2,
+            delta: { upserted: [draft], deleted: [] },
+          });
+          expect((await reopened.snapshot()).resources).toMatchObject([
+            { subject: 'Offline' },
+          ]);
+          expect(await reopened.nextPush()).toEqual({ ...edit, ...second });
+          const committed = {
+            ...draft,
+            subject: 'Offline',
+            updatedAt: new Date(3000),
+          };
+          await reopened.receiveCommand({
+            id: assignedB,
+            commandName: 'editDraft',
+            aggregateIndex: 3,
+            pushIndex: 2,
+            failure: null,
+            dispositionChainHash: '3'.repeat(64),
+            delta: { upserted: [committed], deleted: [] },
+          });
+          const resolved = await reopened.snapshot({ pendingCommands: [edit] });
+          expect(resolved.resources).toEqual([committed]);
+          expect(resolved.outcomeIndex).toBe(2);
+          expect(resolved.commandCoverage).toEqual([
+            {
+              ...second,
+              commandName: 'editDraft',
+              resolution: {
+                id: assignedB,
+                commandName: 'editDraft',
+                aggregateIndex: 3,
+                failure: null,
+              },
+            },
+          ]);
+          expect(await reopened.nextPush()).toBeNull();
+        });
+      }).pipe(withIds),
+  );
+
   const replicaSetup = Effect.gen(function* () {
     const db = yield* openReplica(models, aggregateSessionRepoDbConfig.tables);
     return { db, definition: aggregateDefinition, sessionId };
