@@ -68,7 +68,6 @@ export class GameReplayWriter extends AggregateVersionRepo {
           aggregateRelease: release,
           key,
           mode: 'original',
-          accessGranted: true,
         });
         return {
           commands,
