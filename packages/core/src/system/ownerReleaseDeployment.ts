@@ -6,7 +6,7 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
 /** AgentRepos persist the import attempt alongside each installation phase. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'committed-agent-repos-v2';
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-execution-access-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

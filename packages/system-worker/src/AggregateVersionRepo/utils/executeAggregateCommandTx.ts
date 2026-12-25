@@ -47,6 +47,7 @@ export const executeAggregateCommandTx = makeFn(
   executionAggregateRelease: Parameters<typeof resolveAggregateExecution>[1],
   mode: 'original' | 'replay',
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
+  originalActorClaims?: Readonly<Record<string, unknown>>,
 ) {
   const { command } = commandContext;
 
@@ -76,6 +77,7 @@ export const executeAggregateCommandTx = makeFn(
           command,
           executionAggregateRelease,
           preparedReplayPayload,
+          originalActorClaims,
         );
         executionContract = execution.executionContract;
         const evaluated = yield* evaluateAggregateCommand(
@@ -141,9 +143,7 @@ export const executeAggregateCommandTx = makeFn(
         const extensionOperations = yield* extension.evaluate({
           aggregateId: commandContext.command.aggregateId,
           commandId: execution.invocation.command.id,
-          kind: execution.invocation.command.kind,
           payload: execution.invocation.payload,
-          claims: execution.invocation.claims,
           db: makeContractReadDb({
             db: commandTx,
             models: executionAggregateRelease.models,

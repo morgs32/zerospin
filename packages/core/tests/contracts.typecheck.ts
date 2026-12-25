@@ -269,6 +269,12 @@ export function actorGrantExamples() {
     authorize: () => Effect.succeed({ unrelated: true }),
     guards: { post: () => Effect.void },
   });
+  upgradeActor({
+    from: member,
+    // @ts-expect-error Execution facts must be serializable even when no guard reads them.
+    authorize: () => Effect.succeed({ permissions: 1n }),
+    guards: { post: () => Effect.void },
+  });
   const readReceipt = makeContract({
     definition: defineAggregateContract('readReceipt'),
     version: 1,
@@ -929,14 +935,13 @@ export function commandOperationExamples() {
   makeCommandOperation({ destination: aggregate, contract: serviceContract });
   // @ts-expect-error Service destinations require Service contracts.
   makeCommandOperation({ destination: service, contract: aggregateContract });
-  const claimsContract = makeContract({
-    definition: defineServiceContract('claimsChild'),
+  makeContract({
+    definition: defineServiceContract('child'),
     version: 1,
+    // @ts-expect-error No ordinary contract overload accepts authentication claims.
     payload: {},
     claims: Schema.Struct({ userId: Schema.String }),
   });
-  // @ts-expect-error Recorded commands cannot supply Actor claims.
-  makeCommandOperation({ destination: service, contract: claimsContract });
   makeCommandOperation({
     destination: service,
     // @ts-expect-error External implementations cannot be command destinations.
@@ -1228,9 +1233,7 @@ export function agentContractExamples() {
     version: 1,
     resource,
     result: Schema.Struct({ released: Schema.Boolean }),
-    program: ({ aggregateId, payload, kind, claims }) => {
-      assert<Equals<typeof kind, 'agent'>>();
-      assert<Equals<typeof claims, null>>();
+    program: ({ aggregateId, payload }) => {
       assert<Equals<typeof aggregateId, string>>();
       assert<Equals<typeof payload.resourceId, `rsv_${string}`>>();
       return Effect.map(ReleasePolicy, released => ({ released }));

@@ -3,7 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { gameModel } from '../gameModel';
-import { claimsSchema, game, outcome } from '../gameV1';
+import { game, outcome } from '../gameV1';
 import { isValidMove } from '../isValidMove';
 
 import { playExternalOMoveDefinitionV1 } from './playExternalOMoveDefinitionV1';
@@ -18,7 +18,6 @@ export const playX = sdk.makeContract({
       fields: ['createdAt', 'updatedAt', 'board', 'computerMoveFailure'],
     },
   },
-  claims: claimsSchema,
   failures: {
     invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
   },
@@ -27,20 +26,11 @@ export const playX = sdk.makeContract({
     board: sdk.primitives.text(),
     square: sdk.primitives.integer(),
   },
-  guard: Effect.fn('playX.guard')(function* ({
-    failures,
-    payload,
-    claims,
-    db,
-  }) {
+  guard: Effect.fn('playX.guard')(function* ({ failures, payload, db }) {
     const current = yield* db.findFirst(game, {
       where: { id: { eq: payload.id } },
     });
-    if (
-      claims === null ||
-      claims.instanceId !== payload.id ||
-      !isValidMove(current?.board, payload, 'X')
-    ) {
+    if (!isValidMove(current?.board, payload, 'X')) {
       return yield* failures.invalidMove.make({ extra: null });
     }
   }),

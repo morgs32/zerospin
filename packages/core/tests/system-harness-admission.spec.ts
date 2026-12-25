@@ -29,7 +29,6 @@ describe('Service harness admission', () => {
   const orders = defineService({ name: 'orders' });
   const setup = Effect.gen(function* () {
     const commandIds: string[] = [];
-    const commandKinds: string[] = [];
     const readCommandId = makeContract({
       definition: defineServiceContract('readCommandId'),
       version: 1,
@@ -40,10 +39,16 @@ describe('Service harness admission', () => {
     const extension = makeServiceContractExtension(readCommandId, {
       models: {},
       operations: {},
-      program: ({ commandId, kind }) =>
+      program: input =>
         Effect.sync(() => {
-          commandIds.push(commandId);
-          commandKinds.push(kind);
+          expect(Object.keys(input).sort()).toEqual([
+            'commandId',
+            'db',
+            'failures',
+            'operations',
+            'payload',
+          ]);
+          commandIds.push(input.commandId);
         }),
     });
     const props = {
@@ -71,7 +76,7 @@ describe('Service harness admission', () => {
       layer: api => Layer.effectDiscard(Deferred.succeed(boundApi, api)),
     });
     const api = yield* Deferred.await(boundApi);
-    return { props, release, api, commandIds, commandKinds };
+    return { props, release, api, commandIds };
   });
   const input = { contractName: 'readCommandId', payload: {} } as const;
   it.effect('refuses a lookalike release before the extension runs', () =>
@@ -87,7 +92,7 @@ describe('Service harness admission', () => {
     'exposes distinct command IDs to concurrent Service extensions',
     () =>
       Effect.gen(function* () {
-        const { api, release, commandIds, commandKinds } = yield* setup;
+        const { api, release, commandIds } = yield* setup;
         const invocation = api.executeServiceCommand(release, input);
         const outcomes = yield* Effect.all([invocation, invocation], {
           concurrency: 2,
@@ -103,7 +108,6 @@ describe('Service harness admission', () => {
         );
         expect(commandIds).toEqual([id, id]);
         expect(new Set(commandIds).size).toBe(2);
-        expect(commandKinds).toEqual(['actor', 'actor']);
       }),
   );
 });
@@ -221,7 +225,7 @@ describe('Aggregate harness admission', () => {
       yield* Deferred.succeed(release, true);
       expect((yield* Fiber.join(pending)).result).toMatchObject({
         _tag: 'Failure',
-        failure: { code: 'session-access-revoked' },
+        failure: { code: 'actor-access-denied' },
       });
 
       expect(state.executions).toBe(0);

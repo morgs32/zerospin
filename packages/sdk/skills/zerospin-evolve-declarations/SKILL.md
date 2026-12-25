@@ -41,7 +41,7 @@ changing `system.ts`.
 3. For an existing ordinary contract, use `upgradeContract` with the exact previous declaration, a unique
    next version and only the changes. This is mandatory even when only operation
    descriptors change and the payload stays identical. Omitted
-   payload, claims, failures, result, guard and program inherit. Model and payload
+   payload, failures, result, guard and program inherit. Model and payload
    maps patch by key; operation maps replace supplied entries and retain others.
    Omitted `up` passes the decoded payload through with destination validation;
    supply it for a real transformation or custom error mapping. A stricter

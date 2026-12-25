@@ -2,28 +2,18 @@ import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
 import { gameModel } from '../gameModel';
-import { claimsSchema, game } from '../gameV1';
+import { game } from '../gameV1';
 
 export const createGame = sdk.makeContract({
   definition: sdk.defineAggregateContract('createGame'),
   version: 1,
   models: { game: { model: game, fields: [] } },
-  claims: claimsSchema,
   failures: {
     invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
   },
   payload: { id: sdk.modelId({ model: gameModel }) },
-  guard: Effect.fn('createGame.guard')(function* ({
-    failures,
-    payload,
-    claims,
-    db,
-  }) {
-    if (
-      claims === null ||
-      payload.id !== claims.instanceId ||
-      (yield* db.findFirst(game)) !== undefined
-    ) {
+  guard: Effect.fn('createGame.guard')(function* ({ failures, db }) {
+    if ((yield* db.findFirst(game)) !== undefined) {
       return yield* failures.invalidMove.make({ extra: null });
     }
   }),

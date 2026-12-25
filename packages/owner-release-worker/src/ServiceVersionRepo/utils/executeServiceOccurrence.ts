@@ -43,6 +43,7 @@ export const executeServiceOccurrence = makeFn(
   executionRelease: Parameters<typeof resolveServiceExecution>[1],
   mode: 'original' | 'replay',
   preparedReplayInput?: Parameters<typeof resolveServiceExecution>[2],
+  originalActorClaims?: Readonly<Record<string, unknown>>,
 ) {
   const { command } = occurrence;
 
@@ -72,6 +73,7 @@ export const executeServiceOccurrence = makeFn(
           command,
           executionRelease,
           preparedReplayInput,
+          originalActorClaims,
         );
         executionContract = execution.executionContract;
         const evaluated = yield* evaluateServiceCommand(
@@ -113,9 +115,7 @@ export const executeServiceOccurrence = makeFn(
           }
           const extensionOperations = yield* extension.evaluate({
             commandId: command.id,
-            kind: command.kind,
             payload: execution.invocation.payload,
-            claims: execution.invocation.claims,
             db: makeContractReadDb({
               db: commandTx,
               models: executionRelease.models,

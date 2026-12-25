@@ -48,7 +48,6 @@ export function validateDeclarationMetadata(system: ISystem): void {
       exposedModels: actor.db.models,
       contracts,
       selections: actor.selections,
-      claimsSchema: actor.authentication?.claimsSchema,
       identityBindings: actor.identityBindings,
     });
     mapValues(actor.guards, (_guard, commandName) => {
@@ -71,7 +70,6 @@ export function validateDeclarationMetadata(system: ISystem): void {
       grants: IAnyContracts,
       grantContext: string,
       external: boolean,
-      claims: boolean,
     ): void => {
       mapValues(grants, (contract, name) => {
         if (name !== contract.commandName) {
@@ -81,11 +79,10 @@ export function validateDeclarationMetadata(system: ISystem): void {
         }
         if (
           contract.agentResource !== undefined ||
-          (contract.external !== undefined) !== external ||
-          (!claims && contract.claims !== undefined)
+          (contract.external !== undefined) !== external
         ) {
           throw new Error(
-            `${grantContext} contract ${name} must be ${external ? 'external' : claims ? 'ordinary' : 'claims-free ordinary'}`,
+            `${grantContext} contract ${name} must be ${external ? 'external' : 'ordinary'}`,
           );
         }
         if (contracts[name] !== contract) {
@@ -93,13 +90,12 @@ export function validateDeclarationMetadata(system: ISystem): void {
         }
       });
     };
-    validateGrants(release.external, 'External grant', true, false);
+    validateGrants(release.external, 'External grant', true);
     mapValues(release.actors, (actor, name) =>
       validateGrants(
         { ...actor.contracts, ...actor.deprecated.contracts },
         `Actor ${name}`,
         false,
-        name !== 'system',
       ),
     );
     assertValidModels({ models, context });

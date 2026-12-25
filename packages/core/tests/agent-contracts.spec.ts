@@ -94,7 +94,6 @@ describe('Agent-only contracts', () => {
         const { readDb: db } = yield* openTestDb({ receipt: receiptV1 });
         const { result, operations } = yield* release.evaluate({
           command: serviceCommand,
-          claims: null,
           db,
         });
         expect(operations).toMatchObject([
@@ -121,7 +120,6 @@ describe('Agent-only contracts', () => {
       const exit = yield* Effect.exit(
         release.evaluate({
           command: { ...serviceCommand, payload },
-          claims: null,
           db,
         }),
       );
@@ -141,44 +139,34 @@ describe('Agent-only contracts', () => {
         actorVersion: 1,
         origin: 'system',
       },
-      claims: null,
     },
     {
       reason: 'claims-bearing Agent command',
       command: { ...serviceCommand, claims: {} },
-      claims: null,
     },
-    {
-      reason: 'claims-bearing Agent input',
-      command: serviceCommand,
-      claims: { userId: 'member' },
-    },
-  ] as const)(
-    'refuses a $reason before calling the program',
-    ({ command, claims }) =>
-      Effect.gen(function* () {
-        let calls = 0;
-        const release = makeContract({
-          definition: releaseService,
-          ...initial,
-          program: () =>
-            Effect.sync(() => {
-              calls++;
-            }),
-        });
-        const { readDb: db } = yield* openTestDb({});
-        const exit = yield* Effect.exit(
-          release.evaluate({
-            command,
-            claims,
-            db,
+  ] as const)('refuses a $reason before calling the program', ({ command }) =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const release = makeContract({
+        definition: releaseService,
+        ...initial,
+        program: () =>
+          Effect.sync(() => {
+            calls++;
           }),
-        );
-        expect(Exit.findErrorOption(exit)).toMatchObject({
-          value: { code: 'agent-contract-invocation-invalid' },
-        });
-        expect(calls).toBe(0);
-      }),
+      });
+      const { readDb: db } = yield* openTestDb({});
+      const exit = yield* Effect.exit(
+        release.evaluate({
+          command,
+          db,
+        }),
+      );
+      expect(Exit.findErrorOption(exit)).toMatchObject({
+        value: { code: 'agent-contract-invocation-invalid' },
+      });
+      expect(calls).toBe(0);
+    }),
   );
 
   it.effect('rejects claims before running a prepared Agent invocation', () =>
@@ -195,8 +183,7 @@ describe('Agent-only contracts', () => {
       const { readDb: db } = yield* openTestDb({});
       const invocation = yield* prepareServiceInvocation({
         contract,
-        command: serviceCommand,
-        claims: { userId: 'member' },
+        command: { ...serviceCommand, claims: { userId: 'member' } },
       });
       const exit = yield* evaluatePreparedContract(invocation, db).pipe(
         Effect.provideContext(Context.makeUnsafe<unknown>(new Map())),
@@ -240,7 +227,6 @@ describe('Agent-only contracts', () => {
       const { readDb: db } = yield* openTestDb({});
       const { result } = yield* expire.evaluate({
         command: aggregateCommand,
-        claims: null,
         db,
       });
       expect(yield* encodeContractResult(expire, result)).toEqual({
@@ -257,7 +243,6 @@ describe('Agent-only contracts', () => {
             ...aggregateCommand,
             payload: { ...admitted.payload, dueAt: 124 },
           },
-          claims: null,
           db,
         }),
       );
@@ -429,7 +414,6 @@ describe('Admitted Agent command replay', () => {
         const { readDb: db } = yield* openTestDb({});
         const { result } = yield* contract.evaluate({
           command,
-          claims: null,
           db,
         });
         expect(result).toEqual({ ...admitted.payload, evaluatedBy });
@@ -450,7 +434,6 @@ describe('Admitted Agent command replay', () => {
         const { readDb: db } = yield* openTestDb({});
         const { result } = yield* contract.evaluate({
           command,
-          claims: null,
           db,
         });
         expect(result).toEqual({ ...admitted.payload, evaluatedBy });
@@ -463,7 +446,6 @@ describe('Portable extension sources', () => {
     definition: releaseService,
     version: 1,
     payload: {},
-    claims: Schema.Struct({ userId: Schema.String }),
   });
   const owner = makeService({
     definition: defineService({ name: 'promotion' }),
@@ -487,7 +469,7 @@ describe('Portable extension sources', () => {
     onFailure: continuation,
   };
 
-  it('accepts an ordinary source with claims', () => {
+  it('accepts an ordinary source', () => {
     expect(Schema.is(ReleaseSpecSchema)(spec)).toBe(true);
   });
 
@@ -551,7 +533,7 @@ describe('Agent-only owner declarations', () => {
       versions: spec.services.promotion!.contractVersions.release!,
     },
   ])('preserves both resource declarations in $name', ({ versions }) => {
-    const expected = { agentResource: resource, claimsJsonSchema: null };
+    const expected = { agentResource: resource };
     expect(versions).toMatchObject({ 1: expected, 2: expected });
   });
 
@@ -594,7 +576,6 @@ describe('Agent-only owner declarations', () => {
   const continuation = { commandName: 'release', version: 1 };
   it.each([
     { key: 'payloadShape', value: {} },
-    { key: 'claimsJsonSchema', value: {} },
     {
       key: 'external',
       value: {

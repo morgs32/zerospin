@@ -2,7 +2,7 @@ import * as sdk from '@zerospin/sdk/browser';
 import * as Effect from 'effect/Effect';
 
 import { gameModel } from '../gameModel';
-import { claimsSchema, game } from '../gameV1';
+import { game } from '../gameV1';
 import { savedPositionModel } from '../savedPositionModel';
 import { savedPositionV1 } from '../savedPositionV1';
 
@@ -19,7 +19,6 @@ export const savePositionV1 = sdk.makeContract({
       fields: ['createdAt', 'updatedAt', 'gameId', 'content'],
     },
   },
-  claims: claimsSchema,
   failures: {
     gameUnavailable: sdk.ContractError.schema({ code: 'game-unavailable' }),
   },
@@ -27,12 +26,6 @@ export const savePositionV1 = sdk.makeContract({
     gameId: sdk.modelId({ model: gameModel }),
     positionId: sdk.modelId({ model: savedPositionModel }),
   },
-  guard: Effect.fn('savePositionV1.guard')(function* (props) {
-    const { claims, payload, failures } = props;
-    if (claims.instanceId !== payload.gameId) {
-      return yield* failures.gameUnavailable.make();
-    }
-  }),
   operations: { createSavedPosition: savedPositionV1.operations.create },
   program: Effect.fn('savePositionV1.program')(function* (props) {
     const { db, payload, failures, operations } = props;

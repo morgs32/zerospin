@@ -1,6 +1,5 @@
 import {
   makeZerospinError,
-  mapParseError,
   type IAnyError,
   type IFrameworkError,
   type IScopedError,
@@ -14,7 +13,6 @@ import {
   type IShape,
   type ITypeError,
 } from '@zerospin/shapes';
-import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
@@ -156,10 +154,7 @@ export function isOrdinaryContract<CONTRACT extends IContractRelease>(
 } {
   return isNonExternalContract(value) && value.agentResource === undefined;
 }
-/** System calls and continuations need a separate grant in addition to this check. */
-export function isClaimsFreeOrdinaryContract(value: IContractRelease) {
-  return isOrdinaryContract(value) && value.claims === undefined;
-}
+
 export function isExternalContract<C extends IContractRelease>(
   value: C,
 ): value is C & { readonly external: IExternalContractDefinition } {
@@ -211,16 +206,6 @@ const contractCallbacks = new WeakMap<
   }
 >();
 export const MakeReleasePropsSchema = Schema.Struct({
-  claims: Schema.optionalKey(
-    Schema.declare(
-      (
-        input: unknown,
-      ): input is Schema.Codec<
-        Readonly<Record<string, unknown>> | null,
-        unknown
-      > => Schema.isSchema(input),
-    ),
-  ),
   guard: Schema.optionalKey(GuardSchema),
   failures: Schema.optionalKey(FailuresSchema),
   models: Schema.optionalKey(Schema.Unknown),
@@ -302,10 +287,9 @@ const evaluationCommandSchema = Schema.Union([
 function agentInvocationError(
   contract: IContractRelease,
   command: IContractEvaluationRequest['command'],
-  claims: IContractInput['claims'] = null,
 ) {
   if (contract.agentResource === undefined) return;
-  if (command.kind === 'agent' && !('claims' in command) && claims === null) {
+  if (command.kind === 'agent' && !('claims' in command)) {
     return;
   }
   return makeZerospinError({
@@ -364,7 +348,7 @@ export function constructContractRelease(
 }
 
 const MakeAgentContractPropsSchema = Schema.Struct({
-  ...Struct.omit(MakeReleasePropsSchema.fields, ['payload', 'claims']),
+  ...Struct.omit(MakeReleasePropsSchema.fields, ['payload']),
   resource: ModelIdentitySchema,
 });
 
@@ -404,7 +388,6 @@ function finishContractDefinition(
     operations: inputOperations,
     failures: inputFailures,
     version,
-    claims,
     result,
     guard,
     program,
@@ -427,7 +410,6 @@ function finishContractDefinition(
     models,
     operations,
     operationsSchema,
-    ...(claims === undefined ? {} : { claims }),
     ...(result === undefined ? {} : { result }),
     ...(external === undefined ? {} : { external: { ...external } }),
   };
@@ -509,12 +491,7 @@ const UpgradeReleasePropsSchema = Schema.Struct({
 });
 
 const UpgradeAgentContractPropsSchema = Schema.Struct(
-  Struct.omit(UpgradeReleasePropsSchema.fields, [
-    'payload',
-    'claims',
-    'up',
-    'down',
-  ]),
+  Struct.omit(UpgradeReleasePropsSchema.fields, ['payload', 'up', 'down']),
 );
 
 function identityPayload(props: { payload: unknown }) {
@@ -659,7 +636,6 @@ function upgradeContract(
       ? defineAggregateContract(contract.commandName)
       : defineServiceContract(contract.commandName),
     {
-      ...(contract.claims === undefined ? {} : { claims: contract.claims }),
       ...(contract.result === undefined ? {} : { result: contract.result }),
       ...contractProps,
       agentResource: contract.agentResource,
@@ -701,7 +677,7 @@ export function constructExternalContract(
       (value: unknown): value is IContractRelease =>
         isContract(value) &&
         aggregate === isAggregateContract(value) &&
-        isClaimsFreeOrdinaryContract(value),
+        isOrdinaryContract(value),
     ),
     payload: Schema.declare((value: unknown) => typeof value === 'function'),
   });
@@ -735,8 +711,6 @@ export function constructExternalContract(
   );
 }
 
-const isolateInvocationCodec = <A, E>(program: Effect.Effect<A, E>) =>
-  program.pipe(Effect.updateContext<never, never>(() => Context.empty()));
 /** Validate decoded arguments without transport version adaptation or response decoding. */
 function validateEvaluationArguments(
   contract: IContractRelease,
@@ -750,7 +724,7 @@ function validateEvaluationArguments(
     if (command.commandName !== contract.commandName) {
       return yield* makeZerospinError('contract-command-name-mismatch');
     }
-    const invalid = agentInvocationError(contract, command, input.claims);
+    const invalid = agentInvocationError(contract, command);
     if (invalid !== undefined) return yield* invalid;
     const source = resolveContractVersion(contract, command.contractVersion);
     if (source === undefined) {
@@ -765,21 +739,7 @@ function validateEvaluationArguments(
       toVersion: contract.version,
       payload: command.payload,
     });
-    const claims =
-      contract.claims === undefined
-        ? (input.claims ?? null)
-        : yield* isolateInvocationCodec(
-            Schema.decodeUnknownEffect(Schema.toType(contract.claims))(
-              input.claims,
-              { onExcessProperty: 'error' },
-            ).pipe(
-              mapParseError({
-                code: 'contract-claims-invalid',
-                prefix: 'Invalid contract claims',
-              }),
-            ),
-          );
-    return { command, payload, claims, db: input.db };
+    return { payload, db: input.db };
   });
 }
 /** Direct evaluation has no enclosing command transaction to enforce synchronous completion. */
@@ -818,9 +778,7 @@ function aggregateEvaluator(
         contract,
         callbacks,
         input: {
-          kind: input.command.kind,
           payload: arguments_.payload,
-          claims: arguments_.claims,
           db: arguments_.db,
           aggregateId: input.command.aggregateId,
         },
@@ -843,9 +801,7 @@ function serviceEvaluator(
         contract,
         callbacks,
         input: {
-          kind: input.command.kind,
           payload: arguments_.payload,
-          claims: arguments_.claims,
           db: arguments_.db,
         },
       });
@@ -857,8 +813,8 @@ export function evaluatePreparedContract(
   invocation: IPreparedInvocation,
   db: IContractInput['db'],
 ) {
-  const { contract, command, claims } = invocation;
-  const invalid = agentInvocationError(contract, command, claims);
+  const { contract, command } = invocation;
+  const invalid = agentInvocationError(contract, command);
   if (invalid !== undefined) return Effect.fail(invalid);
   const callbacks = contractCallbacks.get(contract);
   if (callbacks === undefined) {
@@ -868,9 +824,7 @@ export function evaluatePreparedContract(
     contract,
     callbacks,
     input: {
-      kind: command.kind,
       payload: invocation.payload,
-      claims,
       ...(invocation.aggregateId === undefined
         ? {}
         : { aggregateId: invocation.aggregateId }),

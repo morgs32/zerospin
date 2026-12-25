@@ -1,11 +1,14 @@
+import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
+import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
+import { decodeAndValidateActorClaims } from '@zerospin/system-worker/ServiceVersionRepo/utils/decodeAndValidateActorClaims';
 import { env } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
@@ -43,7 +46,7 @@ type IReplaySubscriber = Effect.Success<
  * 1. Validate the addressed original.
  * 2. Recover an already committed result.
  * 3. Replay through the predecessor.
- * 4. Recheck progress and select the executing release.
+ * 4. Recheck progress, select the release and authorize a fresh original.
  * 5. Return the committed command or recover the racing result.
  */
 export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
@@ -77,7 +80,7 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     if (command.serviceVersion !== key.serviceVersion) {
       return yield* makeZerospinError('service-original-version-mismatch');
     }
-    if (command.outcome !== null) {
+    if (command.outcome !== null || command.actorAccess !== undefined) {
       return yield* makeZerospinError('service-original-delivery-invalid');
     }
     if (
@@ -111,11 +114,10 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
     // authority cannot fall back to a different build.
     const committed = yield* execution.withPermits(1)(
       Effect.gen(function* () {
-        if (
-          command.serviceIndex <=
-          readServiceMaterializationHead(db).serviceIndex
-        ) {
-          return;
+        const { serviceIndex } = readServiceMaterializationHead(db);
+        if (command.serviceIndex <= serviceIndex) return;
+        if (command.serviceIndex !== serviceIndex + 1) {
+          return yield* makeZerospinError('service-execution-gap');
         }
         let serviceRelease: IAnyServiceRelease;
         if (builds === undefined) {
@@ -153,8 +155,36 @@ export const executeCommand = Effect.fn('ServiceVersionRepo.executeCommand')(
           }
           serviceRelease = build;
         }
+        let row = command;
+        let originalActorClaims: Readonly<Record<string, unknown>> | undefined;
+        if ('claims' in command) {
+          const actor = serviceRelease.actors[command.actorName];
+          if (!actor || actor.version !== command.actorVersion) {
+            return yield* makeZerospinError('actor-version-unsupported');
+          }
+          originalActorClaims = yield* decodeAndValidateActorClaims(
+            command,
+            actor,
+          );
+          if (!originalActorClaims) {
+            return yield* makeZerospinError('admission-policy-invalid');
+          }
+          const actorAccess = yield* authorizeActor({
+            release: serviceRelease,
+            actor,
+            db,
+            facts: originalActorClaims,
+            readAggregateApi: readAggregateApi({
+              serviceName: key.serviceName,
+              serviceVersion: key.serviceVersion,
+              actorName: command.actorName,
+            }),
+          });
+          row = { ...command, actorAccess };
+        }
         return yield* materializeCommandTx(db, {
-          row: command,
+          originalActorClaims,
+          row,
           commitWithRecovery,
           serviceRelease,
           key,

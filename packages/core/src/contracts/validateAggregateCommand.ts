@@ -2,6 +2,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
@@ -19,6 +20,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
     db: Readonly<Pick<IDb, 'query'>>;
     aggregateId: string;
     payload: unknown;
+    actorAccess?: IActorAccess | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
     const {
@@ -29,6 +31,7 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       aggregateId,
       payload,
       claims,
+      actorAccess,
     } = props;
     if (actorName === undefined) return;
     const actor = aggregateRelease.actors[actorName];
@@ -57,7 +60,11 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
             aggregateId,
             payload,
             ...(actor.authentication
-              ? { identity, claims: claims?.claims }
+              ? {
+                  identity,
+                  claims: claims?.claims,
+                  ...guardAccess(actorAccess),
+                }
               : {}),
             failures: contract.failures,
           }) ?? Effect.void,

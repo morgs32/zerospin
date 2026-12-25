@@ -18,16 +18,6 @@ import type { IPreparedAggregateReplayPayload } from './utils/resolveAggregateEx
 import { restoreEvaluatedCommandTx } from './utils/restoreEvaluatedCommandTx.js';
 import { retainEvaluatedCommandTx } from './utils/retainEvaluatedCommandTx.js';
 
-export function wasSessionAccessRevoked(command: IAdmittedAggregateCommand) {
-  const result = command.outcome?.result;
-  return (
-    command.kind === 'actor' &&
-    result?._tag === 'Failure' &&
-    result.failure.scope === undefined &&
-    result.failure.code === 'session-access-revoked'
-  );
-}
-
 /**
  * AggregateVersionRepo commits resource writes, the materialization head and
  * the complete pending AggregateVersionChain publication in one transaction.
@@ -53,12 +43,13 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     } & (
       | {
           mode: 'original';
-          accessGranted?: boolean;
+          originalActorClaims?: Readonly<Record<string, unknown>> | undefined;
           retainedCommand?: never;
           preparedReplayPayload?: never;
         }
       | {
           mode: 'replay';
+          originalActorClaims?: never;
           retainedCommand: IEvaluatedAggregateCommand | null;
           preparedReplayPayload?: IPreparedAggregateReplayPayload | undefined;
         }
@@ -91,9 +82,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     const execution = denied
       ? {
           kind: 'failure' as const,
-          failure: yield* encodeError(
-            makeZerospinError('session-access-revoked'),
-          ),
+          failure: yield* encodeError(makeZerospinError('actor-access-denied')),
         }
       : yield* executeAggregateCommandTx(
           tx,
@@ -101,6 +90,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
           aggregateRelease,
           mode,
           preparedReplayPayload,
+          props.originalActorClaims,
         );
 
     // 3 — An advanced cursor without the complete evaluated command would
@@ -121,18 +111,10 @@ export function materializeCommandTx(
 ) {
   const { commitWithRecovery, ...materialization } = props;
   const { row, mode, aggregateRelease } = materialization;
-  if (
-    mode === 'original' &&
-    row.kind === 'actor' &&
-    row.origin === 'session' &&
-    materialization.accessGranted === undefined
-  ) {
+  if (mode === 'original' && 'claims' in row && !row.actorAccess) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));
   }
-  const denied =
-    mode === 'original'
-      ? materialization.accessGranted === false
-      : wasSessionAccessRevoked(row);
+  const denied = row.actorAccess?._tag === 'ActorAccessDenied';
   const program = commitWithRecovery(materialize(db, materialization, denied));
   if (
     denied ||

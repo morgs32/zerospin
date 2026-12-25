@@ -8,7 +8,6 @@ import {
   isNonExternalContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
-import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
@@ -43,6 +42,7 @@ export const resolveAggregateExecution = makeFn(
   >,
   executionAggregateRelease: IAnyAggregateRelease,
   preparedReplayPayload?: IPreparedAggregateReplayPayload,
+  originalActorClaims?: Readonly<Record<string, unknown>>,
 ) {
   const executionContract = findExecutionContract(
     executionAggregateRelease,
@@ -91,7 +91,6 @@ export const resolveAggregateExecution = makeFn(
         payload: preparedReplayPayload.adaptedPayload,
       },
     });
-    const claims = yield* prepareContractClaims(executionContract, actorClaims);
     return {
       executionContract,
       actorName,
@@ -100,7 +99,6 @@ export const resolveAggregateExecution = makeFn(
         contract: executionContract,
         command: { ...command, payload: preparedReplayPayload.sourcePayload },
         payload,
-        claims,
         aggregateId: command.aggregateId,
       },
     };
@@ -122,7 +120,9 @@ export const resolveAggregateExecution = makeFn(
           actorVersion: command.actorVersion,
         })
       : undefined;
-  const actorClaims = yield* decodeAndValidateActorClaims(command, actor);
+  const actorClaims =
+    originalActorClaims ??
+    (yield* decodeAndValidateActorClaims(command, actor));
   const validateSourceCommand = Effect.gen(function* () {
     if (
       !isAggregateContract(sourceContract) ||
@@ -145,7 +145,6 @@ export const resolveAggregateExecution = makeFn(
     yield* prepareAggregateInvocation({
       contract: sourceContract,
       command: { ...command, payload },
-      claims: actorClaims,
     });
   });
   const validateDownAdapterRefusal = (failure: unknown) =>
@@ -167,7 +166,6 @@ export const resolveAggregateExecution = makeFn(
   const invocation = yield* prepareAggregateInvocation({
     contract: executionContract,
     command: { ...command, payload: decodedPayload },
-    claims: actorClaims,
   }).pipe(Effect.tapError(validateDownAdapterRefusal));
   return { executionContract, actorName, actorClaims, invocation };
 });

@@ -12,9 +12,7 @@ export function findExecutionContract(
           command.commandName
         ]
       : executionAggregateRelease.contracts[command.commandName];
-  return contract !== undefined &&
-    isNonExternalContract(contract) &&
-    (command.kind === 'actor' || contract.claims === undefined)
+  return contract !== undefined && isNonExternalContract(contract)
     ? contract
     : undefined;
 }

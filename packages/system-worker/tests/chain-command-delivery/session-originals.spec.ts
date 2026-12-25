@@ -1,26 +1,15 @@
-import { expect, it } from '@effect/vitest';
-import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
-import { makeActor } from '@zerospin/core/actor/makeActor';
-import {
-  makeAggregate,
-  upgradeAggregate,
-} from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import type { IAggregateActorAuthorization } from '@zerospin/core/aggregateActor/types';
-import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { describe, expect, it } from '@effect/vitest';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
-import { makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { finalizeCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/finalizeCommand/finalizeCommand';
-import { makeSessionAccessCheck } from '@zerospin/owner-release-worker/AggregateVersionRepo/makeSessionAccessCheck';
 import { replayCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/replayCommands/replayCommand';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
+import * as TestClock from 'effect/testing/TestClock';
 import { afterAll, vi } from 'vitest';
 
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
@@ -29,246 +18,385 @@ import { readAdmittedAggregateCommand } from '../../src/AggregateChain/readAdmit
 import { readDeliverableAggregateCommand } from '../../src/AggregateChain/readDeliverableAggregateCommand.ts';
 import { readReplayPage } from '../../src/AggregateChain/readReplayPage.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
+import { advanceDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
+import { aggregateVersionArchiveDbConfig } from '../../src/AggregateVersionArchive/aggregateVersionArchiveDbConfig.ts';
+import { appendEvaluatedCommandsTx } from '../../src/AggregateVersionArchive/appendEvaluatedCommandsTx.ts';
+import { readLocalAggregateHistoryCommand } from '../../src/AggregateVersionChain/aggregateHistoryStorage.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { readAggregateMaterializationHead } from '../../src/AggregateVersionRepo/readAggregateMaterializationHead.ts';
 import { AggregateProjectionReposLive } from '../../src/repoServices/AggregateProjectionReposLive.ts';
-import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
-import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
+import { directory } from '../declarations/aggregates/directoryV1.ts';
+
+import { memberAccountV1 as first } from './memberAccountV1.ts';
+import { memberAccountV2 as second } from './memberAccountV2.ts';
+import { guardCalls, member } from './memberV1.ts';
+import { program } from './updateV1.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
 
-const check = vi.fn<IAggregateActorAuthorization>(() => Effect.void);
-const program = vi.fn(() => Effect.void);
-const update = makeContract({
-  definition: defineAggregateContract('update'),
-  version: 1,
-  payload: {},
-  program,
-});
-const member = makeActor({
-  definition: defineAggregateActor({ name: 'member' }),
-  version: 1,
-  db: viewerV1.db,
-  authentication: viewerV1.authentication,
-  selections: {},
-  session: { exposedModels: {} },
-  contracts: { update },
-  authorize: check,
-});
-const actors = { member };
-const first = makeAggregate({
-  definition: accountAggregate,
-  version: 1,
-  actors,
-});
-const second = upgradeAggregate({
-  version: 2,
-  actors,
-  rebuildFrom: first,
-});
 const system = makeSystem({
   name: 'session-originals',
-  aggregates: { account: { releases: { 1: first, 2: second } } },
+  aggregates: {
+    directory: { releases: { 1: directory } },
+    account: { releases: { 1: first, 2: second } },
+  },
   services: {},
 });
 
-const { managedRuntime } = makeConfig({ system });
-afterAll(() => managedRuntime.dispose());
+describe('Aggregate original execution', () => {
+  const { managedRuntime } = makeConfig({ system });
+  afterAll(() => managedRuntime.dispose());
 
-function rpcSuccess<A>(success: A) {
-  return {
-    result: { _tag: 'Success' as const, success },
-    telemetry: emptyTelemetryBatch(),
-  };
-}
+  function rpcSuccess<A>(success: A) {
+    return {
+      result: { _tag: 'Success' as const, success },
+      telemetry: emptyTelemetryBatch(),
+    };
+  }
 
-// 1. Block on an outage. 2. Recover a lost reply. 3. Deny the next original.
-// 4. Replay both outcomes on another release.
-it.effect(
-  'retries originals in order and skips access checks during committed recovery and replay',
-  () =>
-    Effect.gen(function* () {
-      const chain = yield* makeProvisionedInMemorySqljsDb({
-        dbConfig: aggregateChainDbConfig,
-      });
-      const key = {
-        systemId: 'sys_test',
-        aggregateName: 'account',
-        aggregateVersion: 1,
-        aggregateId: 'acc_test',
-      };
-      chain
-        .insert(aggregateChainDbConfig.schema.commandProgress)
-        .values({
-          singleton: 1,
+  // 1. Block on an outage. 2. Recover a lost reply. 3. Deny the next original.
+  // 4. Refuse a direct command in the guard. 5. Replay all three on another release.
+  it.effect(
+    'retries originals in order and skips access checks during committed recovery and replay',
+    () =>
+      Effect.gen(function* () {
+        guardCalls.length = 0;
+        const chain = yield* makeProvisionedInMemorySqljsDb({
+          dbConfig: aggregateChainDbConfig,
+        });
+        const key = {
+          systemId: 'sys_test',
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          aggregateId: 'acc_test',
+        };
+        chain
+          .insert(aggregateChainDbConfig.schema.commandProgress)
+          .values({
+            singleton: 1,
+            aggregateName: key.aggregateName,
+            admittedThroughIndex: 0,
+            finalizedThroughIndex: 0,
+            compactedThroughIndex: 0,
+          })
+          .run();
+        const binding = {
+          actorName: member.name,
+          nodeId: 'node_bob',
+          userId: 'bob',
+        };
+        const input = {
+          kind: 'actor',
+          aggregateId: key.aggregateId,
           aggregateName: key.aggregateName,
-          admittedThroughIndex: 0,
-          finalizedThroughIndex: 0,
-          compactedThroughIndex: 0,
-        })
-        .run();
-      const binding = {
-        actorName: member.name,
-        nodeId: 'node_bob',
-        userId: 'bob',
-      };
-      const [earlier, later] = chain.transaction(tx =>
-        [1, 2].map(pushIndex =>
-          Effect.runSync(
-            appendAggregateCommand(tx, {
-              kind: 'actor',
-              origin: 'session',
-              aggregateId: key.aggregateId,
-              aggregateName: key.aggregateName,
-              aggregateVersion: key.aggregateVersion,
-              actorName: binding.actorName,
-              actorVersion: 1,
-              nodeId: binding.nodeId,
-              claims: {
-                aggregateId: key.aggregateId,
-                identity: { userId: binding.userId },
-                claims: {},
-                identityBindings: {},
-                projection: {},
-              },
-              sessionName: 'web',
-              commandName: 'update',
-              contractVersion: 1,
-              payload: '{}',
-              pushIndex,
-            }),
-          ),
-        ),
-      );
-      const provisionRelease = makeProvisionedInMemorySqljsDb({
-        dbConfig: aggregateVersionRepoDbConfig,
-      });
-      const db = yield* provisionRelease;
-      const replayThrough = vi.fn(async (_index: number) =>
-        rpcSuccess(undefined),
-      );
-      Object.assign(env, {
-        AGGREGATE_VERSION_CHAIN: {
-          getByName: () => ({
-            getEvaluatedCommand: async () => rpcSuccess(null),
-          }),
-        },
-      });
-      const props = {
-        key,
-        db,
-        replayThrough,
-        checkSessionAccess: makeSessionAccessCheck({
-          db,
-          aggregateRelease: first,
-          aggregateId: key.aggregateId,
-        }),
-        execution: yield* Semaphore.make(1),
-        commitWithRecovery: <A, E, R>(tx: Effect.Effect<A, E, R>) => tx,
-      };
-      const pending = () =>
-        readAdmittedAggregateCommand(
-          readDeliverableAggregateCommand(chain)!,
-          key,
-        );
-      // 1. A failed check leaves the first original pending.
-      check.mockReturnValueOnce(
-        Effect.fail(makeZerospinError('session-access-revoked')),
-      );
-      const command = pending();
-      expect(command).toEqual({ ...earlier, outcome: null });
-      const attempt = finalizeCommand({ ...props, command });
-      expect(yield* Effect.exit(attempt)).toMatchObject({
-        _tag: 'Failure',
-        cause: {
-          reasons: [
-            { _tag: 'Fail', error: { code: 'session-access-unavailable' } },
-          ],
-        },
-      });
-      expect(replayThrough).toHaveBeenCalledBefore(check);
-      expect(check).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          aggregateId: key.aggregateId,
+          aggregateVersion: key.aggregateVersion,
+          actorName: binding.actorName,
+          actorVersion: 1,
+          commandName: 'update',
+          contractVersion: 1,
+          payload: '{}',
+        } as const;
+        const claims = {
           identity: { userId: binding.userId },
-        }),
-      );
-      expect(program).not.toHaveBeenCalled();
-      expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(0);
-      expect(pending()).toEqual(command);
-      const history = readReplayPage(chain, { afterIndex: 0 }, key);
-      expect(yield* history).toEqual({ rows: [], lastIndex: 0 });
-
-      // 2. Lose the committed reply before AggregateChain stores the outcome.
-      const committed = yield* attempt;
-      expect(committed.outcome.result._tag).toBe('Success');
-      check.mockReturnValue(Effect.fail(new ActorAccessDenied()));
-      const restart = {
-        ...props,
-        checkSessionAccess: makeSessionAccessCheck({
+          claims: {},
+          expiresAt: 5,
+        };
+        const session = {
+          ...input,
+          origin: 'session',
+          nodeId: binding.nodeId,
+          sessionName: 'web',
+          claims: {
+            ...claims,
+            aggregateId: key.aggregateId,
+            identityBindings: {},
+            projection: {},
+          },
+        } as const;
+        const [earlier, later, direct] = chain.transaction(
+          tx =>
+            [
+              Effect.runSync(
+                appendAggregateCommand(tx, { ...session, pushIndex: 1 }),
+              ),
+              Effect.runSync(
+                appendAggregateCommand(tx, { ...session, pushIndex: 2 }),
+              ),
+              Effect.runSync(
+                appendAggregateCommand(tx, {
+                  ...input,
+                  origin: 'direct',
+                  claims,
+                }),
+              ),
+            ] as const,
+        );
+        yield* TestClock.adjust(10);
+        const provisionRelease = makeProvisionedInMemorySqljsDb({
+          dbConfig: aggregateVersionRepoDbConfig,
+        });
+        const db = yield* provisionRelease;
+        const replayThrough = vi.fn(async (_index: number) =>
+          rpcSuccess(undefined),
+        );
+        let role = 'writer';
+        const readNamedAggregateApi = vi.fn(async () => rpcSuccess(role));
+        Object.assign(env, {
+          INSTANCE_ROUTER: { readNamedAggregateApi },
+          AGGREGATE_VERSION_CHAIN: {
+            getByName: () => ({
+              getEvaluatedCommand: async () => rpcSuccess(null),
+            }),
+          },
+        });
+        const props = {
+          key,
           db,
-          aggregateRelease: first,
-          aggregateId: key.aggregateId,
-        }),
-      };
-      const recovered = yield* finalizeCommand({
-        ...restart,
-        command: pending(),
-      });
-      expect(recovered).toEqual(committed);
-      expect(check).toHaveBeenCalledTimes(2);
-      expect(program).toHaveBeenCalledTimes(1);
-      recordOriginalCommandOutcomeTx(chain, [1], [recovered], key);
+          replayThrough,
+          execution: yield* Semaphore.make(1),
+          commitWithRecovery: <A, E, R>(tx: Effect.Effect<A, E, R>) => tx,
+        };
+        const pending = () =>
+          readAdmittedAggregateCommand(
+            readDeliverableAggregateCommand(chain)!,
+            key,
+          );
+        // 1. A failed check leaves the first original pending.
+        readNamedAggregateApi.mockRejectedValueOnce(
+          new Error('directory offline'),
+        );
+        const command = pending();
+        expect(command).toEqual({ ...earlier, outcome: null });
+        const attempt = finalizeCommand({ ...props, command });
+        expect(yield* Effect.exit(attempt)).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [
+              { _tag: 'Fail', error: { code: 'session-access-unavailable' } },
+            ],
+          },
+        });
+        expect(replayThrough).toHaveBeenCalledBefore(readNamedAggregateApi);
+        expect(readNamedAggregateApi).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            aggregateId: key.aggregateId,
+            aggregateVersion: 1,
+          }),
+          'role',
+          { userId: binding.userId },
+        );
+        expect(program).not.toHaveBeenCalled();
+        expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(0);
+        expect(pending()).toEqual(command);
+        const history = readReplayPage(chain, { afterIndex: 0 }, key);
+        expect(yield* history).toEqual({ rows: [], lastIndex: 0 });
 
-      // 3. Interrupt after authorization but before the next transaction commits.
-      const interrupted = yield* Effect.exit(
-        finalizeCommand({
+        // 2. Lose the committed reply before AggregateChain stores the outcome.
+        const committed = yield* finalizeCommand({
+          ...props,
+          command,
+          commitWithRecovery: <A, E, R>(tx: Effect.Effect<A, E, R>) =>
+            Effect.sync(() => {
+              role = 'removed';
+            }).pipe(Effect.andThen(tx)),
+        });
+        expect(committed.outcome.result._tag).toBe('Success');
+        expect(guardCalls).toEqual([
+          {
+            role: 'writer',
+            keys: [
+              'access',
+              'aggregateId',
+              'claims',
+              'db',
+              'failures',
+              'identity',
+              'payload',
+            ],
+          },
+        ]);
+        expect(committed.actorAccess).toEqual({
+          _tag: 'Authorized',
+          access: { role: 'writer' },
+        });
+        yield* TestClock.adjust(100);
+        const recovered = yield* finalizeCommand({
           ...props,
           command: pending(),
-          commitWithRecovery: () => Effect.interrupt,
-        }),
-      );
-      expect(interrupted._tag).toBe('Failure');
-      expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(1);
-      const denied = yield* finalizeCommand({ ...restart, command: pending() });
-      expect(denied).toMatchObject({
-        operations: [],
-        outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'session-access-revoked' },
-          },
-        },
-      });
-      expect(program).toHaveBeenCalledTimes(1);
-      recordOriginalCommandOutcomeTx(chain, [2], [denied], key);
-      expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
-      expect(check).toHaveBeenCalledTimes(4);
-      expect(replayThrough.mock.calls).toEqual([[0], [0], [1], [1]]);
-
-      // 4. Replay respects the recorded denial without a fresh check.
-      const { rows } = yield* history;
-      expect(rows.map(({ row }) => row)).toEqual([
-        { ...earlier, outcome: committed.outcome },
-        { ...later, outcome: denied.outcome },
-      ]);
-      const parallel = yield* provisionRelease;
-      for (const { row } of rows) {
-        yield* replayCommand({
-          ...props,
-          db: parallel,
-          key: { ...key, aggregateVersion: 2 },
-          command: row,
-          source: 'pull',
         });
+        expect(recovered).toEqual(committed);
+        expect(readNamedAggregateApi).toHaveBeenCalledTimes(2);
+        expect(program).toHaveBeenCalledTimes(1);
+        expect(() =>
+          recordOriginalCommandOutcomeTx(
+            chain,
+            [1],
+            [{ ...recovered, actorAccess: { _tag: 'ActorAccessDenied' } }],
+            key,
+          ),
+        ).toThrow('aggregate-original-output-invalid');
+        expect(pending()).toEqual(command);
+        recordOriginalCommandOutcomeTx(chain, [1], [recovered], key);
+        expect(() =>
+          recordOriginalCommandOutcomeTx(
+            chain,
+            [1],
+            [
+              {
+                ...recovered,
+                actorAccess: { _tag: 'Authorized', access: { role: 'reader' } },
+              },
+            ],
+            key,
+          ),
+        ).toThrow('aggregate-original-output-mismatch');
+
+        // 3. Interrupt after authorization but before the next transaction commits.
+        role = 'writer';
+        const interrupted = yield* Effect.exit(
+          finalizeCommand({
+            ...props,
+            command: pending(),
+            commitWithRecovery: () => Effect.interrupt,
+          }),
+        );
+        expect(interrupted._tag).toBe('Failure');
+        expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(1);
+        role = 'removed';
+        const denied = yield* finalizeCommand({ ...props, command: pending() });
+        expect(denied).toMatchObject({
+          actorAccess: { _tag: 'ActorAccessDenied' },
+          operations: [],
+          outcome: {
+            result: {
+              _tag: 'Failure',
+              failure: { code: 'actor-access-denied' },
+            },
+          },
+        });
+        expect(program).toHaveBeenCalledTimes(1);
+        recordOriginalCommandOutcomeTx(chain, [2], [denied], key);
+
+        expect(readNamedAggregateApi).toHaveBeenCalledTimes(4);
+        expect(replayThrough.mock.calls).toEqual([[0], [0], [1], [1]]);
+
+        // 4. A guard refusal still saves the facts used to evaluate the command.
+        role = 'reader';
+        const refused = yield* finalizeCommand({
+          ...props,
+          command: pending(),
+        });
+        expect(refused).toMatchObject({
+          actorAccess: { _tag: 'Authorized', access: { role: 'reader' } },
+          operations: [],
+          outcome: {
+            result: {
+              _tag: 'Failure',
+              failure: { code: 'aggregate-guard-failed' },
+            },
+          },
+          dispositionChainHash: advanceDispositionChainHash({
+            previousDispositionChainHash: denied.dispositionChainHash,
+            aggregateIndex: 3,
+            commandId: direct.id,
+            outcome: refused.outcome,
+          }),
+        });
+        recordOriginalCommandOutcomeTx(chain, [3], [refused], key);
+        expect(readDeliverableAggregateCommand(chain)).toBeUndefined();
+
+        // 5. Replay respects the recorded decision without a fresh check.
+        role = 'removed';
+        const { rows } = yield* history;
+        expect(rows.map(({ row }) => row)).toEqual([
+          {
+            ...earlier,
+            outcome: committed.outcome,
+            actorAccess: committed.actorAccess,
+          },
+          {
+            ...later,
+            outcome: denied.outcome,
+            actorAccess: denied.actorAccess,
+          },
+          {
+            ...direct,
+            outcome: refused.outcome,
+            actorAccess: refused.actorAccess,
+          },
+        ]);
+        const parallel = yield* provisionRelease;
+        for (const { row } of rows) {
+          yield* replayCommand({
+            ...props,
+            db: parallel,
+            key: { ...key, aggregateVersion: 2 },
+            command: row,
+            source: 'pull',
+          });
+          expect(program).toHaveBeenCalledTimes(2);
+        }
+        expect(readAggregateMaterializationHead(parallel).aggregateIndex).toBe(
+          3,
+        );
+        expect(readNamedAggregateApi).toHaveBeenCalledTimes(5);
+        // Once publication is acknowledged, recovery must use the immutable archive.
+        const archive = yield* makeProvisionedInMemorySqljsDb({
+          dbConfig: aggregateVersionArchiveDbConfig,
+        });
+        appendEvaluatedCommandsTx(archive, {
+          firstAggregateIndex: 1,
+          commands: [committed, denied, refused],
+        });
+        db.delete(
+          aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox,
+        ).run();
+        Object.assign(env, {
+          AGGREGATE_VERSION_CHAIN: {
+            getByName: () => ({
+              getEvaluatedCommand: async ({
+                aggregateIndex,
+              }: {
+                aggregateIndex: number;
+              }) =>
+                rpcSuccess(
+                  readLocalAggregateHistoryCommand(
+                    aggregateVersionArchiveDbConfig,
+                    archive,
+                    aggregateIndex,
+                  ),
+                ),
+            }),
+          },
+        });
+        expect(yield* finalizeCommand({ ...props, command })).toEqual(
+          committed,
+        );
+        expect(
+          yield* finalizeCommand({
+            ...props,
+            command: { ...later, outcome: null },
+          }),
+        ).toEqual(denied);
+        expect(
+          yield* finalizeCommand({
+            ...props,
+            command: { ...direct, outcome: null },
+          }),
+        ).toEqual(refused);
+        expect(readNamedAggregateApi).toHaveBeenCalledTimes(5);
         expect(program).toHaveBeenCalledTimes(2);
-      }
-      expect(readAggregateMaterializationHead(parallel).aggregateIndex).toBe(2);
-      expect(check).toHaveBeenCalledTimes(4);
-    }).pipe(
-      Effect.provide([
-        Layer.effectContext(managedRuntime.contextEffect),
-        AggregateProjectionReposLive,
-      ]),
-    ),
-);
+        expect(guardCalls.map(({ role }) => role)).toEqual([
+          'writer',
+          'reader',
+          'writer',
+          'reader',
+        ]);
+      }).pipe(
+        Effect.provide([
+          Layer.effectContext(managedRuntime.contextEffect),
+          AggregateProjectionReposLive,
+        ]),
+      ),
+  );
+});

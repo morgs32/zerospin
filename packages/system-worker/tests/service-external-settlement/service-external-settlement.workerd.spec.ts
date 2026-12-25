@@ -116,6 +116,7 @@ beforeEach(async () => {
   const { id, serviceIndex } = parent;
   evaluated = {
     ...original,
+    actorAccess: { _tag: 'Authorized', access: {} },
     id,
     serviceIndex,
     outcome,

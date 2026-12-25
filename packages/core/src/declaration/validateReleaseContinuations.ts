@@ -1,4 +1,4 @@
-import { isClaimsFreeOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
+import { isOrdinaryContract } from '../contracts/make/constructContractRelease.ts';
 import type { IOperationDefinitions } from '../contracts/operationDefinition.ts';
 import { getReleaseCommandOperations } from '../contracts/operationSchema.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';
@@ -50,10 +50,10 @@ export function validateReleaseContinuations(
     if (
       declaredContracts[name] !== contract ||
       release.contracts[name] !== contract ||
-      !isClaimsFreeOrdinaryContract(contract)
+      !isOrdinaryContract(contract)
     ) {
       throw new Error(
-        `Continuation ${name}@${contract.version} must be a claims-free ordinary contract explicitly registered in ${release.name}@${release.version}.contracts`,
+        `Continuation ${name}@${contract.version} must be a ordinary contract explicitly registered in ${release.name}@${release.version}.contracts`,
       );
     }
     if (

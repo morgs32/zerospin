@@ -214,9 +214,6 @@ export function checkActorSpec(
     ) {
       return 'Invalid Actor contract version';
     }
-    if (actor.name === 'system' && contract.claimsJsonSchema !== null) {
-      return 'System Actor grants must be claims-free';
-    }
     for (const model of [
       ...Object.keys(contract.models),
       ...contract.operations.flatMap(operation =>

@@ -69,9 +69,9 @@ export const createNote = makeContract({
 
 This example teaches the program shape. A production owner adds its actor and authorization rules; the [first-feature guide](/guides/build-first-feature) does that for the game.
 
-Grant ordinary contracts through `actors[name].contracts`. Authenticated Actors
-validate claims against the Actor's identity. System grants require claims-free
-contracts. External implementations belong only in the owner's `external` map.
+Grant ordinary contracts through `actors[name].contracts`. Keep verified
+identity and claims in the Actor's authorization policy and guards.
+External implementations belong only in the owner's `external` map.
 
 The owner combines explicit `contracts` entries with these grants and external
 implementations in its execution inventory. A name must resolve to one canonical
@@ -99,7 +99,7 @@ when replaying an admitted command.
 ## Version identity and historical decoding
 
 Each contract release owns complete immutable portable metadata: its name/version,
-singular payload shape, claims, failures, result, readable models, operations,
+singular payload shape, failures, result, readable models, operations,
 external response codecs and declared read dependencies. Runtime `previous`/`next` and executable callback
 bodies are not serialized. An upgrade changes the declaration; payload adapters
 validate the source and every intermediate decoded value during replay. Ordinary
@@ -130,12 +130,10 @@ without a per-command spec comparison.
 
 The program receives recording methods matching its named operation map. Calling one creates a lazy Effect; yielding it constructs, validates, snapshots and records one deferred description. Return only the domain result. The checked `contract.evaluate(input)` method runs its guard and program, validates the whole batch and result, and returns `{ operations, result }` without applying writes. The owning workflow encodes the result before applying the complete batch in its transaction. Ordinary contract guards, programs, and the capabilities they call must complete synchronously. If evaluation suspends, it fails with `program-must-be-synchronous` and the command's model changes roll back.
 
-Guards and programs receive both the original decoded `command` and the
-`payload` adapted to the executing contract. The original command retains its
-source `contractVersion` and its actual lifecycle shape: a session submission
-does not yet have the IDs assigned during admission. Narrow known source
-payloads with `Schema.is(contract.knownCommandSchema)(command)`; a future
-version unknown to this declaration has an unknown payload. Direct
+Guards and programs receive the adapted `payload`, scoped `db` and
+`failures`. Aggregates also receive `aggregateId`. Programs can record
+`operations`. Shared callbacks cannot inspect the command, its `kind` or
+the caller's claims. Direct
 `contract.evaluate` takes the command and derives the adapted payload; its
 caller-supplied input does not establish admission or authorization.
 
@@ -157,7 +155,7 @@ Every model operation definition exposes a bidirectional `.schema` codec and a `
 
 The contract's `guard` receives its declared models through a read-only database and may reject an invalid operation. Declare failures explicitly, for example `failures: { invalidMove: ContractError.schema({ code: 'invalid-move' }) }`, then fail with the supplied constructor: `yield* failures.invalidMove.make({ extra: null })`.
 
-Browser validation makes the interface responsive, but a browser claim or local row does not authorize a server write. Actor and aggregate guards enforce access and current authoritative domain state. A game move should validate the old board and turn; a cart mutation should validate the authenticated shopper's ownership. Read [actors and authorization](/handbook/actors-and-authorization).
+Browser validation makes the interface responsive, but a browser claim or local row does not authorize a server write. Actor guards enforce access against authoritative state. A game move should validate the old board and turn; a cart mutation should validate the authenticated shopper's ownership. Read [actors and authorization](/handbook/actors-and-authorization).
 
 ## Check shared writes before the extension
 
@@ -178,7 +176,8 @@ shared program at two points inside the business savepoint.
    writes. Changing a relationship can also hide untouched rows.
 
 Only then can a trusted extension run. It sees the shared writes and uses
-its own declared canonical fields and operations. For a repository transfer,
+its own declared canonical fields and operations. The extension keeps `commandId`
+and the complete payload. It receives no claims or delivery metadata. For a repository transfer,
 the Actor guard checks source administration and destination permission.
 The shared contract validates the visible repository. The extension moves
 ownership, and the [committed projection](/handbook/selected-views) removes
@@ -200,7 +199,7 @@ or dispatchable work. Replay, additional parallel releases and optimistic rebasi
 never produce fresh outbound work. The receiving Chain assigns an ordinary command ID on first admission. A retry uses the same source operation position and frozen input to recover that assignment.
 
 `makeCommandOperation({ destination: { service: ownerDefinition, version: 1 }, contract })`
-records an exact claims-free ordinary command in the same System. Aggregate
+records an exact ordinary command in the same System. Aggregate
 references use `{ aggregate: ownerDefinition, version: 1 }` and require an
 `aggregateId` when recording. Use the exact browser-safe owner definition retained
 by the release and exact completed contract object in that release's `actors.system.contracts`. Composition and original preparation verify that binding. Durable destination admission is separate from
@@ -211,8 +210,7 @@ Declare provider work with browser-safe `defineAggregateExternalContract` or
 and `.externalOperation`. The backend consumes the same object with
 `makeExternalContract({ definition, request, onSuccess, onFailure })`. Keep provider callbacks, credentials, Layers and recorded continuation
 models outside browser modules. Each emitted definition must resolve to its exact
-same-family implementation in the originating release's `external` map; Actor
-claims checks inspect that resolved implementation.
+same-family implementation in the originating release's `external` map.
 
 A recorded command runs with the destination System Actor’s selections and guards.
 The destination Chain records `kind: 'actor'`, `actorName: 'system'`, the granted

@@ -74,12 +74,9 @@ export function replayAggregateCommandTx(
     ) {
       return yield* makeZerospinError('pending-command-contract-missing');
     }
-    const claims =
-      'claimsSchema' in definition
-        ? yield* Schema.decodeUnknownEffect(definition.claimsSchema)(
-            inputClaims,
-          )
-        : undefined;
+    if ('claimsSchema' in definition) {
+      yield* Schema.decodeUnknownEffect(definition.claimsSchema)(inputClaims);
+    }
     const payload = yield* decodeAndAdaptPayload(contract, { command });
     const models = getAggregateSessionModels(definition);
     return yield* replayOptimisticCommandTx({
@@ -92,7 +89,6 @@ export function replayAggregateCommandTx(
           const invocation = yield* prepareAggregateInvocation({
             contract,
             command: { ...command, payload },
-            claims,
           });
           return yield* evaluatePreparedContract(
             invocation,

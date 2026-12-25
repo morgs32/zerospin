@@ -164,7 +164,6 @@ export function createNativeSystem(system: ISystem) {
   )) {
     if (
       contract.external !== undefined ||
-      contract.claims !== undefined ||
       getOperationLeaves(contract.operations).some(
         operation => !('model' in operation),
       )

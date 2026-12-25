@@ -173,7 +173,11 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly authorize?: {
     bivarianceHack(
       props: unknown,
-    ): Effect.Effect<unknown, IAnyError | ActorAccessDenied, unknown>;
+    ): Effect.Effect<
+      void | Schema.JsonObject,
+      IAnyError | ActorAccessDenied,
+      unknown
+    >;
   }['bivarianceHack'];
   readonly __authorizeRequirements?: unknown;
 };

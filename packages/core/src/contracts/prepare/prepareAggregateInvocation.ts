@@ -16,8 +16,6 @@ import type {
   IPreparedInvocation,
 } from '../types.ts';
 
-import { prepareContractClaims } from './prepareContractClaims.ts';
-
 /** Establish concrete aggregate input before entering checked evaluation. */
 export function prepareAggregateInvocation<
   C extends IAggregateContractRelease,
@@ -25,9 +23,8 @@ export function prepareAggregateInvocation<
 >(props: {
   contract: C & { readonly external?: undefined };
   command: COMMAND;
-  claims: Readonly<Record<string, unknown>> | null | undefined;
 }) {
-  const { contract, command, claims: inputClaims } = props;
+  const { contract, command } = props;
 
   return Effect.gen(function* () {
     assertSameCoreInstance({
@@ -60,12 +57,10 @@ export function prepareAggregateInvocation<
       toVersion: contract.version,
       payload: command.payload,
     });
-    const claims = yield* prepareContractClaims(contract, inputClaims);
     const invocation = {
       contract,
       command,
       payload,
-      claims,
       aggregateId: command.aggregateId,
     };
     return Schema.decodeUnknownSync(

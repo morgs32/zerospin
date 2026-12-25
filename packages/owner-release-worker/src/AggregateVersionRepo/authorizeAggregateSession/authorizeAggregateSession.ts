@@ -118,7 +118,7 @@ export const authorizeAggregateSession = Effect.fn(
     db,
     facts: claims,
   });
-  if (!decision.allowed) {
+  if (decision._tag === 'ActorAccessDenied') {
     return yield* makeZerospinError('session-access-revoked');
   }
   yield* requireUnexpired(claims);

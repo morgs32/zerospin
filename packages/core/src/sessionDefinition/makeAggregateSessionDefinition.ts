@@ -3,7 +3,6 @@ import * as Schema from 'effect/Schema';
 import * as SchemaAST from 'effect/SchemaAST';
 import { mapValues } from 'es-toolkit';
 
-import { assertClaimsRequirements } from '../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import { aggregateSessionClaims } from '../aggregateSession/sessionIdentityBindings.ts';
 import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 import { assertSameCoreInstance } from '../assertSameCoreInstance.ts';
@@ -247,9 +246,6 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     mapValues(decodedProps.contracts, (contract, name) => {
       // An identity Actor owns its private claims schema. Composition checks
       // the grant there, and staging decodes the authenticated policy claims.
-      if (customClaimsSchema && contract.claims !== undefined) {
-        assertClaimsRequirements(claimsSchema, contract.claims);
-      }
       if (name !== contract.commandName) {
         throw new Error(
           `Contract key ${name} must match ${contract.commandName}`,

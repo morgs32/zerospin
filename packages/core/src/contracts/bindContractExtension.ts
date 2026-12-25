@@ -29,7 +29,6 @@ import type {
   IContractOutput,
   IContractProgramInput,
   IContractRelease,
-  IInferContractClaims,
 } from './types.ts';
 
 export type IExtensionProgramProps<
@@ -48,7 +47,6 @@ export type IExtensionProgramProps<
         CONTRACT['payload'],
         IProjectedReadModels<MODELS>,
         CONTRACT['failures'],
-        IInferContractClaims<CONTRACT>,
         INPUT
       >,
       OPERATIONS
@@ -74,6 +72,7 @@ export function bindContractExtension<
     SERVICES
   >,
   spanName: string,
+  extensionIdentity: (input: INPUT) => INPUT,
 ) {
   const { operations, program } = props;
   const models: MODELS = props.models;
@@ -84,7 +83,6 @@ export function bindContractExtension<
   const evaluate = Effect.fn(spanName)(function* (
     input: INPUT & {
       payload: unknown;
-      claims: IInferContractClaims<CONTRACT>;
       db: IContractReadDb;
     },
   ) {
@@ -113,7 +111,7 @@ export function bindContractExtension<
     yield* runAuthoredCallback({
       program: Effect.suspend(() =>
         program({
-          ...input,
+          ...extensionIdentity(input),
           db: scopeContractReadDb(input.db, makeProjectedReadModels(models)),
           failures: source.failures,
           payload,

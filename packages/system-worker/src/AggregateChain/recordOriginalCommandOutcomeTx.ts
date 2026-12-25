@@ -1,4 +1,3 @@
-import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
@@ -9,6 +8,7 @@ import {
   EvaluatedAggregateCommandSchema,
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { validOriginalAccess } from '../commandProvenance.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
@@ -65,8 +65,13 @@ export function recordOriginalCommandOutcomeTx(
       throw makeZerospinError('aggregate-original-receipt-identity-mismatch');
     }
     const input = readAdmittedAggregateCommand(row, key);
-    const { outcome: originalOutcome, ...admittedInput } = input;
     const {
+      outcome: originalOutcome,
+      actorAccess: originalAccess,
+      ...admittedInput
+    } = input;
+    const {
+      actorAccess,
       outcome: _evaluatedOutcome,
       operations: _operations,
       dispositionChainHash: _dispositionChainHash,
@@ -79,7 +84,10 @@ export function recordOriginalCommandOutcomeTx(
     // 2 — Delivery may already have consumed pending work. Recreating it
     // on an equal outcome could dispatch the same operation twice.
     if (originalOutcome !== null) {
-      if (!isEqual(originalOutcome, command.outcome)) {
+      if (
+        !isEqual(originalOutcome, command.outcome) ||
+        !isEqual(originalAccess, actorAccess)
+      ) {
         throw makeZerospinError('aggregate-original-output-mismatch');
       }
       return;
@@ -90,6 +98,9 @@ export function recordOriginalCommandOutcomeTx(
 
     // 3 — A rejected command cannot emit work. Successful operations keep
     // their authored positions across model writes and deliveries.
+    if (!validOriginalAccess(command)) {
+      throw makeZerospinError('aggregate-original-output-invalid');
+    }
     if (
       command.payload === null &&
       (input.payloadFailure === undefined ||
@@ -117,11 +128,11 @@ export function recordOriginalCommandOutcomeTx(
 
     // 4 — Replay can see this outcome as soon as the transaction commits.
     // The command and external queues must then own every pending operation.
+    const fields = aggregateChainDbConfig.tables.commands.codec.fields;
     tx.update(commands)
       .set({
-        outcome: Schema.encodeSync(Schema.fromJsonString(CommandOutcomeSchema))(
-          command.outcome,
-        ),
+        actorAccess: Schema.encodeSync(fields.actorAccess)(actorAccess ?? null),
+        outcome: Schema.encodeSync(fields.outcome)(command.outcome),
       })
       .where(eq(commands.aggregateIndex, command.aggregateIndex))
       .run();

@@ -1,3 +1,4 @@
+import { authorizeActor } from '@zerospin/core/actor/authorizeActor';
 import { AggregateChainedCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
@@ -6,14 +7,15 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
+import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
+import { decodeAndValidateActorClaims } from '@zerospin/system-worker/AggregateVersionRepo/utils/decodeAndValidateActorClaims';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
-import type { makeSessionAccessCheck } from '../makeSessionAccessCheck.js';
 import { readEvaluatedCommand } from '../readEvaluatedCommand/readEvaluatedCommand.js';
 import type { replayCommand } from '../replayCommands/replayCommand.js';
 import type { replayCommandsFanoutSubscriber } from '../replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -48,20 +50,12 @@ export const finalizeCommand = Effect.fn(
     aggregateVersion: number;
   };
   command: IAdmittedAggregateCommand;
-  checkSessionAccess: ReturnType<typeof makeSessionAccessCheck>;
   execution: Semaphore.Semaphore;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   replayThrough(index: number): ReturnType<IReplaySubscriber['catchup']>;
 }) {
-  const {
-    db,
-    key,
-    command,
-    execution,
-    commitWithRecovery,
-    replayThrough,
-    checkSessionAccess,
-  } = props;
+  const { db, key, command, execution, commitWithRecovery, replayThrough } =
+    props;
 
   // 1 — Only this Aggregate instance and release may execute the pending input.
   if (
@@ -81,6 +75,7 @@ export const finalizeCommand = Effect.fn(
   }
   if (
     command.outcome !== null ||
+    command.actorAccess !== undefined ||
     (command.payload === null) !== (command.payloadFailure !== undefined) ||
     !Schema.is(Schema.toType(AggregateChainedCommandSchema))({
       ...command,
@@ -131,17 +126,37 @@ export const finalizeCommand = Effect.fn(
         key: key.aggregateVersion,
         recordKind: 'listed versions',
       });
-      let accessGranted = true;
-      if (command.kind === 'actor' && command.origin === 'session') {
-        accessGranted = yield* checkSessionAccess({
-          actorName: command.actorName,
-          origin: command.origin,
-          claims: command.claims,
+      let row = command;
+      let originalActorClaims: Readonly<Record<string, unknown>> | undefined;
+      if ('claims' in command) {
+        const actor = aggregateRelease.actors[command.actorName];
+        if (!actor || actor.version !== command.actorVersion) {
+          return yield* makeZerospinError('actor-version-unsupported');
+        }
+        originalActorClaims = yield* decodeAndValidateActorClaims(
+          command,
+          actor,
+        );
+        if (!originalActorClaims) {
+          return yield* makeZerospinError('admission-policy-invalid');
+        }
+        const actorAccess = yield* authorizeActor({
+          release: aggregateRelease,
+          actor,
+          db,
+          aggregateId: key.aggregateId,
+          facts: originalActorClaims,
+          readAggregateApi: readAggregateApi({
+            aggregateName: key.aggregateName,
+            aggregateVersion: key.aggregateVersion,
+            actorName: command.actorName,
+          }),
         });
+        row = { ...command, actorAccess };
       }
       return yield* materializeCommandTx(db, {
-        accessGranted,
-        row: command,
+        originalActorClaims,
+        row,
         commitWithRecovery,
         aggregateRelease,
         key,

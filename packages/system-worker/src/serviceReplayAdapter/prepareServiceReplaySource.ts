@@ -4,7 +4,6 @@ import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPa
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
-import { prepareContractClaims } from '@zerospin/core/contracts/prepare/prepareContractClaims';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
@@ -57,13 +56,11 @@ export function prepareServiceReplaySource(
       command.serviceVersion !== release.version ||
       contract === undefined ||
       !isNonExternalContract(contract) ||
-      (command.kind !== 'actor' && contract.claims !== undefined) ||
       contract.version !== command.contractVersion
     ) {
       return yield* makeZerospinError('service-replay-adapter-source-invalid');
     }
     const actorClaims = yield* decodeAndValidateActorClaims(command, actor);
-    yield* prepareContractClaims(contract, actorClaims);
     const sourcePayload = yield* decodeAndAdaptPayload(contract, { command });
     let adaptedPayload = command.payload;
     if (

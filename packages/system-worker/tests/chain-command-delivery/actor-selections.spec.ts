@@ -307,6 +307,7 @@ describe('Actor selections during command execution', () => {
           ...serviceExecution,
           row: {
             ...privateRead,
+            actorAccess: { _tag: 'Authorized', access: {} },
             outcome: null,
             serviceIndex: 1,
             payload: '{}',
@@ -459,6 +460,7 @@ describe('Actor selections during command execution', () => {
             ...aggregateExecution,
             row: {
               ...direct,
+              actorAccess: { _tag: 'Authorized', access: {} },
               outcome: null,
               ...aggregateAddress,
               id: `cmd_${index}`,
@@ -545,6 +547,7 @@ describe('Actor selections during command execution', () => {
             ...serviceExecution,
             row: {
               ...direct,
+              actorAccess: { _tag: 'Authorized', access: {} },
               outcome: null,
               ...serviceAddress,
               id: `cmd_${index}`,

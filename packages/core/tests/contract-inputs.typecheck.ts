@@ -12,10 +12,9 @@ import * as Effect from 'effect/Effect';
 import { assert, type Equals } from 'tsafe';
 
 // Only extensions see the admitted command ID. Only programs can record operations.
-type IGuardKeys = 'kind' | 'claims' | 'db' | 'failures' | 'payload';
+type IGuardKeys = 'db' | 'failures' | 'payload';
 type IProgramKeys = IGuardKeys | 'operations';
 type IExtensionKeys = IProgramKeys | 'commandId';
-type IKind = 'actor' | 'agent' | 'continuation';
 type IAggregateId = IAggregateCommand['aggregateId'];
 
 export function contractInputTypes() {
@@ -27,14 +26,12 @@ export function contractInputTypes() {
     guard: input => {
       assert<Equals<keyof typeof input, IGuardKeys | 'aggregateId'>>();
       assert<Equals<typeof input.aggregateId, IAggregateId>>();
-      assert<Equals<typeof input.kind, IKind>>();
       assert<Equals<typeof input.payload, { value: string }>>();
       return Effect.void;
     },
     program: input => {
       assert<Equals<keyof typeof input, IProgramKeys | 'aggregateId'>>();
       assert<Equals<typeof input.aggregateId, IAggregateId>>();
-      assert<Equals<typeof input.kind, IKind>>();
       assert<Equals<typeof input.payload, { value: string }>>();
       assert<Equals<typeof input.operations, {}>>();
       return Effect.void;
@@ -47,7 +44,6 @@ export function contractInputTypes() {
       assert<Equals<keyof typeof input, IExtensionKeys | 'aggregateId'>>();
       assert<Equals<typeof input.aggregateId, IAggregateId>>();
       assert<Equals<typeof input.commandId, IAggregateCommand['id']>>();
-      assert<Equals<typeof input.kind, IKind>>();
       assert<Equals<typeof input.payload, { readonly value: string }>>();
       assert<Equals<typeof input.operations, {}>>();
       return Effect.void;
@@ -60,13 +56,11 @@ export function contractInputTypes() {
     payload,
     guard: input => {
       assert<Equals<keyof typeof input, IGuardKeys>>();
-      assert<Equals<typeof input.kind, IKind>>();
       assert<Equals<typeof input.payload, { value: string }>>();
       return Effect.void;
     },
     program: input => {
       assert<Equals<keyof typeof input, IProgramKeys>>();
-      assert<Equals<typeof input.kind, IKind>>();
       assert<Equals<typeof input.payload, { value: string }>>();
       assert<Equals<typeof input.operations, {}>>();
       return Effect.void;
@@ -78,7 +72,6 @@ export function contractInputTypes() {
     program: input => {
       assert<Equals<keyof typeof input, IExtensionKeys>>();
       assert<Equals<typeof input.commandId, IServiceCommand['id']>>();
-      assert<Equals<typeof input.kind, IKind>>();
       assert<Equals<typeof input.payload, { readonly value: string }>>();
       assert<Equals<typeof input.operations, {}>>();
       return Effect.void;

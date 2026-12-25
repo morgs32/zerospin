@@ -28,7 +28,6 @@ export const evaluateContract = Effect.fn('evaluateContract')(
     contract: Pick<
       IContractRelease,
       | 'payload'
-      | 'claims'
       | 'failures'
       | 'commandName'
       | 'version'

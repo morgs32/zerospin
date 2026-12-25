@@ -315,7 +315,6 @@ describe('Promotion checkout', () => {
           payload: { ...committed, ...payload },
         },
         db: readDb,
-        claims: null,
       });
       expect(operations).toMatchObject(expected);
     }),
@@ -391,7 +390,6 @@ describe('Promotion checkout', () => {
               payload: { ...observation, ...setup.evidence },
             },
             db: readDb,
-            claims: null,
           }),
         );
         expect(Exit.findErrorOption(failure)).toMatchObject({

@@ -415,7 +415,6 @@ export class AggregateVersionRepo
       ): IOriginalCommandProgram =>
         finalizeCommandRows({
           rows,
-          checkSessionAccess: this.#checkSessionAccess,
           db: this.db,
           key: this.key,
           execution: this.#execution,

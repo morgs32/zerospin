@@ -2,6 +2,7 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
@@ -18,9 +19,18 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     contract: IServiceContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
     payload: unknown;
+    actorAccess?: IActorAccess | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
-    const { serviceRelease, actorName, contract, db, payload, claims } = props;
+    const {
+      serviceRelease,
+      actorName,
+      contract,
+      db,
+      payload,
+      claims,
+      actorAccess,
+    } = props;
     if (actorName === undefined) {
       return;
     }
@@ -47,7 +57,11 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
             }),
             payload,
             ...(actor.authentication
-              ? { identity, claims: claims?.claims }
+              ? {
+                  identity,
+                  claims: claims?.claims,
+                  ...guardAccess(actorAccess),
+                }
               : {}),
             failures: contract.failures,
           }) ?? Effect.void,

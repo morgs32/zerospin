@@ -787,7 +787,7 @@ describe('Service release declarations', () => {
         },
       }),
     ).toThrow(
-      'inventory@1.Hold@1 must reference its exact claims-free ordinary contract System grant',
+      'inventory@1.Hold@1 must reference its exact ordinary contract System grant',
     );
   });
 });
@@ -2110,7 +2110,7 @@ describe('Agent command schedules', () => {
         // @ts-expect-error A scheduled command is not a recorded System operation.
         contract: remove,
       }),
-    ).toThrow('Command operations require a claims-free ordinary contract');
+    ).toThrow('Command operations require a ordinary contract');
     const systemDb9 = makeQueryDbVersion({ models: folderModels });
     const release = makeAggregate({
       definition: account,
@@ -2132,7 +2132,7 @@ describe('Agent command schedules', () => {
         name: 'bad-grant',
         aggregates: { account: { releases: { 1: release } } },
       }),
-    ).toThrow('Actor system contract remove must be claims-free ordinary');
+    ).toThrow('Actor system contract remove must be ordinary');
   });
   it('requires the actual registered declarations even at matching versions', () => {
     const copy = makeModel({
@@ -2815,7 +2815,6 @@ describe('Contract read projections', () => {
       const shared = makeGuard({
         models: { entry: { model: entryV1, fields: ['slug'] } },
         payload: Schema.Struct({}),
-        claims: Schema.Null,
         program: ({ db }) =>
           Effect.gen(function* () {
             expect(yield* db.findFirst(entryV1)).toEqual({
@@ -2827,7 +2826,6 @@ describe('Contract read projections', () => {
       yield* shared({
         db: scopeContractReadDb(readDb, projected),
         payload: {},
-        claims: null,
       });
       const db = scopeContractReadDb(
         readDb,
@@ -2836,7 +2834,7 @@ describe('Contract read projections', () => {
         }),
       );
       // @ts-expect-error The calling contract lacks the guard's required slug field.
-      expect(() => shared({ db, payload: {}, claims: null })).toThrow(
+      expect(() => shared({ db, payload: {} })).toThrow(
         'Guard read field entry.slug is incompatible',
       );
     }),

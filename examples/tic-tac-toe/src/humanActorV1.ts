@@ -48,6 +48,10 @@ export const human = makeActor({
     }),
   },
   guards: {
+    createGame: ({ claims, payload }) =>
+      claims.instanceId !== payload.id
+        ? Effect.fail(makeZerospinError('invalid-move'))
+        : Effect.void,
     playX: ({ db, payload, claims }) =>
       Effect.gen(function* () {
         const current = yield* db.findFirst(game, {

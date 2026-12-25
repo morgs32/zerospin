@@ -118,7 +118,6 @@ describe('Shopping promotion reservations', () => {
         const { result, operations } =
           yield* promotionServiceReleaseV1.contracts.reservePromotion.evaluate({
             db: readDb,
-            claims: null,
             command: { ...reservePromotion, id: 'cmd_reserve', payload: hold },
           });
         expect(result).toMatchObject({

@@ -37,7 +37,7 @@ describe('Service contract outputs', () => {
         value: Schema.Tuple([Schema.Never]),
       });
       const command = { ...submission, commandName: 'invalidBatch' };
-      const input = { command, claims: null, db };
+      const input = { command, db };
       const error = yield* Effect.flip(contract.evaluate(input));
       expect(error).toMatchObject({
         code: 'contract-program-operation-invalid',
@@ -75,7 +75,7 @@ describe('Service contract outputs', () => {
       const { readDb: db } = yield* openTestDb({});
       const { contract, program } = readContract();
       const command = { ...submission, commandName: 'read', ...changed };
-      const input = { command, claims: null, db };
+      const input = { command, db };
       expect(yield* Effect.flip(contract.evaluate(input))).toMatchObject({
         code,
       });
@@ -97,7 +97,7 @@ describe('Service contract outputs', () => {
     Effect.gen(function* () {
       const { contract } = readContract();
       const command = { ...submission, commandName: 'read', ...changed };
-      const input = { command, contract, claims: null };
+      const input = { command, contract };
       expect(yield* Effect.flip(prepareServiceInvocation(input))).toMatchObject(
         { code },
       );
@@ -139,7 +139,7 @@ describe('Service contract outputs', () => {
         program: ({ db }) => db.findFirstOrThrow(receiptV1).pipe(Effect.asVoid),
       });
       const command = { ...submission, commandName: 'requireReceipt' };
-      const input = { command, claims: null, db: readDb };
+      const input = { command, db: readDb };
       expect(yield* Effect.flip(requireReceipt.evaluate(input))).toMatchObject({
         scope: 'contract',
         code: 'row-not-found',

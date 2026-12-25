@@ -8,10 +8,7 @@ import {
 } from '@zerospin/error';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import type { IAggregateReplayAdapterRequest } from '@zerospin/system-worker/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema';
-import {
-  materializeCommandTx,
-  wasSessionAccessRevoked,
-} from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
+import { materializeCommandTx } from '@zerospin/system-worker/AggregateVersionRepo/materializeCommandTx';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
 import { findExecutionContract } from '@zerospin/system-worker/AggregateVersionRepo/utils/findExecutionContract';
 import {
@@ -115,13 +112,13 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     });
 
     // 3 — Resolve missing source information or a down adapter before SQL.
-    // A revoked session or failed payload needs no authored program.
+    // A recorded Actor denial or failed payload needs no authored program.
     let preparedReplayPayload: IPreparedAggregateReplayPayload | undefined;
     if (
       prepareReplayPayload !== undefined &&
       retainedCommand === null &&
       command.payload !== null &&
-      !wasSessionAccessRevoked(command)
+      command.actorAccess?._tag !== 'ActorAccessDenied'
     ) {
       const receivingContract = findExecutionContract(
         aggregateRelease,

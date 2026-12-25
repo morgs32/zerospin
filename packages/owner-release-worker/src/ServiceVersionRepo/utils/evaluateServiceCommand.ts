@@ -26,6 +26,7 @@ export const evaluateServiceCommand = makeFn(
     db: tx,
     payload: invocation.payload,
     claims: actorClaims,
+    actorAccess: command.actorAccess,
   });
   const db =
     selection === undefined

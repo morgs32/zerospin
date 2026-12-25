@@ -1,4 +1,9 @@
 import {
+  ActorAccessSchema,
+  type IActorAccess,
+} from '@zerospin/core/actor/ActorAccessSchema';
+import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
+import {
   OperationDeclarationSchema,
   type CommandSchema,
 } from '@zerospin/core/contracts/CommandSchema';
@@ -11,6 +16,7 @@ export const commandProvenanceShape = {
   kind: primitives.enum({ values: ['actor', 'agent', 'continuation'] }),
   origin: primitives.text({ nullable: true }),
   actorName: primitives.text({ nullable: true }),
+  actorAccess: primitives.json({ schema: ActorAccessSchema, nullable: true }),
   actorVersion: primitives.integer({ nullable: true }),
   claims: primitives.json({
     schema: Schema.Record(Schema.String, Schema.Unknown),
@@ -37,6 +43,7 @@ export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
     'externalOrigin' in command ? command.externalOrigin : undefined;
   return {
     kind: command.kind,
+    actorAccess: null,
     origin: 'origin' in command ? command.origin : null,
     actorName: command.kind === 'actor' ? command.actorName : null,
     actorVersion: command.kind === 'actor' ? command.actorVersion : null,
@@ -58,12 +65,29 @@ export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
   };
 }
 
+// Only an authenticated original has a decision. A denial bypasses the entire program.
+export function validOriginalAccess(command: {
+  actorAccess?: IActorAccess;
+  outcome: ICommandOutcome;
+  operations: readonly unknown[];
+}) {
+  if (!('claims' in command)) return command.actorAccess === undefined;
+  if (!command.actorAccess) return false;
+  return (
+    command.actorAccess._tag === 'Authorized' ||
+    (command.outcome.result._tag === 'Failure' &&
+      command.outcome.result.failure.code === 'actor-access-denied' &&
+      command.operations.length === 0)
+  );
+}
+
 /** Keep every populated column so strict decoding rejects contradictory provenance. */
 export function commandInput(row: Readonly<Record<string, unknown>>) {
   const {
     parentCommandId,
     operationIndex,
     payload,
+    actorAccess: _actorAccess,
     outcome: _outcome,
     operations: _operations,
     dispositionChainHash: _hash,

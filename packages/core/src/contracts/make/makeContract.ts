@@ -59,10 +59,6 @@ export function makeContract<
   RESULT_SCHEMA extends Schema.Codec<unknown, unknown> | undefined = undefined,
   const MODELS extends IReadProjections = Record<never, never>,
   const FAILURE extends IFailures = Record<never, never>,
-  CLAIMS extends Schema.Codec<
-    Readonly<Record<string, unknown>> | null,
-    unknown
-  > = never,
   GUARD_REQUIREMENTS = never,
   const OPERATIONS extends IOperations<DEFINITION> = Record<never, never>,
   PROGRAM extends Effect.Effect<
@@ -74,17 +70,11 @@ export function makeContract<
 >(props: {
   definition: DEFINITION;
   resource?: never;
-  claims?: CLAIMS;
   guard?: (
     input: IContractInput<
       PAYLOAD,
       IProjectedReadModels<MODELS>,
       [FAILURE] extends [never] ? Record<never, never> : NoInfer<FAILURE>,
-      NoInfer<
-        [CLAIMS] extends [never]
-          ? Readonly<Record<string, unknown>> | null
-          : CLAIMS['Type']
-      >,
       IScope<DEFINITION>
     >,
   ) => Effect.Effect<
@@ -105,13 +95,9 @@ export function makeContract<
         PAYLOAD,
         IProjectedReadModels<MODELS>,
         [FAILURE] extends [never] ? Record<never, never> : NoInfer<FAILURE>,
-        [CLAIMS] extends [never]
-          ? Readonly<Record<string, unknown>> | null
-          : CLAIMS['Type'],
         IScope<DEFINITION>
       >,
-      NoInfer<OPERATIONS>,
-      PAYLOAD
+      NoInfer<OPERATIONS>
     >,
   ) => PROGRAM & NoInfer<IValidProgramOutput<PROGRAM, NoInfer<RESULT_SCHEMA>>>;
 }): IRelease<
@@ -127,16 +113,12 @@ export function makeContract<
     Effect.Services<PROGRAM> | GUARD_REQUIREMENTS,
     FAILURE,
     Record<VERSION, FAILURE>,
-    CLAIMS,
     GUARD_REQUIREMENTS,
     IScope<DEFINITION>,
     OPERATIONS,
     undefined
   > & { readonly external?: never }
-> &
-  ([CLAIMS] extends [never]
-    ? { readonly claims?: never }
-    : { readonly claims: CLAIMS });
+>;
 export function makeContract<
   const DEFINITION extends IContractDefinition,
   const RESOURCE extends IAgentResource,

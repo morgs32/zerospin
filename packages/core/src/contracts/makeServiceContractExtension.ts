@@ -66,6 +66,7 @@ export function makeServiceContractExtension<
     source,
     props,
     'serviceContractExtension.evaluate',
+    ({ commandId }) => ({ commandId }),
   );
   extensions.add(extension);
   return extension;
