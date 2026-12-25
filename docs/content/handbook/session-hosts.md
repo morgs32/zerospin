@@ -222,9 +222,23 @@ See [Standalone recovery options](/reference/browser#worker-entry-and-storage).
 
 ## Run an Aggregate session in a Native app
 
-Swift holds one directory lease over distinct Node and replica SQLite files.
-`makeNativeSession` validates the configuration and claims. Before a writable
-open, `preflightConnectedNativeStorage` checks both existing files. The
+Swift holds a lease on the storage directory. Pass `localAccountId`, the
+complete expected `identity` and a separate `aggregateId` to `makeNativeSession`
+along with the connection settings and credentials. On first open
+`AggregateAccessApi.openSession` verifies the identity. `AggregateSessionApi.createWebSocketTicket` returns the
+projection and protected field bindings.
+Omit protected fields when calling `stage`. The Session fills them from the
+verified identity before saving the command.
+
+The `native_sessions` SQLite file records the first public binding and the
+active pair of Node and replica files for each account, identity, address and
+Session definition. This lets an offline reopen reconstruct the original
+submission exactly. Credentials and renewal proofs stay in memory. Switching
+accounts or changing any identity field selects a separate pair and preserves
+the old queue.
+
+Before a writable open, `preflightConnectedNativeStorage` checks the shared
+Node tables, migration ledger, read baseline, selected models and replica. The
 fixed Connected replica must match its declared tables and indexes, including
 the lookups for selected model references. A file missing a required index
 or enforcing foreign keys on projected model references fails with
@@ -245,18 +259,25 @@ edit remains in the replica.
 Suspension and authentication loss detach the subscription, cancel retention
 waits and stop synchronization. Late deliveries from that attachment cannot
 publish. Resume verifies the same identity, reconciles the replica through a
-new subscription and resumes synchronization. Disposal drains pending callbacks
-and SQL before Swift releases storage.
+new subscription and resumes synchronization. A credential failure or outage
+preserves pending work. Confirmed access revocation retires that binding and
+its queue. The old files remain on disk, outside the active binding. A later
+grant requires a new producer and a fresh snapshot from
+`AggregateSessionApi.getSnapshot`. Disposal drains pending callbacks and SQL
+before Swift releases storage.
 
 The Connected Native `changed()` callback signals a change without sending
 resources. An application that calls `snapshot()` on each notification
 explicitly reads the entire replica each time. That cost is separate from
 installing incremental Node deliveries.
 
-For a Standalone Native session, `makeNativeStandaloneSession` settles the
-persistent journal before the first snapshot. `submit` stages, delivers and
-executes locally. It returns the matching final resolution and a committed
-snapshot together. A local staging refusal has no final resolution.
+Pass a local `identity` and separate `aggregateId` to `makeNativeStandaloneSession`.
+The Session fills protected fields from the local identity.
+The host settles the persistent journal before the first snapshot. `submit`
+stages, delivers and executes locally. It returns the matching final resolution
+and a committed snapshot together. A local staging refusal has no final
+resolution. Back up and restore the standalone Node and replica together after
+disposal. Reopen them with the same identity, address and definition.
 
 ## Execute and back up an installed iPhone System
 

@@ -1,5 +1,10 @@
 import { encodeStandaloneClaims } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
+import {
+  fixedAggregateNodeTables,
+  fixedAggregateNodeVersion,
+} from '@zerospin/core/AggregateNode/AggregateNodeStorage';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
+import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import {
@@ -8,14 +13,19 @@ import {
 } from '@zerospin/core/contracts/dispositionChainHash';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
+import { assertNodePayloadBinding } from '@zerospin/core/Node/assertNodeCommandPayload';
 import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
+import { validateNodeStorageSchema } from '@zerospin/core/Node/validateNodeStorageSchema';
 import { makeStandaloneContractReads } from '@zerospin/core/StandaloneNode/makeStandaloneContractReads';
 import { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import {
+  inspectNativeStorage,
+  preflightNativeReplica,
+} from './inspectNativeStorage.ts';
 import { makeNativeNodeDb } from './makeNativeNodeDb.ts';
 import { openNativeSqlite } from './openNativeSqlite.ts';
 
@@ -25,10 +35,14 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
 )(function* (props: {
   sessionDefinition: IAggregateSessionDefinition;
   aggregateId: string;
+  identity: Readonly<Record<string, unknown>>;
 }) {
-  const { sessionDefinition, aggregateId } = props;
+  const { sessionDefinition, aggregateId, identity } = props;
   const { claims, encoded } = encodeStandaloneClaims(sessionDefinition, {
     aggregateId,
+    identity,
+    identityBindings: sessionDefinition.identityBindings,
+    projection: {},
   });
   const { aggregateSessionLock: lock } =
     makeAggregateSessionSpec(sessionDefinition);
@@ -49,24 +63,45 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
     lock,
   };
   const key = yield* Effect.promise(() => sessionKey(definition.identity));
+  const models = sessionDefinition.models;
+  const resourcesConfig = makeResourceDbConfig({ models });
+  const replicaDbConfig = makeResourceDbConfig({
+    models,
+    otherTables: aggregateSessionRepoDbConfig.tables,
+  });
+  const hasNode = yield* Effect.promise(() =>
+    inspectNativeStorage('standalone_node', async (db, version) => {
+      if (version !== fixedAggregateNodeVersion) {
+        throw makeZerospinError('node-storage-reset-required');
+      }
+      await validateNodeStorageSchema(
+        db,
+        fixedAggregateNodeTables(resourcesConfig.definition.provisioning),
+      );
+    }),
+  );
+  const storageVersion = 11;
+  const hasReplica = yield* Effect.promise(() =>
+    preflightNativeReplica(key, replicaDbConfig.definition, storageVersion),
+  );
+  if (!hasNode && hasReplica) {
+    return yield* makeZerospinError('native-session-storage-reset-required');
+  }
   // The file name stays fixed so a changed binding meets the retained identity check.
   const client = yield* Effect.acquireRelease(
     Effect.sync(() => openNativeSqlite('standalone_node')),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
   );
   const db = makeNativeNodeDb(client);
-  const models = sessionDefinition.models;
-  const resources = makeSqliteDrizzle(client, makeResourceDbConfig({ models }));
+  const resources = makeSqliteDrizzle(client, resourcesConfig);
   const node = new StandaloneAggregateNode(db, definition, sessionDefinition, {
     storageKey: key,
     withContractReads: makeStandaloneContractReads({ resources, models }),
     validate: async command => {
-      const submitted = Schema.decodeUnknownSync(
-        sessionDefinition.claimsSchema,
-      )(command.claims);
-      if (!isEqual(submitted, claims)) {
+      if (!isEqual(command.claims, encoded)) {
         throw makeZerospinError('node-command-identity-mismatch');
       }
+      assertNodePayloadBinding(command, encoded, lock.identityBindings);
     },
   });
   yield* Effect.addFinalizer(() => Effect.promise(() => node.close()));
@@ -89,6 +124,9 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
   return {
     node,
     key,
+    fileKey: key,
+    replicaDbConfig,
+    storageVersion,
     claims,
     definition,
     nodeId: initial.metadata.nodeId,

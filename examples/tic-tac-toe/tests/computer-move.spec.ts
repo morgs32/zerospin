@@ -561,7 +561,12 @@ describe('Tic-Tac-Toe board and computer move', () => {
             definition: gameSessionDefinition,
             command,
             aggregateId: owner.aggregateId,
-            claims,
+            claims: {
+              aggregateId: owner.aggregateId,
+              identity: human.claims.identity,
+              projection: {},
+              identityBindings: gameSessionDefinition.identityBindings,
+            },
             stagedAt: stamp,
           });
         });

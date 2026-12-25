@@ -14,7 +14,12 @@ import type {
 import { assertValidModels } from '@zerospin/core/models/assertValidModels';
 import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { drainStandaloneCommands } from '@zerospin/core/StandaloneNode/drainStandaloneCommands';
-import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
+import {
+  makeZerospinError,
+  mapParseError,
+  type PublicFailureSchema,
+} from '@zerospin/error';
+import type { IInferDecodedRow } from '@zerospin/shapes';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -26,6 +31,7 @@ import { openPersistentAggregateReplica } from './openPersistentAggregateReplica
 
 const configurationSchema = Schema.Struct({
   aggregateId: Schema.NonEmptyString,
+  identity: Schema.Record(Schema.String, Schema.Unknown),
 });
 
 type IResolution = NonNullable<
@@ -59,7 +65,10 @@ export async function makeNativeStandaloneSession<
   const D extends IAnyAggregateSessionDefinition,
 >(props: {
   sessionDefinition: IStandaloneAggregateSessionDefinition<D>;
-  configuration: typeof configurationSchema.Type;
+  configuration: {
+    aggregateId: string;
+    identity: IInferDecodedRow<NoInfer<D['identity']>>;
+  };
   signal?: AbortSignal;
 }): Promise<INativeStandaloneSession> {
   const { signal: hostSignal } = props;
@@ -73,9 +82,14 @@ export async function makeNativeStandaloneSession<
     models: sessionDefinition.models,
     context: 'makeNativeStandaloneSession',
   });
-  const { aggregateId } = Schema.decodeUnknownSync(configurationSchema)(
-    props.configuration,
-    { onExcessProperty: 'error' },
+  const { aggregateId, identity } = Schema.decodeUnknownEffect(
+    configurationSchema,
+  )(props.configuration, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'session-identity-binding-invalid',
+      prefix: 'Invalid standalone configuration',
+    }),
+    Effect.runSync,
   );
   let runtime: ReturnType<typeof makeSessionLifecycle<unknown, never>>;
   const session = makeAggregateSession({
@@ -126,12 +140,12 @@ export async function makeNativeStandaloneSession<
         const owner = yield* openNativeStandaloneNodeOwner({
           sessionDefinition,
           aggregateId,
+          identity,
         });
         const { node, nodeId, definition, claims } = owner;
         const replica = yield* openPersistentAggregateReplica({
           sessionDefinition,
-          storageVersion: 11,
-          claims,
+          claims: definition.identity.claims,
           owner,
           signal,
         });

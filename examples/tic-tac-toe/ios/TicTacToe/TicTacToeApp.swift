@@ -117,7 +117,7 @@ struct Snapshot: Decodable {
         ?? "http://localhost:12003",
       "publishableKey": Bundle.main.object(forInfoDictionaryKey: "ZerospinPublishableKey")
         as? String ?? "pk_local", "aggregateId": gameAddress,
-      "claims": ["aggregateId": gameAddress, "instanceId": "gam_\(token)", "userId": guestId],
+      "localAccountId": guestId, "identity": ["userId": guestId],
       "credentials": ["guestCookie": cookie],
     ]
     let json = String(data: try JSONSerialization.data(withJSONObject: config), encoding: .utf8)!

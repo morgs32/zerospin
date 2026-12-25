@@ -72,7 +72,7 @@ export async function initialize(input: unknown) {
                 'Content-Type': 'application/json',
                 Cookie: '__Host-game-guest=' + guestCookie,
               },
-              body: JSON.stringify({ userId: configuration.claims.userId }),
+              body: JSON.stringify({ userId: configuration.identity.userId }),
             },
           );
           if (!response.ok) throw new Error('Unable to renew the game token.');

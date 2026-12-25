@@ -91,6 +91,33 @@ export function connectedReadDeclarations(
   );
 }
 
+/** Fixed hosts must check the decoder and projection before a writable open can rebuild a table. */
+export async function assertFixedConnectedReadTables(
+  db: SqliteRemoteDatabase,
+  tables: readonly ISqliteTableDefinition[],
+  models: IAnyModels,
+  projection: IProjection | undefined,
+) {
+  await validateNodeStorageSchema(db, [baselineDefinition, ...tables], {
+    allowOtherTables: true,
+  });
+  const [stored] = await db
+    .select({ declarations: readBaseline.declarations })
+    .from(readBaseline)
+    .where(eq(readBaseline.slot, 1));
+  if (!stored && projection === undefined) return;
+  const installed = Schema.decodeUnknownOption(
+    Schema.fromJsonString(ProjectedDeclarations),
+  )(stored?.declarations);
+  if (
+    installed._tag === 'None' ||
+    !isEqual(installed.value.projection, projection) ||
+    !isEqual(installed.value.tables, connectedReadDeclarations(tables, models))
+  ) {
+    throw makeZerospinError('node-storage-upgrade-schema-mismatch');
+  }
+}
+
 function requireReadSnapshot(nodeId: string) {
   return makeZerospinError({
     code: 'node-read-tables-snapshot-required',

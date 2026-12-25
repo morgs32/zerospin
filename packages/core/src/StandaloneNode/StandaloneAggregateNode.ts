@@ -380,12 +380,13 @@ export class StandaloneAggregateNode {
         const rows = await this.db.select().from(nodeTables.commands);
         for (const row of rows) {
           if (row.pushIndex !== null) {
-            readAggregateNodeCommand(
+            const original = readAggregateNodeCommand(
               row,
               metadata.nodeId,
               this.definition,
               true,
             );
+            await this.binding.validate(original);
           } else {
             readAggregateFinalCommand(row, metadata.nodeId);
           }

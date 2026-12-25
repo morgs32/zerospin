@@ -11,7 +11,6 @@ import { describe, expect, vi } from 'vitest';
 import { makeNativeSession } from '../src/makeNativeSession.ts';
 import { openAggregateNativeNodeOwner } from '../src/openAggregateNativeNodeOwner.ts';
 import { openPersistentAggregateReplica } from '../src/openPersistentAggregateReplica.ts';
-import { connectedNativeReplicaVersion } from '../src/preflightConnectedNativeStorage.ts';
 
 import {
   connectedSession,
@@ -26,7 +25,6 @@ const props = {
   onSynchronizationBlocked: vi.fn(),
   sessionDefinition: game.sessionDefinition,
   signal: new AbortController().signal,
-  storageVersion: connectedNativeReplicaVersion,
 } as const;
 const context = Context.makeUnsafe<unknown>(new Map());
 const local = {
@@ -36,35 +34,157 @@ const local = {
 const incompatibleReplica = 'native-session-storage-reset-required';
 
 describe('connected Native storage', () => {
-  it('refuses a configured Aggregate outside the claims before file or network access', async () => {
+  it('refuses undeclared identity fields before file or network access', async () => {
     const { opened, openSession } = await nativeFiles();
-    const configuration = { ...game.configuration, aggregateId: 'gam_other' };
+    const configuration = {
+      ...game.configuration,
+      identity: { ...game.configuration.identity, role: 'admin' },
+    };
     await expect(
       makeNativeSession({ ...game, configuration, changed: vi.fn() }),
-    ).rejects.toMatchObject({ code: 'session-aggregate-selection-mismatch' });
+    ).rejects.toMatchObject({ code: 'session-identity-binding-invalid' });
     expect(opened).not.toHaveBeenCalled();
     expect(openSession).not.toHaveBeenCalled();
   });
 
+  it('opens a genuinely empty binding database', async () => {
+    const native = await nativeFiles();
+    native.present.add('native_sessions');
+    vi.stubGlobal('navigator', { onLine: false });
+    const session = await makeNativeSession({ ...game, changed: vi.fn() });
+    try {
+      expect(session.snapshot()).toMatchObject({
+        initialized: true,
+        node: { pushIndex: 0 },
+      });
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  it('requires a verified ticket proof before opening any writable file', async () => {
+    const native = await nativeFiles();
+    native.openSession.mockReturnValueOnce({
+      createWebSocketTicket: async () => ({
+        link: null,
+        result: {
+          _tag: 'Success',
+          success: { ...native.snapshot, ticket: 'missing-proof' },
+        },
+      }),
+    });
+    await expect(
+      makeNativeSession({ ...game, changed: vi.fn() }),
+    ).rejects.toMatchObject({
+      code: 'session-identity-binding-invalid',
+    });
+    expect(native.opened).not.toHaveBeenCalled();
+    expect(native.getSnapshot).not.toHaveBeenCalled();
+  });
+
   it.each([
+    {
+      name: 'different identity',
+      claims: { identity: { userId: 'user_other' } },
+      code: 'session-claims-mismatch',
+    },
+    {
+      name: 'different projection',
+      claims: { projection: { userId: 'user_one' } },
+      code: 'node-authentication-identity-mismatch',
+    },
+    {
+      name: 'private policy claims',
+      claims: { claims: { role: 'admin' } },
+      code: 'session-identity-binding-invalid',
+    },
+  ])(
+    'rejects a snapshot with $name before installing a checkpoint',
+    async ({ claims, code }) => {
+      const native = await nativeFiles();
+      native.getSnapshot.mockResolvedValueOnce({
+        link: null,
+        result: {
+          _tag: 'Success',
+          success: {
+            ...native.snapshot,
+            claims: { ...inputs.claims, ...claims },
+          },
+        },
+      });
+      await expect(
+        makeNativeSession({ ...game, changed: vi.fn() }),
+      ).rejects.toMatchObject({ code });
+      expect(native.present.has('native_sessions')).toBe(false);
+      expect(native.present.has(native.replicaName)).toBe(false);
+      expect(
+        await native.node.values(
+          sql`SELECT aggregateIndex, dispositionChainHash FROM nodeMetadata`,
+        ),
+      ).toEqual([[null, null]]);
+    },
+  );
+
+  it.each([
+    {
+      name: 'missing producer for a retained replica',
+      replicaOnly: true,
+      file: 'replica',
+      fault: [],
+      failure: { code: incompatibleReplica },
+    },
+    {
+      name: 'missing verified binding for a checkpoint',
+      missingBinding: true,
+      file: 'node',
+      fault: [],
+      failure: { code: incompatibleReplica },
+    },
+    {
+      name: 'incompatible shared Node commands',
+      file: 'node',
+      fault: sql`DROP INDEX commands_original_id`,
+      failure: { code: 'node-storage-upgrade-schema-mismatch' },
+    },
+    {
+      name: 'incompatible Node game layout',
+      file: 'node',
+      fault: sql`ALTER TABLE game ADD COLUMN obsolete TEXT`,
+      failure: { code: 'node-storage-upgrade-schema-mismatch' },
+    },
+    {
+      name: 'changed Game materialization with unchanged columns',
+      file: 'node',
+      fault: sql`UPDATE nodeReadTableBaseline SET declarations = json_set(declarations, '$.tables.game', 'obsolete')`,
+      failure: { code: 'node-storage-upgrade-schema-mismatch' },
+    },
+    {
+      name: 'changed stored projection with current model declarations',
+      file: 'node',
+      fault: sql`UPDATE nodeReadTableBaseline SET declarations = json_set(declarations, '$.projection', json_object('userId', 'user_one'))`,
+      failure: { code: 'node-storage-upgrade-schema-mismatch' },
+    },
+    {
+      name: 'missing Node read baseline',
+      file: 'node',
+      fault: sql`DROP TABLE nodeReadTableBaseline`,
+      failure: { code: 'node-storage-upgrade-schema-mismatch' },
+    },
     {
       name: 'missing Node ledger',
       file: 'node',
-      inspected: ['nodeName'],
       fault: sql`DROP TABLE applied_migrations`,
       failure: { code: 'node-storage-upgrade-ledger-missing' },
     },
     {
       name: 'old Session without a Node file',
       replicaOnly: true,
-      inspected: ['replicaName'],
       file: 'replica',
       fault: sql`PRAGMA user_version = 11`,
       failure: { code: incompatibleReplica },
     },
     {
       name: 'missing savedPosition.gameId lookup',
-      inspected: ['nodeName', 'replicaName'],
       file: 'replica',
       fault: sql`DROP INDEX node_reference_savedPosition_gameId`,
       failure: {
@@ -74,7 +194,6 @@ describe('connected Native storage', () => {
     },
     {
       name: 'same-version replica enforcing savedPosition.gameId',
-      inspected: ['nodeName', 'replicaName'],
       file: 'replica',
       fault: [
         sql`DROP TABLE savedPosition`,
@@ -117,6 +236,7 @@ describe('connected Native storage', () => {
     if ('replicaOnly' in row) {
       native.present.delete(nodeName);
     }
+    if ('missingBinding' in row) native.present.delete('native_sessions');
     for (const statement of [row.fault].flat()) {
       await native[row.file].run(statement);
     }
@@ -134,11 +254,10 @@ describe('connected Native storage', () => {
     await expect(
       makeNativeSession({ ...game, changed: vi.fn() }),
     ).rejects.toMatchObject(row.failure);
-    if ('inspected' in row) {
-      expect(opened.mock.calls).toEqual(
-        row.inspected.map(file => [native[file], { readOnly: true }]),
-      );
-    }
+    expect(opened.mock.calls.length).toBeGreaterThan(0);
+    expect(opened.mock.calls.every(([, options]) => options?.readOnly)).toBe(
+      true,
+    );
     expect(openSession).not.toHaveBeenCalled();
     expect(await read()).toEqual(retained);
   });
@@ -157,11 +276,18 @@ describe('connected Native storage', () => {
         1,
         expect.objectContaining({ expectedClaims: inputs.claims }),
       );
+      expect(openSession).toHaveBeenCalledOnce();
+      expect(native.renewSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          openProof: { signature: 'native-proof', expiresAt: null },
+          expectedClaims: inputs.claims,
+        }),
+      );
       expect(registerNode).toHaveBeenCalledTimes(registrations);
       for (const call of registerNode.mock.calls) {
         expect(call).toMatchObject([{ args: [{ nodeId, create: true }] }]);
       }
-      expect(getSnapshot).toHaveBeenCalledTimes(1 + registrations);
+      expect(getSnapshot).toHaveBeenCalledOnce();
       for (const call of getSnapshot.mock.calls) {
         expect(call).toMatchObject([{ args: [{ nodeId }] }]);
       }
@@ -224,7 +350,7 @@ describe('connected Native storage', () => {
     { field: 'storage key', key: 'other' },
     {
       field: 'claimed user',
-      claims: { userId: 'user_other' },
+      claims: { identity: { userId: 'user_other' } },
       code: 'session-claims-mismatch',
     },
   ])('refuses mismatched $field before opening the replica', row =>

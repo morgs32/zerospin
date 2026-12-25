@@ -3,11 +3,10 @@ import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggr
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
 import type { IAnyAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
-import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { validateDbSchema } from '@zerospin/core/drizzle/provisionDb/validateDbSchema';
-import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
+import { assertAggregateSessionClaims } from '@zerospin/core/identity/sameSessionIdentity';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 import {
@@ -21,28 +20,20 @@ import { isEqual } from 'es-toolkit';
 
 import type { IAggregateNativeNodeOwner } from './openAggregateNativeNodeOwner.ts';
 import { openNativeSqlite } from './openNativeSqlite.ts';
-import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage.ts';
+import type { openNativeStandaloneNodeOwner } from './openNativeStandaloneNodeOwner.ts';
 
 /** Bind the initialized Node before opening its exact-key fixed replica storage. */
 export const openPersistentAggregateReplica = Effect.fn(
   'openPersistentAggregateReplica',
-)(function* (
-  props: {
-    sessionDefinition: IAnyAggregateSessionDefinition;
-    claims: Readonly<Record<string, unknown>>;
-    owner: Pick<IAggregateNativeNodeOwner, 'definition' | 'key'> & {
-      node: Pick<IAggregateNativeNodeOwner['node'], 'snapshot'>;
-    };
-    signal: AbortSignal;
-  } & (
-    | { storageVersion: 11 }
-    | {
-        storageVersion: typeof connectedNativeReplicaVersion;
-        owner: Pick<IAggregateNativeNodeOwner, 'replicaDbConfig'>;
-      }
-  ),
-) {
-  const { sessionDefinition, claims, owner, signal, storageVersion } = props;
+)(function* (props: {
+  sessionDefinition: IAnyAggregateSessionDefinition;
+  claims: Readonly<Record<string, unknown>>;
+  owner:
+    | IAggregateNativeNodeOwner
+    | Effect.Success<ReturnType<typeof openNativeStandaloneNodeOwner>>;
+  signal: AbortSignal;
+}) {
+  const { sessionDefinition, claims, owner, signal } = props;
   const models = sessionDefinition.models;
   const lock = makeAggregateSessionSpec(sessionDefinition).aggregateSessionLock;
   const snapshot = yield* Effect.promise(() => owner.node.snapshot());
@@ -65,16 +56,10 @@ export const openPersistentAggregateReplica = Effect.fn(
       makeZerospinError('native-session-identity-mismatch'),
     );
   }
-  assertSessionClaims(claims, identity.claims);
-  const dbConfig =
-    storageVersion === connectedNativeReplicaVersion
-      ? owner.replicaDbConfig
-      : makeResourceDbConfig({
-          models,
-          otherTables: aggregateSessionRepoDbConfig.tables,
-        });
+  assertAggregateSessionClaims(claims, identity.claims);
+  const { replicaDbConfig: dbConfig, fileKey, storageVersion } = owner;
   const client = yield* Effect.acquireRelease(
-    Effect.sync(() => openNativeSqlite(`session_${owner.key}`)),
+    Effect.sync(() => openNativeSqlite(`session_${fileKey}`)),
     owned => Effect.sync(() => owned.sqlite3.close(owned.db)),
   );
   if (signal.aborted) return yield* Effect.interrupt;
@@ -113,9 +98,8 @@ export const openPersistentAggregateReplica = Effect.fn(
       : yield* Schema.decodeUnknownEffect(makeAbbreviationIdSchema('sesn'))(
           retained.sessionId,
         );
-  // Existing Connected files must match the preflight. Provisioning can create
-  // missing indexes and is only valid here for an empty Connected replica.
-  if (storageVersion === connectedNativeReplicaVersion && tables.length > 0) {
+  // Only an empty replica may acquire tables or indexes.
+  if (tables.length > 0) {
     yield* validateDbSchema(db, { definition: dbConfig.definition });
   } else {
     yield* provisionDb({ db, definition: dbConfig.definition });

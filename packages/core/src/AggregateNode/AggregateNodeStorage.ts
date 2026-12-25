@@ -6,7 +6,10 @@ import * as Effect from 'effect/Effect';
 import { mapValues } from 'es-toolkit';
 
 import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
-import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
+import {
+  compileSqliteTableDefinition,
+  type ISqliteTableDefinition,
+} from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import { makeResourceDbConfig } from '../drizzle/make/makeDbConfig/makeDbConfig.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
@@ -37,6 +40,18 @@ import type {
   IAggregateNodeCommand,
   IAggregateNodeDefinition,
 } from './types.ts';
+
+export const fixedAggregateNodeVersion = 22;
+
+export function fixedAggregateNodeTables(
+  readTables: readonly ISqliteTableDefinition[],
+) {
+  return [
+    compileSqliteTableDefinition(publishedAggregateNodeTables.metadata),
+    compileSqliteTableDefinition(publishedAggregateNodeTables.commands),
+    ...readTables,
+  ];
+}
 
 /** Shared storage operations run under the owning Node's SQL gate. */
 export class AggregateNodeStorage {
@@ -69,11 +84,7 @@ export class AggregateNodeStorage {
     return gate.run(async () => {
       const retainedSessionKey =
         this.standaloneKey ?? (await sessionKey(this.definition.identity));
-      const tables = [
-        compileSqliteTableDefinition(publishedAggregateNodeTables.metadata),
-        compileSqliteTableDefinition(publishedAggregateNodeTables.commands),
-        ...this.readTableDefinitions,
-      ];
+      const tables = fixedAggregateNodeTables(this.readTableDefinitions);
       // SQLite applies this setting per connection and ignores it in a transaction.
       if (this.standaloneKey !== undefined) {
         await this.db.run(sql`PRAGMA foreign_keys = ON`);
@@ -86,7 +97,7 @@ export class AggregateNodeStorage {
           const [version] = await this.db.values<[number]>(
             sql`PRAGMA user_version`,
           );
-          if (version?.[0] !== 22) {
+          if (version?.[0] !== fixedAggregateNodeVersion) {
             throw makeZerospinError('node-storage-reset-required');
           }
           // A matching version and session lock do not prove the physical
@@ -140,7 +151,9 @@ export class AggregateNodeStorage {
           }
         }
         await this.insertProducer(retainedSessionKey);
-        await this.db.run(sql`PRAGMA user_version = 22`);
+        await this.db.run(
+          sql.raw(`PRAGMA user_version = ${fixedAggregateNodeVersion}`),
+        );
         return true;
       });
     });

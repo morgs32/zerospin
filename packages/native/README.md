@@ -14,15 +14,22 @@ bootstrap before the application entry and holds its storage directory lease
 until disposal. Give independent sessions separate directories.
 
 - **Connected.** [`makeNativeSession`](src/makeNativeSession.ts) resolves with
-  initialized controls for a checked Aggregate session definition. The Swift
+  initialized controls for a checked Aggregate session definition. Provide
+  `apiUrl`, `publishableKey`, `localAccountId`, `aggregateId`, the complete
+  expected `identity` and `credentials`. `AggregateAccessApi.openSession`
+  verifies the identity. `AggregateSessionApi.createWebSocketTicket` supplies
+  the bindings for protected command fields. Omit those fields when staging
+  a command, including when their values would match. The Swift
   [`Session`](../swift/Sources/Zerospin/Session.swift) exposes `initialize`,
   `stage`, `suspend`, `resume`, `pushNow`, `clearAuthentication` and `dispose`.
   Observe `snapshotJSON`, `failure` and `isInitialized`. Concurrent initialization
   can share a task only for the same decoded configuration and standardized
   bundle URL. The loaded URL stays fixed for that Swift instance. Disposal is
-  terminal. A new identity needs its first server snapshot before offline use.
+  terminal. A new identity needs its first snapshot from
+  `AggregateSessionApi.getSnapshot` before offline use.
 - **Standalone.** [`makeNativeStandaloneSession`](src/makeNativeStandaloneSession.ts)
-  needs a Standalone definition and fixed Aggregate ID. Export `initialize`,
+  needs a Standalone definition, a fixed `aggregateId` and an explicit local
+  `identity` matching the definition. Export `initialize`,
   `submit` and `dispose` from the entry. Call `execute` on the Swift
   [`StandaloneSession`](../swift/Sources/Zerospin/StandaloneSession.swift) and
   read the updated `snapshotJSON`. Keep contract reads synchronous. Suspension

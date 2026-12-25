@@ -1,3 +1,4 @@
+import { isAggregateRenewalUnavailable } from '@zerospin/browser/AggregateNode/isAggregateRenewalUnavailable';
 import { receiveCommandRows } from '@zerospin/browser/AggregateNode/receiveCommandRows';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
@@ -13,7 +14,11 @@ import type { IAnyAggregateSessionDefinition } from '@zerospin/core/aggregateSes
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
-import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
+import {
+  isZerospinError,
+  makeZerospinError,
+  prettyUnknownFailure,
+} from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Layer from 'effect/Layer';
@@ -26,7 +31,6 @@ import {
 } from './decodeAggregateNativeSessionInputs.ts';
 import { openAggregateNativeNodeOwner } from './openAggregateNativeNodeOwner.ts';
 import { openPersistentAggregateReplica } from './openPersistentAggregateReplica.ts';
-import { connectedNativeReplicaVersion } from './preflightConnectedNativeStorage.ts';
 
 /*
  * Run a connected Aggregate session under Swift's directory lease.
@@ -138,7 +142,6 @@ export async function makeNativeSession(props: {
         });
         const replica = yield* openPersistentAggregateReplica({
           sessionDefinition,
-          storageVersion: connectedNativeReplicaVersion,
           claims,
           owner,
           signal,
@@ -403,7 +406,28 @@ export async function makeNativeSession(props: {
             await synchronization.stop();
             resuming.throwIfAborted();
             await authentication.resume(owner.definition.identity);
-            const verified = await authentication.authenticateFresh(resuming);
+            const verified = await authentication
+              .authenticateFresh(resuming)
+              .catch(async error => {
+                if (resuming.aborted || !isZerospinError(error)) throw error;
+                if (error.code === 'session-access-revoked') {
+                  try {
+                    owner.retireBinding();
+                  } finally {
+                    session.reportFailure({ origin: 'session', error });
+                  }
+                } else if (
+                  session.store.getState().initialized !== null &&
+                  (error.code === 'session-access-expired' ||
+                    error.code === 'session-access-unavailable' ||
+                    isAggregateRenewalUnavailable(error.code))
+                ) {
+                  // Restore only the cached attachment. A signed-out Session needs successful authentication first.
+                  node.connectionState('offline', error);
+                  await subscribe(resuming);
+                }
+                throw error;
+              });
             await node.authenticated(
               verified.identity,
               () => !resuming.aborted,
@@ -463,7 +487,7 @@ export async function makeNativeSession(props: {
         // 5 — Local readiness can survive an unavailable connection. The Node
         // reports synchronization state through its subscription.
         yield* Effect.promise(() =>
-          synchronization.resume().catch(() => undefined),
+          synchronization.resume(owner.firstAdmission).catch(() => undefined),
         );
       }),
     );

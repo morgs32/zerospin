@@ -2,6 +2,7 @@ import { AggregateNodeSynchronization } from '@zerospin/browser/AggregateNode/Ag
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
+import type { IEncodedResourceShape } from '@zerospin/core/models/types';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import * as rpc from '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession';
@@ -22,26 +23,27 @@ export const game = {
     apiUrl: 'https://game.test',
     publishableKey: 'pub_game',
     aggregateId: 'gam_one',
-    claims: {
-      aggregateId: 'gam_one',
-      userId: 'user_one',
-      instanceId: 'gam_one',
-    },
+    localAccountId: 'guest',
+    identity: { userId: 'user_one' },
     credentials: {},
   },
 };
 export const inputs = decodeAggregateNativeSessionInputs(game);
 
 // Keep both files across opens and replace only the in-memory Node view.
-export async function nativeFiles(request = inputs.request) {
+export async function nativeFiles(
+  request = inputs.request,
+  claims = inputs.claims,
+  resources: IEncodedResourceShape[] = [],
+) {
   onTestFinished(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
   const { identity } = await makeAggregateNodeDefinition(
     request,
-    inputs.claims,
-    game.configuration.aggregateId,
+    claims,
+    claims.aggregateId,
   );
   const key = await sessionKey(identity);
   const snapshot = {
@@ -51,7 +53,7 @@ export async function nativeFiles(request = inputs.request) {
     aggregateIndex: 0,
     dispositionChainHash: '0'.repeat(64),
     resolvedThrough: 0,
-    resources: [],
+    resources,
   };
   const getSnapshot = vi.fn(async () => ({
     link: null,
@@ -61,26 +63,43 @@ export async function nativeFiles(request = inputs.request) {
     link: null,
     result: { _tag: 'Success', success: 'registered' },
   }));
-  const openSession = vi.fn().mockReturnValue({ getSnapshot, registerNode });
+  const createWebSocketTicket = vi.fn(async () => ({
+    link: null,
+    result: {
+      _tag: 'Success',
+      success: {
+        ...snapshot,
+        ticket: 'native-ticket',
+        openProof: {
+          signature: 'native-proof',
+          expiresAt: snapshot.claims.expiresAt ?? null,
+        },
+      },
+    },
+  }));
+  const openSession = vi.fn().mockReturnValue({ createWebSocketTicket });
+  const renewSession = vi
+    .fn()
+    .mockReturnValue({ getSnapshot, registerNode, createWebSocketTicket });
   const gateway: Pick<rpc.ISyncTargetApi<GatewayApi>, 'aggregate'> &
     Disposable = {
     aggregate: () => ({
       authenticate: () => ({
         openSession,
-        renewSession() {
-          throw new Error('The game Actor uses a userId Session');
-        },
+        renewSession,
       }),
     }),
     [Symbol.dispose]: () => undefined,
   };
   vi.spyOn(rpc, 'newSyncRpcSession').mockReturnValue(gateway);
   const files = new Map<string, ISqliteClient>();
+  const spare: ISqliteClient[] = [];
   async function create(name: string) {
     files.set(name, await nativeSqliteFile());
   }
   const nodeName = `node_${key}`;
   const replicaName = `session_${key}`;
+  await create('native_sessions');
   await create(nodeName);
   await create(replicaName);
   await create(':memory:');
@@ -91,8 +110,9 @@ export async function nativeFiles(request = inputs.request) {
   const opened = vi
     .spyOn(native, 'openNativeSqlite')
     .mockImplementation((name, options) => {
-      const client = files.get(name);
+      const client = files.get(name) ?? spare.pop();
       if (!client) throw new Error(`Unexpected Native file ${name}`);
+      files.set(name, client);
       client.sqlite3.exec(
         client.db,
         options?.readOnly ? 'PRAGMA query_only=ON' : 'PRAGMA query_only=OFF',
@@ -108,10 +128,16 @@ export async function nativeFiles(request = inputs.request) {
     present,
     opened,
     getSnapshot,
+    createWebSocketTicket,
+    renewSession,
     registerNode,
     snapshot,
     openSession,
     freshView: () => create(':memory:'),
+    freshPair: async () => {
+      await create(':memory:');
+      spare.push(await nativeSqliteFile(), await nativeSqliteFile());
+    },
   };
 }
 

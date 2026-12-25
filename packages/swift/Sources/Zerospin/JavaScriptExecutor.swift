@@ -286,7 +286,8 @@ final class JavaScriptExecutor: NSObject, @unchecked Sendable, URLSessionWebSock
         if let error {
           let message = error.localizedDescription
           self?.queue.async { [weak self] in
-            self?.socketEvent(id, type: "error", value: ["message": message])
+            guard let self, self.sockets[id] === socket, socket.closeCode == .invalid else { return }
+            self.socketEvent(id, type: "error", value: ["message": message])
           }
         }
       }
@@ -299,27 +300,18 @@ final class JavaScriptExecutor: NSObject, @unchecked Sendable, URLSessionWebSock
   }
   private func receive(_ socket: URLSessionWebSocketTask, id: Int) {
     socket.receive { [weak self] result in
-      guard let self else { return }
-      switch result {
-      case .success(let message):
-        let text: String
-        switch message {
-        case .string(let value): text = value
-        case .data(let data): text = String(decoding: data, as: UTF8.self)
-        @unknown default: text = ""
-        }
-        self.queue.async {
-          guard !self.disposed, self.sockets[id] === socket else { return }
-          self.socketEvent(id, type: "message", value: ["data": text])
-          self.receive(socket, id: id)
-        }
-      case .failure(let error):
-        let failure = error.localizedDescription
-        self.queue.async {
-          guard self.sockets.removeValue(forKey: id) != nil else { return }
-          self.socketEvent(id, type: "error", value: ["message": failure])
-          self.socketEvent(id, type: "close")
-        }
+      // A peer close also fails a pending receive. Task completion owns the terminal events.
+      guard let self, case .success(let message) = result else { return }
+      let text: String
+      switch message {
+      case .string(let value): text = value
+      case .data(let data): text = String(decoding: data, as: UTF8.self)
+      @unknown default: text = ""
+      }
+      self.queue.async {
+        guard !self.disposed, self.sockets[id] === socket else { return }
+        self.socketEvent(id, type: "message", value: ["data": text])
+        self.receive(socket, id: id)
       }
     }
   }
@@ -333,15 +325,19 @@ final class JavaScriptExecutor: NSObject, @unchecked Sendable, URLSessionWebSock
       }
     }
   }
-  func urlSession(
-    _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
-    didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
-  ) {
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    guard let socket = task as? URLSessionWebSocketTask else { return }
     queue.async {
-      if let id = self.sockets.first(where: { $0.value === webSocketTask })?.key {
-        self.sockets.removeValue(forKey: id)
-        self.socketEvent(id, type: "close")
+      guard let id = self.sockets.first(where: { $0.value === socket })?.key else { return }
+      self.sockets.removeValue(forKey: id)
+      let code = socket.closeCode
+      if code == .invalid, let error {
+        self.socketEvent(id, type: "error", value: ["message": error.localizedDescription])
       }
+      self.socketEvent(id, type: "close", value: [
+        "code": (code == .invalid ? .abnormalClosure : code).rawValue,
+        "reason": String(decoding: socket.closeReason ?? Data(), as: UTF8.self),
+      ])
     }
   }
   private func close() {
