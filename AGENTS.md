@@ -111,7 +111,7 @@ See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-mo
 
 ## Test ownership
 
-- Keep Storybook stories outside `examples/` visual. Use props or fixtures for preview states and keep ordinary manual interaction. Interaction tests belong only in Zerospin examples.
+- Use Storybook for visual previews. Use props or fixtures for preview states and keep ordinary manual interaction. Put interaction tests in the owning example or app.
 - Put new or relocated framework runtime, browser and compiler cases in the runnable example that owns the scenario. Keep app-specific assertions with the app and the public SDK harness in its package.
 
 ## Existing local development URLs

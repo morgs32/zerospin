@@ -9,27 +9,19 @@ pnpm nx run zerospin:test
 ```
 
 Nx builds the required libraries and typechecks the tests in `tsconfig.tests.json`.
-The full command runs Vitest in Node, jsdom and Workerd, then List System’s
-tagged Storybook stories, the SharedWorker host checks and two-tab Standalone
-sync. Bun.WebView drives headless Chromium. A failed check fails the full run.
+The full command runs Vitest in Node, jsdom and Workerd, then the SharedWorker
+host checks and two-tab Standalone sync. Bun.WebView drives headless Chromium.
+A failed check fails the full run.
 
 CI runs `pnpm nx run zerospin:test:types` once in the checks job. Four runners
 split Vitest by file with `pnpm nx run zerospin:test:vitest -- --shard=1/4`
 through `--shard=4/4`. The browser job runs `pnpm nx run zerospin:test:browser`
-for List System stories, SharedWorker checks and Standalone sync.
-
-CI also runs `pnpm nx run zerospin:check-visual-storybooks --parallel=2`. Nx builds
-all configured static Storybooks and checks the Docs, Devtools and Studio story
-indexes for interaction callbacks. The same command runs locally. Keep ordinary
-manual interaction and use props or fixtures to give visual stories distinct
-states. List System runs its tagged interactions separately in the full test
-command.
+for SharedWorker checks and Standalone sync.
 
 | Owner                                                              | Runtime coverage                                                                                                                                           |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Shopping](../examples/shopping/tests/)                            | Cart and Product behavior, reservation ownership, capacity, expiry, cancellation, checkout, payment evidence and redemption.                               |
 | [Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) | Guest credentials, game ownership, legal moves, replay and computer move success or failure.                                                               |
-| [List System](../examples/list-system/src/ListSystem.stories.tsx)  | The `Add and reopen` story verifies that a list item is visible after reopening a standalone session.                                                      |
 | [Core](../packages/core/tests/receipt-delivery.spec.ts)            | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                             |
 | [Browser](../packages/browser/tests/browser/)                      | Aggregate and Service handoffs, journal recovery, offline access and two-tab Standalone sync with real SharedWorkers and SQLite.                           |
 | [System Worker](../packages/system-worker/tests/)                  | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle. |
@@ -42,8 +34,6 @@ after X plays and again after the computer plays O.
 [Shopping](../examples/shopping/tests/system.spec.ts) uses `TestClock` to verify
 that a reservation is held one millisecond before expiry and released exactly
 at expiry. Checkout then refuses payment without calling the provider.
-The [List System story](../examples/list-system/src/ListSystem.stories.tsx)
-checks that the same item is visible after reopening a standalone session.
 
 Shopping's [compiler example](../examples/shopping/tests/system.typecheck.ts)
 checks public harness command-result and query-row inference, including exact
@@ -122,25 +112,6 @@ pnpm nx run @zerospin/browser:test:browser
 ```
 
 ## Browser tests
-
-Tag a standalone story with `tags: ['standalone-test']`. In its `play` function,
-return `standalonePlay(async expect => { … })` and use that `expect` to assert
-a user-visible result. The runner fails a tagged story that omits the callback
-or finishes it without calling a matcher. Untagged stories remain available in
-Storybook. See the [List System story](../examples/list-system/src/ListSystem.stories.tsx)
-for the complete example.
-
-List System's **Add and reopen** story adds “Milk” through a standalone session
-backed by a SharedWorker and local SQLite. After choosing **Reopen list**, it
-asserts that “Milk” is visible and the reopened list contains exactly one item.
-The story and its Vitest result WebSocket use the configured
-[List System origin](https://list-system.zerospin.localhost). An open List System
-Storybook forwards the test browser's requests to Vitest. When Storybook is
-closed, Portless serves Vitest at the same URL for the duration of the run.
-
-```sh
-pnpm nx run @zerospin/list-system-example:test:stories
-```
 
 The [SharedWorker host spec](../packages/browser/tests/browser/aggregate-host.spec.mjs)
 checks that Aggregate and Service Sessions keep journal originals until

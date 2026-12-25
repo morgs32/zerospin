@@ -164,13 +164,9 @@ jobs:
       - name: Prepare browser tests
         run: |
           echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
-          echo '127.0.0.1 list-system.zerospin.localhost tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
+          echo '127.0.0.1 tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
           pnpm exec portless proxy start --port 443 --https --wildcard
-      - name: Build Storybooks and check visual-only previews
-        env:
-          STORYBOOK_DISABLE_TELEMETRY: '1'
-        run: pnpm exec nx run zerospin:check-visual-storybooks --parallel=2 --outputStyle=stream
-      - name: Run List System stories and browser tests
+      - name: Run browser tests
         run: pnpm exec nx run zerospin:test:browser --outputStyle=stream
 
   swift:

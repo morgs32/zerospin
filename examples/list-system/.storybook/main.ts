@@ -3,13 +3,10 @@ import { mergeConfig } from 'vite';
 
 import { previewBuild } from '../../../packages/storybook/previewBuild.ts';
 
-import { storybookUrl } from './storyTestOrigin.ts';
-
 const config: StorybookConfig = {
   stories: ['../src/**/*.stories.tsx'],
   framework: '@storybook/react-vite',
   addons: [
-    '@storybook/addon-vitest',
     {
       name: '@zerospin/storybook',
       options: { configFile: '../zerospin.config.ts' },
@@ -30,14 +27,11 @@ const config: StorybookConfig = {
         ],
       },
       server: {
-        allowedHosts: [storybookUrl.hostname],
+        allowedHosts: ['list-system.zerospin.localhost'],
         ...(process.env.PORTLESS_URL && {
           hmr: {
             clientPort: 443,
-            // Storybook also loads viteFinal when it starts the Vitest test panel.
-            path: config.server?.middlewareMode
-              ? '/__storybook_hmr'
-              : '/__vitest_hmr',
+            path: '/__storybook_hmr',
           },
         }),
       },

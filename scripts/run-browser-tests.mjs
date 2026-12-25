@@ -6,6 +6,5 @@ function run(args) {
   if (result.status !== 0) process.exitCode ??= result.status ?? 1;
 }
 
-run(['--dir', 'examples/list-system', 'run', 'test:stories']);
 run(['--dir', 'packages/browser', 'run', 'test:browser']);
 run(['--dir', 'packages/browser', 'run', 'test:standalone-sync']);

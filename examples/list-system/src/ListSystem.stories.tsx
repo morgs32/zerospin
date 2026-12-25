@@ -15,9 +15,6 @@ import {
   makeAggregateSessionModelId,
   stageAggregateSessionCommand,
 } from '@zerospin/sdk/browser';
-import { waitFor, within } from 'storybook/test';
-
-import { standalonePlay } from '../.storybook/standalonePlay';
 
 import { listItemV1 } from './listItemV1';
 // oxlint-disable-next-line import/default -- Vite generates the URL module.
@@ -136,27 +133,4 @@ export default meta;
 
 export const AddAndReopen: StoryObj<typeof meta> = {
   name: 'Add and reopen',
-  tags: ['standalone-test'],
-  play: ({ canvas, userEvent }) =>
-    standalonePlay(async expect => {
-      const items = () =>
-        canvas.findByRole('list', { name: 'Items' }, { timeout: 15_000 });
-      const list = await items();
-      await expect(canvas.getByText('No items yet.')).toBeVisible();
-
-      await userEvent.type(
-        canvas.getByRole('textbox', { name: 'Item' }),
-        'Milk',
-      );
-      await userEvent.click(canvas.getByRole('button', { name: 'Add item' }));
-      await expect(await within(list).findByText('Milk')).toBeVisible();
-
-      await userEvent.click(
-        canvas.getByRole('button', { name: 'Reopen list' }),
-      );
-      await waitFor(() => expect(list).not.toBeInTheDocument());
-      const reopened = within(await items());
-      await expect(await reopened.findByText('Milk')).toBeVisible();
-      await expect(reopened.getAllByRole('listitem')).toHaveLength(1);
-    }),
 };

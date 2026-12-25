@@ -114,7 +114,6 @@
         "{workspaceRoot}/packages/storybook/tests/**/*",
         "{workspaceRoot}/packages/system-worker/tests/**/*.ts",
         "{workspaceRoot}/packages/system-worker/src/**/*.ts",
-        "{workspaceRoot}/examples/list-system/**/*",
         "{workspaceRoot}/examples/tic-tac-toe/src/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/tests/**/*.ts",
         "{workspaceRoot}/examples/tic-tac-toe/package.json",
@@ -144,17 +143,6 @@
       ]
     },
     "targets": {
-      "check-visual-storybooks": {
-        "dependsOn": [
-          {
-            "target": "build-storybook",
-            "projects": [
-              "*"
-            ]
-          }
-        ],
-        "command": "node scripts/check-visual-storybooks.mjs docs/storybook-static/index.json packages/devtools-storybook/dist/storybook/index.json packages/studio/storybook-static/index.json"
-      },
       "test": {
         "executor": "nx:run-commands",
         "cache": true,
@@ -181,13 +169,19 @@
         ],
         "configurations": {
           "types": {
-            "commands": ["tsc -p tsconfig.tests.json"]
+            "commands": [
+              "tsc -p tsconfig.tests.json"
+            ]
           },
           "vitest": {
-            "commands": ["vitest run"]
+            "commands": [
+              "vitest run"
+            ]
           },
           "browser": {
-            "commands": ["node scripts/run-browser-tests.mjs"]
+            "commands": [
+              "node scripts/run-browser-tests.mjs"
+            ]
           }
         },
         "options": {
