@@ -1,13 +1,8 @@
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
-import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
-import { omit } from 'es-toolkit';
+import { pick } from 'es-toolkit';
 
-import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
-import {
-  discoveryTransaction,
-  readDiscoveryValue,
-} from '../Node/makeDiscoveryTransaction.ts';
 import { aggregateJournals } from '../Node/nodeJournals.ts';
 import { makeNodeRetirement } from '../Node/nodeRetirement.ts';
 import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
@@ -117,40 +112,37 @@ export const aggregateSessionDiscovery = {
     cleanup?: IAggregateAccessCleanup,
   ): Promise<IAggregateOpening> {
     const scope = aggregateStorageLock(reference, subject.userId);
-    // A current login may still point to a producer from before unprotected
-    // Sessions recorded a verified identity. Never infer its author or replace it.
-    const unboundReference =
-      Object.keys(subject.request.lock.identityBindings).length === 0
-        ? await makeAggregateSharedWorkerRoutingKey(
-            omit(subject.request, ['localAccountId']),
-            subject.aggregateId,
-          )
-        : undefined;
-    if (unboundReference) {
-      await discoveryTransaction(
-        ['user', 'references'],
-        'readonly',
-        async tx => {
-          assertSelectedRevision(await readUserSelection(tx), subject.revision);
-          if (
-            unboundReference &&
-            (await readDiscoveryValue(
-              tx.objectStore('references'),
-              unboundReference,
-            )) !== undefined
-          ) {
-            throw makeZerospinError({
-              code: 'node-storage-upgrade-identity-required',
-              message:
-                'An earlier Aggregate producer lacks a verified identity. Use its previous runtime to submit pending work before switching accounts.',
-            });
-          }
-        },
+    // Protected commands already partitioned the earlier lock by local account.
+    // Their originals still contain backend claims that this reader cannot reuse.
+    const { lock, localAccountId, ...address } = subject.request;
+    const protectedSession = Object.values(lock.contracts).some(
+      contract => contract.protectedKeys?.length,
+    );
+    const previousReference = await hashNodeValue({
+      request: {
+        ...address,
+        lock: pick(lock, ['sessionName', 'origin', 'models', 'contracts']),
+        ...(protectedSession ? { localAccountId } : {}),
+      },
+      aggregateId: subject.aggregateId,
+    });
+    const previous = [previousReference];
+    if (!protectedSession) {
+      // An identity declaration alone did not bind unprotected commands to a login.
+      previous.push(
+        await makeAggregateSharedWorkerRoutingKey(
+          { ...address, lock },
+          subject.aggregateId,
+        ),
       );
     }
     return retirement.prepare(
       subject,
       scope,
+      previous.map(reference => ({
+        reference,
+        scope: aggregateStorageLock(reference, subject.userId),
+      })),
       applicationCleanup(subject, cleanup),
     );
   },

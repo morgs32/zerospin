@@ -442,11 +442,19 @@ separate producer and preserves the previous producer's work. After an account
 switch, open online once to restore offline discovery for that account.
 A renewed expiry or a change to backend policy claims alone keeps the Node.
 
-If the current login still points to an Aggregate producer without a verified
-identity, opening reports `node-storage-upgrade-identity-required`. The host
-cannot infer the author of that producer's commands. Submit pending work with
-the previous runtime before switching accounts. Switching clears discovery
-references and leaves those originals in their previous storage.
+For a Session lock that predates the identity declaration or an Aggregate
+producer without a verified author, use the previous runtime to submit pending
+commands, wait for their outcomes and sign out there before upgrading. If the
+current login still points to that earlier Aggregate or Service producer,
+opening reports `node-storage-upgrade-identity-required`. Flat claims cannot
+establish the original author. Earlier protected Aggregate commands also
+retain backend policy claims that the current reader cannot reuse. Signing out
+or switching accounts clears the login's discovery references and leaves the
+originals in their previous storage.
+
+A Service discovery record can omit the local account field and still reopen
+offline if the verified identity, bindings and selected account reproduce the
+stored Session key.
 
 An interrupted Aggregate deletion must identify the retired storage generation.
 If an earlier cleanup record lacks that generation, opening reports

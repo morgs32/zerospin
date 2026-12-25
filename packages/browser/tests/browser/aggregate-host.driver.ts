@@ -50,6 +50,7 @@ import { memberTeamSession } from '../../../system-worker/tests/team-chatroom-id
 import { moderatorTeamSession } from '../../../system-worker/tests/team-chatroom-identity/moderatorTeamSession.ts';
 import {
   connect,
+  definition as counterSession,
   inspect,
   invalidateHostRecovery,
   models,
@@ -83,6 +84,13 @@ import {
   verifyServiceHostIdentityIsolation,
 } from '../service-public.browser';
 import * as teamWorker from '../team-identity.worker?sharedworker&url';
+
+export {
+  previousCounter,
+  previousCounterCleanup,
+  previousService,
+  previousTeam,
+} from '../previous-session.browser.ts';
 
 export async function openIsolationTab(previous?: IAggregateHostPrepared) {
   const id = previous?.runId ?? crypto.randomUUID();
@@ -1245,7 +1253,7 @@ export async function serviceAfterRepair(
     storageGeneration: 0,
   };
   const { producerGeneration } = await serviceSessionDiscovery.prepare(
-    subject,
+    { ...subject, request },
     scope,
   );
   return {
@@ -1345,62 +1353,48 @@ export async function openServiceCounter(
   };
 }
 
-export async function unboundAggregateDiscovery() {
-  const prepared = await prepare(crypto.randomUUID());
-  const owner = await connect(prepared, bundledWorker.default);
-  try {
-    await owner.retain();
-  } finally {
-    await owner.close();
-  }
-  const before = await inspect(prepared);
-  const { localAccountId, ...previousRequest } = prepared.request;
-  const previous = await makeAggregateSharedWorkerRoutingKey(
-    previousRequest,
-    prepared.aggregateId,
-  );
-  const reference = await makeAggregateSharedWorkerRoutingKey(
-    prepared.request,
-    prepared.aggregateId,
-  );
-  await discoveryTransaction(
-    ['references', 'aggregates'],
-    'readwrite',
-    async tx => {
-      tx.objectStore('references').put(prepared.key, previous);
-      tx.objectStore('references').delete(reference);
-      tx.objectStore('aggregates').put(
-        {
-          reference: previous,
-          claims: { userId: localAccountId, aggregateId: prepared.aggregateId },
+export async function openAggregateCounter(
+  apiUrl: string,
+  userId: string,
+  offline: boolean,
+) {
+  const { revision } = await selectConnectedUser(userId);
+  const aggregateId = 'red';
+  const session = makeConnectedAggregateSession({
+    definition: counterSession,
+    aggregateId,
+    connectedUser: offline
+      ? { userId, revision }
+      : {
+          userId,
+          revision,
+          getCredentials: () =>
+            Effect.succeed({
+              token: JSON.stringify({
+                aggregateId,
+                identity: { memberId: userId },
+                identityBindings: {},
+                projection: {},
+              }),
+            }),
         },
-        prepared.key,
-      );
-    },
-  );
-  const failure = await connect(prepared, bundledWorker.default).then(
-    async opened => {
-      await opened.close();
-      return null;
-    },
-    error => error.code,
-  );
-  const saved = await discoveryTransaction(['references'], 'readonly', tx =>
-    readDiscoveryValue(tx.objectStore('references'), previous),
-  );
-  return {
-    failure,
-    preserved:
-      saved === prepared.key &&
-      before.commands.length === 1 &&
-      JSON.stringify(before) === JSON.stringify(await inspect(prepared)),
-  };
+    sharedWorkerUrl: bundledWorker.default,
+    layer: Layer.merge(
+      Layer.succeed(ZerospinApiUrl, apiUrl),
+      Layer.succeed(PublishableKey, Redacted.make('pub_host')),
+    ),
+  });
+  await session.initialize();
+  return { session };
 }
 
-export async function invalidServiceDiscovery(
-  damage: 'reference' | 'identity',
+export async function restoreServiceDiscovery(
+  row: 'reference' | 'identity' | 'verified',
 ) {
-  const prepared = await prepareServiceHost(crypto.randomUUID());
+  const prepared = await prepareServiceRecovery(
+    crypto.randomUUID(),
+    'preserve',
+  );
   const { request, claims, sessionKey: key } = prepared;
   const { localAccountId, ...selection } = request;
   const reference = await hashNodeValue(selection);
@@ -1408,15 +1402,15 @@ export async function invalidServiceDiscovery(
     ['references', 'services'],
     'readwrite',
     async tx => {
-      if (damage === 'reference') {
+      if (row === 'reference') {
         tx.objectStore('references').put(key, 'other');
       }
       tx.objectStore('services').put(
         {
-          reference: damage === 'reference' ? 'other' : reference,
-          localAccountId,
+          reference: row === 'reference' ? 'other' : reference,
+          ...(row === 'verified' ? {} : { localAccountId }),
           claims:
-            damage === 'identity'
+            row === 'identity'
               ? {
                   ...claims,
                   identity: { ...claims.identity, organizationId: 'another' },
@@ -1428,18 +1422,19 @@ export async function invalidServiceDiscovery(
     },
   );
   const before = await inspectServiceHost(prepared);
-  const failure = await connectServiceHost(
-    prepared,
-    serviceWorker.default,
-  ).then(
+  const result = await connectServiceHost(prepared, serviceWorker.default).then(
     async opened => {
-      await opened.close();
-      return null;
+      try {
+        const { metadata, pushIndex } = await opened.snapshot();
+        return { sameProducer: metadata.nodeId === prepared.nodeId, pushIndex };
+      } finally {
+        await opened.close();
+      }
     },
-    error => error.code,
+    error => ({ failure: error.code }),
   );
   return {
-    failure,
+    ...result,
     unchanged:
       JSON.stringify(before) ===
       JSON.stringify(await inspectServiceHost(prepared)),
