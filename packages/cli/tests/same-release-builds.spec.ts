@@ -88,51 +88,88 @@ async function packageOwners() {
       import * as sdk from '@zerospin/sdk';
       export const cart = sdk.defineModel({ name: 'cart', abbreviation: 'crt' });
       export const cartV1 = sdk.makeModel({ definition: cart, version: 1, attributes: {}, indexes: [] });
+    `,
+    'addToCart.mjs': `
+      import * as sdk from '@zerospin/sdk';
       export const addToCartV1 = sdk.makeContract({ definition: sdk.defineAggregateContract('addToCart'), version: 1, payload: {} });
     `,
-    'checkout.mjs': `
+    'remind.mjs': `
+      import * as sdk from '@zerospin/sdk';
+      import { cart } from './cart.mjs';
+      export const remind = sdk.makeContract({ definition: sdk.defineAggregateContract('remind'), version: 1, resource: cart });
+    `,
+    'systemActor.mjs': `
       import * as sdk from '@zerospin/sdk';
       import * as server from '@zerospin/sdk/server';
-      import assert from 'node:assert/strict';
-      import { cart, cartV1, addToCartV1 } from './cart.mjs';
-      export { cartV1 } from './cart.mjs';
-      export const remind = sdk.makeContract({definition:sdk.defineAggregateContract('remind'),version:1,resource:cart});
+      import { cartV1 } from './cart.mjs';
+      import { addToCartV1 } from './addToCart.mjs';
       const db = sdk.makeQueryDbVersion({ models: { cart: cartV1 } });
-      const systemActor = server.makeActor({
+      export const systemActor = server.makeActor({
         definition: server.defineAggregateActor({ name: 'system' }),
         version: 1,
         db,
         selections: { cart: db.findMany(cartV1) },
         contracts: { addToCart: addToCartV1 },
       });
-      export const checkout = server.makeAggregate({definition:sdk.defineAggregate({ name: 'checkout' }), version: 1, actors: { system: systemActor }, models: {cart:cartV1}, contracts:{remind} });
+    `,
+    'checkout.mjs': `
+      import * as sdk from '@zerospin/sdk';
+      import * as server from '@zerospin/sdk/server';
+      import assert from 'node:assert/strict';
+      import { cartV1 } from './cart.mjs';
+      import { addToCartV1 } from './addToCart.mjs';
+      import { remind } from './remind.mjs';
+      import { systemActor } from './systemActor.mjs';
+      export const checkout = server.makeAggregate({
+        definition: sdk.defineAggregate({ name: 'checkout' }),
+        version: 1,
+        actors: { system: systemActor },
+        models: { cart: cartV1 },
+        contracts: { remind },
+      });
       assert.equal(checkout.actors.system, systemActor);
       assert.equal(checkout.actors.system.contracts.addToCart, addToCartV1);
       assert.equal(checkout.models.cart, cartV1);
     `,
-    'reservations.mjs': `
+    'reservation.mjs': `
       import * as sdk from '@zerospin/sdk';
-      import * as server from '@zerospin/sdk/server';
-      const resource = sdk.defineModel({ name: 'reservation', abbreviation: 'rsv' });
-      export const expire = sdk.makeContract({definition:sdk.defineServiceContract('expire'),version:1,resource});
-      export const reservation = sdk.makeModel({definition:resource,
+      export const resource = sdk.defineModel({ name: 'reservation', abbreviation: 'rsv' });
+      export const reservation = sdk.makeModel({
+        definition: resource,
         version: 1, attributes: {
           bookedBy: sdk.primitives.text(),
           ...(typeof WebSocketPair === 'function' ? { venue: sdk.primitives.text() } : {}),
         }, indexes: [],
       });
-      export const reservations = server.makeService({definition:sdk.defineService({ name: 'reservations' }),
-        version: 1, models: { reservation }, contracts:{expire},
+    `,
+    'expire.mjs': `
+      import * as sdk from '@zerospin/sdk';
+      import { resource } from './reservation.mjs';
+      export const expire = sdk.makeContract({ definition: sdk.defineServiceContract('expire'), version: 1, resource });
+    `,
+    'reservations.mjs': `
+      import * as sdk from '@zerospin/sdk';
+      import * as server from '@zerospin/sdk/server';
+      import { reservation } from './reservation.mjs';
+      import { expire } from './expire.mjs';
+      export const reservations = server.makeService({
+        definition: sdk.defineService({ name: 'reservations' }),
+        version: 1, models: { reservation }, contracts: { expire },
       });
     `,
-    'agents.mjs': `
+    'remindersV2.mjs': `
       import * as sdk from '@zerospin/sdk/server';
-      import { cartV1, remind } from './checkout.mjs';
-      import { reservation, expire } from './reservations.mjs';
+      import { cartV1 } from './cart.mjs';
+      import { remind } from './remind.mjs';
       export const remindersV2 = sdk.makeAggregateAgentRelease({
         aggregateName: 'checkout', aggregateVersion: 1, agentName: 'reminders', agentVersion: 2,
         commandSchedules: { remind: {contract:remind,model:cartV1,fields:[],dueAt:()=>null} },
       });
+    `,
+    'expiryV3.mjs': `
+      import * as sdk from '@zerospin/sdk/server';
+      import { reservation } from './reservation.mjs';
+      import { expire } from './expire.mjs';
       export const expiryV3 = sdk.makeServiceAgentRelease({
         serviceName: 'reservations', serviceVersion: 1, agentName: 'expiry', agentVersion: 3,
         commandSchedules: { expire: {contract:expire,model:reservation,fields:[],dueAt:()=>null} },
@@ -140,7 +177,8 @@ async function packageOwners() {
     `,
     'system.ts': `
       import * as sdk from '@zerospin/sdk/server';
-      import { remindersV2, expiryV3 } from './agents.mjs';
+      import { remindersV2 } from './remindersV2.mjs';
+      import { expiryV3 } from './expiryV3.mjs';
       import { checkout } from './checkout.mjs';
       import { reservations } from './reservations.mjs';
       export const system = sdk.makeSystem({

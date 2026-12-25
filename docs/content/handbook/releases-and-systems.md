@@ -85,7 +85,7 @@ Use lowercase ASCII letters and digits for System, Aggregate, Service and Agent 
 A system registers owner releases under their names and exact integer versions.
 
 ```ts title="src/system.ts"
-import { makeSystem } from '@zerospin/sdk';
+import { makeSystem } from '@zerospin/sdk/server';
 import { aggregateRelease } from './gameAggregateReleaseV1';
 
 export const system = makeSystem({

@@ -194,7 +194,7 @@ and [external work](/handbook/external-work).
 
 ### Historical adapters
 
-`upgradeActor` accepts pure synchronous `up` and `down` functions on authenticated Actors. Each receives `{ identity, claims }` in the input version and returns both records in the destination version. Omit a direction when the existing facts already satisfy that version. Return `Unrecorded` from `@zerospin/sdk` for an unavailable field. An earlier adapter may already have returned `Unrecorded`, so narrow the field before transforming it. The [receiving release](/handbook/version-history#adapt-historical-actor-commands) resolves it on use.
+`upgradeActor` accepts pure synchronous `up` and `down` functions on authenticated Actors. Each receives `{ identity, claims }` in the input version and returns both records in the destination version. Omit a direction when the existing facts already satisfy that version. Return `Unrecorded` from `@zerospin/sdk/server` for an unavailable field. An earlier adapter may already have returned `Unrecorded`, so narrow the field before transforming it. The [receiving release](/handbook/version-history#adapt-historical-actor-commands) resolves it on use.
 
 Only ordinary contract payload adapters receive `{ payload, history }`. For an Actor command, `history.actorName` and `history.actorVersion` identify the original Actor. Use `yield* history.facts({ identity, claimsSchema })` with the original identity declaration and claims schema to read typed, verified facts. The Effect yields `undefined` for `system` and fails if the requested schema disagrees with the recorded facts. Outside Actor replay, `history` is undefined. Contract guards, programs and extensions receive the completed payload.
 
