@@ -574,7 +574,7 @@ testGameReplay(
     const parallel = env.GAME_REPLAY_WRITER.getByName(
       `avr_${getInstanceSystemId()}/player.replay/game/3`,
     );
-    await runInDurableObject(original, () => undefined);
+    expect((await original.awaitStartup()).result._tag).toBe('Success');
     expect((await parallel.awaitStartup()).result._tag).toBe('Success');
     const newCommandIds = vi.spyOn(shapeIds, 'makeIdFromAbbreviation');
     const chooser = vi.fn(() => Effect.succeed(4));
@@ -946,6 +946,7 @@ testFinishedGame(
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/player.finished/game/3`,
     );
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(repo, instance =>
       config.managedRuntime.runPromise(
         Effect.gen(function* () {
@@ -1168,10 +1169,19 @@ const accountKey = {
   aggregateName: 'account',
 };
 const accountKeyV2 = { ...accountKey, aggregateVersion: 2 };
-const accountRepoV2 = () =>
-  env.AGGREGATE_VERSION_REPO.getByName(
-    Effect.runSync(aggregateVersionRepoNameUtils.makeName(accountKeyV2)),
+function accountRepo(aggregateVersion: number) {
+  const name = Effect.runSync(
+    aggregateVersionRepoNameUtils.makeName({ ...accountKey, aggregateVersion }),
   );
+  return env.AGGREGATE_VERSION_REPO.getByName(name);
+}
+
+async function openAccountRepo(aggregateVersion: number) {
+  const repo = accountRepo(aggregateVersion);
+  expect((await repo.awaitStartup()).result._tag).toBe('Success');
+  return repo;
+}
+
 const booker = { ...viewer, actorName: 'booker', sessionName: 'booker' };
 const bookerKey = {
   ...accountKeyV2,
@@ -1186,7 +1196,7 @@ async function openAggregateReservations() {
   );
   return {
     source: Effect.runSync(AggregateChain.getRepo({ key: accountKey })),
-    repo: accountRepoV2(),
+    repo: accountRepo(2),
   };
 }
 
@@ -1470,6 +1480,7 @@ testAccountV2(
   'leaves the admitted Aggregate command pending when the publication insert fails',
   async () => {
     const { source, repo } = await openAggregateReservations();
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(repo, ({ db }) => {
       db.run(sql`CREATE TRIGGER reject_publication BEFORE INSERT ON aggregateVersionChainOutbox
       BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: aggregateVersionChainOutbox.aggregateIndex'); END`);
@@ -1498,7 +1509,7 @@ testAccountV2(
 testAccountV2(
   'stops restoration on a conflicting create without replacing retained output',
   async () => {
-    const repo = accountRepoV2();
+    const repo = await openAccountRepo(2);
     await runInDurableObject(repo, async instance => {
       const { db, key, repoAlarms } = instance;
       const replay = {
@@ -1597,7 +1608,7 @@ testAccountV2.each([
 ] as const)(
   'retains a replay refusal for $name and advances',
   async ({ source }) => {
-    const repo = accountRepoV2();
+    const repo = await openAccountRepo(2);
     await runInDurableObject(repo, async instance => {
       const {
         db,
@@ -1701,7 +1712,7 @@ testAccountV2.each([
 ] as const)(
   'stops replay before publication on invalid %s',
   async (_, change, code) => {
-    const repo = accountRepoV2();
+    const repo = await openAccountRepo(2);
     await runInDurableObject(repo, async instance => {
       const row = { ...replayInput, ...change };
       const before = readMaterialization(instance);
@@ -1949,6 +1960,7 @@ testAccountV1.each(['accept', 'refuse'] as const)(
     const repo = env.AGGREGATE_VERSION_REPO.getByName(
       `avr_${getInstanceSystemId()}/acc_external/account/1`,
     );
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     const executions: string[] = [];
     const contract = makeContract({
       definition: defineAggregateContract('continueWithoutActor'),
@@ -2035,7 +2047,7 @@ testAccountV1.each(['accept', 'refuse'] as const)(
 testAccountV2.each(['guard', 'program'] as const)(
   'retains an evaluated Aggregate %s refusal and advances replay',
   async phase => {
-    const repo = accountRepoV2();
+    const repo = await openAccountRepo(2);
     const command = {
       ...replayInput,
       kind: 'actor',
@@ -2111,6 +2123,7 @@ for (const [name, adapter, code] of [
       const repo = env.AGGREGATE_VERSION_REPO.getByName(
         `avr_${getInstanceSystemId()}/acc_adapter/account/1`,
       );
+      expect((await repo.awaitStartup()).result._tag).toBe('Success');
       // refuseReplay has no down adapter. Other cases inject the fault in the V2 declaration.
       if ('down' in adapter) {
         vi.spyOn(payloadAdapter, 'down').mockImplementation(adapter.down);
@@ -2944,7 +2957,7 @@ testAccountV2.each([
 ])(
   'replays Team messages with the original sender $sender',
   async ({ row, sender }) => {
-    await runInDurableObject(accountRepoV2(), async instance => {
+    await runInDurableObject(await openAccountRepo(2), async instance => {
       const evaluated = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
           key: { ...instance.key, aggregateName: 'team' },
@@ -2994,7 +3007,7 @@ testAccountV2.each([
   },
 ])('stops Team replay on $name', async ({ row, code }) => {
   const original = structuredClone(row);
-  await runInDurableObject(accountRepoV2(), async instance => {
+  await runInDurableObject(await openAccountRepo(2), async instance => {
     const before = readMaterialization(instance);
     const exit = await config.managedRuntime.runPromise(
       materializeCommandTx(instance.db, {
@@ -3050,14 +3063,7 @@ testAccountV1.each([
       finalizedAt: latestMessage.outcome.finalizedAt,
     });
     assert(Exit.isSuccess(prepared));
-    const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      Effect.runSync(
-        aggregateVersionRepoNameUtils.makeName({
-          ...accountKey,
-          aggregateVersion: 1,
-        }),
-      ),
-    );
+    const repo = await openAccountRepo(1);
     await runInDurableObject(repo, async instance => {
       const evaluated = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
@@ -3092,14 +3098,7 @@ testAccountV1(
     const input = prepared.value;
     assert(input._tag === 'Prepared' && input.downFacts);
     const downFacts = { ...input.downFacts, actorVersion: 2 };
-    const repo = env.AGGREGATE_VERSION_REPO.getByName(
-      Effect.runSync(
-        aggregateVersionRepoNameUtils.makeName({
-          ...accountKey,
-          aggregateVersion: 1,
-        }),
-      ),
-    );
+    const repo = await openAccountRepo(1);
     await runInDurableObject(repo, async instance => {
       const before = readMaterialization(instance);
       const exit = await config.managedRuntime.runPromise(
@@ -3162,7 +3161,7 @@ testAccountV2.each([
       ...message,
       claims: { ...message.claims, claims: { role } },
     };
-    await runInDurableObject(accountRepoV2(), async instance => {
+    await runInDurableObject(await openAccountRepo(2), async instance => {
       const evaluated = await config.managedRuntime.runPromise(
         materializeCommandTx(instance.db, {
           key: { ...instance.key, aggregateName: 'team' },

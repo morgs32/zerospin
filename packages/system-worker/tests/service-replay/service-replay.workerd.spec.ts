@@ -327,7 +327,7 @@ async function openServiceReservations() {
   );
   return {
     source: Effect.runSync(getServiceChain({ key: serviceKey })),
-    repo: historicalRepo(),
+    repo: await openHistoricalRepo(),
   };
 }
 
@@ -671,17 +671,20 @@ if (historicalInput._tag === 'Failure') {
   throw new Error(Cause.pretty(historicalInput.cause));
 }
 
-const historicalRepo = () =>
-  env.SERVICE_VERSION_REPO.getByName(
+async function openHistoricalRepo() {
+  const repo = env.SERVICE_VERSION_REPO.getByName(
     Effect.runSync(serviceVersionRepoNameUtils.makeName(serviceV2)),
   );
+  await repo.awaitStartup();
+  return repo;
+}
 
 historical(
   'materializes retained V1 through omitted V2 codecs into the execution release',
   async () => {
     const { reservations } = makeSystemSpec({ system: replaySystem }).services;
     expect(Object.keys(reservations?.releases ?? {})).toEqual(['2']);
-    await runInDurableObject(historicalRepo(), async repo => {
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
       const { db, schema, key, dbConfig, repoAlarms } = repo;
       const evaluated = await runtime.runPromise(
         materializeCommandTx(db, {
@@ -725,7 +728,7 @@ historical(
 historical(
   'stops restoration on a conflicting create without replacing retained output',
   async () => {
-    await runInDurableObject(historicalRepo(), async repo => {
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
       const { db, key, repoAlarms, schema } = repo;
       const replay = {
         key,
@@ -813,7 +816,7 @@ historical.each([
   expect(prepared.value).toMatchObject({
     sourceHasExtension: expected.length === 1,
   });
-  await runInDurableObject(historicalRepo(), async repo => {
+  await runInDurableObject(await openHistoricalRepo(), async repo => {
     const { db, key, repoAlarms } = repo;
     const evaluated = await runtime.runPromise(
       materializeCommandTx(db, {
@@ -844,7 +847,7 @@ historical(
       serviceVersion: 2,
       outcome: null,
     };
-    await runInDurableObject(historicalRepo(), async repo => {
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
       const { db, key, repoAlarms } = repo;
       const evaluated = await runtime.runPromise(
         materializeCommandTx(db, {
@@ -886,7 +889,7 @@ historical.each([
       }),
       ...change,
     };
-    await runInDurableObject(historicalRepo(), async repo => {
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
       const { db, key, repoAlarms, schema } = repo;
       const exit = await runtime.runPromise(
         materializeCommandTx(db, {
@@ -1010,7 +1013,7 @@ historical.each([
     });
     assert(prepared._tag === 'Success');
     const requests = recordReservationWorkRequests.length;
-    await runInDurableObject(historicalRepo(), async repo => {
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
       const evaluated = await runtime.runPromise(
         materializeCommandTx(repo.db, {
           commitWithRecovery: repo.repoAlarms.commitWithRecovery,
@@ -1076,7 +1079,7 @@ historical(
         showName: false,
       }),
     } as const;
-    await runInDurableObject(historicalRepo(), async repo => {
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
       const exit = await runtime.runPromise(
         materializeCommandTx(repo.db, {
           commitWithRecovery: repo.repoAlarms.commitWithRecovery,
@@ -1122,7 +1125,7 @@ historical(
         showName: false,
       }),
     } as const;
-    await runInDurableObject(historicalRepo(), async repo => {
+    await runInDurableObject(await openHistoricalRepo(), async repo => {
       const exit = await runtime.runPromise(
         materializeCommandTx(repo.db, {
           commitWithRecovery: repo.repoAlarms.commitWithRecovery,

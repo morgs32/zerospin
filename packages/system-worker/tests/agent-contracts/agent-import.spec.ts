@@ -7,7 +7,7 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
-import { serviceVersionRepoDbConfig } from '@zerospin/owner-release-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import { Effect, Exit } from 'effect';
 import { describe, expect } from 'vitest';
 

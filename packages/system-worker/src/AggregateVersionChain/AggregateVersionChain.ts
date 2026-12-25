@@ -181,6 +181,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   async enrollActorFromImportedCheckpoint(
     props: typeof ImportedActorEnrollment.Type,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       enrollActorFromImportedCheckpoint({
         enrollment: props,
@@ -206,6 +207,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
   > {
+    void this.activate();
     return this.#actorVersionChainFanout;
   }
 
@@ -252,7 +254,8 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     });
   }
 
-  retireAgentSubscription(agent: typeof AgentSubscription.Type) {
+  async retireAgentSubscription(agent: typeof AgentSubscription.Type) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       retireAgentSubscription(
         this.db,
@@ -264,9 +267,10 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     );
   }
 
-  enrollAgentFromImportedCheckpoint(
+  async enrollAgentFromImportedCheckpoint(
     enrollment: typeof ImportedAgentEnrollment.Type,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       enrollAgentFromImportedCheckpoint({
         db: this.db,
@@ -490,6 +494,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   async initializeBranchHistory(
     checkpoint: IResourceBranchCheckpoint,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       initializeBranchHistory({
         db: this.db,
@@ -514,6 +519,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedAggregateCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — A new branch needs an inherited head before the first local append.
@@ -615,6 +621,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IEvaluatedAggregateCommand | null, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateIndex } = yield* Schema.decodeUnknownEffect(
@@ -645,6 +652,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(

@@ -1718,11 +1718,15 @@ describeSystem?.('Native typed SystemApi', () => {
     expect(await serviceProgress(chain)).toEqual(before);
   });
 
-  const aggregateProgress = (chain: ReturnType<typeof aggregateChain>) =>
-    runInDurableObject(chain, ({ db, schema }) => ({
+  const aggregateProgress = async (
+    chain: ReturnType<typeof aggregateChain>,
+  ) => {
+    await chain.awaitStartup();
+    return runInDurableObject(chain, ({ db, schema }) => ({
       progress: db.select().from(schema.commandProgress).get(),
       commands: db.select().from(schema.commands).all(),
     }));
+  };
   const serviceProgress = (chain: ReturnType<typeof serviceChain>) =>
     runInDurableObject(chain, ({ db, schema }) => ({
       progress: db.select().from(schema.admissionPosition).get(),
@@ -3170,6 +3174,7 @@ aggregateTest(
     const chain = aggregateChain('acc_count');
 
     const repo = accountRepo('acc_count');
+    await repo.awaitStartup();
     // Preserve the same submitting row that survives a lost admission reply.
     await runInDurableObject(repo, (_, { storage }) => {
       storage.sql.exec(

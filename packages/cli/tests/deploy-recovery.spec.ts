@@ -131,7 +131,7 @@ const system = makeSystem({
 });
 const spec = makeSystemSpec({ system });
 const pin = {
-  systemId: 'sys_recovery_test',
+  systemId: 'sys_recovery_test' as const,
   release,
   versionId: 'owner',
   specHash: olderSpec.hash,
@@ -158,6 +158,11 @@ const preflight = {
   acceptedOwnerReleases: [],
 };
 const preparation = {
+  reviewed: {
+    systemId: pin.systemId,
+    incumbentSpecHash: null,
+    acceptedOwnerReleases: [],
+  },
   specHash: spec.hash,
   ownerReleases: [pin],
   namespaces: [],
@@ -904,7 +909,12 @@ layer(noProcesses)('promoteSystemWorkerUpdate', it => {
       const record = systemTrafficRecord(workspace, accountId);
       wrangler.mockReturnValueOnce(wranglerJson({ ...staged, id, versions }));
       const failure = yield* Effect.exit(
-        promoteSystemWorkerUpdate(workspace, selected, record, preparation),
+        promoteSystemWorkerUpdate({
+          workspace,
+          candidate: selected,
+          record,
+          preparation,
+        }),
       );
       expect(Exit.findErrorOption(failure)).toMatchObject({
         value: { code: 'zerospin-deployment-changed' },
@@ -934,7 +944,7 @@ layer(noProcesses)('interrupted promotion', it => {
 
   const { preparation: _preparation, ...withoutPreparation } = promoteIntent;
   const pending = 'zerospin-system-traffic-write-pending';
-  const oldLayout = 'committed-agent-repos-v1';
+  const oldLayout = 'actor-execution-access-v1';
   const incumbentView = ['versions', 'view', 'incumbent', '--json'];
   const view = ['versions', 'view', 'candidate', '--json'];
   const previous = { ...preparation, specHash: olderSpec.hash };
@@ -1034,8 +1044,23 @@ layer(noProcesses)('interrupted promotion', it => {
         });
         expect(yield* traffic.read).toEqual(saved);
         // 4 — Recover using that same promotion.
+        preflightDeployment.mockReturnValue(
+          Effect.succeed({
+            ...preflight,
+            incumbentSystemSpec: spec,
+            acceptedOwnerReleases: [pin],
+          }),
+        );
         expect(yield* deployWranglerFn()).toMatchObject({
           data: { versionId: 'candidate' },
+        });
+        expect(acceptSystemSpec).toHaveBeenLastCalledWith({
+          expectedVersionId: 'candidate',
+          reviewed: {
+            systemId: pin.systemId,
+            incumbentSpecHash: spec.hash,
+            acceptedOwnerReleases: [pin],
+          },
         });
         expect(initialize.mock.calls).toEqual([
           [{ expectedVersionId: 'candidate' }],
@@ -1044,6 +1069,42 @@ layer(noProcesses)('interrupted promotion', it => {
         expect(yield* traffic.read).toBeUndefined();
         expect(publish).not.toHaveBeenCalled();
         expect(commands().some(args => args.includes('deploy'))).toBe(false);
+      }),
+  );
+
+  it.effect.each([
+    ['the candidate is still staged', staged, 'incumbent', [pin]],
+    ['a pin is missing', promoted, 'candidate', []],
+    ['a pin changed', promoted, 'candidate', [{ ...pin, versionId: 'other' }]],
+    [
+      'an unrelated pin appeared',
+      promoted,
+      'candidate',
+      [pin, { ...pin, release: renamed }],
+    ],
+  ] as const)(
+    'rejects apparent acceptance when %s',
+    ([, deployment, versionId, acceptedOwnerReleases]) =>
+      Effect.gen(function* () {
+        const traffic = yield* trafficRecord;
+        yield* traffic.write(promoteIntent);
+        wrangler.mockReturnValue(wranglerJson(deployment));
+        preflightDeployment.mockReturnValue(
+          Effect.succeed({
+            ...preflight,
+            versionId,
+            incumbentSystemSpec: spec,
+            acceptedOwnerReleases,
+          }),
+        );
+        const retry = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(retry)).toMatchObject({
+          value: { code: 'zerospin-deployment-changed' },
+        });
+        expect(commands()).toEqual([status, status]);
+        expect(yield* traffic.read).toEqual(promoteIntent);
+        expect(acceptSystemSpec).not.toHaveBeenCalled();
+        expect(initialize).not.toHaveBeenCalled();
       }),
   );
 
@@ -1409,6 +1470,11 @@ layer(noProcesses)('serving System preflight', it => {
     ['Actor projections', actors, 'actor-user-projection-storage-unverified'],
     ['storage layout', obsolete, 'system-worker-storage-layout-incompatible'],
     [
+      'Actor projection addresses and subscriber cursors',
+      { storageLayout: 'actor-execution-access-v1' },
+      'system-worker-storage-layout-incompatible',
+    ],
+    [
       'serving Aggregate',
       checkpoints,
       aggregateError,
@@ -1466,11 +1532,15 @@ layer(noProcesses)('deployWranglerFn', it => {
   const serving = {
     ...preflight,
     versionId: 'incumbent',
+    incumbentSystemSpec: olderSpec,
     acceptedOwnerReleases: [pin],
   };
+  const promotedPreflight = { ...serving, versionId: 'candidate' };
   let current: IWorkerDeployment;
   const writes = vi.fn();
+  let interruptPromotion: boolean;
   beforeEach(() => {
+    interruptPromotion = false;
     current = servingVersion('incumbent');
     const bindings = [layout, ownerBinding, ...systemNamespaces()];
     publish.mockReturnValue(Effect.succeed('candidate'));
@@ -1480,6 +1550,9 @@ layer(noProcesses)('deployWranglerFn', it => {
       return Effect.gen(function* () {
         const record = systemTrafficRecord(workspace, accountId);
         writes(args, yield* record.read.pipe(Effect.orDie));
+        if (interruptPromotion && args.includes('candidate@100%')) {
+          return yield* wranglerJson({});
+        }
         const annotations = { 'workers/message': args.at(-1)! };
         current = args.includes('candidate@100%')
           ? { ...promoted, annotations }
@@ -1490,14 +1563,159 @@ layer(noProcesses)('deployWranglerFn', it => {
     request
       .mockResolvedValueOnce(attestation([pin], 'incumbent'))
       .mockResolvedValueOnce(attestation(pin, 'incumbent'));
-    preflightDeployment.mockReturnValueOnce(Effect.succeed(serving));
+    preflightDeployment
+      .mockReturnValueOnce(Effect.succeed(serving))
+      .mockReturnValueOnce(Effect.succeed(serving));
   });
+
+  it.effect.each([
+    ['System identity', { systemId: 'sys_other' }],
+    ['current SystemSpec', { incumbentSystemSpec: spec }],
+    [
+      'accepted owner pin',
+      { acceptedOwnerReleases: [{ ...pin, versionId: 'other' }] },
+    ],
+  ] as const)(
+    'refuses to replay a promotion with a changed %s',
+    ([, changed]) =>
+      Effect.gen(function* () {
+        const traffic = yield* trafficRecord;
+        interruptPromotion = true;
+        const interrupted = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(interrupted)).toMatchObject({
+          value: { code: 'zerospin-system-traffic-write-pending' },
+        });
+        const saved = yield* traffic.read;
+        expect(saved).toMatchObject({
+          phase: 'promote',
+          preparation: {
+            reviewed: {
+              systemId: pin.systemId,
+              incumbentSpecHash: olderSpec.hash,
+              acceptedOwnerReleases: [pin],
+            },
+          },
+        });
+        interruptPromotion = false;
+        wrangler.mockClear();
+        preflightDeployment.mockReturnValue(
+          Effect.succeed({ ...serving, ...changed }),
+        );
+        const retry = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(retry)).toMatchObject({
+          value: { code: 'zerospin-deployment-changed' },
+        });
+        expect(current.id).toBe('staged');
+        expect(commands().some(args => args.includes('deploy'))).toBe(false);
+        expect(yield* traffic.read).toEqual(saved);
+        expect(acceptSystemSpec).not.toHaveBeenCalled();
+        expect(initialize).not.toHaveBeenCalled();
+      }),
+  );
+
+  it.effect('promotes when only the order of retained pins changes', () =>
+    Effect.gen(function* () {
+      const retired = { ...pin, release: renamed };
+      const catalog = { ...serving, acceptedOwnerReleases: [pin, retired] };
+      preflightDeployment
+        .mockReset()
+        .mockReturnValueOnce(Effect.succeed(catalog))
+        .mockReturnValueOnce(
+          Effect.succeed({
+            ...serving,
+            acceptedOwnerReleases: [retired, pin],
+          }),
+        )
+        .mockReturnValue(
+          Effect.succeed({ ...catalog, versionId: 'candidate' }),
+        );
+      request
+        .mockResolvedValueOnce(attestation([pin]))
+        .mockResolvedValueOnce(attestation(pin));
+      acceptSystemSpec.mockReturnValue(Effect.void);
+      systemApi.getExecutingWorkerVersion.mockReturnValue(
+        Effect.succeed('candidate'),
+      );
+      initialize.mockReturnValue(Effect.void);
+      expect(yield* deployWranglerFn()).toMatchObject({
+        data: { versionId: 'candidate' },
+      });
+      expect(acceptSystemSpec).toHaveBeenCalledWith({
+        expectedVersionId: 'candidate',
+        reviewed: {
+          systemId: pin.systemId,
+          incumbentSpecHash: olderSpec.hash,
+          acceptedOwnerReleases: [pin, retired],
+        },
+      });
+    }),
+  );
+
+  it.effect.each([
+    [
+      'System identity',
+      { systemId: 'sys_other' },
+      { code: 'zerospin-deployment-changed' },
+    ],
+    [
+      'Actor storage',
+      { storageLayout: 'actor-execution-access-v1' },
+      {
+        code: 'zerospin-deployment-preflight-rejected',
+        cause: expect.stringContaining('actor-execution-access-v1'),
+      },
+    ],
+    [
+      'the current SystemSpec',
+      { incumbentSystemSpec: spec },
+      { code: 'zerospin-deployment-changed' },
+    ],
+    [
+      'an accepted owner pin',
+      { acceptedOwnerReleases: [] },
+      { code: 'zerospin-deployment-changed' },
+    ],
+  ] as const)(
+    'keeps the incumbent serving if %s changes during staging',
+    ([, changed, error]) =>
+      Effect.gen(function* () {
+        preflightDeployment
+          .mockReset()
+          .mockReturnValueOnce(Effect.succeed(serving))
+          .mockReturnValueOnce(Effect.succeed({ ...serving, ...changed }));
+        const traffic = yield* trafficRecord;
+        const failure = yield* Effect.exit(deployWranglerFn());
+        expect(Exit.findErrorOption(failure)).toMatchObject({ value: error });
+        expect(current.versions).toEqual([candidate, incumbent]);
+        expect((yield* traffic.read)?.phase).toBe('stage');
+        expect(acceptSystemSpec).not.toHaveBeenCalled();
+        expect(initialize).not.toHaveBeenCalled();
+      }),
+  );
 
   it.effect.each([
     ['stale version', serving, pin, 'zerospin-deployment-changed'],
     [
+      'a changed System identity',
+      { ...promotedPreflight, systemId: 'sys_other' },
+      pin,
+      'zerospin-deployment-changed',
+    ],
+    [
+      'a changed current SystemSpec',
+      { ...promotedPreflight, incumbentSystemSpec: spec },
+      pin,
+      'zerospin-deployment-changed',
+    ],
+    [
+      'a changed accepted owner pin',
+      { ...promotedPreflight, acceptedOwnerReleases: [] },
+      pin,
+      'zerospin-deployment-changed',
+    ],
+    [
       'wrong owner',
-      preflight,
+      promotedPreflight,
       { ...pin, versionId: 'wrong-owner' },
       'zerospin-owner-release-binding-changed',
     ],
@@ -1505,13 +1723,16 @@ layer(noProcesses)('deployWranglerFn', it => {
     Effect.gen(function* () {
       const traffic = yield* trafficRecord;
       preflightDeployment.mockReturnValue(Effect.succeed(runtime));
+      acceptSystemSpec.mockReturnValue(
+        Effect.fail(makeZerospinError('system-spec-not-accepted')),
+      );
       request
         .mockResolvedValueOnce(attestation([pin]))
         .mockResolvedValueOnce(attestation(identity));
       const failure = yield* Effect.exit(deployWranglerFn());
       expect(Exit.findErrorOption(failure)).toMatchObject({ value: { code } });
       expect(current.id).toBe('promoted');
-      expect(preflightDeployment).toHaveBeenCalledTimes(2);
+      expect(preflightDeployment).toHaveBeenCalledTimes(3);
       expect(acceptSystemSpec).not.toHaveBeenCalled();
       expect(initialize).not.toHaveBeenCalled();
       expect(yield* traffic.read).toMatchObject({
@@ -1526,7 +1747,7 @@ layer(noProcesses)('deployWranglerFn', it => {
     () =>
       Effect.gen(function* () {
         const traffic = yield* trafficRecord;
-        preflightDeployment.mockReturnValue(Effect.succeed(preflight));
+        preflightDeployment.mockReturnValue(Effect.succeed(promotedPreflight));
         request
           .mockResolvedValueOnce(attestation([pin]))
           .mockResolvedValueOnce(attestation(pin));
@@ -1582,7 +1803,7 @@ layer(noProcesses)('deployWranglerFn', it => {
         });
         preflightDeployment.mockImplementation(() =>
           Effect.succeed({
-            ...preflight,
+            ...promotedPreflight,
             versionId: current.versions[0]?.version_id,
           }),
         );
@@ -1652,7 +1873,14 @@ layer(noProcesses)('deployWranglerFn', it => {
             expect(yield* Effect.promise(() => r.json())).toEqual(release);
           }
         }
-        expect(acceptSystemSpec).toHaveBeenCalledWith(expected);
+        expect(acceptSystemSpec).toHaveBeenCalledWith({
+          ...expected,
+          reviewed: {
+            systemId: pin.systemId,
+            incumbentSpecHash: olderSpec.hash,
+            acceptedOwnerReleases: [pin],
+          },
+        });
         expect(acceptSystemSpec.mock.invocationCallOrder[0]).toBeGreaterThan(
           request.mock.invocationCallOrder[3]!,
         );

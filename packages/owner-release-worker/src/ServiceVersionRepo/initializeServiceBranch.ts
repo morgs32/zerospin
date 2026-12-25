@@ -9,10 +9,9 @@ import {
 } from '@zerospin/system-worker/resourceBranch/importBranchPage';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import { serviceChainNameUtils } from '@zerospin/system-worker/ServiceChain/serviceChainName';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
-
-import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 
 const getServiceChain = bindRepoNamespace(
   serviceChainNameUtils,

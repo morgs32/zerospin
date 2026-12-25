@@ -37,6 +37,7 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
       readReleaseApi: (...args) => worker.readServiceApi(key, ...args),
       readActorResource: (...args) =>
         worker.readServiceActorResource(key, ...args),
+      preflightStorage: () => worker.preflightServiceVersionRepo(key),
       getRepoTableRows: (...args) =>
         worker.getServiceVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
@@ -56,6 +57,7 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
       | 'getReleaseApiMethods'
       | 'readReleaseApi'
       | 'readActorResource'
+      | 'preflightStorage'
       | 'getRepoTableRows'
     >,
   serviceWorker,

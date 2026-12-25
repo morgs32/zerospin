@@ -4,11 +4,11 @@ import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
+import { type serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Clock from 'effect/Clock';
 import * as Schema from 'effect/Schema';
 
 import { readServiceMaterializationHead } from '../readServiceMaterializationHead.js';
-import { type serviceVersionRepoDbConfig } from '../serviceVersionRepoDbConfig.js';
 
 /** Validate occurrence authority and contiguous progress before reading admitted input. */
 export const readServiceOccurrenceTx = makeFn(

@@ -2,7 +2,9 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import {
   getOwnerReleaseBindingName,
+  matchesReviewedCatalog,
   type IOwnerReleaseIdentity,
+  type IReviewedCatalog,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -33,20 +35,37 @@ import { recordAgentRetirements } from './recordAgentRetirements.js';
 /** Compare all immutable facts before retaining one complete accepted SystemSpec. */
 export const prepareSystemSpecRegistration = Effect.fn(
   'SystemRepo.prepareSystemSpecRegistration',
-)(function* (
-  db: IDb<typeof systemRepoDbConfig>,
-  kv: SyncKvStorage,
-  {
-    spec,
-    ownerReleases,
-  }: {
-    spec: ISystemSpec;
-    ownerReleases: readonly IOwnerReleaseIdentity[];
-  },
-) {
+)(function* (props: {
+  db: IDb<typeof systemRepoDbConfig> | undefined;
+  kv: SyncKvStorage;
+  spec: ISystemSpec;
+  systemId: string;
+  ownerReleases: readonly IOwnerReleaseIdentity[];
+  reviewed?: IReviewedCatalog | undefined;
+}) {
+  const { db, kv, systemId, spec, ownerReleases, reviewed } = props;
   const nameConflict = findAuthoredNameConflict(kv, spec);
   if (nameConflict) return yield* nameConflict;
-  const { retained, acceptedPins } = yield* readAcceptedSystemSpecs(db);
+  // A fresh deferred bootstrap has no physical catalog to query yet.
+  const { retained, acceptedPins } = db
+    ? yield* readAcceptedSystemSpecs(db)
+    : { retained: [], acceptedPins: new Map<string, IOwnerReleaseIdentity>() };
+  const currentHash = db ? readCurrentSystemSpecHash(db) : undefined;
+  if (
+    reviewed &&
+    !matchesReviewedCatalog({
+      reviewed,
+      systemId,
+      incumbentSystemSpec: currentHash ? { hash: currentHash } : null,
+      acceptedOwnerReleases: [...acceptedPins.values()],
+    })
+  ) {
+    return yield* makeZerospinError({
+      code: 'zerospin-deployment-changed',
+      message:
+        'The System identity, current SystemSpec or accepted owner pins changed before catalog registration.',
+    });
+  }
   const alreadyAccepted = retained.some(
     snapshot => snapshot.hash === spec.hash,
   );
@@ -83,7 +102,6 @@ export const prepareSystemSpecRegistration = Effect.fn(
     }
     incomingPins.add(bindingName);
   }
-  const currentHash = readCurrentSystemSpecHash(db);
   yield* checkExecutableReleaseDependencies(spec, kv);
   const previous = yield* checkAgentSelections(spec, retained, currentHash);
   if (currentHash === spec.hash) return null;

@@ -45,6 +45,13 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
   },
 ) {
   static options = { hibernate: true };
+
+  // PartyServer persists the connection name before invoking onConnect.
+  override async fetch(request: Request) {
+    await this.activate();
+    return super.fetch(request);
+  }
+
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
   readonly #history = new AggregateActorHistory({
     db: this.db,
@@ -55,6 +62,7 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
   });
 
   get archiveFanout() {
+    void this.activate();
     return this.#history.archiveFanout;
   }
   readonly #session = new AggregateSessionChain({
@@ -66,19 +74,22 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
     getConnection: <T>(id: string) => this.getConnection<T>(id),
   });
 
-  initializeCheckpoint(
+  async initializeCheckpoint(
     checkpoint: Parameters<AggregateActorHistory['initializeCheckpoint']>[0],
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(this.#history.initializeCheckpoint(checkpoint)),
     );
   }
 
-  notifyReady() {
+  async notifyReady() {
+    await this.activate();
     return this.#notifyWaitingSockets({ status: 'ready' });
   }
 
-  notifyInitializationFailed(props: { code: string }) {
+  async notifyInitializationFailed(props: { code: string }) {
+    await this.activate();
     return this.#notifyWaitingSockets({ status: 'failed', code: props.code });
   }
 
@@ -111,9 +122,10 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
     });
   }
 
-  getResolvedThrough(
+  async getResolvedThrough(
     ...args: Parameters<AggregateSessionChain['getResolvedThrough']>
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#session
         .getResolvedThrough(...args)
@@ -129,9 +141,10 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
     ...args: Parameters<AggregateSessionChain['getBrowserCommands']>
   ): Promise<IBrowserCommandsRpc>;
 
-  getBrowserCommands(
+  async getBrowserCommands(
     ...args: Parameters<AggregateSessionChain['getBrowserCommands']>
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#session
         .getBrowserCommands(...args)
@@ -139,9 +152,10 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
     );
   }
 
-  override onConnect(
+  override async onConnect(
     ...[connection, context]: Parameters<AggregateSessionChain['onConnect']>
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       runWorkerInvocation(
         this.#session.onConnect(connection, context).pipe(
@@ -158,29 +172,35 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
     );
   }
 
-  override onClose(
+  override async onClose(
     ...args: Parameters<AggregateSessionChain['onClose']>
-  ): ReturnType<AggregateSessionChain['onClose']> {
+  ): Promise<void> {
+    await this.activate();
     return this.#session.onClose(...args);
   }
 
-  override onError(...args: Parameters<AggregateSessionChain['onError']>) {
+  override async onError(
+    ...args: Parameters<AggregateSessionChain['onError']>
+  ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#session.onError(...args),
     );
   }
 
-  override onMessage(
+  override async onMessage(
     ...args: Parameters<AggregateSessionChain['onMessage']>
   ): Promise<void> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       runWorkerInvocation(this.#session.onMessage(...args)),
     );
   }
 
-  appendExposedCommands(
+  async appendExposedCommands(
     props: Parameters<AggregateSessionChain['appendExposedCommands']>[0],
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#session
         .appendExposedCommands(props)
@@ -188,7 +208,10 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
     );
   }
 
-  getCheckpoint(props: Parameters<AggregateSessionChain['getCheckpoint']>[0]) {
+  async getCheckpoint(
+    props: Parameters<AggregateSessionChain['getCheckpoint']>[0],
+  ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#session
         .getCheckpoint(props)

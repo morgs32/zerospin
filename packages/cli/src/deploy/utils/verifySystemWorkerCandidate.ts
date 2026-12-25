@@ -1,9 +1,9 @@
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import {
   getOwnerReleaseBindingName,
+  matchesReviewedCatalog,
   SYSTEM_WORKER_STORAGE_LAYOUT,
   systemWorkerStorageLayoutMismatch,
-  type IOwnerReleaseIdentity,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -20,16 +20,17 @@ import {
 import { readWorkerVersionBindings } from './readWorkerVersionBindings.js';
 import { requireNamespace } from './requireNamespace.js';
 import { requireOwnerReleaseBinding } from './requireOwnerReleaseBinding.js';
-import type { INamespaceAttestation } from './systemTrafficRecord.js';
+import type { ISystemPreparation } from './systemTrafficRecord.js';
 
 export const verifySystemWorkerCandidate = Effect.fn(
   'verifySystemWorkerCandidate',
-)(function* (
-  workspace: IWranglerDeploymentWorkspace,
-  candidate: Pick<ICandidateDeployment, 'workerName' | 'versionId'>,
-  ownerPins: readonly IOwnerReleaseIdentity[],
-  namespaces: readonly INamespaceAttestation[],
-) {
+)(function* (props: {
+  workspace: IWranglerDeploymentWorkspace;
+  candidate: Pick<ICandidateDeployment, 'workerName' | 'versionId'>;
+  preparation: ISystemPreparation;
+}) {
+  const { workspace, candidate, preparation } = props;
+  const { reviewed, ownerReleases: ownerPins, namespaces } = preparation;
   const candidateBindings = yield* readWorkerVersionBindings(
     workspace,
     candidate.versionId,
@@ -66,6 +67,13 @@ export const verifySystemWorkerCandidate = Effect.fn(
       `SystemWorker version ${candidate.versionId}`,
       preflight.storageLayout,
     );
+  }
+  if (!matchesReviewedCatalog({ ...preflight, reviewed })) {
+    return yield* makeZerospinError({
+      code: 'zerospin-deployment-changed',
+      message:
+        'The promoted SystemWorker reported a different System identity, current SystemSpec or accepted owner pins.',
+    });
   }
   const servingSpec = yield* systemApi.makeSystemSpec();
   const compiledPins = yield* listOwnerReleasePins(

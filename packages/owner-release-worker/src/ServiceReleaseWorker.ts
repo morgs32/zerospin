@@ -412,6 +412,48 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.getBrowserCommands(...args));
     }
 
+    async preflightServiceVersionRepo(
+      key: Parameters<typeof ServiceVersionRepo.getRepo>[0]['key'],
+    ) {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightServiceVersionChain(
+      key: Parameters<typeof ServiceVersionChain.getRepo>[0]['key'],
+    ) {
+      const repo = await this.#getServiceVersionChain(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightServiceVersionArchive(
+      key: Parameters<typeof ServiceVersionArchive.getRepo>[0]['key'],
+    ) {
+      const repo = await this.#getServiceVersionArchive(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightServiceActorVersionRepo(
+      key: Parameters<typeof ServiceActorVersionRepo.getRepo>[0]['key'],
+    ) {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightServiceActorVersionChain(
+      key: Parameters<typeof ServiceActorVersionChain.getRepo>[0]['key'],
+    ) {
+      const repo = await this.#getServiceActorVersionChain(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightServiceActorVersionArchive(
+      key: Parameters<typeof ServiceActorVersionArchive.getRepo>[0]['key'],
+    ) {
+      const repo = await this.#getServiceActorVersionArchive(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
     async getServiceVersionRepoTableRows(
       ...[key, ...args]: Parameters<
         IServiceOperations['getServiceVersionRepoTableRows']

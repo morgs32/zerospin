@@ -39,12 +39,19 @@ failure can leave earlier commands committed.
 records with the serving deployment. A first deployment establishes a
 bootstrap Worker with public ingress closed. On an existing deployment,
 `verifyServingSystem` calls `SystemApi.preflightDeployment` before preparing
-new releases. An incompatible declaration, storage layout or unexplained
-change of serving version stops the rollout.
+new releases. After staging, the CLI repeats the check while the incumbent
+still serves all traffic. An incompatible declaration or storage layout,
+a changed serving version, or a change to the reviewed System identity,
+current SystemSpec or accepted owner pins stops promotion.
 
-The CLI prepares release bindings, stages the SystemWorker and promotes the
-candidate. `verifySystemWorkerCandidate` checks the promoted version and
-bindings before `acceptSystemSpec`. The CLI waits for SystemRepo to run that
+The CLI saves those facts with the promotion record so it can check them
+on retry. `verifySystemWorkerCandidate` checks the promoted version and
+bindings before `acceptSystemSpec` passes the review to SystemRepo.
+SystemRepo rechecks the reviewed selection and pins, schema, ledger,
+layout markers and registrations inside the catalog write guard.
+See [storage inspection](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout).
+
+The CLI waits for SystemRepo to run that
 version, activates the staged Agents and calls `initialize`. It rechecks
 the serving deployment and Agents before reporting success. First deployment
 also verifies public ingress. After interruption, retain the deployment
@@ -96,8 +103,9 @@ For example, two releases of the same Aggregate instance address different
 VersionRepos even though they share an AggregateChain.
 
 1. `makeDORepo` parses the physical name and binds the database definition
-   for that key. The activation gate waits for derived fields. SystemRepo
-   can defer activation for a read-only catalog check.
+   for that key. A child Repo can answer `preflightStorage` without
+   activating. Its first ordinary request or alarm runs the activation
+   gate. SystemRepo can defer activation for a read-only bootstrap check.
 2. Before registration can change the catalog, `preflightRepoStorage` checks
    the migration ledger and expected source tables. Child registration
    checks the applicable deployment or Agent installation. A mismatch stops
@@ -105,9 +113,10 @@ VersionRepos even though they share an AggregateChain.
 3. `initializeMigratableSchema` rechecks the source. Empty storage gets the
    current graph and its represented migration history together. Existing
    storage must have an exact prefix of migration IDs and definition
-   checksums. Each pending SQL step commits with its stamp. The physical
-   schema is validated separately because a ledger alone cannot prove which
-   tables exist.
+   checksums. Existing storage may be at most one supported step behind
+   because only the installed source can be inspected before any write.
+   The Repo validates its physical tables against that source and commits
+   the SQL step with its stamp.
 4. `storage.sync()` confirms each step before proceeding. A later constructor
    failure can then resume at the confirmed prefix. The Repo confirms any
    first bootstrap before `onRepoStartup` resumes owner work. Unsupported

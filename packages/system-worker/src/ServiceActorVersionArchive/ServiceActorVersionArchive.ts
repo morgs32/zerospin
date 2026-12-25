@@ -92,6 +92,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
     sourceKey: IServiceProjectionKey;
     commands: readonly IServiceExposedPublication[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { sourceKey, commands } = yield* Schema.decodeUnknownEffect(
@@ -197,6 +198,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IServiceExposedPublication | null, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(
@@ -227,6 +229,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(
@@ -281,6 +284,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IServiceActorResolutionSummary, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const request = yield* Schema.decodeUnknownEffect(

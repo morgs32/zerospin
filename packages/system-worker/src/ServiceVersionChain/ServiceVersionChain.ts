@@ -199,6 +199,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   async enrollActorFromImportedCheckpoint(
     props: typeof ImportedActorEnrollment.Type,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       enrollActorFromImportedCheckpoint({
         enrollment: props,
@@ -224,6 +225,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     IEvaluatedServiceCommand,
     IServiceHistoryError
   > {
+    void this.activate();
     return this.#actorVersionRepoFanout;
   }
 
@@ -269,7 +271,8 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     });
   }
 
-  retireAgentSubscription(agent: typeof AgentSubscription.Type) {
+  async retireAgentSubscription(agent: typeof AgentSubscription.Type) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       retireAgentSubscription(
         this.db,
@@ -281,9 +284,10 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     );
   }
 
-  enrollAgentFromImportedCheckpoint(
+  async enrollAgentFromImportedCheckpoint(
     enrollment: typeof ImportedAgentEnrollment.Type,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       enrollAgentFromImportedCheckpoint({
         db: this.db,
@@ -350,6 +354,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   });
 
   get archiveFanout() {
+    void this.activate();
     return this.#archiveFanout;
   }
 
@@ -530,6 +535,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     caughtUpThrough: number;
     dispositionChainHash: string;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { caughtUpThrough, dispositionChainHash } =
@@ -694,6 +700,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedServiceCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — Check owner and order before contending for the append permit.
@@ -770,6 +777,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     afterIndex: number;
     maxIndex?: number;
   }): Promise<IRpcEnvelope<IServiceHistoryPage, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(
@@ -807,6 +815,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IEvaluatedServiceCommand | null, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(
@@ -832,6 +841,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   ): Promise<
     IRpcEnvelope<IServiceCommandCheckpoint | null, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(

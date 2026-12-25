@@ -592,7 +592,9 @@ describe('ServiceChain admission', () => {
     const grants =
       missingGrant.services.promotion!.actorVersions.system![1]!.contracts;
     expect(Reflect.deleteProperty(grants, 'commitPromotion')).toBe(true);
-    await runInDurableObject(promotionChain(), async instance => {
+    const chain = promotionChain();
+    await chain.awaitStartup();
+    await runInDurableObject(chain, async instance => {
       const { db, key, repoAlarms } = instance;
       const delivery = {
         key,
@@ -653,6 +655,7 @@ describe('ServiceChain admission', () => {
 
     // 2. Admit the third operation of a single-line quote.
     const chain = promotionChain();
+    await chain.awaitStartup();
     const delivery = { command, source: quoteSource, position: quotePosition };
     const first = await runInDurableObject(chain, ({ db, key, repoAlarms }) =>
       config.managedRuntime.runPromise(
@@ -670,6 +673,7 @@ describe('ServiceChain admission', () => {
 
     // 3. Lose the acknowledgement and recover from the durable position.
     await evictDurableObject(chain);
+    await chain.awaitStartup();
     await runInDurableObject(chain, async instance => {
       const { db, key, repoAlarms } = instance;
       const retry = await config.managedRuntime.runPromise(

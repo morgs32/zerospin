@@ -139,6 +139,30 @@ export interface IAggregateOperations {
     typeof aggregateActorVersionChainNameUtils.makeName,
     AggregateActorVersionChain['getBrowserCommands']
   >;
+  preflightAggregateVersionRepo: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['preflightStorage']
+  >;
+  preflightAggregateVersionChain: IAddressed<
+    typeof aggregateVersionChainNameUtils.makeName,
+    AggregateVersionChain['preflightStorage']
+  >;
+  preflightAggregateVersionArchive: IAddressed<
+    typeof aggregateVersionArchiveNameUtils.makeName,
+    AggregateVersionArchive['preflightStorage']
+  >;
+  preflightAggregateActorVersionRepo: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['preflightStorage']
+  >;
+  preflightAggregateActorVersionChain: IAddressed<
+    typeof aggregateActorVersionChainNameUtils.makeName,
+    AggregateActorVersionChain['preflightStorage']
+  >;
+  preflightAggregateActorVersionArchive: IAddressed<
+    typeof aggregateActorVersionArchiveNameUtils.makeName,
+    AggregateActorVersionArchive['preflightStorage']
+  >;
   getAggregateVersionRepoTableRows: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['getRepoTableRows']
@@ -253,6 +277,30 @@ export interface IServiceOperations {
   getServiceBrowserCommands: IAddressed<
     typeof serviceActorVersionChainNameUtils.makeName,
     ServiceActorVersionChain['getBrowserCommands']
+  >;
+  preflightServiceVersionRepo: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['preflightStorage']
+  >;
+  preflightServiceVersionChain: IAddressed<
+    typeof serviceVersionChainNameUtils.makeName,
+    ServiceVersionChain['preflightStorage']
+  >;
+  preflightServiceVersionArchive: IAddressed<
+    typeof serviceVersionArchiveNameUtils.makeName,
+    ServiceVersionArchive['preflightStorage']
+  >;
+  preflightServiceActorVersionRepo: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['preflightStorage']
+  >;
+  preflightServiceActorVersionChain: IAddressed<
+    typeof serviceActorVersionChainNameUtils.makeName,
+    ServiceActorVersionChain['preflightStorage']
+  >;
+  preflightServiceActorVersionArchive: IAddressed<
+    typeof serviceActorVersionArchiveNameUtils.makeName,
+    ServiceActorVersionArchive['preflightStorage']
   >;
   getServiceVersionRepoTableRows: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,

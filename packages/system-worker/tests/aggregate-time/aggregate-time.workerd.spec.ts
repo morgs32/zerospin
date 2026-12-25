@@ -368,6 +368,7 @@ testV2(
     const fixtureChain = env.AGGREGATE_TIME_CHAIN.getByName(
       chainName('acc_pending'),
     );
+    expect((await source.awaitStartup()).result._tag).toBe('Success');
     const admittedId = await fixtureChain.stageAggregateTimePrefix(input);
     await acceptAccountReleases(1, 2);
     await evictDurableObject(fixtureChain);
@@ -395,6 +396,7 @@ testV2(
     using activation = vi
       .spyOn(AggregateVersionRepo.prototype, 'onRepoStartup')
       .mockReturnValueOnce(Effect.void);
+    expect((await child.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(child, ({ db, schema }) =>
       importBranchPage(
         db,
@@ -483,6 +485,7 @@ testSystem(
       .mockResolvedValue(undefined);
     await acceptAccountReleases(1);
     const source = env.AGGREGATE_CHAIN.getByName(chainName('acc_drain'));
+    expect((await source.awaitStartup()).result._tag).toBe('Success');
     const command = {
       ...accountInput,
       aggregateId: 'acc_drain',
@@ -558,6 +561,7 @@ testV3(
   async () => {
     await registerSystem();
     const repo = localRepo('acc_extension', 3);
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(
       repo,
       async ({ db, key, repoAlarms }, { storage }) => {
@@ -684,6 +688,7 @@ testV6('decodes source JSON once during server materialization', async () => {
   codecCounts.encodes = 0;
   codecCounts.decodes = 0;
   const repo = localRepo('acc_codec', 6);
+  expect((await repo.awaitStartup()).result._tag).toBe('Success');
   await runInDurableObject(repo, async instance => {
     const retained = await config.managedRuntime.runPromise(
       materializeCommandTx(instance.db, {
@@ -746,6 +751,7 @@ testV2.each([
   async (changed, code, input) => {
     await registerSystem();
     const repo = localRepo('acc_time', 2);
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(repo, async ({ db, schema, key, repoAlarms }) => {
       const read = () => ({
         head: db.select().from(schema.materializationHead).all(),
@@ -784,6 +790,7 @@ testV2.each(['original', 'replay'] as const)(
   async mode => {
     await registerSystem();
     const repo = localRepo('acc_time', 2);
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     const command: IAdmittedAggregateCommand = {
       ...clockInput,
       id: 'cmd_time',
@@ -889,6 +896,7 @@ testV2.each([
   async (changed, code) => {
     await acceptAccountReleases(1, 2);
     const child = localV2History('acc_inherit');
+    expect((await child.awaitStartup()).result._tag).toBe('Success');
     const before = await readPublication(child);
     const checkpoint = { ...genesis, ...changed };
     expect(
@@ -927,6 +935,7 @@ testV2(
       ),
     );
     const child = localV2History(aggregateId);
+    expect((await child.awaitStartup()).result._tag).toBe('Success');
     const id = 'cmd_inherit';
     const outcome = {
       result: { _tag: 'Success' as const, success: 1 },
@@ -1020,6 +1029,7 @@ testV2(
       aggregateId,
       commandName: 'reserveBatch',
     };
+    expect((await source.awaitStartup()).result._tag).toBe('Success');
     await fixtureChain.stageAggregateTimePrefix(command);
     await acceptAccountReleases(1, 2);
     await evictDurableObject(fixtureChain);
@@ -1041,6 +1051,7 @@ testV2(
     expect(first.success.checkpoint).toBeNull();
     expect(first.success.rows).toHaveLength(64);
     // Interrupt after the first real predecessor page and cursor have committed.
+    expect((await child.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(child, ({ db, schema }) => {
       importBranchPage(
         db,
@@ -1092,6 +1103,7 @@ testV2(
   async () => {
     await acceptAccountReleases(1, 2);
     const repo = localRepo('acc_page_size', 2);
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(repo, ({ db, schema }) => {
       const read = (cursor: IResourceBranchCursor | null) =>
         readAggregatePage(db, accountV2, cursor, 0);

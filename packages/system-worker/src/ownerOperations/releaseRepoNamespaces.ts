@@ -39,6 +39,7 @@ export const getAggregateVersionChain = bindReleaseRepoNamespace(
         worker.retireAggregateAgentSubscription(key, ...args),
       enrollAgentFromImportedCheckpoint: (...args) =>
         worker.enrollAggregateAgent(key, ...args),
+      preflightStorage: () => worker.preflightAggregateVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateVersionChainTableRows(key, ...args),
     }) satisfies Pick<
@@ -47,6 +48,7 @@ export const getAggregateVersionChain = bindReleaseRepoNamespace(
       | 'getEvaluatedCommandPage'
       | 'retireAgentSubscription'
       | 'enrollAgentFromImportedCheckpoint'
+      | 'preflightStorage'
       | 'getRepoTableRows'
     >,
   ownerWorker,
@@ -57,9 +59,13 @@ export const getAggregateVersionArchive = bindReleaseRepoNamespace(
   'AGGREGATE_VERSION_ARCHIVE',
   (worker, key) =>
     ({
+      preflightStorage: () => worker.preflightAggregateVersionArchive(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateVersionArchiveTableRows(key, ...args),
-    }) satisfies Pick<AggregateVersionArchive, 'getRepoTableRows'>,
+    }) satisfies Pick<
+      AggregateVersionArchive,
+      'preflightStorage' | 'getRepoTableRows'
+    >,
   ownerWorker,
 );
 
@@ -71,11 +77,15 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
       getSnapshot: (...args) => worker.getAggregateActorSnapshot(key, ...args),
       inspectPinnedReads: (...args) =>
         worker.inspectAggregateActorPinnedReads(key, ...args),
+      preflightStorage: () => worker.preflightAggregateActorVersionRepo(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       AggregateActorVersionRepo,
-      'getSnapshot' | 'inspectPinnedReads' | 'getRepoTableRows'
+      | 'getSnapshot'
+      | 'inspectPinnedReads'
+      | 'preflightStorage'
+      | 'getRepoTableRows'
     >,
   ownerWorker,
 );
@@ -87,11 +97,12 @@ export const getAggregateActorVersionChain = bindReleaseRepoNamespace(
     ({
       getBrowserCommands: (...args) =>
         worker.getAggregateBrowserCommands(key, ...args),
+      preflightStorage: () => worker.preflightAggregateActorVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateActorVersionChainTableRows(key, ...args),
     }) satisfies Pick<
       AggregateActorVersionChain,
-      'getBrowserCommands' | 'getRepoTableRows'
+      'getBrowserCommands' | 'preflightStorage' | 'getRepoTableRows'
     >,
   ownerWorker,
 );
@@ -101,9 +112,13 @@ export const getAggregateActorVersionArchive = bindReleaseRepoNamespace(
   'AGGREGATE_ACTOR_VERSION_ARCHIVE',
   (worker, key) =>
     ({
+      preflightStorage: () => worker.preflightAggregateActorVersionArchive(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateActorVersionArchiveTableRows(key, ...args),
-    }) satisfies Pick<AggregateActorVersionArchive, 'getRepoTableRows'>,
+    }) satisfies Pick<
+      AggregateActorVersionArchive,
+      'preflightStorage' | 'getRepoTableRows'
+    >,
   ownerWorker,
 );
 
@@ -120,6 +135,7 @@ export const getServiceVersionChain = bindReleaseRepoNamespace(
         worker.retireServiceAgentSubscription(key, ...args),
       enrollAgentFromImportedCheckpoint: (...args) =>
         worker.enrollServiceAgent(key, ...args),
+      preflightStorage: () => worker.preflightServiceVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getServiceVersionChainTableRows(key, ...args),
     }) satisfies Pick<
@@ -128,6 +144,7 @@ export const getServiceVersionChain = bindReleaseRepoNamespace(
       | 'getEvaluatedCommandPage'
       | 'retireAgentSubscription'
       | 'enrollAgentFromImportedCheckpoint'
+      | 'preflightStorage'
       | 'getRepoTableRows'
     >,
   serviceWorker,
@@ -138,9 +155,13 @@ export const getServiceVersionArchive = bindReleaseRepoNamespace(
   'SERVICE_VERSION_ARCHIVE',
   (worker, key) =>
     ({
+      preflightStorage: () => worker.preflightServiceVersionArchive(key),
       getRepoTableRows: (...args) =>
         worker.getServiceVersionArchiveTableRows(key, ...args),
-    }) satisfies Pick<ServiceVersionArchive, 'getRepoTableRows'>,
+    }) satisfies Pick<
+      ServiceVersionArchive,
+      'preflightStorage' | 'getRepoTableRows'
+    >,
   serviceWorker,
 );
 
@@ -152,11 +173,15 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
       getSnapshot: (...args) => worker.getServiceActorSnapshot(key, ...args),
       inspectPinnedReads: (...args) =>
         worker.inspectServiceActorPinnedReads(key, ...args),
+      preflightStorage: () => worker.preflightServiceActorVersionRepo(key),
       getRepoTableRows: (...args) =>
         worker.getServiceActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       ServiceActorVersionRepo,
-      'getSnapshot' | 'inspectPinnedReads' | 'getRepoTableRows'
+      | 'getSnapshot'
+      | 'inspectPinnedReads'
+      | 'preflightStorage'
+      | 'getRepoTableRows'
     >,
   ownerWorker,
 );
@@ -168,11 +193,12 @@ export const getServiceActorVersionChain = bindReleaseRepoNamespace(
     ({
       getBrowserCommands: (...args) =>
         worker.getServiceBrowserCommands(key, ...args),
+      preflightStorage: () => worker.preflightServiceActorVersionChain(key),
       getRepoTableRows: (...args) =>
         worker.getServiceActorVersionChainTableRows(key, ...args),
     }) satisfies Pick<
       ServiceActorVersionChain,
-      'getBrowserCommands' | 'getRepoTableRows'
+      'getBrowserCommands' | 'preflightStorage' | 'getRepoTableRows'
     >,
   ownerWorker,
 );
@@ -182,9 +208,13 @@ export const getServiceActorVersionArchive = bindReleaseRepoNamespace(
   'SERVICE_ACTOR_VERSION_ARCHIVE',
   (worker, key) =>
     ({
+      preflightStorage: () => worker.preflightServiceActorVersionArchive(key),
       getRepoTableRows: (...args) =>
         worker.getServiceActorVersionArchiveTableRows(key, ...args),
-    }) satisfies Pick<ServiceActorVersionArchive, 'getRepoTableRows'>,
+    }) satisfies Pick<
+      ServiceActorVersionArchive,
+      'preflightStorage' | 'getRepoTableRows'
+    >,
   ownerWorker,
 );
 

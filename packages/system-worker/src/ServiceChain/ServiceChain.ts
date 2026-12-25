@@ -156,6 +156,7 @@ export class ServiceChain
     serviceVersion: number;
     cursor: IResourceBranchCursor | null;
   }): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>> {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(VersionSchema)(props.serviceVersion)) {
@@ -211,6 +212,7 @@ export class ServiceChain
   }
 
   async prepareServiceReplayInput(request: IServiceReplayRequest) {
+    await this.activate();
     return runWorkerPromise(
       prepareServiceReplayInput({
         request,
@@ -240,7 +242,7 @@ export class ServiceChain
       inspectWork(this.db, this.key, serviceVersion),
   });
 
-  inspectReleaseWork(
+  async inspectReleaseWork(
     serviceVersion: number,
     registrationId: string,
   ): Promise<
@@ -249,6 +251,7 @@ export class ServiceChain
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
         this.#releaseWork.inspect(serviceVersion, registrationId),
@@ -407,13 +410,15 @@ export class ServiceChain
   });
 
   /** Read replay input without transferring the Chain's queue to the consuming release. */
-  readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
+  async readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
+    await this.activate();
     return this.#replayCommandsFanout.getPage(page);
   }
 
-  subscribeReplay(
+  async subscribeReplay(
     props: Parameters<ServiceChain['replayCommandsFanout']['subscribe']>[0],
   ) {
+    await this.activate();
     return this.#replayCommandsFanout.subscribe(props);
   }
 
@@ -423,6 +428,7 @@ export class ServiceChain
     IServiceCommandOccurrence,
     IZerospinError | IZerospinErrorJson
   > {
+    void this.activate();
     return this.#replayCommandsFanout;
   }
 
@@ -495,6 +501,7 @@ export class ServiceChain
     readonly IEvaluatedServiceCommand[],
     IZerospinError | IZerospinErrorJson
   > {
+    void this.activate();
     return this.#executeCommandOutbox;
   }
 
@@ -642,6 +649,7 @@ export class ServiceChain
   }): Promise<
     IRpcEnvelope<IServiceCommandOccurrence | null, IZerospinErrorJson>
   > {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(
@@ -676,6 +684,7 @@ export class ServiceChain
       IErrorJson<Effect.Error<ReturnType<typeof executeCommandsThrough>>>
     >
   > {
+    await this.activate();
     return runWorkerPromise(
       executeCommandsThrough({
         db: this.db,
@@ -699,6 +708,7 @@ export class ServiceChain
   }
 
   async enrollServiceReleases(input: IServiceEnrollment) {
+    await this.activate();
     return runWorkerPromise(
       enrollServiceReleases({
         db: this.db,
@@ -720,6 +730,7 @@ export class ServiceChain
       >
     >
   > {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { commands } = yield* Schema.decodeUnknownEffect(
@@ -754,6 +765,7 @@ export class ServiceChain
 
   /** Establish or verify the authenticated Node's producer binding. */
   async registerNode(props: IServiceNodeRegistration) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* Schema.decodeUnknownEffect(
@@ -807,6 +819,7 @@ export class ServiceChain
     position: IRecordedPosition;
     command: typeof RecordedServiceInputSchema.Type;
   }) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { delivery, registered } = yield* prepareRecordedServiceDelivery(
@@ -844,6 +857,7 @@ export class ServiceChain
     position: IRecordedPosition;
     command: typeof RecordedServiceInputSchema.Type;
   }) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { delivery, registered } = yield* prepareRecordedServiceDelivery(
@@ -876,7 +890,8 @@ export class ServiceChain
     );
   }
 
-  activateAgentVersion(props: IAgentNodeVersion) {
+  async activateAgentVersion(props: IAgentNodeVersion) {
+    await this.activate();
     return runWorkerPromise(
       Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
         onExcessProperty: 'error',
@@ -897,7 +912,8 @@ export class ServiceChain
     );
   }
 
-  retireAgentVersion(props: IAgentNodeVersion) {
+  async retireAgentVersion(props: IAgentNodeVersion) {
+    await this.activate();
     return runWorkerPromise(
       Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
         onExcessProperty: 'error',
@@ -924,6 +940,7 @@ export class ServiceChain
       'key' | 'published'
     >,
   ) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const props = yield* Schema.decodeUnknownEffect(
@@ -1019,6 +1036,7 @@ export class ServiceChain
   async beginServiceBranch(props: {
     serviceVersion: number;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceVersion } = yield* Schema.decodeUnknownEffect(
@@ -1057,6 +1075,7 @@ export class ServiceChain
     serviceVersion: number;
     caughtUpThrough: number;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceVersion, caughtUpThrough } =
@@ -1104,6 +1123,7 @@ export class ServiceChain
   async admitDirectCommand(props: {
     command: typeof DirectServiceCommandSchema.Type;
   }) {
+    await this.activate();
     return runWorkerPromise(
       this.#admitDirectCommand(props.command).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
@@ -1114,6 +1134,7 @@ export class ServiceChain
   async admitExternalContinuation(
     submission: IServiceExternalContinuation,
   ): Promise<IRpcEnvelope<{ serviceIndex: number }, IZerospinErrorJson>> {
+    await this.activate();
     return runWorkerPromise(
       admitExternalContinuation({
         db: this.db,
@@ -1147,6 +1168,7 @@ export class ServiceChain
     command: typeof DirectServiceCommandSchema.Type;
     callerLifetime?: ReadableStream<Uint8Array>;
   }) {
+    await this.activate();
     return runWorkerPromise(
       executeDirectCommand({
         admission: this.#admitDirectCommand(props.command),
@@ -1197,6 +1219,7 @@ export class ServiceChain
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceVersion, afterIndex, maxIndex } =

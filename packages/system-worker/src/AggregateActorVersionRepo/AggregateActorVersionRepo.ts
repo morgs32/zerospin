@@ -71,7 +71,8 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     },
   });
 
-  inspectPinnedReads(registrationId: string) {
+  async inspectPinnedReads(registrationId: string) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(
         Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
@@ -110,9 +111,10 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     versionChain: getLocalAggregateVersionChain({ key: this.key }),
   });
 
-  getInitializationStatus(): Promise<
+  async getInitializationStatus(): Promise<
     IRpcEnvelope<IActorInitializationStatus, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(Effect.sync(() => this.#enrollment.status())),
     );
@@ -140,6 +142,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
   actorVersionChainFanoutSubscriber(
     sourceKey: Parameters<typeof AggregateVersionChain.getRepo>[0]['key'],
   ): IAggregateProjectionSubscriber {
+    void this.activate();
     const exit = Effect.runSyncExit(
       evaluatedCommandsFanoutSubscriber({
         db: this.db,
@@ -175,9 +178,10 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     return Effect.runSync(Effect.failCause(exit.cause));
   }
 
-  getSnapshot(
+  async getSnapshot(
     requested: IAggregateActorProjectionSnapshotRequest,
   ): Promise<IRpcEnvelope<IAggregateSessionSnapshot, IZerospinErrorJson>> {
+    await this.activate();
     return this.#pinnedReads.run('getSnapshot', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         this.#enrollment.requireReady().pipe(

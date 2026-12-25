@@ -9,7 +9,7 @@ import { readEvaluatedCommand } from '@zerospin/owner-release-worker/ServiceVers
 import { readPage } from '@zerospin/owner-release-worker/ServiceVersionRepo/readPage';
 import { readServiceMaterializationHead } from '@zerospin/owner-release-worker/ServiceVersionRepo/readServiceMaterializationHead';
 import { replayCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
-import { serviceVersionRepoDbConfig } from '@zerospin/owner-release-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';

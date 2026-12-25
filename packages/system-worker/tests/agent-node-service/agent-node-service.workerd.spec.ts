@@ -2491,6 +2491,51 @@ it.each(['retained owner', 'schedule fields', 'removed version'])(
   },
 );
 
+it('keeps an unreachable Agent storage RPC retryable before catalog writes', async () => {
+  expect((await agentRepo().initialize()).result).toEqual(ready);
+  const catalog = systemRepo();
+  const serving = await catalog.getAcceptedSystemSpec();
+  Reflect.set(agents, 'service-expiry', serviceExpiryV2);
+  const candidate = makeSystemSpec({ system });
+  vi.spyOn(ServiceAgentRepo.prototype, 'preflightStorage')
+    .mockRejectedValueOnce(new Error('Agent unreachable'))
+    .mockRejectedValueOnce(new Error('Agent unreachable'));
+
+  await expect(
+    Promise.resolve(catalog.preflightDeployment(candidate)),
+  ).rejects.toThrow('Agent unreachable');
+  await expect(
+    Promise.resolve(catalog.registerSystemSpec({ spec: candidate })),
+  ).rejects.toThrow('Agent unreachable');
+  expect((await catalog.getAcceptedSystemSpec()).result).toEqual(
+    serving.result,
+  );
+  expect((await catalog.preflightDeployment(candidate)).result).toMatchObject(
+    success,
+  );
+});
+
+it('preserves a failed Agent migration ledger read during preflight', async () => {
+  expect((await agentRepo().initialize()).result).toEqual(ready);
+  const catalog = systemRepo();
+  const spec = makeSystemSpec({ system });
+  const error = makeZerospinError('migratable-do-repo-ledger-failed');
+  vi.spyOn(
+    ServiceAgentRepo.prototype,
+    'preflightStorage',
+  ).mockResolvedValueOnce(
+    await Effect.runPromise(makeWorkerRpcEnvelope(Effect.fail(error))),
+  );
+
+  expect((await catalog.preflightDeployment(spec)).result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: error.code },
+  });
+  expect((await catalog.preflightDeployment(spec)).result).toMatchObject(
+    success,
+  );
+});
+
 it.each([
   { fault: 'empty result', response: { result: {} } },
   {

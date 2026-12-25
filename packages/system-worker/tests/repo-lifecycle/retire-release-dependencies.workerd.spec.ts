@@ -221,6 +221,7 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
     release,
     buildSha256: 'a'.repeat(64),
   }));
+  await catalog.awaitStartup();
   await runInDurableObject(catalog, async (instance, state) => {
     const execute = (input: unknown) =>
       hostedDeployment({
@@ -449,9 +450,13 @@ it.each([
   'keeps a name reserved after retirement and catalog pruning ($release)',
   async ({ reserved, release, conflict, available }) => {
     const catalog = exports.SystemRepo.getByName('system');
+    await catalog.awaitStartup();
     const prepared = await runInDurableObject(catalog, (repo, state) =>
       Effect.runPromise(
-        prepareSystemSpecRegistration(repo.db, state.storage.kv, {
+        prepareSystemSpecRegistration({
+          db: repo.db,
+          kv: state.storage.kv,
+          systemId: repo.key.systemId,
           spec: conflict,
           ownerReleases: [],
         }),

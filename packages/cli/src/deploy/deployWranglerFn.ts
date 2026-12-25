@@ -199,12 +199,17 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
             '.',
         );
         progress('Preflight passed', 'Retained SystemSpec is compatible.');
+        const reviewed = {
+          systemId: serving.systemId,
+          incumbentSpecHash: serving.incumbentSystemSpec?.hash ?? null,
+          acceptedOwnerReleases: serving.acceptedOwnerReleases,
+        };
 
         // 4 — A resumed promotion must recover its original bindings. A new
         // promotion records the prepared pins before they are needed for
         // recovery.
-        const { candidate, promotion, agents, namespaces, ownerPins } =
-          yield* Effect.gen(function* () {
+        const { candidate, promotion, agents, preparation } = yield* Effect.gen(
+          function* () {
             if (priorTraffic?.phase === 'promote') {
               const preparation = priorTraffic.preparation;
               if (
@@ -252,8 +257,7 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
                 candidate: { workerName, versionId: serving.versionId },
                 promotion: serving.deployment,
                 agents,
-                namespaces: preparation.namespaces,
-                ownerPins: preparation.ownerReleases,
+                preparation: { ...preparation, reviewed },
               };
             }
             const prepared = yield* prepareSystemWorkerCandidate({
@@ -265,20 +269,28 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
               serving.deployment,
               traffic,
             );
-            const promotion = yield* promoteSystemWorkerUpdate(
+            const preparation = {
+              reviewed,
+              specHash: project.systemSpec.hash,
+              ownerReleases: prepared.ownerPins,
+              namespaces: prepared.namespaces,
+              agents: prepared.agents.map(agent => agent.preparation),
+            };
+            const promotion = yield* promoteSystemWorkerUpdate({
               workspace,
               candidate,
-              traffic,
-              {
-                specHash: project.systemSpec.hash,
-                ownerReleases: prepared.ownerPins,
-                namespaces: prepared.namespaces,
-                agents: prepared.agents.map(agent => agent.preparation),
-              },
-            );
+              record: traffic,
+              preparation,
+            });
             promotedVersion = candidate.versionId;
-            return { candidate, promotion, ...prepared };
-          });
+            return {
+              candidate,
+              promotion,
+              agents: prepared.agents,
+              preparation,
+            };
+          },
+        );
         progress(
           'Candidate promoted',
           'Deployment ' +
@@ -290,14 +302,14 @@ export const deployWranglerFn = makeFn('deployWranglerFn')(
 
         // 5 — Traffic alone cannot prove readiness. Wait for SystemRepo to execute
         // the accepted version before activating Agent Workers.
-        const systemApi = yield* verifySystemWorkerCandidate(
+        const systemApi = yield* verifySystemWorkerCandidate({
           workspace,
           candidate,
-          ownerPins,
-          namespaces,
-        );
+          preparation,
+        });
         yield* systemApi.acceptSystemSpec({
           expectedVersionId: candidate.versionId,
+          reviewed,
         });
         progress(
           'SystemSpec accepted',

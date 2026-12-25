@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import {
   OwnerReleaseIdentitySchema,
-  type IOwnerReleaseIdentity,
+  ReviewedCatalogSchema,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -39,31 +39,28 @@ const NamespaceAttestation = Schema.Struct({
 
 export type INamespaceAttestation = typeof NamespaceAttestation.Type;
 
+const SystemPreparation = Schema.Struct({
+  reviewed: ReviewedCatalogSchema,
+  specHash: Schema.NonEmptyString,
+  ownerReleases: Schema.Array(OwnerReleaseIdentitySchema),
+  namespaces: Schema.Array(NamespaceAttestation),
+  agents: Schema.Array(AgentPreparation),
+});
+export type ISystemPreparation = typeof SystemPreparation.Type;
+
 export interface ISystemTrafficIntent {
   phase: 'stage' | 'promote';
   priorDeploymentId: string;
   message: string;
   versions: IWorkerDeployment['versions'];
-  preparation?: {
-    specHash: string;
-    ownerReleases: readonly IOwnerReleaseIdentity[];
-    namespaces: readonly INamespaceAttestation[];
-    agents: readonly (typeof AgentPreparation.Type)[];
-  };
+  preparation?: ISystemPreparation;
 }
 
 const SystemTrafficIntentSchema = Schema.Struct({
   phase: Schema.Literals(['stage', 'promote']),
   priorDeploymentId: Schema.NonEmptyString,
   message: Schema.NonEmptyString,
-  preparation: Schema.optionalKey(
-    Schema.Struct({
-      specHash: Schema.NonEmptyString,
-      ownerReleases: Schema.Array(OwnerReleaseIdentitySchema),
-      namespaces: Schema.Array(NamespaceAttestation),
-      agents: Schema.Array(AgentPreparation),
-    }),
-  ),
+  preparation: Schema.optionalKey(SystemPreparation),
   versions: Schema.Array(
     Schema.Struct({
       version_id: Schema.NonEmptyString,

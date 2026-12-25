@@ -383,6 +383,48 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.getBrowserCommands(...args));
     }
 
+    async preflightAggregateVersionRepo(
+      key: Parameters<typeof AggregateVersionRepo.getRepo>[0]['key'],
+    ) {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightAggregateVersionChain(
+      key: Parameters<typeof AggregateVersionChain.getRepo>[0]['key'],
+    ) {
+      const repo = this.#getAggregateVersionChain(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightAggregateVersionArchive(
+      key: Parameters<typeof AggregateVersionArchive.getRepo>[0]['key'],
+    ) {
+      const repo = this.#getAggregateVersionArchive(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightAggregateActorVersionRepo(
+      key: Parameters<typeof AggregateActorVersionRepo.getRepo>[0]['key'],
+    ) {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightAggregateActorVersionChain(
+      key: Parameters<typeof AggregateActorVersionChain.getRepo>[0]['key'],
+    ) {
+      const repo = this.#getAggregateActorVersionChain(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
+    async preflightAggregateActorVersionArchive(
+      key: Parameters<typeof AggregateActorVersionArchive.getRepo>[0]['key'],
+    ) {
+      const repo = this.#getAggregateActorVersionArchive(key);
+      return ownerReply(repo.preflightStorage());
+    }
+
     async getAggregateVersionRepoTableRows(
       ...[key, ...args]: Parameters<
         IAggregateOperations['getAggregateVersionRepoTableRows']

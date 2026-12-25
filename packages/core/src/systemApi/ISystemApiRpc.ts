@@ -17,7 +17,10 @@ import type {
 } from '../system/types.ts';
 
 import type { IAggregateQuery } from './AggregateQuerySchema.ts';
-import type { IDeploymentWorkerVersionArgs } from './DeploymentWorkerVersionArgsSchema.ts';
+import type {
+  AcceptSystemSpecArgsSchema,
+  IDeploymentWorkerVersionArgs,
+} from './DeploymentWorkerVersionArgsSchema.ts';
 import type { IServiceQuery } from './ServiceQuerySchema.ts';
 
 /** Administrative wire protocol; local typed selections never cross this boundary. */
@@ -80,7 +83,7 @@ export interface ISystemApiRpc extends RpcTarget {
     >
   >;
   acceptSystemSpec(
-    request: IRpcRequest<IDeploymentWorkerVersionArgs>,
+    request: IRpcRequest<typeof AcceptSystemSpecArgsSchema.Encoded>,
   ): Promise<ILinkedRpcEnvelope<void, IZerospinErrorJson>>;
   getExecutingWorkerVersion(
     request: IRpcRequest<[]>,

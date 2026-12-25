@@ -103,6 +103,7 @@ export interface IServiceVersionRepo {
     catchup(index?: number): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
     subscribe(index?: number): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   };
+  preflightStorage(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   awaitStartup(): Promise<IRpcEnvelope<void, never>>;
   getRepoTableRows(props: {
     tableName: string;

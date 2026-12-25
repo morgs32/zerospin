@@ -52,6 +52,7 @@ afterEach(async () => {
 
 it('settles covered outbox callers before a later failure and cools only uncovered callers', async () => {
   const repo = archiveStub();
+  expect((await repo.awaitStartup()).result._tag).toBe('Success');
   const { managedRuntime } = config;
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();

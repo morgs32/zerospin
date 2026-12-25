@@ -243,12 +243,30 @@ changes fixed storage or its compatibility is unknown.
    authorization. Check browser Node compatibility separately.
    [Browser storage upgrades](/reference/browser#connected-browser-storage-upgrades)
 
-### Check the Agent storage layout
+### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `actor-execution-access-v1`.
-The Chain, release publication queue and VersionChain tables retain the
-Actor decision for each authenticated original. Older fixed layouts lack
-this evidence.
+The SystemWorker requires the fixed layout `actor-projections-v2`.
+Chains, release publication queues and VersionChains retain the Actor
+decision for each authenticated original. Actor projection addresses and
+subscriber cursors must also use the selected projection key. The earlier
+`actor-execution-access-v1` marker cannot establish both requirements.
+Incompatible Actor layouts require empty affected backend storage.
+[Connected browser upgrades](/reference/browser#connected-browser-storage-upgrades)
+run separately under the Node lease. Incompatible Native layouts require
+empty affected storage.
+
+`SystemRepo.preflightDeployment` checks retained declarations, registered
+Aggregates, Repo addresses and fixed table names even when an owner has
+yet to open its first Chain. It reads the SystemRepo schema and migration
+ledger and returns the layout with the catalog. It calls `preflightStorage`
+on each registered owner Repo through the local namespace or its pinned
+release Worker. The call checks the physical columns, indexes, migration
+ledger and required source tables without registering or starting the
+Repo. A cold Repo repeats these checks under its activation guard before
+registration and checks the source again before schema changes.
+The separate namespace inventory above covers objects missing from the
+catalog.
+
 Each named AgentRepo stores its import attempt, projected rows, checkpoint,
 deadlines, producer progress, pending deliveries and failure state. The
 [installation walkthrough](/handbook/checkpointed-agent-initialization#when-an-agent-starts)

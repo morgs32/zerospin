@@ -7,9 +7,8 @@ import {
 } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import { genesisDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Schema from 'effect/Schema';
-
-import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 
 export function readPage(
   db: IDb,

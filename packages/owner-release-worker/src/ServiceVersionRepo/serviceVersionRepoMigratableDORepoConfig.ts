@@ -5,13 +5,12 @@ import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { makeMigratableDORepoConfig } from '@zerospin/system-worker/makeMigratableDORepo/makeMigratableDORepoConfig';
 import type { IMigratableDORepoConfig } from '@zerospin/system-worker/makeMigratableDORepo/types';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import {
   serviceVersionRepoName,
   type serviceVersionRepoNameUtils,
 } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoName';
 import * as Effect from 'effect/Effect';
-
-import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 
 /*
  * ServiceVersionRepo activation resolves its resource schema from the

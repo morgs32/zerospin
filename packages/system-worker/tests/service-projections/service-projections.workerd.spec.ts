@@ -470,6 +470,7 @@ it('reports a SQLite constraint conflict during final install and preserves the 
     serviceIndex: 3,
     dispositionChainHash: 'b'.repeat(64),
   };
+  await actor.awaitStartup();
   await runInDurableObject(actor, ({ db, schema }) => {
     db.insert(schema.materializationHead).values(existing).run();
   });

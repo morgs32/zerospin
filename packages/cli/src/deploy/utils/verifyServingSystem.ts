@@ -1,7 +1,10 @@
 import {
+  getOwnerReleaseBindingName,
+  matchesReviewedCatalog,
   OwnerReleaseIdentitySchema,
   SYSTEM_WORKER_STORAGE_LAYOUT,
   systemWorkerStorageLayoutMismatch,
+  type IReviewedCatalog,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ISystemApiRpc } from '@zerospin/core/systemApi/ISystemApiRpc';
@@ -10,6 +13,7 @@ import { getApi, type IApi } from '@zerospin/core/utils/getApi/getApi';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import type {
   IWorkerDeployment,
@@ -23,16 +27,41 @@ import { hasServingWorkerVersion } from './stageSystemWorkerUpdate.js';
 import {
   canResumeSystemPromotion,
   matchesSystemTrafficIntent,
+  type ISystemPreparation,
   type ISystemTrafficIntent,
 } from './systemTrafficRecord.js';
+
+// The acceptance reply may be lost. Only this exact candidate can add its
+// prepared pins, and it cannot replace any previously accepted binding.
+function acceptedPromotionCatalog(preparation: ISystemPreparation) {
+  const { reviewed, specHash, ownerReleases } = preparation;
+  const pins = new Map(
+    reviewed.acceptedOwnerReleases.map(pin => [
+      getOwnerReleaseBindingName(pin.release),
+      pin,
+    ]),
+  );
+  for (const pin of ownerReleases) {
+    const name = getOwnerReleaseBindingName(pin.release);
+    const retained = pins.get(name);
+    if (retained && !isEqual(retained, pin)) return undefined;
+    pins.set(name, pin);
+  }
+  return {
+    systemId: reviewed.systemId,
+    incumbentSpecHash: specHash,
+    acceptedOwnerReleases: [...pins.values()],
+  };
+}
 
 export const verifyServingSystem = Effect.fn('verifyServingSystem')(
   function* (props: {
     workspace: IWranglerDeploymentWorkspace;
     deployment: IWorkerDeployment | undefined;
     priorTraffic?: ISystemTrafficIntent;
+    reviewed?: IReviewedCatalog;
   }) {
-    const { workspace, deployment, priorTraffic } = props;
+    const { workspace, deployment, priorTraffic, reviewed } = props;
     const { project } = workspace;
     const workerName = project.generatedConfig.name;
     const versionId = deployment?.versions.find(
@@ -158,27 +187,52 @@ export const verifyServingSystem = Effect.fn('verifyServingSystem')(
           '.',
       });
     }
+    const recovery =
+      priorTraffic?.phase === 'promote' ? priorTraffic.preparation : undefined;
+    const expected = reviewed ?? recovery?.reviewed;
+    const catalog = {
+      systemId: preflight.systemId,
+      incumbentSystemSpec,
+      acceptedOwnerReleases,
+    };
+    if (
+      expected &&
+      !matchesReviewedCatalog({ ...catalog, reviewed: expected })
+    ) {
+      const accepted =
+        recovery &&
+        priorTraffic &&
+        matchesSystemTrafficIntent(deployment, priorTraffic) &&
+        incumbentSystemSpec?.hash === recovery.specHash &&
+        recovery.specHash !== expected.incumbentSpecHash &&
+        acceptedPromotionCatalog(recovery);
+      if (
+        !accepted ||
+        !matchesReviewedCatalog({ ...catalog, reviewed: accepted })
+      ) {
+        return yield* makeZerospinError({
+          code: 'zerospin-deployment-changed',
+          message:
+            'The serving System identity, current SystemSpec or accepted owner pins changed since review.',
+        });
+      }
+    }
     // Verify both ends of the serving bindings before retrying a traffic
     // write and again before accepting an already promoted candidate.
-    if (
-      priorTraffic?.phase === 'promote' &&
-      priorTraffic.preparation?.specHash === project.systemSpec.hash
-    ) {
+    if (recovery?.specHash === project.systemSpec.hash) {
       yield* retainAgentPlacements({
         workspace,
         servingBindings: yield* readWorkerVersionBindings(workspace, versionId),
         incumbentSystemSpec,
-        staged: priorTraffic.preparation.agents,
+        staged: recovery.agents,
       });
     }
     return {
       deployment,
       url,
       versionId,
-      systemId: preflight.systemId,
       bootstrap: preflight.bootstrap,
-      incumbentSystemSpec,
-      acceptedOwnerReleases,
+      ...catalog,
     };
   },
 );

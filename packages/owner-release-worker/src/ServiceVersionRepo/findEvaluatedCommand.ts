@@ -7,11 +7,11 @@ import {
   decodeServiceEvaluatedCommandRow,
   EvaluatedServiceCommandSchema,
 } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 import { validateCommandIdentity } from './validateCommandIdentity.js';
 
 /** Recover pending or historical output and prove its association with authoritative Chain input outside SQL and execution permits. */

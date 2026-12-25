@@ -338,6 +338,12 @@
       "import": "./src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts",
       "default": "./src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts"
     },
+    "./ServiceVersionRepo/serviceVersionRepoDbConfig": {
+      "types": "./dist/ServiceVersionRepo/serviceVersionRepoDbConfig.d.ts",
+      "workerd": "./src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts",
+      "import": "./src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts",
+      "default": "./src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts"
+    },
     "./AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock": {
       "types": "./dist/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.d.ts",
       "workerd": "./src/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.ts",

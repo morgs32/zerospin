@@ -36,7 +36,14 @@ type IMigrationActivation<CONFIG extends IDbConfig> = {
 const readMigrationSource = Effect.fn('MigratableDORepo.readSource')(function* <
   CONFIG extends IDbConfig,
 >(props: IMigrationActivation<CONFIG>) {
-  const { db, dbConfig, isBootstrapped, migrations } = props;
+  const {
+    ctx,
+    db,
+    dbConfig,
+    isBootstrapped,
+    migrations,
+    readMaterializedTables,
+  } = props;
   const history = yield* prepareMigrationHistory(migrations);
   if (
     dbConfig.definition.provisioning.some(
@@ -82,6 +89,13 @@ const readMigrationSource = Effect.fn('MigratableDORepo.readSource')(function* <
         message: 'Unstamped Durable Object storage requires empty storage',
       });
     }
+    if (!ctx.storage.kv.list({ limit: 1 })[Symbol.iterator]().next().done) {
+      return yield* makeZerospinError({
+        code: 'migratable-do-repo-storage-reset-required',
+        message:
+          'The Repo has retained key-value data but no compatible schema',
+      });
+    }
     return { definition, history, installed: null };
   }
 
@@ -93,21 +107,34 @@ const readMigrationSource = Effect.fn('MigratableDORepo.readSource')(function* <
     provisioning: [
       ...tables,
       ...migrationLedgerDbConfig.definition.provisioning,
-      ...(props.readMaterializedTables?.(connection) ?? []),
+      ...(readMaterializedTables?.(connection) ?? []),
     ],
   });
   const applied = yield* readMigrationLedger(db);
   yield* validateMigrationHistory({ history, applied });
-  const pending = history.slice(applied.length);
-  if (pending.length === 0 || pending[0]?.sourceTables !== undefined) {
-    yield* validateDbSchema(db, {
-      definition: installedDefinition(db, pending[0]?.sourceTables),
+  const migration = history[applied.length];
+  if (migration && migration.sourceTables === undefined) {
+    return yield* makeZerospinError({
+      code: 'migratable-do-repo-migrations-invalid',
+      message: `Migration ${migration.id} must declare the supported source tables`,
     });
   }
+  // Only the first pending source exists for read-only inspection. Applying
+  // its SQL to discover the next source would commit a partial upgrade.
+  const next = history[applied.length + 1];
+  if (migration && next) {
+    return yield* makeZerospinError({
+      code: 'migratable-do-repo-migrations-invalid',
+      message: `Cannot verify the source of migration ${next.id} before applying migration ${migration.id}`,
+    });
+  }
+  yield* validateDbSchema(db, {
+    definition: installedDefinition(db, migration?.sourceTables),
+  });
   return {
     definition,
     history,
-    installed: { applied, pending, installedDefinition },
+    installed: { migration, installedDefinition },
   };
 });
 
@@ -115,25 +142,7 @@ const readMigrationSource = Effect.fn('MigratableDORepo.readSource')(function* <
 export const preflightRepoStorage = Effect.fn(
   'MigratableDORepo.preflightRepoStorage',
 )(function* <CONFIG extends IDbConfig>(props: IMigrationActivation<CONFIG>) {
-  const { installed } = yield* readMigrationSource(props);
-  if (
-    installed === null &&
-    !props.ctx.storage.kv.list({ limit: 1 })[Symbol.iterator]().next().done
-  ) {
-    return yield* makeZerospinError({
-      code: 'migratable-do-repo-storage-reset-required',
-      message: 'The Repo has retained key-value data but no compatible schema',
-    });
-  }
-  if (
-    installed?.pending[0] &&
-    installed.pending[0].sourceTables === undefined
-  ) {
-    return yield* makeZerospinError({
-      code: 'migratable-do-repo-migrations-invalid',
-      message: 'The Repo migration must declare the supported source tables',
-    });
-  }
+  yield* readMigrationSource(props);
 });
 
 /**
@@ -143,7 +152,7 @@ export const preflightRepoStorage = Effect.fn(
  *
  * 1. Read the installed prefix.
  * 2. Provision an empty database.
- * 3. Advance existing storage one step at a time.
+ * 3. Apply the single verified transition, if needed.
  */
 export const initializeMigratableSchema = Effect.fn(
   'MigratableDORepo.initializeSchema',
@@ -171,21 +180,13 @@ export const initializeMigratableSchema = Effect.fn(
     return;
   }
 
-  // 3 — Confirm each SQL change and its stamp before starting the next step. After
-  // interruption the ledger identifies the durable prefix.
-  const { applied, pending, installedDefinition } = installed;
-  for (let index = 0; index < pending.length; index++) {
-    const migration = pending[index]!;
-    if (index > 0 && migration.sourceTables !== undefined) {
-      yield* validateDbSchema(db, {
-        definition: installedDefinition(db, migration.sourceTables),
-      });
-    }
+  // 3 — Commit the SQL, ledger stamp and final schema validation together.
+  const { migration, installedDefinition } = installed;
+  if (migration) {
     yield* applyMigratableDORepoMigrationTx(db, {
       migration,
-      history: history.slice(0, applied.length + index + 1),
-      installedDefinition:
-        index === pending.length - 1 ? installedDefinition : undefined,
+      history,
+      installedDefinition,
     });
     yield* confirmWrites;
   }

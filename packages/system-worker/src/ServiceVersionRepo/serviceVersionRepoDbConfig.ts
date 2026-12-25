@@ -1,8 +1,9 @@
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeTable, primitives, type IAnyTables } from '@zerospin/shapes';
-import { invocationDbConfig } from '@zerospin/system-worker/externalOperations/invocationDbConfig';
-import { resourceBranchDbConfig } from '@zerospin/system-worker/resourceBranch/resourceBranch';
-import { evaluatedServiceCommandShape } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+
+import { invocationDbConfig } from '../externalOperations/invocationDbConfig.js';
+import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
+import { evaluatedServiceCommandShape } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 export const serviceVersionRepoDbConfig = makeDbConfig({
   tables: {
