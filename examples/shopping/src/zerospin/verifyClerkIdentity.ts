@@ -6,7 +6,6 @@ import * as Schema from 'effect/Schema';
 import { clerkCredentialsSchema, ClerkUserIdSchema } from './claims';
 import { shopperIdentity } from './shopperIdentity';
 
-/** Verify the session before deriving actor claims. */
 export const verifyClerkIdentity = Effect.fn('verifyClerkIdentity')(function* (
   credentials: typeof clerkCredentialsSchema.Type,
 ) {

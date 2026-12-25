@@ -22,30 +22,10 @@ export const applyPromotionCommitmentV1 = sdk.makeContract({
     committed: sdk.primitives.boolean(),
   },
   models: {
-    cart: {
-      model: cartV1,
-      fields: ['createdAt', 'updatedAt', 'promotion', 'checkoutPurchaseId'],
-    },
+    cart: { model: cartV1, fields: ['promotion', 'checkoutPurchaseId'] },
     purchase: {
       model: purchaseV1,
-      fields: [
-        'createdAt',
-        'updatedAt',
-        'cartId',
-        'reservationId',
-        'subtotal',
-        'discount',
-        'total',
-        'paymentState',
-        'paymentReference',
-        'paymentEvidence',
-        'labelState',
-        'labelReference',
-        'trackingNumber',
-        'trackingStatus',
-        'trackingRefreshSequence',
-        'trackingRefreshPending',
-      ],
+      fields: ['cartId', 'reservationId', 'subtotal', 'paymentState'],
     },
   },
   operations: {
@@ -74,7 +54,6 @@ export const applyPromotionCommitmentV1 = sdk.makeContract({
       purchase.cartId !== payload.cartId ||
       purchase.reservationId !== payload.reservationId ||
       purchase.paymentState !== 'preparing' ||
-      purchase.reservationId === null ||
       purchase.subtotal === null
     ) {
       return;
@@ -87,7 +66,6 @@ export const applyPromotionCommitmentV1 = sdk.makeContract({
     if (
       !payload.committed ||
       !selected ||
-      subtotal === null ||
       !Number.isSafeInteger(subtotal) ||
       subtotal < 0
     ) {
