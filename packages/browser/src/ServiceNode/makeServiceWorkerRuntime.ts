@@ -26,6 +26,7 @@ import {
   openServiceNodeExecution,
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
+import { isSessionDenial } from '../Node/nodeRetirement.ts';
 import {
   nodeAttachmentFailure,
   nodeRpcErrorFor,
@@ -51,6 +52,7 @@ import { serviceNodeNetwork } from './serviceNodeNetwork.ts';
 import { ServiceNodeSynchronization } from './ServiceNodeSynchronization.ts';
 import { serviceSessionDiscovery } from './serviceSessionDiscovery.ts';
 import {
+  type IServiceNodeAdmission,
   type IServiceNodeAuthentication,
   type IServiceNodeResolution,
   type IVerifiedServiceAdmission,
@@ -83,6 +85,12 @@ const attachmentFailure = nodeRpcErrorFor([
 /** The portable owner keeps the native storage gate, identity fencing, and real admission/synchronization pipeline. */
 export function makeServiceWorkerRuntime(props: {
   sessionKey: string;
+  storageGeneration: number;
+  storageScope: string;
+  onAccessDenied: (
+    producerGeneration: number,
+    isCurrent?: () => boolean,
+  ) => Promise<void>;
   openMemory?: () => Promise<ISqliteClient>;
   execution: INodeExecution<IServiceSessionDefinition>;
   ownership: Promise<void>;
@@ -96,6 +104,9 @@ export function makeServiceWorkerRuntime(props: {
 }) {
   const {
     sessionKey: storageSessionKey,
+    storageScope,
+    storageGeneration,
+    onAccessDenied,
     ownership,
     openStorage,
     execution: inputExecution,
@@ -148,6 +159,7 @@ export function makeServiceWorkerRuntime(props: {
   const native = {
     async prepare(
       input: IServiceNodeResolution & {
+        opening: { producerGeneration: number | undefined };
         retryConnection?: true | undefined;
         newSessionAttempt?: true | undefined;
       },
@@ -161,7 +173,9 @@ export function makeServiceWorkerRuntime(props: {
       if (cleanupFailures.length > 0) throw cleanupFailures[0];
       const { request, definition, revision, online, retryConnection } = input;
       const { claims } = definition.identity;
-      let openProof = input.online ? input.verified.openProof : undefined;
+      const renewal = {
+        openProof: input.online ? input.verified.openProof : undefined,
+      };
       if ((await sessionKey(definition.identity)) !== storageSessionKey) {
         throw makeZerospinError({
           code: 'node-attachment-identity-mismatch',
@@ -180,19 +194,30 @@ export function makeServiceWorkerRuntime(props: {
       };
       const check = async () => {
         await awaitConnectionStep(
-          serviceSessionDiscovery.check(storageSessionKey, revision, !online),
+          serviceSessionDiscovery.check(
+            storageSessionKey,
+            revision,
+            !online,
+            storageGeneration,
+          ),
           signal,
         );
         assertCurrent();
       };
       await check();
       let recoveredDuringPreparation = recovery !== undefined;
-      if (recovery !== undefined) await awaitConnectionStep(recovery, signal);
+      if (recovery !== undefined) {
+        input.opening.producerGeneration = undefined;
+        await awaitConnectionStep(recovery, signal);
+        input.opening.producerGeneration =
+          await serviceSessionDiscovery.producerGeneration(storageScope);
+      }
       assertCurrent();
       const readReplacement = async (
         admission: ICredentialsAdmission,
         recoverySignal: AbortSignal,
         nodeId: string | null = null,
+        openProof = renewal.openProof,
       ) => {
         const snapshot = await awaitConnectionStep(
           serviceNodeNetwork(request, {
@@ -249,10 +274,12 @@ export function makeServiceWorkerRuntime(props: {
         ? input.verified.developmentHistory
         : undefined;
       const selectedStorage = await serviceSessionDiscovery.resolveDatabase(
+        storageScope,
         storageSessionKey,
         revision,
         online,
         historyProof,
+        input.opening,
       );
       if (
         input.online &&
@@ -333,6 +360,23 @@ export function makeServiceWorkerRuntime(props: {
             inputExecution.sessionDefinition,
           );
           openingNode = node;
+          const storageIdentity = {
+            scope: storageScope,
+            key: storageSessionKey,
+            revision,
+            storageGeneration,
+          };
+          async function installFreshProducer(
+            baseline: ReturnType<typeof makeServiceNodeBaseline>,
+            assertInstalling: () => void,
+          ) {
+            // Mark both ends of replacement so a denial started during repair cannot retire its successor.
+            await serviceSessionDiscovery.advanceProducer(storageIdentity);
+            await storage.recreate(assertInstalling);
+            await node.initializeConnectedStorage(true);
+            await node.resetConnectedBaseline(baseline, assertInstalling);
+            await serviceSessionDiscovery.advanceProducer(storageIdentity);
+          }
           try {
             await awaitConnectionStep(
               node.initializeConnectedStorage(online).catch(async error => {
@@ -440,9 +484,7 @@ export function makeServiceWorkerRuntime(props: {
                   : await readReplacement(admission, signal);
               await check();
               if (fresh.environment !== 'production') throw error;
-              await storage.recreate(assertCurrent);
-              await node.initializeConnectedStorage(true);
-              await node.resetConnectedBaseline(fresh.baseline, assertCurrent);
+              await installFreshProducer(fresh.baseline, assertCurrent);
               lossWarningPending = true;
               console.warn(
                 'Connected Node recovery: fresh producer installed; local work may be unconfirmed',
@@ -451,11 +493,11 @@ export function makeServiceWorkerRuntime(props: {
           }
           assertCurrent();
           const authentication = makeNodeAuthentication<
-            ICredentialsAdmission,
+            IServiceNodeAdmission,
             IVerifiedServiceAdmission
           >({
             identity: definition.identity,
-            verify: async (admission, signal) => {
+            verify: async ({ admission, renewal }, signal) => {
               try {
                 let timer: ReturnType<typeof setTimeout> | undefined;
                 await Promise.race([
@@ -463,6 +505,7 @@ export function makeServiceWorkerRuntime(props: {
                     storageSessionKey,
                     revision,
                     false,
+                    storageGeneration,
                   ),
                   new Promise<never>((_, reject) => {
                     timer = setTimeout(
@@ -483,7 +526,7 @@ export function makeServiceWorkerRuntime(props: {
                   serviceNodeNetwork(request, {
                     admission,
                     boundClaims: claims,
-                    openProof,
+                    openProof: renewal.openProof,
                   }).ticketProgram(),
                 );
                 if (signal.aborted) {
@@ -498,13 +541,13 @@ export function makeServiceWorkerRuntime(props: {
                 if (signal.aborted) {
                   throw makeZerospinError('node-authentication-cancelled');
                 }
-                openProof = ticket.openProof;
+                renewal.openProof = ticket.openProof;
                 return {
                   status: 'verified',
                   value: {
                     admission,
                     identity: verified.identity,
-                    openProof,
+                    openProof: renewal.openProof,
                     ticket: ticket.ticket,
                     developmentHistory: localDevelopmentHistory(
                       request.apiUrl,
@@ -514,10 +557,27 @@ export function makeServiceWorkerRuntime(props: {
                   },
                 };
               } catch (error) {
+                if (isSessionDenial(error)) {
+                  return { status: 'denied', error };
+                }
                 return { status: 'failed', error };
               }
             },
           });
+          const prepareAccessRevocation = async () => {
+            // Bind the decision before asking the Actor. Another identity with
+            // the same user and routing reference may repair while we wait.
+            const checkedProducerGeneration =
+              await serviceSessionDiscovery.producerGeneration(storageScope);
+            return () => {
+              // Retirement must drain this owner's lease before deleting storage.
+              if (!closing && owner?.node === node) {
+                void onAccessDenied(checkedProducerGeneration).catch(
+                  () => undefined,
+                );
+              }
+            };
+          };
           const recoverConnectedNode = async (
             failure: unknown,
           ): Promise<boolean> => {
@@ -560,6 +620,7 @@ export function makeServiceWorkerRuntime(props: {
              * 4. Reconcile originals first and bound any lossy fallback.
              * 5. Release publication after synchronization or unwind the reset.
              */
+            let retireDeniedNode: (() => void) | undefined;
             const recover = async () => {
               // 1 — Invalidate old socket callbacks before accepting another snapshot.
               assertRecovering();
@@ -575,9 +636,11 @@ export function makeServiceWorkerRuntime(props: {
                   storageSessionKey,
                   revision,
                   false,
+                  storageGeneration,
                 ),
                 lifetime.signal,
               );
+              retireDeniedNode = await prepareAccessRevocation();
               // stop() revokes the retired authentication round; rearm only this fixed identity for fresh proof.
               await authentication.resume(definition.identity);
               const authenticated = await waitForDevelopmentSystem(
@@ -591,6 +654,7 @@ export function makeServiceWorkerRuntime(props: {
               );
               const admission = authenticated.admission;
               const selected = await serviceSessionDiscovery.resolveDatabase(
+                storageScope,
                 storageSessionKey,
                 revision,
                 true,
@@ -648,6 +712,7 @@ export function makeServiceWorkerRuntime(props: {
                   admission,
                   lifetime.signal,
                   retainedNodeId ?? null,
+                  authenticated.openProof,
                 );
                 if (
                   replacement.developmentHistory?.id !==
@@ -712,6 +777,8 @@ export function makeServiceWorkerRuntime(props: {
                   const fresh = await readReplacement(
                     admission,
                     lifetime.signal,
+                    null,
+                    authenticated.openProof,
                   );
                   if (fresh.environment !== 'production') throw repairFailure;
                   releaseReset = await node.prepareReset(
@@ -719,12 +786,7 @@ export function makeServiceWorkerRuntime(props: {
                     false,
                   );
                   assertRecovering();
-                  await storage.recreate(assertRecovering);
-                  await node.initializeConnectedStorage(true);
-                  await node.resetConnectedBaseline(
-                    fresh.baseline,
-                    assertRecovering,
-                  );
+                  await installFreshProducer(fresh.baseline, assertRecovering);
                   lossWarningPending = true;
                   await synchronizeReplacement(fresh.identity);
                 }
@@ -743,11 +805,15 @@ export function makeServiceWorkerRuntime(props: {
               request.apiUrl,
               lifetime.signal,
               recover,
+              { retrySessionAccess: publishedApis.size > 0 },
             );
             recovery = work;
             try {
               return await work;
             } catch (error) {
+              if (isSessionDenial(error)) {
+                retireDeniedNode?.();
+              }
               console.error(
                 'Connected Node recovery exhausted',
                 failure,
@@ -762,6 +828,7 @@ export function makeServiceWorkerRuntime(props: {
             verified: IVerifiedServiceAdmission,
           ) => {
             const selected = await serviceSessionDiscovery.resolveDatabase(
+              storageScope,
               storageSessionKey,
               revision,
               true,
@@ -779,6 +846,7 @@ export function makeServiceWorkerRuntime(props: {
               send => withConnectedUserRevision(revision, send),
               recoverConnectedNode,
               checkSynchronizationHistory,
+              prepareAccessRevocation,
             );
           let recoveryScheduled = false;
           node.setConnectedRecoveryHandler(failure => {
@@ -836,11 +904,21 @@ export function makeServiceWorkerRuntime(props: {
       }
       const current = owner;
       attachmentOwner = current;
+      const authenticate = async () => {
+        // The post-repair decision belongs to the new producer, not the original open.
+        input.opening.producerGeneration =
+          await serviceSessionDiscovery.producerGeneration(storageScope);
+        return current.authentication.authenticateFresh(signal);
+      };
+      const recover = (failure: unknown) => {
+        input.opening.producerGeneration = undefined;
+        return current.recover(failure);
+      };
       const readAttachedSnapshot = async () => {
         try {
           return await current.node.snapshot({ authoritative: true });
         } catch (failure) {
-          if (!(await current.recover(failure))) throw failure;
+          if (!(await recover(failure))) throw failure;
           assertCurrent();
           recoveredDuringPreparation = true;
           return current.node.snapshot({ authoritative: true });
@@ -863,10 +941,12 @@ export function makeServiceWorkerRuntime(props: {
           }
         },
       });
+      let published: ServiceBrowserSessionApi | undefined;
       const detach = attachment.dispose;
       const abortAttachment = () => {
         try {
-          detach();
+          if (published && !closing) published[Symbol.dispose]();
+          else detach();
         } catch (error) {
           cleanupFailures.push(error);
         }
@@ -884,7 +964,7 @@ export function makeServiceWorkerRuntime(props: {
               if (closing || signal.aborted || started !== generation) {
                 throw makeZerospinError({ code: 'node-signed-out' });
               }
-              return getAdmission();
+              return { admission: await getAdmission(), renewal };
             }),
           );
         }
@@ -896,22 +976,16 @@ export function makeServiceWorkerRuntime(props: {
             signal,
           );
           verified = recoveredDuringPreparation
-            ? await awaitConnectionStep(
-                current.authentication.authenticate(),
-                signal,
-              )
+            ? await awaitConnectionStep(authenticate(), signal)
             : input.verified;
           recoveredDuringPreparation = false;
           await check();
           if ((selectedStorage?.storageId ?? null) !== openedStorageId) {
-            await current.recover(
+            await recover(
               makeZerospinError('node-development-history-replaced'),
             );
             assertCurrent();
-            verified = await awaitConnectionStep(
-              current.authentication.authenticate(),
-              signal,
-            );
+            verified = await awaitConnectionStep(authenticate(), signal);
           }
           const blocked = current.node.status();
           if (
@@ -922,12 +996,9 @@ export function makeServiceWorkerRuntime(props: {
               attempted: recoveryAttempted,
             })
           ) {
-            if (await current.recover(makeZerospinError(blocked.failure))) {
+            if (await recover(makeZerospinError(blocked.failure))) {
               assertCurrent();
-              verified = await awaitConnectionStep(
-                current.authentication.authenticate(),
-                signal,
-              );
+              verified = await awaitConnectionStep(authenticate(), signal);
             }
           }
           if (retryConnection && current.node.status().blockedWork) {
@@ -940,10 +1011,7 @@ export function makeServiceWorkerRuntime(props: {
               signal,
             );
           }
-          verified ??= await awaitConnectionStep(
-            current.authentication.authenticate(),
-            signal,
-          );
+          verified ??= await awaitConnectionStep(authenticate(), signal);
           await awaitConnectionStep(
             current.node.authenticated(
               verified.identity,
@@ -953,10 +1021,7 @@ export function makeServiceWorkerRuntime(props: {
           );
           let snapshot = await readAttachedSnapshot();
           if (recoveredDuringPreparation) {
-            verified = await awaitConnectionStep(
-              current.authentication.authenticate(),
-              signal,
-            );
+            verified = await awaitConnectionStep(authenticate(), signal);
             recoveredDuringPreparation = false;
             await check();
           }
@@ -978,22 +1043,24 @@ export function makeServiceWorkerRuntime(props: {
             );
             if (registration === 'missing') {
               if (
-                !(await current.recover(
+                !(await recover(
                   makeZerospinError('node-producer-not-registered'),
                 ))
               ) {
                 throw makeZerospinError('node-producer-not-registered');
               }
               assertCurrent();
-              verified = await awaitConnectionStep(
-                current.authentication.authenticate(),
-                signal,
-              );
+              verified = await awaitConnectionStep(authenticate(), signal);
               snapshot = await readAttachedSnapshot();
             }
           }
           if (!hasServiceNodeCheckpoint(snapshot.metadata)) {
-            const fresh = await readReplacement(verified.admission, signal);
+            const fresh = await readReplacement(
+              verified.admission,
+              signal,
+              null,
+              verified.openProof,
+            );
             if (
               fresh.developmentHistory?.id !== verified.developmentHistory?.id
             ) {
@@ -1018,6 +1085,9 @@ export function makeServiceWorkerRuntime(props: {
         assertCurrent();
         if (online) await current.synchronization.enable();
         assertCurrent();
+        // A joining attachment can see another socket's result. Only that attempt
+        // knows which producer the Actor checked.
+        input.opening.producerGeneration = undefined;
         const synchronize = Effect.gen(function* () {
           let admission = verified;
           const joining = recovery;
@@ -1064,6 +1134,7 @@ export function makeServiceWorkerRuntime(props: {
               claims,
               revision,
               verified?.developmentHistory ?? historyProof,
+              storageGeneration,
             );
           }
           await check();
@@ -1080,6 +1151,7 @@ export function makeServiceWorkerRuntime(props: {
               signal,
             );
             await recoverServiceTabJournal({
+              storageGeneration,
               node: current.node,
               synchronization: current.synchronization,
               nodeId: metadata.nodeId,
@@ -1100,7 +1172,50 @@ export function makeServiceWorkerRuntime(props: {
             current.node,
             current.synchronization,
             attachment,
+            async lostPort => {
+              const checkedProducerGeneration =
+                await serviceSessionDiscovery.producerGeneration(storageScope);
+              const active = () =>
+                owner === current &&
+                started === generation &&
+                !closing &&
+                !attachment.isDetached();
+              if (!active()) return;
+              const timeout = AbortSignal.timeout(5000);
+              try {
+                // Offline attachments have no provider. A live peer on this exact
+                // Node can still prove access using the bound claims.
+                if (!input.online) {
+                  await current.authentication.authenticateFresh(timeout);
+                  return;
+                }
+                // A lost port cannot refresh credentials. Its last authenticated proof may still work.
+                const admission = lostPort
+                  ? input.verified.admission
+                  : await awaitConnectionStep(getAdmission(), timeout).catch(
+                      () => undefined,
+                    );
+                if (!active() || !admission) {
+                  return;
+                }
+                await awaitConnectionStep(
+                  BrowserRpc.run(
+                    serviceNodeNetwork(request, {
+                      admission,
+                      openProof: renewal.openProof,
+                      boundClaims: claims,
+                    }).ticketProgram(),
+                  ),
+                  timeout,
+                );
+              } catch (error) {
+                if (active() && isSessionDenial(error)) {
+                  await onAccessDenied(checkedProducerGeneration, active);
+                }
+              }
+            },
           );
+          published = api;
           publishedApis.add(api);
           attachment.own(() => publishedApis.delete(api));
           notifyRecovery();
@@ -1116,6 +1231,7 @@ export function makeServiceWorkerRuntime(props: {
   return {
     attach: (
       input: IServiceNodeResolution & {
+        opening: { producerGeneration: number | undefined };
         retryConnection?: true | undefined;
         newSessionAttempt?: true | undefined;
       },

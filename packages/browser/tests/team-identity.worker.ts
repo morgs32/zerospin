@@ -1,7 +1,5 @@
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
 import { RpcTarget } from 'capnweb';
-import * as Clock from 'effect/Clock';
-import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { memberTeamSession } from '../../system-worker/tests/team-chatroom-identity/memberTeamSession.ts';
@@ -9,6 +7,7 @@ import { moderatorTeamSession } from '../../system-worker/tests/team-chatroom-id
 
 import {
   hostCommandAssignments,
+  installHostClock,
   installHostRecoveryTransport,
   sqliteWasmUrl,
   type IHostBackendObservation,
@@ -19,16 +18,7 @@ import { chatUserTeamSession } from './chatUserTeamSession.ts';
 // compilation are exercised separately by the workerd test.
 const params = new URL(import.meta.url).searchParams;
 const deadline = 4102444800000;
-const clockChannel = params.get('clock');
-if (clockChannel) {
-  // Only this test's SharedWorker advances to the idle Session's deadline.
-  const channel = new BroadcastChannel(clockChannel);
-  channel.onmessage = () => {
-    Effect.runSync(Clock.Clock).currentTimeMillisUnsafe = () => deadline;
-    channel.postMessage('expired');
-    channel.close();
-  };
-}
+installHostClock(params, deadline);
 const member = params.get('actor') === 'member';
 const senderKey = params.get('senderKey') ?? 'userId';
 const sender = member ? 'user_alice' : 'user_bob';
@@ -142,7 +132,7 @@ class TeamGateway extends RpcTarget {
         _tag: 'Success',
         success: {
           ...this.response,
-          ticket: 'fixture',
+          ticket: this.assertion === 'renewed' ? 'editor' : 'fixture',
           ...(this.assertion === 'missing-proof'
             ? {}
             : {

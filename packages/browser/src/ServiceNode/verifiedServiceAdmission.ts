@@ -29,9 +29,13 @@ export type IServiceNodeResolution = {
   | { online: true; ticket: string; verified: IVerifiedServiceAdmission }
   | { online: false }
 );
+export type IServiceNodeAdmission = {
+  admission: ICredentialsAdmission;
+  renewal: { openProof: ISessionOpenProof | undefined };
+};
 export type IServiceNodeAuthentication = ReturnType<
   typeof makeNodeAuthentication<
-    ICredentialsAdmission,
+    IServiceNodeAdmission,
     IVerifiedServiceAdmission
   >
 >;

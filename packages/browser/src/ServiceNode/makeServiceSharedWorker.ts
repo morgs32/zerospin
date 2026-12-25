@@ -20,15 +20,24 @@ import {
   assertServiceNodeRequest,
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
+import { serviceJournals } from '../Node/nodeJournals.ts';
+import {
+  deniedSessionIdentity,
+  isSessionDenial,
+} from '../Node/nodeRetirement.ts';
 import { makeServiceNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
 import { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
 
+import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import { makeServiceWorkerRuntime } from './makeServiceWorkerRuntime.ts';
 import type { IServiceTabJournal } from './recoverServiceTabJournal.ts';
 import { resolveServiceNode } from './resolveServiceNode.ts';
 import { makeServiceSharedWorkerRoutingKey } from './serviceNodeRequest.ts';
-import { serviceSessionDiscovery } from './serviceSessionDiscovery.ts';
+import {
+  serviceSessionDiscovery,
+  serviceStorageLock,
+} from './serviceSessionDiscovery.ts';
 import {
   ServiceSharedWorkerApi,
   type IServiceSharedWorkerHost,
@@ -37,6 +46,7 @@ import {
 
 type IServiceIdentityOwner = {
   key: string;
+  storageGeneration: number;
   revision: number;
   namespace: ReturnType<typeof makeNodeNamespaceLease>;
   runtime: ReturnType<typeof makeServiceWorkerRuntime>;
@@ -93,7 +103,16 @@ export function makeServiceSharedWorker(props: {
     if (entry.references === 0) void retire(entry).catch(() => undefined);
   };
 
-  const acquire = (key: string, revision: number) => {
+  const acquire = (
+    key: string,
+    revision: number,
+    storageGeneration: number,
+    storageScope: string,
+    onAccessDenied: (
+      producerGeneration: number,
+      isCurrent?: () => boolean,
+    ) => Promise<void>,
+  ) => {
     const namespaceName = makeServiceNodeNamespace(key);
     const namespace = makeNodeNamespaceLease(namespaceName);
     let entry: IServiceIdentityOwner;
@@ -101,6 +120,9 @@ export function makeServiceSharedWorker(props: {
     try {
       runtime = makeServiceWorkerRuntime({
         sessionKey: key,
+        storageGeneration,
+        storageScope,
+        onAccessDenied,
         execution,
         ownership: namespace.ready,
         openStorage: ({
@@ -127,6 +149,7 @@ export function makeServiceSharedWorker(props: {
     }
     entry = {
       key,
+      storageGeneration,
       revision,
       namespace,
       runtime,
@@ -201,11 +224,43 @@ export function makeServiceSharedWorker(props: {
       if (selection.userId !== input.userId) {
         throw makeZerospinError('node-authentication-identity-mismatch');
       }
+      const scope = serviceStorageLock(routingKey);
+      const subject = {
+        revision,
+        userId: input.userId,
+        storageGeneration: input.storageGeneration,
+      };
+      const prepared = await serviceSessionDiscovery.prepare(subject, scope);
+      const deny = (
+        key: string,
+        producerGeneration: number,
+        isCurrent?: () => boolean,
+      ) =>
+        serviceSessionDiscovery.clean(subject, scope, undefined, {
+          key,
+          producerGeneration,
+          isCurrent,
+        });
       const resolved = await resolveServiceNode({
         ...input,
         getAdmission,
         revision,
         signal,
+      }).catch(async error => {
+        const identity = deniedSessionIdentity(error);
+        if (!signal.aborted && !input.offline && identity) {
+          assertNodeIdentity(execution.sessionDefinition, identity);
+          const definition = await makeServiceNodeDefinition(input.request, {
+            identity,
+            identityBindings: input.request.lock.identityBindings,
+          });
+          await deny(
+            await sessionKey(definition.identity),
+            prepared.producerGeneration,
+            () => !signal.aborted,
+          );
+        }
+        throw error;
       });
       assertNodeIdentity(
         execution.sessionDefinition,
@@ -216,12 +271,29 @@ export function makeServiceSharedWorker(props: {
         signal,
       );
 
+      const storageGeneration = await serviceSessionDiscovery.reserve(
+        input.request,
+        subject,
+        key,
+        resolved.definition.identity.claims,
+      );
+      const opening: { producerGeneration: number | undefined } = prepared;
+      const onAccessDenied = (
+        producerGeneration: number,
+        isCurrent?: () => boolean,
+      ) => deny(key, producerGeneration, isCurrent);
+
       // 2 — A login change can retire an owner even if the same user returns.
       // Recheck discovery after every asynchronous close.
       let entry: IServiceIdentityOwner;
       while (true) {
         await awaitConnectionStep(
-          serviceSessionDiscovery.check(key, revision, !resolved.online),
+          serviceSessionDiscovery.check(
+            key,
+            revision,
+            !resolved.online,
+            storageGeneration,
+          ),
           signal,
         );
         const prior = identities.get(key);
@@ -236,7 +308,12 @@ export function makeServiceSharedWorker(props: {
           continue;
         }
         if (signal.aborted) throw makeZerospinError('node-tab-detached');
-        entry = prior ?? acquire(key, revision);
+        if (prior && prior.storageGeneration !== storageGeneration) {
+          throw makeZerospinError('node-authentication-cancelled');
+        }
+        entry =
+          prior ??
+          acquire(key, revision, storageGeneration, scope, onAccessDenied);
         entry.references += 1;
         break;
       }
@@ -268,7 +345,12 @@ export function makeServiceSharedWorker(props: {
           attachmentSignal,
         );
         await awaitConnectionStep(
-          serviceSessionDiscovery.check(key, revision, !resolved.online),
+          serviceSessionDiscovery.check(
+            key,
+            revision,
+            !resolved.online,
+            storageGeneration,
+          ),
           attachmentSignal,
         );
 
@@ -279,6 +361,7 @@ export function makeServiceSharedWorker(props: {
             current.runtime.attach(
               {
                 ...resolution,
+                opening,
                 retryConnection: input.retryConnection,
                 newSessionAttempt: input.newSessionAttempt,
               },
@@ -292,14 +375,17 @@ export function makeServiceSharedWorker(props: {
           key,
           resolved,
           attach: attachResolved,
-          reauthenticate: () =>
-            resolveServiceNode({
+          reauthenticate: async () => {
+            opening.producerGeneration =
+              await serviceSessionDiscovery.producerGeneration(scope);
+            return resolveServiceNode({
               ...input,
               boundClaims: resolved.definition.identity.claims,
               getAdmission,
               revision,
               signal,
-            }),
+            });
+          },
         });
         if (attachmentSignal.aborted) {
           attached[Symbol.dispose]();
@@ -308,6 +394,19 @@ export function makeServiceSharedWorker(props: {
         attached.ownAttachment(() => release(current));
         retained = true;
         return attached;
+      } catch (error) {
+        if (
+          !signal.aborted &&
+          resolved.online &&
+          opening.producerGeneration !== undefined &&
+          isSessionDenial(error)
+        ) {
+          await onAccessDenied(
+            opening.producerGeneration,
+            () => !signal.aborted,
+          );
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
         if (!retained) release(current);
@@ -335,6 +434,16 @@ export function makeServiceSharedWorker(props: {
       },
     };
   });
+  const unsubscribeRetirement = serviceJournals.subscribe(
+    ({ keys, generation }) => {
+      for (const key of keys) {
+        const entry = identities.get(key);
+        if (entry && entry.storageGeneration <= generation) {
+          void retire(entry).catch(() => undefined);
+        }
+      }
+    },
+  );
   const unsubscribe = subscribeConnectedUser(() => {
     void readConnectedUser()
       .then(selection =>
@@ -347,6 +456,7 @@ export function makeServiceSharedWorker(props: {
       .catch(() => undefined);
   });
   return () => {
+    unsubscribeRetirement();
     unsubscribe();
     return connections.close();
   };

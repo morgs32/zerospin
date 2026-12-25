@@ -12,7 +12,10 @@ import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceSessionApi } from '../../ServiceSessionApi/ServiceSessionApi.js';
 import { ServiceSessionApiFailure } from '../../ServiceSessionApi/ServiceSessionApiFailure/ServiceSessionApiFailure.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
-import { serviceSessionIdentity } from '../../sessionIdentity.js';
+import {
+  identifyDeniedSession,
+  serviceSessionIdentity,
+} from '../../sessionIdentity.js';
 import { verifySessionOpen } from '../../sessionOpenProof.js';
 import { validateSessionAdmission } from '../../SystemRepo/sessionWebSocketTickets/validateSessionAdmission.js';
 import { getInstanceSystemId } from '../../workerConfiguration/getInstanceSystemId.js';
@@ -113,7 +116,9 @@ export const authorize = rpcMethod({
       yield* requireServiceAccess({ ...access, systemId: session.systemId });
       return session;
     }
-    const admittedLock = yield* authorizeServiceSession(session);
+    const admittedLock = yield* authorizeServiceSession(session).pipe(
+      Effect.mapError(identifyDeniedSession(claims)),
+    );
     return { ...session, serviceSessionLock: admittedLock };
   },
   {

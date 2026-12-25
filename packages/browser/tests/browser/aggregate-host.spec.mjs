@@ -513,7 +513,7 @@ for (const phase of ['socket', 'replay', 'recovery', 'interrupted']) {
     await using view = await openHostPage();
     expect(await view.evaluate(`driver.deniedAccess("${phase}")`)).toEqual({
       failure: 'session-access-revoked',
-      offline: 'node-offline-identity-missing',
+      offline: phase === 'interrupted' ? true : 'node-offline-identity-missing',
       retained: false,
     });
   }, 45_000);
@@ -660,6 +660,7 @@ test('unlinks only the matching user despite damaged discovery', async () => {
   await using view = await openHostPage();
   expect(await view.evaluate('driver.damagedDiscovery()')).toEqual({
     storageError: 'node-discovery-incomplete',
+    invalidProducer: 'node-discovery-incomplete',
     entryError: 'node-discovery-incomplete',
     aborted: 'node-discovery-incomplete',
     preserved: true,
@@ -1002,6 +1003,302 @@ for (const {
     }
   }, 45_000);
 }
+
+test('Service can read and stage after idle expiry until a later credential arrives', async () => {
+  await using view = await openHostPage();
+  await view.evaluate(
+    `void(globalThis.url="https://plan283-production-idle-${crypto.randomUUID()}.invalid",globalThis.observer=driver.observeHostRecovery(url))`,
+  );
+  const { nodeId } = await view.evaluate(
+    'driver.openServiceCounter(url,"account","red",false,4102444800000,crypto.randomUUID()).then(client=>{globalThis.client=client;return client.read()})',
+  );
+  try {
+    await view.evaluate('client.expireWhileIdle()');
+    expect(await view.evaluate('client.amount()')).toBe(0);
+    await view.evaluate(
+      'void client.stage({session:client.session,contractName:"increment",payload:{}})',
+    );
+    await view.evaluate('client.waitForExpiry()');
+    expect(await view.evaluate('client.amount()')).toBe(1);
+    expect(
+      await view.evaluate('observer.events.filter(e=>e.type==="push")'),
+    ).toHaveLength(0);
+    await view.evaluate(
+      '(client.renew(4102444860000),window.dispatchEvent(new Event("online")))',
+    );
+    await view.evaluate('client.waitForOutcome()');
+    expect(await view.evaluate('client.read()')).toEqual({
+      nodeId,
+      pushIndex: 1,
+      outcomeIndex: 1,
+    });
+    expect(
+      await view.evaluate(
+        'observer.events.filter(e=>e.type==="session-opened")',
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await view.evaluate('(observer.close(),client.session.dispose())');
+  }
+}, 45_000);
+
+for (const {
+  family,
+  open,
+  offline,
+  renew,
+  command,
+  author,
+  read,
+  original,
+  updated,
+} of [
+  {
+    family: 'Aggregate',
+    open: 'driver.openTeamChat("moderator", url, false, "expiring")',
+    offline: 'driver.openTeamChat("moderator", url, true)',
+    renew: 'client.setCredentialResponse("renewed")',
+    command:
+      '{ contractName: "sendMessage", payload: { messageId: "msg_lost", body: "Hello", attachments: [] } }',
+    author: { senderUserId: 'user_bob' },
+    read: 'client.read().senders',
+    original: [],
+    updated: ['user_bob'],
+  },
+  {
+    family: 'Service',
+    open: 'driver.openServiceCounter(url, "a", "red", false, 4102444800000)',
+    offline: 'driver.openServiceCounter(url, "a", "red", true)',
+    renew: 'client.renew(4102444860000)',
+    command: '{ contractName: "increment", payload: {} }',
+    author: { authorId: 'alice' },
+    read: 'client.amount()',
+    original: 0,
+    updated: 1,
+  },
+]) {
+  test(`${family} rolls back an individual guard refusal and keeps the Node offline`, async () => {
+    await using view = await openHostPage();
+    await view.evaluate(
+      `void (globalThis.url = "https://plan283-production-guard-${crypto.randomUUID()}.invalid")`,
+    );
+    const { nodeId } = await view.evaluate(
+      `${open}.then(client => {globalThis.client = client; return client.read()})`,
+    );
+    await view.evaluate(
+      `void client.stage({session:client.session,...${command}})`,
+    );
+    await view.evaluate('client.waitForOutcome()');
+    await view.evaluate('client.session.dispose()');
+    const saved = await view.evaluate(
+      `${offline}.then(client => {globalThis.client = client; return client.read()})`,
+    );
+    expect(saved).toMatchObject({ nodeId, pushIndex: 1, outcomeIndex: 1 });
+    expect(await view.evaluate(read)).toEqual(original);
+    await view.evaluate('client.session.dispose()');
+  }, 45_000);
+
+  test(`${family} recovers private resolution after renewal and a lost admission reply`, async () => {
+    await using view = await openHostPage();
+    await view.evaluate(
+      `void (globalThis.url = "https://plan283-production-lost-${crypto.randomUUID()}.invalid", globalThis.account = driver.observeHostRecovery(url))`,
+    );
+    const { nodeId } = await view.evaluate(
+      `${open}.then(client => {globalThis.client = client; return client.read()})`,
+    );
+    try {
+      await view.evaluate(renew);
+      await view.evaluate(
+        `void client.stage({ session: client.session, ...${command} })`,
+      );
+      await view.evaluate(
+        'account.waitFor(() => account.events.some(event => event.type === "replayed-outcome"))',
+      );
+      await view.evaluate('client.waitForOutcome()');
+      const events = await view.evaluate('account.events');
+      const observed = type => events.filter(event => event.type === type);
+      expect(observed('session-opened')).toHaveLength(1);
+      const pushes = observed('push');
+      expect(pushes).toEqual([pushes[0], pushes[0]]);
+      expect(JSON.parse(pushes[0].payload)).toMatchObject(author);
+      const replay = observed('replayed-outcome');
+      expect(replay).toHaveLength(1);
+      expect(replay[0]).toMatchObject({
+        nodeId,
+        pushIndex: 1,
+        outcomeIndex: 0,
+        commandId: expect.any(String),
+      });
+      expect(await view.evaluate(read)).toEqual(updated);
+      expect(observed('admitted')).toEqual([
+        {
+          ...pushes[0],
+          nodeId,
+          pushIndex: 1,
+          type: 'admitted',
+          commandId: replay[0].commandId,
+          role: 'editor',
+        },
+      ]);
+      expect(await view.evaluate('client.read()')).toMatchObject({
+        nodeId,
+        pushIndex: 1,
+        outcomeIndex: 1,
+      });
+    } finally {
+      await view.evaluate('(account.close(), client.session.dispose())');
+    }
+  }, 45_000);
+}
+
+for (const { name, mode, id } of [
+  {
+    name: 'repaired producer at ticket renewal',
+    mode: 'corrupt-producer',
+    id: 'deny-after-repair-',
+  },
+  {
+    name: 'successor history at snapshot',
+    mode: 'reset',
+    id: 'deny-successor-',
+  },
+]) {
+  test(`Service retires the ${name} on a current denial`, async () => {
+    await using view = await openHostPage();
+    await view.evaluate(
+      `driver.serviceAfterRepair("${mode}", "${id}"+crypto.randomUUID()).then(client=>void(globalThis.client=client))`,
+    );
+    await expect(view.evaluate('client.session.initialize()')).rejects.toThrow(
+      'session-access-revoked',
+    );
+    await view.evaluate('client.session.dispose()');
+    expect(await view.evaluate('client.find()')).toBe(
+      'node-offline-identity-missing',
+    );
+  }, 45_000);
+}
+
+test('Service keeps a verified successor history when denial arrives for its predecessor', async () => {
+  await using view = await openHostPage();
+  const key = await view.evaluate(
+    'driver.serviceAfterRepair("reset", crypto.randomUUID()).then(client=>{globalThis.client=client;return client.key})',
+  );
+  await view.evaluate('client.session.initialize().then(()=>undefined)');
+  await view.evaluate('client.denyOriginal()');
+  expect(await view.evaluate('client.find()')).toBe(key);
+  await view.evaluate('client.session.dispose()');
+}, 45_000);
+
+test('Service checks access on disposal and fences a late denial after regrant', async () => {
+  await using view = await openHostPage();
+  await view.evaluate(
+    `void(globalThis.url="https://plan283-production-access-service-${crypto.randomUUID()}.invalid")`,
+  );
+  const open = 'driver.openServiceCounter(url,"account","red",false)';
+  const before = await view.evaluate(
+    `${open}.then(initial=>{globalThis.initial=initial;return initial.read()})`,
+  );
+  await view.evaluate(
+    'void(globalThis.observer=driver.observeHostRecovery(url),driver.setHostTicketsHeld(url,true))',
+  );
+  const wait = type =>
+    view.evaluate(
+      `observer.waitFor(()=>observer.events.some(e=>e.type==="${type}"))`,
+    );
+  try {
+    await wait('tickets-held');
+    await view.evaluate(
+      'driver.setAccess({request:{apiUrl:url}},"session-access-revoked")',
+    );
+    await view.evaluate(
+      `void(globalThis.opening=${open}.then(()=>null, error=>error.code))`,
+    );
+    await wait('answer-held');
+    await view.evaluate(
+      'void(globalThis.retired=driver.observeServiceRetirement())',
+    );
+    await view.evaluate('initial.session.dispose()');
+    const key = await view.evaluate('retired');
+    await view.evaluate('driver.setAccess({request:{apiUrl:url}})');
+    // A Window missed cleanup and another Window has already advanced.
+    const stale = `service:${key}:${before.nodeId}:sesn_lost:1`;
+    const newer = `service:${key}.1:${before.nodeId}:sesn_new:1`;
+    await view.evaluate(
+      `(localStorage.setItem("${stale}","old"),localStorage.setItem("${newer}","new"))`,
+    );
+    const after = await view.evaluate(
+      `${open}.then(fresh=>{globalThis.fresh=fresh;return fresh.read()})`,
+    );
+    expect(after.nodeId).not.toBe(before.nodeId);
+    await view.evaluate('driver.setHostTicketsHeld(url,false)');
+    expect(await view.evaluate('opening')).toBe('session-access-revoked');
+    expect(
+      await view.evaluate(
+        `[localStorage.getItem("${stale}"),localStorage.getItem("${newer}")]`,
+      ),
+    ).toEqual([null, 'new']);
+    expect(
+      await view.evaluate(
+        'driver.openServiceCounter(url,"account","red",true).then(offline=>{globalThis.offline=offline;return offline.read()})',
+      ),
+    ).toEqual(after);
+    expect(
+      await view.evaluate(
+        'observer.events.filter(e=>e.type==="session-opened").length',
+      ),
+    ).toBe(2);
+    await view.evaluate('offline.session.dispose()');
+    await view.evaluate('fresh.session.dispose()');
+  } finally {
+    await view.evaluate(
+      '(driver.setHostTicketsHeld(url,false),observer.close())',
+    );
+  }
+}, 45_000);
+
+// Red and Blue share the account, Actor and member. Only the organization differs.
+test('Service retires only the denied organization and cannot revive its offline edit', async () => {
+  await using view = await openHostPage();
+  const url =
+    'https://plan283-production-access-service-' +
+    crypto.randomUUID() +
+    '.invalid';
+  const open = (organization, offline = false) =>
+    view.evaluate(
+      `driver.openServiceCounter("${url}", "account", "${organization}", ${offline}).then(counter => {globalThis.counter = counter; return counter.read()})`,
+    );
+  const access = (code = '') =>
+    view.evaluate(`driver.setAccess({request:{apiUrl:"${url}"}}, "${code}")`);
+  const red = await open('red');
+  await view.evaluate('counter.session.dispose()');
+  await open('red', true);
+  await view.evaluate(
+    'void counter.stage({session:counter.session,contractName:"increment",payload:{}})',
+  );
+  await view.evaluate('counter.waitForRetention()');
+  await view.evaluate('counter.session.dispose()');
+  for (const code of [
+    'authentication-credentials-invalid',
+    'session-access-unavailable',
+  ]) {
+    await access(code);
+    await expect(open('red')).rejects.toThrow(code);
+    await access();
+    expect(await open('red', true)).toEqual({ ...red, pushIndex: 1 });
+    await view.evaluate('counter.session.dispose()');
+  }
+  const blue = await open('blue');
+  await view.evaluate('counter.session.dispose()');
+  await access('session-access-revoked');
+  await expect(open('red')).rejects.toThrow('session-access-revoked');
+  await access();
+  expect(await open('blue', true)).toEqual(blue);
+  await view.evaluate('counter.session.dispose()');
+  const fresh = await open('red');
+  expect(fresh.nodeId).not.toBe(red.nodeId);
+  expect(fresh.pushIndex).toBe(0);
+  await view.evaluate('counter.session.dispose()');
+}, 45_000);
 
 test('Service restores the original author and pending push after organization and account switches', async () => {
   await using view = await openHostPage();

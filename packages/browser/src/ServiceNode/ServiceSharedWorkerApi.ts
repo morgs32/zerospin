@@ -18,6 +18,7 @@ export const ServiceAttachmentSchema = Schema.Struct({
   request: ServiceNodeRequestSchema,
   userId: Schema.NonEmptyString,
   revision: Schema.Number,
+  storageGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   offline: Schema.Boolean,
   boundClaims: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   retryConnection: Schema.optional(Schema.Literal(true)),

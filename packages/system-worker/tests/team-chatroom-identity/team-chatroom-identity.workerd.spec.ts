@@ -1057,10 +1057,16 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
       credentials: { assertion },
     });
     const session = await access.openSession(request);
-    expect(
-      (await session.createWebSocketTicket({ args: [], traceContext: null }))
-        .result,
-    ).toMatchObject({ _tag: 'Failure', failure: { code } });
+    const { result } = await session.createWebSocketTicket({
+      args: [],
+      traceContext: null,
+    });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    if (code === 'session-access-revoked' && result._tag === 'Failure') {
+      expect(result.failure.extra).toEqual({
+        identity: { userId: 'user_bob', organizationId: 'org_acme' },
+      });
+    }
   }
   // Invoke the release handler here so the policy and both deadline
   // checks share one clock. Cross the deadline only inside the policy.

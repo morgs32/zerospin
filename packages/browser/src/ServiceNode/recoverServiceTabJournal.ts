@@ -3,6 +3,7 @@ import type { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import * as Schema from 'effect/Schema';
 
+import { serviceJournals } from '../Node/nodeJournals.ts';
 import {
   makeTabJournal,
   recoverTabJournal,
@@ -34,7 +35,7 @@ export function makeServiceTabJournal(props: {
     decode: Schema.decodeUnknownSync(OriginalSchema, {
       onExcessProperty: 'error',
     }),
-    journalKey: key => key,
+    journalKey: serviceJournals.journalKey,
     async sessionKey(claims) {
       const definition = await makeServiceNodeDefinition(request, claims);
       return sessionKey(definition.identity);
@@ -46,6 +47,7 @@ export function recoverServiceTabJournal(props: {
   node: ServiceNode;
   synchronization: ServiceNodeSynchronization;
   nodeId: string;
+  storageGeneration: number;
   claims: Readonly<Record<string, unknown>>;
   journal: IServiceTabJournal;
   signal: AbortSignal;
@@ -56,6 +58,7 @@ export function recoverServiceTabJournal(props: {
     node,
     synchronization,
     nodeId,
+    storageGeneration,
     claims,
     journal,
     signal,
@@ -66,6 +69,7 @@ export function recoverServiceTabJournal(props: {
     journal,
     claims,
     nodeId,
+    storageGeneration,
     signal,
     assertCurrent,
     checkSelection,

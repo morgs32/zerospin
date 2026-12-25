@@ -1,10 +1,19 @@
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
-import { makeZerospinError } from '@zerospin/error';
+import { isZerospinError, makeZerospinError } from '@zerospin/error';
 
 import {
   NodeAuthenticationUnavailableError,
   NodeCredentialsTimeoutError,
 } from './NodeErrors.ts';
+
+// Only a verified Session can deny access. An identically named error from the
+// credential callback must never authorize removal of local work.
+export function rejectCredentialFailure(error: unknown): never {
+  if (isZerospinError(error) && error.code === 'session-access-revoked') {
+    throw makeZerospinError('node-credentials-unavailable');
+  }
+  throw error;
+}
 
 export type INodeAuthenticationResult<Verified> =
   | { status: 'verified'; value: Verified }
@@ -117,6 +126,7 @@ export function makeNodeAuthentication<
         timers.add(timer);
         const work = Promise.resolve()
           .then(getAdmission)
+          .catch(rejectCredentialFailure)
           .then<IResult>(admission => {
             clearTimeout(timer);
             timers.delete(timer);

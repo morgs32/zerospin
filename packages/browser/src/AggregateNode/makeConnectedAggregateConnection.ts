@@ -26,7 +26,9 @@ import { assertWorkerArtifact } from '../Node/assertWorkerArtifact.ts';
 import { AuthenticationRejectedHttpStatusSchema } from '../Node/AuthenticationRejectedHttpStatusSchema.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
+import { isRenewalUnavailable } from '../Node/isRenewalUnavailable.ts';
 import { makeWorkerConnectionDiagnostics } from '../Node/makeWorkerConnectionDiagnostics.ts';
+import { aggregateJournals } from '../Node/nodeJournals.ts';
 import {
   aggregateApplicationLock,
   makeAggregateNodeNamespace,
@@ -52,12 +54,6 @@ import {
   aggregateStorageLock,
 } from './aggregateSessionDiscovery.ts';
 import type { AggregateSharedWorkerApi } from './AggregateSharedWorkerApi.ts';
-import {
-  aggregateJournalKey,
-  clearAggregateJournals,
-  subscribeToAggregateRetirement,
-} from './clearAggregateJournals.ts';
-import { isAggregateRenewalUnavailable } from './isAggregateRenewalUnavailable.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import { makeAggregateTabJournal } from './recoverAggregateTabJournal.ts';
 
@@ -396,7 +392,7 @@ export function makeConnectedAggregateConnection(props: {
         signal,
       );
       if (disposed || generation !== current || broken) return;
-      const openedGeneration = storageGeneration;
+
       const attachment = {
         storageGeneration,
         userId,
@@ -443,7 +439,6 @@ export function makeConnectedAggregateConnection(props: {
         replica.recoveryWarning({ error });
       });
       const journal = makeAggregateTabJournal({
-        storageGeneration,
         request,
         aggregateId,
         userId,
@@ -496,12 +491,12 @@ export function makeConnectedAggregateConnection(props: {
         !signal.aborted;
       const recovered = journal.snapshot(selectedKey, nodeEpoch);
       selectedKey = recovered.sessionKey;
+      storageGeneration = recovered.storageGeneration;
       nodeEpoch = recovered.nodeId;
       const publish = (deliver: () => void) =>
         aggregateSessionDiscovery.publish(
-          aggregateStorageLock(routingKey, userId),
           revision,
-          openedGeneration,
+          recovered.storageGeneration,
           recovered.sessionKey,
           deliver,
         );
@@ -800,8 +795,7 @@ export function makeConnectedAggregateConnection(props: {
           // AggregateNodeSynchronization retains pending work on the same Node.
           code === 'session-access-unavailable' ||
           (renewing &&
-            (code === 'session-access-expired' ||
-              isAggregateRenewalUnavailable(code)))
+            (code === 'session-access-expired' || isRenewalUnavailable(code)))
         ) {
           return;
         }
@@ -863,7 +857,7 @@ export function makeConnectedAggregateConnection(props: {
   const connection = {
     journalIdentityKey: () =>
       !disposed && selectedKey && storageGeneration !== undefined
-        ? aggregateJournalKey(selectedKey, storageGeneration)
+        ? aggregateJournals.journalKey(selectedKey, storageGeneration)
         : undefined,
     getLocalStorageWriter() {
       const reference = storageReference;
@@ -954,9 +948,15 @@ export function makeConnectedAggregateConnection(props: {
           return yield* makeZerospinError('node-tab-detached');
         }
         replica = receiving;
-        unsubscribeRetirement = subscribeToAggregateRetirement(notice => {
-          clearAggregateJournals(notice);
-          if (disposed || notice.generation !== storageGeneration) return;
+        unsubscribeRetirement = aggregateJournals.subscribe(notice => {
+          aggregateJournals.clear(notice);
+          if (
+            disposed ||
+            storageGeneration === undefined ||
+            notice.generation < storageGeneration
+          ) {
+            return;
+          }
           if (selectedKey && notice.keys.includes(selectedKey)) {
             attachmentAvailable = false;
             onProtocolFailure(makeZerospinError('session-access-revoked'));

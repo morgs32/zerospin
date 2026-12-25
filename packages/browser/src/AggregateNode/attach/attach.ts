@@ -9,6 +9,7 @@ import type { ITelemetryBatch } from '@zerospin/logger';
 import { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 
+import { rejectCredentialFailure } from '../../Node/makeNodeAuthentication.ts';
 import { restoreRpcError } from '../../Node/publicRpcError.ts';
 import type { IAggregateBrowserSessionApi } from '../AggregateBrowserSessionApi.ts';
 import type {
@@ -83,20 +84,11 @@ export const attach: (props: IAttachProps) => IAttachResult = Effect.fn(
       try: () =>
         runtime.attach(
           attachment,
-          async () => {
-            try {
-              return await Promise.resolve(provider()).catch(restoreRpcError);
-            } catch (error) {
-              // Only the authenticated Actor RPC can report a definitive denial.
-              if (
-                isZerospinError(error) &&
-                error.code === 'session-access-revoked'
-              ) {
-                throw makeZerospinError('node-credentials-unavailable');
-              }
-              throw error;
-            }
-          },
+          () =>
+            Promise.resolve()
+              .then(() => provider())
+              .catch(restoreRpcError)
+              .catch(rejectCredentialFailure),
           signal,
           observer,
           notice === undefined

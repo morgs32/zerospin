@@ -410,6 +410,18 @@ it('withholds protected Service operations, fresh admissions and live frames aft
     _tag: 'Failure',
     failure: { code: 'session-access-revoked' },
   };
+  const reopening = await access.authorize({
+    sessionName: 'viewer',
+    serviceSessionLock: lock,
+  });
+  const { result } = await reopening.createWebSocketTicket({
+    args: [{ serviceVersion: 1 }],
+    traceContext: null,
+  });
+  expect(result).toMatchObject(denied);
+  if (result._tag === 'Failure') {
+    expect(result.failure.extra).toEqual({ identity: claims.identity });
+  }
   expect(
     (
       await session.createWebSocketTicket({

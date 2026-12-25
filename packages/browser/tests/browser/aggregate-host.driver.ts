@@ -3,10 +3,6 @@ import {
   aggregateSessionDiscovery,
   aggregateStorageLock,
 } from '@zerospin/browser/AggregateNode/aggregateSessionDiscovery';
-import {
-  aggregateJournalKey,
-  subscribeToAggregateRetirement,
-} from '@zerospin/browser/AggregateNode/clearAggregateJournals';
 import { makeAggregateNodeDefinition } from '@zerospin/browser/AggregateNode/makeAggregateNodeDefinition';
 import {
   readConnectedUser,
@@ -21,10 +17,19 @@ import {
 } from '@zerospin/browser/Node/makeDiscoveryTransaction';
 import { makeNodeNamespaceLease } from '@zerospin/browser/Node/makeNodeNamespaceLease';
 import {
+  aggregateJournals,
+  serviceJournals,
+} from '@zerospin/browser/Node/nodeJournals';
+import {
   aggregateApplicationLock,
   makeAggregateNodeNamespace,
 } from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { openWaSqliteNodeStorage } from '@zerospin/browser/Node/openWaSqliteNodeStorage';
+import { makeServiceSharedWorkerRoutingKey } from '@zerospin/browser/ServiceNode/serviceNodeRequest';
+import {
+  serviceSessionDiscovery,
+  serviceStorageLock,
+} from '@zerospin/browser/ServiceNode/serviceSessionDiscovery';
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
@@ -68,6 +73,7 @@ import {
   connectServiceHost,
   inspectServiceHost,
   prepareServiceHost,
+  prepareServiceRecovery,
   serviceHostDefinition,
   type IServiceHostPrepared,
 } from '../service-host.browser';
@@ -145,7 +151,7 @@ export async function openAggregateEdits(
   const session = makePublicAggregate(prepared, url);
   const journal = makeStagedCommandJournal({
     prefix: 'aggregate',
-    identityKey: aggregateJournalKey(prepared.key, 0),
+    identityKey: aggregateJournals.journalKey(prepared.key, 0),
     nodeId: prepared.nodeId,
     decode: Schema.decodeUnknownSync(AggregateNodeCommandSchema),
   });
@@ -183,6 +189,7 @@ export async function openServiceEdits(
           request: prepared.request,
           userId: prepared.request.localAccountId,
           revision: prepared.revision,
+          storageGeneration: 0,
           offline: false,
         })
       : undefined;
@@ -344,7 +351,10 @@ async function observeEdits(
   };
 }
 
-async function setAccess(prepared: IAggregateHostPrepared, failure?: string) {
+export async function setAccess(
+  prepared: { request: { apiUrl: string } },
+  failure?: string,
+) {
   const cache = await caches.open('zerospin-actor-check');
   const { apiUrl } = prepared.request;
   if (failure) await cache.put(apiUrl, new Response(failure));
@@ -770,9 +780,19 @@ export async function damagedDiscovery() {
   await discoveryTransaction(['user'], 'readwrite', async tx => {
     tx.objectStore('user').delete(scope);
   });
-  // 2 — The invalid key sorts after the first matching row. Neither may be unlinked.
+  // 2 — Invalid replacement evidence must never authorize deleting a repaired Node.
+  const producer = prepared.namespace + ':replacement';
+  await discoveryTransaction(['user'], 'readwrite', async tx => {
+    tx.objectStore('user').put(-1, producer);
+  });
+  const invalidProducer = await aggregateSessionDiscovery
+    .deny(prepared.attachment, reference, key, 0)
+    .catch(error => error.code);
+  await discoveryTransaction(['user'], 'readwrite', async tx => {
+    tx.objectStore('user').delete(producer);
+  });
   const aborted = await aggregateSessionDiscovery
-    .deny(prepared.attachment, reference, 0)
+    .deny(prepared.attachment, reference, invalid, 0)
     .catch(error => error.code);
   const preserved = await discoveryTransaction(
     ['aggregates'],
@@ -798,6 +818,7 @@ export async function damagedDiscovery() {
   );
   return {
     storageError,
+    invalidProducer,
     entryError,
     aborted,
     preserved,
@@ -825,7 +846,7 @@ export async function delayedView() {
   const release = Promise.withResolvers<void>();
   const publish = aggregateSessionDiscovery.publish;
   const denial = Promise.withResolvers<boolean>();
-  const unsubscribe = subscribeToAggregateRetirement(notice => {
+  const unsubscribe = aggregateJournals.subscribe(notice => {
     if (notice.keys.includes(prepared.key)) denial.resolve(true);
   });
   const timeout = setTimeout(() => denial.resolve(false), 5000);
@@ -1099,6 +1120,16 @@ export async function checkAggregateIdentity() {
 
 export { observeHostRecovery };
 
+async function expireWhileIdle(clockChannel: string | undefined) {
+  if (!clockChannel) throw new Error('Expected the idle Session fixture');
+  const channel = new BroadcastChannel(clockChannel);
+  const expired = Promise.withResolvers<void>();
+  channel.onmessage = () => expired.resolve();
+  channel.postMessage('expire');
+  await expired.promise;
+  channel.close();
+}
+
 /** A fresh browser Session for every step forces restoration through persisted discovery. */
 export async function openTeamChat(
   actor: 'member' | 'moderator',
@@ -1146,15 +1177,7 @@ export async function openTeamChat(
     setCredentialResponse(next: string) {
       assertion = next;
     },
-    async expireWhileIdle() {
-      if (!clockChannel) throw new Error('Expected the idle Team fixture');
-      const channel = new BroadcastChannel(clockChannel);
-      const expired = Promise.withResolvers<void>();
-      channel.onmessage = () => expired.resolve();
-      channel.postMessage('expire');
-      await expired.promise;
-      channel.close();
-    },
+    expireWhileIdle: () => expireWhileIdle(clockChannel),
     waitForRenewalFailure: (code: string) =>
       waitForReplica(session, () => {
         const { nodeState } = session.store.getState();
@@ -1192,11 +1215,66 @@ export async function openTeamChat(
   };
 }
 
+export { setHostTicketsHeld };
+export function observeServiceRetirement() {
+  const retired = Promise.withResolvers<string>();
+  const stop = serviceJournals.subscribe(({ keys }) => {
+    if (keys[0]) retired.resolve(keys[0]);
+  });
+  return retired.promise.finally(stop);
+}
+
+export async function serviceAfterRepair(
+  mode: 'corrupt-producer' | 'reset',
+  id: string,
+) {
+  const prepared =
+    mode === 'reset'
+      ? await prepareServiceRecovery(id, mode, 'dev')
+      : await prepareServiceHost(
+          id,
+          `https://plan283-production-repair-${id}.invalid`,
+        );
+  const { request, revision, sessionKey: key } = prepared;
+  const scope = serviceStorageLock(
+    await makeServiceSharedWorkerRoutingKey(request),
+  );
+  const subject = {
+    revision,
+    userId: request.localAccountId,
+    storageGeneration: 0,
+  };
+  const { producerGeneration } = await serviceSessionDiscovery.prepare(
+    subject,
+    scope,
+  );
+  return {
+    session: makePublicService(
+      prepared,
+      serviceWorker.default + (mode === 'corrupt-producer' ? '?repair' : ''),
+    ),
+    denyOriginal: () =>
+      serviceSessionDiscovery.clean(subject, scope, undefined, {
+        key,
+        producerGeneration,
+      }),
+    find: () =>
+      serviceSessionDiscovery.find(request, revision).then(
+        entry => entry.key,
+        error => error.code,
+      ),
+    key,
+    apiUrl: request.apiUrl,
+  };
+}
+
 export async function openServiceCounter(
   apiUrl: string,
   userId: string,
   organizationId: string,
   offline: boolean,
+  expiresAt?: number,
+  clockChannel?: string,
 ) {
   const { revision } = await selectConnectedUser(userId);
   const session = makeConnectedServiceSession({
@@ -1210,11 +1288,15 @@ export async function openServiceCounter(
             Effect.succeed({
               token: JSON.stringify({
                 identity: { memberId: 'alice', organizationId },
+                expiresAt,
                 identityBindings: serviceHostDefinition.identityBindings,
               }),
             }),
         },
-    sharedWorkerUrl: serviceWorker.default + '?finalize',
+    sharedWorkerUrl:
+      serviceWorker.default +
+      '?finalize' +
+      (clockChannel ? '&clock=' + clockChannel : ''),
     layer: Layer.merge(
       Layer.succeed(ZerospinApiUrl, apiUrl),
       Layer.succeed(PublishableKey, Redacted.make('pub_host')),
@@ -1224,6 +1306,24 @@ export async function openServiceCounter(
   return {
     session,
     stage: stageServiceSessionCommand,
+    amount() {
+      const { initialized } = session.store.getState();
+      if (!initialized) throw new Error('Missing Service view');
+      const { models } = serviceHostDefinition;
+      const db = makeContractReadDb({ db: initialized.db, models });
+      return session.runSync(db.findMany(models.counter))[0]?.amount;
+    },
+    expireWhileIdle: () => expireWhileIdle(clockChannel),
+    waitForExpiry: () =>
+      waitForReplica(
+        session,
+        () =>
+          session.store.getState().nodeState?.failure?.code ===
+          'session-access-expired',
+      ),
+    renew(deadline: number) {
+      expiresAt = deadline;
+    },
     waitForRetention: () =>
       waitForReplica(
         session,

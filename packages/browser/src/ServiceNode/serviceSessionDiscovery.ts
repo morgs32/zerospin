@@ -2,19 +2,43 @@ import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistory
 import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
 import { omit } from 'es-toolkit';
 
+import { serviceJournals } from '../Node/nodeJournals.ts';
+import { makeNodeRetirement } from '../Node/nodeRetirement.ts';
+import { makeServiceNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
 import { makeSessionDiscovery } from '../Node/sessionDiscovery.ts';
 
 import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
-
-const discovery = makeSessionDiscovery('services');
 
 // References belong to the current login revision and are cleared at each
 // account switch. Keep this address stable across changes to worker routing.
 const serviceReference = (request: IServiceNodeRequest) =>
   hashNodeValue(omit(request, ['localAccountId']));
 
+export const serviceStorageLock = (routingKey: string) =>
+  'zerospin:service-storage:' + routingKey;
+
+const retirement = makeNodeRetirement({
+  entries: 'services',
+  namespace: makeServiceNodeNamespace,
+  journals: serviceJournals,
+});
+const discovery = makeSessionDiscovery('services', retirement.replaceProducer);
 export const serviceSessionDiscovery = {
+  ...retirement,
+  async reserve(
+    request: IServiceNodeRequest,
+    subject: { userId: string; revision: number; storageGeneration: number },
+    key: string,
+    claims: Readonly<Record<string, unknown>>,
+  ) {
+    return retirement.reserve(
+      subject,
+      await serviceReference(request),
+      key,
+      claims,
+    );
+  },
   check: discovery.check,
   resolveDatabase: discovery.resolveDatabase,
   async find(request: IServiceNodeRequest, revision: number) {
@@ -25,15 +49,18 @@ export const serviceSessionDiscovery = {
     claims: Readonly<Record<string, unknown>>,
     revision: number,
     proof?: IDevelopmentHistory,
+    storageGeneration = 0,
   ) {
     const definition = await makeServiceNodeDefinition(request, claims);
+    const key = await sessionKey(definition.identity);
     await discovery.remember(
       await serviceReference(request),
-      await sessionKey(definition.identity),
+      key,
       claims,
       request.localAccountId,
       revision,
       proof,
+      tx => retirement.assertCurrent(tx, key, storageGeneration),
     );
   },
 };

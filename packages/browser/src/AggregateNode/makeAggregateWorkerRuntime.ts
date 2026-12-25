@@ -36,6 +36,7 @@ import {
   openAggregateNodeExecution,
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
+import { isSessionDenial } from '../Node/nodeRetirement.ts';
 import {
   nodeAttachmentFailure,
   nodeRpcErrorFor,
@@ -341,10 +342,12 @@ export function makeAggregateWorkerRuntime(props: {
         ? input.verified.developmentHistory
         : undefined;
       const selectedStorage = await aggregateSessionDiscovery.resolveDatabase(
+        storageScope,
         storageSessionKey,
         revision,
         online,
         historyProof,
+        input.opening,
       );
       if (
         input.online &&
@@ -460,6 +463,7 @@ export function makeAggregateWorkerRuntime(props: {
           openingNode = node;
           const storageIdentity = {
             scope: storageScope,
+            key: storageSessionKey,
             revision,
             storageGeneration,
           };
@@ -693,10 +697,7 @@ export function makeAggregateWorkerRuntime(props: {
                   },
                 };
               } catch (error) {
-                if (
-                  isZerospinError(error) &&
-                  error.code === 'session-access-revoked'
-                ) {
+                if (isSessionDenial(error)) {
                   return { status: 'denied', error };
                 }
                 return { status: 'failed', error };
@@ -792,6 +793,7 @@ export function makeAggregateWorkerRuntime(props: {
                 { verifiedHistoryId: selectedStorage?.id },
               );
               const selected = await aggregateSessionDiscovery.resolveDatabase(
+                storageScope,
                 storageSessionKey,
                 revision,
                 true,
@@ -945,10 +947,7 @@ export function makeAggregateWorkerRuntime(props: {
             try {
               return await work;
             } catch (error) {
-              if (
-                isZerospinError(error) &&
-                error.code === 'session-access-revoked'
-              ) {
+              if (isSessionDenial(error)) {
                 retireDeniedNode?.();
               }
               console.error(
@@ -965,6 +964,7 @@ export function makeAggregateWorkerRuntime(props: {
             verified: IVerifiedAggregateAdmission,
           ) => {
             const selected = await aggregateSessionDiscovery.resolveDatabase(
+              storageScope,
               storageSessionKey,
               revision,
               true,
@@ -1312,6 +1312,7 @@ export function makeAggregateWorkerRuntime(props: {
               signal,
             );
             await recoverAggregateTabJournal({
+              storageGeneration,
               node: current.node,
               synchronization: current.synchronization,
               nodeId: metadata.nodeId,
@@ -1375,11 +1376,7 @@ export function makeAggregateWorkerRuntime(props: {
                   timeout,
                 );
               } catch (error) {
-                if (
-                  active() &&
-                  isZerospinError(error) &&
-                  error.code === 'session-access-revoked'
-                ) {
+                if (active() && isSessionDenial(error)) {
                   await onAccessDenied(checkedProducerGeneration, active);
                 }
               }

@@ -43,6 +43,7 @@ import {
   RpcTarget,
 } from 'capnweb';
 import { sql } from 'drizzle-orm';
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -552,6 +553,19 @@ export async function inspect(prepared: IAggregateHostPrepared) {
   }
 }
 
+export function installHostClock(params: URLSearchParams, deadline: number) {
+  const clockChannel = params.get('clock');
+  if (clockChannel) {
+    // Only this test's SharedWorker advances to the idle Session's deadline.
+    const channel = new BroadcastChannel(clockChannel);
+    channel.onmessage = () => {
+      Effect.runSync(Clock.Clock).currentTimeMillisUnsafe = () => deadline;
+      channel.postMessage('expired');
+      channel.close();
+    };
+  }
+}
+
 const HostRecoveryMessageSchema = Schema.Struct({
   type: Schema.String,
   nodeId: Schema.optional(Schema.String),
@@ -574,6 +588,10 @@ export type IHostRecoveryEvent = {
   worker: boolean;
   nodeId?: string | null | undefined;
   pushIndex?: number | undefined;
+  payload?: string | undefined;
+  role?: string | undefined;
+  commandId?: string;
+  outcomeIndex?: number | undefined;
 };
 
 export type IHostBackendObservation = {
@@ -599,7 +617,13 @@ export function installHostRecoveryTransport(props: {
   const resumes = new Map<string, number>();
   const unobservedOutcomes = new Map<
     string,
-    { frame: unknown; index: number }
+    {
+      frame: unknown;
+      index: number;
+      nodeId: string;
+      commandId: string;
+      pushIndex: number;
+    }
   >();
   const cleans = new Set<string>();
   const stoppedBackends = new Set<string>();
@@ -921,7 +945,12 @@ export function installHostRecoveryTransport(props: {
         this.lastResume = message;
         response = reject ? this.checkpointConflict(message) : reply(message);
         const missing = unobservedOutcomes.get(label);
-        if (missing) {
+        if (
+          missing &&
+          missing.nodeId === message.nodeId &&
+          message.outcomeIndex !== undefined &&
+          message.outcomeIndex < missing.pushIndex
+        ) {
           const indexName =
             message.serviceIndex === undefined
               ? 'aggregateIndex'
@@ -937,25 +966,51 @@ export function installHostRecoveryTransport(props: {
               outcomeIndex: missing.index,
             },
           ];
-          record(url, { type: 'replayed-outcome' });
+          record(url, {
+            type: 'replayed-outcome',
+            nodeId: message.nodeId,
+            outcomeIndex: message.outcomeIndex,
+            pushIndex: missing.pushIndex,
+            commandId: missing.commandId,
+          });
         }
       } else {
         if (message.command !== undefined) {
           record(url, {
             type: 'push',
+            payload: message.command.payload,
             nodeId: message.command.nodeId,
             pushIndex: message.command.pushIndex,
           });
         }
         if (
-          label.startsWith('plan283-production-team-expiry-') &&
+          (label.startsWith('plan283-production-team-expiry-') ||
+            label.startsWith('plan283-production-lost-')) &&
           resumes.get(label) === 1
         ) {
           return this.close(4001, 'session-access-expired');
         }
         response = reply(message);
         if (
-          label.startsWith('plan283-production-upgrade-') &&
+          label.startsWith('plan283-production-guard-') &&
+          Array.isArray(response)
+        ) {
+          const [, final] = response;
+          // A private Actor guard failure can even have the same code as a Session denial.
+          const command = final.commands[0];
+          command.failure = {
+            _tag: 'ZerospinError',
+            scope: 'actor',
+            code: 'session-access-revoked',
+            message: 'Command refused',
+            status: null,
+            extra: null,
+          };
+          command.delta = { upserted: [], deleted: [] };
+        }
+        if (
+          (label.startsWith('plan283-production-upgrade-') ||
+            label.startsWith('plan283-production-lost-')) &&
           message.command &&
           Array.isArray(response)
         ) {
@@ -967,10 +1022,27 @@ export function installHostRecoveryTransport(props: {
           }
           unobservedOutcomes.set(label, {
             frame: final,
+            nodeId: message.command.nodeId,
+            pushIndex: message.command.pushIndex,
+            commandId: final.commands[0].id,
             index:
               final.commands[0].aggregateIndex ??
               final.commands[0].serviceIndex,
           });
+          if (label.startsWith('plan283-production-lost-')) {
+            record(url, {
+              type: 'admitted',
+              commandId: admission.admission.id,
+              nodeId: message.command.nodeId,
+              pushIndex: message.command.pushIndex,
+              payload: message.command.payload,
+              role:
+                url.searchParams.get('ticket') === 'editor'
+                  ? 'editor'
+                  : 'reader',
+            });
+            return this.close(1006);
+          }
           response = [admission];
           record(url, {
             type: 'withheld-outcome',
@@ -1029,6 +1101,10 @@ export function observeHostRecovery(apiUrl: string) {
         worker: Schema.Boolean,
         nodeId: Schema.optional(Schema.NullOr(Schema.String)),
         pushIndex: Schema.optional(Schema.Number),
+        payload: Schema.optional(Schema.String),
+        role: Schema.optional(Schema.String),
+        outcomeIndex: Schema.optional(Schema.Number),
+        commandId: Schema.optionalKey(Schema.String),
       }),
     )(event.data);
     allEvents.push(entry);
@@ -1337,7 +1413,7 @@ export function installAggregateRecoveryBackend(
               message: refusal,
               status: null,
               cause: null,
-              extra: null,
+              extra: { identity: this.claims.identity },
             },
           },
         };

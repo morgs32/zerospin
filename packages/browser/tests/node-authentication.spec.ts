@@ -24,6 +24,16 @@ describe('Node authentication', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('treats a denial thrown by the only credential provider as unavailable', async () => {
+    const auth = makeNodeAuthentication({ identity, verify: verifyAccount });
+    auth.register({}, async () => {
+      throw makeZerospinError('session-access-revoked');
+    });
+    await expect(auth.authenticate()).rejects.toMatchObject({
+      code: 'node-credentials-unavailable',
+    });
+  });
+
   // 1. Reject credentials. 2. Resolve the Actor denial ahead of success. 3. Retry.
   it('honors only a bound Actor denial, ahead of a late success', async () => {
     const denied = makeZerospinError('session-access-revoked');

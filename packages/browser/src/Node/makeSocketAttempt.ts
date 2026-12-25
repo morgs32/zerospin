@@ -6,6 +6,7 @@ export function makeSocketAttempt(isCurrent: () => boolean) {
   const releases = new Set<() => void>();
   let retired = false;
   let deliveries: Promise<void> = Promise.resolve();
+  let queued = 0;
   let closed: Promise<void> | undefined;
   const active = () => !retired && isCurrent();
   return {
@@ -20,9 +21,15 @@ export function makeSocketAttempt(isCurrent: () => boolean) {
         releases.delete(release);
       };
     },
+    hasQueuedDeliveries: () => queued > 0,
     enqueue(work: () => Promise<void>) {
+      queued += 1;
       const admitted = deliveries.then(async () => {
-        if (active()) await work();
+        try {
+          if (active()) await work();
+        } finally {
+          queued -= 1;
+        }
       });
       deliveries = admitted.catch(() => undefined);
       return admitted;

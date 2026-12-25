@@ -71,6 +71,18 @@ vi.mock(import('@zerospin/browser/connectedUser'), async importOriginal => ({
   withConnectedUserRevision: async (_revision, publish) => publish(),
 }));
 
+vi.mock('@zerospin/browser/ServiceNode/serviceSessionDiscovery', () => ({
+  serviceStorageLock: (key: string) => key,
+  serviceSessionDiscovery: {
+    generation: async () => 0,
+    publish: async (
+      _revision: number,
+      _generation: number,
+      _key: string,
+      deliver: () => void,
+    ) => deliver(),
+  },
+}));
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -153,17 +165,47 @@ const command = {
   sessionIndex: 2,
 };
 const identity = { claims };
+type ISocketInputs = [
+  node: AggregateNodeSynchronization['node'] &
+    ServiceNodeSynchronization['node'],
+  request: AggregateNodeSynchronization['request'] &
+    ServiceNodeSynchronization['request'],
+  authentication: AggregateNodeSynchronization['authentication'] &
+    ServiceNodeSynchronization['authentication'],
+  send: ServiceNodeSynchronization['sendForCurrentUser'],
+  recover: ServiceNodeSynchronization['recover'],
+];
 const aggregateSocket = {
   family: 'aggregate',
   indexField: 'aggregateIndex',
   pushType: 'pushAggregateCommand',
-  Synchronization: AggregateNodeSynchronization,
+  challenge: () => closed(4001, 'session-access-expired'),
+  driver: (inputs: ISocketInputs, revoked: () => void) =>
+    new AggregateNodeSynchronization(
+      ...inputs,
+      undefined,
+      undefined,
+      async () => revoked,
+    ),
 } as const;
 const serviceSocket = {
   family: 'service',
   indexField: 'serviceIndex',
   pushType: 'pushServiceCommand',
-  Synchronization: ServiceNodeSynchronization,
+  challenge: () =>
+    frame({
+      type: 'serviceCommandAdmissionFailed',
+      pushIndex: 2,
+      failure: {
+        _tag: 'ZerospinError',
+        code: 'session-access-expired',
+        message: 'Expired',
+        status: 401,
+        extra: null,
+      },
+    }),
+  driver: (inputs: ISocketInputs, revoked: () => void) =>
+    new ServiceNodeSynchronization(...inputs, undefined, async () => revoked),
 } as const;
 
 const frame = (message: unknown) =>
@@ -176,7 +218,7 @@ function socketFixture(
   props: typeof aggregateSocket | typeof serviceSocket,
   { pushPaused = false } = {},
 ) {
-  const { Synchronization, indexField } = props;
+  const { indexField } = props;
   const sent: unknown[] = [];
   const checkpoint = { [indexField]: 0, dispositionChainHash: hash };
   const replay = { type: 'replay-complete', ...checkpoint, outcomeIndex: 0 };
@@ -278,25 +320,29 @@ function socketFixture(
     ConstructorParameters<typeof ServiceNodeSynchronization>[2];
   const recover = vi.fn(async () => true);
   const revoked = vi.fn();
-  const driver = new Synchronization(
-    node,
-    request,
-    authentication,
-    async send => send(),
-    recover,
-    undefined,
-    undefined,
-    async () => revoked,
+  const sendForCurrentUser = vi.fn(async (send: () => void) => send());
+  const driver = props.driver(
+    [node, request, authentication, sendForCurrentUser, recover],
+    revoked,
   );
 
   return {
     driver,
+    sendForCurrentUser,
     state,
     TestSocket,
     opened: opened.promise,
     sent,
     resume,
     checkpoint,
+    selected: {
+      id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+      commandName: original.commandName,
+      [indexField]: 1,
+      dispositionChainHash: hash,
+      delta: { upserted: [], deleted: [] },
+      failure: null,
+    },
     receiveCommand,
     admitted,
     admissionRejected,
@@ -520,15 +566,7 @@ describe('Node network errors', () => {
         );
         // 2 — The selected command arrives before the matching admission reply.
         const commands = [
-          {
-            id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
-            pushIndex: 2,
-            commandName: original.commandName,
-            [indexField]: 1,
-            dispositionChainHash: hash,
-            delta: { upserted: [], deleted: [] },
-            failure: null,
-          },
+          { ...setup.selected, pushIndex: 2 },
           {
             id: 'cmd_account_019e0010-1234-7800-8000-000000000002',
             commandName: 'edit',
@@ -588,186 +626,351 @@ describe('Node network errors', () => {
     },
   );
 
-  it('blocks a live Aggregate push on revocation without resetting', async () => {
-    const { driver, TestSocket, state, sent, revoked, recover } =
-      socketFixture(aggregateSocket);
-    try {
-      await driver.resume();
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
-      TestSocket.current.dispatchEvent(closed(4003, 'session-access-revoked'));
-      await vi.waitFor(() => expect(revoked).toHaveBeenCalledTimes(1));
-      expect(state.synchronization).toBe('blocked');
-      expect(recover).not.toHaveBeenCalled();
-      expect(sent).toHaveLength(1);
-    } finally {
-      await driver.stop();
-    }
-  });
-
-  const identityTicket = (expiresAt: number | null) => ({
-    ticket: 'retry',
-    identity: {
-      claims: expiresAt === null ? claims : { ...claims, expiresAt },
-    },
-    renewal: { openProof: { expiresAt, signature: 'team-open' } },
-  });
-  // 1. Interrupt a pending push and fail ticket renewal. 2. Restore the Gateway.
-  it.each([
-    {
-      session: 'timed',
-      retryDelay: 0,
-      expiresAt: 4102444800000,
-      renewed: 4102444860000,
-      disconnect: () => closed(4001, 'session-access-expired'),
-    },
-    {
-      session: 'untimed',
-      retryDelay: 3000,
-      expiresAt: null,
-      renewed: null,
-      disconnect: unavailable,
-    },
-  ])(
-    'retries the $session original when renewal cannot reach the Gateway',
-    async ({ expiresAt, renewed, disconnect, retryDelay }) => {
-      const { driver, TestSocket, authenticate, sent, state } =
-        socketFixture(aggregateSocket);
-      authenticate
-        .mockResolvedValueOnce(identityTicket(expiresAt))
-        .mockRejectedValueOnce(
-          NodeBackendUnreachableError.make({
-            extra: { endpoint: remote, operation: 'createWebSocketTicket' },
-          }),
-        )
-        .mockResolvedValue(identityTicket(renewed));
+  it.each([aggregateSocket, serviceSocket])(
+    'blocks a live $family push on revocation without resetting',
+    async socket => {
+      const { driver, TestSocket, state, sent, revoked, recover } =
+        socketFixture(socket);
       try {
         await driver.resume();
         await vi.waitFor(() => expect(sent).toHaveLength(1));
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-        // 1 — An expiry challenge can renew immediately. An outage backs off.
-        TestSocket.current.dispatchEvent(disconnect());
-        await vi.advanceTimersByTimeAsync(retryDelay);
-        expect(state.synchronization).toBe('offline');
+        TestSocket.current.dispatchEvent(
+          closed(4003, 'session-access-revoked'),
+        );
+        await vi.waitFor(() => expect(revoked).toHaveBeenCalledTimes(1));
+        expect(state.synchronization).toBe('blocked');
+        expect(recover).not.toHaveBeenCalled();
         expect(sent).toHaveLength(1);
-
-        // 2 — Retry the same original after the Gateway recovers.
-        await vi.advanceTimersByTimeAsync(3000);
-        expect(sent).toEqual([sent[0], sent[0]]);
       } finally {
         await driver.stop();
       }
     },
   );
 
-  // 1. Time out the push. 2. Deliver the queued expiry challenge after the caller has left.
-  it('renews on a late challenge after the admission timeout', async () => {
-    const { driver, TestSocket, authenticate, sent } =
-      socketFixture(aggregateSocket);
-    authenticate
-      .mockResolvedValueOnce(identityTicket(4102444800000))
-      .mockResolvedValue(identityTicket(4102444860000));
-    try {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-      // 1 — The push has already stopped waiting for an admission reply.
-      const pushed = expect(driver.push()).rejects.toMatchObject({
-        code: 'node-admission-uncertain',
+  const identityTicket = (expiresAt: number | null) => ({
+    ticket: 'retry',
+    identity: {
+      claims: expiresAt === null ? claims : { ...claims, expiresAt },
+    },
+    openProof: { expiresAt, signature: 'service-open' },
+    renewal: { openProof: { expiresAt, signature: 'team-open' } },
+  });
+  describe.each([aggregateSocket, serviceSocket])('$family renewal', socket => {
+    it('withholds queued command delivery at the verified deadline', async () => {
+      const {
+        driver,
+        TestSocket,
+        authenticate,
+        receiveCommand,
+        state,
+        selected,
+      } = socketFixture(socket, { pushPaused: true });
+      const deadline = 4102444800000;
+      authenticate.mockImplementation(async () => identityTicket(deadline));
+      vi.useFakeTimers({
+        now: deadline - 1,
+        toFake: ['Date', 'setTimeout', 'clearTimeout'],
       });
-      await vi.advanceTimersByTimeAsync(15_000);
-      await pushed;
-      expect(sent).toHaveLength(1);
+      const applying = Promise.withResolvers<void>();
+      receiveCommand.mockImplementationOnce(() => applying.promise);
+      try {
+        await driver.resume();
+        TestSocket.current.dispatchEvent(
+          frame({ type: 'commands', commands: [selected] }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        expect(receiveCommand).toHaveBeenCalledExactlyOnceWith(selected);
 
-      // 2 — The socket must resume the producer even without a waiting push.
-      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(sent).toEqual([sent[0], sent[0]]);
-    } finally {
-      await driver.stop();
-    }
-  });
-
-  // 1. Challenge a manual push while paused. 2. Renew and admit only that position.
-  it('retries the challenged manual push without unpausing delivery', async () => {
-    const { driver, TestSocket, authenticate, sent } = socketFixture(
-      aggregateSocket,
-      { pushPaused: true },
-    );
-    authenticate
-      .mockResolvedValueOnce(identityTicket(4102444800000))
-      .mockResolvedValue(identityTicket(4102444860000));
-
-    // 1 — The caller requests one command. Automatic delivery is paused.
-    try {
-      const pushed = driver.push(true);
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
-
-      // 2 — Complete the original request on the renewed socket.
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(sent).toEqual([sent[0], sent[0]]);
-      TestSocket.current.dispatchEvent(
-        frame({
-          type: 'aggregateCommandAdmission',
-          admission: {
-            _tag: 'Admitted',
-            id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
-          },
-          pushIndex: 2,
-        }),
-      );
-      expect(await pushed).toEqual({ status: 'pushed' });
-      expect(sent).toHaveLength(2);
-    } finally {
-      await driver.stop();
-    }
-  });
-
-  // 1. Challenge a manual push. 2. Replay its outcome while the next original stays paused.
-  it('leaves the next position paused when replay covers a manual push', async () => {
-    const { driver, TestSocket, authenticate, sent, resume, checkpoint } =
-      socketFixture(aggregateSocket, { pushPaused: true });
-    authenticate
-      .mockResolvedValueOnce(identityTicket(4102444800000))
-      .mockResolvedValue(identityTicket(4102444860000));
-
-    // 1 — Expiry races the reply for position two.
-    try {
-      const pushed = driver.push(true);
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      resume.mockImplementationOnce(socket => {
-        socket.dispatchEvent(
+        // The second frame arrives in time but cannot be applied until expiry.
+        TestSocket.current.dispatchEvent(
           frame({
             type: 'commands',
             commands: [
               {
-                id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
-                commandName: original.commandName,
+                ...selected,
+                id: 'cmd_account_019e0010-1234-7800-8000-000000000002',
+                [socket.indexField]: 2,
                 pushIndex: 2,
-                aggregateIndex: 1,
-                dispositionChainHash: hash,
-                delta: { upserted: [], deleted: [] },
-                failure: null,
               },
             ],
           }),
         );
-        socket.dispatchEvent(
-          frame({ type: 'replay-complete', ...checkpoint, outcomeIndex: 0 }),
-        );
-      });
+        vi.setSystemTime(deadline);
+        applying.resolve();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(receiveCommand).toHaveBeenCalledTimes(1);
+        expect(state.synchronization).toBe('offline');
+        expect(authenticate).toHaveBeenCalledTimes(2);
+      } finally {
+        applying.resolve();
+        await driver.stop();
+      }
+    });
 
-      // 2 — The next eligible manual position is three. It needs its own request.
-      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(sent).toHaveLength(1);
-      expect(await pushed).toEqual({ status: 'empty' });
-    } finally {
-      await driver.stop();
-    }
+    it('renews before sending if the account check crosses expiry', async () => {
+      const { driver, authenticate, sendForCurrentUser, sent } =
+        socketFixture(socket);
+      const deadline = 4102444800000;
+      vi.useFakeTimers({
+        now: deadline - 1,
+        toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      });
+      authenticate
+        .mockResolvedValueOnce(identityTicket(deadline))
+        .mockResolvedValue(identityTicket(deadline + 60_000));
+      sendForCurrentUser.mockImplementationOnce(async send => {
+        vi.setSystemTime(deadline);
+        send();
+      });
+      try {
+        await driver.resume();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(authenticate).toHaveBeenCalledTimes(2);
+        expect(sent).toMatchObject([
+          { command: { nodeId: 'node_one', pushIndex: 2 } },
+        ]);
+      } finally {
+        await driver.stop();
+      }
+    });
+
+    it('refuses an expired ticket before replay after an outage', async () => {
+      const { driver, TestSocket, authenticate, resume, state } = socketFixture(
+        socket,
+        { pushPaused: true },
+      );
+      const deadline = 4102444800000;
+      vi.useFakeTimers({
+        now: deadline - 1,
+        toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      });
+      authenticate.mockImplementation(async () => identityTicket(deadline));
+      try {
+        await driver.resume();
+        TestSocket.current.dispatchEvent(unavailable());
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(authenticate).toHaveBeenCalledTimes(2);
+        expect(resume).toHaveBeenCalledTimes(1);
+        expect(state.synchronization).toBe('offline');
+      } finally {
+        await driver.stop();
+      }
+    });
+
+    // 1. Interrupt a pending push and fail ticket renewal. 2. Restore the Gateway.
+    it.each([
+      {
+        session: 'timed',
+        retryDelay: 0,
+        expiresAt: 4102444800000,
+        renewed: 4102444860000,
+        disconnect: () => closed(4001, 'session-access-expired'),
+      },
+      {
+        session: 'untimed',
+        retryDelay: 3000,
+        expiresAt: null,
+        renewed: null,
+        disconnect: unavailable,
+      },
+    ])(
+      'retries the $session original when renewal cannot reach the Gateway',
+      async ({ expiresAt, renewed, disconnect, retryDelay }) => {
+        const { driver, TestSocket, authenticate, sent, state } =
+          socketFixture(socket);
+        authenticate
+          .mockResolvedValueOnce(identityTicket(expiresAt))
+          .mockRejectedValueOnce(
+            NodeBackendUnreachableError.make({
+              extra: { endpoint: remote, operation: 'createWebSocketTicket' },
+            }),
+          )
+          .mockResolvedValue(identityTicket(renewed));
+        try {
+          await driver.resume();
+          await vi.waitFor(() => expect(sent).toHaveLength(1));
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+          // 1 — An expiry challenge can renew immediately. An outage backs off.
+          TestSocket.current.dispatchEvent(disconnect());
+          await vi.advanceTimersByTimeAsync(retryDelay);
+          expect(state.synchronization).toBe('offline');
+          expect(sent).toHaveLength(1);
+
+          // 2 — Retry the same original after the Gateway recovers.
+          await vi.advanceTimersByTimeAsync(3000);
+          expect(sent).toEqual([sent[0], sent[0]]);
+        } finally {
+          await driver.stop();
+        }
+      },
+    );
   });
+  // 1. Queue a Session decision behind delivery. 2. Time out the push before processing that decision.
+  it.each([
+    { ...aggregateSocket, decision: 'expiry', revocations: 0 },
+    {
+      ...aggregateSocket,
+      decision: 'revocation',
+      revocations: 1,
+      challenge: () => closed(4003, 'session-access-revoked'),
+    },
+    { ...serviceSocket, decision: 'expiry', revocations: 0 },
+    {
+      ...serviceSocket,
+      decision: 'revocation',
+      revocations: 1,
+      challenge: () =>
+        frame({
+          type: 'serviceCommandAdmissionFailed',
+          pushIndex: 2,
+          failure: {
+            _tag: 'ZerospinError',
+            code: 'session-access-revoked',
+            message: 'Revoked',
+            status: 403,
+            extra: null,
+          },
+        }),
+    },
+  ])(
+    'honors queued $family $decision after the admission timeout',
+    async socket => {
+      const {
+        driver,
+        TestSocket,
+        authenticate,
+        sent,
+        receiveCommand,
+        selected,
+        revoked,
+        recover,
+      } = socketFixture(socket);
+      authenticate
+        .mockResolvedValueOnce(identityTicket(4102444800000))
+        .mockResolvedValue(identityTicket(4102444860000));
+      const applying = Promise.withResolvers<void>();
+      receiveCommand.mockImplementationOnce(() => applying.promise);
+      try {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const pushed = expect(driver.push()).rejects.toMatchObject({
+          code: 'node-admission-uncertain',
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toHaveLength(1);
+
+        // 1 — The reply belongs to the current position, after an unrelated publication.
+        TestSocket.current.dispatchEvent(
+          frame({ type: 'commands', commands: [selected] }),
+        );
+        TestSocket.current.dispatchEvent(socket.challenge());
+
+        // 2 — Only the caller's wait has ended. The queued decision still belongs to this socket.
+        await vi.advanceTimersByTimeAsync(15_000);
+        await pushed;
+        expect(receiveCommand).toHaveBeenCalledTimes(1);
+        // A focus event cannot discard this socket's queued Session decision.
+        const focused = driver.resume();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(authenticate).toHaveBeenCalledTimes(1);
+        applying.resolve();
+        await vi.advanceTimersByTimeAsync(3000);
+        await focused;
+        expect(revoked).toHaveBeenCalledTimes(socket.revocations);
+        expect(sent).toEqual(
+          socket.revocations ? [sent[0]] : [sent[0], sent[0]],
+        );
+        expect(recover).not.toHaveBeenCalled();
+      } finally {
+        applying.resolve();
+        await driver.stop();
+      }
+    },
+  );
+
+  // 1. Challenge a manual push while paused. 2. Renew and admit only that position.
+  it.each([aggregateSocket, serviceSocket])(
+    'retries the challenged $family manual push without unpausing delivery',
+    async socket => {
+      const { driver, TestSocket, authenticate, sent } = socketFixture(socket, {
+        pushPaused: true,
+      });
+      authenticate
+        .mockResolvedValueOnce(identityTicket(4102444800000))
+        .mockResolvedValue(identityTicket(4102444860000));
+
+      // 1 — The caller requests one command. Automatic delivery is paused.
+      try {
+        const pushed = driver.push(true);
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        TestSocket.current.dispatchEvent(socket.challenge());
+
+        // 2 — Complete the original request on the renewed socket.
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(sent).toEqual([sent[0], sent[0]]);
+        TestSocket.current.dispatchEvent(
+          frame({
+            type: `${socket.family}CommandAdmission`,
+            admission: {
+              _tag: 'Admitted',
+              id: 'cmd_account_019e0010-1234-7800-8000-000000000001',
+            },
+            pushIndex: 2,
+          }),
+        );
+        expect(await pushed).toEqual({ status: 'pushed' });
+        expect(sent).toHaveLength(2);
+      } finally {
+        await driver.stop();
+      }
+    },
+  );
+
+  // 1. Challenge a manual push. 2. Replay its outcome while the next original stays paused.
+  it.each([aggregateSocket, serviceSocket])(
+    'leaves the next position paused when replay covers a manual $family push',
+    async socket => {
+      const {
+        driver,
+        TestSocket,
+        authenticate,
+        sent,
+        resume,
+        checkpoint,
+        selected,
+      } = socketFixture(socket, { pushPaused: true });
+      authenticate
+        .mockResolvedValueOnce(identityTicket(4102444800000))
+        .mockResolvedValue(identityTicket(4102444860000));
+
+      // 1 — Expiry races the reply for position two.
+      try {
+        const pushed = driver.push(true);
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        resume.mockImplementationOnce(connection => {
+          connection.dispatchEvent(
+            frame({
+              type: 'commands',
+              commands: [{ ...selected, pushIndex: 2 }],
+            }),
+          );
+          connection.dispatchEvent(
+            frame({ type: 'replay-complete', ...checkpoint, outcomeIndex: 0 }),
+          );
+        });
+
+        // 2 — The next eligible manual position is three. It needs its own request.
+        TestSocket.current.dispatchEvent(socket.challenge());
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toHaveLength(1);
+        expect(await pushed).toEqual({ status: 'empty' });
+      } finally {
+        await driver.stop();
+      }
+    },
+  );
 
   // 1. Reconnect with an expired credential. 2. Resume with the original untimed identity.
   it('can resume an untimed Session after an expired credential', async () => {
@@ -799,60 +1002,71 @@ describe('Node network errors', () => {
   });
 
   // 1. Repeat the challenged deadline. 2. Explicitly resume with a later one.
-  it('waits for a later deadline after a challenge even when the ticket repeats', async () => {
-    const { driver, TestSocket, authenticate, sent, state } =
-      socketFixture(aggregateSocket);
-    authenticate.mockResolvedValue(identityTicket(4102444800000));
-    try {
-      await driver.resume();
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  it.each([aggregateSocket, serviceSocket])(
+    '$family waits for a later deadline after a challenge even when the ticket repeats',
+    async socket => {
+      const { driver, TestSocket, authenticate, sent, state } =
+        socketFixture(socket);
+      authenticate.mockResolvedValue(identityTicket(4102444800000));
+      try {
+        await driver.resume();
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
-      // 1 — The deadline looks valid locally but the socket already expired.
-      TestSocket.current.dispatchEvent(closed(4001, 'session-access-expired'));
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(state.synchronization).toBe('offline');
-      expect(authenticate).toHaveBeenCalledTimes(2);
-      expect(sent).toHaveLength(1);
+        // 1 — The deadline looks valid locally but the socket already expired.
+        TestSocket.current.dispatchEvent(
+          closed(4001, 'session-access-expired'),
+        );
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(state.synchronization).toBe('offline');
+        expect(authenticate).toHaveBeenCalledTimes(2);
+        expect(sent).toHaveLength(1);
 
-      // 2 — A later ticket permits the original to resume.
-      authenticate.mockResolvedValue(identityTicket(4102444860000));
-      await driver.resume();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(sent).toEqual([sent[0], sent[0]]);
-    } finally {
-      await driver.stop();
-    }
-  });
+        // 2 — A later ticket permits the original to resume.
+        authenticate.mockResolvedValue(identityTicket(4102444860000));
+        await driver.resume();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toEqual([sent[0], sent[0]]);
+      } finally {
+        await driver.stop();
+      }
+    },
+  );
 
   // 1. Fail the upgraded socket. 2. Revoke the next ticket before the push can resume.
-  it('blocks the Aggregate push when an upgrade recheck revokes access', async () => {
-    const setup = socketFixture(aggregateSocket);
-    const { driver, sent, state } = setup;
-    try {
-      await driver.resume();
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      // 1 — The first retry reaches the server but cannot open a socket.
-      setup.authenticate.mockResolvedValueOnce({ identity, ticket: 'expired' });
-      setup.TestSocket.current.dispatchEvent(unavailable());
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(state.synchronization).toBe('offline');
-      expect(setup.revoked).not.toHaveBeenCalled();
-      // 2 — The recheck now has an authoritative answer.
-      setup.authenticate.mockRejectedValueOnce(
-        makeZerospinError('session-access-revoked'),
-      );
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(setup.revoked).toHaveBeenCalledTimes(1);
-      expect(state.synchronization).toBe('blocked');
-      expect(setup.resume).toHaveBeenCalledTimes(1);
-      expect(sent).toHaveLength(1);
-      expect(setup.recover).not.toHaveBeenCalled();
-    } finally {
-      await driver.stop();
-    }
-  });
+  it.each([aggregateSocket, serviceSocket])(
+    'blocks the $family push when an upgrade recheck revokes access',
+    async socket => {
+      const setup = socketFixture(socket);
+      const { driver, sent, state } = setup;
+      try {
+        await driver.resume();
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        // 1 — The first retry reaches the server but cannot open a socket.
+        setup.authenticate.mockResolvedValueOnce({
+          identity,
+          ticket: 'expired',
+        });
+        setup.TestSocket.current.dispatchEvent(unavailable());
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(state.synchronization).toBe('offline');
+        expect(setup.revoked).not.toHaveBeenCalled();
+        // 2 — The recheck now has an authoritative answer.
+        setup.authenticate.mockRejectedValueOnce(
+          makeZerospinError('session-access-revoked'),
+        );
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(setup.revoked).toHaveBeenCalledTimes(1);
+        expect(state.synchronization).toBe('blocked');
+        expect(setup.resume).toHaveBeenCalledTimes(1);
+        expect(sent).toHaveLength(1);
+        expect(setup.recover).not.toHaveBeenCalled();
+      } finally {
+        await driver.stop();
+      }
+    },
+  );
 
   // 1. Lose access during upgrade and refresh. 2. Interrupt replay, then reconnect.
   it('retries the same push after unavailable access during upgrade, refresh and replay', async () => {
@@ -1021,7 +1235,12 @@ describe('Node network errors', () => {
       }),
   );
 
-  const read = { claims, nodeId: 'node_original', offset: 0 };
+  const read = {
+    claims,
+    nodeId: 'node_original',
+    offset: 0,
+    storageGeneration: 0,
+  };
   const tab = {
     request: aggregateRequest,
     userId: aggregateRequest.localAccountId,
@@ -1095,6 +1314,7 @@ describe('Node network errors', () => {
     using reader = journal.reader;
     const capture = {
       sessionKey: key,
+      storageGeneration: 0,
       nodeId: read.nodeId,
       commands: [original],
     };
@@ -1111,6 +1331,7 @@ describe('Node network errors', () => {
     // 2 — A rejected continuation cannot replace the capture.
     for (const [name, change] of [
       ['past end', { offset: 2 }],
+      ['changed storage generation', { storageGeneration: 1 }],
       ['changed selection', { claims: otherClaims }],
       ['skipped successor page', { nodeId: 'node_successor', offset: 1 }],
     ] as const) {
@@ -1145,6 +1366,7 @@ describe('Node network errors', () => {
   });
 
   const recoveryPage = {
+    storageGeneration: 0,
     claims,
     nodeId: read.nodeId,
     original: AggregateNodeCommandSchema.members[0],
@@ -2150,6 +2372,7 @@ describe('SharedWorker connection diagnostics', () => {
             journal: RpcStub<IServiceTabJournal>,
           ) {
             await journal.read({
+              storageGeneration: 0,
               claims: snapshot.identity.claims,
               nodeId: snapshot.metadata.nodeId,
               offset: 0,

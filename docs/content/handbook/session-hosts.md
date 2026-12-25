@@ -94,10 +94,10 @@ leaves, the owner stops new work, drains accepted operations and closes SQLite
 before releasing the lease. Failed cleanup keeps the lease and prevents a second
 writer. The host can accept new clients after successful cleanup.
 
-## Retire a denied Aggregate Node
+## Retire a denied Node
 
-On each connected Aggregate disposal, `AggregateBrowserSessionApi.dispose`
-requests a fresh ticket through the departing tab's credential provider, even
+When a connected Aggregate or Service Session closes, the SharedWorker requests
+a fresh ticket through the departing tab's credential provider, even
 if another tab remains. The SharedWorker
 [renews access](/handbook/actors-and-authorization#authenticate-credentials-on-the-server)
 with its proof of open. A disappearing tab can
@@ -107,20 +107,24 @@ or an earlier disposal. Without credentials, it preserves work.
 An unavailable check, credential error, HTTP failure or removed list item
 preserves the Node. The next online open checks again.
 
-Only the affected Actor's definitive denial retires local work. In one IndexedDB
-transaction, `aggregateSessionDiscovery` checks the login revision, storage
-generation and producer generation under the Aggregate storage lock. Production
-repair advances the producer generation before replacing the database and
-after installing the new baseline. A denial from an earlier open or disposal
-cannot delete the replacement, even if cleanup was waiting for the lock.
+A definitive denial by the Session's Actor retires the local view and pending
+work for one verified identity. On a fresh open, `identifyDeniedSession`
+returns only the denied author's stable identity. `makeAggregateSharedWorker`
+and `makeServiceSharedWorker` combine that identity
+with the selected account, backend, Session lock and applicable Aggregate ID
+to find the exact `sessionKey`. A denial for one organization leaves another
+organization's edits intact, even if the same member uses both.
 
-For a current denial, that transaction selects records by routing reference and
-`localAccountId`, validates their storage keys, removes them and records pending
-cleanup. Damaged development history metadata cannot hide a matching record.
-SharedWorkers close the affected Nodes. Windows clear those journals.
-A delayed notice has no effect on a replacement generation. If every Window
-has closed, the next connected Aggregate open checks the last retired
-generation for each remaining journal and removes only the retired entries.
+Under the storage lock, one IndexedDB transaction checks the login revision
+and the Node's storage and producer generations. It unlinks the matching
+record and records pending cleanup. Repair advances the producer generation
+before replacing the database and after installing the new baseline. A late
+decision cannot delete the replacement.
+
+SharedWorkers close the affected Node. Windows remove its tab journals through
+the retired generation. If every Window has closed, a later open reads the
+saved retirement record and finishes journal cleanup. A delayed notice cannot
+remove entries for a replacement producer.
 
 Cleanup waits for each Node's namespace lease before deleting its database
 and development histories. The Aggregate storage lock excludes application
@@ -132,7 +136,7 @@ An interrupted deletion or failed
 [application callback](/reference/browser#remove-application-files-after-actor-denial)
 must finish on the next open before that storage can be used again.
 Other users, Actors and sessions keep their data. A later authorized open
-starts a new producer. A device that missed the denial retains its own
+starts a new producer from a fresh snapshot. A device that missed the denial retains its own
 `nodeId`, pending originals and ordered `pushIndex` values.
 
 ## Resume offline and reconnect
@@ -151,6 +155,14 @@ Only a current provider proving the same complete identity can resume this
 Node. Once the socket is ready, the Node sends `nodeId`, the resource position
 and hash, and `outcomeIndex`. It checks all three progress values against the
 committed local state at `replay-complete` before resuming pushes.
+
+After expiry the user can still read the cached view and stage edits. Protected
+delivery and new submissions wait for renewal. A challenge retries the same
+`nodeId`, `pushIndex` and bound payload. The Gateway uses the renewed claims
+for fresh admission. If the reply was lost after admission, reconnect recovers
+the original command and private outcome with their admitted facts intact.
+Renewal skips the Session initializer. A command guard refusal rolls back that
+prediction and leaves the Node available for later work.
 
 A schema upgrade and a damaged database require different decisions.
 

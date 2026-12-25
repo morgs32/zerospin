@@ -3,8 +3,8 @@ import * as Effect from 'effect/Effect';
 
 /** Release the existing attachment and its retained subscription exactly once. */
 export const dispose = makeFn('ServiceBrowserSessionApi.dispose')(
-  function* (props: { dispose(): void }) {
+  function* (props: { dispose(): Promise<void> }) {
     const { dispose } = props;
-    yield* Effect.sync(dispose);
+    yield* Effect.promise(dispose);
   },
 );

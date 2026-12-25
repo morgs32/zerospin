@@ -174,8 +174,9 @@ export function makeConnectedServiceSession<
             userId: connectedUser.userId,
             revision: connectedUser.revision,
             offline: connectedUser.getCredentials === undefined,
+            // Disposal still needs this user-bound callback after session execution aborts.
             getAdmission: () =>
-              execution.runPromise(
+              Effect.runPromise(
                 Effect.suspend(
                   () =>
                     connectedUser.getCredentials?.() ??
