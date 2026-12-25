@@ -29,7 +29,6 @@ import {
   userDb,
 } from './shopping.ts';
 
-const catalogPosition = { id: 'cmd_create', pushIndex: 1 } as const;
 const shirt = { ...product, description: 'A cotton T-shirt' };
 const cart = {
   ...user,
@@ -84,7 +83,7 @@ describe('Promotion checkout', () => {
         pay.mockReturnValue(
           Effect.succeed({ ...paid, key: retryKey, reference: 'payment:two' }),
         );
-        yield* push({ ...createProduct, ...catalogPosition, payload: shirt });
+        yield* push({ ...createProduct, id: 'cmd_create', payload: shirt });
         yield* push({ ...addToCart, ...positions[1], payload: cartItem });
         yield* push({ ...applyPromotion, ...positions[2], payload: selection });
         yield* flush();
@@ -184,7 +183,7 @@ describe('Promotion checkout', () => {
       Effect.gen(function* () {
         const { push, flush, read, pay } = yield* checkoutHarness;
         pay.mockReturnValue(result);
-        yield* push({ ...createProduct, ...catalogPosition, payload: shirt });
+        yield* push({ ...createProduct, id: 'cmd_create', payload: shirt });
         yield* push({ ...addToCart, ...positions[1], payload: cartItem });
         yield* push({ ...applyPromotion, ...positions[2], payload: selection });
         yield* flush();

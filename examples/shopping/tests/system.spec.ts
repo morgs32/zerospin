@@ -34,6 +34,7 @@ import {
   addToCart,
   applyPromotion,
   cartItem,
+  catalog,
   checkout,
   createProduct,
   marketplace,
@@ -389,7 +390,6 @@ describe('Shopping checkout', () => {
           yield* push({
             ...createProduct,
             id: 'cmd_create',
-            pushIndex: 1,
             payload: { ...product, description: 'Cotton', price },
           });
           expect(yield* systemApi.executeServiceQuery(products)).toMatchObject([
@@ -465,7 +465,6 @@ describe('Shopping checkout', () => {
       yield* push({
         ...createProduct,
         id: 'cmd_create',
-        pushIndex: 1,
         payload: { ...product, description: 'Cotton' },
       });
       yield* push({ ...addToCart, ...positions[1], payload: cartItem });
@@ -544,7 +543,6 @@ describe('Shopping checkout', () => {
         yield* push({
           ...createProduct,
           id: 'cmd_create',
-          pushIndex: 1,
           payload: { ...product, description: 'Sample', price: 2 },
         });
         yield* push({
@@ -728,7 +726,49 @@ describe('Purchase quote binding', () => {
   }
 });
 
-describe('Shopping Product creation', () => {
+describe('Shopping catalog', () => {
+  it.effect.each([
+    {
+      commandName: 'createProduct',
+      code: 'system-harness-command-forbidden',
+      payload: { ...product, id: 'prd_two', description: 'Cotton' },
+    },
+    {
+      commandName: 'deleteProduct',
+      code: 'system-harness-contract-unregistered',
+      payload: { id: product.id },
+    },
+  ] as const)(
+    'refuses catalog $commandName and preserves products',
+    ({ commandName, payload, code }) =>
+      Effect.gen(function* () {
+        const { push, systemApi } = yield* makeSystemHarness({ system });
+        yield* push({
+          ...createProduct,
+          id: 'cmd_seed',
+          payload: { ...product, description: 'Cotton' },
+        });
+        const readProducts = systemApi.executeServiceQuery(products);
+        const before = yield* readProducts;
+        expect(before).toMatchObject([product]);
+
+        const refused = yield* Effect.exit(
+          push({
+            ...catalog,
+            commandName,
+            payload,
+            contractVersion: 1,
+            id: 'cmd_catalog',
+            pushIndex: 1,
+          }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code },
+        });
+        expect(yield* readProducts).toEqual(before);
+      }),
+  );
+
   it.effect('rejects a negative price without creating a Product', () =>
     Effect.gen(function* () {
       const harness = yield* makeSystemHarness({ system });
@@ -736,7 +776,6 @@ describe('Shopping Product creation', () => {
         harness.push({
           ...createProduct,
           id: 'cmd_negative',
-          pushIndex: 1,
           payload: { ...product, description: 'A cotton T-shirt', price: -1 },
         }),
       );
@@ -765,14 +804,8 @@ describe('Shopping Product creation', () => {
           },
         });
         yield* harness.push({
+          ...createProduct,
           id: 'cmd_existing_seed_product',
-          kind: 'actor',
-          actorName: 'system',
-          actorVersion: 1,
-          origin: 'system',
-          ...marketplace,
-          commandName: 'createProduct',
-          contractVersion: 1,
           payload: {
             id: 'prd_seed-3',
             name: 'Existing',
