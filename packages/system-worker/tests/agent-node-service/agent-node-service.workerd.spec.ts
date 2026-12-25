@@ -1789,7 +1789,7 @@ describeDelivery?.('Agent delivery through 43', () => {
           serviceVersion: 2,
           actorName: 'operator',
           actorVersion: 1,
-          userId: 'one',
+          projection: {},
         }),
       ),
     );

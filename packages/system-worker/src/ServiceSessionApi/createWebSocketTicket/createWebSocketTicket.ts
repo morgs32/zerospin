@@ -70,6 +70,7 @@ export const createWebSocketTicket = rpcMethod({
         systemRepo.createSessionWebSocketTicket({
           admission: {
             kind: 'serviceActor',
+            projection: authResults.projection,
             nodeId: null,
             serviceName,
             serviceVersion,

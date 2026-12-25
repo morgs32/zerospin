@@ -13,6 +13,7 @@ import {
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { matchesProjection } from '../../projection/actorProjection.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import {
   resolveAggregateProjectionView,
@@ -122,11 +123,7 @@ export const applyEvaluatedCommandsTx = makeTx(
       evaluatedCommand.aggregateVersion === key.aggregateVersion &&
       evaluatedCommand.actorName === key.actorName &&
       evaluatedCommand.actorVersion === key.actorVersion &&
-      // A role can change the selected rows. Keep the stable recipient so
-      // each attachment can recover only its own progress across views.
-      (aggregateRelease.actors[key.actorName]?.authentication?.identity !==
-        undefined ||
-        evaluatedCommand.claims.userId === key.userId) &&
+      matchesProjection(key.projection, evaluatedCommand.claims.identity) &&
       evaluatedCommand.claims.aggregateId === key.aggregateId
         ? {
             nodeId: evaluatedCommand.nodeId,

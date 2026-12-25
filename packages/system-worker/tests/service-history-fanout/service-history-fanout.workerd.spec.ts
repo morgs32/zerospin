@@ -36,11 +36,16 @@ const release = {
   serviceName: 'reservations',
   serviceVersion: 1,
 };
-const actor = { ...release, actorName: 'operator', actorVersion: 1 };
-const actorFor = (userId: string) =>
+const actor = {
+  ...release,
+  actorName: 'operator',
+  actorVersion: 1,
+  projection: {},
+};
+const actorFor = (actorName: string) =>
   env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(
-      serviceActorVersionRepoNameUtils.makeName({ ...actor, userId }),
+      serviceActorVersionRepoNameUtils.makeName({ ...actor, actorName }),
     ),
   );
 let history: ReturnType<typeof env.SERVICE_VERSION_CHAIN.getByName>;
@@ -53,7 +58,7 @@ const projection = (repo: ReturnType<typeof actorFor>) =>
 const cursors = () =>
   runInDurableObject(history, ({ db, schema }) => {
     const table = schema.actorVersionRepoFanoutSubscribers;
-    return db.select().from(table).orderBy(table.userId).all();
+    return db.select().from(table).orderBy(table.actorName).all();
   });
 const alarm = () =>
   runInDurableObject(history, (_, { storage }) => storage.getAlarm());
@@ -65,7 +70,7 @@ const pending = () =>
 type IDelivery = Parameters<IServiceProjectionSubscriber['receive']>[0];
 function interceptActorDelivery(
   handle: (
-    userId: string,
+    actorName: string,
     delivery: IDelivery,
     receive: IServiceProjectionSubscriber['receive'],
   ) => ReturnType<IServiceProjectionSubscriber['receive']>,
@@ -81,7 +86,7 @@ function interceptActorDelivery(
     const prototype: Pick<IServiceProjectionSubscriber, 'receive'> =
       Object.getPrototypeOf(subscriber);
     vi.spyOn(prototype, 'receive').mockImplementation(delivery =>
-      handle(this.key.userId, delivery, receive),
+      handle(this.key.actorName, delivery, receive),
     );
     return subscriber;
   });
@@ -204,23 +209,47 @@ it('restricts the Instance router to the bound release', async () => {
 const enrollment = {
   actorName: 'operator',
   actorVersion: 1,
-  userId: 'imported',
+  projection: {},
   checkpoint: { caughtUpThrough: 246, dispositionChainHash: 'a'.repeat(64) },
 };
-it.each([{ actorName: 'unknown' }, { actorVersion: 2 }])(
-  'refuses an undeclared imported Actor %j',
-  async change => {
-    const { result } = await history.enrollActorFromImportedCheckpoint({
-      ...enrollment,
-      ...change,
-    });
-    expect(result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'actor-version-unsupported' },
-    });
-    expect(await cursors()).toEqual([]);
-  },
-);
+it.each([
+  { actorName: 'system' },
+  { actorName: 'unknown' },
+  { actorVersion: 2 },
+])('refuses an undeclared imported Actor %j', async change => {
+  const { result } = await history.enrollActorFromImportedCheckpoint({
+    ...enrollment,
+    ...change,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'actor-version-unsupported' },
+  });
+  expect(await cursors()).toEqual([]);
+});
+it('refuses private-only fields in both subscription paths without writing a cursor', async () => {
+  const projection = { employee: 'extra' };
+  const imported = await history.enrollActorFromImportedCheckpoint({
+    ...enrollment,
+    projection,
+  });
+  expect(imported.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'actor-capability-mismatch' },
+  });
+  using fanout = await history.actorVersionRepoFanout;
+  const subscribed = await fanout.subscribe({
+    ...actor,
+    projection,
+    currentIndex: 0,
+  });
+  expect(subscribed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'repo-key-encode-failed' },
+  });
+  expect(await cursors()).toEqual([]);
+});
+
 it.each([
   { caughtUpThrough: -1 },
   { caughtUpThrough: 0.5 },
@@ -249,7 +278,7 @@ it('enrolls an imported actor ahead of publication without advancing Archive ret
       instance.schema;
     expect(
       instance.db.select().from(actorVersionRepoFanoutSubscribers).all(),
-    ).toMatchObject([{ userId: 'imported', acknowledgedServiceIndex: 246 }]);
+    ).toMatchObject([{ projectionKey: '{}', acknowledgedServiceIndex: 246 }]);
     expect(
       instance.db.select().from(archiveFanoutSubscribers).get()
         ?.acknowledgedServiceIndex,
@@ -258,8 +287,8 @@ it('enrolls an imported actor ahead of publication without advancing Archive ret
 });
 
 it('retains history while subscribers acknowledge independently and a committed projection reply is lost', async () => {
-  const slow = actorFor('slow');
-  const healthy = actorFor('healthy');
+  const slow = actorFor('operator');
+  const healthy = actorFor('auditor');
   for (const repo of [slow, healthy]) {
     await repo.getInitializationStatus();
     await runDurableObjectAlarm(repo);
@@ -269,17 +298,17 @@ it('retains history while subscribers acknowledge independently and a committed 
   }
   const healthyReply = Promise.withResolvers<void>();
   let fault: 'before commit' | 'after commit' | null = 'before commit';
-  const attempts: { userId: string; delivery: IDelivery }[] = [];
-  interceptActorDelivery(async (userId, delivery, receive) => {
-    attempts.push({ userId, delivery });
-    if (userId === 'healthy') {
+  const attempts: { actorName: string; delivery: IDelivery }[] = [];
+  interceptActorDelivery(async (actorName, delivery, receive) => {
+    attempts.push({ actorName, delivery });
+    if (actorName === 'auditor') {
       await healthyReply.promise;
     } else if (fault === 'before commit') {
       throw new Error('Projection unavailable before commit');
     }
     const reply = await receive(delivery);
     if (
-      userId === 'slow' &&
+      actorName === 'operator' &&
       fault === 'after commit' &&
       reply.result._tag === 'Success'
     ) {
@@ -340,8 +369,8 @@ it('retains history while subscribers acknowledge independently and a committed 
     healthyReply.resolve();
   }
   const held = [
-    { actorName: 'operator', userId: 'healthy', acknowledgedServiceIndex: 1 },
-    { actorName: 'operator', userId: 'slow', acknowledgedServiceIndex: 0 },
+    { actorName: 'auditor', projectionKey: '{}', acknowledgedServiceIndex: 1 },
+    { actorName: 'operator', projectionKey: '{}', acknowledgedServiceIndex: 0 },
   ];
   await expect.poll(cursors).toEqual(held);
   expect(await projection(slow)).toMatchObject({
@@ -383,7 +412,9 @@ it('retains history while subscribers acknowledge independently and a committed 
   await expect.poll(cursors).toEqual(caughtUp);
   expect(attempts.length).toBeGreaterThan(attempted);
   expect(
-    attempts.slice(attempted).every(({ userId }) => userId === 'slow'),
+    attempts
+      .slice(attempted)
+      .every(({ actorName }) => actorName === 'operator'),
   ).toBe(true);
   expect(attempts.map(attempt => attempt.delivery)).toEqual(
     attempts.map(() => ({ rows: [command], lastIndex: 1 })),
@@ -391,8 +422,7 @@ it('retains history while subscribers acknowledge independently and a committed 
   expect(await projection(slow)).toEqual(committed);
   using fanout = await history.actorVersionRepoFanout;
   expect(
-    (await fanout.subscribe({ ...actor, userId: 'slow', currentIndex: 0 }))
-      .result._tag,
+    (await fanout.subscribe({ ...actor, currentIndex: 0 })).result._tag,
   ).toBe('Success');
   expect(await cursors()).toEqual(caughtUp);
   expect(
@@ -421,8 +451,8 @@ it('retains history while subscribers acknowledge independently and a committed 
 }, 20_000);
 
 it('recovers Archive delivery independently of a held Actor and catches up during enrollment', async () => {
-  const slow = actorFor('slow');
-  const late = actorFor('late');
+  const slow = actorFor('operator');
+  const late = actorFor('auditor');
   await slow.getInitializationStatus();
   await runDurableObjectAlarm(slow);
   await expect
@@ -510,12 +540,12 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
       }
       return reply;
     });
-  const attempts: { userId: string; delivery: IDelivery }[] = [];
+  const attempts: { actorName: string; delivery: IDelivery }[] = [];
   let releaseReply: (() => void) | undefined;
-  interceptActorDelivery(async (userId, delivery, receive) => {
-    attempts.push({ userId, delivery });
+  interceptActorDelivery(async (actorName, delivery, receive) => {
+    attempts.push({ actorName, delivery });
     const reply = await receive(delivery);
-    if (userId === 'slow' && delivery.rows.at(-1)?.serviceIndex === 10) {
+    if (actorName === 'operator' && delivery.rows.at(-1)?.serviceIndex === 10) {
       await new Promise<void>(resolve => {
         releaseReply = resolve;
       });
@@ -609,8 +639,7 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
   {
     using fanout = await history.actorVersionRepoFanout;
     expect(
-      (await fanout.subscribe({ ...actor, userId: 'slow', currentIndex: 10 }))
-        .result._tag,
+      (await fanout.subscribe({ ...actor, currentIndex: 10 })).result._tag,
     ).toBe('Success');
   }
   expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 10 }]);
@@ -665,7 +694,7 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
     ServiceVersionChain.prototype,
     'enrollActorFromImportedCheckpoint',
   ).mockImplementation(async function (this: ServiceVersionChain, props) {
-    if (props.userId === 'late' && !appendedDuringEnrollment) {
+    if (props.actorName === 'auditor' && !appendedDuringEnrollment) {
       appendedDuringEnrollment = true;
       expect(
         (await this.appendEvaluatedCommands({ commands: commands.slice(66) }))
@@ -686,22 +715,22 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
   expect((await projection(late)).head).toMatchObject([{ serviceIndex: 67 }]);
   expect(
     attempts
-      .filter(attempt => attempt.userId === 'late')
+      .filter(attempt => attempt.actorName === 'auditor')
       .map(attempt => attempt.delivery),
   ).toEqual([{ rows: commands.slice(66), lastIndex: 67 }]);
   expect(
     (
       await history.enrollActorFromImportedCheckpoint({
-        actorName: 'operator',
-        userId: 'late',
+        actorName: 'auditor',
+        projection: {},
         actorVersion: 1,
         checkpoint,
       })
     ).result._tag,
   ).toBe('Success');
   expect(await cursors()).toMatchObject([
-    { userId: 'late', acknowledgedServiceIndex: 67 },
-    { userId: 'slow', acknowledgedServiceIndex: 67 },
+    { actorName: 'auditor', acknowledgedServiceIndex: 67 },
+    { actorName: 'operator', acknowledgedServiceIndex: 67 },
   ]);
   await evictDurableObject(history);
   await runDurableObjectAlarm(history);

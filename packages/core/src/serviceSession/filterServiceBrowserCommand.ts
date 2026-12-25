@@ -1,5 +1,6 @@
 import { isEqual } from 'es-toolkit';
 
+import { serviceResolutionClaims } from './serviceResolutionClaims.ts';
 import type { IServiceExposedCommand } from './types.ts';
 
 /** Ownership stays private in retained metadata; public delivery contains only a browser command. */
@@ -33,7 +34,8 @@ export function filterServiceBrowserCommand(
     owner.actorVersion === recipient.actorVersion &&
     owner.nodeId === recipient.nodeId &&
     owner.sessionName === recipient.sessionName &&
-    isEqual(owner.claims, recipient.claims);
+    recipient.claims.identity !== undefined &&
+    isEqual(owner.claims, serviceResolutionClaims(recipient.claims));
   return {
     serviceIndex: output.serviceIndex,
     dispositionChainHash: output.dispositionChainHash,

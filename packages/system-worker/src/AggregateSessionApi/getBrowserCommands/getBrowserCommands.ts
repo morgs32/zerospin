@@ -5,7 +5,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { requireSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
-import { aggregateProjectionIdentity } from '../../aggregateProjection/aggregateProjectionIdentity.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
 import { Initialized } from '../Initialized.js';
@@ -54,7 +53,7 @@ export const getBrowserCommands = rpcMethod({
         aggregateName: authResults.aggregateName,
         actorName: authResults.actorName,
         actorVersion: authResults.actorVersion,
-        userId: aggregateProjectionIdentity(authResults.claims),
+        projection: authResults.claims.projection,
       },
     });
     const page = yield* Effect.promise(() =>

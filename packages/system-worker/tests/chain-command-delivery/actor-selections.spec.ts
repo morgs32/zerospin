@@ -14,8 +14,11 @@ import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll } from 'vitest';
 
+import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
+import { authenticateAggregate } from '../../src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts';
 import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggregateProjectionDbConfig.ts';
 import { applyEvaluatedCommandsTx as projectAggregate } from '../../src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts';
+import { resolveAggregateProjectionView } from '../../src/aggregateProjection/resolveAggregateProjectionView.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx as materializeAggregate } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
 import { applyEvaluatedCommandsTx as projectService } from '../../src/serviceProjection/applyEvaluatedCommandsTx.ts';
@@ -429,7 +432,7 @@ describe('Actor selections during command execution', () => {
           aggregateRelease: account,
           key: {
             ...key,
-            userId: 'alice',
+            projection: { userId: 'alice' },
             actorName: 'member',
             actorVersion: 1,
           },
@@ -518,7 +521,7 @@ describe('Actor selections during command execution', () => {
           serviceRelease: hosting,
           key: {
             ...key,
-            userId: 'alice',
+            projection: { userId: 'alice' },
             actorName: 'member',
             actorVersion: 1,
           },
@@ -538,6 +541,135 @@ describe('Actor selections during command execution', () => {
           deleted: [{ modelName: 'repository', id: 'rep_one' }],
           upserted: [],
         });
+      }).pipe(Effect.provide(runtime)),
+  );
+
+  it.effect(
+    'binds only exposed Aggregate placeholders from each verified employee',
+    () =>
+      Effect.gen(function* () {
+        const [alice, bob, carol] = yield* Effect.all(
+          ['alice', 'bob', 'carol'].map(credentials =>
+            authenticateAggregate({
+              ...aggregateAddress,
+              actorName: 'employee',
+              actorVersion: 1,
+              request: {
+                aggregateId: aggregateAddress.aggregateId,
+                credentials,
+              },
+            }),
+          ),
+        );
+        if (!alice || !bob || !carol) expect.fail('Missing verified employee');
+        expect(alice.projection).toEqual({
+          organization: 'org_source',
+          department: 'first',
+        });
+        expect(bob.projection).toEqual(alice.projection);
+        expect(carol.projection).toEqual({
+          organization: 'org_destination',
+          department: 'first',
+        });
+
+        const db = yield* openAggregate;
+        yield* seed({ db, admin: aggregateAddress.aggregateId });
+        const views = yield* Effect.forEach(
+          [
+            alice.projection,
+            bob.projection,
+            carol.projection,
+            { ...alice.projection, department: 'other' },
+          ],
+          projection =>
+            Effect.gen(function* () {
+              const name = yield* aggregateActorVersionRepoNameUtils.makeName({
+                ...aggregateExecution.key,
+                actorName: 'employee',
+                actorVersion: 1,
+                projection,
+              });
+              const key =
+                yield* aggregateActorVersionRepoNameUtils.parseName(name);
+              const read = yield* resolveAggregateProjectionView({
+                key,
+                aggregateRelease: account,
+              });
+              return { name, ids: (yield* read(db)).map(row => row.id) };
+            }),
+        );
+        expect(new Set(views.map(view => view.name)).size).toBe(3);
+        expect(views.map(view => view.ids)).toEqual([
+          ['rep_one'],
+          ['rep_one'],
+          [],
+          [],
+        ]);
+
+        const command = yield* materializeAggregate(db, {
+          ...aggregateExecution,
+          accessGranted: true,
+          row: {
+            ...direct,
+            ...aggregateAddress,
+            actorName: 'employee',
+            origin: 'session',
+            nodeId: 'node_alice',
+            sessionName: 'web',
+            pushIndex: 1,
+            id: 'cmd_selected',
+            aggregateIndex: 1,
+            outcome: null,
+            claims: alice,
+            payload: JSON.stringify(allowed),
+          },
+        });
+        if (!command) expect.fail('Missing evaluation');
+        for (const reader of [alice, carol]) {
+          const view = yield* openHarnessDb(
+            makeResourceDbConfig({
+              models: aggregateModels,
+              otherTables: aggregateProjectionDbConfig.tables,
+            }),
+          );
+          yield* seed({ db: view, admin: aggregateAddress.aggregateId });
+          yield* projectAggregate(view, {
+            rows: [command],
+            aggregateRelease: account,
+            key: {
+              ...aggregateExecution.key,
+              actorName: 'employee',
+              actorVersion: 1,
+              projection: reader.projection,
+            },
+          });
+          const row = view
+            .select()
+            .from(aggregateProjectionDbConfig.schema.exposedCommandOutbox)
+            .get();
+          const { commandResolution, delta } =
+            yield* aggregateProjectionDbConfig.tables.exposedCommandOutbox.decodeRow(
+              row!,
+            );
+          expect(JSON.stringify(delta)).not.toMatch(
+            /admin|employee|claims|pushIndex/,
+          );
+          if (reader === alice) {
+            expect(commandResolution).toMatchObject({
+              nodeId: 'node_alice',
+              pushIndex: 1,
+            });
+            expect(commandResolution?.claims).toEqual({
+              aggregateId: aggregateAddress.aggregateId,
+              identity: alice.identity,
+            });
+            expect(commandResolution?.claims.identity).not.toEqual(
+              bob.identity,
+            );
+          } else {
+            expect(commandResolution).toBeNull();
+          }
+        }
       }).pipe(Effect.provide(runtime)),
   );
 });

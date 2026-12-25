@@ -436,7 +436,12 @@ describe('Repo names and integer revisions', () => {
     'binds Aggregate Actor user $userId in $aggregateId',
     ({ userId, aggregateId }) =>
       Effect.gen(function* () {
-        const key = { ...version, ...actor, userId, aggregateId };
+        const key = {
+          ...version,
+          ...actor,
+          projection: { userId },
+          aggregateId,
+        };
         const name = yield* aggregateActors.makeName(key);
         expect(
           name.startsWith(`aavr_sys_one/${aggregateId}/game/12/reader/2/`),
@@ -444,9 +449,40 @@ describe('Repo names and integer revisions', () => {
         expect(yield* aggregateActors.parseName(name)).toEqual(key);
       }),
   );
+  it.effect(
+    'canonicalizes composite Service projections and keeps unfiltered views distinct',
+    () =>
+      Effect.gen(function* () {
+        const key = { ...service, serviceVersion: 3, ...actor };
+        const organization = 'red/sales & east';
+        const department = 'team:1';
+        const name = yield* serviceActors.makeName({
+          ...key,
+          projection: { organization, department },
+        });
+        expect(
+          yield* serviceActors.makeName({
+            ...key,
+            projection: { department, organization },
+          }),
+        ).toBe(name);
+        expect(yield* serviceActors.parseName(name)).toEqual({
+          ...key,
+          projection: { department, organization },
+        });
+        expect(
+          yield* serviceActors.makeName({ ...key, projection: {} }),
+        ).not.toBe(name);
+      }),
+  );
   it.effect.each(users)('binds Service Actor user %s', userId =>
     Effect.gen(function* () {
-      const key = { ...service, serviceVersion: 3, ...actor, userId };
+      const key = {
+        ...service,
+        serviceVersion: 3,
+        ...actor,
+        projection: { userId },
+      };
       const name = yield* serviceActors.makeName(key);
       expect(name).toMatch(/^savr_sys_one\/promotion\/3\/reader\/2\//);
       expect(yield* serviceActors.parseName(name)).toEqual(key);
@@ -1105,7 +1141,12 @@ describe('SystemSpec bindings', () => {
     ['release name', release, { name: 'other' }, identity],
     ['release version', release, { version: 2 }, identity],
     ['model', owner, { modelVersions: {} }, missing + ' model reservation@1'],
-    ['Actor', owner, { actorVersions: {} }, missing + ' Actor operator@1'],
+    [
+      'Actor',
+      owner,
+      { actorVersions: { ...owner.actorVersions, operator: {} } },
+      missing + ' Actor operator@1',
+    ],
     [
       'model binding',
       release,

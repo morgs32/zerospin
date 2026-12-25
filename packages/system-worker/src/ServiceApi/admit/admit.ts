@@ -1,12 +1,13 @@
+import { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import { makeZerospinError } from '@zerospin/error';
+import { mapParseError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { callActorRelease } from '../../ownerOperations/callActorRelease.js';
+import { ProjectionValues } from '../../projection/actorProjection.js';
 import { ServiceAccessApi } from '../../ServiceAccessApi/ServiceAccessApi.js';
 import { ServiceAccessApiFailure } from '../../ServiceAccessApi/ServiceAccessApiFailure/ServiceAccessApiFailure.js';
-import { ServiceSessionClaimsSchema } from '../../SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.js';
 import { Initialized } from '../Initialized.js';
 
 import { admitService } from './admitService/admitService.js';
@@ -34,21 +35,27 @@ export const admit = rpcMethod({
       actorName,
       actorVersion,
     };
-    const claims = yield* callActorRelease({
+    const binding = yield* callActorRelease({
       release: { serviceName, serviceVersion },
       local: admitService(props),
       remote: (worker, systemId) =>
         worker.authenticateServiceActor(systemId, props),
     });
-    if (!Schema.is(ServiceSessionClaimsSchema)(claims)) {
-      return yield* makeZerospinError('identity-result-invalid');
-    }
+    const { claims, projection } = yield* Schema.decodeUnknownEffect(
+      Schema.Struct({ claims: ActorFactsSchema, projection: ProjectionValues }),
+    )(binding, { onExcessProperty: 'error' }).pipe(
+      mapParseError({
+        code: 'identity-result-invalid',
+        prefix: 'Invalid authenticated Service Actor binding',
+      }),
+    );
     return {
       serviceName,
       serviceVersion,
       actorName,
       actorVersion,
       claims,
+      projection,
     };
   },
   {

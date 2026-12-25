@@ -4,8 +4,10 @@ import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceS
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
+import { bindProjection } from '../../projection/actorProjection.js';
 import { validateServiceSessionLock } from '../../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import type { IServiceConnectionState } from '../connectionState.js';
@@ -60,8 +62,7 @@ export const onConnect = Effect.fn('ServiceActorVersionChain.onConnect')(
       onExcessProperty: 'error',
     });
     if (
-      !Schema.is(Schema.Struct({ userId: Schema.String }))(claims.identity) ||
-      claims.identity.userId !== key.userId
+      !isEqual(key.projection, yield* bindProjection(actor, claims.identity))
     ) {
       return yield* makeZerospinError('service-session-identity-invalid');
     }

@@ -15,7 +15,7 @@ import type { IFanoutSubscriberOptions } from './fanoutSubscriberOptions.js';
 export const runFanoutCatchup = <
   NAME extends string,
   SOURCE_KEY extends Readonly<Record<string, string | number | undefined>>,
-  KEY extends Readonly<Record<string, string | number | undefined>>,
+  KEY extends Readonly<Record<string, unknown>>,
   ROW,
   PAGE_ERROR,
   SUBSCRIBE_ERROR,

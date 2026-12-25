@@ -8,6 +8,7 @@ import { emptyTelemetryBatch, type IRpcEnvelope } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
+  listDurableObjectIds,
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
@@ -123,7 +124,7 @@ function viewer(aggregateId: string) {
     projection: {},
     identityBindings: {},
   };
-  const key = { ...versionKey(aggregateId), ...actor, userId: 'shared' };
+  const key = { ...versionKey(aggregateId), ...actor, projection: {} };
   const repoName = Effect.runSync(
     aggregateActorVersionRepoNameUtils.makeName(key),
   );
@@ -360,7 +361,53 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
   }
 });
 
-it('replays an Aggregate command published between ready and resume before the first socket push', async () => {
+it('executes a system Aggregate command without enrolling a synchronized view', async () => {
+  await registerAccount();
+  const aggregateId = 'acc_direct';
+  // The isolate can retain Durable Object IDs from earlier scenarios across reset().
+  const allocations = async () => ({
+    repos: (await listDurableObjectIds(env.AGGREGATE_ACTOR_VERSION_REPO))
+      .map(String)
+      .sort(),
+    chains: (await listDurableObjectIds(env.AGGREGATE_ACTOR_VERSION_CHAIN))
+      .map(String)
+      .sort(),
+    archives: (await listDurableObjectIds(env.AGGREGATE_ACTOR_VERSION_ARCHIVE))
+      .map(String)
+      .sort(),
+  });
+  const before = await allocations();
+  const source = aggregateChain(aggregateId);
+  const { result } = await source.admitDirectCommand({
+    command: {
+      ...receive,
+      aggregateId,
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
+    },
+  });
+  expect(result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
+  const history = versionChain(aggregateId);
+  await expect
+    .poll(
+      async () =>
+        (await history.getEvaluatedCommand({ aggregateIndex: 1 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        actorName: 'system',
+        outcome: { result: { _tag: 'Success' } },
+      },
+    });
+  expect(await runInDurableObject(history, actorCursors)).toEqual([]);
+  expect(await allocations()).toEqual(before);
+});
+
+it('replays an Aggregate command and keeps the first socket push private from a second identity on the shared view', async () => {
   await registerAccount();
   const { claims, history, repo } = viewer('acc_replay');
   const owner = { ...release, aggregateId: claims.aggregateId };
@@ -369,7 +416,10 @@ it('replays an Aggregate command published between ready and resume before the f
   const { socket, frames } = observeSocket(
     await history.fetch(viewerRequest(claims, null)),
   );
-  const peer = observeSocket(await history.fetch(viewerRequest(claims, null)));
+  const peerClaims = { ...claims, identity: { userId: 'two' } };
+  const peer = observeSocket(
+    await history.fetch(viewerRequest(peerClaims, null)),
+  );
   try {
     await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     const { result } = await runInDurableObject(repo, instance =>
@@ -413,6 +463,7 @@ it('replays an Aggregate command published between ready and resume before the f
             ...actor,
             ...session,
             aggregateVersion: 1,
+            claims: producer === nodeId ? claims : peerClaims,
             nodeId: producer,
             create: true,
           })
@@ -481,6 +532,24 @@ it('replays an Aggregate command published between ready and resume before the f
       .poll(() => delivered(peer.frames))
       .toMatchObject({ id, aggregateIndex: 2 });
     expect(delivered(peer.frames)).not.toHaveProperty('pushIndex');
+    for (const [reader, producer, progress] of [
+      [claims, nodeId, 1],
+      [peerClaims, 'node_peer', 0],
+    ] as const) {
+      const snapshot = await runInDurableObject(repo, instance =>
+        instance.getSnapshot({
+          ...owner,
+          ...actor,
+          ...session,
+          claims: reader,
+          nodeId: producer,
+        }),
+      );
+      expect(snapshot.result).toMatchObject({
+        _tag: 'Success',
+        success: { aggregateIndex: 2, resolvedThrough: progress },
+      });
+    }
   } finally {
     peer.socket.close();
     socket.close();
@@ -1022,7 +1091,11 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
 
 function actorCursors({ db, schema }: AggregateVersionChain) {
   const table = schema.actorVersionChainFanoutSubscribers;
-  return db.select().from(table).orderBy(table.actorName, table.userId).all();
+  return db
+    .select()
+    .from(table)
+    .orderBy(table.actorName, table.projectionKey)
+    .all();
 }
 
 const otherOwners = [
@@ -1035,7 +1108,9 @@ it.each([
   ...otherOwners.map(
     change => [change, 'fanout-subscriber-owner-mismatch'] as const,
   ),
+  [{ projection: { organization: 'extra' } }, 'repo-key-encode-failed'],
   [{ actorName: 'unknown' }, 'actor-version-unsupported'],
+  [{ actorName: 'system' }, 'actor-version-unsupported'],
   [{ actorVersion: 2 }, 'actor-version-unsupported'],
   [{ currentIndex: 1 }, 'fanout-subscriber-index-invalid'],
   [{ currentIndex: -1 }, 'fanout-subscriber-index-invalid'],
@@ -1068,7 +1143,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   }));
   const importedActor = {
     actorName: 'viewer',
-    userId: 'one',
+    projection: {},
     actorVersion: 1,
     checkpoint: {
       caughtUpThrough: 1,
@@ -1088,20 +1163,24 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
           ._tag,
       ).toBe('Success');
       expect(actorCursors(instance)).toEqual([
-        { actorName: 'viewer', userId: 'one', acknowledgedAggregateIndex: 1 },
+        {
+          actorName: 'viewer',
+          projectionKey: '{}',
+          acknowledgedAggregateIndex: 1,
+        },
       ]);
       expect(
         (await instance.appendEvaluatedCommands({ commands })).result._tag,
       ).toBe('Success');
-      for (const [actorName, userId, currentIndex] of [
-        ['viewer', 'two', 0],
-        ['auditor', 'one', 0],
-        ['viewer', 'one', 2],
+      for (const [actorName, currentIndex] of [
+        ['viewer', 0],
+        ['auditor', 0],
+        ['viewer', 2],
       ] as const) {
         const { result } = await instance.actorVersionChainFanout.subscribe({
           ...owner,
           actorName,
-          userId,
+          projection: {},
           actorVersion: 1,
           currentIndex,
         });
@@ -1112,9 +1191,12 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
     },
   );
   expect(enrolled).toEqual([
-    { actorName: 'auditor', userId: 'one', acknowledgedAggregateIndex: 0 },
-    { actorName: 'viewer', userId: 'one', acknowledgedAggregateIndex: 2 },
-    { actorName: 'viewer', userId: 'two', acknowledgedAggregateIndex: 0 },
+    {
+      actorName: 'auditor',
+      projectionKey: '{}',
+      acknowledgedAggregateIndex: 0,
+    },
+    { actorName: 'viewer', projectionKey: '{}', acknowledgedAggregateIndex: 2 },
   ]);
 
   await evictDurableObject(history);
@@ -1129,7 +1211,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
       const { result } = await instance.actorVersionChainFanout.subscribe({
         ...owner,
         actorName: 'auditor',
-        userId: 'one',
+        projection: {},
         actorVersion: 1,
         currentIndex: 3,
       });
@@ -1140,9 +1222,12 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   );
   expect(reconstructed.before).toEqual(enrolled);
   expect(reconstructed.after).toEqual([
-    { actorName: 'auditor', userId: 'one', acknowledgedAggregateIndex: 3 },
-    { actorName: 'viewer', userId: 'one', acknowledgedAggregateIndex: 2 },
-    { actorName: 'viewer', userId: 'two', acknowledgedAggregateIndex: 0 },
+    {
+      actorName: 'auditor',
+      projectionKey: '{}',
+      acknowledgedAggregateIndex: 3,
+    },
+    { actorName: 'viewer', projectionKey: '{}', acknowledgedAggregateIndex: 2 },
   ]);
 });
 
@@ -1188,7 +1273,7 @@ it.each([
   ...otherOwners,
   { actorName: 'auditor' },
   { actorVersion: 2 },
-  { userId: 'two' },
+  { projection: { userId: 'two' } },
 ])(
   'refuses a publication from %j before writing Actor history',
   async changed => {

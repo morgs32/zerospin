@@ -8,7 +8,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { pick } from 'es-toolkit';
 
-import { projectionField } from './aggregateProjectionIdentity.js';
+import {
+  ProjectionValues,
+  validateProjection,
+} from '../projection/actorProjection.js';
 
 const aggregateKey = {
   systemId: Schema.NonEmptyString,
@@ -20,7 +23,7 @@ export const AggregateProjectionKeySchema = Schema.Struct({
   ...aggregateKey,
   actorName: Schema.NonEmptyString,
   actorVersion: VersionSchema,
-  userId: Schema.String,
+  projection: ProjectionValues,
 });
 export type IAggregateProjectionKey = Schema.Schema.Type<
   typeof AggregateProjectionKeySchema
@@ -42,17 +45,13 @@ export const resolveAggregateProjectionView = Effect.fn(
     return yield* makeZerospinError('actor-capability-mismatch');
   }
   const { exposedModels } = actor.session;
-  const field = actor.authentication?.identity
-    ? yield* projectionField(actor)
-    : 'userId';
-  const projection: Record<string, string> = { aggregateId: key.aggregateId };
-  if (field !== undefined) projection[field] = key.userId;
+  yield* validateProjection(actor, key.projection);
   return (db: IDb) =>
     readSelectedResources({
       db,
       models: aggregateRelease.models,
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
-      identity: projection,
+      identity: { ...key.projection, aggregateId: key.aggregateId },
     });
 });

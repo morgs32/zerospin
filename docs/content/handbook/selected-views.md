@@ -11,10 +11,21 @@ the selected rows before and after the command to discover that difference.
 
 ## Who owns the view
 
-An Actor projection belongs to a System, owner release, Actor release and
-verified `userId`. An Aggregate also includes the `aggregateId`. Two sessions
-for that user can share the same projection while retaining different
-contract selections and private command results. [Agent projections](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
+An Actor projection belongs to a System, owner release and Actor release.
+An Aggregate also includes its `aggregateId`. Within that scope,
+`bindProjection` takes only the stable string identity fields referenced
+by selections for exposed models. If a selection uses `organization` and
+`department`, two employees in the same department of the same organization
+share selected rows. A change to either field selects another projection.
+With no identity placeholders, all authorized readers share one view.
+
+A private selection can use `employee` without splitting that view.
+The owner evaluates private selections during command execution. Claims
+and authorization results never partition the projection. An Actor without
+a Session, including `system`, runs directly on the owner without enrolling
+a projection, creating a snapshot or retaining synchronized history.
+
+[Agent projections](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
 derive their fields from command schedules on committed rows.
 
 | Responsibility                            | Aggregate                    | Service                    |
@@ -89,10 +100,11 @@ resources and progress unchanged. A second refusal leaves retry to the source.
 
 ## Recover a private result
 
-For the originating Actor and user, the projection also freezes a
-`commandResolution` with the Node ID, push index, session name, full encoded
-claims and any public failure. Another connection can see the same selected
-rows without receiving that push index or failure.
+Only the originating Actor projection retains a private `commandResolution`.
+Delivery checks the full verified identity, Session name and Node ID before
+returning the push index or failure. Two employees who share rows keep
+separate results. Renewing policy claims preserves the same identity’s
+private progress.
 
 The first insert fixes the public record and the presence or absence of
 the private resolution. After checking the source and shape, the Actor
@@ -117,7 +129,7 @@ that call. The returned resources still describe 42. Snapshot capture does
 not force another owner execution or catch-up.
 
 For a Node, `getResolvedThrough` checks every private resolution through
-that boundary against the Actor, session and full claims. The pushes must
+that boundary against the Actor, Session and full verified identity. The pushes must
 form a consecutive prefix from one, with no duplicates. That prefix gives
 `resolvedThrough`. A snapshot without a Node has zero private progress.
 Before enrollment and again after capturing this exact snapshot,
@@ -140,10 +152,9 @@ cursor fails even when the second device has a new producer ID.
    result is missing. Replay advances both cursors and filters each page
    to the session's selected models.
 3. The Chain rechecks connection authority after asynchronous reads.
-   For protected Aggregates, `AggregateSessionChain` checks access after
-   fixing each replay page and each live batch. One batch check covers the
-   same Actor and verified user. A replaced socket or changed attachment
-   cannot use that answer. Denial withholds even the older backlog.
+   `AggregateSessionChain` and `ServiceActorVersionChain` check access for
+   each attachment before releasing a replay page or live batch. A replaced
+   socket or changed attachment cannot use another reader's answer. Denial withholds even the older backlog.
    An unavailable check closes the connection for retry.
 4. In one synchronous turn the Chain checks that the head still matches,
    sends `replay-complete` and marks the socket live. If 43 arrived during

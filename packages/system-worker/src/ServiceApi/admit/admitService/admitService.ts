@@ -1,11 +1,15 @@
+import { ActorFactsSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { System } from '@zerospin/core/system/System';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
+import * as Schema from 'effect/Schema';
+
+import { bindProjection } from '../../../projection/actorProjection.js';
 
 import { authenticateServiceClaims } from './utils/authenticateServiceClaims.js';
 
-/** Authenticate one exact service actor and return its verified user. */
+/** Authenticate one exact service actor and bind its exposed selections. */
 export const admitService = makeFn('ServiceApi.admitService', { root: true })(
   function* (props: {
     serviceName: string;
@@ -29,9 +33,22 @@ export const admitService = makeFn('ServiceApi.admitService', { root: true })(
     if (actor === undefined || actor.version !== actorVersion) {
       return yield* makeZerospinError('actor-version-unsupported');
     }
-    return yield* authenticateServiceClaims({
+    const verified = yield* authenticateServiceClaims({
       actor,
       request,
     });
+    const claims = yield* Schema.decodeUnknownEffect(ActorFactsSchema)(
+      verified,
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'identity-result-invalid',
+        prefix: 'Invalid Service Actor facts',
+      }),
+    );
+    return {
+      claims,
+      projection: yield* bindProjection(actor, claims.identity),
+    };
   },
 );

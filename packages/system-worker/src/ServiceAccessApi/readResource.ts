@@ -30,8 +30,14 @@ export const readResource = rpcMethod({
   linked: true,
 })(
   function* ([{ modelName, id }]) {
-    const { serviceName, serviceVersion, actorName, actorVersion, claims } =
-      yield* Initialized;
+    const {
+      serviceName,
+      serviceVersion,
+      actorName,
+      actorVersion,
+      claims,
+      projection,
+    } = yield* Initialized;
     yield* requireDevelopmentSystemReady();
     const check = requireServiceAccess({
       systemId: getInstanceSystemId(),
@@ -50,7 +56,7 @@ export const readResource = rpcMethod({
       repo.readActorResource({
         actorName,
         actorVersion,
-        userId: claims.identity.userId,
+        projection,
         modelName,
         id,
       }),

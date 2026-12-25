@@ -9,6 +9,7 @@ export class Initialized extends Context.Service<
   Initialized,
   {
     readonly claims: IServiceActorSessionAdmission['claims'];
+    readonly projection: IServiceActorSessionAdmission['projection'];
 
     readonly sessionName: string;
     readonly serviceSessionLock: IServiceSessionLock;

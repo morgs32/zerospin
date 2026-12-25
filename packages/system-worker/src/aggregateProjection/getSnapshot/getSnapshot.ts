@@ -8,11 +8,12 @@ import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { getLocalAggregateActorVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
+import { matchesProjection } from '../../projection/actorProjection.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
-import { aggregateProjectionIdentity } from '../aggregateProjectionIdentity.js';
 import {
   resolveAggregateProjectionView,
   type IAggregateProjectionKey,
@@ -32,7 +33,7 @@ type ISnapshotProps = {
  * An Aggregate Actor snapshot joins selected rows and private Node progress
  * at a single committed projection position.
  *
- * 1. Check the requested Actor and user.
+ * 1. Check the requested Actor, Aggregate address and exposed identity fields.
  * 2. Capture the selected resources and checkpoint together.
  * 3. Publish through the capture and verify its retained hash.
  * 4. Bound private results by the same position.
@@ -44,7 +45,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
       requested: IAggregateActorProjectionSnapshotRequest;
     },
   ) {
-    // 1 — The Repo key fixes the projection. Full claims also bind private results.
+    // 1 — The Repo key fixes the projection. The full identity binds private results.
     const { db, key, requested, publishExposedCommandsThrough } = props;
     if (
       requested.aggregateId !== key.aggregateId ||
@@ -75,7 +76,8 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     });
     if (
       !('claims' in requested) ||
-      aggregateProjectionIdentity(requested.claims) !== key.userId ||
+      !isEqual(requested.claims.projection, key.projection) ||
+      !matchesProjection(key.projection, requested.claims.identity) ||
       requested.claims.aggregateId !== key.aggregateId
     ) {
       return yield* makeZerospinError('projection-state-identity-mismatch');

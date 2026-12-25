@@ -69,8 +69,8 @@ export type IFanoutDeliveryQueue<
 
 export type IFanoutQueue<
   NAME extends string = string,
-  KEY extends Readonly<Record<string, string | number | undefined>> = Readonly<
-    Record<string, string | number | undefined>
+  KEY extends Readonly<Record<string, unknown>> = Readonly<
+    Record<string, unknown>
   >,
   ROW = unknown,
   PAGE_ERROR = never,
@@ -86,7 +86,7 @@ export type IFanoutQueue<
 export type IFanoutQueueRow<
   QUEUE extends IFanoutQueue<
     string,
-    Readonly<Record<string, string | number | undefined>>,
+    Readonly<Record<string, unknown>>,
     unknown
   >,
 > = NonNullable<QUEUE['_fanoutRow']>;
@@ -397,7 +397,7 @@ export function makeArchiveFanoutQueue<
 
 export function makeFanoutQueue<
   NAME extends string,
-  KEY extends Readonly<Record<string, string | number | undefined>>,
+  KEY extends Readonly<Record<string, unknown>>,
   SOURCE_KEY extends Readonly<Record<string, string | number | undefined>>,
   TABLE extends IFanoutSubscriberTable,
   COLUMNS extends IFanoutIdentityColumns,

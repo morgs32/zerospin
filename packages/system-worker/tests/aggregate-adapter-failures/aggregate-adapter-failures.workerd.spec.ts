@@ -590,6 +590,7 @@ testGameReplay(
           const { db, schema, key } = instance;
           const { commitWithRecovery } = instance.repoAlarms;
           const originalInput = {
+            accessGranted: true,
             commitWithRecovery,
             aggregateRelease: release,
             key,
@@ -951,6 +952,7 @@ testFinishedGame(
           const { commitWithRecovery } = instance.repoAlarms;
           const release = system.aggregates.game.releases[3];
           const originalInput = {
+            accessGranted: true,
             commitWithRecovery,
             aggregateRelease: release,
             key,
@@ -1169,7 +1171,7 @@ const bookerKey = {
   ...accountKeyV2,
   actorName: booker.actorName,
   actorVersion: booker.actorVersion,
-  userId: 'shared',
+  projection: {},
 };
 
 async function openAggregateReservations() {

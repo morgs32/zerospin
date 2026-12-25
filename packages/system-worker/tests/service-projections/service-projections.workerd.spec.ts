@@ -9,6 +9,7 @@ import * as shapeIds from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
+  listDurableObjectIds,
   reset,
   runDurableObjectAlarm,
   runInDurableObject,
@@ -45,7 +46,7 @@ const actorKey = {
   ...release,
   actorName: 'operator',
   actorVersion: 1,
-  userId: 'one',
+  projection: {},
 };
 const createReservation = {
   serviceName: release.serviceName,
@@ -86,6 +87,51 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
 });
+test('a direct-only system command allocates no Actor projection or subscription', async () => {
+  const source = sourceChain();
+  const created = await source.executeDirectCommand({
+    command: {
+      ...createReservation,
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
+      payload: JSON.stringify({ reservationId: 'rsv_direct', expiresAt: -1 }),
+    },
+  });
+  expect(created.result).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
+  const history = await Effect.runPromise(
+    getLocalServiceVersionChain({ key: release }),
+  );
+  await expect
+    .poll(
+      async () =>
+        (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
+    )
+    .toMatchObject({
+      _tag: 'Success',
+      success: { actorName: 'system' },
+    });
+  const subscribers = await runInDurableObject(history, (_, state) =>
+    state.storage.sql
+      .exec('select * from actorVersionRepoFanoutSubscribers')
+      .toArray(),
+  );
+  expect(subscribers).toEqual([]);
+  expect(await listDurableObjectIds(env.SERVICE_ACTOR_VERSION_REPO)).toEqual(
+    [],
+  );
+  expect(await listDurableObjectIds(env.SERVICE_ACTOR_VERSION_CHAIN)).toEqual(
+    [],
+  );
+  expect(await listDurableObjectIds(env.SERVICE_ACTOR_VERSION_ARCHIVE)).toEqual(
+    [],
+  );
+});
+
 test(`Actor projection commits resources, checkpoint and pending selected publication together at finalizedAt`, async () => {
   const {
     projection,
@@ -448,7 +494,13 @@ it('constructs AggregateSessionApi with snapshot access and no administrative Se
     aggregateId: 'acc_session',
     actorName: 'viewer',
     actorVersion: 1,
-    claims: { aggregateId: 'acc_session', userId: 'one' },
+    claims: {
+      aggregateId: 'acc_session',
+      identity: { userId: 'one' },
+      claims: {},
+      identityBindings: {},
+      projection: {},
+    },
     sessionName: 'reader',
     aggregateSessionLock: {
       aggregateName: 'account',

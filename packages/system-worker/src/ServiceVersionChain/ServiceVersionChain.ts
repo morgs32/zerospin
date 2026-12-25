@@ -37,12 +37,18 @@ import {
   getLocalServiceActorVersionRepo,
   getLocalServiceVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
+import {
+  decodeProjection,
+  encodeProjection,
+  ProjectionValues,
+} from '../projection/actorProjection.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
 import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
+import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {
@@ -112,7 +118,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         return yield* makeZerospinError('service-version-unsupported');
       }
       const actor = serviceRelease.actors[actorName];
-      if (actor === undefined) {
+      if (!actor?.session) {
         return yield* makeZerospinError({
           code: 'actor-version-unsupported',
           message: `Unsupported actor ${actorName} in ${this.key.serviceName}@${this.key.serviceVersion}`,
@@ -124,14 +130,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
 
   readonly #actorVersionRepoFanout: IFanoutQueue<
     'actorVersionRepoFanout',
-    {
-      systemId: string;
-      serviceName: string;
-      serviceVersion: number;
-      actorName: string;
-      actorVersion: number;
-      userId: string;
-    },
+    IServiceProjectionKey,
     IEvaluatedServiceCommand,
     IServiceHistoryError
   > = makeFanoutQueue({
@@ -148,11 +147,12 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     subscriberTable: this.schema.actorVersionRepoFanoutSubscribers,
     subscriberIdentityColumns: {
       actorName: this.schema.actorVersionRepoFanoutSubscribers.actorName,
-      userId: this.schema.actorVersionRepoFanoutSubscribers.userId,
+      projectionKey:
+        this.schema.actorVersionRepoFanoutSubscribers.projectionKey,
     },
     subscriberIndexColumn:
       this.schema.actorVersionRepoFanoutSubscribers.acknowledgedServiceIndex,
-    subscriberIdentityFromKey: ({ actorName, actorVersion, userId }) =>
+    subscriberIdentityFromKey: ({ actorName, actorVersion, projection }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
         if (actor.version !== actorVersion) {
@@ -161,23 +161,29 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.serviceName}@${this.key.serviceVersion}`,
           });
         }
-        return { actorName, userId };
+        const projectionKey = yield* encodeProjection(actor, projection).pipe(
+          Effect.mapError(() => makeZerospinError('repo-key-encode-failed')),
+        );
+        return { actorName, projectionKey };
       }),
-    subscriberKeyFromIdentity: identity =>
-      this.#resolveFanoutActor(identity.actorName).pipe(
-        Effect.map(actor => ({
+    subscriberKeyFromIdentity: ({ actorName, projectionKey }) =>
+      Effect.gen({ self: this }, function* () {
+        const actor = yield* this.#resolveFanoutActor(actorName);
+        const projection = yield* decodeProjection(projectionKey);
+        return {
           ...this.key,
-          ...identity,
+          actorName,
           actorVersion: actor.version,
-        })),
-      ),
+          projection,
+        };
+      }),
     subscriberKeySchema: Schema.Struct({
       systemId: Schema.String,
       serviceName: Schema.String,
       serviceVersion: VersionSchema,
       actorName: Schema.String,
       actorVersion: VersionSchema,
-      userId: Schema.String,
+      projection: ProjectionValues,
     }),
     readTip: () => readTip(this.db),
     readPage: page => this.#readPage(page),
@@ -198,10 +204,14 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
-        insertSubscriber: (actorName, userId, acknowledgedServiceIndex) =>
+        insertSubscriber: (
+          actorName,
+          projectionKey,
+          acknowledgedServiceIndex,
+        ) =>
           this.db
             .insert(this.schema.actorVersionRepoFanoutSubscribers)
-            .values({ actorName, userId, acknowledgedServiceIndex })
+            .values({ actorName, projectionKey, acknowledgedServiceIndex })
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -210,14 +220,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
 
   get actorVersionRepoFanout(): IFanoutQueue<
     'actorVersionRepoFanout',
-    {
-      systemId: string;
-      serviceName: string;
-      serviceVersion: number;
-      actorName: string;
-      actorVersion: number;
-      userId: string;
-    },
+    IServiceProjectionKey,
     IEvaluatedServiceCommand,
     IServiceHistoryError
   > {

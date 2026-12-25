@@ -7,8 +7,10 @@ import type { ISystem } from '@zerospin/core/system/types';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { isEqual, mapValues } from 'es-toolkit';
 import type { Connection } from 'partyserver';
+
+import { bindProjection } from '../projection/actorProjection.js';
 
 import {
   ServiceConnectionStateSchema,
@@ -77,10 +79,10 @@ export function readServiceConnectionCapabilities(props: {
       }),
     );
     if (
-      !Schema.is(Schema.Struct({ userId: Schema.String }))(
-        state.claims.identity,
-      ) ||
-      state.claims.identity.userId !== key.userId
+      !isEqual(
+        key.projection,
+        Effect.runSync(bindProjection(actor, state.claims.identity)),
+      )
     ) {
       return null;
     }

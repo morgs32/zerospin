@@ -29,7 +29,6 @@ import {
 import { authenticateAggregate } from '../../src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { registerAggregateNodeTx } from '../../src/AggregateChain/registerAggregateNodeTx.ts';
-import { aggregateProjectionIdentity } from '../../src/aggregateProjection/aggregateProjectionIdentity.ts';
 import { aggregateSessionChainDbConfig } from '../../src/aggregateSessionChain/aggregateSessionChainDbConfig.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
@@ -238,9 +237,8 @@ it.effect(
           request: { aggregateId, credentials: 'moved' },
         }),
       ]);
-      expect(aggregateProjectionIdentity(active)).toBe(
-        aggregateProjectionIdentity(moved),
-      );
+      expect(active.projection).toEqual({});
+      expect(moved.projection).toEqual(active.projection);
       const chain = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: aggregateChainDbConfig,
       });

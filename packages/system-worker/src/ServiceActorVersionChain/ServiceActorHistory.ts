@@ -2,6 +2,7 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { filterServiceBrowserCommand } from '@zerospin/core/serviceSession/filterServiceBrowserCommand';
 import { makeServiceExposedCommand } from '@zerospin/core/serviceSession/makeServiceExposedCommand';
+import { serviceResolutionClaims } from '@zerospin/core/serviceSession/serviceResolutionClaims';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
@@ -699,7 +700,10 @@ export class ServiceActorHistory {
           resolution.nodeId !== props.owner.nodeId ||
           resolution.pushIndex !== props.afterOutcomeIndex + index + 1 ||
           resolution.sessionName !== props.owner.sessionName ||
-          !isEqual(resolution.claims, props.owner.claims)
+          !isEqual(
+            resolution.claims,
+            serviceResolutionClaims(props.owner.claims),
+          )
         ) {
           throw makeZerospinError('node-recovery-caller-mismatch');
         }

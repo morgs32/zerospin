@@ -418,7 +418,7 @@ export class ServiceVersionRepo
   async readActorResource(
     props: Parameters<IServiceVersionRepo['readActorResource']>[0],
   ): ReturnType<IServiceVersionRepo['readActorResource']> {
-    const { actorName, actorVersion, userId, modelName, id } = props;
+    const { actorName, actorVersion, projection, modelName, id } = props;
     return this.#pinnedReads.run('readActorResource', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         Effect.gen({ self: this }, function* () {
@@ -438,7 +438,7 @@ export class ServiceVersionRepo
             this.db,
             release,
             actor,
-            userId,
+            projection,
           );
           return (
             selected.find(

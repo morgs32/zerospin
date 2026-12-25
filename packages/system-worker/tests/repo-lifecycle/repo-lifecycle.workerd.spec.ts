@@ -1851,6 +1851,7 @@ const viewer = {
 } satisfies ISessionAdmission;
 const operator = {
   kind: 'serviceActor',
+  projection: {},
   serviceName: 'reservations',
   serviceVersion: 1,
   nodeId: null,
@@ -2160,7 +2161,7 @@ serviceTest(
         serviceVersion: 1,
         actorName: 'operator',
         actorVersion: 1,
-        userId: 'lifecycle',
+        projection: {},
       }),
     );
     const chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(chainName);
@@ -3658,6 +3659,14 @@ const serviceUnsupported = 'service-session-lock-unsupported';
 it.each([
   ['Aggregate name', { ...viewer, aggregateName: 'missing' }],
   ['Aggregate version', { ...viewer, aggregateVersion: 2 }],
+  [
+    'Aggregate projection includes a private field',
+    { ...viewer, claims: { ...viewer.claims, projection: { userId: 'one' } } },
+  ],
+  [
+    'Service projection includes a private field',
+    { ...operator, projection: { userId: 'one' } },
+  ],
   ['Aggregate ID mismatch', { ...viewer, aggregateId: 'acc_different' }],
   [
     'Aggregate claims',

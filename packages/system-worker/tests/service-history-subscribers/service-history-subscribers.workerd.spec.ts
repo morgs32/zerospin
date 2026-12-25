@@ -39,7 +39,7 @@ const actorKey = {
   ...sourceKey,
   actorName: 'operator',
   actorVersion: 1,
-  userId: 'one',
+  projection: {},
 };
 const outcome = {
   result: { _tag: 'Success', success: null },
@@ -118,7 +118,11 @@ const projection = (actor: ReturnType<typeof actorFor>) =>
 const subscribers = (history: ReturnType<typeof historyFor>) =>
   runInDurableObject(history, ({ db, schema }) => {
     const table = schema.actorVersionRepoFanoutSubscribers;
-    return db.select().from(table).orderBy(table.actorName, table.userId).all();
+    return db
+      .select()
+      .from(table)
+      .orderBy(table.actorName, table.projectionKey)
+      .all();
   });
 
 async function startActor(key: typeof actorKey) {
@@ -151,7 +155,7 @@ afterEach(async () => {
   await reset();
 });
 
-it('sends the private resolution only to the issuing Actor and user', async () => {
+it('sends the private resolution only to the issuing Actor projection with its original identity', async () => {
   const history = historyFor(1);
   expect(
     (await history.appendEvaluatedCommands({ commands: [command] })).result
@@ -164,12 +168,11 @@ it('sends the private resolution only to the issuing Actor and user', async () =
     nodeId: command.nodeId,
     sessionName: command.sessionName,
     pushIndex: command.pushIndex,
-    claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
+    claims: { identity: { userId: 'one' } },
     failure: null,
   };
   const members = [
     { key: actorKey, expected: resolution },
-    { key: { ...actorKey, userId: 'two' }, expected: null },
     { key: { ...actorKey, actorName: 'auditor' }, expected: null },
   ];
   for (const { key } of members) await startActor(key);
@@ -179,9 +182,8 @@ it('sends the private resolution only to the issuing Actor and user', async () =
     ),
   );
   expect(await subscribers(history)).toEqual([
-    { actorName: 'auditor', userId: 'one', acknowledgedServiceIndex: 1 },
-    { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
-    { actorName: 'operator', userId: 'two', acknowledgedServiceIndex: 1 },
+    { actorName: 'auditor', projectionKey: '{}', acknowledgedServiceIndex: 1 },
+    { actorName: 'operator', projectionKey: '{}', acknowledgedServiceIndex: 1 },
   ]);
   for (const { key, expected } of members) {
     const view = await projection(actorFor(key));
@@ -341,7 +343,11 @@ it.each([
       success: { rows: [command], lastIndex: 1 },
     };
     const pending = [
-      { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 0 },
+      {
+        actorName: 'operator',
+        projectionKey: '{}',
+        acknowledgedServiceIndex: 0,
+      },
     ];
     expect(await subscribers(history)).toEqual(pending);
     expect(await page()).toEqual(retained);
@@ -401,7 +407,11 @@ it.each([
     await expect
       .poll(() => subscribers(history))
       .toEqual([
-        { actorName: 'operator', userId: 'one', acknowledgedServiceIndex: 1 },
+        {
+          actorName: 'operator',
+          projectionKey: '{}',
+          acknowledgedServiceIndex: 1,
+        },
       ]);
     expect(await page()).toEqual(retained);
     expect(await projection(actor)).toMatchObject({

@@ -84,6 +84,7 @@ export const authorize = rpcMethod({
       serviceName: access.serviceName,
       serviceVersion: access.serviceVersion,
       claims,
+      projection: access.projection,
       sessionName,
       serviceSessionLock,
     };
@@ -102,6 +103,7 @@ export const authorize = rpcMethod({
       }
       yield* validateSessionAdmission({
         kind: 'serviceActor',
+        projection: access.projection,
         nodeId: null,
         serviceName: access.serviceName,
         serviceVersion: access.serviceVersion,
