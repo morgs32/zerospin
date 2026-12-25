@@ -30,7 +30,6 @@ import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import type { IAggregateAuthentication } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
 import { makeModel, upgradeModel } from '@zerospin/core/models/make/makeModel';
 import {
   makeQueryDbVersion,
@@ -82,6 +81,14 @@ import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { reservationsV1 } from '../declarations/services/reservationsV1.ts';
+
+import { limitedV1 } from './projected/limitedV1.ts';
+import { limitedV2 } from './projected/limitedV2.ts';
+import {
+  definition as readDefinition,
+  readReservationV1,
+} from './projected/readReservationV1.ts';
+import { reservationV2 } from './projected/reservationV2.ts';
 
 it('keeps original Service delivery off shared release handles', () => {
   type IOrdinaryRepo = Effect.Success<ReturnType<typeof getServiceVersionRepo>>;
@@ -784,62 +791,36 @@ const decode = Schema.decodeUnknownSync(SystemSpecSchema, {
   onExcessProperty: 'error',
 });
 describe('Projected reads', () => {
-  const newer = upgradeModel({
-    from: reservationV1,
-    version: 2,
-    attributes: { secret: primitives.text() },
-  });
-  const visible = makeLimitedModel({
-    definition: { name: 'reservation', abbreviation: 'rsv' },
-    version: 2,
-    attributes: { expiresAt: newer.attributes.expiresAt },
-    indexes: [],
-  });
-  const definition = defineServiceContract('readReservation');
-  const read = makeContract({
-    definition,
-    version: 1,
-    payload: {},
-    models: { reservation: { model: reservationV1, fields: ['expiresAt'] } },
-  });
   it('projects identical fields from newer models', () => {
     const readFromNewer = makeContract({
-      definition,
+      definition: readDefinition,
       version: 1,
       payload: {},
-      models: { reservation: { model: newer, fields: ['expiresAt'] } },
+      models: { reservation: { model: reservationV2, fields: ['expiresAt'] } },
     });
-    expect(makeContractSpec(readFromNewer)).toEqual(makeContractSpec(read));
-  });
-  const db = makeQueryDbVersion({ models: { reservation: newer } });
-  const actor = makeActor({
-    definition: defineServiceActor({ name: 'limited' }),
-    version: 1,
-    db,
-    session: { exposedModels: { reservation: visible } },
-    authentication: reservationsV1.actors.operator.authentication,
-    contracts: { readReservation: read },
-    selections: { reservation: db.findMany(newer) },
+    expect(makeContractSpec(readFromNewer)).toEqual(
+      makeContractSpec(readReservationV1),
+    );
   });
   const projected = { name: 'projected' } as const;
   const release = makeService({
     definition: projected,
     version: 1,
-    models: { reservation: newer },
-    actors: { limited: actor },
+    models: { reservation: reservationV2 },
+    actors: { limited: limitedV1 },
   });
   const oldDb = makeQueryDbVersion({ models: { reservation: reservationV1 } });
   const olderRelease = upgradeService({
     version: 2,
     rebuildFrom: release,
     actors: {
-      limited: null,
+      limited: limitedV2,
       system: makeActor({
         definition: defineServiceActor({ name: 'system' }),
         version: 1,
         db: oldDb,
         selections: { reservation: oldDb.findMany(reservationV1) },
-        contracts: { readReservation: read },
+        contracts: { readReservation: readReservationV1 },
       }),
     },
     models: { reservation: reservationV1 },

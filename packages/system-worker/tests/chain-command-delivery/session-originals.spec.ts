@@ -4,13 +4,14 @@ import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { finalizeCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/finalizeCommand/finalizeCommand';
+import { readEvaluatedCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/readEvaluatedCommand/readEvaluatedCommand';
 import { replayCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/replayCommands/replayCommand';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
 import * as TestClock from 'effect/testing/TestClock';
-import { afterAll, vi } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
@@ -30,6 +31,7 @@ import { directory } from '../declarations/aggregates/directoryV1.ts';
 import { memberAccountV1 as first } from './memberAccountV1.ts';
 import { memberAccountV2 as second } from './memberAccountV2.ts';
 import { guardCalls, member } from './memberV1.ts';
+import { memberV2, replayGuard } from './memberV2.ts';
 import { program } from './updateV1.ts';
 
 vi.mock('cloudflare:workers', () => ({ env: {} }));
@@ -46,6 +48,10 @@ const system = makeSystem({
 describe('Aggregate original execution', () => {
   const { managedRuntime } = makeConfig({ system });
   afterAll(() => managedRuntime.dispose());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    replayGuard.mockClear();
+  });
 
   function rpcSuccess<A>(success: A) {
     return {
@@ -61,6 +67,14 @@ describe('Aggregate original execution', () => {
     () =>
       Effect.gen(function* () {
         guardCalls.length = 0;
+        const authenticateSource = vi.spyOn(
+          member.authentication,
+          'authenticate',
+        );
+        const authenticateReplay = vi.spyOn(
+          memberV2.authentication,
+          'authenticate',
+        );
         const chain = yield* makeProvisionedInMemorySqljsDb({
           dbConfig: aggregateChainDbConfig,
         });
@@ -326,16 +340,66 @@ describe('Aggregate original execution', () => {
           },
         ]);
         const parallel = yield* provisionRelease;
+        const replayKey = { ...key, aggregateVersion: 2 };
+        const outputs = [];
         for (const { row } of rows) {
           yield* replayCommand({
             ...props,
             db: parallel,
-            key: { ...key, aggregateVersion: 2 },
+            key: replayKey,
             command: row,
             source: 'pull',
           });
-          expect(program).toHaveBeenCalledTimes(2);
+          const evaluated = yield* readEvaluatedCommand({
+            db: parallel,
+            key: replayKey,
+            aggregateIndex: row.aggregateIndex,
+            command: row,
+          });
+          expect(evaluated.actorAccess).toEqual(row.actorAccess);
+          expect(evaluated.operations).toEqual([]);
+          outputs.push(evaluated);
         }
+        expect(outputs.map(output => output.outcome)).toEqual([
+          committed.outcome,
+          denied.outcome,
+          { ...committed.outcome, finalizedAt: refused.outcome.finalizedAt },
+        ]);
+        expect(authenticateSource).not.toHaveBeenCalled();
+        expect(authenticateReplay).not.toHaveBeenCalled();
+        expect(replayGuard.mock.calls).toEqual([
+          [claims.identity, claims.claims, 'writer'],
+          [claims.identity, claims.claims, 'reader'],
+        ]);
+        // A second delivery cannot substitute permission for a saved denial.
+        expect(
+          yield* Effect.exit(
+            replayCommand({
+              ...props,
+              db: parallel,
+              key: replayKey,
+              command: {
+                ...rows[1]!.row,
+                actorAccess: { _tag: 'Authorized', access: { role: 'writer' } },
+              },
+              source: 'pull',
+            }),
+          ),
+        ).toMatchObject({
+          cause: {
+            reasons: [
+              { error: { code: 'aggregate-command-identity-mismatch' } },
+            ],
+          },
+        });
+        expect(
+          yield* readEvaluatedCommand({
+            db: parallel,
+            key: replayKey,
+            aggregateIndex: 2,
+            command: rows[1]!.row,
+          }),
+        ).toEqual(outputs[1]);
         expect(readAggregateMaterializationHead(parallel).aggregateIndex).toBe(
           3,
         );
@@ -385,10 +449,8 @@ describe('Aggregate original execution', () => {
           }),
         ).toEqual(refused);
         expect(readNamedAggregateApi).toHaveBeenCalledTimes(5);
-        expect(program).toHaveBeenCalledTimes(2);
+        expect(program).toHaveBeenCalledTimes(3);
         expect(guardCalls.map(({ role }) => role)).toEqual([
-          'writer',
-          'reader',
           'writer',
           'reader',
         ]);

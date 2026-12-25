@@ -9,5 +9,4 @@ export const accountV7 = upgradeAggregate({
   actors: {
     system: accountSystemActorV7,
   },
-  contracts: { observeTime: null },
 });

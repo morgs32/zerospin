@@ -829,12 +829,20 @@ it('rejects an inherited Service guard after removing its grant or a required fa
   ).toThrow(
     'Inherited guard reader.reserve requires its original failure stale',
   );
+  const deprecated = upgradeActor({
+    from: reader,
+    deprecated: { contracts: { reserve } },
+  });
+  expect(deprecated.guards.reserve).toBe(guard);
   expect(() =>
-    upgradeActor({ from: reader, contracts: { reserve: null } }),
+    upgradeActor({
+      from: deprecated,
+      deprecated: { contracts: { reserve: null } },
+    }),
   ).toThrow('Inherited guard reader.reserve requires its original grant');
   const withdrawn = upgradeActor({
-    from: reader,
-    contracts: { reserve: null },
+    from: deprecated,
+    deprecated: { contracts: { reserve: null } },
     guards: { reserve: null },
   });
   expect(withdrawn.guards).toEqual({});

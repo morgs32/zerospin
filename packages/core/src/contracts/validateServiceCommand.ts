@@ -11,7 +11,7 @@ import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
 import type { IServiceContractRelease } from './types.ts';
 
-/** Validate the Actor grant and run its Service guard. */
+/** Run the resolved Actor’s guard and bind its selection for shared reads and writes. */
 export const validateServiceCommand = Effect.fn('validateServiceCommand')(
   function* (props: {
     serviceRelease: IAnyServiceRelease;
@@ -35,12 +35,7 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       return;
     }
     const actor = serviceRelease.actors[actorName];
-    const actorContract = actor?.contracts[contract.commandName];
-    if (
-      actor === undefined ||
-      actorContract === undefined ||
-      actorContract !== contract
-    ) {
+    if (actor === undefined) {
       return yield* makeZerospinError('service-command-actor-forbidden');
     }
     const identity = actor.authentication ? claims?.identity : {};

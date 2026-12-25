@@ -10,6 +10,7 @@ import * as Schema from 'effect/Schema';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import { PreparedAggregateReplayPayloadSchema } from '../AggregateVersionRepo/utils/resolveAggregateExecution.js';
+import { findReplayContractVersion } from '../ownerOperations/findReplayContractVersion.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
 import {
@@ -93,24 +94,9 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
   const registry = system.aggregates[command.aggregateName];
   const receivingRelease =
     registry?.releases[request.receivingAggregateVersion];
-  if (!receivingRelease) {
+  if (!registry || !receivingRelease) {
     return yield* makeZerospinError('aggregate-replay-adapter-binding-invalid');
   }
-  const actorVersion =
-    command.kind === 'actor'
-      ? receivingRelease.actors[command.actorName]
-      : undefined;
-  const receivingContractVersion =
-    command.kind === 'actor'
-      ? registry?.actorVersions[command.actorName]?.[actorVersion ?? 0]
-          ?.contracts[command.commandName]
-      : receivingRelease.contracts[command.commandName];
-  const receivingContract =
-    receivingContractVersion === undefined
-      ? undefined
-      : registry?.contractVersions[command.commandName]?.[
-          receivingContractVersion
-        ];
   if (callSourceAdapter === undefined) {
     return yield* makeZerospinError(
       'aggregate-replay-adapter-source-unavailable',
@@ -119,10 +105,11 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
 
   const sourceRequest: IAggregateReplaySourceRequest = {
     command: sourceCommand,
-    receivingContractVersion:
-      receivingContract?.external === undefined
-        ? (receivingContract?.version ?? null)
-        : null,
+    receivingContractVersion: findReplayContractVersion(
+      registry,
+      receivingRelease,
+      command,
+    ),
     finalizedAt: outcome.finalizedAt,
   };
   // The caller's deadline does not cancel Durable Object RPC. Bound the source

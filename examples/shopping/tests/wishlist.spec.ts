@@ -81,8 +81,7 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
 
   const reader = upgradeActor({
     from: userV4.actors.user,
-    contracts: { addToWishlist: null },
-    guards: { addToWishlist: null },
+    deprecated: { contracts: { addToWishlist: addToWishlistV1 } },
   });
   const userV5 = upgradeAggregate({
     branchFrom: userV4,
@@ -95,6 +94,15 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
   );
   expect(userV5.actors.user.contracts).not.toHaveProperty('addToWishlist');
   expect(userV4.actors.user.contracts.addToWishlist).toBe(addToWishlistV1);
+  expect(userV5.actors.user.deprecated.contracts.addToWishlist).toBe(
+    addToWishlistV1,
+  );
+  const removed = upgradeActor({
+    from: reader,
+    deprecated: { contracts: { addToWishlist: null } },
+    guards: { addToWishlist: null },
+  });
+  expect(removed.deprecated.contracts).not.toHaveProperty('addToWishlist');
   expect(userV5.contracts.addToWishlist).toBe(addToWishlistV1);
   expect(userV5.models.wishlist).toBe(wishlistV1);
 });

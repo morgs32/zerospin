@@ -2,14 +2,20 @@ import type { RetainedServiceCommandSchema } from '@zerospin/core/contracts/Comm
 import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 
-/** Service replay uses the same receiving release grant as original execution. */
+import { findActorReplayGrant } from '../../ownerOperations/findActorReplayGrant.js';
+
 export function findServiceExecutionContract(
   release: IAnyServiceRelease,
   command: typeof RetainedServiceCommandSchema.Type,
 ) {
   const contract =
     command.kind === 'actor'
-      ? release.actors[command.actorName]?.contracts[command.commandName]
+      ? command.serviceVersion === release.version
+        ? release.actors[command.actorName]?.contracts[command.commandName]
+        : findActorReplayGrant(
+            release.actors[command.actorName],
+            command.commandName,
+          )
       : release.contracts[command.commandName];
   return contract !== undefined && isNonExternalContract(contract)
     ? contract

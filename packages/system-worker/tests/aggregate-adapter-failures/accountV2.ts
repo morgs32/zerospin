@@ -4,7 +4,7 @@ import * as Effect from 'effect/Effect';
 
 import { reservationSlotV1 } from '../declarations/models/reservationSlotV1.ts';
 
-import { accountSystemActorV2 } from './accountSystemActorV2.ts';
+import { accountSystemActorV3 } from './accountSystemActorV3.ts';
 import { accountV1 } from './accountV1.ts';
 import {
   probeAggregateReservationWorkDefinitionV2,
@@ -12,14 +12,15 @@ import {
   recordVersionedAggregateProbe,
 } from './probeAggregateReservationWorkV2.ts';
 import { reserveV1 } from './reserveV1.ts';
+import { viewerV2 } from './viewerV2.ts';
 
 export const accountV2 = upgradeAggregate({
   version: 2,
   rebuildFrom: accountV1,
   models: { reservationSlot: reservationSlotV1 },
   actors: {
-    system: accountSystemActorV2,
-    viewer: null,
+    system: accountSystemActorV3,
+    viewer: viewerV2,
   },
   extensions: {
     reserve: makeAggregateContractExtension(reserveV1, {
@@ -44,7 +45,6 @@ export const accountV2 = upgradeAggregate({
   external: { probeAggregateReservationWork: probeAggregateReservationWorkV2 },
   contracts: {
     recordVersionedAggregateProbe,
-    receiveCommand: null,
     requestProbe: null,
     retryAggregateProbe: null,
   },

@@ -5,5 +5,10 @@ import { accountV1 } from './accountV1.ts';
 export const accountSystemActorV2 = upgradeActor({
   from: accountV1.actors.system,
   version: 2,
-  contracts: { dispatchWithContinuation: null },
+  deprecated: {
+    contracts: {
+      dispatchWithContinuation:
+        accountV1.actors.system.contracts.dispatchWithContinuation,
+    },
+  },
 });

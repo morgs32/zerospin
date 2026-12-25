@@ -69,7 +69,8 @@ export const validateCommandIdentity = Effect.fn(
   if (
     input.outcome !== null &&
     retained.outcome !== null &&
-    !isEqual(input.outcome.finalizedAt, retained.outcome.finalizedAt)
+    (!isEqual(input.actorAccess, retained.actorAccess) ||
+      !isEqual(input.outcome.finalizedAt, retained.outcome.finalizedAt))
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }

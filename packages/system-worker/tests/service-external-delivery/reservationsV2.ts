@@ -6,7 +6,7 @@ import { completeReservationProbeV2 } from './completeReservationProbeV2.ts';
 import { externalProbeLayer } from './externalProbeControls.ts';
 import { probeReservationWorkV2 } from './probeReservationWorkV2.ts';
 import { recordPinnedProbe } from './recordPinnedProbeV1.ts';
-import { reservationsSystemActorV2 } from './reservationsSystemActorV2.ts';
+import { reservationsSystemActorV3 } from './reservationsSystemActorV3.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 
 export const reservationsV2 = upgradeService({
@@ -18,7 +18,7 @@ export const reservationsV2 = upgradeService({
     performReservationWork: null,
   },
   actors: {
-    system: reservationsSystemActorV2,
+    system: reservationsSystemActorV3,
     operator: operatorV2,
   },
 

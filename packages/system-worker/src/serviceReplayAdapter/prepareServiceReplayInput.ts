@@ -11,6 +11,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
+import { findReplayContractVersion } from '../ownerOperations/findReplayContractVersion.js';
 import { ownerReleaseFetch } from '../ownerOperations/ownerReleaseFetch.js';
 import { readServiceCommand } from '../ServiceChain/readServiceCommand.js';
 import { serviceChainName } from '../ServiceChain/serviceChainName.js';
@@ -74,23 +75,12 @@ export const prepareServiceReplayInput = Effect.fn(
   const owner = spec.services[key.serviceName];
   const receivingRelease = owner?.releases[request.receivingServiceVersion];
   if (
+    owner === undefined ||
     receivingRelease === undefined ||
     receivingRelease.version === command.serviceVersion
   ) {
     return yield* makeZerospinError('service-replay-adapter-binding-invalid');
   }
-  const receivingContractVersion =
-    command.kind === 'actor'
-      ? owner?.actorVersions[command.actorName]?.[
-          receivingRelease.actors[command.actorName] ?? 0
-        ]?.contracts[command.commandName]
-      : receivingRelease.contracts[command.commandName];
-  const receivingContract =
-    receivingContractVersion === undefined
-      ? undefined
-      : owner?.contractVersions[command.commandName]?.[
-          receivingContractVersion
-        ];
   const headers = new Headers();
   const binding = ownerReleaseFetch(env, command, headers);
   if (!binding) {
@@ -107,11 +97,11 @@ export const prepareServiceReplayInput = Effect.fn(
   } = command;
   const sourceRequest = {
     command: { ...input, payload: command.payload },
-    receivingContractVersion:
-      receivingContract !== undefined &&
-      receivingContract.external === undefined
-        ? receivingContract.version
-        : null,
+    receivingContractVersion: findReplayContractVersion(
+      owner,
+      receivingRelease,
+      command,
+    ),
     finalizedAt: outcome.finalizedAt,
   } satisfies typeof ServiceReplaySourceRequestSchema.Type;
   const result = yield* Effect.tryPromise({

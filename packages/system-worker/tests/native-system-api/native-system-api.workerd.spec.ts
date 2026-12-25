@@ -683,7 +683,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     {
       access: 'revoked',
       revoked: true,
-      result: denied,
+      result: { _tag: 'Failure', failure: { code: 'actor-access-denied' } },
       messages: ['earlier', 'next'],
     },
   ])(
@@ -1767,10 +1767,12 @@ describeHolder?.('Account holder access', () => {
     commandName: 'changeAggregateReservation',
     contractVersion: 1,
   };
+  const accountSystemVersion =
+    system.aggregates.account.releases[2].actors.system.version;
   const grant = {
     ...change,
     aggregateVersion: 2,
-    actorVersion: 2,
+    actorVersion: accountSystemVersion,
     payload: JSON.stringify({
       reservationId: userId,
       action: 'create',
@@ -2077,7 +2079,7 @@ describeHolder?.('Account holder access', () => {
         command: {
           ...change,
           aggregateVersion: 2,
-          actorVersion: 2,
+          actorVersion: accountSystemVersion,
           payload: JSON.stringify({
             reservationId: 'arv_carol',
             action: 'delete',
@@ -2111,7 +2113,7 @@ describeHolder?.('Account holder access', () => {
         command: {
           ...change,
           aggregateVersion: 2,
-          actorVersion: 2,
+          actorVersion: accountSystemVersion,
           payload: JSON.stringify({
             reservationId: 'arv_during',
             action: 'create',

@@ -38,6 +38,8 @@ import type {
 } from './externalDeliveryTestWorkers.ts';
 import { pinnedOlderConfig, system } from './system.ts';
 
+const reservationsSystemVersion =
+  system.services.reservations.releases[2].actors.system.version;
 const it = testIn('service-external-delivery');
 const testDisconnect = testIn('service-external-delivery-disconnect');
 const testPinnedReleases = testIn('service-external-delivery-pinned');
@@ -749,7 +751,7 @@ it('admits the callback before its enqueue reply and cools down only the failed 
       command: {
         kind: 'actor',
         actorName: 'system',
-        actorVersion: 2,
+        actorVersion: reservationsSystemVersion,
         origin: 'system',
         serviceName: 'reservations',
         serviceVersion: 2,
@@ -1401,7 +1403,7 @@ testPinnedReleases(
         ...v2,
         kind: 'actor',
         actorName: 'system',
-        actorVersion: 2,
+        actorVersion: reservationsSystemVersion,
         origin: 'system',
         commandName: 'createReservation',
         contractVersion: 1,
@@ -1551,7 +1553,7 @@ testPinnedReleases(
         ...v2,
         kind: 'actor',
         actorName: 'system',
-        actorVersion: 2,
+        actorVersion: reservationsSystemVersion,
         origin: 'system',
         commandName,
         contractVersion: 2,
@@ -1582,7 +1584,7 @@ testPinnedReleases(
         ...v2,
         kind: 'actor',
         actorName: 'system',
-        actorVersion: 2,
+        actorVersion: reservationsSystemVersion,
         origin: 'system',
         commandName: 'createReservation',
         contractVersion: 1,
