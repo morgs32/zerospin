@@ -82,9 +82,13 @@ export const moderatorV1 = makeActor({
       Effect.gen(function* () {
         const { aggregateId, identity, executeCommand } = props;
         if (
-          !['renewal', 'failed-open', 'opening', 'opening-conflict'].includes(
-            aggregateId,
-          )
+          ![
+            'renewal',
+            'failed-open',
+            'opening',
+            'opening-conflict',
+            'direct',
+          ].includes(aggregateId)
         ) {
           return;
         }

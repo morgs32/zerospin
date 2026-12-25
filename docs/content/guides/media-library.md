@@ -11,9 +11,11 @@ Team Chatroom owns the personal upload POST and private Team attachment GET. A c
 The app verifies the Clerk session on each GET. With the verified user ID and the Team attachment ID from the route, it calls the exact Team release:
 
 ```ts
-const instance = createServerClient({ url: instanceUrl, secretKey });
-const teamApi = await instance.getAggregateApi(teamReleaseV1, params.teamId);
-const { result } = await teamApi.findMemberAttachment({
+import { makeSystemApi } from '@zerospin/sdk/server';
+
+const instance = makeSystemApi({ url: instanceUrl, secretKey });
+const teamApi = instance.getAggregateApi(teamV1, params.teamId);
+const result = yield* teamApi.queries.findMemberAttachment({
   userId,
   assetId: params.assetId,
 });

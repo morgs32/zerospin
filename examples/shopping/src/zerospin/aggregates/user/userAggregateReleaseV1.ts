@@ -1,4 +1,6 @@
 import * as sdk from '@zerospin/sdk';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { ShoppingProvidersLive } from '../../ShoppingProvidersLive';
 
@@ -48,6 +50,17 @@ export const userAggregateReleaseV1 = sdk.makeAggregate({
     processExternalPayment: processExternalPaymentV1,
     createExternalTrackingLabel: createExternalTrackingLabelV1,
     refreshExternalTrackingInfo: refreshExternalTrackingInfoV1,
+  },
+  api: {
+    cartItemQuantity: {
+      input: Schema.Struct({
+        cartItemId: Schema.TemplateLiteral(['cit_', Schema.String]),
+      }),
+      execute: (db, { cartItemId }) =>
+        db
+          .findFirst(cartItemV1, { where: { id: { eq: cartItemId } } })
+          .pipe(Effect.map(item => item?.quantity ?? null)),
+    },
   },
   actors: {
     system: userSystemActorV1,

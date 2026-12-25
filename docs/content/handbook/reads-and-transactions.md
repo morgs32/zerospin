@@ -9,11 +9,11 @@ order: 16
 A player sees the move they just made. An administrator reads the game and
 sees an empty square. Both reads can be correct.
 
-| Question                              | Read from                                                  | What the answer includes                                                                                               |
-| ------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| What should this player see now?      | The Actor session's local database                         | Selected rows after applying outstanding optimistic commands                                                           |
-| What has this release committed?      | `SystemApi.executeAggregateQuery` or `executeServiceQuery` | The addressed VersionRepo's materialized rows, which can lag finalized commands                                        |
-| Can this Actor still use the session? | The Actor's `authorize` check                              | The access decision, with any named Aggregate API reads evaluated through the provider position captured for each call |
+| Question                              | Read from                             | What the answer includes                                                                                               |
+| ------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| What should this player see now?      | The Actor session's local database    | Selected rows after applying outstanding optimistic commands                                                           |
+| What has this release committed?      | A trusted release’s `queries` methods | The addressed VersionRepo's materialized rows, which can lag finalized commands                                        |
+| Can this Actor still use the session? | The Actor's `authorize` check         | The access decision, with any named Aggregate API reads evaluated through the provider position captured for each call |
 
 A missing row in the player's view can mean the Actor did not select it.
 An administrative read bypasses that projection and requires the System's
@@ -22,26 +22,15 @@ narrower server read, expose a [release API method](/reference/sdk#release-api-r
 
 ## Follow a committed read
 
-1. The caller builds a selection with `db.findFirst` or `db.findMany`.
-   `makeSystemApi` calls `prepareReadQuery` and keeps the local result mapper.
-   The request describes the model, mode, options and all referenced models,
-   including relations. It carries no caller-supplied SQL.
-2. Executing the method Effect opens a fresh HTTP batch. `getApi` selects
-   `GatewayApi.getSystemApi`, which checks the secret and binds the System
-   identity. The caller supplies the owner name and release version, plus
-   the Aggregate ID for an instance. The request cannot redirect the read
-   to a different System.
-3. `SystemApi` decodes the request and resolves the executable release.
-   `AggregateVersionRepo.executeAggregateQuery` or
-   `ServiceVersionRepo.executeServiceQuery` takes the execution permit.
-   `compileReadQuery` checks the declared models against the release, walks
-   relations and compiles against its own tables. A missing, extra or
-   incompatible model fails the read.
-4. The Repo returns positional rows, the compiler version and the nested
-   column layout. The SDK compares both pieces of layout evidence before
-   mapping rows back to values. This prevents a column reorder from silently
-   putting a valid value in the wrong field. The RPC scope disposes the batch
-   on success, failure or interruption.
+1. `makeSystemApi` binds the exact release and, for an Aggregate, its ID.
+   The caller selects a named `queries` method from that release.
+2. Executing the Effect opens one HTTP batch. `GatewayApi.getAggregateApi`
+   or `GatewayApi.getServiceApi` checks the Instance secret and selects
+   the corresponding VersionRepo. The capability exposes only declared reads.
+3. `AggregateVersionRepo.readReleaseApi` or `ServiceVersionRepo.readReleaseApi`
+   decodes the method input and runs the authored read against the release’s
+   models in a synchronous transaction. The caller receives the authored
+   success or failure. A broken connection fails the Effect.
 
 Running a read does not drive replay. A caller that needs a finalized provider
 read for access control must use the [named Aggregate API binding](/handbook/actors-and-authorization#read-membership-from-another-aggregate).

@@ -52,7 +52,7 @@ Call each factory directly with one named object. Pass the stable definition to 
 | `makeActor`                                   | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Use the definition for the chosen family. Every Actor except `system` requires authentication.                                                        |
 | `upgradeActor`                                | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, ... }`                                                 | Patch maps by name. The default version is the previous version plus one.                                                                             |
 | `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                  | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
-| `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                  | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                             |
+| `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                                  | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                                 |
 
 For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. Adding a command to `deprecated.contracts` withdraws its inherited active grant. An explicit grant in both maps is invalid. The release retains its command inventory for replay.
 
@@ -136,7 +136,7 @@ for cancellation and rearming.
 | Export                                                              | Inputs                                                                                                                      | Result and use                                                                                                                           |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `defineAggregateContract` / `defineServiceContract`                 | Command name string                                                                                                         | Canonical immutable definition in the concrete aggregate or service family                                                               |
-| `makeContract`                                                      | `{ definition, version, payload, models?, operations?, failures?, guard?, result?, program? }`                     | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
+| `makeContract`                                                      | `{ definition, version, payload, models?, operations?, failures?, guard?, result?, program? }`                              | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
 | `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`                       | New declaration and explicit Effect-returned payload conversion edge                                                                     |
 | `makeContract`                                                      | `{ definition, version, resource, models?, operations?, failures?, guard?, result?, program? }`                             | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                      |
 | `upgradeContract`                                                   | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                                             | Inherits the resource and supplies identity payload adapters in both directions.                                                         |
@@ -225,23 +225,36 @@ In synchronous tab/server evaluation, suspension is refused and the owning savep
 | `PublishableKey`                                                    | Layer-provided `Redacted<string>`             | Public client key dependency, redacted in ordinary logs                                        |
 | `ZEROSPIN_SDK_VERSION`                                              | Constant from package metadata                | SDK manifest version; does not attest backend/system declaration compatibility                 |
 
-Acquire a typed `ISystemApi` and call
-`api.executeServiceCommand(serviceRelease, { contractName, payload })` or
-`api.executeSystemAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`.
-Names and payloads infer from the selected release’s `actors.system.contracts`.
-Actor grants alone confer no administrative authority. Agent-only contracts
-are ineligible. The facade derives
-owner and contract coordinates, `kind: 'actor'`, `actorName: 'system'`, the granted Actor version and `origin: 'system'`. It validates the payload and freezes
-ID-less input when the call constructs its Effect. Each execution allocates a new
-command inside AggregateChain or ServiceChain, including a retry after an ambiguous
-timeout. Canonical IDs are opaque and must not be parsed.
+## Trusted direct commands
 
-Both methods return `outcome: { result: Success | Failure, finalizedAt }`.
-Inspect `outcome.result._tag`: a business Failure is outcome data, while invocation
-failures use the Effect error channel. A foreground invocation waits for exact admission and evaluation of each external continuation and its external descendants before returning the original command outcome. A verified content conflict fails the wait and preserves the parent outcome. Authored programs own repeated-business behavior; the facade adds no implicit retry or outcome cache. HTTP and
-Native acquisition use this same typed facade. See [the server guide](/guides/server-and-external-work)
-for calls and [administrative owner reads](#administrative-owner-reads) for HTTP
-acquisition.
+Import `makeSystemApi` from `@zerospin/sdk/server` in a trusted backend.
+`makeSystemApi({ url, secretKey })`, `getAggregateApi(release, aggregateId)`,
+`getServiceApi(release)` and Actor binding are synchronous and local. The
+returned `ISystemApi` is also the argument to a [seed program](/reference/cli#run-a-named-seed-program).
+
+Each `actors` method exposes the Actor’s active contract names on the exact
+release. `actors.system()` takes no facts and requires the full payload.
+An authenticated Actor takes `{ identity, claims, expiresAt? }` from trusted
+authentication. Omit protected fields entirely, including keys set to
+`undefined`. `SystemApi` binds them from identity. No credential
+verification or Session initialization runs. The release enforces the Actor’s
+grant, selections and guards. It also checks authenticated access before
+admission and again before fresh original execution.
+
+The method captures the invocation input and returns an Effect. Running it
+submits one request. A definite pre-admission refusal fails the Effect. If
+the reply is lost, `command-admission-uncertain` means that admission may
+already have happened. `command-wait-failed` means the Chain admitted the
+command and evaluation could still finish. The SDK never resubmits automatically.
+`AggregateChain` or `ServiceChain` assigns a fresh command `id` on each
+admission. Use a stable business ID to handle repetition safely.
+
+A finalized command yields `ICommandOutcome` with `{ result, finalizedAt }`.
+Inspect `outcome.result._tag` for a business refusal. The call waits for
+external continuations and their external descendants, then returns the
+original outcome. An attachment can fail after a successful message send.
+Ordinary outgoing commands proceed independently. A disconnect ends the wait
+while admitted work continues. See [the server guide](/guides/server-and-external-work).
 
 Use the [CLI](/reference/cli) to run, seed, and deploy an authored config. The root SDK does not export browser session constructors, React hooks, or the service staging helper; use their documented browser imports.
 
@@ -256,7 +269,9 @@ the bindings.
 
 ## Release API reads
 
-Use `createServerClient({ url, secretKey })` from `@zerospin/sdk/server` in the app server. An Aggregate or Service release declares typed read methods in its `api` map. Select an exact Aggregate release and ID with `await instance.getAggregateApi(release, aggregateId)`. Select an exact Service release with `await instance.getServiceApi(release)`. The returned object exposes the declared methods directly. Each call returns the authored success or declared failure. A transport failure rejects the call.
+An Aggregate or Service release declares read methods in its `api` map.
+A trusted binding exposes them under `queries`. Each Effect yields the
+authored `IResult`. Transport and input decoding failures fail the Effect.
 
 Ordinary reads use the release's current materialization, which can lag
 finalized commands. An Aggregate Actor can
@@ -267,58 +282,20 @@ provider release in use while the caller remains executable.
 
 ## Administrative owner reads
 
-Use the exported core subpaths for a server-only typed SystemApi. The root SDK
-exports `ISystemApi` and query authoring; it does not export `getSystemApi` or
-`SecretKey`. Provide the endpoint and redacted secret in the caller's Layer:
-
 ```ts
-import { SecretKey } from '@zerospin/core/services/SecretKey';
-import { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
-import * as sdk from '@zerospin/sdk';
-import { Effect, Layer, Redacted } from 'effect';
-import { productV1 } from './models/product/ProductV1';
-import { marketplaceServiceReleaseV1 } from './marketplaceServiceReleaseV1';
+import { makeSystemApi } from '@zerospin/sdk/server';
 
-const readProducts = Effect.gen(function* () {
-  const systemApi = yield* getSystemApi();
-  const db = sdk.makeQueryDbVersion({
-    models: marketplaceServiceReleaseV1.models,
-  });
-  return yield* systemApi.executeServiceQuery({
-    serviceName: marketplaceServiceReleaseV1.name,
-    serviceVersion: marketplaceServiceReleaseV1.version,
-    query: db.findMany(productV1),
-  });
-}).pipe(
-  Effect.provide(
-    Layer.mergeAll(
-      Layer.succeed(sdk.ZerospinApiUrl, 'https://api.example.com'),
-      Layer.succeed(SecretKey, Redacted.make('YOUR_SERVER_SECRET')),
-    ),
-  ),
-);
+const api = makeSystemApi({ url, secretKey });
+const team = api.getAggregateApi(teamV1, teamId);
+const result = yield* team.queries.welcomeAttachments({ messageId });
+if (result._tag === 'Failure') return yield* Effect.fail(result.failure);
+return result.success;
 ```
 
-Run that Effect inside the application's backend runtime. The model-first `findMany` and `findFirst` calls describe the rows, relations and selected columns. The SystemApi executes the description against the specified release. Aggregate reads use
-`executeAggregateQuery` with the exact Aggregate name/version and `aggregateId`.
-`findFirst` returns `undefined` when absent; `findMany` returns `[]`.
-The request includes the root model declaration and the declarations reached through
-`with` or relation filters in `where`. You can reuse the description on another
-release when those declarations match, even if that release has different
-unrelated models. The addressed release validates the model declarations,
-selected columns, filters, ordering, limit and offset before reading its rows.
-Use SQLite predicates such as `eq`, `in` and `like`. The read grammar rejects
-PostgreSQL-specific predicates, callback SQL, `RAW`, placeholders and `extras`.
-
-These are current materialized owner reads without Actor filtering. They create
-no admitted command, model changes, `serviceIndex` or command `outcome`, and
-reserve no state for a later command. Keep that secret capability on the server;
-browser reads use authenticated Actor selections and local session queries.
-Each method execution uses its own scoped HTTP capability chain. A transport
-rejection can leave a remote command's result unknown; acquisition alone performs
-no request and the transport does not retry automatically. See
-[the typed SystemApi](https://github.com/morgs32/zerospin/blob/main/packages/core/src/systemApi/ISystemApi.ts)
-and [HTTP acquisition](https://github.com/morgs32/zerospin/blob/main/packages/core/src/utils/getSystemApi/getSystemApi.ts).
+A named read sees the addressed release’s committed materialization without
+Actor filtering. It creates no command or reservation for a later write. Keep
+the Instance secret on the backend and verify the application caller’s access
+before returning private data. Browser reads use authenticated Session selections.
 
 ## Test authored behavior
 
@@ -356,7 +333,7 @@ These type-only exports support application boundaries without hand-writing shap
 | `IInferResource`, `IInferCommandPayload`, `IInferPayloadInput`                           | Resource type, decoded payload, and accepted payload input from declarations           |
 | `IInferContractOperations`, `IInferContractResult`, `IInferFailure`                      | Operation-codec element types, result-codec types and declared failures                |
 | `ICommand`, `IAggregateCommand`, `IServiceCommand`                                       | Commands carrying contract and owner provenance; command identity is `id`              |
-| `ISystemApi`                                                                             | Typed administrative command and owner-query capability                                |
+| `ISystemApi`                                                                             | Trusted release bindings for direct Actor commands and named reads                     |
 | `ISeedProgram`                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
 | `ICommandOutcome`                                                                        | Retained canonical result and its `finalizedAt` time                                   |
 | `IBrowserCommand`                                                                        | Browser-selected command shape                                                         |

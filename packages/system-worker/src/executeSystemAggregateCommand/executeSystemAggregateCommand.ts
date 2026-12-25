@@ -1,5 +1,5 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { DirectAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -13,7 +13,7 @@ export const executeSystemAggregateCommand = Effect.fn(
 )(function* (props: {
   systemId: string;
   callerSignal?: AbortSignal | undefined;
-  command: typeof DirectSystemAggregateCommandSchema.Type;
+  command: typeof DirectAggregateCommandSchema.Type;
 }) {
   const { command, systemId, callerSignal } = props;
   const chain = yield* (yield* AggregateChains).getRepo({

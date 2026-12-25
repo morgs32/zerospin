@@ -36,10 +36,9 @@ component owns subsequent execution rather than assuming observation supplies
 orchestration. Add fields, contracts or coordination only for demonstrated gaps.
 
 Browser service data belongs in authenticated actor selections and a service
-session's local query database. Services do not declare named query callbacks,
-and an aggregate session has no general service-read capability. Backend-only
-administrative reads use typed SystemApi selections; do not introduce a read-only
-command merely to retrieve another owner's facts.
+session's local query database. A trusted backend can bind the exact Aggregate or
+Service release through `makeSystemApi` from `@zerospin/sdk/server` and run
+a named `queries` method to read the owner's committed facts.
 
 If completing the action requires a provider call, load
 `pnpm exec intent load @zerospin/sdk#zerospin-external-work` and design the

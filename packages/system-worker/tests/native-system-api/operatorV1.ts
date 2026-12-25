@@ -44,6 +44,12 @@ export const operatorV1 = makeActor({
     performReservationWork,
     createReservation,
   },
+  guards: {
+    createReservation: ({ claims }) =>
+      claims.department === 'audit'
+        ? Effect.fail(makeZerospinError('reservation-read-only'))
+        : Effect.void,
+  },
   aggregateApis: { organization: organizationV1 },
   authorize: props =>
     Effect.gen(function* () {

@@ -68,41 +68,43 @@ apply its model-data invariant throughout this task.
    for authored behavior and state any runtime verification gap.
 
 Canonical commands have scalar `kind` and applicable fields at the command
-root. Actor submissions require their complete Node tuple. Automatic Agent and
-System commands omit that tuple. An external invocation produces a claims-free
+root. Session submissions require their complete Node tuple. Direct calls and
+automatic Agent commands omit that tuple. An external invocation produces a claims-free
 System continuation. The pinned version repo submits it with the parent command’s canonical `id`, `operationIndex` and parent Chain position. The originating Chain assigns the continuation its own canonical `id` on admission.
 
-## Administrative execution
+## Trusted direct execution
 
-Call the typed administrative facade with one exact owner release:
+In a trusted backend, bind the exact release and select a granted Actor locally.
 
 ```ts
-import { Effect } from 'effect';
+import { makeSystemApi } from '@zerospin/sdk/server';
 
-const createProduct = Effect.fn('createProduct')(function* () {
-  // Aggregate input additionally supplies aggregateId.
-  return yield* api.executeServiceCommand(marketplaceServiceReleaseV1, {
-    contractName: 'createProduct',
-    payload: { id: 'prd_one', name: 'T-shirt', price: 2000 },
-  });
-});
+const api = makeSystemApi({ url, secretKey });
+const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
+const create = marketplace.actors.system().createProduct(product);
+const team = api.getAggregateApi(teamV2, teamId);
+const send = team.actors.member({ identity, claims }).sendMessage(input);
 ```
 
-Names and payloads come from `release.actors.system.contracts`. The method validates and
-encodes immutable ID-less input when the operation is constructed. Each Effect execution, including an authored retry after an ambiguous timeout, admits a new command and awaits that invocation's outcome. An Actor grant does not confer System execution. A seed module exports one named `seeds`
-program of type `ISeedProgram`; it owns sequential execution and must fail on a
-business Failure before submitting the next command.
+Run each Effect once. The System Actor requires the full payload. For an
+authenticated Actor, supply trusted identity, exact claims and optional
+`expiresAt`. Omit all identity-bound payload fields. `SystemApi` supplies those
+fields. The addressed release enforces access and guards without verifying
+credentials or opening a Session. A named `seeds` export of type `ISeedProgram` receives the bound
+System API. Stop a sequential seed on the first business failure.
 
-Administrative `executeSystemAggregateCommand`, `executeServiceCommand` and aggregate
-authorization’s `executeCommand` return the retained `ICommandOutcome` directly,
-with `{ result: Success | Failure, finalizedAt }`. Both administrative methods
-accept only ordinary System commands. Inspect `outcome.result._tag`;
-a finalized business rejection remains in `outcome.result`, while API/framework
-failures use the Effect/RPC failure channel. Success remains JSON: use the
-ordinary contract codec and the submitted command’s name/version to decode a
-business value. Direct System retries create new commands; business programs must handle repeated attempts. A recorded delivery retries its frozen input at the same source operation position to recover the receiving Chain’s first assignment. The two administrative calls wait for exact admission and evaluation of the
-original command’s external continuations and their external descendants. A
-verified content conflict fails the wait and preserves the parent outcome. Admission acknowledgements still carry retention and position.
+Pre-admission refusals fail the Effect. A lost reply produces
+`command-admission-uncertain`. A `command-wait-failed` error means the command
+was admitted. The SDK never retries automatically. `AggregateChain` or
+`ServiceChain` assigns a fresh command `id` on each admission, so design for
+repeated business attempts.
+A recorded delivery instead recovers the first assignment at its source position.
+
+Inspect `outcome.result._tag` on the original `ICommandOutcome`. A finalized
+refusal is outcome data. Direct commands wait for evaluation of external
+continuations and their external descendants. An attachment can fail after a
+successful send. Ordinary outgoing commands proceed independently. A verified
+content conflict fails the wait and preserves the original outcome.
 
 For failure presentation, confirmation, or uncertain delivery, read
 [completion boundaries](references/completion-boundaries.md).

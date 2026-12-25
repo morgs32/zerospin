@@ -5,6 +5,7 @@ import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
+import { makeSystemApi } from '@zerospin/sdk/server';
 import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
@@ -19,6 +20,7 @@ import type { AggregateSessionApi } from '../../src/AggregateSessionApi/Aggregat
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
 import { sendMessageV2 } from './contracts/sendMessageV2.ts';
@@ -109,6 +111,131 @@ async function openTeamSocket(ticket: string) {
     [Symbol.dispose]: () => socket.close(),
   };
 }
+
+const directIdentity = { userId: 'user_bob', organizationId: 'org_acme' };
+const directFacts = {
+  identity: directIdentity,
+  claims: { role: 'moderator' },
+  expiresAt: Date.UTC(2100, 0, 1),
+};
+const directInput = {
+  messageId: 'msg_direct',
+  body: 'Direct',
+  attachments: [],
+} as const;
+const encodedInput = { ...directInput, attachments: '[]' };
+
+it.each([
+  [
+    'present sender',
+    {
+      payload: JSON.stringify({
+        ...encodedInput,
+        senderUserId: directIdentity.userId,
+      }),
+    },
+    'actor-protected-payload-field',
+  ],
+  [
+    'extra identity field',
+    {
+      claims: {
+        ...directFacts,
+        identity: { ...directIdentity, unexpected: true },
+      },
+    },
+    'command-claims-unsupported',
+  ],
+  [
+    'extra policy claim',
+    { claims: { ...directFacts, claims: { role: 'moderator', admin: true } } },
+    'command-claims-unsupported',
+  ],
+  [
+    'nonempty member claims',
+    {
+      actorName: 'member',
+      actorVersion: 2,
+      claims: { identity: { userId: 'user_bob' }, claims: { admin: true } },
+    },
+    'command-claims-unsupported',
+  ],
+  [
+    'credential assertion',
+    { claims: { ...directFacts, credentials: {} } },
+    'system-api-arguments-invalid',
+  ],
+  ['stale Actor', { actorVersion: 2 }, 'command-admission-grant-invalid'],
+  ['stale contract', { contractVersion: 1 }, 'command-admission-grant-invalid'],
+] as const)(
+  'refuses a direct RPC with %s before admission',
+  async (_, change, code) => {
+    const aggregateId = 'direct-invalid';
+    const command = {
+      aggregateName: 'team',
+      aggregateVersion: 2,
+      aggregateId,
+      actorName: 'moderator',
+      actorVersion: 1,
+      commandName: 'sendMessage',
+      contractVersion: 2,
+      kind: 'actor',
+      origin: 'direct',
+      claims: directFacts,
+      payload: JSON.stringify(encodedInput),
+      ...change,
+    } as const;
+    const { result } = await new SystemApi(
+      systemId,
+    ).executeSystemAggregateCommand({
+      args: [{ command }],
+      traceContext: null,
+    });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    const chain = Effect.runSync(
+      AggregateChain.getRepo({ key: { ...key, aggregateId } }),
+    );
+    expect(
+      (await chain.getAggregateCommand({ aggregateIndex: 1 })).result,
+    ).toEqual({ _tag: 'Success', success: null });
+  },
+);
+
+it('binds only the trusted moderator sender without opening a Session or issuing a welcome', async () => {
+  using fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  const aggregateId = 'direct';
+  const trusted = makeSystemApi({
+    url: 'https://api.team-chatroom.zerospin.localhost',
+    secretKey: 'sk_dev',
+  });
+  const team = trusted.getAggregateApi(teamV2, aggregateId);
+  const moderator = team.actors.moderator(directFacts);
+  const send = moderator.sendMessage(directInput);
+  expect(fetch).not.toHaveBeenCalled();
+  const joined = await Effect.runPromise(
+    team.actors.system().addTeamMember({ userId: directIdentity.userId }),
+  );
+  expect(joined.result._tag).toBe('Success');
+  const outcome = await Effect.runPromise(send);
+  expect(outcome.result._tag).toBe('Success');
+  const history = await teamHistory(aggregateId);
+  const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  expect(result.success.rows).toMatchObject([
+    {
+      actorName: 'moderator',
+      origin: 'direct',
+      claims: directFacts,
+      outcome,
+      operations: [{ modelName: 'message', resourceId: directInput.messageId }],
+    },
+  ]);
+  expect(JSON.parse(result.success.rows[0]!.payload!)).toMatchObject({
+    senderUserId: 'user_bob',
+  });
+});
 
 /*
  * 1. Refuse the welcome before admission.

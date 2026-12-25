@@ -1,11 +1,7 @@
-import { SecretKey } from '@zerospin/core/services/SecretKey';
-import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
-import { getSystemApi } from '@zerospin/core/utils/getSystemApi/getSystemApi';
 import * as mediaLibrary from '@zerospin/media-library/server';
-import { createServerClient } from '@zerospin/sdk/server';
+import { makeSystemApi } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
-import * as Layer from 'effect/Layer';
-import * as Redacted from 'effect/Redacted';
+import type * as Layer from 'effect/Layer';
 
 import { attachments } from '../zerospin/modules/attachments.ts';
 import { teamV1 } from '../zerospin/teamV1.ts';
@@ -29,15 +25,17 @@ export async function getTeamAttachment(
     const userId = await verifyClerkSession(request, env.bindings);
     if (!userId) return new Response(null, { status: 401, headers });
     const config = instanceSettings(env.bindings);
-    const instance = createServerClient({
+    const instance = makeSystemApi({
       url: config.ZEROSPIN_SYSTEM_URL,
       secretKey: config.ZEROSPIN_SECRET_KEY,
     });
-    const team = await instance.getAggregateApi(teamV1, params.teamId);
-    const { result } = await team.findMemberAttachment({
-      userId,
-      assetId: params.assetId,
-    });
+    const team = instance.getAggregateApi(teamV1, params.teamId);
+    const result = await Effect.runPromise(
+      team.queries.findMemberAttachment({
+        userId,
+        assetId: params.assetId,
+      }),
+    );
     if (result._tag === 'Failure') {
       return new Response(null, { status: 404, headers });
     }
@@ -77,24 +75,16 @@ export async function uploadPersonalAsset(
     await Effect.runPromise(
       Effect.gen(function* () {
         yield* attachments.storeOriginal({ userId, assetId }, file);
-        const api = yield* getSystemApi();
-        const outcome = yield* api.executeSystemAggregateCommand(userV1, {
-          aggregateId: userId,
-          contractName: 'registerAsset',
-          payload: { assetId },
+        const api = makeSystemApi({
+          url: config.ZEROSPIN_SYSTEM_URL,
+          secretKey: config.ZEROSPIN_SECRET_KEY,
         });
+        const user = api.getAggregateApi(userV1, userId);
+        const outcome = yield* user.actors.system().registerAsset({ assetId });
         if (outcome.result._tag === 'Failure') {
           return yield* Effect.fail(outcome.result.failure);
         }
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            env.storage,
-            Layer.succeed(SecretKey, Redacted.make(config.ZEROSPIN_SECRET_KEY)),
-            Layer.succeed(ZerospinApiUrl, config.ZEROSPIN_SYSTEM_URL),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(env.storage)),
     );
     return Response.json({ assetId }, { status: 201, headers });
   } catch (error) {

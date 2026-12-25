@@ -28,9 +28,9 @@ export function agentReleaseInferenceExamples(api: ISystemApi) {
     readonly dueAt: number;
   }>();
   const payload: IExpiry = { resourceId: 'prv_one', dueAt: 600000 };
-  const expiry = { contractName: schedule.contract.commandName, payload };
+  const service = api.getServiceApi(system.services.promotion.releases[1]);
   // @ts-expect-error An Agent schedule does not grant System execution.
-  api.executeServiceCommand(system.services.promotion.releases[1], expiry);
+  service.actors.system().expireReservation(payload);
 }
 
 export const systemHarnessExamples = Effect.gen(function* () {

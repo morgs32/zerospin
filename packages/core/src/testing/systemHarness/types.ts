@@ -9,7 +9,10 @@ import type {
   IInferContractResult,
   IServiceCommand,
 } from '../../contracts/types.ts';
+import type { IAnyServiceRelease } from '../../service/types.ts';
+import type { IAnyServiceActorRelease } from '../../serviceActor/types.ts';
 import type { ISystem } from '../../system/types.ts';
+import type { ITrustedActors } from '../../systemApi/bindActors.ts';
 import type { ISystemApi } from '../../systemApi/ISystemApi.ts';
 
 import type {
@@ -26,8 +29,16 @@ export type ISystemHarnessApi = Pick<
 
 export type ISystemHarnessApplicationApi = Pick<
   ISystemApi,
-  'executeServiceCommand' | 'executeServiceQuery'
->;
+  'executeServiceQuery'
+> & {
+  getServiceApi<
+    R extends IAnyServiceRelease & {
+      actors: { system: IAnyServiceActorRelease };
+    },
+  >(
+    release: R,
+  ): { actors: ITrustedActors<{ system: R['actors']['system'] }> };
+};
 
 type IReleaseResult<
   RELEASE,

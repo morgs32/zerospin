@@ -24,8 +24,7 @@ a provider request, and observation of existing domain facts. Use
 release's `actors.system.contracts`. Inspect Session selections and
 queries for the facts consumers need. Browser reads stay within authenticated
 service sessions and their selected local rows. Private backend observations use
-SystemApi typed service selections, not named service queries or read-only
-commands. Recording a command does not return the destination's retained
+the named `queries` methods on a release bound through `makeSystemApi`. Recording a command does not return the destination's retained
 `outcome` synchronously. When follow-up work depends on the destination outcome,
 declare a release-bound command continuation. A browser session is not needed to
 trigger it. Use session selections to observe domain facts and backend Agent

@@ -3,6 +3,8 @@ import * as Schema from 'effect/Schema';
 import * as SchemaAST from 'effect/SchemaAST';
 import { isEqual, mapValues } from 'es-toolkit';
 
+import { emptyObjectCheck } from '../utils/emptyObjectCheck.ts';
+
 import { IdentityBindingsSchema } from './IdentityBindingsSchema.ts';
 import type { IIdentityShape } from './makeIdentity.ts';
 import type { IClaimsSchema } from './types.ts';
@@ -38,6 +40,23 @@ export function actorIdentityClaims<
     identity: makeShapeCodecs(identity).portableCompleteCodec,
     claims,
     expiresAt: Schema.optionalKey(Schema.Finite),
+  });
+}
+
+/** An empty Struct in Effect accepts any non-null value. A direct assertion must contain exactly the declared claims. */
+export function directActorFacts(authentication: {
+  identity: IIdentityShape;
+  claimsSchema?: IClaimsSchema;
+}) {
+  const { identity, claimsSchema = Schema.Struct({}) } = authentication;
+  const claims = Object.keys(claimsSchema.fields).length
+    ? claimsSchema
+    : claimsSchema.check(emptyObjectCheck);
+  const facts = actorIdentityClaims(identity, claims);
+  if (Object.keys(identity).length) return facts;
+  return Schema.Struct({
+    ...facts.fields,
+    identity: facts.fields.identity.check(emptyObjectCheck),
   });
 }
 

@@ -92,7 +92,7 @@ Team Chatroom's `sendMessage` appears in two suites:
    the message, attachments and command rows unchanged.
 2. **Connected execution (workerd).**
    [team-chatroom-http.workerd.spec.ts](../packages/system-worker/tests/team-chatroom-http/team-chatroom-http.workerd.spec.ts)
-   calls `executeSystemAggregateCommand` with `sendMessage` and checks the
+   calls the member’s `sendMessage` through the trusted API and checks the
    returned `outcome`. The Team’s `welcomeAttachments` query reports one ready
    copy and one failed copy. The member can download the ready copy. A failed
    copy or the wrong Team or member gets a 404 with no body.

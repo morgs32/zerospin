@@ -24,7 +24,7 @@ import type { ReadDescription } from '../../models/make/makeQueryDbVersion.ts';
 import { executeQuerySelection } from '../../models/reads/executeQuerySelection.ts';
 import { System } from '../../system/System.ts';
 import type { ISystem } from '../../system/types.ts';
-import { prepareSystemServiceCommand } from '../../utils/getSystemApi/prepareSystemServiceCommand.ts';
+import { bindActors } from '../../systemApi/bindActors.ts';
 import { UlidMonotonicFactory } from '../../utils/UlidMonotonicFactory.ts';
 
 import type {
@@ -165,30 +165,36 @@ export function makeSystemHarness(
 
     const applicationApi: ISystemHarnessApplicationApi = {
       executeServiceQuery: systemApi.executeServiceQuery,
-      executeServiceCommand: (release, input) => {
-        const prepared = prepareSystemServiceCommand(release, input);
-        return Effect.gen(function* () {
-          const encoded = yield* prepared;
-          if (
-            system.services[release.name]?.releases[release.version] !== release
-          ) {
-            return yield* makeZerospinError(
-              'system-harness-owner-unregistered',
-            );
-          }
-          const command = yield* executor.decodeCommand({
-            ...encoded,
-            id: executor.assignCommandId(encoded),
-          });
-          const execution = yield* executor.execute(command);
-          return execution.outcome;
-        }).pipe(
-          Effect.catch(error =>
-            encodeError(error).pipe(Effect.flatMap(Effect.fail)),
+      getServiceApi: release => ({
+        actors: bindActors({ system: release.actors.system }, input =>
+          Effect.gen(function* () {
+            const encoded = {
+              ...input,
+              serviceName: release.name,
+              serviceVersion: release.version,
+            };
+            if (
+              system.services[release.name]?.releases[release.version] !==
+              release
+            ) {
+              return yield* makeZerospinError(
+                'system-harness-owner-unregistered',
+              );
+            }
+            const command = yield* executor.decodeCommand({
+              ...encoded,
+              id: executor.assignCommandId(encoded),
+            });
+            const execution = yield* executor.execute(command);
+            return execution.outcome;
+          }).pipe(
+            Effect.catch(error =>
+              encodeError(error).pipe(Effect.flatMap(Effect.fail)),
+            ),
+            Effect.provide(context),
           ),
-          Effect.provide(context),
-        );
-      },
+        ),
+      }),
     };
 
     if (layer !== undefined) {

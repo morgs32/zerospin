@@ -1,8 +1,9 @@
-import { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { DirectAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import * as Schema from 'effect/Schema';
 
 import { executeSystemAggregateCommand as executeCommand } from '../../executeSystemAggregateCommand/executeSystemAggregateCommand.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
+import { bindDirectPayload } from '../../ownerOperations/bindDirectPayload.js';
 import { Initialized } from '../Initialized.js';
 
 /** Schema-backed SystemApi.executeSystemAggregateCommand boundary; domain work starts after decoding. */
@@ -12,7 +13,7 @@ export const executeSystemAggregateCommand = rpcMethod({
     Schema.mutable(
       Schema.Tuple([
         Schema.Struct({
-          command: DirectSystemAggregateCommandSchema,
+          command: DirectAggregateCommandSchema,
         }),
       ]),
     ),
@@ -31,7 +32,7 @@ export const executeSystemAggregateCommand = rpcMethod({
     return yield* executeCommand({
       systemId: authResults.systemId,
       callerSignal: authResults.callerSignal,
-      command,
+      command: { ...command, payload: yield* bindDirectPayload(command) },
     });
   },
   {

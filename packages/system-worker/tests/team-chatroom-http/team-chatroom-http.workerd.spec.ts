@@ -2,8 +2,8 @@ import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSess
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
-import { createServerClient } from '@zerospin/sdk/server';
-import { SELF } from 'cloudflare:test';
+import { makeSystemApi } from '@zerospin/sdk/server';
+import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -41,7 +41,7 @@ const app = {
   bindings: { ...env, ZEROSPIN_SYSTEM_URL: apiUrl },
   storage: mediaLibraryStorage(env),
 };
-const instance = createServerClient({ url: apiUrl, secretKey });
+const instance = makeSystemApi({ url: apiUrl, secretKey });
 const api = getNativeSystemApi(getInstanceSystemId());
 
 function uploadRequest(cookie: string, assetId?: string) {
@@ -114,17 +114,71 @@ it.each([
   },
 );
 
+const directTeam = instance.getAggregateApi(teamV1, 'uploads');
+const aliceFacts = { identity: { userId: 'user_alice' }, claims: {} };
+const forgedMessage = {
+  messageId: 'msg_untrusted',
+  body: 'Forged',
+  attachments: [],
+} as const;
+it.each([
+  ['undefined', undefined],
+  ['equal to identity', 'user_alice'],
+  ['a different user', 'user_bob'],
+] as const)(
+  'rejects a sender key that is %s before sending',
+  async (_, senderUserId) => {
+    const member = directTeam.actors.member(aliceFacts);
+    // @ts-expect-error Untyped callers can supply a protected key even when undefined.
+    const sent = member.sendMessage({ ...forgedMessage, senderUserId });
+    expect(await Effect.runPromise(sent.pipe(Effect.flip))).toMatchObject({
+      code: 'actor-protected-payload-field',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+it('requires System to provide the sender before sending', async () => {
+  // @ts-expect-error System must supply a sender.
+  const incomplete = directTeam.actors.system().sendMessage(forgedMessage);
+  expect(await Effect.runPromise(incomplete.pipe(Effect.flip))).toMatchObject({
+    code: 'validate-command-payload-failed',
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('rejects System assertions before sending', async () => {
+  const invalid = directTeam.actors
+    // @ts-expect-error No user facts are allowed for System.
+    .system(aliceFacts)
+    .addTeamMember({ userId: 'user_bob' });
+  expect(await Effect.runPromise(invalid.pipe(Effect.flip))).toMatchObject({
+    code: 'system-actor-facts-forbidden',
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('rejects credentials mixed into trusted facts before sending', async () => {
+  const forged = directTeam.actors
+    // @ts-expect-error Only the authenticated facts can be asserted.
+    .member({ ...aliceFacts, credentials: {} })
+    .sendMessage(forgedMessage);
+  expect(await Effect.runPromise(forged.pipe(Effect.flip))).toMatchObject({
+    code: 'actor-facts-invalid',
+  });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('serves ready copies only to current members of the addressed Team', async () => {
   for (const [aggregateId, userId] of [
     ['uploads', 'user_alice'],
     ['other', 'user_bob'],
   ] as const) {
     const outcome = await Effect.runPromise(
-      api.executeSystemAggregateCommand(teamV1, {
-        aggregateId,
-        contractName: 'addTeamMember',
-        payload: { userId },
-      }),
+      instance
+        .getAggregateApi(teamV1, aggregateId)
+        .actors.system()
+        .addTeamMember({ userId }),
     );
     expect(outcome.result._tag).toBe('Success');
   }
@@ -138,25 +192,26 @@ it('serves ready copies only to current members of the addressed Team', async ()
     expect(upload.status).toBe(201);
     expect(await upload.json()).toEqual({ assetId });
   }
+  const team = instance.getAggregateApi(teamV1, 'uploads');
+  const member = team.actors.member({
+    identity: { userId: 'user_alice' },
+    claims: {},
+  });
   const messageId = 'msg_mixed';
   const sent = await Effect.runPromise(
-    api.executeSystemAggregateCommand(teamV1, {
-      aggregateId: 'uploads',
-      contractName: 'sendMessage',
-      payload: {
-        messageId,
-        senderUserId: 'user_alice',
-        body: 'Two attachments',
-        attachments: [{ assetId: 'alice.txt' }, { assetId: longId }],
-      },
+    member.sendMessage({
+      messageId,
+      body: 'Two attachments',
+      attachments: [{ assetId: 'alice.txt' }, { assetId: longId }],
     }),
   );
   expect(sent.result._tag).toBe('Success');
   const ready = 'mat_msg_mixed-0';
   const failed = 'mat_msg_mixed-1';
-  const team = instance.getAggregateApi(teamV1, 'uploads');
-  const rows = await team.welcomeAttachments({ messageId });
-  expect(rows.result).toEqual({
+  const rows = await Effect.runPromise(
+    team.queries.welcomeAttachments({ messageId }),
+  );
+  expect(rows).toEqual({
     _tag: 'Success',
     success: [
       { assetId: 'alice.txt', status: 'ready' },
@@ -195,13 +250,37 @@ it('serves ready copies only to current members of the addressed Team', async ()
     expect(denied.headers.get('Cache-Control')).toBe('private, no-store');
   }
   const removed = await Effect.runPromise(
-    api.executeSystemAggregateCommand(teamV1, {
-      aggregateId: 'uploads',
-      contractName: 'removeTeamMember',
-      payload: { userId: 'user_alice' },
-    }),
+    team.actors.system().removeTeamMember({ userId: 'user_alice' }),
   );
   expect(removed.result._tag).toBe('Success');
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({
+      key: {
+        systemId: getInstanceSystemId(),
+        aggregateName: teamV1.name,
+        aggregateId: 'uploads',
+      },
+    }),
+  );
+  const admittedThrough = await runInDurableObject(
+    chain,
+    ({ db, schema }) =>
+      db.select().from(schema.commandProgress).get()!.admittedThroughIndex,
+  );
+  const refused = await Effect.runPromise(
+    member
+      .sendMessage({
+        messageId: 'msg_revoked',
+        body: 'After removal',
+        attachments: [],
+      })
+      .pipe(Effect.flip),
+  );
+  expect(refused).toMatchObject({ code: 'session-access-revoked' });
+  const next = await chain.getAggregateCommand({
+    aggregateIndex: admittedThrough + 1,
+  });
+  expect(next.result).toEqual({ _tag: 'Success', success: null });
   const revoked = await getTeamAttachment(...download('uploads', ready, alice));
   expect(revoked.status).toBe(404);
   expect(revoked.body).toBeNull();
@@ -230,11 +309,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
   const assetId = 'before-departure';
   const team = instance.getAggregateApi(teamV1, teamId);
   const joined = await Effect.runPromise(
-    api.executeSystemAggregateCommand(teamV1, {
-      aggregateId: teamId,
-      contractName: 'addTeamMember',
-      payload: { userId },
-    }),
+    team.actors.system().addTeamMember({ userId }),
   );
   expect(joined.result._tag).toBe('Success');
   const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
@@ -254,40 +329,38 @@ it('finishes a committed message copy after the sender leaves the Team', async (
   );
   const messageId = 'msg_departure';
   const sent = Effect.runPromise(
-    api.executeSystemAggregateCommand(teamV1, {
-      aggregateId: teamId,
-      contractName: 'sendMessage',
-      payload: {
-        messageId,
-        senderUserId: userId,
-        body: 'Before leaving',
-        attachments: [{ assetId }],
-      },
+    team.actors.system().sendMessage({
+      messageId,
+      senderUserId: userId,
+      body: 'Before leaving',
+      attachments: [{ assetId }],
     }),
   );
   try {
     await vi.waitUntil(() => checking);
-    const { result } = await team.welcomeAttachments({ messageId });
+    const result = await Effect.runPromise(
+      team.queries.welcomeAttachments({ messageId }),
+    );
     expect(result).toMatchObject({ success: [{ assetId, status: 'pending' }] });
     const removed = await Effect.runPromise(
-      api.executeSystemAggregateCommand(teamV1, {
-        aggregateId: teamId,
-        contractName: 'removeTeamMember',
-        payload: { userId },
-      }),
+      team.actors.system().removeTeamMember({ userId }),
     );
     expect(removed.result._tag).toBe('Success');
   } finally {
     release.resolve();
   }
   expect((await sent).result._tag).toBe('Success');
-  const { result } = await team.welcomeAttachments({ messageId });
+  const result = await Effect.runPromise(
+    team.queries.welcomeAttachments({ messageId }),
+  );
   expect(result).toMatchObject({ success: [{ assetId, status: 'ready' }] });
-  const denied = await team.findMemberAttachment({
-    userId,
-    assetId: 'mat_msg_departure-0',
-  });
-  expect(denied.result).toEqual({
+  const denied = await Effect.runPromise(
+    team.queries.findMemberAttachment({
+      userId,
+      assetId: 'mat_msg_departure-0',
+    }),
+  );
+  expect(denied).toEqual({
     _tag: 'Failure',
     failure: 'team-member-not-found',
   });
@@ -299,8 +372,6 @@ it('reports the failed welcome file after foreground continuations and retains t
   });
   vi.stubEnv('TEAM_RED_CLERK_USER_ID', 'user_alice');
   vi.stubEnv('TEAM_BLUE_CLERK_USER_ID', 'user_bob');
-  vi.stubEnv('ZEROSPIN_SYSTEM_URL', apiUrl);
-  vi.stubEnv('ZEROSPIN_SECRET_KEY', secretKey);
   // workerd provides the real fixture bucket. The two Node filesystem reads supply its sample files.
   vi.doMock('@zerospin/media-library/local', () => ({
     localMediaLibraryStorage: () => app.storage,
@@ -317,13 +388,15 @@ it('reports the failed welcome file after foreground continuations and retains t
     // oxlint-disable-next-line eslint/no-restricted-imports -- Run the actual CLI seed program in the workerd fixture.
     const { seeds } =
       await import('../../../../examples/team-chatroom/src/zerospin/seedTeams.ts');
-    await expect(Effect.runPromise(seeds(api))).rejects.toThrow(
+    await expect(Effect.runPromise(seeds(instance))).rejects.toThrow(
       'Welcome attachment is not ready: sample.png',
     );
-    const rows = await instance
-      .getAggregateApi(teamV1, 'red')
-      .welcomeAttachments({ messageId: 'msg_welcome' });
-    expect(rows.result).toEqual({
+    const rows = await Effect.runPromise(
+      instance
+        .getAggregateApi(teamV1, 'red')
+        .queries.welcomeAttachments({ messageId: 'msg_welcome' }),
+    );
+    expect(rows).toEqual({
       _tag: 'Success',
       success: [
         { assetId: 'sample.txt', status: 'ready' },
@@ -413,11 +486,10 @@ it.each([
 it('admits a WebSocket command and projects the verified member over the supplied sender', async () => {
   const aggregateId = 'actor-team';
   const membership = await Effect.runPromise(
-    api.executeSystemAggregateCommand(teamV1, {
-      aggregateId,
-      contractName: 'addTeamMember',
-      payload: { userId: 'user_alice' },
-    }),
+    instance
+      .getAggregateApi(teamV1, aggregateId)
+      .actors.system()
+      .addTeamMember({ userId: 'user_alice' }),
   );
   expect(membership.result._tag).toBe('Success');
   const access = await memberApi.authenticate({

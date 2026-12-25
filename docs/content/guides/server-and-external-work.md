@@ -10,34 +10,39 @@ Understand [command completion](/guides/write-commands) and [contracts](/handboo
 
 ## Execute administrative commands
 
-Use one exact owner release with the typed SystemApi:
+Keep the Instance secret on the backend. For a trusted provisioning command,
+choose the release and supply every required field in its System grant.
 
 ```ts
-const outcome =
-  yield *
-  api.executeServiceCommand(marketplaceServiceReleaseV1, {
-    contractName: 'createProduct',
-    payload: {
-      id: 'prd_one',
-      name: 'T-shirt',
-      description: 'Classic cotton tee',
-      price: 2000,
-    },
-  });
+import { makeSystemApi } from '@zerospin/sdk/server';
+
+const api = makeSystemApi({ url, secretKey });
+const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
+const outcome = yield* marketplace.actors.system().createProduct({
+  id: 'prd_one',
+  name: 'T-shirt',
+  description: 'Classic cotton tee',
+  price: 2000,
+});
+if (outcome.result._tag === 'Failure') return yield* Effect.fail(outcome.result.failure);
 ```
 
-Only names in `marketplaceServiceReleaseV1.actors.system.contracts` are eligible. The facade
-validates and freezes ID-less input before transport. AggregateChain or ServiceChain
-allocates each invocation's position and canonical ID inside its admission transaction.
-Re-executing the Effect creates another command, including after an ambiguous timeout.
-Inspect `outcome.result._tag`; business Failure is finalized outcome data and invocation
-failures use the Effect error channel. Authored programs must handle repeated business
-attempts; the facade adds no implicit retry or outcome cache. Aggregate execution uses
-`api.executeSystemAggregateCommand(release, { aggregateId, contractName, payload })`.
-The [SDK reference](/reference/sdk#administrative-owner-reads) shows server-only HTTP
-acquisition; Native acquisition uses the same typed facade. An ordinary contract
-can also have an explicit Actor grant. [Scheduled commands](/reference/sdk#agent-command-schedules)
-require Agent-only contracts and cannot be invoked through SystemApi.
+To act for a member, first authenticate the user in your application. Bind
+the Team ID separately and assert only the facts the Actor declares. In Team
+Chatroom the verified user ID supplies `senderUserId`.
+
+```ts
+const team = api.getAggregateApi(teamV1, teamId);
+const member = team.actors.member({ identity: { userId }, claims: {} });
+const sent = yield* member.sendMessage({ messageId, body, attachments });
+if (sent.result._tag === 'Failure') return yield* Effect.fail(sent.result.failure);
+const files = yield* team.queries.welcomeAttachments({ messageId });
+```
+
+Check each attachment’s status in the read result. Keep `messageId` stable
+if you need to repeat a send after losing the reply. See [direct command
+outcomes](/reference/sdk#trusted-direct-commands). [Scheduled commands](/reference/sdk#agent-command-schedules)
+require Agent-only contracts.
 
 ## Schedule a reminder
 

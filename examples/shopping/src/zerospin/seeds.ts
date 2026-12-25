@@ -82,14 +82,10 @@ const products = [
 /** Sequential create-only seeds stop at the first failure; prior successes stay committed. */
 export const seeds: sdk.ISeedProgram = api =>
   Effect.gen(function* () {
+    const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
+    const system = marketplace.actors.system();
     for (const payload of products) {
-      const outcome = yield* api.executeServiceCommand(
-        marketplaceServiceReleaseV1,
-        {
-          contractName: 'createProduct',
-          payload,
-        },
-      );
+      const outcome = yield* system.createProduct(payload);
       if (outcome.result._tag === 'Failure') {
         return yield* Effect.fail(outcome.result.failure);
       }

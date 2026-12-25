@@ -1,5 +1,5 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import type { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { DirectServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -13,7 +13,7 @@ export const executeDirectServiceCommand = Effect.fn(
 )(function* (props: {
   systemId: string;
   callerSignal?: AbortSignal | undefined;
-  command: typeof DirectSystemServiceCommandSchema.Type;
+  command: typeof DirectServiceCommandSchema.Type;
 }) {
   const { command, systemId, callerSignal } = props;
   const chain = yield* (yield* ServiceChains).getRepo({

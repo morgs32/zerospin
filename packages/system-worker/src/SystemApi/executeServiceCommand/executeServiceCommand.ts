@@ -1,8 +1,9 @@
-import { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { DirectServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import * as Schema from 'effect/Schema';
 
 import { executeDirectServiceCommand } from '../../executeDirectServiceCommand/executeDirectServiceCommand.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
+import { bindDirectPayload } from '../../ownerOperations/bindDirectPayload.js';
 import { Initialized } from '../Initialized.js';
 
 /** Schema-backed SystemApi.executeServiceCommand boundary; domain work starts after decoding. */
@@ -12,7 +13,7 @@ export const executeServiceCommand = rpcMethod({
     Schema.mutable(
       Schema.Tuple([
         Schema.Struct({
-          command: DirectSystemServiceCommandSchema,
+          command: DirectServiceCommandSchema,
         }),
       ]),
     ),
@@ -28,7 +29,7 @@ export const executeServiceCommand = rpcMethod({
     const { systemId, callerSignal } = yield* Initialized;
     return yield* executeDirectServiceCommand({
       systemId,
-      command,
+      command: { ...command, payload: yield* bindDirectPayload(command) },
       callerSignal,
     });
   },

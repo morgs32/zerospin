@@ -7,6 +7,8 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import { emptyObjectCheck } from '../utils/emptyObjectCheck.ts';
+
 // Every replayer must read the same instant regardless of its local time zone.
 const CommandDate = Schema.String.check(
   Schema.isPattern(/(?:Z|[+-]\d{2}:\d{2})$/),
@@ -27,5 +29,8 @@ export function makeCommandPayloadCodec(payload: IShape) {
           ),
         );
   });
-  return Schema.fromJsonString(Schema.Struct(fields));
+  const shape = Schema.Struct(fields);
+  return Schema.fromJsonString(
+    Object.keys(fields).length ? shape : shape.check(emptyObjectCheck),
+  );
 }

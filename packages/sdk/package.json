@@ -38,9 +38,9 @@
     },
     "./agent-rules": "./skills/zerospin-parallel-models/SKILL.md",
     "./server": {
-      "types": "./dist/server/createServerClient.d.ts",
-      "import": "./dist/server/createServerClient.js",
-      "default": "./dist/server/createServerClient.js"
+      "types": "./dist/server/index.d.ts",
+      "import": "./dist/server/index.js",
+      "default": "./dist/server/index.js"
     }
   },
   "scripts": {
