@@ -60,6 +60,7 @@ import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { serviceVersionRepoDbConfig } from '../../src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
+import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import {
   commitHostedCatalog,
@@ -2781,6 +2782,104 @@ function readColdStorage(_: unknown, { storage }: DurableObjectState) {
     markers: Array.from(storage.kv.list()),
   };
 }
+
+const invalidPosition = {
+  parentCommandId: 'cmd_parent',
+  operationIndex: -1,
+} as const;
+const assignment = {
+  parentCommandId: 'cmd_parent',
+  operationIndex: 0,
+  enqueueIndex: 1,
+  externalContractName: 'recordReservationWork',
+  externalContractVersion: 1,
+  payload: {},
+} as const;
+const invalidInvocation = {
+  _tag: 'Failure',
+  failure: { code: 'external-invocation-invalid' },
+};
+
+aggregateTest(
+  'rejects malformed requests before activating a cold AggregateVersionRepo',
+  async () => {
+    const repo = env.AGGREGATE_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateVersionRepoNameUtils.makeName({
+          systemId,
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          aggregateId: 'acc_cold',
+        }),
+      ),
+    );
+    await expect(async () => {
+      await repo.readReleaseApi('missing', undefined, 'finalized');
+    }).rejects.toThrow('Undeclared release read');
+    expect(
+      (await repo.inspectInvocation(invalidPosition)).result,
+    ).toMatchObject(invalidInvocation);
+    expect(
+      (await repo.enqueueInvocation({ ...assignment, parentAggregateIndex: 0 }))
+        .result,
+    ).toMatchObject(invalidInvocation);
+    const query = await runInDurableObject(repo, instance =>
+      instance.executeAggregateQuery({
+        modelName: '',
+        mode: 'many',
+        config: {},
+        models: {},
+      }),
+    );
+    expect(query.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-query-execution-failed' },
+    });
+    expect(await runInDurableObject(repo, readColdStorage)).toEqual(
+      emptyStorage,
+    );
+  },
+);
+
+serviceTest(
+  'rejects malformed requests before activating a cold ServiceVersionRepo',
+  async () => {
+    const repo = env.SERVICE_VERSION_REPO.getByName(
+      Effect.runSync(
+        serviceVersionRepoNameUtils.makeName({
+          systemId,
+          serviceName: 'reservations',
+          serviceVersion: 1,
+        }),
+      ),
+    );
+    await expect(async () => {
+      await repo.readReleaseApi('missing', undefined);
+    }).rejects.toThrow('Undeclared release read');
+    expect(
+      (await repo.enqueueInvocation({ ...assignment, parentServiceIndex: 0 }))
+        .result,
+    ).toMatchObject(invalidInvocation);
+    expect(
+      (await repo.inspectInvocation(invalidPosition)).result,
+    ).toMatchObject(invalidInvocation);
+    const query = await runInDurableObject(repo, instance =>
+      instance.executeServiceQuery({
+        modelName: 'undeclared',
+        mode: 'many',
+        config: {},
+        models: {},
+      }),
+    );
+    expect(query.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-query-execution-failed' },
+    });
+    expect(await runInDurableObject(repo, readColdStorage)).toEqual(
+      emptyStorage,
+    );
+  },
+);
 
 it('rejects malformed Aggregate requests before activating a cold Chain', async () => {
   const catalog = exports.SystemRepo.getByName('system');

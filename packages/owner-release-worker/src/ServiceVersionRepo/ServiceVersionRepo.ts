@@ -72,6 +72,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
 
 import {
@@ -154,6 +155,7 @@ export class ServiceVersionRepo
   }
 
   readonly #invocations = makeInvocationRunner({
+    activate: this.activate,
     db: this.db,
     recoveryRegistry: this.recoveryRegistry,
     background: promise => this.ctx.waitUntil(promise),
@@ -179,14 +181,12 @@ export class ServiceVersionRepo
   }
 
   async inspectInvocation(position: IExternalOperationPosition) {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.inspectInvocation(position).pipe(makeWorkerRpcEnvelope),
     );
   }
 
   async enqueueInvocation(input: typeof ServiceInvocation.Type) {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.enqueueInvocation(input).pipe(makeWorkerRpcEnvelope),
     );
@@ -510,30 +510,40 @@ export class ServiceVersionRepo
   }
 
   async readReleaseApi(method: string, input: unknown) {
-    await this.activate();
-    return readReleaseApi(
-      {
-        pinnedReads: this.#pinnedReads,
-        release: this.#getRelease(),
-        db: this.db,
-        storage: this.ctx.storage,
-      },
-      method,
+    return readReleaseApi({
+      name: method,
       input,
-    );
+      activate: this.activate,
+      pinnedReads: this.#pinnedReads,
+      release: this.#getRelease(),
+      db: this.db,
+      storage: this.ctx.storage,
+    });
   }
 
   /** Read the declared models from this version's current committed materialization. */
   async executeServiceQuery(
     query: IReadQuery,
   ): ReturnType<IServiceVersionRepo['executeServiceQuery']> {
+    const prepared = prepareReleaseQuery({
+      input: query,
+      models: this.#getRelease().models,
+      code: 'service-query-execution-failed',
+    });
+    if (prepared._tag === 'Failure') {
+      return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        Effect.fail(prepared.failure).pipe(
+          Effect.withSpan('ServiceVersionRepo.executeServiceQuery'),
+          makeWorkerRpcEnvelope,
+        ),
+      );
+    }
     await this.activate();
     return this.#pinnedReads.run('executeServiceQuery', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         executeServiceQuery({
-          query,
+          query: prepared.success,
           db: this.db,
-          key: this.key,
           execution: this.#execution,
         }).pipe(effect => makeWorkerRpcEnvelope(effect)),
       ),

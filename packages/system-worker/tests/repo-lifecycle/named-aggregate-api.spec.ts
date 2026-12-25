@@ -190,6 +190,7 @@ const membership = Effect.gen(function* () {
     },
   });
   const props = {
+    activate: vi.fn(() => Promise.resolve()),
     pinnedReads,
     db,
     release: organization,
@@ -200,11 +201,12 @@ const membership = Effect.gen(function* () {
   };
   const read = vi.fn<IAggregateVersionRepo['readReleaseApi']>(
     (method, input, freshness) =>
-      readReleaseApi(
-        { ...props, catchup: freshness === 'finalized' ? catchup : undefined },
-        method,
+      readReleaseApi({
+        ...props,
+        name: method,
         input,
-      ),
+        catchup: freshness === 'finalized' ? catchup : undefined,
+      }),
   );
   getByName.mockReturnValue({ readReleaseApi: read });
   const api = bindAggregateApiReads(
@@ -270,7 +272,11 @@ describe('Named Aggregate reads', () => {
         // Only the named read catches up the active materialization.
         expect(
           yield* Effect.promise(() =>
-            readReleaseApi(props, 'isMember', { userId: 'bob' }),
+            readReleaseApi({
+              ...props,
+              name: 'isMember',
+              input: { userId: 'bob' },
+            }),
           ),
         ).toEqual({
           result: { _tag: 'Success', success: true },
@@ -295,15 +301,20 @@ describe('Named Aggregate reads', () => {
   );
 
   it.effect(
-    'rejects malformed input before pinning or reading the Aggregate',
+    'rejects malformed input before activating, pinning or reading the Aggregate',
     () =>
       Effect.gen(function* () {
         const { props, isMember } = yield* membership;
         yield* Effect.promise(() =>
           expect(
-            readReleaseApi(props, 'isMember', { userId: 0 }),
+            readReleaseApi({
+              ...props,
+              name: 'isMember',
+              input: { userId: 0 },
+            }),
           ).rejects.toThrow(/userId/),
         );
+        expect(props.activate).not.toHaveBeenCalled();
         expect(registerReleaseUse).not.toHaveBeenCalled();
         expect(isMember).not.toHaveBeenCalled();
       }),
