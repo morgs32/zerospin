@@ -1,36 +1,15 @@
-import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
-import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
-import { primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { requestAggregateExternalProbe } from './aggregateExternalProbeControls.ts';
-
-export const recordVersionedAggregateProbe = makeContract({
-  definition: defineAggregateContract('recordVersionedAggregateProbe'),
-  version: 1,
-  payload: {
-    reservationId: primitives.id({ abbreviation: 'rsv' }),
-    observation: primitives.text(),
-  },
-});
-
-export const probeAggregateReservationWorkDefinitionV2 =
-  defineAggregateExternalContract({
-    name: 'probeAggregateReservationWork',
-    version: 2,
-    payload: {
-      reservationId: primitives.id({ abbreviation: 'rsv' }),
-    },
-    response: Schema.Unknown,
-  });
+import { probeAggregateReservationWorkDefinitionV2 } from './probeAggregateReservationWorkDefinitionV2.ts';
+import { recordVersionedAggregateProbeV1 } from './recordVersionedAggregateProbeV1.ts';
 
 export const probeAggregateReservationWorkV2 = makeExternalContract({
   definition: probeAggregateReservationWorkDefinitionV2,
   request: ({ payload }) => requestAggregateExternalProbe(2, payload),
   onSuccess: {
-    contract: recordVersionedAggregateProbe,
+    contract: recordVersionedAggregateProbeV1,
     payload: ({ payload, response }) => {
       const observation = Schema.decodeUnknownSync(
         Schema.Struct({ providerVersion: Schema.Number }),
@@ -42,7 +21,7 @@ export const probeAggregateReservationWorkV2 = makeExternalContract({
     },
   },
   onFailure: {
-    contract: recordVersionedAggregateProbe,
+    contract: recordVersionedAggregateProbeV1,
     payload: ({ payload, failure }) => ({
       reservationId: payload.reservationId,
       observation: failure.code,

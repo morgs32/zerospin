@@ -208,7 +208,8 @@ imports only the [pure external definition](https://github.com/morgs32/zerospin/
 which owns name, version, payload, response codec and the exact emission descriptor.
 The backend [O implementation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts)
 consumes that same definition and supplies the provider request and two branches.
-Each branch defines an ordinary contract and a synchronous function that returns its payload.
+Both branches use the same [ordinary continuation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts).
+Each branch maps its response or failure to the continuation payload synchronously.
 The owner release resolves exact definition identity before preparing work.
 The recording accepts payload alone; aggregate identity and release come from
 originating execution. Completed games record no O request. An escaping failure

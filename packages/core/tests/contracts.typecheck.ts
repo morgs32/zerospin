@@ -68,10 +68,8 @@ import { assert, type Equals } from 'tsafe';
 import { userAggregateReleaseV1 } from '../../../examples/shopping/src/zerospin/aggregates/user/userAggregateReleaseV1.ts';
 import { type catalogSessionDefinition } from '../../../examples/shopping/src/zerospin/catalogSessionDefinition.ts';
 import { type promotionSessionDefinition } from '../../../examples/shopping/src/zerospin/promotionSessionDefinition.ts';
-import {
-  applyComputerMove,
-  playExternalOMove,
-} from '../../../examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts';
+import { applyComputerMoveV1 } from '../../../examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts';
+import { playExternalOMoveV1 } from '../../../examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts';
 import { aggregateRelease } from '../../../examples/tic-tac-toe/src/gameAggregateReleaseV1.ts';
 import { game } from '../../../examples/tic-tac-toe/src/gameV1.ts';
 
@@ -538,7 +536,7 @@ export function acceptedExternalContractExamples() {
   const nextDefinition = defineAggregateExternalContract({
     name: 'playExternalOMove',
     version: 2,
-    payload: { ...playExternalOMove.payload, reason: primitives.text() },
+    payload: { ...playExternalOMoveV1.payload, reason: primitives.text() },
     response: Schema.Struct({ square: Schema.Int }),
   });
   const next = makeExternalContract({
@@ -548,7 +546,7 @@ export function acceptedExternalContractExamples() {
       return Effect.succeed({ square: 4 });
     },
     onSuccess: {
-      contract: applyComputerMove,
+      contract: applyComputerMoveV1,
       payload: input => {
         assert<Equals<keyof typeof input, 'payload' | 'response'>>();
         assert<Equals<typeof input.response.square, number>>();
@@ -561,7 +559,7 @@ export function acceptedExternalContractExamples() {
       },
     },
     onFailure: {
-      contract: applyComputerMove,
+      contract: applyComputerMoveV1,
       payload: input => {
         assert<Equals<keyof typeof input, 'payload' | 'failure'>>();
         assert<Equals<typeof input.failure.code, 'external-request-failed'>>();
@@ -584,7 +582,7 @@ export function acceptedExternalContractExamples() {
 }
 
 export function rejectedExternalContractExamples() {
-  const move = playExternalOMove.external;
+  const move = playExternalOMoveV1.external;
   const receipt = sendExternalReceiptV1.external;
   makeExternalContract({
     ...move,
@@ -987,7 +985,7 @@ export function commandOperationExamples() {
     operations: {
       aggregateCommand,
       serviceCommand,
-      external: playExternalOMove.external.definition.externalOperation,
+      external: playExternalOMoveV1.external.definition.externalOperation,
     },
   });
   makeContract({

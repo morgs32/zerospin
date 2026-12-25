@@ -71,7 +71,7 @@ the originating aggregate instance and release. `playExternalOMove` consumes tha
 definition, requests a square through backend `ChooseComputerMove`, and checks the
 response through the definition's `Schema.Int` codec.
 
-The continuation checks the retained board and the current authoritative game before applying O. If the move no longer fits, it fails as `invalid-move`. The external response is data for that check, not permission to bypass it.
+The [`applyComputerMove` continuation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts) checks the retained board and the current authoritative game before applying O. If the move no longer fits, it fails as `invalid-move`. The external response is data for that check, not permission to bypass it.
 
 Read the complete [ordinary X move](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playXV1.ts) and [external O move](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playExternalOMoveV1.ts). The browser stage result for X does not mean O has finished, and O's work can continue with the tab closed.
 
