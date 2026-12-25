@@ -66,7 +66,7 @@ export default defineConfig(props => {
               'examples/tic-tac-toe/tests/*.spec.ts',
               'examples/username/tests/*.spec.ts',
               'packages/core/tests/*.spec.ts',
-              'packages/error/tests/*.spec.ts',
+              'examples/error-contracts/tests/*.spec.ts',
               'packages/browser/tests/*.spec.ts',
               'packages/native/tests/*.spec.ts',
               'packages/media-library/tests/*.spec.ts',

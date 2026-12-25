@@ -16,7 +16,7 @@ it('reports both module URLs when a browser loads distinct error constructors', 
   expect(report).not.toHaveBeenCalled();
 
   // The source module and the built package evaluate the class at distinct URLs.
-  const second = await import('../src/ScopedError.ts');
+  const second = await import('../../../packages/error/src/ScopedError.ts');
   expect(second.ZerospinError).not.toBe(first.ZerospinError);
   expect(report).toHaveBeenCalledExactlyOnceWith(
     expect.stringContaining(
@@ -27,7 +27,10 @@ it('reports both module URLs when a browser loads distinct error constructors', 
         'ScopedError.js',
         import.meta.resolve('@zerospin/error'),
       ).href,
-      currentModuleUrl: new URL('../src/ScopedError.ts', import.meta.url).href,
+      currentModuleUrl: new URL(
+        '../../../packages/error/src/ScopedError.ts',
+        import.meta.url,
+      ).href,
     },
   );
 });

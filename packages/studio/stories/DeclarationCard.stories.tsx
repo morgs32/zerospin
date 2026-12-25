@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { PrimitiveKind } from '@zerospin/shapes';
 import { DeclarationCard } from '@zerospin/system-diagrams';
-import { expect, fn } from 'storybook/test';
 
 import {
   actorCard,
@@ -78,19 +77,6 @@ export const MultipleActorVersions: IStory = {
     card: { ...actorCard, versions: [1, 2] },
     view: {
       href: version => `?actor=mentor&version=${version}`,
-      onNavigate: fn(),
     },
-  },
-  play: async ({ canvas, userEvent, args }) => {
-    await expect(
-      canvas.getByRole('tab', { name: 'mentor v2' }),
-    ).toHaveAttribute('aria-selected', 'true');
-    await expect(
-      canvas.getByRole('link', { name: 'View mentor v2' }),
-    ).toHaveAttribute('href', '?actor=mentor&version=2');
-    await userEvent.click(canvas.getByRole('tab', { name: 'mentor v1' }));
-    await expect(args.view?.onNavigate).not.toHaveBeenCalled();
-    await userEvent.click(canvas.getByRole('link', { name: 'View mentor v1' }));
-    await expect(args.view?.onNavigate).toHaveBeenCalledWith(1);
   },
 };

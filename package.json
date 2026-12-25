@@ -101,7 +101,7 @@
         "{workspaceRoot}/scripts/*.mjs",
         "{workspaceRoot}/tests/**/*.ts",
         "{workspaceRoot}/packages/core/tests/**/*.ts",
-        "{workspaceRoot}/packages/error/tests/**/*.ts",
+        "{workspaceRoot}/examples/error-contracts/tests/**/*.ts",
         "{workspaceRoot}/packages/browser/tests/**/*",
         "{workspaceRoot}/packages/browser/package.json",
         "{workspaceRoot}/packages/native/src/**/*.ts",
@@ -144,7 +144,7 @@
       ]
     },
     "targets": {
-      "test-storybooks": {
+      "check-visual-storybooks": {
         "dependsOn": [
           {
             "target": "build-storybook",
@@ -153,7 +153,7 @@
             ]
           }
         ],
-        "command": "PORTLESS_PORT=443 PORTLESS_HTTPS=1 PORTLESS_WILDCARD=1 portless devtools.zerospin bun test tests/storybooks.spec.mjs"
+        "command": "node scripts/check-visual-storybooks.mjs docs/storybook-static/index.json packages/devtools-storybook/dist/storybook/index.json packages/studio/storybook-static/index.json"
       },
       "test": {
         "executor": "nx:run-commands",

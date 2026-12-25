@@ -1,7 +1,6 @@
 import { useState } from 'react';
 
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import { fn } from 'storybook/test';
 
 import { Dropdown } from './Dropdown';
 
@@ -27,10 +26,10 @@ const meta = {
   args: {
     label: 'Add+',
     items: [
-      { id: 'claude', label: 'Claude', onClick: fn() },
-      { id: 'cursor', label: 'Cursor', onClick: fn() },
-      { id: 'opencode', label: 'OpenCode', onClick: fn() },
-      { id: 'url', label: 'URL', onClick: fn() },
+      { id: 'claude', label: 'Claude', onClick: () => {} },
+      { id: 'cursor', label: 'Cursor', onClick: () => {} },
+      { id: 'opencode', label: 'OpenCode', onClick: () => {} },
+      { id: 'url', label: 'URL', onClick: () => {} },
     ],
   },
 } satisfies Meta<typeof Dropdown>;
@@ -73,7 +72,6 @@ export const Interactive: IStory = {
           items={args.items.map(item => ({
             ...item,
             onClick: () => {
-              item.onClick();
               setAction(previous => ({
                 label: item.label,
                 count: previous.count + 1,

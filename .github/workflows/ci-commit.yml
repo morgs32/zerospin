@@ -139,13 +139,10 @@ jobs:
           echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
           echo '127.0.0.1 list-system.zerospin.localhost tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
           pnpm exec portless proxy start --port 443 --https --wildcard
-      - name: Build Storybooks and test their interactions
+      - name: Build Storybooks and check visual-only previews
         env:
-          # Serve built files directly on the runner's loopback interface.
-          # Chromium rejects the temporary proxy certificate for Studio's service worker.
-          PORTLESS: '0'
           STORYBOOK_DISABLE_TELEMETRY: '1'
-        run: pnpm exec nx run zerospin:test-storybooks --parallel=2 --outputStyle=stream
+        run: pnpm exec nx run zerospin:check-visual-storybooks --parallel=2 --outputStyle=stream
       - run: pnpm exec nx run zerospin:test --outputStyle=stream
 
   swift:

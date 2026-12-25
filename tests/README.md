@@ -13,12 +13,12 @@ The full command runs Vitest in Node, jsdom and Workerd, then List System’s
 tagged Storybook stories, the SharedWorker host checks and two-tab Standalone
 sync. Bun.WebView drives headless Chromium. A failed check fails the full run.
 
-CI also runs `pnpm nx run zerospin:test-storybooks --parallel=2`. Nx builds every
-project with a `build-storybook` task. The [interaction suite](storybooks.spec.mjs)
-opens each Devtools and Studio story tagged `play-fn` in a fresh Chromium view.
-GitHub serves the static files on the runner’s loopback interface. Locally,
-stop the Devtools development server first so its Portless address is free.
-List System runs its tagged stories separately in the full test command.
+CI also runs `pnpm nx run zerospin:check-visual-storybooks --parallel=2`. Nx builds
+all configured static Storybooks and checks the Docs, Devtools and Studio story
+indexes for interaction callbacks. The same command runs locally. Keep ordinary
+manual interaction and use props or fixtures to give visual stories distinct
+states. List System runs its tagged interactions separately in the full test
+command.
 
 | Owner                                                              | Runtime coverage                                                                                                                                           |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -215,8 +215,12 @@ pnpm nx run zerospin:test -- --project node examples/shopping/tests/system.spec.
 Arguments after `--` select a focused Vitest run. Nx still typechecks the
 complete test program. Use the individual commands above for browser tests.
 
-Keep application behavior tests with their app and framework tests with their
-owning package, outside production `src` directories. Node Effect tests use explicit `describe` blocks and `it.effect` from
+Keep application behavior tests with their app. Put framework tests in a
+runnable example that owns the scenario, with its fixture and fault controls.
+New headless examples can cover technical guarantees without a UI. The public
+SDK harness stays in its package; apps may use it to exercise their own rules.
+
+Node Effect tests use explicit `describe` blocks and `it.effect` from
 `@effect/vitest`, which supplies each test's Scope and `TestClock`. Workers tests
 use Vitest with the Cloudflare plugin, real production classes and SQLite
 Durable Object bindings. Use `runInDurableObject` for inline Drizzle inspection,
@@ -229,7 +233,7 @@ Error-package tests verify schema-backed framework error construction, public
 codecs, typed diagnostic narrowing, and scoped error preservation. Browser-package
 tests verify provider deadlines, pending-call lifetime, backend timeout and
 connection attribution, and typed worker-RPC error round trips. Run these focused
-scenarios with `pnpm nx run zerospin:test -- packages/error/tests packages/browser/tests`.
+scenarios with `pnpm nx run zerospin:test -- examples/error-contracts/tests packages/browser/tests`.
 
 The Node and Workers checks require no dev server, browser session or sign-in. Workers tests
 exercise admission, execution commit, dispatch acknowledgement, retained
