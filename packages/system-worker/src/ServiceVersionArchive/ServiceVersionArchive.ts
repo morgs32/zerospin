@@ -22,12 +22,12 @@ import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
 } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
+
 import {
   decodeServiceHistoryCommand,
   readServiceCommandPage,
-} from '../ServiceVersionChain/readServiceCommandPage.js';
-import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
-
+} from './readServiceCommandPage.js';
 import { serviceVersionArchiveDbConfig } from './serviceVersionArchiveDbConfig.js';
 import { serviceVersionArchiveName } from './serviceVersionArchiveName.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
@@ -124,15 +124,8 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
                   )
                   .get();
                 if (stored !== undefined) {
-                  if (
-                    !isEqual(
-                      decodeServiceHistoryCommand(
-                        serviceVersionArchiveDbConfig,
-                        stored,
-                      ),
-                      command,
-                    )
-                  ) {
+                  const retained = decodeServiceHistoryCommand(stored);
+                  if (!isEqual(retained, command)) {
                     throw makeZerospinError(
                       'service-evaluated-command-mismatch',
                     );
@@ -194,9 +187,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
           .from(this.schema.commands)
           .where(eq(this.schema.commands.serviceIndex, serviceIndex))
           .get();
-        return row === undefined
-          ? null
-          : decodeServiceHistoryCommand(serviceVersionArchiveDbConfig, row);
+        return row === undefined ? null : decodeServiceHistoryCommand(row);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -232,19 +223,25 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
           }),
         );
         yield* Effect.promise(this.activate);
-        const lastIndex = this.#readTip();
-        return {
-          rows: readServiceCommandPage({
-            db: this.db,
-            dbConfig: serviceVersionArchiveDbConfig,
-            afterIndex: Math.max(
-              page.afterIndex,
-              this.key.firstServiceIndex - 1,
-            ),
-            maxIndex: Math.min(lastIndex, page.maxIndex ?? lastIndex),
-          }).map(entry => entry.row),
-          lastIndex,
-        };
+        const tip = this.#readTip();
+        const lastIndex = Math.min(tip, page.maxIndex ?? tip);
+        const rows = yield* Effect.try({
+          try: () =>
+            readServiceCommandPage({
+              db: this.db,
+              afterIndex: Math.max(
+                page.afterIndex,
+                this.key.firstServiceIndex - 1,
+              ),
+              maxIndex: lastIndex,
+            }),
+          catch: error =>
+            ensureZerospinError({
+              code: 'service-version-archive-read-failed',
+              error,
+            }),
+        });
+        return { rows, lastIndex };
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

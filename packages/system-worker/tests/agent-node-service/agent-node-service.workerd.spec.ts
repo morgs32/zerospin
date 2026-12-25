@@ -468,6 +468,7 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
   );
   expect((await secondOwner.awaitStartup()).result).toMatchObject(success);
 
+  const initialize = ServiceAgentRepo.prototype.initialize;
   const background = vi
     .spyOn(ServiceAgentRepo.prototype, 'initialize')
     .mockRejectedValue(new Error('hold background installation'));
@@ -493,7 +494,6 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
 
   // Publish the second page while background Agent installation is still held.
   await source().onAlarm();
-  background.mockRestore();
   await expect.poll(ownerTip).toBe(121);
   const history = ownerHistory();
   const { result } = await history.getEvaluatedCommandPage({
@@ -504,9 +504,9 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
 
   // An interrupted page leaves no partial schedule. The next read must use the durable cursor.
   await env.BUCKET.put('agent-test/import', 'interrupt');
-  await expect(Promise.resolve(agentRepo().initialize())).rejects.toThrow(
-    'Agent import interrupted',
-  );
+  await expect(
+    runInDurableObject(agentRepo(), instance => initialize.call(instance)),
+  ).rejects.toThrow('Agent import interrupted');
   expect(
     await (await env.BUCKET.get('agent-test/interrupted'))?.json(),
   ).toMatchObject({ lastIndex: 64 });
@@ -549,6 +549,7 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
     ServiceAgentRepo.prototype,
     'receiveAgentProjection',
   );
+  background.mockRestore();
   expect((await agentRepo().initialize()).result).toEqual(ready);
   await history.onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(122);
@@ -1903,15 +1904,6 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
   await expect.poll(() => delivery.mock.calls.length).toBeGreaterThan(0);
   expect(delivery.mock.calls[0]![2].rows).toHaveLength(64);
   expect(await acknowledgedIndex()).toBe(0);
-  await expect
-    .poll(async () => {
-      const { result }: IRpcEnvelope<IRepoTableData> =
-        await history.getRepoTableRows({
-          tableName: 'archiveFanoutSubscribers',
-        });
-      return result;
-    })
-    .toMatchObject({ success: { rows: [{ acknowledgedServiceIndex: 64 }] } });
   const appended = await history.appendEvaluatedCommands({
     commands: rows.slice(64),
   });

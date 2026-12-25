@@ -6,34 +6,28 @@ import * as Effect from 'effect/Effect';
 import {
   decodeServiceEvaluatedCommandRow,
   type IEvaluatedServiceCommand,
-} from './evaluatedServiceCommand.js';
-import type { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
+} from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
-type IServiceHistoryDbConfig = {
-  schema: Pick<typeof serviceVersionChainDbConfig.schema, 'commands'>;
-  tables: Pick<typeof serviceVersionChainDbConfig.tables, 'commands'>;
-};
+import { serviceVersionArchiveDbConfig } from './serviceVersionArchiveDbConfig.js';
 
 export const decodeServiceHistoryCommand = (
-  dbConfig: IServiceHistoryDbConfig,
-  row: typeof serviceVersionChainDbConfig.schema.commands.$inferSelect,
+  row: typeof serviceVersionArchiveDbConfig.schema.commands.$inferSelect,
 ) =>
   Effect.runSync(
-    dbConfig.tables.commands
+    serviceVersionArchiveDbConfig.tables.commands
       .decodeRow(row)
       .pipe(Effect.flatMap(decodeServiceEvaluatedCommandRow)),
   );
 
 /** Bound encoded pages before loading the next row, allowing one larger valid command. */
 export function readServiceCommandPage(props: {
-  db: IDb;
-  dbConfig: IServiceHistoryDbConfig;
+  db: IDb<typeof serviceVersionArchiveDbConfig>;
   afterIndex: number;
   maxIndex: number;
 }) {
-  const { db, dbConfig, maxIndex } = props;
-  const { commands } = dbConfig.schema;
-  const rows: { index: number; row: IEvaluatedServiceCommand }[] = [];
+  const { db, maxIndex } = props;
+  const { commands } = serviceVersionArchiveDbConfig.schema;
+  const rows: IEvaluatedServiceCommand[] = [];
   let afterIndex = props.afterIndex;
   let bytes = 0;
   while (rows.length < 64 && afterIndex < maxIndex) {
@@ -52,10 +46,10 @@ export function readServiceCommandPage(props: {
     if (stored === undefined || stored.serviceIndex !== afterIndex + 1) {
       throw makeZerospinError('service-version-archive-history-missing');
     }
-    const row = decodeServiceHistoryCommand(dbConfig, stored);
+    const row = decodeServiceHistoryCommand(stored);
     const rowBytes = new TextEncoder().encode(JSON.stringify(row)).byteLength;
     if (rows.length > 0 && bytes + rowBytes > 1_048_576) break;
-    rows.push({ index: row.serviceIndex, row });
+    rows.push(row);
     afterIndex = row.serviceIndex;
     bytes += rowBytes;
   }

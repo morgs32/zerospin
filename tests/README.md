@@ -13,6 +13,11 @@ The full command runs Vitest in Node, jsdom and Workerd, then List System’s
 tagged Storybook stories, the SharedWorker host checks and two-tab Standalone
 sync. Bun.WebView drives headless Chromium. A failed check fails the full run.
 
+CI runs `pnpm nx run zerospin:test:types` once in the checks job. Four runners
+split Vitest by file with `pnpm nx run zerospin:test:vitest -- --shard=1/4`
+through `--shard=4/4`. The browser job runs `pnpm nx run zerospin:test:browser`
+for List System stories, SharedWorker checks and Standalone sync.
+
 CI also runs `pnpm nx run zerospin:check-visual-storybooks --parallel=2`. Nx builds
 all configured static Storybooks and checks the Docs, Devtools and Studio story
 indexes for interaction callbacks. The same command runs locally. Keep ordinary

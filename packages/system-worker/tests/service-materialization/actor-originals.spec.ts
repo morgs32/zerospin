@@ -26,9 +26,7 @@ import { readReplayCommandsPage } from '../../src/ServiceChain/readReplayCommand
 import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
 import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
 import { advanceDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
-import { appendEvaluatedCommandsTx } from '../../src/ServiceVersionChain/appendEvaluatedCommandsTx.ts';
-import { readServiceCommandPage } from '../../src/ServiceVersionChain/readServiceCommandPage.ts';
-import { serviceVersionChainDbConfig } from '../../src/ServiceVersionChain/serviceVersionChainDbConfig.ts';
+import type { IEvaluatedServiceCommand } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { directory } from '../declarations/aggregates/directoryV1.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
@@ -276,10 +274,7 @@ describe('Service original execution', () => {
 
         // V2 keeps the private selection and admits readers in its new guard.
         // V3 keeps the executable but no longer grants it to this Actor.
-        const provisionHistory = makeProvisionedInMemorySqljsDb({
-          dbConfig: serviceVersionChainDbConfig,
-        });
-        let history: Effect.Success<typeof provisionHistory> | undefined;
+        let history: readonly IEvaluatedServiceCommand[] = [];
         Object.assign(env, {
           SERVICE_VERSION_CHAIN: {
             getByName: () => ({
@@ -291,14 +286,8 @@ describe('Service original execution', () => {
                 result: {
                   _tag: 'Success',
                   success:
-                    history === undefined
-                      ? null
-                      : readServiceCommandPage({
-                          db: history,
-                          dbConfig: serviceVersionChainDbConfig,
-                          afterIndex: serviceIndex - 1,
-                          maxIndex: serviceIndex,
-                        })[0]!.row,
+                    history.find(row => row.serviceIndex === serviceIndex) ??
+                    null,
                 },
                 telemetry: emptyTelemetryBatch(),
               }),
@@ -412,11 +401,7 @@ describe('Service original execution', () => {
 
           // Reconstruct from this release's distinct output in a fresh database.
           const restored = yield* provisionRelease;
-          history = yield* provisionHistory;
-          yield* appendEvaluatedCommandsTx(history, {
-            serviceRelease,
-            commands: evaluated,
-          });
+          history = evaluated;
           for (const { row } of rows) {
             yield* replayCommand({ ...replay, db: restored, command: row });
             expect(
@@ -428,7 +413,7 @@ describe('Service original execution', () => {
               }),
             ).toEqual(evaluated[row.serviceIndex - 1]);
           }
-          history = undefined;
+          history = [];
           expect(readServiceMaterializationHead(restored)).toEqual(
             materialized,
           );
@@ -488,11 +473,7 @@ describe('Service original execution', () => {
         ]);
 
         // Recover each result after the release outbox has handed off its last copy.
-        history = yield* provisionHistory;
-        yield* appendEvaluatedCommandsTx(history, {
-          serviceRelease: reservations,
-          commands: [denied, refused, committed],
-        });
+        history = [denied, refused, committed];
         db.delete(
           serviceVersionRepoDbConfig.schema.serviceVersionChainOutbox,
         ).run();
