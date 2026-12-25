@@ -24,8 +24,7 @@ Each contract release owns complete singular portable facts: payload,
 failures, result, read models, operations and external response codecs and declared read dependencies.
 Aggregate, Service and Agent Release factories retain native declarations.
 `makeSystemSpec` compiles their detached portable metadata after System validation
-and contract-lineage finalization. Public session locks still contain
-only their selected-version facts.
+and contract-lineage finalization. Session locks carry owner and Actor versions, selected declarations, identity shape and protected field bindings.
 
 Finish every upgrade before `makeSystem`. Successful composition finalizes the
 entire participating `previous`/`next` graph; extending any of those shared nodes
@@ -104,10 +103,7 @@ export const describeNoteV1 = makeContract({
 `describeNoteV2.ts`:
 
 ```ts
-import {
-  primitives,
-  upgradeContract,
-} from '@zerospin/sdk/browser';
+import { primitives, upgradeContract } from '@zerospin/sdk/browser';
 import { Effect } from 'effect';
 
 import { describeNoteV1 } from './describeNoteV1';
@@ -158,15 +154,9 @@ operations remain bound to exact owner versions.
 rechecks inherited or replaced indexes. Removing an indexed attribute requires
 fixing that index. Rebind operation definitions to the new model and upgrade
 contracts when their mutation or projected read requirements change. Then update
-actor query databases, `models` declarations and selections. Actor
-`db.models` and selections use the exact canonical owner objects;
-limited `exposedModels` retain canonical identity, version and field codecs.
-Aggregate and Service Actors both declare `models`; session `models`
-must agree with the selected actor's exposed declarations, and
-session contracts with its supported public versions.
+Actor databases and selections. Both families select canonical rows through `db`. A Session chooses from `session.exposedModels` and the active grants that fit those models.
 
-An actor update cannot delete a selection or contract by passing `{}`. It merges
-those maps; service actors also merge guards. To revoke a capability, pass `null` at its key in `upgradeActor` and adopt the resulting Actor through `upgradeAggregate` or `upgradeService`. Each owner upgrade names either `branchFrom` or `rebuildFrom`. The canonical contract remains until explicitly removed from the owner.
+In `upgradeActor`, omitted entries survive. Deprecate a grant with `deprecated: { contracts: { sendMessage: sendMessageV2 } }`. This withdraws it from active use while preserving its guard and selections for replay. In a subsequent Actor version, remove it with `deprecated: { contracts: { sendMessage: null } }`. Adopt the new Actor through `upgradeAggregate` or `upgradeService`, naming one predecessor with `branchFrom` or `rebuildFrom`. The owner retains its executable contract.
 Owner and actor versions used by a live session are fixed; initialize a new
 instance for changed bindings using the application's session-lifetime owner.
 
@@ -243,9 +233,7 @@ payload adapters cannot repair an incompatible SQL schema. Do not compensate
 for a missing upgrade edge by resetting storage or removing its historical
 release; restore the required declaration support and verify the retained graph.
 
-Apply the application's governing storage policy. Zerospin's pre-release policy
-requires empty affected storage for changed fixed schemas; this is not a blanket
-instruction to erase application data for every declaration edit. Inventory the
+Apply the application's governing storage policy. Connected browser Nodes apply ordered SQL under the Node lease and preserve original submissions and producer progress. Block the upgrade if the new reader cannot honor an outstanding prerequisite. Incompatible backend and Native layouts require empty affected storage. Inventory the
 affected stores and obtain the required reset authorization before destructive
 work. Do not manufacture fallback decoders or row translations to bypass a
 cutover. Existing application checks should establish the intended fresh-state

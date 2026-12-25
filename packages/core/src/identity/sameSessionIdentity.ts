@@ -1,5 +1,4 @@
 import { makeZerospinError } from '@zerospin/error';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 type IClaims = Readonly<Record<string, unknown>>;
@@ -22,22 +21,9 @@ export function canonicalSessionIdentity(value: unknown): string {
     .join(',')}}`;
 }
 
-const SessionIdentity = Schema.Record(Schema.String, Schema.Json);
-
-/** V1 always supplies userId and may use any extra application claim names. */
-export function isIdentitySession(claims: IClaims): boolean {
-  return (
-    claims.userId === undefined &&
-    claims.identityBindings !== undefined &&
-    Schema.is(SessionIdentity)(claims.identity)
-  );
-}
-
 /** Only stable verified fields own a producer. Claims and expiry are checked afresh. */
 export function sessionIdentity(claims: IClaims): IClaims {
-  return isIdentitySession(claims)
-    ? { aggregateId: claims.aggregateId, identity: claims.identity }
-    : claims;
+  return { aggregateId: claims.aggregateId, identity: claims.identity };
 }
 
 export function sameSessionIdentity(left: IClaims, right: IClaims): boolean {

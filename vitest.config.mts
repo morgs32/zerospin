@@ -64,6 +64,7 @@ export default defineConfig(props => {
               'examples/shopping/tests/*.spec.ts',
               'examples/team-chatroom/tests/*.spec.ts',
               'examples/tic-tac-toe/tests/*.spec.ts',
+              'examples/username/tests/*.spec.ts',
               'packages/core/tests/*.spec.ts',
               'packages/error/tests/*.spec.ts',
               'packages/browser/tests/*.spec.ts',

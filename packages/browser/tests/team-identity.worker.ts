@@ -83,9 +83,9 @@ class TeamGateway extends RpcTarget {
     return this;
   }
 
-  openSession(request: { expectedUserId?: string }) {
+  openSession(request: object) {
     this.observation.record({ type: 'session-opened' });
-    if (request.expectedUserId !== undefined) {
+    if ('expectedUserId' in request) {
       throw new Error('The local account cannot select the authenticated user');
     }
     return this;

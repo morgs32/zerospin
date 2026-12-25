@@ -107,20 +107,26 @@ const aggregate = {
   aggregateName: 'publication',
   aggregateVersion: 1,
   aggregateId: 'publication',
-  claims: { aggregateId: 'publication' },
+  claims: {
+    aggregateId: 'publication',
+    identity: { userId: 'member' },
+    projection: {},
+    identityBindings: {},
+  },
 };
-const service = { serviceName: 'publication', claims: {} };
+const service = {
+  serviceName: 'publication',
+  claims: { identity: { userId: 'member' }, identityBindings: {} },
+};
 const aggregateSession = {
   ...binding,
   aggregateName: aggregate.aggregateName,
   aggregateVersion: 1,
-  claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
 };
 const serviceSession = {
   ...binding,
   serviceName: service.serviceName,
   serviceVersion: 1,
-  claimsSchema: Schema.Struct({}),
 };
 const original = {
   ...actor,

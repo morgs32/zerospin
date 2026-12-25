@@ -22,7 +22,8 @@ export async function verifyGuestToken(
   if (!payload.sub || !/^[a-f0-9-]{36}$/.test(payload.sub)) {
     throw new Error('Invalid guest subject.');
   }
-  return payload.sub;
+  if (typeof payload.exp !== 'number') throw new Error('Missing guest expiry.');
+  return { userId: payload.sub, expiresAt: payload.exp * 1000 };
 }
 
 export async function authenticateGameGuest(
@@ -30,7 +31,11 @@ export async function authenticateGameGuest(
   publicJwk: JWK,
   aggregateId: string,
 ) {
-  const userId = await verifyGuestToken(token, publicJwk, gameAudience);
+  const { userId, expiresAt } = await verifyGuestToken(
+    token,
+    publicJwk,
+    gameAudience,
+  );
   const [owner, gameId, ...extra] = aggregateId.split('.');
   if (
     owner !== userId ||
@@ -40,5 +45,10 @@ export async function authenticateGameGuest(
   ) {
     throw new Error('The game belongs to another guest.');
   }
-  return { userId, aggregateId, instanceId: prefixId(gameModel, gameId) };
+  return {
+    userId,
+    aggregateId,
+    expiresAt,
+    instanceId: prefixId(gameModel, gameId),
+  };
 }

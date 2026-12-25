@@ -42,7 +42,6 @@ import {
   incrementContract,
   invalidSnapshots,
   member,
-  memberFields,
   models,
   observeReplica,
   openReplicaDb,
@@ -74,7 +73,6 @@ const definition = makeServiceSessionDefinition({
   ...member,
   serviceName: release.name,
   serviceVersion: release.version,
-  claimsSchema: Schema.Struct(memberFields),
   models,
   contracts: release.contracts,
 });
@@ -255,7 +253,7 @@ describe('Service browser replica', () => {
           outbox,
         } = yield* openFixture();
         hooks.claims = admitted =>
-          Object.assign(admitted, { memberId: 'callback-only' });
+          Object.assign(admitted, { identity: { userId: 'callback-only' } });
         receiver.view(initial);
         expect(readState()).toMatchObject({
           status: 'ready',

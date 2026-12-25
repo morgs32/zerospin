@@ -2715,53 +2715,61 @@ it.each(['registered Aggregate', 'retained Actor archive'])(
   },
 );
 
-it('rejects a changed authorize declaration before modifying the serving catalog', async () => {
-  const api = new SystemApi(systemId);
-  const repo = exports.SystemRepo.getByName('system');
-  const spec = catalogSpec;
-  // Hold the initialization alarm outside the read-only measurement.
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
-  expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
-  clock.mockRestore();
-  const candidate = { ...structuredClone(spec) };
-  const viewer = candidate.aggregates.account?.actorVersions.viewer?.[1];
-  if (!viewer) expect.fail('Missing account viewer');
-  Object.assign(viewer, { authorize: { aggregateApis: {} } });
-  candidate.hash = hashSystemSpec(candidate);
+it.each([
+  ['authorize', { authorize: { aggregateApis: {} } }],
+  ['Actor grant', { contracts: {} }],
+] as const)(
+  'rejects a changed %s declaration before modifying the serving catalog',
+  async (_, change) => {
+    const api = new SystemApi(systemId);
+    const repo = exports.SystemRepo.getByName('system');
+    const spec = catalogSpec;
+    // Hold the initialization alarm outside the read-only measurement.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    clock.mockRestore();
+    const candidate = { ...structuredClone(spec) };
+    const viewer = candidate.aggregates.account?.actorVersions.viewer?.[1];
+    if (!viewer) expect.fail('Missing account viewer');
+    Object.assign(viewer, change);
+    candidate.hash = hashSystemSpec(candidate);
 
-  const before = await runInDurableObject(repo, (_, { storage }) =>
-    readPreflightState(storage),
-  );
-  const { result } = await api.preflightDeployment({
-    args: [{ systemSpec: candidate }],
-    traceContext: null,
-  });
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: {
-      code: 'system-spec-version-mismatch',
-      message: expect.stringContaining(
-        `["aggregate","account","actor","viewer","1"] differ from accepted SystemSpec ${spec.hash}`,
-      ),
-    },
-  });
-  await runInDurableObject(repo, async (_, state) => {
-    const bootstrap = new SystemRepo(state, {
-      ...env,
-      ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true,
+    const before = await runInDurableObject(repo, (_, { storage }) =>
+      readPreflightState(storage),
+    );
+    const { result } = await api.preflightDeployment({
+      args: [{ systemSpec: candidate }],
+      traceContext: null,
     });
-    const startup = vi.spyOn(bootstrap, 'onRepoStartup');
-    expect(
-      (await bootstrap.registerSystemSpec({ spec: candidate })).result,
-    ).toEqual(result);
-    expect(startup).not.toHaveBeenCalled();
-    expect(readPreflightState(state.storage)).toEqual(before);
-  });
-  expect((await repo.getAcceptedSystemSpec()).result).toEqual({
-    _tag: 'Success',
-    success: spec,
-  });
-});
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code: 'system-spec-version-mismatch',
+        message: expect.stringContaining(
+          `["aggregate","account","actor","viewer","1"] differ from accepted SystemSpec ${spec.hash}`,
+        ),
+      },
+    });
+    await runInDurableObject(repo, async (_, state) => {
+      const bootstrap = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true,
+      });
+      const startup = vi.spyOn(bootstrap, 'onRepoStartup');
+      expect(
+        (await bootstrap.registerSystemSpec({ spec: candidate })).result,
+      ).toEqual(result);
+      expect(startup).not.toHaveBeenCalled();
+      expect(readPreflightState(state.storage)).toEqual(before);
+    });
+    expect((await repo.getAcceptedSystemSpec()).result).toEqual({
+      _tag: 'Success',
+      success: spec,
+    });
+  },
+);
 
 it('inspects a cold ordinary SystemRepo without provisioning or activating it', async () => {
   const repo = exports.SystemRepo.getByName('system');

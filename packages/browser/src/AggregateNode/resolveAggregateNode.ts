@@ -105,7 +105,7 @@ export async function resolveAggregateNode(props: {
     verified: {
       identity: definition.identity,
       admission,
-      renewal: ticket.openProof && { openProof: ticket.openProof },
+      renewal: { openProof: ticket.openProof },
       environment: ticket.environment,
       developmentHistory: localDevelopmentHistory(request.apiUrl, ticket),
     },

@@ -45,11 +45,12 @@ export async function issueGuestToken(request: Request) {
     'newGuest' in input && input.newGuest === true && input.userId === null;
   if (cookie && !newGuest) {
     try {
-      userId = await verifyGuestToken(
+      const renewal = await verifyGuestToken(
         cookie,
         createPublicKey(key).export({ format: 'jwk' }),
         renewalAudience,
       );
+      userId = renewal.userId;
     } catch {
       return new Response('Guest credential expired or invalid.', {
         status: 401,

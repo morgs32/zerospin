@@ -28,6 +28,7 @@
     "examples/shopping/tests/**/*.ts",
     "examples/team-chatroom/tests/**/*.ts",
     "examples/tic-tac-toe/tests/**/*.ts",
+    "examples/username/tests/**/*.ts",
     "packages/core/tests/**/*.ts",
     "packages/error/tests/**/*.ts",
     "packages/browser/tests/**/*.ts",
@@ -42,6 +43,7 @@
     "vitest.config.mts",
     "vitest.workerd.config.mts",
     "examples/shopping/src/cloudflare-workers.d.ts",
-    "examples/tic-tac-toe/src/cloudflare-workers.d.ts"
+    "examples/tic-tac-toe/src/cloudflare-workers.d.ts",
+    "examples/username/src/cloudflare-workers.d.ts"
   ]
 }

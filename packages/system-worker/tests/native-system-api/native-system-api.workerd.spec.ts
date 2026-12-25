@@ -2093,7 +2093,7 @@ describeHolder?.('Account holder access', () => {
     );
     const wrongUser = await identity.openSession({
       ...request,
-      expectedUserId: 'arv_alice',
+      expectedClaims: { aggregateId, identity: { userId: 'arv_alice' } },
     });
     expect(
       (await wrongUser.createWebSocketTicket(ticketRequest)).result,
@@ -2748,18 +2748,14 @@ aggregateTest.each([
     claimsMismatch,
   ],
   [
-    'matching user but changed claims',
+    'injected user alongside the verified identity',
     {
       expectedUserId: viewerClaims.identity.userId,
-      expectedClaims: otherViewer,
+      expectedClaims: viewerClaims,
     },
-    claimsMismatch,
-  ],
-  [
-    'empty user',
-    { expectedUserId: '' },
     'aggregate-authorization-arguments-invalid',
   ],
+  ['changed identity', { expectedClaims: otherViewer }, claimsMismatch],
   [
     'malformed lock',
     viewerActor('viewer', 0),

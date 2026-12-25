@@ -1,3 +1,4 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -17,6 +18,10 @@ export const userActorV1 = makeActor({
   definition: defineAggregateActor({ name: 'user' }),
   version: 1,
   db,
+  authorize: ({ identity, aggregateId }) =>
+    aggregateId === avatarDemoAggregateId && identity.userId === userId
+      ? Effect.void
+      : Effect.fail(new ActorAccessDenied()),
   session: {
     exposedModels: { user: userV1 },
     initialize: ({ db, executeCommand }) =>
@@ -45,10 +50,7 @@ export const userActorV1 = makeActor({
   authentication: {
     identity: userIdentity,
     credentialsSchema: Schema.Struct({ token: Schema.String }),
-    authenticate: Effect.fn('user.authenticate')(function* ({
-      aggregateId,
-      credentials,
-    }) {
+    authenticate: Effect.fn('user.authenticate')(function* ({ credentials }) {
       const key = yield* Effect.tryPromise({
         try: async () => {
           const { env } = await import('cloudflare:workers');
@@ -56,7 +58,7 @@ export const userActorV1 = makeActor({
         },
         catch: () => makeZerospinError('avatar-verification-key-invalid'),
       });
-      yield* Effect.tryPromise({
+      const { payload } = yield* Effect.tryPromise({
         try: () =>
           jwtVerify(credentials.token, key, {
             algorithms: ['ES256'],
@@ -67,10 +69,14 @@ export const userActorV1 = makeActor({
           }),
         catch: () => makeZerospinError('avatar-token-invalid'),
       });
-      if (aggregateId !== avatarDemoAggregateId) {
-        return yield* makeZerospinError('avatar-aggregate-mismatch');
+      if (typeof payload.exp !== 'number') {
+        return yield* makeZerospinError('avatar-token-invalid');
       }
-      return { identity: { userId }, claims: {} };
+      return {
+        identity: { userId },
+        claims: {},
+        expiresAt: payload.exp * 1000,
+      };
     }),
   },
 

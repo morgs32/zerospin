@@ -4,7 +4,6 @@ import { isEqual } from 'es-toolkit';
 
 import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import { isIdentitySession } from '../identity/sameSessionIdentity.ts';
 
 export const SessionIdentityClaimsSchema = Schema.Struct({
   aggregateId: Schema.String,
@@ -24,7 +23,6 @@ export function matchesAggregateOriginal(
   expected: Readonly<Record<string, unknown>>,
   original: Readonly<Record<string, unknown>>,
 ) {
-  if (!isIdentitySession(expected)) return isEqual(expected, original);
   const verified = Schema.decodeUnknownOption(SessionIdentityClaimsSchema, {
     onExcessProperty: 'error',
   })(original);

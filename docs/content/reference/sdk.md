@@ -58,7 +58,7 @@ For keyed upgrades, omit an entry to keep it, supply its value to add or replace
 
 Register trusted commands on a separately versioned `actors.system` with its own `db`, `selections` and `contracts`. It takes the complete payload and has no authentication, identity, claims, authorization hook or Session.
 
-On authenticated Actors, declare `authentication.identity`, `credentialsSchema`, optional `claimsSchema` and `authenticate`. The result contains `{ identity, claims, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. A protected payload field takes its value from the one identity field with the same reference.
+On authenticated Actors, declare `authentication.identity`, `credentialsSchema`, optional `claimsSchema` and `authenticate`. The result contains `{ identity, claims, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. Both Session factories derive the client schema from that shape and reject a caller-supplied `claimsSchema`. A protected payload field takes its value from the one identity field with the same reference.
 
 Omit `session` for direct-only grants. Otherwise declare `session.exposedModels` and optional `session.initialize`. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
 

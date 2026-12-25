@@ -8,10 +8,9 @@ provider retry and recovery behavior.
 One ordinary program records its complete model, command and same-family external
 batch. Both optimistic staging and original execution run that program once per
 evaluation and check its declared result and failures. Actor commands read current
-selected rows and exposed columns. Owner guards retain their separate policy
-scope; ordinary programs do not gain private owner reads. A claims-free
-internal ordinary command invoked with System Origin can perform private owner
-reads when the initiating program records an explicit command to it. Reads never
+selected rows and exposed columns. Actor guards check caller-specific policy. A recorded
+destination command uses that release’s `system` Actor grant, selections
+and guards. The initiating Actor’s authority stays with its command. Reads never
 observe model operations recorded earlier in the same batch.
 
 Keep pure model/contract/owner/external definitions in browser-safe defining files.

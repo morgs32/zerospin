@@ -87,23 +87,17 @@ pending work or continuation history in application models.
    If the contract is not on an aggregate/service release it's not supported.
    Actor, Agent and session exposure and runtime lineage do not grant
    support independently. New commands use the exact contract version registered
-   on their addressed release; replay may adapt historical payloads. A session
-   bound to a registered release can invoke the contracts granted
-   by that release. An older release that lacks the new
-   command retains a local unsupported outcome without applying its operations,
-   so do not assume its view includes the newer command's effects. Only
-   session-invoked contracts also require registration
-   in the actor capability and session's public contract map. Internal system commands,
-   including aggregate provisioning through `authorize.executeCommand`, remain
-   outside those public maps. Ordinary guards also
-   run authoritatively; owner guards add distinct policy. Assemble owners with
-   `makeAggregate` or `makeService`, then register them in
-   `makeSystem`. Name/version keys must match. Preserve the deployed `systemId`;
-   keep provider requests, external continuation implementations, owner guards
-   and authentication outside the browser graph. The ordinary program and its
-   pure command/external operation definitions stay shared. Ordinary actor commands retain
-   selected-row reads; use an explicit claims-free internal ordinary command for
-   canonical private derivation.
+   on their addressed release; replay may adapt historical payloads. An Actor grants
+   active commands in `contracts`. Its Session selects a subset compatible
+   with `session.exposedModels`. Use `session.initialize` for fresh-open
+   provisioning through an exact `actors.system.contracts` grant and check
+   the returned `outcome.result`.
+   Assemble owners with `makeAggregate` or `makeService`, then register them in
+   `makeSystem`. Preserve the deployed `systemId`. Keep authentication, Actor
+   guards, providers and continuation implementations on the backend.
+   Shared programs run on selected rows for every Actor, including `system`.
+   Authorize any additional canonical effects of a server-only extension
+   in the Actor guard.
    Declare all contract upgrades before `makeSystem`. Successful composition
    finalizes every reachable lineage node and refuses later extension,
    including through a shared System.

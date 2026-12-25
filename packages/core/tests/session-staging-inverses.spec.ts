@@ -379,7 +379,12 @@ const admitted = {
   aggregateId: 'staging',
   actorName: 'member',
   actorVersion: 1,
-  claims: { aggregateId: 'staging' },
+  claims: {
+    aggregateId: 'staging',
+    identity: { userId: 'member' },
+    projection: {},
+    identityBindings: {},
+  },
 } as const;
 const entriesSession = {
   systemName: 'staging',
@@ -770,7 +775,6 @@ describe('Aggregate Session staging', () => {
     const sessionDefinition = makeAggregateSessionDefinition<ISystem>()({
       identity: makeIdentity({ userId: primitives.text() }),
       ...entriesSession,
-      claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
       contracts: { moveThenDelete: contract },
     });
     for (const folder of [oldFolder, newFolder]) {

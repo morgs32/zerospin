@@ -18,7 +18,7 @@ A service describes shared application state. Shopping's marketplace owns the pr
 | Browser write helper            | `stageAggregateSessionCommand`              | `stageServiceSessionCommand`                   |
 | Success return boundary         | Local prediction and journal attempt        | Local prediction and journal attempt           |
 
-A resource ID identifies a row, not its aggregate. Tic Tac Toe retains an unprefixed game token as `aggregateId` and prefixes the same token to form the game resource ID. Keep the two fields distinct even if your application derives them from the same identity.
+Tic Tac Toe addresses the Aggregate with `<guest UUID>.<game UUID>` and the game row with `gam_<game UUID>`. The `human` Actor checks the guest against the address and selects the corresponding game row.
 
 ## Declare the owner explicitly
 
@@ -45,7 +45,7 @@ export const aggregateRelease = makeAggregate({
 });
 ```
 
-For the full example, retain the release's `guards` from [the source declaration](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/gameAggregateReleaseV1.ts). They independently check the move against authoritative state. The short example above demonstrates registry wiring, not a substitute for the game's business rules.
+[The `human` Actor](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/humanActorV1.ts) owns the authoritative guards. Its `playX` guard verifies the game ID and checks the proposed move against the current board. The shared guard checks the move during local prediction and authoritative execution.
 
 A service uses `defineService({ name })` and `makeService({ definition, version, models, contracts, actors, external })`. Actor contract maps grant ordinary actions. The `actors.system.contracts` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
 

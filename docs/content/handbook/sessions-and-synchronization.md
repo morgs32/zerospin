@@ -18,8 +18,7 @@ commands with `SessionReady definition={gameSessionDefinition}`.
 `useSession(gameSessionDefinition)` reads the ready session.
 `useSessionState(gameSessionDefinition)` observes availability outside the gate. Hooks start after commit and own disable, replacement and disposal.
 Identity changes update hook options without remounting the provider's public
-children. For [mock hooks](/reference/react#mock-sessions), use a definition
-that needs no additional server claims. Supply a local identity and optional seed rows.
+children. For [mock hooks](/reference/react#mock-sessions), supply the local identity, optional seed rows and, for Aggregates, a separate `aggregateId`.
 
 Outside React, pass `{ definition, layer, ...inputs }` to the concrete browser
 constructor. Await `initialize()` before using the session and `dispose()`
@@ -107,11 +106,11 @@ to the admitting Chain can happen in either order. Only the original execution's
 
 Closing the page immediately after staging can still lose work. A later session
 can deliver a saved journal entry through normal Node retention using the
-original payload, claims, result, time and submission coordinates. Missing
+original payload, identity bindings, result, time and submission coordinates. Missing
 coordinates can mean that a tab closed before installation. During subscribed
 delivery the replica clears a matching journal entry only after it installs
 the allocation, independently of execution. Recovery needs the same
-authenticated identity and the same producer. Protected Aggregate commands
+authenticated identity and the same producer. Authenticated Aggregate and Service commands
 require [current access](/handbook/actors-and-authorization#handle-revocation-and-outages)
 at admission and original execution.
 Standalone journals follow the [local storage binding](/handbook/session-hosts#execute-in-a-standalone-worker).

@@ -5,8 +5,7 @@ checks, or admission-time aggregate provisioning.
 
 ## Identity and visibility
 
-For a tenant-scoped service, verify the credential's subject and tenant membership
-before returning complete claims. Declare additional claims for Actor policy. Bind selections to verified string identity fields. Use a row predicate tied to the user or their membership in the selected models, and validate related-row
+For a tenant-scoped Service, verify the credential’s subject and return `{ identity, claims }`. Check current membership in `authorize`. Bind selections to verified string identity fields. Use a row predicate tied to the user or their membership in the selected models, and validate related-row
 predicates as well. An unfiltered `db.findMany(model)` selects every row of that model.
 
 Read privacy has two independent parts. `selections` choose rows from the
@@ -21,7 +20,7 @@ read-only dependency. A model mutated by the command still requires complete
 canonical exposure. Session models use the chosen exposed declarations.
 
 For writes in a shared service, compare the selected resource's canonical owner
-with authenticated claims inside `actor.guards[commandName]`. A filtered cart
+with the verified identity inside `actor.guards[commandName]`. A filtered cart
 projection alone does not stop a caller from submitting another cart's ID.
 Declare the actor-scoped refusal on the public contract and return it through
 the guard's `failures` constructors. Aggregate Actors use the same guard map

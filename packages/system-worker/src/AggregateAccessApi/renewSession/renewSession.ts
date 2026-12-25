@@ -43,7 +43,7 @@ export const renewSession = rpcMethod({
     ) {
       return yield* makeZerospinError('actor-capability-mismatch');
     }
-    if ('userId' in claims || !sameSessionIdentity(expectedClaims, claims)) {
+    if (!sameSessionIdentity(expectedClaims, claims)) {
       return yield* makeZerospinError('session-claims-mismatch');
     }
 

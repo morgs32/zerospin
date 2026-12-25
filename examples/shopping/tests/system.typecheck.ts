@@ -6,7 +6,7 @@ import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
-import { promotionSessionDefinition } from '../src/zerospin/promotionSessionDefinition.ts';
+import type { promotionSessionDefinition } from '../src/zerospin/promotionSessionDefinition.ts';
 import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import type { PromotionDecisionSchema } from '../src/zerospin/services/promotion/promotionDecision.ts';
 import type { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
@@ -84,11 +84,12 @@ export const systemHarnessExamples = Effect.gen(function* () {
 
 export function shopperSessionDefinitionExamples() {
   const defineSession = makeAggregateSessionDefinition<typeof system>();
-  defineSession(shopperSessionDefinition);
+  const { claimsSchema: _, ...shopper } = shopperSessionDefinition;
+  defineSession(shopper);
   // @ts-expect-error The user Aggregate release binds no Actor named stranger.
-  defineSession({ ...shopperSessionDefinition, actorName: 'stranger' });
+  defineSession({ ...shopper, actorName: 'stranger' });
   defineSession({
-    ...shopperSessionDefinition,
+    ...shopper,
     contracts: {
       // @ts-expect-error The release grants addReleaseCartItem to the System only.
       addReleaseCartItem:

@@ -6,7 +6,7 @@ order: 3
 
 ## Work in the runnable Tic Tac Toe example
 
-Complete [the quickstart](/guides/quickstart) first. Open `examples/tic-tac-toe`; this guide walks its real source rather than asking you to assemble an untested sample application. The feature owns one game row and accepts two public commands: create the game and play X. A backend-only continuation plays O.
+Complete [the quickstart](/guides/quickstart) first. Open `examples/tic-tac-toe`; this guide walks its real source rather than asking you to assemble an untested sample application. The first release lets a player create a game and play X. Later releases add saved positions. A backend-only continuation plays O.
 
 The defining files are deliberately separate. Each model/contract version has its own file, and the session definition is a named export. Import those definitions directly instead of adding a `models.ts` or `contracts.ts` declaration barrel.
 
@@ -22,7 +22,6 @@ export const gameModel = sdk.defineModel({ name: 'game', abbreviation: 'gam' });
 
 ```ts title="src/gameV1.ts — model declaration"
 import * as sdk from '@zerospin/sdk/browser';
-import { Schema } from 'effect';
 
 import { gameModel } from './gameModel';
 
@@ -35,13 +34,6 @@ export const game = sdk.makeModel({
   },
   indexes: [],
 });
-
-export const claimsSchema = Schema.Struct({
-  aggregateId: Schema.String,
-  instanceId: Schema.String,
-  userId: Schema.String,
-});
-export const credentialsSchema = Schema.Struct({ token: Schema.String });
 ```
 
 The `gam_` resource ID identifies the row. The aggregate ID identifies the owner instance; they are different identities. The game address and resource ID refer to one board. Starting a new game retains the guest user ID. See [Models and IDs](/handbook/models-and-ids).
@@ -54,31 +46,21 @@ This is the complete `src/contracts/createGameV1.ts` declaration:
 
 ```ts title="src/contracts/createGameV1.ts"
 import * as sdk from '@zerospin/sdk/browser';
-import { Effect } from 'effect';
+import * as Effect from 'effect/Effect';
 
 import { gameModel } from '../gameModel';
-import { claimsSchema, game } from '../gameV1';
+import { game } from '../gameV1';
 
 export const createGame = sdk.makeContract({
   definition: sdk.defineAggregateContract('createGame'),
   version: 1,
   models: { game: { model: game, fields: [] } },
-  claims: claimsSchema,
   failures: {
     invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
   },
   payload: { id: sdk.modelId({ model: gameModel }) },
-  guard: Effect.fn('createGame.guard')(function* ({
-    failures,
-    payload,
-    claims,
-    db,
-  }) {
-    if (
-      claims === null ||
-      payload.id !== claims.instanceId ||
-      (yield* db.findFirst(game)) !== undefined
-    ) {
+  guard: Effect.fn('createGame.guard')(function* ({ failures, db }) {
+    if ((yield* db.findFirst(game)) !== undefined) {
       return yield* failures.invalidMove.make({ extra: null });
     }
   }),
@@ -105,24 +87,33 @@ The named map `operations: { createGame: game.operations.create }` declares exac
 After the guard succeeds, its complete mutation program is:
 
 ```ts title="src/contracts/playXV1.ts — named operations and program"
-operations: { updateGame: game.operations.update },
-program: ({ payload, operations }) => {
+operations: {
+  updateGame: game.operations.update,
+  playO: playExternalOMoveDefinitionV1.externalOperation,
+},
+program: Effect.fn('playX.program')(function* ({ payload, operations }) {
   const board =
     payload.board.slice(0, payload.square) +
     'X' +
     payload.board.slice(payload.square + 1);
-  return operations.updateGame({
+  yield* operations.updateGame({
     resourceId: payload.id,
     attributes: { board },
   });
-},
+  if (outcome(board) === 'playing') {
+    yield* operations.playO({ payload: { id: payload.id, board } });
+  }
+  return null;
+}),
 ```
 
 Use the [full contract](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/playXV1.ts) and [shared move rule](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/isValidMove.ts) from the checked-out example. A second tab's stale move fails rather than silently overwriting a newer board. Browser staging and authoritative execution both enforce the rule.
 
 ## 4. Give the actor an identity and selected view
 
-`src/humanActorV1.ts` creates a query database containing `game`, and declares the additional authenticated `instanceId` claim used by command guards. Its authentication verifies the guest token and checks that the requested game belongs to its subject. The game row ID is derived from the verified Aggregate address. The selection uses that expression:
+The browser and the `human` Actor import `playerIdentity` from `src/playerIdentity.ts`. The backend verifies the guest token and returns `{ identity: { userId }, claims: { instanceId }, expiresAt }`. It converts the verified JWT `exp` from seconds to milliseconds. At that deadline the Session needs fresh credentials to submit new commands or sync protected data. The Aggregate address is `<guest UUID>.<game UUID>`. The Actor’s `authorize` checks the guest against the address on both direct and Session calls.
+
+The Actor’s `createGame` and `playX` guards compare `payload.id` with `claims.instanceId`. The `savePosition` guard checks `payload.gameId`. These checks stay on the backend. The shared program reads the game row selected from the Aggregate address.
 
 ```ts title="src/humanActorV1.ts — selected game"
 selections: {
@@ -142,11 +133,18 @@ The System registers the authored Aggregate release.
 
 ```ts title="src/system.ts"
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+
 import { aggregateRelease } from './gameAggregateReleaseV1';
+import { gameReleaseV2 } from './gameAggregateReleaseV2';
+import { gameReleaseV3 } from './gameAggregateReleaseV3';
 
 export const system = makeSystem({
   name: 'tic-tac-toe',
-  aggregates: { game: { releases: { 1: aggregateRelease } } },
+  aggregates: {
+    game: {
+      releases: { 1: aggregateRelease, 2: gameReleaseV2, 3: gameReleaseV3 },
+    },
+  },
 });
 ```
 
@@ -154,7 +152,7 @@ export const system = makeSystem({
 
 ## 6. Bind the browser to the same public declarations
 
-`src/gameSessionDefinition.ts` constructs the pure checked release shared by the tab and application worker: System name, aggregate and actor names/versions, models, public contracts, and claims. It imports the same ordinary `playX` used by the backend, including its pure external descriptor; provider code and the O continuation stay in backend modules.
+[`gameSessionDefinition.ts`](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/gameSessionDefinition.ts) binds `game@3` and `human@3` to `playerIdentity`. It selects `game` and `savedPosition@2` and grants the tab `createGame`, `playX` and `savePosition@2`. The tab shares the pure external operation definition with `playX`. The provider and the O continuation stay on the backend.
 
 The pure definition is imported directly by the managed React hook, its readers
 and the application worker. Host options and the application layer remain separate.

@@ -29,15 +29,7 @@ Models, contracts, actors, aggregate releases, and service releases each have ex
 
 Register owner versions explicitly in `makeSystem`. Browser session definitions bind an exact owner version and actor version; command occurrences retain exact contract versions. A backend and browser built from incompatible declarations can disagree on payload, result, or selected resource shape even when a package name still matches.
 
-Session locks carry the session name, Actor name/version, and selected
-model and contract names/versions. Their owner release is bound by the surrounding
-request. They contain no schema documents; the addressed AggregateVersionRepo or
-ServiceVersionRepo resolves its canonical declarations and validates the selected
-versions. The browser storage identity follows those names, versions, and
-selections. Advance the declaration version when its shape or behavior changes;
-reusing a version no longer gains an additional structural mismatch check from
-the lock. Native codecs still validate actual payloads, claims, results, and
-resources.
+A Session lock names the owner and Actor releases, Session, selected model and contract versions, identity shape and protected payload bindings. The addressed release validates those facts against its declarations. A changed identity or binding requires a new lock. The lock cannot identify changes to a callback’s behavior. Version changes to policy or programs explicitly. Native codecs validate actual payloads, results and resources.
 
 Keep current-source examples on one workspace revision. These docs do not promise that a registry package with the manifest's version has the same API. The [quickstart](/guides/quickstart) uses workspace dependencies deliberately.
 
@@ -53,7 +45,7 @@ new release.
 
 A frontend adopts the feature by selecting the new exact `aggregateVersion` or
 `serviceVersion` in its session definition, with the matching Actor version,
-contracts, claims and visible models. For example, a feature introduced in Users
+contracts, identity shape and visible models. For example, a feature introduced in Users
 release 5 requires a session selecting release 5, or a later release that still
 supports the feature. The session binds one exact integer version, not a `>= 5`
 range. Sessions bound to release 4 continue to address release 4.

@@ -53,9 +53,9 @@ requirement; external contracts do not guarantee exactly-once provider effects.
 2. Ordinary actor programs retain actor-selected rows and exposed columns.
    Guards receive no operation methods, and reads do not see model changes
    recorded earlier in the batch. Derive command payloads from validated input
-   and permitted current reads. If private derivation is required, record a
-   command to an explicit claims-free internal ordinary contract; that contract
-   can read its owner's canonical models when invoked with System Origin.
+   and permitted current reads. A recorded command runs through
+   the exact destination release’s `system` Actor grant, selections and guards.
+   Use an authorized server-only extension for additional canonical work.
 3. Record an ordinary destination command with browser-safe
    `makeCommandOperation({ destination: { service: ownerDefinition, version: 1 }, contract })`.
    Aggregate destinations use `{ aggregate: ownerDefinition, version: 1 }` and

@@ -63,9 +63,9 @@ The backend verifies a guest credential and permits the creating guest to open t
 
 | File under `examples/tic-tac-toe/src/`              | Your application responsibility                                                                |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `gameV1.ts`                                         | Model attributes, IDs, and claims schemas                                                      |
+| `gameV1.ts`                                         | Board attributes and game rules                                                                |
 | `contracts/createGameV1.ts`, `contracts/playXV1.ts` | Browser-safe guards and operations                                                             |
-| `humanActorV1.ts`                                   | Verified identity, selected rows, exposed contracts                                            |
+| `humanActorV1.ts`                                   | Guest verification, ownership, selected rows and grants                                        |
 | `gameAggregateReleaseV1.ts`, `system.ts`            | Backend owner and registered release                                                           |
 | `gameSessionDefinition.ts`                          | Pure session definition, shared by connected and mock sessions                                 |
 | `applicationLayer.ts`                               | Application services supplied to the managed session hook                                      |

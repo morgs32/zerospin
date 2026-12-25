@@ -117,7 +117,7 @@ The returned `updatedAt` is a query update timestamp. For canonical execution, i
 
 ## Query only the actor's selected data
 
-A typed model in the release does not imply that every server row exists locally. Shopping's catalog actor selects all products and exposes no writes. Its shopper actor selects that user's cart, items, and the products referenced by those items. Removing the last item reference removes that product from the shopper view while leaving the catalog view intact.
+A typed model in the release does not imply that every server row exists locally. Shopping’s Marketplace `catalog` Actor grants `createProduct` and `deleteProduct`. Its read-only Catalog Session selects the product model and no commands. The User Aggregate supplies the cart, items and purchases. The Promotion Service selects the shopper’s own reservations.
 
 Likewise, a QRK account view should select that account's pages, and a Red Rope Parking member view should select that member's allowed data. A missing row can mean it is outside the selected view, rather than absent from the whole backend. Broaden the actor's explicit selection when the product needs more data; a browser query cannot bypass authorization.
 
