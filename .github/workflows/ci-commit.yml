@@ -78,6 +78,11 @@ jobs:
       - name: Build libraries and applications
         run: nx run-many -t lib build --all --exclude=zerospin,zerospin-swift
 
+      - name: Typecheck tests
+        env:
+          NX_NO_CLOUD: 'true'
+        run: pnpm exec nx run zerospin:test:types --outputStyle=stream
+
       - name: Validate published skills
         run: pnpm skills:check
 
@@ -114,26 +119,48 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  tests:
+  vitest:
+    name: Vitest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
-      # The browser fixtures need Chrome and the Portless proxy on this runner.
       NX_NO_CLOUD: 'true'
       VITEST_MAX_WORKERS: '2'
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.commit }}
-      - uses: pnpm/action-setup@v6
+      - &pnpm
+        uses: pnpm/action-setup@v6
         with:
           run_install: false
-      - uses: actions/setup-node@v7
+      - &node
+        uses: actions/setup-node@v7
         with:
           # Node 24.14.1 keeps enqueuing FormData after readUpload cancels an oversized request.
           node-version: 24.24.0
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - &install
+        run: pnpm install --frozen-lockfile
+      - name: Run Vitest shard
+        run: pnpm exec nx run zerospin:test:vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NX_NO_CLOUD: 'true'
+      VITEST_MAX_WORKERS: '2'
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
       - name: Prepare browser tests
         run: |
           echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
@@ -146,7 +173,8 @@ jobs:
           PORTLESS: '0'
           STORYBOOK_DISABLE_TELEMETRY: '1'
         run: pnpm exec nx run zerospin:test-storybooks --parallel=2 --outputStyle=stream
-      - run: pnpm exec nx run zerospin:test --outputStyle=stream
+      - name: Run List System stories and browser tests
+        run: pnpm exec nx run zerospin:test:browser --outputStyle=stream
 
   swift:
     runs-on: macos-26
@@ -181,7 +209,7 @@ jobs:
             -configuration Debug CODE_SIGNING_ALLOWED=NO build-for-testing
 
   publish-alpha:
-    needs: [checks, tests, swift]
+    needs: [checks, vitest, browser, swift]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.version != ''
     uses: ./.github/workflows/publish-alpha.yml
     secrets:

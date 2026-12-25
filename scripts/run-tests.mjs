@@ -11,7 +11,5 @@ run(['exec', 'vitest', 'run', ...vitestArgs]);
 
 // Arguments after `nx run zerospin:test --` select a Vitest invocation.
 if (vitestArgs.length === 0) {
-  run(['--dir', 'examples/list-system', 'run', 'test:stories']);
-  run(['--dir', 'packages/browser', 'run', 'test:browser']);
-  run(['--dir', 'packages/browser', 'run', 'test:standalone-sync']);
+  await import('./run-browser-tests.mjs');
 }
