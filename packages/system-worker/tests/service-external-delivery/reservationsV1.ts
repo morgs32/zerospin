@@ -3,11 +3,9 @@ import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
+import { recordReservationObservationV1 } from '../declarations/contracts/recordReservationObservationV1.ts';
 import { recordReservationWorkDefinitionV1 } from '../declarations/contracts/recordReservationWorkDefinitionV1.ts';
-import {
-  recordReservationObservation,
-  recordReservationWorkV1,
-} from '../declarations/contracts/recordReservationWorkV1.ts';
+import { recordReservationWorkV1 } from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
@@ -34,7 +32,7 @@ export const reservationsV1 = makeService({
 
   extensions: {
     recordReservationObservation: makeServiceContractExtension(
-      recordReservationObservation,
+      recordReservationObservationV1,
       {
         models: {},
         operations: {
@@ -97,7 +95,7 @@ export const reservationsV1 = makeService({
     ),
   },
   contracts: {
-    recordReservationObservation,
+    recordReservationObservation: recordReservationObservationV1,
     completeReservationProbe,
     recordFailedProbe: recordFailedProbeV1,
     rejectProbeObservation,

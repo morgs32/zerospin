@@ -30,7 +30,8 @@ Reuse imported declarations as field values. Never pass a prebuilt configuration
 import { defineAggregate, makeAggregate } from '@zerospin/sdk';
 
 import { deterministicComputerMove } from './chooseComputerMove';
-import { applyComputerMove, playExternalOMove } from './contracts/playExternalOMoveV1';
+import { applyComputerMoveV1 } from './contracts/applyComputerMoveV1';
+import { playExternalOMoveV1 } from './contracts/playExternalOMoveV1';
 import { game } from './gameV1';
 import { human } from './humanActorV1';
 
@@ -39,8 +40,8 @@ export const aggregateRelease = makeAggregate({
   version: 1,
   layer: deterministicComputerMove,
   models: { game },
-  external: { playExternalOMove },
-  contracts: { applyComputerMove },
+  external: { playExternalOMove: playExternalOMoveV1 },
+  contracts: { applyComputerMove: applyComputerMoveV1 },
   actors: { human },
 });
 ```

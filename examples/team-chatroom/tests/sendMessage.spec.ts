@@ -7,7 +7,7 @@ import { describe, expect, onTestFinished } from 'vitest';
 
 import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 // oxlint-disable-next-line eslint/no-restricted-imports -- Stage against the example's authored browser session.
-import { teamSession } from '../src/zerospin/sessions.ts';
+import { teamSession } from '../src/zerospin/teamSession.ts';
 
 const timestamps = {
   version: 1,

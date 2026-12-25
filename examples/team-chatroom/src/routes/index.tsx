@@ -29,11 +29,12 @@ import * as Redacted from 'effect/Redacted';
 import { routes } from '../routes.ts';
 // oxlint-disable-next-line import/default -- Vite emits a URL for this SharedWorker.
 import libraryWorker from '../zerospin/library.worker?sharedworker&url';
+import { librarySession } from '../zerospin/librarySession.ts';
 import { assetV1 } from '../zerospin/models/assetV1.ts';
 import { messageV1 } from '../zerospin/models/messageV1.ts';
-import { librarySession, teamSession } from '../zerospin/sessions.ts';
 // oxlint-disable-next-line import/default -- Vite emits a URL for this SharedWorker.
 import teamWorker from '../zerospin/team.worker?sharedworker&url';
+import { teamSession } from '../zerospin/teamSession.ts';
 
 export const Route = createFileRoute('/')({ ssr: false, component: App });
 const layer = Layer.mergeAll(
