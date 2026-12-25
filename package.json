@@ -179,6 +179,17 @@
             "transitive": true
           }
         ],
+        "configurations": {
+          "types": {
+            "commands": ["tsc -p tsconfig.tests.json"]
+          },
+          "vitest": {
+            "commands": ["vitest run"]
+          },
+          "browser": {
+            "commands": ["node scripts/run-browser-tests.mjs"]
+          }
+        },
         "options": {
           "commands": [
             {
