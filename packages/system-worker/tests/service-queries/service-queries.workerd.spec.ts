@@ -29,7 +29,7 @@ import { system } from './system.ts';
 const auditor = {
   actorName: 'auditor',
   actorVersion: 1,
-  userId: 'one',
+  projection: {},
   modelName: 'reservation',
   id: 'rsv_queries',
 };

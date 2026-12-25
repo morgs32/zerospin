@@ -9,7 +9,7 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { projectionField } from '../../../../aggregateProjection/aggregateProjectionIdentity.js';
+import { bindProjection } from '../../../../projection/actorProjection.js';
 
 /** Authenticate complete claims for the explicitly requested aggregate. */
 export const authenticateAggregateClaims = Effect.fn(
@@ -85,15 +85,7 @@ export const authenticateAggregateClaims = Effect.fn(
   ) {
     return yield* makeZerospinError('session-access-expired');
   }
-  const projection: Record<string, string> = {};
-  const field = yield* projectionField(actor);
-  if (field !== undefined) {
-    const value = encoded.identity[field];
-    if (typeof value !== 'string') {
-      return yield* makeZerospinError('identity-result-invalid');
-    }
-    projection[field] = value;
-  }
+  const projection = yield* bindProjection(actor, encoded.identity);
   return {
     ...encoded,
     aggregateId: request.aggregateId,

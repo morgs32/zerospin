@@ -47,9 +47,9 @@ const key = {
   serviceVersion: 1,
   actorName: 'capabilityViewer',
   actorVersion: 1,
-  userId: 'rsv_selected',
+  projection: { userId: 'rsv_selected' },
 };
-const claims = { identity: { userId: key.userId }, claims: { role: 'reader' } };
+const claims = { identity: key.projection, claims: { role: 'reader' } };
 const actor = system.services.reservations.releases[1].actors.capabilityViewer;
 const lock = makeServiceSessionLock({
   identity: actor.authentication.identity,
@@ -164,7 +164,7 @@ afterEach(async () => {
 });
 
 it('retains the imported first checkpoint across suffix publication, eviction and a repeated initialization', async () => {
-  const importedKey = { ...key, userId: 'rsv_imported' };
+  const importedKey = { ...key, projection: { userId: 'rsv_imported' } };
   const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
     Effect.runSync(serviceActorVersionChainNameUtils.makeName(importedKey)),
   );
@@ -374,6 +374,20 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
     expect((await service.executeCommandsThrough(2)).result._tag).toBe(
       'Success',
     );
+    // The hidden create resolves its push without writing the row or running the extension.
+    expect(
+      (await service.getServiceCommand({ serviceIndex: 2 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: {
+        outcome: {
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'operation-row-not-found' },
+          },
+        },
+      },
+    });
     await expect.poll(projection).toMatchObject({ head: 2 });
     expect(await repo.getSnapshot(request)).toMatchObject({
       result: {
@@ -407,7 +421,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
       outbox: db.select().from(schema.exposedCommandOutbox).all(),
     })),
   ).toMatchObject({
-    resources: [{ id: 'rsv_hidden' }, { id: 'rsv_selected' }],
+    resources: [{ id: 'rsv_selected' }],
     head: [{ serviceIndex: 2 }],
     outbox: [],
   });
@@ -498,7 +512,7 @@ const first: IServiceExposedPublication = {
   commandResolution: {
     nodeId: owner.nodeId,
     sessionName: owner.sessionName,
-    claims,
+    claims: { identity: claims.identity },
     pushIndex: 1,
     failure: null,
   },
@@ -509,7 +523,7 @@ it.each([
   { serviceVersion: 2 },
   { actorName: 'other' },
   { actorVersion: 2 },
-  { userId: 'other' },
+  { projection: { userId: 'other' } },
 ])(
   'rejects publication from %j at the Chain and Archive before writing',
   async change => {
@@ -554,10 +568,9 @@ it.each([
   expect(result).toMatchObject(invalidCursor);
 });
 
-it('proves the full private prefix with structural claims independently of public payload decoding', async () => {
+it('proves the full private prefix with structural identity independently of public payload decoding', async () => {
   const claims = {
-    userId: 'rsv_selected',
-    access: { role: 'reader', regions: ['north', 'south'] },
+    identity: { userId: 'rsv_selected', department: 'sales' },
   };
   const reader = { ...owner, claims };
   const failure = {
@@ -613,8 +626,7 @@ it('proves the full private prefix with structural claims independently of publi
     ).result,
   ).toEqual({ _tag: 'Success', success: 1 });
   const reordered = {
-    access: { regions: ['north', 'south'], role: 'reader' },
-    userId: 'rsv_selected',
+    identity: { department: 'sales', userId: 'rsv_selected' },
   };
   expect(
     (
@@ -677,7 +689,7 @@ it('proves the full private prefix with structural claims independently of publi
     ).toMatchObject(denied);
   }
   for (const change of [
-    { claims: { ...claims, access: { ...claims.access, role: 'writer' } } },
+    { claims: { identity: { ...claims.identity, department: 'support' } } },
     { sessionName: 'anotherSession' },
   ]) {
     expect(
@@ -774,7 +786,7 @@ it('replays a final tail and private backlog, and rejects an impossible private 
           ? {
               nodeId: offset === 1 ? 'node_foreign' : 'node_prefix',
               sessionName: 'viewer',
-              claims,
+              claims: { identity: claims.identity },
               pushIndex: offset === 64 ? 2 : 1,
               failure: offset === 64 ? null : failure,
             }
@@ -918,7 +930,7 @@ it('archives complete private publications through lost replies and rollover whi
           ? {
               nodeId: archiveOwner.nodeId,
               sessionName: archiveOwner.sessionName,
-              claims: archiveOwner.claims,
+              claims: { identity: archiveOwner.claims.identity },
               pushIndex: offset === 0 ? 1 : offset - 62,
               failure: null,
             }
@@ -1028,10 +1040,7 @@ it('archives complete private publications through lost replies and rollover whi
         throughServiceIndex: 66,
       })
     ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'node-recovery-caller-mismatch' },
-  });
+  ).toEqual({ _tag: 'Success', success: 3 });
   expect((await chain.getCheckpoint({ serviceIndex: 1 })).result).toEqual({
     _tag: 'Success',
     success: {
@@ -1086,7 +1095,7 @@ it('archives complete private publications through lost replies and rollover whi
     (
       await chain.appendExposedCommands({
         ...retry,
-        sourceKey: { ...key, userId: 'another' },
+        sourceKey: { ...key, projection: { userId: 'another' } },
       })
     ).result,
   ).toMatchObject({

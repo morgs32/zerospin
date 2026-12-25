@@ -177,7 +177,7 @@ const viewerKey = () => ({
   systemId: getInstanceSystemId(),
   ...viewerAddress,
   aggregateId: viewerClaims.aggregateId,
-  userId: 'shared',
+  projection: {},
 });
 const operator = system.services.reservations.releases[1].actors.operator;
 const operatorAddress = {
@@ -978,6 +978,7 @@ describeSystem?.('Native typed SystemApi', () => {
             admission: {
               ...release,
               kind: 'serviceActor',
+              projection: {},
               nodeId: null,
               claims: { identity: { userId: 'reader' }, claims: {} },
               serviceSessionLock: {
@@ -1778,7 +1779,7 @@ describeHolder?.('Account holder access', () => {
   };
   const holder = () => {
     const systemId = getInstanceSystemId();
-    const key = { systemId, ...definition, aggregateId, userId: 'shared' };
+    const key = { systemId, ...definition, aggregateId, projection: {} };
 
     const projection = Effect.runSync(
       AggregateActorVersionRepo.getRepo({ key }),
@@ -2012,14 +2013,14 @@ describeHolder?.('Account holder access', () => {
       lagging.socket.send(resume);
       await runInDurableObject(history, () => checkpointRequested.promise);
       // Hold the previous live attachment's refusal across a fresh resume.
-      const broadcastSettled = Promise.withResolvers<void>();
-      const broadcast = AggregateSessionChain.prototype.broadcast;
+      const deliverySettled = Promise.withResolvers<void>();
+      const deliver = AggregateSessionChain.prototype.deliverToConnection;
       vi.spyOn(
         AggregateSessionChain.prototype,
-        'broadcast',
+        'deliverToConnection',
       ).mockImplementationOnce(function (this: AggregateSessionChain, ...args) {
-        broadcast.call(this, ...args);
-        broadcastSettled.resolve();
+        deliver.call(this, ...args);
+        deliverySettled.resolve();
       });
 
       check = pauseAccessCheck();
@@ -2045,7 +2046,7 @@ describeHolder?.('Account holder access', () => {
           aggregateIndex: 2,
         });
       await runInDurableObject(owner, () => check?.release());
-      await runInDurableObject(history, () => broadcastSettled.promise);
+      await runInDurableObject(history, () => deliverySettled.promise);
       await runInDurableObject(history, instance => {
         expect(
           Array.from(
@@ -2221,7 +2222,7 @@ aggregateTest(
       systemId: getInstanceSystemId(),
       ...viewerAddress,
       aggregateId: actorClaims.aggregateId,
-      userId: 'shared',
+      projection: {},
     });
     const forwardedUrl = new URL(received.request.url);
     expect(forwardedUrl.pathname).toBe(path);
@@ -2254,7 +2255,7 @@ aggregateTest(
       systemId: getInstanceSystemId(),
       ...viewerAddress,
       aggregateId: 'acc_import',
-      userId: 'reader',
+      projection: {},
     };
     const source = aggregateChain(key.aggregateId);
     const change = {
@@ -2658,7 +2659,7 @@ serviceTest(
       systemId: getInstanceSystemId(),
       ...reservations,
       ...operatorAddress,
-      userId: operatorClaims.identity.userId,
+      projection: {},
     };
     const projection = Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
     await projection.awaitStartup();

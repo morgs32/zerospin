@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
 import { ServiceActorVersionArchive } from '../../src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts';
+import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
 import type { IServiceConnectionState } from '../../src/ServiceActorVersionChain/connectionState.ts';
 import { disposeConnection } from '../../src/ServiceActorVersionChain/disposeConnection.ts';
 import { installConnection } from '../../src/ServiceActorVersionChain/installConnection.ts';
@@ -62,7 +63,7 @@ const key = {
   systemId: getInstanceSystemId(),
   ...release,
   ...actorIdentity,
-  userId: 'rsv_selected',
+  projection: { userId: 'rsv_selected' },
 };
 const claims = {
   identity: { userId: 'rsv_selected' },
@@ -589,7 +590,7 @@ const authenticatedClaims = {
 const authenticatedKey = {
   ...key,
   ...authenticatedActor,
-  userId: authenticatedClaims.identity.userId,
+  projection: authenticatedClaims.identity,
 };
 const authenticatedLock = makeServiceSessionLock({
   identity: makeIdentity({ userId: primitives.text() }),
@@ -791,6 +792,7 @@ it('authenticates a notes-only Service Session and restores its socket without t
     JSON.parse(Schema.decodeUnknownSync(Schema.String)(tickets[0]?.admission)),
   ).toEqual({
     kind: 'serviceActor',
+    projection: authenticatedKey.projection,
     nodeId: null,
     serviceName: key.serviceName,
     serviceVersion: 1,
@@ -957,6 +959,7 @@ it('checks startup spec and development history when reopening or reusing a Serv
 const wsPath = '/ws-service-session-commands';
 const admission = {
   kind: 'serviceActor' as const,
+  projection: key.projection,
   nodeId: null,
   ...release,
   claims,
@@ -1427,12 +1430,12 @@ it('filters real Actor selections and private failures while isolating broadcast
   const otherNode = await openSocket('other_node', {
     'x-zerospin-producer': '"node_other"',
   });
-  const peers = [editor, otherSession, otherNode];
+  const peers = [otherSession, otherNode];
   const empty = await openSocket('empty', {
     [admissionLock]: JSON.stringify(emptyLock),
   });
   const invalid = await openSocket('invalid');
-  for (const client of [reader, ...peers, empty, invalid]) {
+  for (const client of [reader, editor, ...peers, empty, invalid]) {
     const { socket, frames } = client;
     await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     socket.send(
@@ -1499,7 +1502,7 @@ it('filters real Actor selections and private failures while isolating broadcast
     _tag: 'Success',
     success: { actorName: 'system', outcome: { result: { _tag: 'Success' } } },
   });
-  for (const client of [reader, ...peers, empty]) {
+  for (const client of [reader, editor, ...peers, empty]) {
     await expect
       .poll(() => delivered(client).map(command => command.serviceIndex))
       .toEqual([1, 2, 3, 4]);
@@ -1523,7 +1526,7 @@ it('filters real Actor selections and private failures while isolating broadcast
   expect(emptyCommands.map(command => command.delta)).toEqual(
     Array(4).fill({ upserted: [], deleted: [] }),
   );
-  for (const own of [readerCommands, emptyCommands]) {
+  for (const own of [readerCommands, delivered(editor), emptyCommands]) {
     expect(own.map(command => command.pushIndex)).toEqual([1, 2, 3, undefined]);
     expect(own[1]?.failure).toMatchObject({ code: 'operation-row-not-found' });
     expect(own[2]?.failure).toMatchObject({
@@ -1600,7 +1603,11 @@ it('filters real Actor selections and private failures while isolating broadcast
     },
   });
   const privateProgress = await chain.getResolvedThrough({
-    owner: { ...key, ...viewer },
+    owner: {
+      ...key,
+      ...viewer,
+      claims: { ...claims, claims: { role: 'editor' } },
+    },
     afterOutcomeIndex: 0,
     throughServiceIndex: 5,
   });
@@ -1635,7 +1642,7 @@ it('withholds archived replay when retained connection authority disappears duri
               nodeId: 'node_capability',
               pushIndex: 1,
               sessionName: 'viewer',
-              claims,
+              claims: { identity: claims.identity },
               failure: null,
             },
           },
@@ -1938,4 +1945,224 @@ describe('on an admitted socket', () => {
       expect(db.select().from(table).all()).toEqual([]);
     });
   });
+});
+
+it('shares a Service projection by organization while checking every employee before release', async () => {
+  const api = serviceApi();
+  const actor = system.services.reservations.releases[1].actors.employee;
+  const selection = { actorName: actor.name, actorVersion: actor.version };
+  const serviceSessionLock = makeServiceSessionLock({
+    ...release,
+    ...selection,
+    kind: 'service',
+    sessionName: 'employees',
+    identity: actor.authentication.identity,
+    claimsSchema: actor.claimsSchema,
+    models: actor.session.exposedModels,
+    modelNames: ['reservation'],
+    contracts: actor.contracts,
+  });
+  const openEmployeeSocket = async (ticket: string) =>
+    observe(
+      await systemRepo.fetch(
+        new Request(
+          `https://system/ws-service-session-commands?ticket=${ticket}`,
+          { headers: { Upgrade: 'websocket' } },
+        ),
+      ),
+    );
+  const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
+  const readers = [];
+  for (const employee of ['alice', 'bob', 'carol']) {
+    const access = await api.admit({ ...selection, credentials: employee });
+    const session = await access.authorize({
+      sessionName: 'employees',
+      serviceSessionLock,
+    });
+    const { result } = await session.createWebSocketTicket({
+      args: [{ serviceVersion: 1 }],
+      traceContext: null,
+    });
+    if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+    const organization = employee === 'carol' ? 'rsv_blue' : 'rsv_red';
+    expect(result.success.claims).toEqual({
+      identity: { employee, organization },
+      identityBindings: {},
+    });
+    const socket = await openEmployeeSocket(result.success.ticket);
+    const address = {
+      ...release,
+      ...selection,
+      systemId: key.systemId,
+      projection: { organization },
+    };
+    expect(fetch.mock.contexts.at(-1)).toMatchObject({ key: address });
+    const view = env.SERVICE_ACTOR_VERSION_REPO.getByName(
+      Effect.runSync(serviceActorVersionRepoNameUtils.makeName(address)),
+    );
+    if (employee !== 'bob') await runDurableObjectAlarm(view);
+    await expect.poll(() => socket.frames.at(-1)?.type).toBe('ready');
+    socket.socket.send(
+      JSON.stringify({ ...resume, nodeId: 'node_' + employee }),
+    );
+    await expect.poll(() => socket.frames.at(-1)?.type).toBe('replay-complete');
+    readers.push({
+      employee,
+      session,
+      socket,
+      claims: result.success.claims,
+      address,
+    });
+  }
+  expect(new Set(fetch.mock.contexts).size).toBe(2);
+  const [alice, bob] = readers;
+  if (!alice || !bob) expect.fail('Missing employees');
+  alice.socket.socket.send(
+    JSON.stringify({
+      type: 'pushServiceCommand',
+      command: {
+        ...release,
+        ...selection,
+        claims: alice.claims,
+        kind: 'actor',
+        sessionName: 'employees',
+        nodeId: 'node_alice',
+        pushIndex: 1,
+        commandName: 'rejectProbeObservation',
+        contractVersion: 1,
+        payload: JSON.stringify({ reservationId: 'rsv_red' }),
+      },
+    }),
+  );
+  for (const { employee, session, socket } of readers) {
+    await expect.poll(() => delivered(socket).length).toBe(1);
+    const own = employee === 'alice';
+    const [first] = delivered(socket);
+    expect(first?.pushIndex).toBe(own ? 1 : undefined);
+    expect(first?.failure?.code ?? null).toBe(
+      own ? 'fixture-continuation-failed' : null,
+    );
+    const snapshot = await session.getSnapshot({
+      args: [{ nodeId: 'node_' + employee }],
+      traceContext: null,
+    });
+    expect(snapshot.result).toMatchObject({
+      _tag: 'Success',
+      success: { resolvedThrough: own ? 1 : 0, resources: [] },
+    });
+    const { result } = await session.createWebSocketTicket({
+      args: [{ serviceVersion: 1 }],
+      traceContext: null,
+    });
+    if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
+    const replay = await openEmployeeSocket(result.success.ticket);
+    await expect.poll(() => replay.frames.at(-1)?.type).toBe('ready');
+    replay.socket.send(
+      JSON.stringify({ ...resume, nodeId: 'node_' + employee }),
+    );
+    await expect
+      .poll(() => replay.frames.at(-1))
+      .toMatchObject({ type: 'replay-complete', outcomeIndex: own ? 1 : 0 });
+    expect(delivered(replay)).toEqual(delivered(socket));
+    replay.socket.close();
+  }
+  // Delivery filters cannot prove that another organization's history is free of Alice's result.
+  for (const { employee, address } of readers) {
+    if (employee === 'bob') continue;
+    const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
+      Effect.runSync(serviceActorVersionChainNameUtils.makeName(address)),
+    );
+    await runInDurableObject(history, instance =>
+      Effect.runPromise(instance.archiveFanout.drain()),
+    );
+    const archive: Pick<ServiceActorVersionArchive, 'getExposedCommand'> =
+      env.SERVICE_ACTOR_VERSION_ARCHIVE.getByName(
+        Effect.runSync(
+          serviceActorVersionArchiveNameUtils.makeName({
+            ...address,
+            firstServiceIndex: 1,
+          }),
+        ),
+      );
+    const retained = await archive.getExposedCommand({ serviceIndex: 1 });
+    expect(retained.result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        serviceIndex: 1,
+        commandResolution:
+          employee === 'alice'
+            ? {
+                nodeId: 'node_alice',
+                pushIndex: 1,
+                claims: { identity: alice.claims.identity },
+              }
+            : null,
+      },
+    });
+  }
+  const borrowed = await bob.session.getSnapshot({
+    args: [{ nodeId: 'node_alice' }],
+    traceContext: null,
+  });
+  expect(borrowed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'node-recovery-caller-mismatch' },
+  });
+
+  const created = await source.executeDirectCommand({
+    command: {
+      ...release,
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
+      commandName: 'createReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({ reservationId: 'rsv_red', expiresAt: 12345 }),
+    },
+  });
+  expect(created.result).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
+  });
+  for (const { employee, session, socket } of readers) {
+    if (employee !== 'bob') {
+      await expect.poll(() => delivered(socket).length).toBe(2);
+    }
+    const { result } = await session.getSnapshot(snapshotRequest);
+    const history = await session.getBrowserCommands({
+      args: [{ serviceVersion: 1, afterServiceIndex: 1 }],
+      traceContext: null,
+    });
+    if (employee === 'bob') {
+      const denied = {
+        _tag: 'Failure',
+        failure: { code: 'session-access-revoked' },
+      };
+      expect(result).toMatchObject(denied);
+      expect(history.result).toMatchObject(denied);
+      await expect.poll(() => socket.closeCode).toBe(4003);
+      expect(socket.closeReason).toBe('session-access-revoked');
+      expect(delivered(socket)).toHaveLength(1);
+      continue;
+    }
+    const rows = employee === 'alice' ? [{ id: 'rsv_red' }] : [];
+    expect(result).toMatchObject({
+      _tag: 'Success',
+      success: { resources: rows, resolvedThrough: 0 },
+    });
+    const commands = [
+      { delta: { upserted: rows, deleted: [] }, failure: null },
+    ];
+    expect(delivered(socket).slice(1)).toMatchObject(commands);
+    expect(history.result).toMatchObject({
+      _tag: 'Success',
+      success: { commands },
+    });
+    expect(
+      JSON.stringify([result, history.result, delivered(socket).slice(1)]),
+    ).not.toMatch(
+      /expiresAt|private-role|permission|reservationNote|pushIndex/,
+    );
+  }
 });

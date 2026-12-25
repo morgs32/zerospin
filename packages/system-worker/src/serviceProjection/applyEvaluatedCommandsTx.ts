@@ -2,9 +2,10 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
+import { serviceResolutionClaims } from '@zerospin/core/serviceSession/serviceResolutionClaims';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
+import { matchesProjection } from '../projection/actorProjection.js';
 import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
@@ -31,7 +32,7 @@ export const applyEvaluatedCommandsTx = makeTx(
   yield* applyServiceProjectionCommandsTx(tx, {
     ...props,
     readResources: () =>
-      readServiceResources(tx, serviceRelease, actor, key.userId),
+      readServiceResources(tx, serviceRelease, actor, key.projection),
     publish: (output, command) =>
       Effect.gen(function* () {
         const { kind } = command;
@@ -41,10 +42,7 @@ export const applyEvaluatedCommandsTx = makeTx(
           command.serviceVersion === key.serviceVersion &&
           command.actorName === key.actorName &&
           command.actorVersion === key.actorVersion &&
-          Schema.is(Schema.Struct({ userId: Schema.String }))(
-            command.claims.identity,
-          ) &&
-          command.claims.identity.userId === key.userId;
+          matchesProjection(key.projection, command.claims.identity);
         const failure =
           ownsResolution && command.outcome.result._tag === 'Failure'
             ? command.outcome.result.failure
@@ -59,7 +57,7 @@ export const applyEvaluatedCommandsTx = makeTx(
                       nodeId: command.nodeId,
                       pushIndex: command.pushIndex,
                       sessionName: command.sessionName,
-                      claims: command.claims,
+                      claims: serviceResolutionClaims(command.claims),
                       failure,
                     }
                   : null,

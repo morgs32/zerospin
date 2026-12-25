@@ -79,7 +79,7 @@ describe('Shopping promotion reservations', () => {
         db,
         promotionServiceReleaseV1,
         shopperActorV1,
-        `user_${index}`,
+        { userId: `user_${index}` },
       );
       expect(rows).toMatchObject([{ id: `prv_${index}`, status: 'reserved' }]);
     }),

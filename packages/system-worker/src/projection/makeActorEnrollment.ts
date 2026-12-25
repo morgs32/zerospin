@@ -16,6 +16,7 @@ import {
   installStagedResources,
   stageResourceChanges,
 } from '../resourceBranch/importBranchPage.js';
+import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
 import type {
   IResourceBranchCheckpoint,
   IResourceBranchCursor,
@@ -32,11 +33,7 @@ export type IActorInitializationStatus =
 type IEnrollmentError = IAnyError | IZerospinErrorJson;
 
 type IEnrollmentRpc<A> = Promise<IRpcEnvelope<A, IZerospinErrorJson>>;
-interface IEnrollingActor {
-  actorName: string;
-  actorVersion: number;
-  userId: string;
-}
+type IEnrollingActor = Omit<typeof ImportedActorEnrollment.Type, 'checkpoint'>;
 
 const { actorEnrollment, resourceChangeIndex } = actorEnrollmentDbConfig.schema;
 
@@ -229,12 +226,12 @@ export function makeActorEnrollment<R>(props: {
       Effect.flatMap(readRpcEnvelope),
     );
     const source = yield* props.versionChain;
-    const { actorName, actorVersion, userId } = props.actor;
+    const { actorName, actorVersion, projection } = props.actor;
     yield* Effect.promise(() =>
       source.enrollActorFromImportedCheckpoint({
         actorName,
         actorVersion,
-        userId,
+        projection,
         checkpoint,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));

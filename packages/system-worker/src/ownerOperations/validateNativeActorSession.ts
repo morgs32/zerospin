@@ -7,9 +7,11 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import { validateAggregateSessionLock } from '../AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock.js';
+import { bindProjection } from '../projection/actorProjection.js';
 import { validateServiceSessionLock } from '../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
 import { serviceActorVersionChainNameUtils } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { ISessionAdmission } from '../SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.js';
@@ -37,7 +39,7 @@ const decodeClaims = <A extends Readonly<Record<string, unknown>>>(
     }),
   );
 
-/** Prove the requested session and its verified user against the release's declarations. */
+/** Check the Session and its projection against the addressed release's declarations. */
 export const validateNativeAggregateActorSession = Effect.fn(
   'validateNativeAggregateActorSession',
 )(function* (admission: IAggregateActorSessionAdmission) {
@@ -57,7 +59,13 @@ export const validateNativeAggregateActorSession = Effect.fn(
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
   const claims = yield* decodeClaims(admission.claims, actor.claimsSchema);
-  if (claims.aggregateId !== admission.aggregateId) {
+  if (
+    claims.aggregateId !== admission.aggregateId ||
+    !isEqual(
+      admission.claims.projection,
+      yield* bindProjection(actor, admission.claims.identity),
+    )
+  ) {
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
 });
@@ -76,6 +84,14 @@ export const validateNativeServiceActorSession = Effect.fn(
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
   yield* decodeClaims(admission.claims, actor.claimsSchema);
+  if (
+    !isEqual(
+      admission.projection,
+      yield* bindProjection(actor, admission.claims.identity),
+    )
+  ) {
+    return yield* makeZerospinError('session-websocket-admission-invalid');
+  }
 });
 
 /** Only a private release binding receives the chain address from a spent ticket. */

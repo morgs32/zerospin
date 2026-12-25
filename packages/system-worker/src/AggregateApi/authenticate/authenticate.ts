@@ -1,3 +1,4 @@
+import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { AggregateAuthenticationRequestSchema } from '@zerospin/core/identity/AggregateAuthenticationRequestSchema';
 import { mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -7,7 +8,6 @@ import { AggregateAccessApi } from '../../AggregateAccessApi/AggregateAccessApi.
 import { AggregateAccessApiFailure } from '../../AggregateAccessApi/AggregateAccessApiFailure/AggregateAccessApiFailure.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { callActorRelease } from '../../ownerOperations/callActorRelease.js';
-import { AggregateSessionClaimsSchema } from '../../SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.js';
 import { Initialized } from '../Initialized.js';
 
 import { authenticateAggregate } from './authenticateAggregate/authenticateAggregate.js';
@@ -38,7 +38,7 @@ export const authenticate = rpcMethod({
         worker.authenticateAggregateActor(systemId, props),
     }).pipe(
       Effect.flatMap(value =>
-        Schema.decodeUnknownEffect(AggregateSessionClaimsSchema)(value, {
+        Schema.decodeUnknownEffect(AggregateActorFactsSchema)(value, {
           onExcessProperty: 'error',
         }),
       ),

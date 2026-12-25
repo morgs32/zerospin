@@ -3,7 +3,6 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { aggregateActorVersionChainNameUtils } from '../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
-import { aggregateProjectionIdentity } from '../../aggregateProjection/aggregateProjectionIdentity.js';
 import { isLocalRelease } from '../../ownerOperations/bindReleaseRepoNamespace.js';
 import { setOwnerReleaseHeader } from '../../ownerOperations/ownerReleaseFetch.js';
 import { serviceActorVersionChainNameUtils } from '../../ServiceActorVersionChain/serviceActorVersionChainName.js';
@@ -44,7 +43,7 @@ export const forwardSessionSocket = Effect.fn(
     }
   }
 
-  // 2 — The verified user selects the projection. Full claims bind private results.
+  // 2 — Only verified selection values route the ticket. The full identity binds private results.
   const headers = request.headers;
   headers.set('x-zerospin-producer', JSON.stringify(admission.nodeId));
   headers.set('x-zerospin-claims', encodeClaimsHeader(admission.claims));
@@ -56,7 +55,7 @@ export const forwardSessionSocket = Effect.fn(
         serviceVersion: admission.serviceVersion,
         actorName: admission.serviceSessionLock.actorName,
         actorVersion: admission.serviceSessionLock.actorVersion,
-        userId: admission.claims.identity.userId,
+        projection: admission.projection,
       })
     : yield* aggregateActorVersionChainNameUtils.makeName({
         systemId,
@@ -65,7 +64,7 @@ export const forwardSessionSocket = Effect.fn(
         aggregateVersion: admission.aggregateVersion,
         actorName: admission.aggregateSessionLock.origin.actorName,
         actorVersion: admission.aggregateSessionLock.origin.actorVersion,
-        userId: aggregateProjectionIdentity(admission.claims),
+        projection: admission.claims.projection,
       });
   if (service) {
     headers.set('x-zerospin-service-name', admission.serviceName);

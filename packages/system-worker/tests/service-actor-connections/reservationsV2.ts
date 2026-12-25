@@ -7,5 +7,9 @@ export const reservationsV2 = upgradeService({
   version: 2,
   rebuildFrom: reservationsV1,
   models: { reservationNote: null },
-  actors: { capabilityViewer: capabilityViewerV2, authenticatedViewer: null },
+  actors: {
+    employee: null,
+    capabilityViewer: capabilityViewerV2,
+    authenticatedViewer: null,
+  },
 });

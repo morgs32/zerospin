@@ -23,6 +23,7 @@ import {
   type ImportedAgentEnrollment,
 } from '../agentSubscriptions/agentSubscriptions.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
+import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import {
   makeFanoutQueue,
   type IFanoutDelivery,
@@ -35,6 +36,11 @@ import {
   getLocalAggregateActorVersionRepo,
   getLocalAggregateVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
+import {
+  decodeProjection,
+  encodeProjection,
+  ProjectionValues,
+} from '../projection/actorProjection.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
 import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
 import type { IResourceBranchCheckpoint } from '../resourceBranch/resourceBranch.js';
@@ -93,7 +99,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         return yield* makeZerospinError('aggregate-version-unsupported');
       }
       const actor = aggregateRelease.actors[actorName];
-      if (actor === undefined) {
+      if (!actor?.session) {
         return yield* makeZerospinError({
           code: 'actor-version-unsupported',
           message: `Unsupported actor ${actorName} in ${this.key.aggregateName}@${this.key.aggregateVersion}`,
@@ -105,15 +111,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
 
   readonly #actorVersionChainFanout: IFanoutQueue<
     'actorVersionChainFanout',
-    {
-      systemId: string;
-      aggregateId: string;
-      aggregateName: string;
-      aggregateVersion: number;
-      actorName: string;
-      actorVersion: number;
-      userId: string;
-    },
+    IAggregateProjectionKey,
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
   > = makeFanoutQueue({
@@ -130,11 +128,12 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     subscriberTable: this.schema.actorVersionChainFanoutSubscribers,
     subscriberIdentityColumns: {
       actorName: this.schema.actorVersionChainFanoutSubscribers.actorName,
-      userId: this.schema.actorVersionChainFanoutSubscribers.userId,
+      projectionKey:
+        this.schema.actorVersionChainFanoutSubscribers.projectionKey,
     },
     subscriberIndexColumn:
       this.schema.actorVersionChainFanoutSubscribers.acknowledgedAggregateIndex,
-    subscriberIdentityFromKey: ({ actorName, actorVersion, userId }) =>
+    subscriberIdentityFromKey: ({ actorName, actorVersion, projection }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
         if (actor.version !== actorVersion) {
@@ -143,16 +142,22 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.aggregateName}@${this.key.aggregateVersion}`,
           });
         }
-        return { actorName, userId };
+        const projectionKey = yield* encodeProjection(actor, projection).pipe(
+          Effect.mapError(() => makeZerospinError('repo-key-encode-failed')),
+        );
+        return { actorName, projectionKey };
       }),
-    subscriberKeyFromIdentity: identity =>
-      this.#resolveFanoutActor(identity.actorName).pipe(
-        Effect.map(actor => ({
+    subscriberKeyFromIdentity: ({ actorName, projectionKey }) =>
+      Effect.gen({ self: this }, function* () {
+        const actor = yield* this.#resolveFanoutActor(actorName);
+        const projection = yield* decodeProjection(projectionKey);
+        return {
           ...this.key,
-          ...identity,
+          actorName,
           actorVersion: actor.version,
-        })),
-      ),
+          projection,
+        };
+      }),
     subscriberKeySchema: Schema.Struct({
       systemId: Schema.String,
       aggregateId: Schema.String,
@@ -160,7 +165,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       aggregateVersion: VersionSchema,
       actorName: Schema.String,
       actorVersion: VersionSchema,
-      userId: Schema.String,
+      projection: ProjectionValues,
     }),
     readTip: () => this.#readHead()?.aggregateIndex ?? 0,
     readPage: page => this.#readPage(page),
@@ -181,10 +186,14 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
-        insertSubscriber: (actorName, userId, acknowledgedAggregateIndex) =>
+        insertSubscriber: (
+          actorName,
+          projectionKey,
+          acknowledgedAggregateIndex,
+        ) =>
           this.db
             .insert(this.schema.actorVersionChainFanoutSubscribers)
-            .values({ actorName, userId, acknowledgedAggregateIndex })
+            .values({ actorName, projectionKey, acknowledgedAggregateIndex })
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -193,15 +202,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
 
   get actorVersionChainFanout(): IFanoutQueue<
     'actorVersionChainFanout',
-    {
-      systemId: string;
-      aggregateId: string;
-      aggregateName: string;
-      aggregateVersion: number;
-      actorName: string;
-      actorVersion: number;
-      userId: string;
-    },
+    IAggregateProjectionKey,
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
   > {

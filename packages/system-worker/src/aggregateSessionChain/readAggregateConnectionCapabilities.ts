@@ -1,14 +1,15 @@
 import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
+import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { validateContractModels } from '@zerospin/core/declaration/validateActorContracts';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues, pick } from 'es-toolkit';
+import { isEqual, mapValues, pick } from 'es-toolkit';
 
-import { aggregateProjectionIdentity } from '../aggregateProjection/aggregateProjectionIdentity.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
+import { bindProjection } from '../projection/actorProjection.js';
 
 import { aggregateSessionChainDbConfig } from './aggregateSessionChainDbConfig.js';
 import { AggregateActorSessionConnectionStateSchema } from './connectionState.js';
@@ -60,14 +61,15 @@ export const readAggregateConnectionCapabilities = Effect.fn(
     );
     if (!actor.claimsSchema || !actor.session) return null;
     const { exposedModels } = actor.session;
-    const claims = yield* Schema.decodeUnknownEffect(
-      Schema.Record(Schema.String, Schema.Unknown),
-    )(admission.claims);
+    const claims = yield* Schema.decodeUnknownEffect(AggregateActorFactsSchema)(
+      admission.claims,
+    );
     yield* Schema.decodeUnknownEffect(actor.claimsSchema)(claims, {
       onExcessProperty: 'error',
     });
     if (
-      aggregateProjectionIdentity(claims) !== key.userId ||
+      !isEqual(claims.projection, key.projection) ||
+      !isEqual(yield* bindProjection(actor, claims.identity), key.projection) ||
       claims.aggregateId !== key.aggregateId
     ) {
       return null;

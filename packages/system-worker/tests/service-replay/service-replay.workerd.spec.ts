@@ -310,7 +310,7 @@ const operatorKey = {
   ...serviceV2,
   actorName: actor.actorName,
   actorVersion: actor.actorVersion,
-  userId: actor.claims.identity.userId,
+  projection: {},
 };
 
 async function openServiceReservations() {
@@ -349,6 +349,7 @@ async function observeOperator(nodeId: string, serviceVersion = 2) {
         systemId: key.systemId,
         admission: {
           kind: 'serviceActor',
+          projection: {},
           serviceName: key.serviceName,
           serviceVersion,
           nodeId: null,

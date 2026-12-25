@@ -11,5 +11,6 @@ export class Initialized extends Context.Service<
     actorName: string;
     actorVersion: number;
     claims: IServiceActorSessionAdmission['claims'];
+    readonly projection: IServiceActorSessionAdmission['projection'];
   }
 >()('ServiceAccessApi.Initialized') {}

@@ -1,4 +1,5 @@
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import { serviceResolutionClaims } from '@zerospin/core/serviceSession/serviceResolutionClaims';
 import { makeZerospinError } from '@zerospin/error';
 import { and, asc, eq, gt, lte, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -147,7 +148,7 @@ export function readServiceActorResolutionSummary(
       mismatches: 0,
     };
   }
-  const encodedClaims = JSON.stringify(owner.claims);
+  const encodedClaims = JSON.stringify(serviceResolutionClaims(owner.claims));
   const claimsMismatch = sql`EXISTS (SELECT fullkey,type,atom FROM json_tree(${commandResolutions.claims}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${encodedClaims})) OR EXISTS (SELECT fullkey,type,atom FROM json_tree(${encodedClaims}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${commandResolutions.claims}))`;
   return (
     db

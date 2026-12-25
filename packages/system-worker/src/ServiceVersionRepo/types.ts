@@ -85,7 +85,7 @@ export interface IServiceVersionRepo {
   readActorResource(props: {
     actorName: string;
     actorVersion: number;
-    userId: string;
+    projection: Readonly<Record<string, string>>;
     modelName: string;
     id: string;
   }): Promise<IRpcEnvelope<IEncodedResourceShape | null, IZerospinErrorJson>>;

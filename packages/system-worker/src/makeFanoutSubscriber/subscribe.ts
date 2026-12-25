@@ -8,7 +8,7 @@ import { runFanoutCatchup } from './runFanoutCatchup.js';
 export const subscribeFanout = <
   NAME extends string,
   SOURCE_KEY extends Readonly<Record<string, string | number | undefined>>,
-  KEY extends Readonly<Record<string, string | number | undefined>>,
+  KEY extends Readonly<Record<string, unknown>>,
   ROW,
   PAGE_ERROR,
   SUBSCRIBE_ERROR,

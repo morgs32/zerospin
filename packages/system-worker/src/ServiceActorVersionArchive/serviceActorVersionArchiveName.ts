@@ -15,7 +15,7 @@ export const serviceActorVersionArchiveName = {
     ),
   }),
   namePattern: RoutePattern.parse(
-    '/:systemId/:serviceName/:serviceVersion/:actorName/:actorVersion/:userId/:firstServiceIndex',
+    '/:systemId/:serviceName/:serviceVersion/:actorName/:actorVersion/:projection/:firstServiceIndex',
   ),
 };
 

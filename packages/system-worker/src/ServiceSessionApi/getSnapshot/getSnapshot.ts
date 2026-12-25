@@ -42,7 +42,7 @@ export const getSnapshot = rpcMethod({
         systemId: session.systemId,
         serviceName: session.serviceName,
         serviceVersion: session.serviceVersion,
-        userId: session.claims.identity.userId,
+        projection: session.projection,
         actorName: session.serviceSessionLock.actorName,
         actorVersion: session.serviceSessionLock.actorVersion,
       },

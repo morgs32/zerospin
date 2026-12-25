@@ -1530,7 +1530,7 @@ describe('Agent delivery through 43', () => {
           aggregateVersion: 2,
           actorName: 'viewer',
           actorVersion: 1,
-          userId: 'one',
+          projection: {},
         }),
       ),
     );

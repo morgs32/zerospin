@@ -63,8 +63,8 @@ means that request has no eligible reference. Gate the view that needs it.
 Pending commands can synchronize only after fresh online proof for the same
 identity. Clearing offline access revokes every resume reference on the origin.
 
-Refreshing credentials cannot silently replace an instance's full claims;
-identity changes require a fresh owner. See
+Renewed claims can keep the same verified identity. A changed identity
+requires a separate Node. See
 [the Node failure schemas](https://github.com/morgs32/zerospin/blob/main/packages/browser/src/Node/NodeErrors.ts)
 and [browser retry ownership](/reference/browser#session-instance).
 
@@ -154,8 +154,8 @@ Use `ContractError.schema`, `ActorError.schema`, or `AggregateError.schema` with
 The public wire failure is JSON. Recognition with the exact contract's codecs supplies a typed error when known while preserving the transported failure. `resolveFailure(contract, publicFailure)` and `resolveSessionFailure(release, commandName, publicFailure)` are Effects for that recognition boundary. Do not assume a decoded class instance is already present in an arbitrary stored or received JSON value.
 
 Browser command delivery and history carry `failure: PublicFailure | null`.
-A private refusal is scoped to the exact Actor name and version, full claims,
-Node and submission. Other recipients and successful occurrences receive
+A private refusal is scoped to the exact Actor name and version, full verified
+identity, Session, Node and submission. Other recipients and successful occurrences receive
 `failure: null`. A peer recovering the [exact original](/handbook/selected-views#from-selected-history-to-a-session)
 can install its resolution without reporting the failure to the user. Reopening
 a Native replica also reconciles saved submissions without a new notification.
