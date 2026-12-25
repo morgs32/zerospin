@@ -95,18 +95,16 @@ const createCounter = makeContract({
   }),
 });
 export const serviceHostDefinition = makeServiceSessionDefinition({
-  identity: makeIdentity({ userId: primitives.text() }),
+  identity: makeIdentity({
+    userId: primitives.text(),
+    memberId: primitives.text(),
+  }),
   systemName: 'plan234Host',
   serviceName: 'counter',
   serviceVersion: 1,
   actorName: 'member',
   actorVersion: 1,
   sessionName: 'counter',
-  claimsSchema: Schema.Struct({
-    userId: Schema.String,
-    memberId: Schema.String,
-    authorization: Schema.Struct({ role: Schema.String }),
-  }),
   models,
   contracts: { createCounter, increment },
 });
@@ -117,7 +115,10 @@ export const serviceHostWasmUrl = new URL(
 
 export interface IServiceHostPrepared {
   request: IServiceNodeRequest;
-  claims: { userId: string; memberId: string; authorization: { role: string } };
+  claims: {
+    identity: { userId: string; memberId: string };
+    identityBindings: {};
+  };
   revision: number;
   sessionKey: string;
   name: string;
@@ -132,9 +133,8 @@ export async function prepareServiceHost(
   seedCounter = true,
 ): Promise<IServiceHostPrepared> {
   const claims = {
-    userId: uniqueRunId,
-    memberId: uniqueRunId,
-    authorization: { role: 'member' },
+    identity: { userId: uniqueRunId, memberId: uniqueRunId },
+    identityBindings: {},
   };
   const request: IServiceNodeRequest = {
     apiUrl,
@@ -209,7 +209,7 @@ export async function prepareServiceHost(
       namespace,
     });
   }
-  const { revision } = await selectConnectedUser(claims.userId);
+  const { revision } = await selectConnectedUser(claims.identity.userId);
   await serviceSessionDiscovery.remember(request, claims, revision);
   return {
     request,
@@ -262,7 +262,7 @@ export async function connectServiceHost(
   workerUrl: string,
   attachmentInput: unknown = {
     request: prepared.request,
-    userId: prepared.claims.userId,
+    userId: prepared.claims.identity.userId,
     revision: prepared.revision,
     offline: true,
   },
@@ -379,15 +379,22 @@ export function installServiceRecoveryBackend(
       readonly environment: 'dev' | 'production',
       readonly observation: IHostBackendObservation,
       readonly localReset: boolean,
+      readonly renewed: boolean,
     ) {
       super();
     }
 
     registerNode(input: { args: readonly [IHostRegistration] }) {
+      if (!this.renewed) {
+        throw new Error('Service registration repeated provisioning');
+      }
       return history.register(this, input.args[0]);
     }
 
     async getSnapshot(input: { args: readonly [{ nodeId: string | null }] }) {
+      if (!this.renewed) {
+        throw new Error('Service snapshot repeated provisioning');
+      }
       this.observation.record({
         type: 'snapshot',
         nodeId: input.args[0].nodeId,
@@ -448,6 +455,7 @@ export function installServiceRecoveryBackend(
           _tag: 'Success',
           success: {
             ticket: 'fixture',
+            openProof: { signature: 'service-open', expiresAt: null },
             claims: this.claims,
             environment: this.environment,
             ...history.metadata(this),
@@ -466,12 +474,17 @@ export function installServiceRecoveryBackend(
       super();
     }
 
-    authorize() {
+    authorize(input: {
+      openProof?: { signature: string };
+      expectedClaims?: unknown;
+    }) {
       return new Session(
         this.claims,
         this.environment,
         this.observation,
         this.localReset,
+        input.openProof?.signature === 'service-open' &&
+          input.expectedClaims !== undefined,
       );
     }
   }
@@ -674,7 +687,7 @@ export async function connectServiceMigrationHost(
 ) {
   const owner = await connectServiceHost(prepared, workerUrl, {
     request: prepared.request,
-    userId: prepared.claims.userId,
+    userId: prepared.claims.identity.userId,
     revision: prepared.revision,
     offline: await migrationOffline(prepared.request.apiUrl),
   });

@@ -1,8 +1,8 @@
 import { expect, it } from '@effect/vitest';
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import {
@@ -74,7 +74,7 @@ const moderator = makeActor({
     yield* completeAuthorizationRead();
     if (claims.role === 'offline') return yield* makeZerospinError('outage');
     if (identity.organization !== 'red' || claims.role !== 'active') {
-      return yield* new SessionAccessDenied();
+      return yield* new ActorAccessDenied();
     }
   }),
 });
@@ -130,7 +130,11 @@ it.effect(
       ]);
       expect(sameSessionIdentity(active, removed)).toBe(true);
       expect(sameSessionIdentity(active, moved)).toBe(false);
-      const subject = { actorName: moderator.name, sessionName: 'web' };
+      const subject = {
+        actorName: moderator.name,
+        origin: 'session' as const,
+        sessionName: 'web',
+      };
       const open = {
         systemId: 'sys_test',
         aggregateId,

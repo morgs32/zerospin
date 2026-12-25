@@ -37,7 +37,7 @@ const accepted = {
       releases: { 1: { actors: { web: 2 } } },
       actorVersions: {
         web: {
-          2: { sessionAccess: { aggregateApis: { directory: provider } } },
+          2: { authorize: { aggregateApis: { directory: provider } } },
         },
       },
     },
@@ -83,7 +83,7 @@ const denied = 'Named Aggregate API read not granted to this callback';
 const address = {
   caller,
   actorName: 'web',
-  callback: 'sessionAccess',
+  callback: 'authorize',
   alias: 'directory',
   ...provider,
   aggregateId: 'team',

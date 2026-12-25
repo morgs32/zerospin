@@ -59,7 +59,7 @@ export function makePublicService(
   return makeConnectedServiceSession({
     ...configuration,
     connectedUser: {
-      userId: prepared.claims.userId,
+      userId: prepared.claims.identity.userId,
       revision: prepared.revision,
       ...(navigator.onLine
         ? {
@@ -79,7 +79,10 @@ export async function runServicePublicDefinitionRefusal(
   workerUrl: string,
 ) {
   const definition = makeServiceSessionDefinition({
-    identity: makeIdentity({ userId: primitives.text() }),
+    identity: makeIdentity({
+      userId: primitives.text(),
+      memberId: primitives.text(),
+    }),
     systemName: serviceHostDefinition.systemName,
     serviceName: serviceHostDefinition.serviceName,
     serviceVersion: serviceHostDefinition.serviceVersion,
@@ -108,7 +111,7 @@ export async function runServicePublicDefinitionRefusal(
   const rejected = makeConnectedServiceSession({
     definition,
     sharedWorkerUrl: workerUrl,
-    connectedUser: { userId: prepared.claims.userId, revision },
+    connectedUser: { userId: prepared.claims.identity.userId, revision },
     layer: publicServiceLayer(prepared),
   });
   let failure: unknown;
@@ -211,9 +214,10 @@ export async function runServicePublicBrowserTests(
     const initial = readPublicService(first);
     if (
       initial.state.status !== 'ready' ||
-      initial.initialized.claims.memberId !== prepared.claims.memberId ||
-      initial.initialized.claims.authorization.role !==
-        prepared.claims.authorization.role ||
+      initial.initialized.claims.identity.memberId !==
+        prepared.claims.identity.memberId ||
+      'claims' in initial.initialized.claims ||
+      'access' in initial.initialized.claims ||
       initial.counter.amount !== 0 ||
       initial.commands.length !== 0
     ) {
@@ -332,7 +336,8 @@ export async function runServicePublicBrowserTests(
       replacement.state.status !== 'ready' ||
       replacement.initialized.db === oldReplica.db ||
       replacement.initialized.sessionId === oldReplica.sessionId ||
-      replacement.initialized.claims.memberId !== prepared.claims.memberId ||
+      replacement.initialized.claims.identity.memberId !==
+        prepared.claims.identity.memberId ||
       replacement.counter.amount !== 1 ||
       replacement.commands.length !== 0 ||
       oldCallbackCalls !== 0
@@ -708,7 +713,10 @@ export async function verifyServicePublicDiscovery(
 ) {
   const claims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-discovery`,
+    identity: {
+      ...prepared.claims.identity,
+      memberId: `${prepared.claims.identity.memberId}-discovery`,
+    },
   };
   const definition = await makeServiceNodeDefinition(prepared.request, claims);
   const key = await sessionKey(definition.identity);
@@ -810,11 +818,17 @@ export async function verifyServiceHostIdentityIsolation(
   const observed = observeHostRecovery(prepared.request.apiUrl);
   const otherClaims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-other`,
+    identity: {
+      ...prepared.claims.identity,
+      memberId: `${prepared.claims.identity.memberId}-other`,
+    },
   };
   const detachedClaims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-detached`,
+    identity: {
+      ...prepared.claims.identity,
+      memberId: `${prepared.claims.identity.memberId}-detached`,
+    },
   };
   const first = makePublicService(prepared, workerUrl);
   const same = makePublicService(prepared, workerUrl);
@@ -824,7 +838,10 @@ export async function verifyServiceHostIdentityIsolation(
   );
   const rejected = makePublicService(prepared, workerUrl, () =>
     Effect.succeed({
-      token: JSON.stringify({ ...otherClaims, userId: 'wrong-user' }),
+      token: JSON.stringify({
+        ...otherClaims,
+        identity: { ...otherClaims.identity, userId: 'wrong-user' },
+      }),
     }),
   );
   const late = makePublicService(prepared, workerUrl);
@@ -853,8 +870,8 @@ export async function verifyServiceHostIdentityIsolation(
     const otherId = readPublicService(other).state.nodeState?.nodeId;
     if (
       otherId === firstId ||
-      readPublicService(other).initialized.claims.memberId !==
-        otherClaims.memberId
+      readPublicService(other).initialized.claims.identity.memberId !==
+        otherClaims.identity.memberId
     ) {
       throw new Error('Distinct Service identities shared Node state');
     }
@@ -945,7 +962,10 @@ export async function verifyServiceNamespaceCancellation(
   const restore = installServiceRecoveryBackend();
   const claims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-lease`,
+    identity: {
+      ...prepared.claims.identity,
+      memberId: `${prepared.claims.identity.memberId}-lease`,
+    },
   };
   const definition = await makeServiceNodeDefinition(prepared.request, claims);
   const namespace = makeServiceNodeNamespace(
@@ -1004,8 +1024,8 @@ export async function verifyServiceNamespaceCancellation(
     }
     await replacement.initialize();
     if (
-      readPublicService(replacement).initialized.claims.memberId !==
-      claims.memberId
+      readPublicService(replacement).initialized.claims.identity.memberId !==
+      claims.identity.memberId
     ) {
       throw new Error('Service could not reacquire its drained identity');
     }

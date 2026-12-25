@@ -2,7 +2,9 @@ import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSess
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { validateAggregateSessionPayload } from '@zerospin/core/aggregateSession/prepareAggregateSessionCommand';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
+import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
+import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
@@ -11,6 +13,7 @@ import * as Schema from 'effect/Schema';
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
+import { authenticateAggregateClaims } from '../../src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import type { AggregateSessionApi } from '../../src/AggregateSessionApi/AggregateSessionApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
@@ -22,6 +25,7 @@ import { sendMessageV2 } from './contracts/sendMessageV2.ts';
 import { memberTeamSession } from './memberTeamSession.ts';
 import { moderatorTeamSession } from './moderatorTeamSession.ts';
 import { stagedPayloads } from './stagedPayloads.ts';
+import config, { system } from './system.ts';
 import { teamV2 } from './teamV2.ts';
 import { userV1 } from './userV1.ts';
 
@@ -326,6 +330,8 @@ it('binds the two Team senders, refuses substituted originals, and copies from t
     const snapshot = await readTeamSnapshot(session, nodeId);
     const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
       snapshot;
+    expect(claims).not.toHaveProperty('claims');
+    expect(claims).not.toHaveProperty('access');
     expect(claims.identity).toEqual(identity);
     expect(claims.identityBindings).toEqual({
       sendMessage: {
@@ -805,7 +811,7 @@ it('renews moderator access without provisioning again or moving the expired pus
     {
       ...command,
       id,
-      claims: result.success.claims,
+      claims: { ...result.success.claims, claims: { role: 'moderator' } },
       outcome: { result: { _tag: 'Success' } },
     },
   ]);
@@ -1005,4 +1011,99 @@ it('permits a System sender and keeps membership and duplicate checks', async ()
     );
     expect(outcome.result).toMatchObject(expected);
   }
+});
+
+it('withholds the welcome and ticket when a fresh open fails or expires during authorization', async () => {
+  const {
+    systemName,
+    aggregateName,
+    aggregateVersion,
+    actorName,
+    actorVersion,
+  } = moderatorTeamSession;
+  const moderator = new AggregateApi({
+    systemName,
+    aggregateName,
+    aggregateVersion,
+    actorName,
+    actorVersion,
+  });
+  const aggregateId = 'failed-open';
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({ key: { systemId, aggregateName, aggregateId } }),
+  );
+  const member = await Effect.runPromise(
+    api.executeSystemAggregateCommand(teamV2, {
+      aggregateId,
+      contractName: 'addTeamMember',
+      payload: { userId: 'user_bob' },
+    }),
+  );
+  expect(member.result._tag).toBe('Success');
+  const wrongLock = {
+    ...moderatorRequest,
+    aggregateSessionLock: {
+      ...moderatorRequest.aggregateSessionLock,
+      sessionName: 'other',
+    },
+  };
+  for (const [assertion, request, code] of [
+    ['invalid', moderatorRequest, 'aggregate-authentication-failed'],
+    ['bob-moderator', wrongLock, 'aggregate-session-lock-unsupported'],
+    ['bob-reader', moderatorRequest, 'session-access-revoked'],
+  ] as const) {
+    const access = await moderator.authenticate({
+      aggregateId,
+      credentials: { assertion },
+    });
+    const session = await access.openSession(request);
+    expect(
+      (await session.createWebSocketTicket({ args: [], traceContext: null }))
+        .result,
+    ).toMatchObject({ _tag: 'Failure', failure: { code } });
+  }
+  // Invoke the release handler here so the policy and both deadline
+  // checks share one clock. Cross the deadline only inside the policy.
+  await runInDurableObject(chain, async ({ db }) => {
+    const actor = teamV2.actors.moderator;
+    const claims = await config.managedRuntime.runPromise(
+      authenticateAggregateClaims({
+        actor,
+        request: { aggregateId, credentials: { assertion: 'bob-moderator' } },
+      }),
+    );
+    const deadline = Date.UTC(2100, 0, 1);
+    using clock = vi
+      .spyOn(Effect.runSync(Clock.Clock), 'currentTimeMillisUnsafe')
+      .mockReturnValue(deadline - 1);
+    using policy = vi.spyOn(actor, 'authorize').mockImplementationOnce(() =>
+      Effect.sync(() => {
+        clock.mockReturnValue(deadline);
+        return undefined;
+      }),
+    );
+    using initialize = vi.spyOn(actor.session, 'initialize');
+    const failure = await config.managedRuntime.runPromise(
+      authorizeAggregateSession({
+        ...moderatorRequest,
+        db,
+        systemId,
+        aggregateName,
+        aggregateVersion,
+        aggregateId,
+        claims,
+        executeSystemAggregateCommand: () => Effect.die('Unexpected welcome'),
+      }).pipe(Effect.provideService(System, system), Effect.flip),
+    );
+    expect(policy).toHaveBeenCalledOnce();
+    expect(failure).toMatchObject({ code: 'session-access-expired' });
+    expect(initialize).not.toHaveBeenCalled();
+  });
+  expect(
+    await runInDurableObject(
+      chain,
+      ({ db, schema }) =>
+        db.select().from(schema.commandProgress).get()?.admittedThroughIndex,
+    ),
+  ).toBe(1);
 });

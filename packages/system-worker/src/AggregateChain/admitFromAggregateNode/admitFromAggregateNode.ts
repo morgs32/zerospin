@@ -5,9 +5,8 @@ import * as Effect from 'effect/Effect';
 
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
-import { getEmittingSystemSpec } from '../../ownerOperations/getEmittingSystemSpec.js';
 import { validateReleaseAdmission } from '../../ownerOperations/validateReleaseAdmission.js';
-import { requireRegisteredSessionAccess } from '../sessionAccess.js';
+import { requireRegisteredSessionAccess } from '../requireSessionAccess.js';
 
 import { admitFromAggregateNodeTx } from './admitFromAggregateNodeTx.js';
 import {
@@ -64,6 +63,12 @@ export const admitFromAggregateNode = makeFn(
           Effect.andThen(() =>
             validateReleaseAdmission({ ...command, origin: 'session' }),
           ),
+          Effect.tap(spec =>
+            requireRegisteredSessionAccess({
+              session: { ...key, ...command },
+              spec,
+            }),
+          ),
           Effect.catch(error =>
             readAggregateNodeProducer({ db, command }).pipe(
               Effect.flatMap(position =>
@@ -75,16 +80,6 @@ export const admitFromAggregateNode = makeFn(
           ),
         )
       : undefined;
-    const spec =
-      registered ??
-      (yield* getEmittingSystemSpec({
-        aggregateName: key.aggregateName,
-        aggregateVersion: command.aggregateVersion,
-      }));
-    yield* requireRegisteredSessionAccess({
-      session: { ...key, ...command },
-      spec,
-    });
     if (fresh) batchPositions.set(command.nodeId, command.pushIndex);
     const admittedCommand =
       durablePosition && durablePosition.lastPushIndex >= command.pushIndex

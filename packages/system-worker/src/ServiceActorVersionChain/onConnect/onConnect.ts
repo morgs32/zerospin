@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import type { Connection } from 'partyserver';
 
 import { validateServiceSessionLock } from '../../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
+import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import type { IServiceConnectionState } from '../connectionState.js';
 import { installConnection } from '../installConnection.js';
 import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
@@ -69,6 +70,7 @@ export const onConnect = Effect.fn('ServiceActorVersionChain.onConnect')(
     )(request.headers.get('x-zerospin-producer'), {
       onExcessProperty: 'error',
     });
+    yield* requireServiceAccess({ ...key, claims });
     yield* installConnection({
       db,
       connection,

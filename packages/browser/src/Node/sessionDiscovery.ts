@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
+import { serviceSessionUserId } from '../ServiceNode/serviceSessionUserId.ts';
 
 import {
   discoveryTransaction,
@@ -73,7 +74,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
           if (
             (entries === 'aggregates'
               ? (entry.localAccountId ?? entry.claims.userId)
-              : entry.claims.userId) !== selection.userId
+              : serviceSessionUserId(entry.claims)) !== selection.userId
           ) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
@@ -156,7 +157,12 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
         async tx => {
           const selection = await readUserSelection(tx);
           assertSelectedRevision(selection, revision);
-          if (selection.userId !== (localAccountId ?? claims.userId)) {
+          if (
+            selection.userId !==
+            (entries === 'services'
+              ? serviceSessionUserId(claims)
+              : (localAccountId ?? claims.userId))
+          ) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
           const storageGeneration = await validateStorage?.(tx);

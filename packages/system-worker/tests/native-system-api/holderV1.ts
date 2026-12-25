@@ -1,6 +1,6 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeIdSchema } from '@zerospin/core/models/make/makeIdSchema';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -26,16 +26,18 @@ export const holderV1 = makeActor({
     authenticate: ({ credentials }) =>
       Effect.succeed({ identity: credentials, claims: {} }),
   },
-  sessionAccess: {
-    check: Effect.fn(function* (props) {
-      const { db, userId } = props;
-      if (!isReservationId(userId)) return yield* new SessionAccessDenied();
+  authorize: props =>
+    Effect.gen(function* () {
+      const {
+        db,
+        identity: { userId },
+      } = props;
+      if (!isReservationId(userId)) return yield* new ActorAccessDenied();
       const reservation = yield* db.findFirst(agentReservationV1, {
         where: { id: { eq: userId } },
       });
-      if (!reservation) return yield* new SessionAccessDenied();
+      if (!reservation) return yield* new ActorAccessDenied();
     }),
-  },
   selections: {
     agentReservation: accountQueries.findMany(agentReservationV1),
   },

@@ -7,21 +7,17 @@ import type { IIdentityShape } from '../identity/makeIdentity.ts';
 
 import type { IAggregateSessionLock } from './AggregateSessionLockSchema.ts';
 
-// A continuation of the exact open, kept out of command and storage identity.
-export const AggregateSessionOpenProofSchema = Schema.Struct({
-  expiresAt: Schema.NullOr(Schema.Finite),
-  signature: Schema.NonEmptyString,
-});
-export type IAggregateSessionOpenProof =
-  typeof AggregateSessionOpenProofSchema.Type;
-
 export const SessionIdentityClaimsSchema = Schema.Struct({
   aggregateId: Schema.String,
   projection: Schema.Record(Schema.String, Schema.String),
   identity: Schema.Record(Schema.String, Schema.Json),
-  claims: Schema.Record(Schema.String, Schema.Json),
   expiresAt: Schema.optionalKey(Schema.Finite),
   identityBindings: IdentityBindingsSchema,
+});
+
+export const AggregateActorFactsSchema = Schema.Struct({
+  ...SessionIdentityClaimsSchema.fields,
+  claims: Schema.Record(Schema.String, Schema.Json),
 });
 
 /** The browser can check completeness and the exact release without importing an Actor. */

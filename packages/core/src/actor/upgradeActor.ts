@@ -3,10 +3,7 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 import type { Sum } from 'type-fest';
 
-import type {
-  IAggregateActorSessionAccess,
-  IAnyAggregateActorRelease,
-} from '../aggregateActor/types.ts';
+import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
 import {
   assertInheritedGuardInputs,
@@ -127,13 +124,10 @@ export function upgradeActor<
           IDENTITY,
           CLAIMS['Type'],
           ACCESS,
-          R
+          R,
+          DEPENDENCIES
         >;
-    sessionAccess?: ACTOR['name'] extends 'system'
-      ? never
-      : ACTOR['kind'] extends 'aggregate'
-        ? IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>
-        : never;
+    aggregateApis?: ACTOR['name'] extends 'system' ? never : DEPENDENCIES;
     session?: ACTOR['name'] extends 'system'
       ? never
       : null | {
@@ -203,13 +197,9 @@ export function upgradeActor<
   CLAIMS,
   ACCESS,
   R,
-  CHANGES extends { sessionAccess: object }
+  CHANGES extends { authorize: unknown }
     ? DEPENDENCIES
-    : ACTOR extends {
-          sessionAccess?: IAggregateActorSessionAccess<infer _Models, infer P>;
-        }
-      ? P
-      : {}
+    : NonNullable<ACTOR['aggregateApis']>
 >;
 export function upgradeActor(props: { from: IActor }): unknown {
   const { from, ...changes } = props;
@@ -235,7 +225,7 @@ const ActorChangesSchema = Schema.Struct({
   contracts: Schema.optionalKey(PatchSchema),
   deprecated: Schema.optionalKey(Schema.Struct({ contracts: PatchSchema })),
   authorize: Schema.optionalKey(Schema.Unknown),
-  sessionAccess: Schema.optionalKey(Schema.Unknown),
+  aggregateApis: Schema.optionalKey(Schema.Unknown),
   guards: Schema.optionalKey(PatchSchema),
 });
 
@@ -254,6 +244,11 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
   } = Schema.decodeUnknownSync(ActorChangesSchema, {
     onExcessProperty: 'error',
   })(changes);
+  if ('aggregateApis' in fields && !('authorize' in fields)) {
+    throw new Error(
+      'Declare the authorization policy with its pinned Aggregate APIs',
+    );
+  }
   const models = session?.exposedModels;
   let db = actor.db;
   if (models && !('db' in fields)) {
@@ -292,8 +287,8 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     ...(actor.authentication
       ? { authentication: actor.authentication, authorize: actor.authorize }
       : {}),
-    ...('sessionAccess' in actor && actor.sessionAccess
-      ? { sessionAccess: actor.sessionAccess }
+    ...(actor.aggregateApis && !('authorize' in fields)
+      ? { aggregateApis: actor.aggregateApis }
       : {}),
     ...(nextSession ? { session: nextSession } : {}),
     ...fields,

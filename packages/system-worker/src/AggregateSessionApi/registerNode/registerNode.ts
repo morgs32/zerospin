@@ -6,7 +6,7 @@ import * as Schema from 'effect/Schema';
 import {
   registerSessionNode,
   requireSessionAccess,
-} from '../../AggregateChain/sessionAccess.js';
+} from '../../AggregateChain/requireSessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { Initialized } from '../Initialized.js';

@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema';
 import { requireDevelopmentSystemReady } from '../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../makeRpcApi/makeRpcApi.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
+import { requireServiceAccess } from '../ServiceVersionRepo/requireServiceAccess.js';
 import type { IServiceVersionRepo } from '../ServiceVersionRepo/types.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 
@@ -32,6 +33,15 @@ export const readResource = rpcMethod({
     const { serviceName, serviceVersion, actorName, actorVersion, claims } =
       yield* Initialized;
     yield* requireDevelopmentSystemReady();
+    const check = requireServiceAccess({
+      systemId: getInstanceSystemId(),
+      serviceName,
+      serviceVersion,
+      actorName,
+      actorVersion,
+      claims,
+    });
+    yield* check;
     const repo: Pick<IServiceVersionRepo, 'readActorResource'> =
       yield* getServiceVersionRepo({
         key: { systemId: getInstanceSystemId(), serviceName, serviceVersion },
@@ -44,7 +54,10 @@ export const readResource = rpcMethod({
         modelName,
         id,
       }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    ).pipe(
+      Effect.flatMap(readRpcEnvelope),
+      Effect.tap(() => check),
+    );
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),

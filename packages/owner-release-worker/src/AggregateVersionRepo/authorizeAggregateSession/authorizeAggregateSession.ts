@@ -1,5 +1,8 @@
-import { authorizeIdentityActor } from '@zerospin/core/aggregateActor/authorizeIdentityActor';
-import { resolveAggregateAuthorizationCommand } from '@zerospin/core/aggregateActor/resolveAggregateAuthorizationCommand';
+import {
+  authorizeActor,
+  requireUnexpired,
+} from '@zerospin/core/actor/authorizeActor';
+import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
 import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
@@ -17,7 +20,6 @@ import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/r
 import type { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import type { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
 import * as Cause from 'effect/Cause';
-import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { pick } from 'es-toolkit';
@@ -99,55 +101,43 @@ export const authorizeAggregateSession = Effect.fn(
     return yield* makeZerospinError('actor-capability-mismatch');
   }
 
-  for (const modelName of Object.keys(aggregateRelease.models)) {
-    if (db.query[modelName] === undefined) {
-      return yield* makeZerospinError({
-        code: 'aggregate-authorization-readable-query-required',
-        message: `Aggregate authorization cannot resolve model query "${modelName}"`,
-        extra: { aggregateName, sessionName, modelName },
-      });
-    }
+  // 3 — Check the deadline on both sides of potentially remote reads.
+  if (!actor.identityBindings) {
+    return yield* makeZerospinError('admission-policy-invalid');
   }
-
-  // 3 — Authorization is read-only for identity Actors. Provisioning can
-  // reenter AggregateChain only after this check and only while opening.
-  if (actor.authentication?.identity) {
-    if (!actor.identityBindings) {
-      return yield* makeZerospinError('admission-policy-invalid');
-    }
-    const requireUnexpired = Effect.fn(
-      'AggregateVersionRepo.requireUnexpiredSession',
-    )(function* () {
-      if (
-        typeof claims.expiresAt === 'number' &&
-        claims.expiresAt <= (yield* Clock.currentTimeMillis)
-      ) {
-        return yield* makeZerospinError('session-access-expired');
-      }
-    });
-    yield* requireUnexpired();
-    const allowed = yield* authorizeIdentityActor({
-      aggregateRelease,
-      actor,
-      aggregateId,
-      readAggregateApi: readAggregateApi({
-        aggregateName,
-        aggregateVersion,
-        actorName: actor.name,
-      }),
-      db,
-      facts: claims,
-    });
-    if (!allowed) return yield* makeZerospinError('session-access-revoked');
-    // Policy reads can cross the deadline before initialize issues a System command.
-    yield* requireUnexpired();
+  yield* requireUnexpired(claims);
+  const decision = yield* authorizeActor({
+    release: aggregateRelease,
+    actor,
+    aggregateId,
+    readAggregateApi: readAggregateApi({
+      aggregateName,
+      aggregateVersion,
+      actorName: actor.name,
+    }),
+    db,
+    facts: claims,
+  });
+  if (!decision.allowed) {
+    return yield* makeZerospinError('session-access-revoked');
   }
+  yield* requireUnexpired(claims);
+  const checked = {
+    ...sessionSpec,
+    identityBindings: pick(
+      actor.identityBindings,
+      Object.keys(aggregateSessionLock.contracts),
+    ),
+  };
+  const { initialize } = actor.session;
+  if (!initialize) return checked;
+  // Initialization can reenter the same Chain. Never hold an execution permit here.
   const admissionBackpressure = new Set<unknown>();
   const executeCommand = Effect.fn('authorization.executeCommand')(function* (
     requested: Omit<ICommand, 'id'>,
   ) {
-    const { command, contract } = yield* resolveAggregateAuthorizationCommand({
-      aggregateRelease,
+    const { command, contract } = yield* resolveInitializationCommand({
+      release: aggregateRelease,
       requested,
     });
     const payload = yield* encodePayload(contract, {
@@ -180,17 +170,15 @@ export const authorizeAggregateSession = Effect.fn(
   });
   const access = {
     aggregateId,
-    sessionName,
     db: makeContractReadDb({ db, models: actor.db.models }),
     executeCommand,
   };
-  yield* Effect.suspend(
-    () =>
-      actor.session?.initialize?.({
-        ...access,
-        identity: claims.identity,
-        claims: claims.claims,
-      }) ?? Effect.void,
+  yield* Effect.suspend(() =>
+    initialize({
+      ...access,
+      identity: claims.identity,
+      claims: claims.claims,
+    }),
   ).pipe(
     program => provideReleaseLayer(aggregateRelease, program),
     Effect.catchCause(cause => {
@@ -209,15 +197,5 @@ export const authorizeAggregateSession = Effect.fn(
       });
     }),
   );
-  if (actor.identityBindings) {
-    return {
-      ...sessionSpec,
-      sessionAccess: true,
-      identityBindings: pick(
-        actor.identityBindings,
-        Object.keys(aggregateSessionLock.contracts),
-      ),
-    };
-  }
-  return { ...sessionSpec, sessionAccess: actor.sessionAccess !== undefined };
+  return checked;
 }, Effect.scoped);

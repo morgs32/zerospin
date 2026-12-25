@@ -1,6 +1,6 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { primitives } from '@zerospin/shapes';
@@ -24,26 +24,25 @@ export const webV1 = makeActor({
     authenticate: ({ credentials }) =>
       Effect.succeed({ identity: credentials, claims: {} }),
   },
-  sessionAccess: {
-    aggregateApis: { organization: organizationV1 },
-    check: Effect.fn(function* (props) {
+  aggregateApis: { organization: organizationV1 },
+  authorize: props =>
+    Effect.gen(function* () {
       const {
         db,
         aggregateId,
-        userId,
+        identity: { userId },
         aggregateApis: { organization },
       } = props;
       const mailbox = yield* db.findFirst(mailboxModelV1);
-      if (!mailbox) return yield* new SessionAccessDenied();
+      if (!mailbox) return yield* new ActorAccessDenied();
       const allowed = yield* organization(
         mailbox.organizationId,
       ).canAccessMailbox({
         mailboxId: aggregateId,
         userId,
       });
-      if (!allowed) return yield* new SessionAccessDenied();
+      if (!allowed) return yield* new ActorAccessDenied();
     }),
-  },
   selections: { mailbox: queries.findMany(mailboxModelV1) },
   contracts: { append: appendV1 },
 });

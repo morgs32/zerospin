@@ -59,12 +59,12 @@ export function getReleaseDependencies(
   }
   mapValues(declared.actors, (actorVersion, actorName) => {
     const actor = owner.actorVersions[actorName]![actorVersion]!;
-    if (!actor.sessionAccess) return;
-    mapValues(actor.sessionAccess.aggregateApis, (release, alias) => {
+    if (!actor.authorize) return;
+    mapValues(actor.authorize.aggregateApis, (release, alias) => {
       const { declared: provider } = getDeclaredOwnerRelease(spec, release);
       for (const method of provider.apiMethods!) {
         dependencies.push({
-          caller: `${actorName}.sessionAccess.${alias}`,
+          caller: `${actorName}.authorize.${alias}`,
           binding: 'read',
           release,
           method,

@@ -1,26 +1,36 @@
-import { getApi } from '@zerospin/core/utils/getApi/getApi';
+import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
-import type { GatewayApi } from '@zerospin/system-worker/GatewayApi/GatewayApi';
 import * as Effect from 'effect/Effect';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
 import { createServiceSessionWebSocketTicketForAdmission } from '../createServiceSessionWebSocketTicket.ts';
 import { fetchServiceSessionSnapshot } from '../fetchServiceSessionSnapshot.ts';
+import { getServiceSessionApi } from '../getServiceSessionApi.ts';
 import { nodeNetworkProgram, runNodeNetwork } from '../Node/runNodeNetwork.ts';
 import { isLocalNodeEndpoint } from '../Node/selectDevelopmentStorage.ts';
 
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
+import type { IVerifiedServiceAdmission } from './verifiedServiceAdmission.ts';
 export const serviceNodeNetwork = (
   request: IServiceNodeRequest,
-  admission: ICredentialsAdmission,
-  boundClaims?: Readonly<Record<string, unknown>>,
+  credentials:
+    | IVerifiedServiceAdmission
+    | {
+        admission: ICredentialsAdmission;
+        boundClaims?: Readonly<Record<string, unknown>> | undefined;
+        openProof?: ISessionOpenProof | undefined;
+      },
 ) => {
+  const { admission, openProof } = credentials;
+  const boundClaims =
+    'identity' in credentials
+      ? credentials.identity.claims
+      : credentials.boundClaims;
   const common = {
     ...request,
-    getAdmission: async () => ({
-      _tag: 'Success' as const,
-      success: admission,
-    }),
+    serviceSessionLock: request.lock,
+    boundClaims,
+    openProof,
   };
   return {
     register: (
@@ -33,28 +43,10 @@ export const serviceNodeNetwork = (
       }
       return runNodeNetwork(
         Effect.gen(function* () {
-          const sessionApi = yield* getApi<GatewayApi>(request.apiUrl)(
-            gateway =>
-              gateway
-                .service({
-                  publishableKey: request.publishableKey,
-                  systemName: request.systemName,
-                  name: request.serviceName,
-                  version: request.serviceVersion,
-                })
-                .admit({
-                  credentials: admission.credentials,
-                  actorName: request.lock.actorName,
-                  actorVersion: request.lock.actorVersion,
-                })
-                .authorize({
-                  sessionName: request.sessionName,
-                  serviceSessionLock: request.lock,
-                  ...(boundClaims === undefined
-                    ? {}
-                    : { expectedClaims: boundClaims }),
-                }),
-          );
+          const sessionApi = yield* getServiceSessionApi({
+            ...common,
+            admission,
+          });
           return yield* sessionApi.registerNode({
             nodeId,
             create,
@@ -81,7 +73,10 @@ export const serviceNodeNetwork = (
       const snapshot = await runNodeNetwork(
         fetchServiceSessionSnapshot({
           ...common,
-          serviceSessionLock: request.lock,
+          getAdmission: async () => ({
+            _tag: 'Success' as const,
+            success: admission,
+          }),
           nodeId,
         }),
         { endpoint: request.apiUrl, operation: 'getSnapshot' },
@@ -102,10 +97,8 @@ export const serviceNodeNetwork = (
     ticketProgram: () =>
       nodeNetworkProgram(
         createServiceSessionWebSocketTicketForAdmission({
-          ...request,
+          ...common,
           admission,
-          serviceSessionLock: request.lock,
-          boundClaims,
         }),
         { endpoint: request.apiUrl, operation: 'createWebSocketTicket' },
       ),

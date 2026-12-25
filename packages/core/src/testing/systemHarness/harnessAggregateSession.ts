@@ -9,10 +9,12 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
+import {
+  authorizeActor,
+  requireUnexpired,
+} from '../../actor/authorizeActor.ts';
+import { resolveInitializationCommand } from '../../actor/resolveInitializationCommand.ts';
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
-import { authorizeIdentityActor } from '../../aggregateActor/authorizeIdentityActor.ts';
-import { type checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
-import { resolveAggregateAuthorizationCommand } from '../../aggregateActor/resolveAggregateAuthorizationCommand.ts';
 import { validateAggregateSessionPayload } from '../../aggregateSession/prepareAggregateSessionCommand.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
@@ -49,7 +51,7 @@ export interface IHarnessAggregateSession<
       claims: Readonly<Record<string, unknown>>;
     };
     readonly contracts: CONTRACTS;
-    readonly access: ReturnType<typeof checkAggregateSessionAccess> | undefined;
+    readonly access: Effect.Effect<boolean, IAnyError> | undefined;
     readonly executor: IHarnessExecutor;
     readonly context: Context.Context<unknown>;
     pushIndex: number;
@@ -61,7 +63,9 @@ export type IOpenHarnessAggregateSessionProps<
 > = {
   definition: D;
   aggregateId: string;
-  claims: NoInfer<D['claimsSchema']['Type']>;
+  claims: NoInfer<D['claimsSchema']['Type']> & {
+    claims: Readonly<Record<string, unknown>>;
+  };
 };
 
 function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
@@ -165,7 +169,7 @@ export const openHarnessAggregateSession = Effect.fn(
     code: 'authorization-claims-invalid',
     prefix: 'Invalid Actor claims',
   });
-  const encoded = yield* Schema.encodeUnknownEffect(definition.claimsSchema)(
+  const encoded = yield* Schema.encodeUnknownEffect(actor.claimsSchema)(
     claims,
     { onExcessProperty: 'error' },
   ).pipe(parseClaims);
@@ -185,8 +189,8 @@ export const openHarnessAggregateSession = Effect.fn(
   const executeCommand = Effect.fn(
     'systemHarness.authorization.executeCommand',
   )(function* (command: Omit<ICommand, 'id'>) {
-    const requested = yield* resolveAggregateAuthorizationCommand({
-      aggregateRelease: release,
+    const requested = yield* resolveInitializationCommand({
+      release,
       requested: command,
     });
     const execution = yield* executor.execute({
@@ -209,15 +213,22 @@ export const openHarnessAggregateSession = Effect.fn(
     ) {
       return yield* makeZerospinError('session-identity-binding-invalid');
     }
-    access = authorizeIdentityActor({
-      aggregateRelease: release,
-      actor,
-      aggregateId,
-      readAggregateApi,
-      db: store.db,
-      facts: actorClaims,
-      provideLayer: provideReleaseLayer,
-    }).pipe(Effect.provide(context));
+    access = requireUnexpired(actorClaims).pipe(
+      Effect.andThen(
+        authorizeActor({
+          release,
+          actor,
+          aggregateId,
+          readAggregateApi,
+          db: store.db,
+          facts: actorClaims,
+          provideLayer: provideReleaseLayer,
+        }),
+      ),
+      Effect.tap(() => requireUnexpired(actorClaims)),
+      Effect.map(result => result.allowed),
+      Effect.provide(context),
+    );
   }
   if (access && !(yield* access)) {
     return yield* makeZerospinError('session-access-revoked');
@@ -229,7 +240,6 @@ export const openHarnessAggregateSession = Effect.fn(
       program: Effect.suspend(() =>
         initialize({
           aggregateId,
-          sessionName,
           db,
           executeCommand,
           identity: actorClaims.identity,

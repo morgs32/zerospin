@@ -1,27 +1,43 @@
-import type { IAggregateSessionOpenProof } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import {
   canonicalSessionIdentity,
   sessionIdentity,
 } from '@zerospin/core/identity/sameSessionIdentity';
+import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
 import { env } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
 
-import { readDevelopmentHistory } from '../developmentHistory.js';
+import type { Initialized as AggregateSession } from './AggregateSessionApi/Initialized.js';
+import { readDevelopmentHistory } from './developmentHistory.js';
+import type { Initialized as ServiceSession } from './ServiceSessionApi/Initialized.js';
 
-import type { Initialized } from './Initialized.js';
-
-type ISession = Context.Service.Shape<typeof Initialized>;
+type ISession =
+  | Context.Service.Shape<typeof AggregateSession>
+  | Context.Service.Shape<typeof ServiceSession>;
 
 // Each browser operation starts a separate RPC batch. Prove that this exact
 // identity and lock completed open without retaining credentials or a decision.
 async function sessionOpenBinding(session: ISession, expiresAt: number | null) {
-  const {
-    systemId,
-    aggregateName,
-    aggregateVersion,
-    aggregateSessionLock,
-    claims,
-  } = session;
+  const { systemId } = session;
+  const scope = [systemId, readDevelopmentHistory(systemId)?.id ?? null];
+  const binding =
+    'aggregateSessionLock' in session
+      ? [
+          'zerospin-aggregate-session-open-v1',
+          ...scope,
+          session.aggregateName,
+          session.aggregateVersion,
+          session.aggregateSessionLock,
+          sessionIdentity(session.claims),
+          session.claims.identityBindings,
+        ]
+      : [
+          'zerospin-service-session-open-v1',
+          ...scope,
+          session.serviceName,
+          session.serviceVersion,
+          session.serviceSessionLock,
+          session.claims.identity,
+        ];
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     'raw',
@@ -31,17 +47,7 @@ async function sessionOpenBinding(session: ISession, expiresAt: number | null) {
     ['sign', 'verify'],
   );
   const data = encoder.encode(
-    canonicalSessionIdentity([
-      'zerospin-aggregate-session-open-v1',
-      systemId,
-      readDevelopmentHistory(systemId)?.id ?? null,
-      aggregateName,
-      aggregateVersion,
-      aggregateSessionLock,
-      sessionIdentity(claims),
-      claims.identityBindings,
-      expiresAt,
-    ]),
+    canonicalSessionIdentity([...binding, expiresAt]),
   );
   return { key, data };
 }
@@ -61,7 +67,7 @@ export async function signSessionOpen(session: ISession) {
 
 export async function verifySessionOpen(
   session: ISession,
-  proof: IAggregateSessionOpenProof,
+  proof: ISessionOpenProof,
 ) {
   if (!/^[A-Za-z0-9+/]{43}=$/u.test(proof.signature)) return false;
   const { key, data } = await sessionOpenBinding(session, proof.expiresAt);

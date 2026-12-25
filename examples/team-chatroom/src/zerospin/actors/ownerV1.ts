@@ -1,7 +1,7 @@
+import { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
-import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { authentication } from '../authenticate.ts';
@@ -19,6 +19,6 @@ export const ownerV1 = makeActor({
   authorize: ({ aggregateId, identity }) =>
     aggregateId === identity.userId
       ? Effect.void
-      : Effect.fail(makeZerospinError('user-aggregate-identity-mismatch')),
+      : Effect.fail(new ActorAccessDenied()),
   selections: { asset: db.findMany(assetV1) },
 });

@@ -410,6 +410,12 @@
       "import": "./src/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.ts",
       "default": "./src/aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.ts"
     },
+    "./executeDirectServiceCommand/executeDirectServiceCommand": {
+      "types": "./dist/executeDirectServiceCommand/executeDirectServiceCommand.d.ts",
+      "workerd": "./src/executeDirectServiceCommand/executeDirectServiceCommand.ts",
+      "import": "./src/executeDirectServiceCommand/executeDirectServiceCommand.ts",
+      "default": "./src/executeDirectServiceCommand/executeDirectServiceCommand.ts"
+    },
     "./executeSystemAggregateCommand/executeSystemAggregateCommand": {
       "types": "./dist/executeSystemAggregateCommand/executeSystemAggregateCommand.d.ts",
       "workerd": "./src/executeSystemAggregateCommand/executeSystemAggregateCommand.ts",

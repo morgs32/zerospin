@@ -174,6 +174,10 @@ export interface IServiceOperations {
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['executeServiceQuery']
   >;
+  checkServiceSessionAccess: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['checkSessionAccess']
+  >;
   authorizeServiceSession: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['authorizeServiceSession']

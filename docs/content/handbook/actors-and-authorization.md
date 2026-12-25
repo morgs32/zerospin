@@ -38,7 +38,7 @@ const session = await authenticatedActor.openSession({
 });
 ```
 
-Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy. If the Actor declares `sessionAccess`, the Actor also checks current access for the verified user.
+Opening the session checks the session definition against the running Aggregate release and invokes the Actor's `authorize` policy.
 
 For an Aggregate Actor that declares `authentication.identity`,
 `AggregateVersionRepo.authorizeAggregateSession` checks the verified deadline
@@ -81,67 +81,64 @@ name and verified claims to `ServiceVersionRepo.authorizeServiceSession`.
 Both families check the Actor name and version against the authenticated
 selection. The resulting session capability carries only the admitted
 model and contract selections. A supplied `expectedClaims` checks that the
-identity still matches. It cannot replace the verified claims.
+identity still matches. It cannot replace the verified claims. To renew a Service
+Session, pass the ticket’s `openProof` and public `expectedClaims` to
+`ServiceAccessApi.authorize` after authenticating again. The proof binds the
+original identity and lock. Renewal checks access without running the initializer.
+
+Ticket and snapshot responses include the verified identity, selected identity
+bindings and any deadline. Policy claims and the return value of `authorize`
+stay on the backend.
 
 Tic-Tac-Toe authenticates a guest token and restricts the requested game to its creator. A new game has a fresh address and the same guest user.
 
 Connected browser Actors require credential verification. Mock and standalone Sessions bind protected payload fields from explicit local identity. That identity grants no backend access.
 
-## Check ongoing Aggregate access
+## Check ongoing Actor access
 
-Use `sessionAccess` on an Aggregate Actor when a user can lose access while
-a session is open. Declare it for that Actor in every registered release of
-the Aggregate. The required `check` Effect receives the verified `userId`,
-the addressed `aggregateId` and a read-only `db`. Keep membership private by
-reading the owner's model directly and leaving it out of the exposed `models`.
+Both Aggregate and Service Actors use `authorize` for fresh opens, renewals,
+Node enrollment, snapshots, resume, catch-up, live delivery and fresh command
+admission. The policy receives the verified `identity` and `claims`, a read-only
+`db` over the Actor's declared models and any named `aggregateApis`. Only an
+Aggregate Actor receives `aggregateId`. Keep membership private by leaving it
+out of `session.exposedModels`.
 
-For a Mailbox that owns one membership row per user, add this field to
-`makeActor`. Here `mailboxMemberV1` is the owner's model
-and `Effect` comes from `effect`. Import `SessionAccessDenied` from
-`@zerospin/sdk`.
+For a Mailbox with one membership row per user, add this policy to `makeActor`.
+Import `ActorAccessDenied` from `@zerospin/sdk` and `Effect` from `effect`.
 
 ```ts
-sessionAccess: {
-  check: Effect.fn(function* (props) {
-    const { db, userId } = props;
-    const member = yield* db.findFirst(mailboxMemberV1, {
-      where: { userId: { eq: userId } },
-    });
-    if (!member) return yield* new SessionAccessDenied();
-  }),
-},
+authorize: props => Effect.gen(function* () {
+  const { db, identity } = props;
+  const member = yield* db.findFirst(mailboxMemberV1, {
+    where: { userId: { eq: identity.userId } },
+  });
+  if (!member) return yield* new ActorAccessDenied();
+}),
 ```
 
-Succeed with `void` to allow this operation. Fail with
-`new SessionAccessDenied()` only when the verified user has no access.
+Succeed with `void` or return typed, private access facts. Yield
+`new ActorAccessDenied()` only when the verified user has no access.
 Let other failures propagate so an outage withholds the operation and
 leaves pending work available for retry.
 
 ### Read membership from another Aggregate
 
-If an Organization owns membership, declare its exact registered release
-under `sessionAccess.aggregateApis`. The example uses a Mailbox row with an
-`organizationId` and the Organization release's `canAccessMailbox` API.
+If an Organization owns membership, declare its exact registered release in
+`makeActor` beside `authorize`. This Mailbox policy uses the Organization
+release's `canAccessMailbox` API.
 
 ```ts
-sessionAccess: {
-  aggregateApis: { organization: organizationV1 },
-  check: Effect.fn(function* (props) {
-    const {
-      db,
-      aggregateId,
-      userId,
-      aggregateApis: { organization },
-    } = props;
-    const mailbox = yield* db.findFirst(mailboxModelV1);
-    if (!mailbox) return yield* new SessionAccessDenied();
-    const allowed = yield* organization(mailbox.organizationId).canAccessMailbox({
-      mailboxId: aggregateId,
-      userId,
-    });
-    if (!allowed) return yield* new SessionAccessDenied();
-  }),
-},
+aggregateApis: { organization: organizationV1 },
+authorize: props => Effect.gen(function* () {
+  const { db, aggregateId, identity, aggregateApis: { organization } } = props;
+  const mailbox = yield* db.findFirst(mailboxModelV1);
+  if (!mailbox) return yield* new ActorAccessDenied();
+  const allowed = yield* organization(mailbox.organizationId).canAccessMailbox({
+    mailboxId: aggregateId,
+    userId: identity.userId,
+  });
+  if (!allowed) return yield* new ActorAccessDenied();
+}),
 ```
 
 The alias exposes the release's full typed read-only API in the same
@@ -151,18 +148,15 @@ verified `userId` explicitly. Each call reads through the Organization's
 latest finalized command captured for that read. Pending commands can
 still be awaiting execution.
 
-Before reusing a local decision, `AggregateVersionRepo` catches up through
-the finalized position it captured. It tracks which local rows could
-affect the check, including rows that could start matching a query. A
-matching change or eviction discards the cached answer, including a denial.
-A check that executes a remote read runs again at the next protected
-operation because local changes cannot reveal a change in the Organization.
+Each protected operation reads current access again. The Session lock fixes
+the selected models and grants. It cannot prove continuing membership.
 
 ### Open and resume a protected session
 
 1. `AggregateAccessApi.openSession` checks the authenticated selection and
-   claims, calls `AggregateVersionRepo.authorizeAggregateSession`, then
-   requires current access before issuing `AggregateSessionApi`.
+   claims. `AggregateVersionRepo.authorizeAggregateSession` validates the lock,
+   checks access and runs any initializer before `openSession` issues
+   `AggregateSessionApi`.
 2. `AggregateSessionApi.getSnapshot` checks again before opening
    `AggregateActorVersionRepo`. This prevents a retained capability from
    enrolling a user after removal. The addressed `AggregateVersionRepo`
@@ -242,7 +236,7 @@ Both families reuse an inherited capture as long as its original database models
 
 ## Provision through an owner command during authorization
 
-Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. At Aggregate open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact `actors.system.contracts` grant. Check `outcome.result` before completing open.
+Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact `actors.system.contracts` grant. Check `outcome.result` before completing open.
 
 Two concurrent opens can request the same welcome message. Give it a stable ID and check the existing content in the command transaction. An identical retry can succeed without emitting operations. Reject conflicting content and fail that open. A failed open cannot undo a command that already committed.
 

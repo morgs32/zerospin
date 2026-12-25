@@ -2300,7 +2300,7 @@ it.each([
   },
 );
 
-it('rejects a changed sessionAccess declaration before modifying the serving catalog', async () => {
+it('rejects a changed authorize declaration before modifying the serving catalog', async () => {
   const api = new SystemApi(systemId);
   const repo = exports.SystemRepo.getByName('system');
   const spec = catalogSpec;
@@ -2311,7 +2311,7 @@ it('rejects a changed sessionAccess declaration before modifying the serving cat
   const candidate = { ...structuredClone(spec) };
   const viewer = candidate.aggregates.account?.actorVersions.viewer?.[1];
   if (!viewer) expect.fail('Missing account viewer');
-  Object.assign(viewer, { sessionAccess: { aggregateApis: {} } });
+  Object.assign(viewer, { authorize: { aggregateApis: {} } });
   candidate.hash = hashSystemSpec(candidate);
 
   const before = await runInDurableObject(repo, (_, { storage }) =>

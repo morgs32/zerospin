@@ -124,7 +124,7 @@ export function materializeCommandTx(
   if (
     mode === 'original' &&
     row.kind === 'actor' &&
-    aggregateRelease.actors[row.actorName]?.sessionAccess !== undefined &&
+    row.origin === 'session' &&
     materialization.accessGranted === undefined
   ) {
     return Effect.fail(makeZerospinError('session-access-unavailable'));

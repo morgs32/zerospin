@@ -7,7 +7,6 @@ import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as SchemaIssue from 'effect/SchemaIssue';
 
-import { requireSessionAccess } from '../../AggregateChain/sessionAccess.js';
 import { AggregateSessionApi } from '../../AggregateSessionApi/AggregateSessionApi.js';
 import { AggregateSessionApiFailure } from '../../AggregateSessionApi/AggregateSessionApiFailure/AggregateSessionApiFailure.js';
 import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js';
@@ -33,7 +32,7 @@ const RequestShape = Schema.Struct({
  *
  * 1. Match the request to the authenticated Actor.
  * 2. Authorize the session on the addressed Aggregate release.
- * 3. Check current access before issuing AggregateSessionApi.
+ * 3. Issue AggregateSessionApi with the checked lock and selected bindings.
  */
 export const openSession = rpcMethod({
   name: 'AggregateAccessApi.openSession',
@@ -111,22 +110,18 @@ export const openSession = rpcMethod({
       }),
     ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
 
-    // 3 — The capability retains the policy declaration, never a decision.
+    // 3 — Bind the capability to the selected contracts and verified identity.
     const session = {
       systemId: getInstanceSystemId(),
       aggregateId,
       aggregateName: access.aggregateName,
       aggregateVersion: access.aggregateVersion,
       actorName,
-      claims: sessionSpec.identityBindings
-        ? { ...claims, identityBindings: sessionSpec.identityBindings }
-        : claims,
-      sessionAccess: sessionSpec.sessionAccess,
+      claims: { ...claims, identityBindings: sessionSpec.identityBindings },
       actorVersion,
       aggregateSessionLock: sessionSpec.aggregateSessionLock,
       sessionName,
     };
-    if (!sessionSpec.identityBindings) yield* requireSessionAccess(session);
     return session;
   },
   {

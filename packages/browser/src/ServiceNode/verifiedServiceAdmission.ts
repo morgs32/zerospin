@@ -1,3 +1,4 @@
+import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import type {
   IServiceNodeDefinition,
@@ -16,6 +17,7 @@ export type IVerifiedServiceAdmission = {
   readySocket?: IReadyActorSocket;
   environment: ISystemEnvironmentId;
   ticket?: string;
+  openProof?: ISessionOpenProof | undefined;
   admission: ICredentialsAdmission;
   identity: IServiceNodeIdentity;
 };

@@ -15,7 +15,7 @@ import type { AggregateActorHistory } from '../../AggregateActorVersionChain/Agg
 import {
   registerSessionNode,
   requireProjectionSessionAccess,
-} from '../../AggregateChain/sessionAccess.js';
+} from '../../AggregateChain/requireSessionAccess.js';
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
 import type { IAggregateSessionConnectionState } from '../connectionState.js';
@@ -96,7 +96,6 @@ export const replayAggregateSocketCommands = makeFn(
       ?.actors[key.actorName];
   if (
     env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' ||
-    actor?.sessionAccess ||
     actor?.authentication?.identity
   ) {
     const registered = yield* registerSessionNode({

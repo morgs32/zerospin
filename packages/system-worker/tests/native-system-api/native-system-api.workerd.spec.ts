@@ -401,6 +401,45 @@ describeSystem?.('Organization access to Mailbox', () => {
       });
     }
   }
+  it('checks the Service Actor’s pinned Organization read again after an outage', async () => {
+    await pauseDelivery();
+    const access = await new ServiceApi({
+      systemName: system.name,
+      ...reservations,
+    }).admit({ ...operatorAddress, credentials: { passcode: '2470' } });
+    const request: { args: [{ serviceVersion: number }]; traceContext: null } =
+      { args: [{ serviceVersion: 1 }], traceContext: null };
+    const refused = await access.authorize(operatorRequest);
+    expect((await refused.createWebSocketTicket(request)).result).toMatchObject(
+      denied,
+    );
+    expect(
+      (await organization.executeDirectCommand(grant)).result,
+    ).toMatchObject(allowed);
+    const outage = await runInDurableObject(organization, chain => {
+      const prototype: typeof chain.replayCommandsFanout =
+        Object.getPrototypeOf(chain.replayCommandsFanout);
+      return vi
+        .spyOn(prototype, 'getPage')
+        .mockRejectedValue(new Error('Organization unavailable'));
+    });
+    try {
+      const blocked = await access.authorize(operatorRequest);
+      expect(
+        (await blocked.createWebSocketTicket(request)).result,
+      ).toMatchObject(unavailable);
+    } finally {
+      outage.mockRestore();
+    }
+    const retry = await access.authorize(operatorRequest);
+    expect((await retry.createWebSocketTicket(request)).result).toMatchObject({
+      _tag: 'Success',
+      success: {
+        claims: { identity: { userId: 'carol' }, identityBindings: {} },
+      },
+    });
+  });
+
   it('denies an outsider without disclosing a snapshot or issuing a ticket', async () => {
     const grantReply = await organization.executeDirectCommand(grant);
     expect(grantReply.result).toMatchObject(allowed);
@@ -411,6 +450,23 @@ describeSystem?.('Organization access to Mailbox', () => {
       ...authentication,
       credentials: { userId: 'outsider' },
     });
+    const before = await progress();
+    expect(
+      (
+        await mailbox.admitDirectCommand({
+          command: {
+            ...append,
+            ...webAddress,
+            origin: 'direct',
+            claims: { identity: { userId: 'outsider' }, claims: {} },
+            payload: JSON.stringify({ value: 'forbidden' }),
+          },
+        })
+      ).result,
+    ).toMatchObject(denied);
+    expect((await progress())?.admittedThroughIndex).toEqual(
+      before?.admittedThroughIndex,
+    );
     const refused = await outsider.openSession(request);
     const { result } = await refused.getSnapshot(snapshot());
     expect(result).toMatchObject(denied);
@@ -597,8 +653,13 @@ describeSystem?.('Organization access to Mailbox', () => {
   it('rejects an invalid access subject', async () => {
     const consumer = await mailboxRepo();
     expect(
-      (await consumer.checkSessionAccess({ actorName: web.name, userId: '' }))
-        .result,
+      (
+        await consumer.checkSessionAccess({
+          actorName: '',
+          origin: 'session',
+          claims: {},
+        })
+      ).result,
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'session-access-subject-invalid' },
@@ -1110,7 +1171,10 @@ describeSystem?.('Native typed SystemApi', () => {
     const current = makeSystemSpec({
       system: makeSystem({
         name: system.name,
-        aggregates: { account: system.aggregates.account },
+        aggregates: {
+          account: system.aggregates.account,
+          organization: system.aggregates.organization,
+        },
         services: { reservations: system.services.reservations },
       }),
     });
@@ -2464,7 +2528,12 @@ aggregateTest(
         ...viewerAddress,
         aggregateId: viewerClaims.aggregateId,
         sessionName: 'reader',
-        claims: viewerClaims,
+        claims: {
+          aggregateId: viewerClaims.aggregateId,
+          identity: viewerClaims.identity,
+          projection: {},
+          identityBindings: {},
+        },
         aggregateIndex: 0,
         resources: [],
       },
@@ -2551,7 +2620,7 @@ serviceTest.each([
     { sessionName: 'writer' },
     'service-session-lock-unsupported',
   ],
-  ['policy', {}, 'service-authorization-failed'],
+  ['policy', {}, 'session-access-revoked'],
 ] as const)(
   'denies a verified operator for %s before reading a snapshot',
   async (reason, change, code) => {
@@ -2580,7 +2649,10 @@ serviceTest(
     const access = await api.admit(operatorIdentity);
     const session = await access.authorize({
       ...operatorRequest,
-      expectedClaims: operatorClaims,
+      expectedClaims: {
+        identity: operatorClaims.identity,
+        identityBindings: {},
+      },
     });
     const key = {
       systemId: getInstanceSystemId(),
@@ -2600,7 +2672,7 @@ serviceTest(
         ...reservations,
         ...operatorAddress,
         sessionName: 'operator',
-        claims: operatorClaims,
+        claims: { identity: operatorClaims.identity, identityBindings: {} },
         serviceIndex: 0,
         resources: [],
       },
@@ -3010,7 +3082,10 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
     });
     const localSystem = makeSystem({
       name: system.name,
-      aggregates: { account: { releases: { 1: release } } },
+      aggregates: {
+        account: { releases: { 1: release } },
+        organization: system.aggregates.organization,
+      },
       services: { reservations: system.services.reservations },
     });
 

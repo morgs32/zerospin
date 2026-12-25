@@ -6,17 +6,16 @@ import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import type { ICommand } from '../contracts/types.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
+import type { IAnyServiceRelease } from '../service/types.ts';
 import { getByKeyOrThrow } from '../utils/getByKeyOrThrow.ts';
 
-export const resolveAggregateAuthorizationCommand = Effect.fn(
-  'resolveAggregateAuthorizationCommand',
-)(function* ({
-  aggregateRelease,
-  requested,
-}: {
-  aggregateRelease: IAnyAggregateRelease;
+export const resolveInitializationCommand = Effect.fn(
+  'resolveInitializationCommand',
+)(function* (props: {
+  release: IAnyAggregateRelease | IAnyServiceRelease;
   requested: Omit<ICommand, 'id'>;
 }) {
+  const { release, requested } = props;
   const command = yield* Schema.decodeUnknownEffect(
     Schema.Struct({
       commandName: Schema.String,
@@ -29,12 +28,12 @@ export const resolveAggregateAuthorizationCommand = Effect.fn(
       prefix: 'Invalid authorization command',
     }),
   );
-  const actor = aggregateRelease.actors.system;
+  const actor = release.actors.system;
   if (!actor) return yield* makeZerospinError('authorization-command-invalid');
   const contract = yield* getByKeyOrThrow({
     record: actor.contracts,
     key: command.commandName,
-    recordKind: 'aggregate System grants',
+    recordKind: 'System grants',
   });
   if (contract.version !== command.contractVersion) {
     return yield* makeZerospinError({
@@ -50,12 +49,11 @@ export const resolveAggregateAuthorizationCommand = Effect.fn(
     getOperationLeaves(contract.operations).some(
       operation =>
         operation.operationName === 'external' &&
-        (aggregateRelease.external[operation.contractName]?.version !==
+        (release.external[operation.contractName]?.version !==
           operation.contractVersion ||
-          aggregateRelease.external[operation.contractName]?.external
-            ?.definition.externalOperation !== operation ||
-          aggregateRelease.external[operation.contractName]?.claims !==
-            undefined),
+          release.external[operation.contractName]?.external?.definition
+            .externalOperation !== operation ||
+          release.external[operation.contractName]?.claims !== undefined),
     )
   ) {
     return yield* makeZerospinError('authorization-command-claims-required');

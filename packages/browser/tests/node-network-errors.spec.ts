@@ -39,6 +39,7 @@ import { recoverTabJournal } from '@zerospin/browser/stagedCommandJournal/tabJou
 import { makeStandaloneAggregateConnection } from '@zerospin/browser/StandaloneNode/makeStandaloneAggregateConnection';
 import { StandaloneSharedWorkerApi } from '@zerospin/browser/StandaloneNode/StandaloneSharedWorkerApi';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
+import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
@@ -322,6 +323,26 @@ describe('Node network errors', () => {
     }),
   );
 
+  it('keeps the Service Node on renewal but rejects a different verified identity', async () => {
+    const initial = {
+      identity: { userId: 'member' },
+      identityBindings: {},
+      expiresAt: 1,
+    };
+    const renewed = { ...initial, expiresAt: 2 };
+    const moved = { ...renewed, identity: { userId: 'other' } };
+    const key = async (claims: typeof initial) =>
+      sessionKey(
+        (await makeServiceNodeDefinition(serviceRequest, claims)).identity,
+      );
+    assertSessionClaims(initial, renewed);
+    expect(await key(renewed)).toBe(await key(initial));
+    expect(await key(moved)).not.toBe(await key(initial));
+    expect(() => assertSessionClaims(initial, moved)).toThrow(
+      expect.objectContaining({ code: 'session-claims-mismatch' }),
+    );
+  });
+
   it.each([
     {
       name: 'Aggregate',
@@ -337,8 +358,7 @@ describe('Node network errors', () => {
       network: (apiUrl: string) =>
         serviceNodeNetwork(
           { ...serviceRequest, apiUrl },
-          { credentials: {} },
-          claims,
+          { admission: { credentials: {} }, boundClaims: claims },
         ),
     },
   ])(
@@ -2063,7 +2083,10 @@ describe('SharedWorker connection diagnostics', () => {
       Effect.gen(function* () {
         const { errors, info, read } = captureDiagnostics();
         const nodeDefinition = yield* Effect.promise(() =>
-          makeServiceNodeDefinition(serviceRequest, { userId: 'member' }),
+          makeServiceNodeDefinition(serviceRequest, {
+            identity: { userId: 'member' },
+            identityBindings: {},
+          }),
         );
         const snapshot: IServiceNodeSnapshot = {
           identity: nodeDefinition.identity,

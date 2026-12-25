@@ -18,7 +18,7 @@ import {
 } from 'partyserver';
 
 import type { AggregateActorHistory } from '../AggregateActorVersionChain/AggregateActorHistory.js';
-import { requireProjectionSessionAccess } from '../AggregateChain/sessionAccess.js';
+import { requireProjectionSessionAccess } from '../AggregateChain/requireSessionAccess.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import type { IAggregateProjectionBroadcast } from '../aggregateProjection/types.js';
 import { filterAggregateBrowserCommand } from '../filterAggregateBrowserCommand/filterAggregateBrowserCommand.js';

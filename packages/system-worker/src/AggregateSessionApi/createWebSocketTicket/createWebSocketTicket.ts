@@ -7,12 +7,13 @@ import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { requireSessionAccess } from '../../AggregateChain/sessionAccess.js';
+import { requireSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
+import { aggregateSessionIdentity } from '../../sessionIdentity.js';
+import { signSessionOpen } from '../../sessionOpenProof.js';
 import { Initialized } from '../Initialized.js';
-import { signSessionOpen } from '../sessionOpenProof.js';
 
 /** Decode the request before executing the authorized session operation. */
 export const createWebSocketTicket = rpcMethod({
@@ -76,7 +77,7 @@ export const createWebSocketTicket = rpcMethod({
               ),
             }
           : {}),
-        claims,
+        claims: aggregateSessionIdentity(claims),
         aggregateId,
         environment: env.ZEROSPIN_ENVIRONMENT,
         ...(developmentHistory === undefined ? {} : { developmentHistory }),

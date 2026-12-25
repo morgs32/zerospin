@@ -2,6 +2,7 @@ import type { RpcTarget } from 'capnweb';
 import * as Schema from 'effect/Schema';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
+import { OwnerReleaseSchema } from '../system/ownerReleaseDeployment.ts';
 
 import type { IReleaseApiMethods, IReleaseApiRpc } from './IReleaseApiRpc.ts';
 
@@ -17,9 +18,9 @@ export const AggregateApiAddress = Schema.Struct({
 
 export const NamedAggregateApiAddress = Schema.Struct({
   ...AggregateApiAddress.fields,
-  caller: AggregateApiRelease,
+  caller: OwnerReleaseSchema,
   actorName: Schema.NonEmptyString,
-  callback: Schema.Literal('sessionAccess'),
+  callback: Schema.Literal('authorize'),
   alias: Schema.NonEmptyString,
 });
 

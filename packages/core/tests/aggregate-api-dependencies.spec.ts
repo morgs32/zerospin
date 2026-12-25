@@ -23,28 +23,17 @@ describe('Aggregate Actor access', () => {
   it('inherits callback bindings only when the Actor keeps its check', () => {
     const webV1 = mailboxV1.actors.web;
     const inherited = upgradeActor({ from: webV1, version: 2 });
-    expect(inherited.sessionAccess?.aggregateApis?.directory).toBe(
-      organizationV1,
-    );
+    expect(inherited.aggregateApis?.directory).toBe(organizationV1);
     const local = upgradeActor({
       from: inherited,
       version: 3,
-      sessionAccess: {
-        check: ({ aggregateApis }) => {
-          assert<Equals<keyof typeof aggregateApis, never>>();
-          return Effect.void;
-        },
+      authorize: ({ aggregateApis }) => {
+        assert<Equals<keyof typeof aggregateApis, never>>();
+        return Effect.void;
       },
     });
-    expect(local.sessionAccess?.aggregateApis).toBeUndefined();
-    assert<
-      Equals<
-        keyof NonNullable<
-          NonNullable<typeof local.sessionAccess>['aggregateApis']
-        >,
-        never
-      >
-    >();
+    expect(local.aggregateApis).toBeUndefined();
+    assert<Equals<keyof NonNullable<typeof local.aggregateApis>, never>>();
   });
 
   const aggregateId = 'box';
@@ -128,7 +117,7 @@ describe('Aggregate API pins', () => {
     const decoded = decode(JSON.parse(JSON.stringify(spec)));
     expect(decoded).toEqual(spec);
     expect(
-      decoded.aggregates.mailbox!.actorVersions.web![1]!.sessionAccess,
+      decoded.aggregates.mailbox!.actorVersions.web![1]!.authorize,
     ).toEqual({
       aggregateApis: {
         directory: { aggregateName: 'organization', aggregateVersion: 1 },
@@ -137,7 +126,7 @@ describe('Aggregate API pins', () => {
   });
 
   const required =
-    'mailbox@1.web.sessionAccess.directory requires the exact organization@1 release with a declared API';
+    'mailbox@1.web.authorize.directory requires the exact organization@1 release with a declared API';
   it('rejects an absent provider', () => {
     expect(() =>
       makeSystem({ name: 'inbox', aggregates: { mailbox } }),
@@ -163,40 +152,33 @@ describe('Aggregate API pins', () => {
     changed => {
       const invalid = structuredClone(spec);
       const pin =
-        invalid.aggregates.mailbox!.actorVersions.web![1]!.sessionAccess!
+        invalid.aggregates.mailbox!.actorVersions.web![1]!.authorize!
           .aggregateApis.directory!;
       Object.assign(pin, changed);
       expect(() => decode(invalid)).toThrow(
-        `mailbox.web.sessionAccess.directory requires the API of ${pin.aggregateName}@${pin.aggregateVersion}`,
+        `mailbox.web.authorize.directory requires the API of ${pin.aggregateName}@${pin.aggregateVersion}`,
       );
     },
   );
 
-  const protection =
-    'Aggregate mailbox must declare sessionAccess for web in every registered release';
-  it('rejects an unprotected successor', () => {
+  it('keeps the provider pin on the original release when its Actor is removed', () => {
     const next = upgradeAggregate({
       version: 2,
       branchFrom: mailboxV1,
       actors: { web: null },
     });
-    expect(() =>
-      makeSystem({
-        name: 'inbox',
-        aggregates: {
-          organization,
-          mailbox: { releases: { 1: mailboxV1, 2: next } },
-        },
-      }),
-    ).toThrow(protection);
-  });
-
-  it('rejects an unprotected successor in portable metadata', () => {
-    const invalid = structuredClone(spec);
-    const releases = invalid.aggregates.mailbox!.releases;
-    Object.assign(releases, {
-      2: { ...releases[1], version: 2, branchFrom: 1, actors: {} },
+    const upgraded = makeSystem({
+      name: 'inbox',
+      aggregates: {
+        organization,
+        mailbox: { releases: { 1: mailboxV1, 2: next } },
+      },
     });
-    expect(() => decode(invalid)).toThrow(protection);
+    const definition = decode(makeSystemSpec({ system: upgraded })).aggregates
+      .mailbox!;
+    expect(definition.releases[2]?.actors).not.toHaveProperty('web');
+    expect(definition.actorVersions.web![1]?.authorize).toEqual(
+      spec.aggregates.mailbox!.actorVersions.web![1]?.authorize,
+    );
   });
 });

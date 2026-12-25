@@ -25,13 +25,12 @@ export { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 
 export { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 export { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
-export { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
+export { ActorAccessDenied } from '@zerospin/core/actor/ActorAccessDenied';
 export { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 
 export type { IActorRelease } from '@zerospin/core/actor/types';
 export type {
   IAggregateActorAuthorization,
-  IAggregateActorSessionAccess,
   IAggregateQuerySelections,
   IAnyAggregateActorRelease,
 } from '@zerospin/core/aggregateActor/types';

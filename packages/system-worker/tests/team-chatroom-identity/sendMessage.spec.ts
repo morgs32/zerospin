@@ -9,6 +9,7 @@ import { expect, it, onTestFinished } from 'vitest';
 
 import { allowOnlyLocalSqliteWasm } from '../../../../tests/support/allowOnlyLocalSqliteWasm.ts';
 import { authenticateAggregateClaims } from '../../src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts';
+import { aggregateSessionIdentity } from '../../src/sessionIdentity.ts';
 
 import { memberTeamSession } from './memberTeamSession.ts';
 import { moderatorTeamSession } from './moderatorTeamSession.ts';
@@ -43,9 +44,12 @@ it.each([
         request: { aggregateId: 'red', credentials },
       }),
     );
-    const claims = Schema.decodeUnknownSync(definition.claimsSchema)(verified, {
-      onExcessProperty: 'error',
-    });
+    const claims = Schema.decodeUnknownSync(definition.claimsSchema)(
+      aggregateSessionIdentity(verified),
+      {
+        onExcessProperty: 'error',
+      },
+    );
     const session = makeMockAggregateSession({
       definition,
       aggregateId: 'red',

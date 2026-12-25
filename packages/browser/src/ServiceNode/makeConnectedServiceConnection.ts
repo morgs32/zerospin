@@ -44,6 +44,7 @@ import {
   makeServiceSharedWorkerRoutingKey,
   type IServiceNodeRequest,
 } from './serviceNodeRequest.ts';
+import { serviceSessionUserId } from './serviceSessionUserId.ts';
 import type { ServiceSharedWorkerApi } from './ServiceSharedWorkerApi.ts';
 
 export function makeConnectedServiceConnection(props: {
@@ -407,7 +408,7 @@ export function makeConnectedServiceConnection(props: {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             assertSessionClaims(boundClaims, delivery.identity.claims);
-            if (delivery.identity.claims.userId !== userId) {
+            if (serviceSessionUserId(delivery.identity.claims) !== userId) {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             const key = await sessionKey(definition.identity);

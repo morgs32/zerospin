@@ -12,6 +12,7 @@ import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import { serviceNodeNetwork } from './serviceNodeNetwork.ts';
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
 import { serviceSessionDiscovery } from './serviceSessionDiscovery.ts';
+import { serviceSessionUserId } from './serviceSessionUserId.ts';
 import type { IServiceNodeResolution } from './verifiedServiceAdmission.ts';
 
 export async function resolveServiceNode(props: {
@@ -30,7 +31,7 @@ export async function resolveServiceNode(props: {
       serviceSessionDiscovery.find(request, revision),
       signal,
     );
-    if (entry.claims.userId !== userId) {
+    if (serviceSessionUserId(entry.claims) !== userId) {
       throw makeZerospinError('node-authentication-identity-mismatch');
     }
     assertSessionClaims(boundClaims, entry.claims);
@@ -57,14 +58,14 @@ export async function resolveServiceNode(props: {
   if (!('credentials' in admission)) {
     throw makeZerospinError('session-credentials-invalid');
   }
-  const network = serviceNodeNetwork(request, admission, boundClaims);
+  const network = serviceNodeNetwork(request, { admission, boundClaims });
   const ticket = await waitForDevelopmentSystem(
     request.apiUrl,
     signal,
     () => BrowserRpc.run(network.ticketProgram()),
     { timeoutMs: 10_000 },
   );
-  if (ticket.claims.identity.userId !== userId) {
+  if (serviceSessionUserId(ticket.claims) !== userId) {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
   assertSessionClaims(boundClaims, ticket.claims);
@@ -79,6 +80,7 @@ export async function resolveServiceNode(props: {
     online: true,
     ticket: ticket.ticket,
     verified: {
+      openProof: ticket.openProof,
       identity: definition.identity,
       admission,
       environment: ticket.environment,

@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceActorVersionChains } from '../../repoServices/ServiceActorVersionChains.js';
+import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -46,6 +47,11 @@ export const getBrowserCommands = rpcMethod({
           'The requested version is not available through this capability',
       });
     }
+    const check = requireServiceAccess({
+      ...authResults,
+      ...authResults.serviceSessionLock,
+    });
+    yield* check;
     const chains = yield* ServiceActorVersionChains;
     const chain = yield* chains.getRepo({
       key: {
@@ -64,6 +70,7 @@ export const getBrowserCommands = rpcMethod({
       }),
     ).pipe(
       Effect.flatMap(envelope => readRpcEnvelope(envelope)),
+      Effect.tap(() => check),
       Effect.map(value => ({
         serviceIndex: value.serviceIndex,
         dispositionChainHash: value.dispositionChainHash,

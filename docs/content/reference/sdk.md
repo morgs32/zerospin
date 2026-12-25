@@ -20,21 +20,21 @@ Call each factory directly with one named object. Pass the stable definition to 
 
 ## Model and query authoring
 
-| Export                    | Inputs                                                  | Result and use                                                                                              |
-| ------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `defineModel`             | `{ name, abbreviation }`                                | Stable model identity for a version declaration                                                             |
-| `makeModel`        | `{ definition, version, attributes, indexes, ... }` | Executable exact model with codecs, table, and resource shape; framework metadata is supplied automatically |
-| `makeLimitedModel` | `{ definition, version, attributes, indexes }`      | Browser-safe exposed attributes with canonical identity/version and framework fields                        |
-| `upgradeModel`     | `{ from, version, attributes, indexes? }`     | New model declaration; patch entries replace/add descriptors and `null` removes an existing attribute       |
-| `primitives`              | Primitive-specific options                              | Descriptors for model attributes and contract payload fields                                                |
-| `makeQueryDbVersion`      | `{ models }`                                            | Describes typed administrative reads and whole-row Actor projections                                        |
-| `db.findMany`             | Registered model declaration, options?                  | Describes a list read. Whole-row reads can also declare an Actor projection.                                |
-| `db.findFirst`            | Registered model declaration, options?                  | Describes a read of the first matching row, with `undefined` for an empty result.                           |
-| `makeId`                  | Model declaration                                       | Effect returning a prefixed resource ID; requires `CuidFactory`                                             |
-| `makeIdSchema`            | Model definition with `abbreviation`                    | Effect Schema codec validating prefixed resource IDs; preserves the literal prefix type                     |
-| `prefixId`                | Model declaration, unprefixed suffix                    | Synchronous typed prefixed ID; throws if the suffix already has the same prefix                             |
-| `CuidFactory`             | Layer/service dependency                                | ID factory used by `makeId` and generated execution work                                                    |
-| `NanoIdFactory`           | Built-in Layer/service dependency                       | Nano ID generation support supplied by backend config                                                       |
+| Export               | Inputs                                              | Result and use                                                                                              |
+| -------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `defineModel`        | `{ name, abbreviation }`                            | Stable model identity for a version declaration                                                             |
+| `makeModel`          | `{ definition, version, attributes, indexes, ... }` | Executable exact model with codecs, table, and resource shape; framework metadata is supplied automatically |
+| `makeLimitedModel`   | `{ definition, version, attributes, indexes }`      | Browser-safe exposed attributes with canonical identity/version and framework fields                        |
+| `upgradeModel`       | `{ from, version, attributes, indexes? }`           | New model declaration; patch entries replace/add descriptors and `null` removes an existing attribute       |
+| `primitives`         | Primitive-specific options                          | Descriptors for model attributes and contract payload fields                                                |
+| `makeQueryDbVersion` | `{ models }`                                        | Describes typed administrative reads and whole-row Actor projections                                        |
+| `db.findMany`        | Registered model declaration, options?              | Describes a list read. Whole-row reads can also declare an Actor projection.                                |
+| `db.findFirst`       | Registered model declaration, options?              | Describes a read of the first matching row, with `undefined` for an empty result.                           |
+| `makeId`             | Model declaration                                   | Effect returning a prefixed resource ID; requires `CuidFactory`                                             |
+| `makeIdSchema`       | Model definition with `abbreviation`                | Effect Schema codec validating prefixed resource IDs; preserves the literal prefix type                     |
+| `prefixId`           | Model declaration, unprefixed suffix                | Synchronous typed prefixed ID; throws if the suffix already has the same prefix                             |
+| `CuidFactory`        | Layer/service dependency                            | ID factory used by `makeId` and generated execution work                                                    |
+| `NanoIdFactory`      | Built-in Layer/service dependency                   | Nano ID generation support supplied by backend config                                                       |
 
 `primitives` exposes `text`, `integer`, `number`, `boolean`, `date`, `enum`, `json`, `foreignKey`, `ref`, `self`, `cursor`, and `primaryKey`. Common scalar options include `nullable`, `unique`, and `defaultValue` where that primitive supports them. `enum` supplies `values`; `json` supplies its Effect `schema`; `foreignKey` supplies an `abbreviation`. Model fields already have a primary key supplied by the framework.
 
@@ -42,17 +42,17 @@ Call each factory directly with one named object. Pass the stable definition to 
 
 ## Owner and actor authoring
 
-| Export                                        | Inputs                                                                                                                 | Result and failure boundary                                                                                          |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `defineAggregate` / `defineService`           | `{ name }`                                                                                                             | Stable owner definition; invalid declaration input throws                                                            |
-| `makeAggregate`                        | `{ definition, version, models?, actors, contracts?, external?, layer? }`                  | Exact Aggregate release with declared contracts and invocation grants                                                |
-| `makeService`                          | `{ definition, version, models, actors?, contracts?, external?, layer? }`                             | Exact service release owning its models and explicit invocation grants                                               |
-| `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                             | Stable actor definition                                                                                              |
-| `makeIdentity` | A record of required fields | Share these pure fields between contracts, Actors and browser Session definitions. |
-| `makeActor` | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, authorize?, guards?, session? }` | Use the definition for the chosen family. Every Actor except `system` requires authentication. |
-| `upgradeActor` | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, ... }` | Patch maps by name. The default version is the previous version plus one. |
-| `upgradeAggregate` / `upgradeService` | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }` | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
-| `makeGuard`                                   | `{ models, payload: Schema, claims: Schema, failures?, program }`                                                      | Reusable Effect check taking `{ db, payload, claims }`; scopes its read capability to the declared models            |
+| Export                                        | Inputs                                                                                                                             | Result and failure boundary                                                                                                                           |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defineAggregate` / `defineService`           | `{ name }`                                                                                                                         | Stable owner definition; invalid declaration input throws                                                                                             |
+| `makeAggregate`                               | `{ definition, version, models?, actors, contracts?, external?, layer? }`                                                          | Exact Aggregate release with declared contracts and invocation grants                                                                                 |
+| `makeService`                                 | `{ definition, version, models, actors?, contracts?, external?, layer? }`                                                          | Exact service release owning its models and explicit invocation grants                                                                                |
+| `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                                         | Stable actor definition                                                                                                                               |
+| `makeIdentity`                                | A record of required fields                                                                                                        | Share these pure fields between contracts, Actors and browser Session definitions.                                                                    |
+| `makeActor`                                   | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Use the definition for the chosen family. Every Actor except `system` requires authentication.                                                        |
+| `upgradeActor`                                | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, ... }`                                                 | Patch maps by name. The default version is the previous version plus one.                                                                             |
+| `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                  | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
+| `makeGuard`                                   | `{ models, payload: Schema, claims: Schema, failures?, program }`                                                                  | Reusable Effect check taking `{ db, payload, claims }`; scopes its read capability to the declared models                                             |
 
 For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. Adding a command to `deprecated.contracts` withdraws its inherited active grant. An explicit grant in both maps is invalid. The release retains its command inventory for replay.
 
@@ -62,14 +62,14 @@ On authenticated Actors, declare `authentication.identity`, `credentialsSchema`,
 
 Omit `session` for direct-only grants. Otherwise declare `session.exposedModels` and optional `session.initialize`. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
 
-An Aggregate Actor's optional [`sessionAccess`](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
-requires `check({ db, aggregateId, userId, aggregateApis })` returning
-`Effect<void, SessionAccessDenied | IAnyError>`. Succeed to allow the operation.
-Yield `new SessionAccessDenied()` from `@zerospin/sdk` for a definitive denial.
-Other failures withhold the operation for retry.
-Declare named Aggregate releases in `aggregateApis`
-on that same object to infer their read methods, inputs and results.
-`upgradeActor` inherits an omitted `sessionAccess`.
+Both families use [`authorize`](/handbook/actors-and-authorization#check-ongoing-actor-access)
+with read-only `db`, verified `identity` and `claims`, and `aggregateApis`.
+Aggregate policies also receive `aggregateId`. Succeed with `void` or private
+access facts. Yield `new ActorAccessDenied()` from `@zerospin/sdk` for a definitive
+denial. Other failures withhold the operation for retry. Declare named Aggregate
+releases in `aggregateApis` beside the policy to infer their read methods, inputs
+and results. `upgradeActor` inherits the policy and its pins together. When
+replacing the policy, declare the pins it needs.
 
 Selections can bind declared string identity fields with Drizzle placeholders. An Aggregate Actor can also use `sql.placeholder('aggregateId')`. Declare a selection for each shared read and mutation, including private models and deprecated grants. Use `db.findMany(model)` for all rows.
 
@@ -132,19 +132,19 @@ for cancellation and rearming.
 
 ## Contract authoring
 
-| Export                                                                        | Inputs                                                                                                                          | Result and use                                                                                                                           |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `defineAggregateContract` / `defineServiceContract`                           | Command name string                                                                                                             | Canonical immutable definition in the concrete aggregate or service family                                                               |
-| `makeContract`                 | `{ definition, version, payload, models?, operations?, claims?, failures?, guard?, result?, program? }`                         | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
-| `upgradeContract`           | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }` | New declaration and explicit Effect-returned payload conversion edge                                                                     |
-| `makeContract`       | `{ definition, version, resource, models?, operations?, failures?, guard?, result?, program? }`                              | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                      |
-| `upgradeContract` | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                      | Inherits the resource and supplies identity payload adapters in both directions.                                                         |
-| `defineAggregateExternalContract` / `defineServiceExternalContract`           | `{ name, version, payload, response }`                                                                                          | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                            |
-| `makeExternalContract` | `{ definition, serviceApis?, request, onSuccess, onFailure }`                                                        | Backend provider request and ordinary continuation branches using the definition's codecs                                                |
-| `makeCommandOperation`                                                        | `{ destination: { aggregate: definition, version } or { service: definition, version }, contract, onSuccess?, onFailure? }`     | Browser-safe operation definition for an exact `system`-granted claims-free ordinary command                                             |
-| `db.findFirst`, `db.findFirstOrThrow`, `db.findMany`                          | `model, options?`                                                                                                               | Scoped read Effects returning an optional row, a required row or an array. A missing required row fails with `sdk.RowNotFound.make()`.   |
-| `ZerospinSuccess.schema`                                                      | `{ code, data: Schema }`                                                                                                        | Typed domain outcome codec; `.make({ data })` constructs its value                                                                       |
-| `makeAggregateContractExtension`, `makeServiceContractExtension`              | Exact ordinary Aggregate or Service contract and `{ models, operations, program }`                                              | Server-only behavior applied after the shared operations in the same transaction                                                         |
+| Export                                                              | Inputs                                                                                                                      | Result and use                                                                                                                           |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `defineAggregateContract` / `defineServiceContract`                 | Command name string                                                                                                         | Canonical immutable definition in the concrete aggregate or service family                                                               |
+| `makeContract`                                                      | `{ definition, version, payload, models?, operations?, claims?, failures?, guard?, result?, program? }`                     | Canonical version with checked `evaluate(input)`, `operationsSchema` and result codec; one shared program returns only its domain result |
+| `upgradeContract`                                                   | `{ from, version, payload?, models?, operations?, failures?, up?, down?, guard?, result?, program? }`                       | New declaration and explicit Effect-returned payload conversion edge                                                                     |
+| `makeContract`                                                      | `{ definition, version, resource, models?, operations?, failures?, guard?, result?, program? }`                             | Claims-free Agent-only contract. The unversioned `defineModel` identity types `payload.resourceId`.                                      |
+| `upgradeContract`                                                   | `{ from, version, models?, operations?, failures?, guard?, result?, program? }`                                             | Inherits the resource and supplies identity payload adapters in both directions.                                                         |
+| `defineAggregateExternalContract` / `defineServiceExternalContract` | `{ name, version, payload, response }`                                                                                      | Pure browser-safe external definition with an exact `.externalOperation` operation definition                                            |
+| `makeExternalContract`                                              | `{ definition, serviceApis?, request, onSuccess, onFailure }`                                                               | Backend provider request and ordinary continuation branches using the definition's codecs                                                |
+| `makeCommandOperation`                                              | `{ destination: { aggregate: definition, version } or { service: definition, version }, contract, onSuccess?, onFailure? }` | Browser-safe operation definition for an exact `system`-granted claims-free ordinary command                                             |
+| `db.findFirst`, `db.findFirstOrThrow`, `db.findMany`                | `model, options?`                                                                                                           | Scoped read Effects returning an optional row, a required row or an array. A missing required row fails with `sdk.RowNotFound.make()`.   |
+| `ZerospinSuccess.schema`                                            | `{ code, data: Schema }`                                                                                                    | Typed domain outcome codec; `.make({ data })` constructs its value                                                                       |
+| `makeAggregateContractExtension`, `makeServiceContractExtension`    | Exact ordinary Aggregate or Service contract and `{ models, operations, program }`                                          | Server-only behavior applied after the shared operations in the same transaction                                                         |
 
 `models` grants reads through explicitly selected fields, for example `{ item: { model: itemV1, fields: ['name'] } }`. The ID is always available; pass the declared model directly, for example `yield* db.findFirst(itemV1)` in a guard or program. Compatible later model versions can add unrelated fields without changing the contract. A named `operations` definition map grants exact version-specific mutation permission, for example `{ createItem: itemV1.operations.create }`. Omission supplies no recording methods. Ordinary programs may record model, command and same-family external operations. Browser staging validates the whole batch and applies only model operations; it allocates no destination IDs and invokes no transport or provider.
 
@@ -260,7 +260,7 @@ Use `createServerClient({ url, secretKey })` from `@zerospin/sdk/server` in the 
 Ordinary reads use the release's current materialization, which can lag
 finalized commands. An Aggregate Actor can
 [bind an Aggregate API by name](/handbook/actors-and-authorization#read-membership-from-another-aggregate)
-on `sessionAccess`. Each method Effect then reads through the provider's
+on the Actor beside `authorize`. Each method Effect then reads through the provider's
 finalized position captured for that call. That declaration keeps the
 provider release in use while the caller remains executable.
 
@@ -348,21 +348,21 @@ Direct `IResult` envelopes use `_tag: 'Success'` with `success` or `_tag: 'Failu
 
 These type-only exports support application boundaries without hand-writing shapes:
 
-| Types                                                                                                                    | Use                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `IAggregateId`, `ISystemId`, `ISystemConfig`                                                                             | Owner/deployment identities and authored config                                        |
-| `ISystemSpec`                                                                                                            | Serializable declaration metadata returned by `makeSystemSpec`                         |
-| `IInferResource`, `IInferCommandPayload`, `IInferPayloadInput`                                                           | Resource type, decoded payload, and accepted payload input from declarations           |
-| `IInferContractOperations`, `IInferContractResult`, `IInferFailure`                                                      | Operation-codec element types, result-codec types and declared failures                |
-| `ICommand`, `IAggregateCommand`, `IServiceCommand`                                                                       | Commands carrying contract and owner provenance; command identity is `id`              |
-| `ISystemApi`                                                                                                             | Typed administrative command and owner-query capability                                |
-| `ISeedProgram`                                                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
-| `ICommandOutcome`                                                                                                        | Retained canonical result and its `finalizedAt` time                                   |
-| `IBrowserCommand`                                                                                                        | Browser-selected command shape                                                         |
-| `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateActorSessionAccess`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
-| `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`                                       | Corresponding shared-service capability types                                          |
-| `IDb`, `IResourceDbConfig`                                                                                               | Typed database configuration for declarations that need it                             |
-| `IResult`, `IRecognizedFailure`                                                                                          | Direct result envelope and locally recognized failure                                  |
-| `IErrorJson`, `IAnyError`, `IZerospinError`, `IZerospinErrorJson`                                                        | Error classes and transport representations                                            |
+| Types                                                                                    | Use                                                                                    |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `IAggregateId`, `ISystemId`, `ISystemConfig`                                             | Owner/deployment identities and authored config                                        |
+| `ISystemSpec`                                                                            | Serializable declaration metadata returned by `makeSystemSpec`                         |
+| `IInferResource`, `IInferCommandPayload`, `IInferPayloadInput`                           | Resource type, decoded payload, and accepted payload input from declarations           |
+| `IInferContractOperations`, `IInferContractResult`, `IInferFailure`                      | Operation-codec element types, result-codec types and declared failures                |
+| `ICommand`, `IAggregateCommand`, `IServiceCommand`                                       | Commands carrying contract and owner provenance; command identity is `id`              |
+| `ISystemApi`                                                                             | Typed administrative command and owner-query capability                                |
+| `ISeedProgram`                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
+| `ICommandOutcome`                                                                        | Retained canonical result and its `finalizedAt` time                                   |
+| `IBrowserCommand`                                                                        | Browser-selected command shape                                                         |
+| `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
+| `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`       | Corresponding shared-service capability types                                          |
+| `IDb`, `IResourceDbConfig`                                                               | Typed database configuration for declarations that need it                             |
+| `IResult`, `IRecognizedFailure`                                                          | Direct result envelope and locally recognized failure                                  |
+| `IErrorJson`, `IAnyError`, `IZerospinError`, `IZerospinErrorJson`                        | Error classes and transport representations                                            |
 
 Prefer the concrete inferred declaration type in application code. Broad `IAny...` types are useful at generic tooling boundaries; they intentionally lose the exact names and versions that keep normal feature code checked.

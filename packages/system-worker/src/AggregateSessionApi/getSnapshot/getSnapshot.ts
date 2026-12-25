@@ -7,11 +7,12 @@ import * as Schema from 'effect/Schema';
 import {
   registerSessionNode,
   requireSessionAccess,
-} from '../../AggregateChain/sessionAccess.js';
+} from '../../AggregateChain/requireSessionAccess.js';
 import { aggregateProjectionIdentity } from '../../aggregateProjection/aggregateProjectionIdentity.js';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
+import { aggregateSessionIdentity } from '../../sessionIdentity.js';
 import { Initialized } from '../Initialized.js';
 
 /*
@@ -74,7 +75,7 @@ export const getSnapshot = rpcMethod({
     if (snapshot.aggregateIndex < minimumIndex) {
       return yield* makeZerospinError('actor-initializing');
     }
-    if (authResults.sessionAccess && nodeId !== null) {
+    if (nodeId !== null) {
       // Registration checks current access and binds the Node before its first push.
       yield* registerSessionNode({
         session: authResults,
@@ -88,6 +89,7 @@ export const getSnapshot = rpcMethod({
     const developmentHistory = readDevelopmentHistory(authResults.systemId);
     return {
       ...snapshot,
+      claims: aggregateSessionIdentity(authResults.claims),
       ...(developmentHistory === undefined ? {} : { developmentHistory }),
       environment: env.ZEROSPIN_ENVIRONMENT,
       resources: snapshot.resources.filter(resource =>

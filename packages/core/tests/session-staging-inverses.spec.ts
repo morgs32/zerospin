@@ -981,7 +981,7 @@ describe('Aggregate Session staging', () => {
 describe('Service Session staging', () => {
   const { commands, serviceSessionMetadata } =
     serviceSessionRepoDbConfig.schema;
-  const claims = { identity: { userId: 'one' }, claims: {} };
+  const claims = { identity: { userId: 'one' }, identityBindings: {} };
   const service = {
     ...member,
     systemName: 'staging',

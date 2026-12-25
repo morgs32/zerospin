@@ -180,7 +180,6 @@ function validateOwner(
       }
     });
   };
-  const protectedActors = new Set<string>();
   mapValues(owner.actorVersions, (versions, actorName) =>
     mapValues(versions, (actor, version) => {
       if (actor.name !== actorName || String(actor.version) !== version) {
@@ -195,22 +194,16 @@ function validateOwner(
         Object.hasOwn(spec.aggregates, ownerName) ? ['aggregateId'] : [],
       );
       if (checked !== true) reject(checked);
-      if (actor.sessionAccess) {
-        if (!Object.hasOwn(spec.aggregates, ownerName)) {
-          reject(
-            `Only an Aggregate Actor can declare sessionAccess: ${ownerName}.${actorName}`,
-          );
-        }
-        protectedActors.add(actorName);
+      if (actor.authorize) {
         mapValues(
-          actor.sessionAccess.aggregateApis,
+          actor.authorize.aggregateApis,
           ({ aggregateName, aggregateVersion }, alias) => {
             const provider = Object.hasOwn(spec.aggregates, aggregateName)
               ? spec.aggregates[aggregateName]?.releases[aggregateVersion]
               : undefined;
             if (!provider?.apiMethods?.length) {
               reject(
-                `${ownerName}.${actorName}.sessionAccess.${alias} requires the API of ${aggregateName}@${aggregateVersion}`,
+                `${ownerName}.${actorName}.authorize.${alias} requires the API of ${aggregateName}@${aggregateVersion}`,
               );
             }
           },
@@ -500,17 +493,6 @@ function validateOwner(
         validateContinuation(request.onFailure);
       }
     });
-    for (const name of protectedActors) {
-      const actorVersion = release.actors[name];
-      if (
-        actorVersion === undefined ||
-        !owner.actorVersions[name]?.[actorVersion]?.sessionAccess
-      ) {
-        reject(
-          `Aggregate ${ownerName} must declare sessionAccess for ${name} in every registered release`,
-        );
-      }
-    }
     mapValues(release.actors, (actorVersion, actorName) => {
       const actor = owner.actorVersions[actorName]?.[actorVersion];
       if (actor === undefined) {

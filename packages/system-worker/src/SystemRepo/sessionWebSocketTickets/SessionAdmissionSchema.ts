@@ -1,5 +1,5 @@
 import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
-import { SessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import {
   aggregateActorClaimsSchema,
@@ -25,7 +25,7 @@ export const AggregateSessionClaimsSchema = Schema.Union([
   Schema.StructWithRest(aggregateActorClaimsSchema, [
     Schema.Record(Schema.String, Schema.Unknown),
   ]),
-  SessionIdentityClaimsSchema,
+  AggregateActorFactsSchema,
 ]);
 
 export const ServiceSessionClaimsSchema = Schema.Struct({
