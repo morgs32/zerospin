@@ -47,9 +47,13 @@ an ingress-closed System Worker after Cloudflare confirms that the Worker is
 absent.
 
 The CLI checks retained declarations and namespace bindings before publishing
-release Workers. It stages the candidate at 0%, verifies the exact Worker
-deployment and promotes the candidate. It verifies the serving version and
-owner bindings before asking SystemRepo to accept its SystemSpec.
+release Workers. It stages the candidate at 0% and verifies the serving
+deployment again before promotion. The local promotion record includes the
+reviewed System ID, current SystemSpec hash and accepted owner pins. The CLI
+rechecks these facts before retrying a traffic write and sends them to
+SystemRepo for verification when accepting the promoted version. If the
+acceptance reply was lost, recovery also recognizes the exact candidate
+SystemSpec with its prepared pins and all previously accepted pins intact.
 
 Each named Agent has a deployed AgentWorker with one AggregateAgentRepo or
 ServiceAgentRepo namespace. The generated module imports its selected Agent.

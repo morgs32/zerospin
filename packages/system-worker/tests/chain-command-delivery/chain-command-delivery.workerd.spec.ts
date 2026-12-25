@@ -55,10 +55,12 @@ afterEach(async () => {
   await reset();
 });
 
-function account(id: string) {
-  return env.AGGREGATE_CHAIN.getByName(
+async function openAccount(id: string) {
+  const chain = env.AGGREGATE_CHAIN.getByName(
     `ac_${getInstanceSystemId()}/${id}/account`,
   );
+  await chain.awaitStartup();
+  return chain;
 }
 
 function serviceChain(name: string) {
@@ -158,7 +160,7 @@ it('rejects a registered operation without the exact destination System grant', 
 });
 
 it('retains direct Actor facts with a fresh ID for each invocation and no producer', async () => {
-  const chain = account(receive.aggregateId);
+  const chain = await openAccount(receive.aggregateId);
   const command = {
     ...receive,
     kind: 'actor',
@@ -185,7 +187,7 @@ it('retains direct Actor facts with a fresh ID for each invocation and no produc
 });
 
 it('refuses origin supplied by a recorded destination caller before advancing the source', async () => {
-  const chain = account(receive.aggregateId);
+  const chain = await openAccount(receive.aggregateId);
   const before = await runInDurableObject(chain, readAdmission);
   const command = { ...receive, origin: 'system' };
   const response = await chain.admitFromServiceChain({
@@ -201,7 +203,7 @@ it('refuses origin supplied by a recorded destination caller before advancing th
 });
 
 it('rejects credentials before writing a Node registration', async () => {
-  const chain = account(receive.aggregateId);
+  const chain = await openAccount(receive.aggregateId);
   const before = await runInDurableObject(chain, readAdmission);
   const claims = { ...binding.claims, credentials: 'forbidden' };
   const reply = await chain.registerNode({
@@ -217,7 +219,7 @@ it('rejects credentials before writing a Node registration', async () => {
 });
 
 it('requires a registered Node before the first local push', async () => {
-  const chain = account(receive.aggregateId);
+  const chain = await openAccount(receive.aggregateId);
   const invalid = await chain.registerNode({
     ...binding,
     nodeId: '',
@@ -285,7 +287,7 @@ it.each([
 ])(
   'rejects a changed $field on registration and the first push',
   async ({ changed }) => {
-    const chain = account(receive.aggregateId);
+    const chain = await openAccount(receive.aggregateId);
     expect(
       (await chain.registerNode({ ...binding, create: true })).result,
     ).toEqual({ _tag: 'Success', success: true });
@@ -310,7 +312,7 @@ it.each([
 );
 
 it('delivers a recorded command to another release of the same Aggregate', async () => {
-  const chain = account('acc_self');
+  const chain = await openAccount('acc_self');
   const submission = await chain.admitDirectCommand({
     command: {
       commandName: 'dispatchWork',
@@ -631,7 +633,7 @@ it.each([
 ])(
   'retains Aggregate continuation $scenario',
   async ({ reservationId, failureCode }) => {
-    const source = account('acc_failure');
+    const source = await openAccount('acc_failure');
     const destination = serviceChain('reservations');
     const submission = await source.admitDirectCommand({
       command: {
@@ -743,7 +745,7 @@ it.each([
 // 1. Pause two submissions after validation. 2. Admit and compact a competing push.
 // 3. Resolve the exact retry and roll back the conflicting page. 4. Leave a defect pending.
 it('resolves concurrent retries across compaction and leaves an execution defect pending', async () => {
-  const source = account('acc_actor_failure');
+  const source = await openAccount('acc_actor_failure');
   const actorCommand = {
     commandName: 'failActorCommand',
     contractVersion: 1,
@@ -898,7 +900,7 @@ it('resolves concurrent retries across compaction and leaves an execution defect
 }, 20_000);
 
 it('logs and consumes a final Aggregate admission refusal without admitting a continuation', async () => {
-  const source = account('acc_admission_handler');
+  const source = await openAccount('acc_admission_handler');
   const refusals = captureAdmissionRefusals();
   const admit = ServiceChain.prototype.admitFromAggregateChain;
   vi.spyOn(
@@ -1022,7 +1024,7 @@ it('logs and consumes a final Service admission refusal without running the cont
 }, 20_000);
 
 it('logs independent admission refusals from an Aggregate source', async () => {
-  const source = account('acc_source');
+  const source = await openAccount('acc_source');
   const refusals = captureAdmissionRefusals();
   const admitService = ServiceChain.prototype.admitFromAggregateChain;
   vi.spyOn(
@@ -1096,7 +1098,10 @@ it('logs independent admission refusals from an Aggregate source', async () => {
     await runInDurableObject(serviceChain('reservations'), serviceIndex),
   ).toBe(0);
   expect(
-    await runInDurableObject(account('acc_destination'), aggregateIndex),
+    await runInDurableObject(
+      await openAccount('acc_destination'),
+      aggregateIndex,
+    ),
   ).toBe(0);
   expect(await runInDurableObject(source, readOperations)).toEqual([]);
 }, 20_000);
@@ -1104,7 +1109,7 @@ it('logs independent admission refusals from an Aggregate source', async () => {
 it('orders Service admissions through outcome retention while other destinations and rolled-back continuations progress independently', async () => {
   const source = serviceChain('dispatcher');
   const destination = serviceChain('reservations');
-  const other = account('acc_destination');
+  const other = await openAccount('acc_destination');
   const serviceAdmission = ServiceChain.prototype.admitFromServiceChain;
   const attempts: number[] = [];
   let loseReply = true;
@@ -1161,6 +1166,7 @@ it('orders Service admissions through outcome retention while other destinations
     .toEqual([]);
   await evictDurableObject(destination);
   await evictDurableObject(source);
+  await source.awaitStartup();
   await runInDurableObject(source, ({ db }) => {
     db.run(
       sql`CREATE TRIGGER block_first_child BEFORE DELETE ON commandOperationOutbox WHEN OLD.serviceIndex = 1 BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
@@ -1223,7 +1229,7 @@ function loseCommittedReply<
 const dispatchers = [
   {
     name: 'ServiceChain',
-    open: () => {
+    open: async () => {
       const dispatcher = serviceChain('dispatcher');
       return {
         dispatcher,
@@ -1239,8 +1245,8 @@ const dispatchers = [
   },
   {
     name: 'AggregateChain',
-    open: () => {
-      const origin = account('acc_source');
+    open: async () => {
+      const origin = await openAccount('acc_source');
       return {
         origin,
         dispatcher: undefined,
@@ -1260,7 +1266,7 @@ it.each(dispatchers)(
   '$name retries frozen deliveries using producer coverage after receiver pruning and eviction',
   async ({ open }) => {
     const service = serviceChain('reservations');
-    const aggregate = account('acc_destination');
+    const aggregate = await openAccount('acc_destination');
     const serviceReplies = { lose: true, attempts: [] };
     const aggregateReplies = { lose: true, attempts: [] };
     const services = ServiceChain.prototype;
@@ -1299,7 +1305,7 @@ it.each(dispatchers)(
       actorVersion: 1,
     };
 
-    const { dispatcher, origin, read, producer } = open();
+    const { dispatcher, origin, read, producer } = await open();
     const source = dispatcher ?? origin;
     const admission = dispatcher
       ? await dispatcher.admitDirectCommand({
@@ -1461,7 +1467,7 @@ it.each(dispatchers)(
         aggregateId: 'acc_destination',
       }),
     } as const;
-    const { dispatcher, origin, read } = open();
+    const { dispatcher, origin, read } = await open();
     const source = dispatcher ?? origin;
     const admission = dispatcher
       ? await dispatcher.admitDirectCommand({
@@ -1495,7 +1501,10 @@ it.each(dispatchers)(
       await runInDurableObject(serviceChain('reservations'), serviceIndex),
     ).toBe(0);
     expect(
-      await runInDurableObject(account('acc_destination'), aggregateIndex),
+      await runInDurableObject(
+        await openAccount('acc_destination'),
+        aggregateIndex,
+      ),
     ).toBe(0);
   },
   20_000,
@@ -1593,7 +1602,7 @@ it.each([
 ])(
   'refuses a fresh Node push with invalid $field',
   async ({ changed, code = invalidInput }) => {
-    const chain = account(receive.aggregateId);
+    const chain = await openAccount(receive.aggregateId);
     const before = await runInDurableObject(chain, readAdmission);
     // Exercise the public RPC decoder with unknown wire input.
     const rejected = await Reflect.apply(chain.admitFromAggregateNode, chain, [
@@ -1608,7 +1617,7 @@ it.each([
 );
 
 it('refuses an oversized Node page before advancing the producer', async () => {
-  const chain = account(receive.aggregateId);
+  const chain = await openAccount(receive.aggregateId);
   const before = await runInDurableObject(chain, readAdmission);
   const commands = Array.from({ length: 65 }, (_, i) => ({
     ...push,
@@ -1632,7 +1641,7 @@ it.each([
 ])(
   'refuses a mismatched Aggregate Agent $field',
   async ({ source, command, code = 'aggregate-producer-binding-invalid' }) => {
-    const chain = account(receive.aggregateId);
+    const chain = await openAccount(receive.aggregateId);
     const agent = { agentName: 'background', agentVersion: 1 };
     expect((await chain.activateAgentVersion(agent)).result._tag).toBe(
       'Success',
@@ -1676,7 +1685,7 @@ it.each([
 ])(
   'checks the recorded $field before assigning an Aggregate position',
   async ({ source, command, code }) => {
-    const chain = account(receive.aggregateId);
+    const chain = await openAccount(receive.aggregateId);
     const before = await runInDurableObject(chain, readAdmission);
     const rejected = await chain.admitFromServiceChain({
       source: {
@@ -1736,45 +1745,51 @@ it.each([
 ] as const)(
   'rolls back the first push if the second has a conflicting %s',
   async (_field, changed, code) => {
-    await runInDurableObject(account(receive.aggregateId), async instance => {
-      const before = readAdmission(instance);
-      const entries = [
-        { command: push, registered },
-        { command: { ...push, ...changed }, registered },
-      ];
-      const failed = await config.managedRuntime.runPromise(
-        admitFromAggregateNodeTx(instance.db, {
-          key: instance.key,
-          entries,
-        }).pipe(Effect.exit),
-      );
-      expect(Exit.findError(failed)).toMatchObject({ success: { code } });
-      expect(readAdmission(instance)).toEqual(before);
-    });
+    await runInDurableObject(
+      await openAccount(receive.aggregateId),
+      async instance => {
+        const before = readAdmission(instance);
+        const entries = [
+          { command: push, registered },
+          { command: { ...push, ...changed }, registered },
+        ];
+        const failed = await config.managedRuntime.runPromise(
+          admitFromAggregateNodeTx(instance.db, {
+            key: instance.key,
+            entries,
+          }).pipe(Effect.exit),
+        );
+        expect(Exit.findError(failed)).toMatchObject({ success: { code } });
+        expect(readAdmission(instance)).toEqual(before);
+      },
+    );
   },
 );
 
 it.each([null, 'cmd_account_wrong'])(
   'rejects a retained push with checkpoint id %s',
   async lastCommandId => {
-    await runInDurableObject(account(receive.aggregateId), async instance => {
-      const { db, key, schema } = instance;
-      const entries = [{ command: push, registered }];
-      const admission = admitFromAggregateNodeTx(db, { key, entries });
-      await config.managedRuntime.runPromise(admission);
-      db.update(schema.nodeProducers).set({ lastCommandId }).run();
-      const before = readAdmission(instance);
-      await expect(
-        config.managedRuntime.runPromise(admission),
-      ).rejects.toMatchObject({ code: 'node-admission-checkpoint-invalid' });
-      expect(readAdmission(instance)).toEqual(before);
-    });
+    await runInDurableObject(
+      await openAccount(receive.aggregateId),
+      async instance => {
+        const { db, key, schema } = instance;
+        const entries = [{ command: push, registered }];
+        const admission = admitFromAggregateNodeTx(db, { key, entries });
+        await config.managedRuntime.runPromise(admission);
+        db.update(schema.nodeProducers).set({ lastCommandId }).run();
+        const before = readAdmission(instance);
+        await expect(
+          config.managedRuntime.runPromise(admission),
+        ).rejects.toMatchObject({ code: 'node-admission-checkpoint-invalid' });
+        expect(readAdmission(instance)).toEqual(before);
+      },
+    );
   },
 );
 
 it('keeps independent producer checkpoints after compaction', async () => {
   await runInDurableObject(
-    account(receive.aggregateId),
+    await openAccount(receive.aggregateId),
     async (instance, { storage }) => {
       const { db, key, schema } = instance;
       expect(readAdmission(instance).progress).toMatchObject({
@@ -1842,7 +1857,7 @@ it('keeps independent producer checkpoints after compaction', async () => {
 
 it('keeps the last recorded assignment reusable at Aggregate capacity', async () => {
   await runInDurableObject(
-    account(receive.aggregateId),
+    await openAccount(receive.aggregateId),
     async (instance, { storage }) => {
       const { db, key, repoAlarms } = instance;
       const command = receive;
@@ -1921,7 +1936,7 @@ it.each([
   { field: 'contractVersion', changed: { contractVersion: 2 } },
   { field: 'payload', changed: { payload: '{"changed":true}' } },
 ])('refuses a recorded retry with different $field', async ({ changed }) => {
-  const chain = account(receive.aggregateId);
+  const chain = await openAccount(receive.aggregateId);
   const command = receive;
   const delivery = {
     source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },

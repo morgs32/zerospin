@@ -1,8 +1,7 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { genesisDispositionChainHash } from '@zerospin/system-worker/serviceDispositionChainHash/serviceDispositionChainHash';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import { eq } from 'drizzle-orm';
-
-import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 
 /** Current materialized resource progress has one compact singleton row. */
 export function readServiceMaterializationHead(db: IDb) {

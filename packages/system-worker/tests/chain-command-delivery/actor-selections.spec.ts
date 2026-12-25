@@ -8,7 +8,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { materializeCommandTx as materializeService } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
-import { serviceVersionRepoDbConfig } from '@zerospin/owner-release-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';

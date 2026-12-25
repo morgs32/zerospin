@@ -13,7 +13,6 @@ import {
   agentWorkerConfig,
   requireAgentWorkerConfig,
 } from '@zerospin/system-worker/makeDORepo/makeDORepo';
-import { preflightRepoStorage } from '@zerospin/system-worker/makeMigratableDORepo/initializeMigratableSchema';
 import { makeMigratableDORepo } from '@zerospin/system-worker/makeMigratableDORepo/makeMigratableDORepo';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeWakeRegistry } from '@zerospin/system-worker/makeWakeRegistry/makeWakeRegistry';
@@ -211,19 +210,6 @@ export class ServiceAgentRepo extends makeMigratableDORepo(
               }),
             ),
           ).pipe(Effect.asVoid),
-    );
-  }
-
-  preflightStorage() {
-    return this.#config.managedRuntime.runPromise(
-      preflightRepoStorage({
-        ctx: this.ctx,
-        db: this.db,
-        dbConfig: this.dbConfig,
-        migrations: serviceAgentRepoMigratableDORepoConfig.migrations,
-        readMaterializedTables: readAgentMaterializedTables,
-        isBootstrapped: false,
-      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 

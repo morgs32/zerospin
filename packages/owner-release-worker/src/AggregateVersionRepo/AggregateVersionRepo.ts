@@ -179,19 +179,22 @@ export class AggregateVersionRepo
     },
   });
 
-  inspectPendingInvocations() {
+  async inspectPendingInvocations() {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.inspectPendingInvocations().pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  inspectInvocation(position: IExternalOperationPosition) {
+  async inspectInvocation(position: IExternalOperationPosition) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.inspectInvocation(position).pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  enqueueInvocation(input: typeof AggregateInvocation.Type) {
+  async enqueueInvocation(input: typeof AggregateInvocation.Type) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.enqueueInvocation(input).pipe(makeWorkerRpcEnvelope),
     );
@@ -226,7 +229,8 @@ export class AggregateVersionRepo
     },
   });
 
-  inspectPinnedReads(registrationId: string) {
+  async inspectPinnedReads(registrationId: string) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(
         Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
@@ -299,6 +303,7 @@ export class AggregateVersionRepo
     IErrorJson<IZerospinError<'fanout-page-invalid'>>,
     IErrorJson<IFanoutEnrollmentError>
   > {
+    void this.activate();
     const exit = Effect.runSyncExit(
       replayCommandsFanoutSubscriber({
         getCurrentIndex: () => {
@@ -432,6 +437,7 @@ export class AggregateVersionRepo
     });
 
   get finalizeCommandSubscriber(): IOriginalCommandSubscriber {
+    void this.activate();
     return this.#finalizeCommandSubscriber;
   }
 
@@ -439,6 +445,7 @@ export class AggregateVersionRepo
   async awaitEvaluatedCommand(props: {
     aggregateIndex: number;
   }): Promise<IRpcEnvelope<IEvaluatedAggregateCommand, IZerospinErrorJson>> {
+    await this.activate();
     const { aggregateIndex } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       awaitEvaluatedCommand({
@@ -463,6 +470,7 @@ export class AggregateVersionRepo
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const release =
@@ -506,28 +514,37 @@ export class AggregateVersionRepo
     return release;
   }
 
-  deliverCommands(
+  async deliverCommands(
     commands: Parameters<IOriginalCommandSubscriber['receive']>[0],
   ) {
+    await this.activate();
     return this.finalizeCommandSubscriber.receive(commands);
   }
 
-  replayCommands(
+  async replayCommands(
     delivery: Parameters<IAggregateVersionRepo['replayCommands']>[0],
   ) {
+    await this.activate();
     return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
   }
 
-  catchupCommands(index?: number) {
+  async catchupCommands(index?: number) {
+    await this.activate();
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 
   async getReleaseApiMethods() {
+    await this.activate();
     return Object.keys(this.#getRelease().api);
   }
 
   /** Named access reads catch up through a finalized prefix inside the pin. */
-  readReleaseApi(method: string, input: unknown, freshness?: 'finalized') {
+  async readReleaseApi(
+    method: string,
+    input: unknown,
+    freshness?: 'finalized',
+  ) {
+    await this.activate();
     if (freshness !== undefined) {
       Effect.runSync(
         Schema.decodeUnknownEffect(Schema.Literal('finalized'))(freshness).pipe(
@@ -558,6 +575,7 @@ export class AggregateVersionRepo
   async executeAggregateQuery(
     query: IReadQuery,
   ): ReturnType<IAggregateVersionRepo['executeAggregateQuery']> {
+    await this.activate();
     return this.#pinnedReads.run('executeAggregateQuery', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         executeAggregateQuery({
@@ -574,6 +592,7 @@ export class AggregateVersionRepo
   async checkSessionAccess(
     props: Parameters<IAggregateVersionRepo['checkSessionAccess']>[0],
   ) {
+    await this.activate();
     const subject = Schema.decodeUnknownResult(
       Schema.Struct({
         actorName: Schema.NonEmptyString,
@@ -618,6 +637,7 @@ export class AggregateVersionRepo
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     const { sessionName, claims, aggregateSessionLock } = props;
     const prepare = prepareSessionAccess({ repo: this, key: this.key });
     return this.#pinnedReads.run('authorizeAggregateSession', () =>

@@ -14,6 +14,7 @@ import {
   systemWorkerStorageLayoutMismatch,
   type IOwnerRelease,
   type IOwnerReleaseIdentity,
+  type IReviewedCatalog,
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type {
@@ -89,10 +90,8 @@ import {
   SERVICE_BRANCH_STORAGE_KEY,
   SYSTEM_REPO_PREFLIGHT_PREFIX,
 } from './preflightAcceptedSystemSpec.js';
-import {
-  preflightAgentRegistrations,
-  preflightSelectedAgentStorage,
-} from './preflightAgentRegistrations.js';
+import { preflightRegisteredStorage } from './preflightRegisteredStorage.js';
+import { preflightRepoRegistrations } from './preflightRepoRegistrations.js';
 import { registerAggregate } from './registerAggregate/registerAggregate.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
@@ -103,7 +102,11 @@ import {
   recordFailedAggregateAgentInstallation,
   type IAgentInstallation,
 } from './registerSystemSpec/recordAgentInstallations.js';
-import { registerSystemSpec } from './registerSystemSpec/registerSystemSpec.js';
+import {
+  decodeSystemSpecRegistration,
+  registerSystemSpec,
+} from './registerSystemSpec/registerSystemSpec.js';
+import { prepareSystemSpecRegistration } from './registerSystemSpec/registerSystemSpecTx.js';
 import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
 import {
   matchesReleaseUseOwner,
@@ -173,12 +176,22 @@ function decodeReleaseUseRegistration(input: IReleaseUseRegistration) {
   );
 }
 
+function registrationSnapshot(
+  registrations: Effect.Success<ReturnType<typeof preflightRepoRegistrations>>,
+) {
+  return registrations.map(({ repoType, repoName, tableNames }) => ({
+    repoType,
+    repoName,
+    tableNames,
+  }));
+}
+
 function hasRetainedCatalogRows(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
 ) {
   const tables = db.all<{ name: string }>(sql`
     SELECT name FROM sqlite_master WHERE type = 'table'
-      AND name IN ('repos', 'acceptedSystemSpecs')
+      AND name IN ('repos', 'acceptedSystemSpecs', 'aggregates')
   `);
   return tables.some(
     ({ name }) =>
@@ -188,13 +201,12 @@ function hasRetainedCatalogRows(
 
 function hasAggregateBranchCheckpointStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
-  marked: boolean,
 ) {
-  if (marked || !hasRetainedCatalogRows(db)) return true;
   // An unmarked catalog is safe only when its retained declarations and
   // registrations both prove it has never owned affected Aggregate storage.
-  const { acceptedSystemSpecs, repos } = systemRepoDbConfig.schema;
+  const { acceptedSystemSpecs, aggregates, repos } = systemRepoDbConfig.schema;
   return (
+    db.get(sql`SELECT 1 FROM ${aggregates} LIMIT 1`) === undefined &&
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
         ('AggregateChain', 'AggregateVersionChain', 'AggregateVersionRepo') LIMIT 1`) ===
       undefined &&
@@ -208,13 +220,14 @@ function hasAggregateBranchCheckpointStorage(
 function catalogHasNoOwners(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
 ) {
-  const { acceptedSystemSpecs } = systemRepoDbConfig.schema;
+  const { acceptedSystemSpecs, aggregates } = systemRepoDbConfig.schema;
   return (
+    db.get(sql`SELECT 1 FROM ${aggregates} LIMIT 1`) === undefined &&
     db.get(sql`SELECT 1 FROM ${acceptedSystemSpecs} WHERE
       json_type(spec, '$.services') IS NOT 'object' OR json_type(spec, '$.aggregates') IS NOT 'object'
       OR EXISTS (SELECT 1 FROM json_each(spec, '$.services'))
       OR EXISTS (SELECT 1 FROM json_each(spec, '$.aggregates')) LIMIT 1`) ===
-    undefined
+      undefined
   );
 }
 
@@ -229,11 +242,8 @@ function readSystemWorkerStorageLayout(
   }
   const { repos } = systemRepoDbConfig.schema;
   const empty =
-    db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN
-    ('AggregateChain', 'ServiceChain', 'AggregateAgentRepo', 'ServiceAgentRepo',
-     'AggregateVersionRepo', 'AggregateVersionChain', 'AggregateVersionArchive',
-     'ServiceVersionRepo', 'ServiceVersionChain', 'ServiceVersionArchive') LIMIT 1`) ===
-      undefined && catalogHasNoOwners(db);
+    db.get(sql`SELECT 1 FROM ${repos} LIMIT 1`) === undefined &&
+    catalogHasNoOwners(db);
   return empty ? SYSTEM_WORKER_STORAGE_LAYOUT : (stored ?? null);
 }
 
@@ -244,20 +254,56 @@ const preflightWorkerStorage = Effect.fn('SystemRepo.preflightWorkerStorage')(
     systemId: string;
   }) {
     const { db, storage, systemId } = props;
+    const { kv } = storage;
+    if (hasRetainedCatalogRows(db)) {
+      if (kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) !== true) {
+        return yield* makeZerospinError({
+          code: 'recorded-command-storage-reset-required',
+          message:
+            'Ordinary continuations require fresh command history storage. This SystemRepo retains an earlier catalog.',
+        });
+      }
+      if (kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) !== true) {
+        return yield* makeZerospinError({
+          code: 'aggregate-history-storage-incompatible',
+          message:
+            'Archive-backed Aggregate history requires fresh storage. This SystemRepo retains a catalog from before adoption.',
+        });
+      }
+      if (
+        kv.get(AGGREGATE_BRANCH_STORAGE_KEY) !== true &&
+        !hasAggregateBranchCheckpointStorage(db)
+      ) {
+        return yield* makeZerospinError(
+          'aggregate-branch-storage-reset-required',
+        );
+      }
+      if (kv.get(SERVICE_BRANCH_STORAGE_KEY) !== true) {
+        return yield* makeZerospinError(
+          'service-branch-storage-reset-required',
+        );
+      }
+      if (
+        kv.get(USER_BOUND_ACTOR_STORAGE_KEY) !== true &&
+        !hasUserBoundActorStorage(db)
+      ) {
+        return yield* makeZerospinError(
+          'actor-user-projection-storage-reset-required',
+        );
+      }
+    }
     const layout = readSystemWorkerStorageLayout(db, storage);
     if (layout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
       return yield* systemWorkerStorageLayoutMismatch('SystemRepo', layout);
     }
-    return yield* preflightAgentRegistrations({ db, systemId });
+    return yield* preflightRepoRegistrations({ db, systemId });
   },
 );
 
 /** Prior owners can create materializations until cutover, even without a current actor registration. */
 function hasUserBoundActorStorage(
   db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'],
-  marked: boolean,
 ) {
-  if (marked || !hasRetainedCatalogRows(db)) return true;
   const { repos } = systemRepoDbConfig.schema;
   return (
     db.get(sql`SELECT 1 FROM ${repos} WHERE repoType IN (
@@ -267,46 +313,6 @@ function hasUserBoundActorStorage(
     ) LIMIT 1`) === undefined && catalogHasNoOwners(db)
   );
 }
-
-const preflightRecordedCommandStorage = Effect.fn(
-  'SystemRepo.preflightRecordedCommandStorage',
-)(function* (props: {
-  db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'];
-  storage: DurableObjectStorage;
-}) {
-  const { db, storage } = props;
-  if (storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true) return;
-
-  const hasRows = hasRetainedCatalogRows(db);
-  if (hasRows) {
-    return yield* makeZerospinError({
-      code: 'recorded-command-storage-reset-required',
-      message:
-        'Ordinary continuations require fresh command history storage. This SystemRepo retains an earlier catalog.',
-    });
-  }
-});
-
-const preflightAggregateHistoryStorage = Effect.fn(
-  'SystemRepo.preflightAggregateHistoryStorage',
-)(function* (props: {
-  db: Parameters<typeof preflightAcceptedSystemSpec>[0]['db'];
-  storage: DurableObjectStorage;
-}) {
-  const { db, storage } = props;
-  if (storage.kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) === true) return;
-
-  // An incumbent with an accepted catalog could register an old AVC after an
-  // empty registration check. Only a fresh catalog may establish this layout.
-  const hasRows = hasRetainedCatalogRows(db);
-  if (hasRows) {
-    return yield* makeZerospinError({
-      code: 'aggregate-history-storage-incompatible',
-      message:
-        'Archive-backed Aggregate history requires fresh storage. This SystemRepo retains a catalog from before adoption.',
-    });
-  }
-});
 
 // Reopening this fixed schema runs the normal startup checks without provisioning
 // tables or writing layout markers. Missing evidence must never trigger a repair on inspect.
@@ -341,36 +347,12 @@ const SystemRepoBase: ReturnType<
   runInvocation: runWorkerInvocation,
   encodeRpcOutcome: makeWorkerRpcEnvelope,
   namespaceBinding: 'SYSTEM_REPO',
-  deferActivation: (workerEnv, storage) =>
+  deferPreflight: (workerEnv, storage) =>
     workerEnv.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true ||
     (Boolean(workerEnv.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) &&
       !hasHostedCatalog(storage)),
   preflight: ({ db, storage, key }) =>
-    preflightRecordedCommandStorage({ db, storage }).pipe(
-      Effect.andThen(preflightAggregateHistoryStorage({ db, storage })),
-      Effect.andThen(() =>
-        hasAggregateBranchCheckpointStorage(
-          db,
-          storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
-        )
-          ? Effect.void
-          : Effect.fail(
-              makeZerospinError('aggregate-branch-storage-reset-required'),
-            ),
-      ),
-      Effect.andThen(() =>
-        hasUserBoundActorStorage(
-          db,
-          storage.kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true,
-        )
-          ? Effect.void
-          : Effect.fail(
-              makeZerospinError('actor-user-projection-storage-reset-required'),
-            ),
-      ),
-      Effect.andThen(
-        preflightWorkerStorage({ db, storage, systemId: key.systemId }),
-      ),
+    preflightWorkerStorage({ db, storage, systemId: key.systemId }).pipe(
       Effect.andThen(
         preflightAcceptedSystemSpec({
           db,
@@ -506,7 +488,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Run native WebSocket admission once with this Repo's durable ownership. */
-  override fetch(request: Request): Promise<Response> {
+  override async fetch(request: Request): Promise<Response> {
+    await this.activate();
     return runWorkerPromise(
       runWorkerInvocation(
         handleFetch({
@@ -520,7 +503,8 @@ export class SystemRepo extends SystemRepoBase {
     ).catch(makeFetchFailureResponse);
   }
 
-  initialize(expectedVersionId?: string) {
+  async initialize(expectedVersionId?: string) {
+    await this.activate();
     return runWorkerPromise(
       requireWorkerVersion(
         expectedVersionId,
@@ -541,7 +525,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Retain one validated admission tuple; disclose its one-use secret only after commit. */
-  createSessionWebSocketTicket(props: { admission: ISessionAdmission }) {
+  async createSessionWebSocketTicket(props: { admission: ISessionAdmission }) {
+    await this.activate();
     const { admission } = props;
 
     return runWorkerPromise(
@@ -572,17 +557,50 @@ export class SystemRepo extends SystemRepoBase {
 
   // A cold child may be finishing startup and waiting for registration.
   // Inspect it outside the SystemRepo gate, then recheck the local catalog
-  // inside the gate. Each Agent repeats its SQL check under its own gate.
+  // inside the gate. Each child repeats its SQL check under its own gate.
   readonly #preflightDeploymentStorage = (candidate: ISystemSpec | undefined) =>
     this.#preflightServingStorage.pipe(
-      Effect.flatMap(registrations =>
-        preflightSelectedAgentStorage({
+      Effect.tap(registrations =>
+        preflightRegisteredStorage({
           db: this.db,
           registrations,
           candidate,
         }),
       ),
+      Effect.map(registrationSnapshot),
     );
+
+  // A serving owner may open its first Chain during inspection. If the
+  // registry moved, release the gate before contacting children again.
+  // Keep the original candidate and reviewed pins through every pass.
+  #commitReviewedStorage<E, R>(props: {
+    candidate: ISystemSpec | undefined;
+    registrations: ReturnType<typeof registrationSnapshot> | undefined;
+    commit: Effect.Effect<void, E, R>;
+  }) {
+    const { candidate, commit } = props;
+    return Effect.gen({ self: this }, function* () {
+      const run = Effect.runPromiseExitWith(yield* Effect.context<R>());
+      let reviewed = props.registrations;
+      while (true) {
+        const decision = yield* Effect.promise(() =>
+          this.ctx.blockConcurrencyWhile(() =>
+            run(
+              this.#preflightServingStorage.pipe(
+                Effect.flatMap(current =>
+                  reviewed && !isEqual(registrationSnapshot(current), reviewed)
+                    ? Effect.succeed(false)
+                    : commit.pipe(Effect.as(true)),
+                ),
+              ),
+            ),
+          ),
+        );
+        if (yield* decision) return;
+        reviewed = yield* this.#preflightDeploymentStorage(candidate);
+      }
+    });
+  }
 
   /** Only the private Instance entrypoint can attest the provider state of a hosted deployment. */
   async hostedDeployment(key: string, input: unknown) {
@@ -593,6 +611,8 @@ export class SystemRepo extends SystemRepoBase {
       throw new Error('hosted-deployment-unauthorized');
     }
     let command = decodeHostedDeployment(input);
+    let candidate: ISystemSpec | undefined;
+    let reviewed: ReturnType<typeof registrationSnapshot> | undefined;
     if (
       command.action === 'inspect' ||
       command.action === 'begin' ||
@@ -608,25 +628,25 @@ export class SystemRepo extends SystemRepoBase {
           reason: 'Installed Instance Worker requires a runtime upgrade.',
         } as const;
       }
-      const candidate =
+      candidate =
         command.action === 'commit'
           ? readPendingHostedSpec(this.ctx.storage.kv, command.attemptId)
           : command.spec;
-      const compatible = await runWorkerPromise(
+      reviewed = await runWorkerPromise(
         this.#preflightDeploymentStorage(candidate).pipe(
-          Effect.as(true),
           Effect.catch(error =>
             'code' in error &&
             error.code === 'system-worker-storage-layout-incompatible'
-              ? Effect.succeed(false)
+              ? Effect.succeed(undefined)
               : Effect.fail(error),
           ),
         ),
       );
-      if (!compatible) {
-        const reason = 'Installed Agent storage requires a runtime upgrade.';
-        if (command.action !== 'commit')
+      if (!reviewed) {
+        const reason = 'Installed Repo storage requires a runtime upgrade.';
+        if (command.action !== 'commit') {
           return { status: 'incompatible', reason } as const;
+        }
         // Use the ordered receipt path so a repeated commit keeps its original decision.
         const { attemptId, acceptanceOrder } = command;
         command = { action: 'fail', attemptId, acceptanceOrder, reason };
@@ -640,14 +660,14 @@ export class SystemRepo extends SystemRepoBase {
       systemId: this.key.systemId,
       // Keep the validated cutover current through the alarm write and synchronous commit.
       commitWithRecovery: persist =>
-        this.ctx.blockConcurrencyWhile(() =>
-          runWorkerPromise(
-            this.#preflightServingStorage.pipe(
-              Effect.andThen(
-                Effect.sync(persist).pipe(this.repoAlarms.commitWithRecovery),
-              ),
+        runWorkerPromise(
+          this.#commitReviewedStorage({
+            candidate,
+            registrations: reviewed,
+            commit: Effect.sync(persist).pipe(
+              this.repoAlarms.commitWithRecovery,
             ),
-          ),
+          }),
         ),
       awaitReadiness: (system, attempt) =>
         this.#awaitHostedReadiness(attempt, system),
@@ -658,35 +678,54 @@ export class SystemRepo extends SystemRepoBase {
   async registerSystemSpec(props: {
     spec: ISystemSpec;
     ownerReleases?: readonly IOwnerReleaseIdentity[];
+    reviewed?: IReviewedCatalog | undefined;
   }) {
-    if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
-      await this.awaitStartup();
-    }
     if (this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY) {
       throw new Error('Hosted registration requires an ordered deployment');
     }
-    const { spec, ownerReleases = [] } = props;
+    const { spec, ownerReleases = [], reviewed } = props;
+    const { db, ctx } = this;
+    const { kv } = ctx.storage;
+    // A cold catalog must reject an invalid candidate before activation can
+    // provision tables or stamp markers. Recheck under the write gate below.
     const checked = await runWorkerPromise(
-      this.#preflightDeploymentStorage(spec).pipe(makeWorkerRpcEnvelope),
-    );
-    if (checked.result._tag === 'Failure') return checked;
-
-    return this.ctx.blockConcurrencyWhile(() =>
-      runWorkerPromise(
-        this.#preflightServingStorage.pipe(
-          Effect.andThen(
-            registerSystemSpec({
-              db: this.db,
-              systemId: this.key.systemId,
-              spec,
-              ownerReleases,
-              kv: this.ctx.storage.kv,
-              commitWithRecovery: this.repoAlarms.commitWithRecovery,
-            }),
+      decodeSystemSpecRegistration({
+        spec,
+        ownerReleases,
+        reviewed,
+        systemId: this.key.systemId,
+      }).pipe(
+        Effect.flatMap(candidate =>
+          this.#preflightDeploymentStorage(candidate.spec).pipe(
+            Effect.tap(() =>
+              prepareSystemSpecRegistration({
+                ...candidate,
+                kv,
+                db: hasRetainedCatalogRows(db) ? db : undefined,
+              }),
+            ),
+            Effect.map(registrations => ({ candidate, registrations })),
           ),
-          makeWorkerRpcEnvelope,
         ),
+        makeWorkerRpcEnvelope,
       ),
+    );
+    if (checked.result._tag === 'Failure') {
+      return { result: checked.result, telemetry: checked.telemetry };
+    }
+    const { candidate, registrations } = checked.result.success;
+    await this.activate();
+    return runWorkerPromise(
+      this.#commitReviewedStorage({
+        candidate: candidate.spec,
+        registrations,
+        commit: registerSystemSpec({
+          ...candidate,
+          kv,
+          db,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        }),
+      }).pipe(makeWorkerRpcEnvelope),
     );
   }
 
@@ -724,10 +763,11 @@ export class SystemRepo extends SystemRepoBase {
     }.bind(this),
   );
 
-  registerReleaseUse(
+  async registerReleaseUse(
     input: IReleaseUseRegistration,
     hosted?: IHostedReadIdentity,
   ) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
@@ -753,10 +793,11 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  releaseReleaseUse(
+  async releaseReleaseUse(
     input: IReleaseUseRegistration,
     hosted?: IHostedReadIdentity,
   ) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
@@ -781,7 +822,8 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  reconcileReleaseUse(release: IOwnerRelease) {
+  async reconcileReleaseUse(release: IOwnerRelease) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(OwnerReleaseSchema)(release)) {
@@ -797,7 +839,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Commit retirement of one accepted Aggregate or Service release across all its owners. */
-  retireRelease(release: IOwnerRelease) {
+  async retireRelease(release: IOwnerRelease) {
+    await this.activate();
     return runWorkerPromise(
       retireRelease(this.db, this.ctx.storage, release).pipe(
         makeWorkerRpcEnvelope,
@@ -806,7 +849,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Publish a verified hosted build under a previously accepted Service declaration. */
-  acceptServiceBuild(props: typeof serviceBuildAcceptance.Type) {
+  async acceptServiceBuild(props: typeof serviceBuildAcceptance.Type) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceBuildAcceptance)(props)) {
@@ -861,7 +905,8 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  readAcceptedServiceBuild(props: typeof serviceBuildRelease.Type) {
+  async readAcceptedServiceBuild(props: typeof serviceBuildRelease.Type) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceBuildRelease)(props)) {
@@ -878,7 +923,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Bind the Chain occurrence at its first execution, before authored code can run. */
-  startServiceExecution(props: typeof serviceExecution.Type) {
+  async startServiceExecution(props: typeof serviceExecution.Type) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceExecution)(props)) {
@@ -921,7 +967,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Resolve the emitting command's build for a reply without starting any work. */
-  getServiceExecutionBuild(props: typeof serviceExecution.Type) {
+  async getServiceExecutionBuild(props: typeof serviceExecution.Type) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceExecution)(props)) {
@@ -976,30 +1023,6 @@ export class SystemRepo extends SystemRepoBase {
         }
 
         const { kv } = ctx.storage;
-        if (kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) !== true) {
-          return yield* makeZerospinError({
-            code: 'recorded-command-storage-reset-required',
-            message:
-              'The serving SystemRepo lacks ordinary-continuation command history storage.',
-          });
-        }
-        if (kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) !== true) {
-          return yield* makeZerospinError({
-            code: 'aggregate-history-storage-incompatible',
-            message:
-              'The serving SystemRepo lacks archive-backed Aggregate history storage.',
-          });
-        }
-        if (
-          !hasUserBoundActorStorage(
-            db,
-            kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true,
-          )
-        ) {
-          return yield* makeZerospinError(
-            'actor-user-projection-storage-reset-required',
-          );
-        }
         return yield* preflightAcceptedSystemSpec({
           db,
           kv,
@@ -1010,6 +1033,10 @@ export class SystemRepo extends SystemRepoBase {
         });
       }).pipe(
         Effect.tap(this.#preflightDeploymentStorage(input)),
+        Effect.map(catalog => ({
+          ...catalog,
+          storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
+        })),
         makeWorkerRpcEnvelope,
       ),
     );
@@ -1017,45 +1044,8 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Read the accepted spec before admission tries to activate any dependent Repos. */
   async hasAcceptedSystemSpec(hash: string): Promise<boolean> {
+    await this.activate();
     return hasAcceptedSystemSpec(this.db, hash);
-  }
-
-  async hasUserBoundActorStorage(): Promise<boolean> {
-    return hasUserBoundActorStorage(
-      this.db,
-      this.ctx.storage.kv.get(USER_BOUND_ACTOR_STORAGE_KEY) === true,
-    );
-  }
-
-  async hasAggregateBranchCheckpointStorage(): Promise<boolean> {
-    return hasAggregateBranchCheckpointStorage(
-      this.db,
-      this.ctx.storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY) === true,
-    );
-  }
-
-  /** A bootstrap can attest empty storage without activating the catalog. */
-  async hasPageableServiceStorage(): Promise<boolean> {
-    return (
-      this.ctx.storage.kv.get(SERVICE_BRANCH_STORAGE_KEY) === true ||
-      !hasRetainedCatalogRows(this.db)
-    );
-  }
-
-  /** Attest the serving catalog before a staged Worker accepts its SystemSpec. */
-  async hasArchiveBackedAggregateHistory(): Promise<boolean> {
-    return (
-      this.ctx.storage.kv.get(ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY) === true
-    );
-  }
-
-  /** Attest the serving catalog's ordinary-continuation command history layout. */
-  async hasOrdinaryContinuationStorage(): Promise<boolean> {
-    // Cloudflare can route candidate acceptance into the serving bootstrap Repo.
-    if (this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true) {
-      await this.awaitStartup();
-    }
-    return this.ctx.storage.kv.get(ORDINARY_CONTINUATION_STORAGE_KEY) === true;
   }
 
   async getSystemWorkerStorageLayout() {
@@ -1075,6 +1065,7 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Newly created Aggregates and warm Nodes resolve the currently accepted selections. */
   async getSelectedAggregateAgentInstallations(aggregateName: string) {
+    await this.activate();
     const spec = await this.#selectedAgentSpec();
     return Object.values(
       mapValues(
@@ -1089,6 +1080,7 @@ export class SystemRepo extends SystemRepoBase {
     aggregateName: string,
     aggregateId: string,
   ) {
+    await this.activate();
     const selected =
       await this.getSelectedAggregateAgentInstallations(aggregateName);
     return selected.filter(
@@ -1102,6 +1094,7 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   async getSelectedServiceAgentInstallations(serviceName: string) {
+    await this.activate();
     const spec = await this.#selectedAgentSpec();
     return Object.values(
       mapValues(
@@ -1112,7 +1105,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Read the current SystemSpec, an exact hash, or the retained declaration of an owner release or selected Agent. */
-  getAcceptedSystemSpec(input?: typeof acceptedSystemSpecSelection.Type) {
+  async getAcceptedSystemSpec(input?: typeof acceptedSystemSpecSelection.Type) {
+    await this.activate();
     return runWorkerPromise(
       Schema.decodeUnknownEffect(acceptedSystemSpecSelection)(input, {
         onExcessProperty: 'error',
@@ -1130,7 +1124,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Look up the accepted declaration for fresh use of one exact owner release. */
-  getExecutableOwnerSpec(release: IOwnerRelease) {
+  async getExecutableOwnerSpec(release: IOwnerRelease) {
+    await this.activate();
     return runWorkerPromise(
       getExecutableOwnerSpec({
         db: this.db,
@@ -1140,7 +1135,7 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  registerHostedRepo(
+  async registerHostedRepo(
     credential: string,
     scope: unknown,
     registration: unknown,
@@ -1152,6 +1147,7 @@ export class SystemRepo extends SystemRepoBase {
     ) {
       throw new Error('Unrecognized hosted registration issuer');
     }
+    await this.activate();
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
         registerHostedRepo(this.db, this.ctx.storage.kv, this.key.systemId, {
@@ -1163,13 +1159,18 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  getHostedSystemSpec(credential: string, scope: unknown, versionId: unknown) {
+  async getHostedSystemSpec(
+    credential: string,
+    scope: unknown,
+    versionId: unknown,
+  ) {
     if (
       !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
       credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
     ) {
       throw new Error('Unrecognized hosted registration issuer');
     }
+    await this.activate();
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
         getHostedSystemSpec(this.db, this.ctx.storage.kv, { scope, versionId }),
@@ -1192,11 +1193,12 @@ export class SystemRepo extends SystemRepoBase {
    *
    * 1. Run the bound domain operation.
    */
-  registerRepo(props: {
+  async registerRepo(props: {
     registration: IRepoRegistration;
     systemSpecHash: string;
     agentInstallation?: IExpectedAgentInstallation;
   }) {
+    await this.activate();
     const { registration, systemSpecHash } = props;
 
     return runWorkerPromise(
@@ -1264,10 +1266,11 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Register Aggregate catalogue membership independently of physical Repo metadata. */
-  registerAggregate(props: {
+  async registerAggregate(props: {
     aggregateName: string;
     aggregateId: IAggregateId;
   }) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateName, aggregateId } =
@@ -1288,9 +1291,10 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Leave a failed automatic installation available for explicit retry after registration. */
-  recordFailedAggregateAgentInstallation(
+  async recordFailedAggregateAgentInstallation(
     input: Extract<IAgentInstallation, { aggregateId: string }>,
   ) {
+    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const installation = yield* Schema.decodeUnknownEffect(
@@ -1321,7 +1325,8 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** List registered aggregate IDs without decoding physical Repo addresses. */
-  getAggregateIds(props: { aggregateName: string }) {
+  async getAggregateIds(props: { aggregateName: string }) {
+    await this.activate();
     const { aggregateName } = props;
     return runWorkerPromise(
       getAggregateIds({
@@ -1332,7 +1337,11 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Check registration for the exact aggregate name and ID in this system. */
-  hasAggregate(props: { aggregateName: string; aggregateId: IAggregateId }) {
+  async hasAggregate(props: {
+    aggregateName: string;
+    aggregateId: IAggregateId;
+  }) {
+    await this.activate();
     const { aggregateName, aggregateId } = props;
     return runWorkerPromise(
       hasAggregate({
@@ -1350,7 +1359,8 @@ export class SystemRepo extends SystemRepoBase {
    *
    * 1. Run the bound domain operation.
    */
-  getRepoRegistrations(props: { repoType: IRepoType }) {
+  async getRepoRegistrations(props: { repoType: IRepoType }) {
+    await this.activate();
     const { repoType } = props;
 
     // 1 — run getRepoRegistrations with the instance-bound dependencies and encode its RPC outcome

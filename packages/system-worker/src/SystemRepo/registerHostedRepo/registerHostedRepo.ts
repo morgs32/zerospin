@@ -5,46 +5,16 @@ import * as Effect from 'effect/Effect';
 import * as Record from 'effect/Record';
 import * as Schema from 'effect/Schema';
 
-import { aggregateActorVersionArchiveNameUtils } from '../../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
-import { aggregateActorVersionChainNameUtils } from '../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
-import { aggregateActorVersionRepoNameUtils } from '../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
-import { aggregateAgentRepoMigratableDORepoConfig } from '../../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
-import { aggregateVersionArchiveNameUtils } from '../../AggregateVersionArchive/aggregateVersionArchiveName.js';
-import { aggregateVersionChainNameUtils } from '../../AggregateVersionChain/aggregateVersionChainName.js';
-import { aggregateVersionRepoNameUtils } from '../../AggregateVersionRepo/aggregateVersionRepoName.js';
-import { serviceActorVersionArchiveNameUtils } from '../../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
-import { serviceActorVersionChainNameUtils } from '../../ServiceActorVersionChain/serviceActorVersionChainName.js';
-import { serviceActorVersionRepoNameUtils } from '../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
-import { serviceAgentRepoMigratableDORepoConfig } from '../../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
-import { serviceVersionArchiveNameUtils } from '../../ServiceVersionArchive/serviceVersionArchiveName.js';
-import { serviceVersionChainNameUtils } from '../../ServiceVersionChain/serviceVersionChainName.js';
-import { serviceVersionRepoNameUtils } from '../../ServiceVersionRepo/serviceVersionRepoName.js';
 import {
   findHostedOwnerSpec,
   hasHostedPin,
   HostedReleaseRequestSchema,
   readHostedPins,
 } from '../hostedCatalog.js';
+import { releaseRepoLayouts } from '../preflightRepoRegistrations.js';
 import { registerRepo } from '../registerRepo/registerRepo.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
-
-const repoNames = {
-  AggregateVersionRepo: aggregateVersionRepoNameUtils,
-  AggregateVersionChain: aggregateVersionChainNameUtils,
-  AggregateVersionArchive: aggregateVersionArchiveNameUtils,
-  AggregateActorVersionRepo: aggregateActorVersionRepoNameUtils,
-  AggregateActorVersionChain: aggregateActorVersionChainNameUtils,
-  AggregateActorVersionArchive: aggregateActorVersionArchiveNameUtils,
-  AggregateAgentRepo: aggregateAgentRepoMigratableDORepoConfig.nameUtils,
-  ServiceVersionRepo: serviceVersionRepoNameUtils,
-  ServiceVersionChain: serviceVersionChainNameUtils,
-  ServiceVersionArchive: serviceVersionArchiveNameUtils,
-  ServiceActorVersionRepo: serviceActorVersionRepoNameUtils,
-  ServiceActorVersionChain: serviceActorVersionChainNameUtils,
-  ServiceActorVersionArchive: serviceActorVersionArchiveNameUtils,
-  ServiceAgentRepo: serviceAgentRepoMigratableDORepoConfig.nameUtils,
-};
 
 export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
   function* (
@@ -58,7 +28,7 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
         Schema.Struct({
           ...HostedReleaseRequestSchema.fields,
           registration: Schema.Struct({
-            repoType: RepoTypeSchema.pick(Record.keys(repoNames)),
+            repoType: RepoTypeSchema.pick(Record.keys(releaseRepoLayouts)),
             repoName: Schema.NonEmptyString,
             tableNames: Schema.Array(Schema.String),
           }),
@@ -79,9 +49,9 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
     ) {
       return yield* makeZerospinError('system-spec-not-accepted');
     }
-    const utils = repoNames[repoType];
+    const { names } = releaseRepoLayouts[repoType];
     const key: Readonly<Record<string, unknown>> =
-      yield* utils.parseName(repoName);
+      yield* names.parseName(repoName);
     const ownerMatches = aggregate
       ? key.aggregateName === release.aggregateName &&
         (isAgent || key.aggregateVersion === release.aggregateVersion)

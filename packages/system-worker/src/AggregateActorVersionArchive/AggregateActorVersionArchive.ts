@@ -75,6 +75,7 @@ export class AggregateActorVersionArchive extends makeMigratableDORepo(
     sourceKey: IAggregateActorHistoryKey;
     commands: readonly IAggregateExposedPublication[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { sourceKey, commands } = yield* Schema.decodeUnknownEffect(
@@ -133,6 +134,7 @@ export class AggregateActorVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IAggregateExposedPublication | null, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateIndex } = yield* Schema.decodeUnknownEffect(
@@ -171,6 +173,7 @@ export class AggregateActorVersionArchive extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(
@@ -226,6 +229,7 @@ export class AggregateActorVersionArchive extends makeMigratableDORepo(
   async getResolutionSummary(
     props: IAggregateResolutionRequest,
   ): Promise<IRpcEnvelope<IAggregateResolutionSummary, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const request = yield* Schema.decodeUnknownEffect(

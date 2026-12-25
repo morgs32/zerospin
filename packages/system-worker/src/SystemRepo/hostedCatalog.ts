@@ -164,7 +164,10 @@ export const prepareHostedCatalog = Effect.fn(
   if (required.size) {
     return yield* makeZerospinError('zerospin-owner-release-pins-invalid');
   }
-  const registration = yield* prepareSystemSpecRegistration(db, kv, {
+  const registration = yield* prepareSystemSpecRegistration({
+    db,
+    kv,
+    systemId,
     spec,
     ownerReleases,
   });

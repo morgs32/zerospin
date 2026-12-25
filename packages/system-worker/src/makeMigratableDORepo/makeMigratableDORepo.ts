@@ -40,17 +40,7 @@ export function makeMigratableDORepo<
     migratableDORepoConfig,
     activation =>
       initializeMigratableSchema({ ...activation, ...migrationConfig }),
-    props.repoType === 'AggregateChain' ||
-      props.repoType === 'AggregateVersionRepo' ||
-      props.repoType === 'AggregateVersionChain' ||
-      props.repoType === 'AggregateAgentRepo' ||
-      props.repoType === 'ServiceAgentRepo' ||
-      props.repoType === 'ServiceVersionChain' ||
-      props.repoType === 'ServiceVersionRepo' ||
-      props.repoType === 'ServiceChain'
-      ? activation =>
-          preflightRepoStorage({ ...activation, ...migrationConfig })
-      : undefined,
+    activation => preflightRepoStorage({ ...activation, ...migrationConfig }),
   );
   return Object.assign(Repo, { migratableDORepoConfig });
 }

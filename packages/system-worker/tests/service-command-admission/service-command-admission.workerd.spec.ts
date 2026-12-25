@@ -603,6 +603,7 @@ describe('ServiceChain admission', () => {
     const chain = env.SERVICE_CHAIN.getByName(
       `sc_${getInstanceSystemId()}/promotion`,
     );
+    await chain.awaitStartup();
     await runInDurableObject(chain, async ({ db, key, schema, repoAlarms }) => {
       const delivery = {
         key,

@@ -49,6 +49,13 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
   },
 ) {
   static options = { hibernate: true };
+
+  // PartyServer persists the connection name before invoking onConnect.
+  override async fetch(request: Request) {
+    await this.activate();
+    return super.fetch(request);
+  }
+
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
   readonly #history = new ServiceActorHistory({
     db: this.db,
@@ -59,22 +66,26 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
   });
 
   get archiveFanout() {
+    void this.activate();
     return this.#history.archiveFanout;
   }
 
-  initializeCheckpoint(
+  async initializeCheckpoint(
     checkpoint: Parameters<ServiceActorHistory['initializeCheckpoint']>[0],
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(this.#history.initializeCheckpoint(checkpoint)),
     );
   }
 
-  notifyReady() {
+  async notifyReady() {
+    await this.activate();
     return this.#notifyWaitingSockets({ status: 'ready' });
   }
 
-  notifyInitializationFailed(props: { code: string }) {
+  async notifyInitializationFailed(props: { code: string }) {
+    await this.activate();
     return this.#notifyWaitingSockets({ status: 'failed', code: props.code });
   }
 
@@ -110,6 +121,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
   async appendExposedCommands(
     props: Omit<Parameters<typeof appendExposedCommands>[1], 'key'>,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#history.append(props).pipe(
         Effect.tap(broadcasts =>
@@ -128,6 +140,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
   }
 
   async getCheckpoint(props: { serviceIndex?: number } = {}) {
+    await this.activate();
     const { serviceIndex } = props;
 
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -143,6 +156,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     afterOutcomeIndex: number;
     throughServiceIndex: number;
   }) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#history
         .getResolvedThrough(props)
@@ -155,6 +169,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     afterServiceIndex: number;
     models: Readonly<Record<string, unknown>>;
   }) {
+    await this.activate();
     const { afterServiceIndex, models } = props;
 
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -170,14 +185,16 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     );
   }
 
-  override onClose(connection: Connection<IServiceConnectionState>) {
+  override async onClose(connection: Connection<IServiceConnectionState>) {
+    await this.activate();
     disposeConnection({ db: this.db, connection });
   }
 
-  override onError(
+  override async onError(
     connection: Connection<IServiceConnectionState>,
     error: unknown,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.logError('Service connection failed', error).pipe(
         Effect.ensuring(
@@ -199,6 +216,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     connection: Connection<IServiceConnectionState>,
     context: ConnectionContext,
   ): Promise<void> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       runWorkerInvocation(
         onConnect({
@@ -240,6 +258,7 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
     connection: Connection<IServiceConnectionState>,
     message: WSMessage,
   ): Promise<void> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       runWorkerInvocation(
         onMessage({

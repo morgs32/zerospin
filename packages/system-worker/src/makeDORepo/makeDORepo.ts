@@ -97,6 +97,8 @@ type IDORepoInstance<KEY extends object, CONFIG extends IDbConfig, SERVICES> = {
   onRepoStartup(
     removedAgentVersion?: number,
   ): Effect.Effect<void, IAnyError | IZerospinErrorJson, SERVICES>;
+  readonly activate: () => Promise<void>;
+  preflightStorage(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   awaitStartup(): Promise<IRpcEnvelope<void, never>>;
   getRepoTableRows(props: {
     tableName: string;
@@ -155,7 +157,7 @@ export type IDORepoProps<
   | {
       managedRuntime: ManagedRuntime.ManagedRuntime<SERVICES, IAnyError>;
       repoType: 'SystemRepo';
-      deferActivation?: (
+      deferPreflight?: (
         workerEnv: Cloudflare.Env,
         storage: DurableObjectStorage,
       ) => boolean;
@@ -193,7 +195,7 @@ export function makeDORepo<
   initializeSchema: (
     activation: ISchemaActivation<CONFIG>,
   ) => Effect.Effect<void, IAnyError>,
-  preflightSchema?: (
+  preflightSchema: (
     activation: ISchemaActivation<CONFIG>,
   ) => Effect.Effect<void, IAnyError>,
 ): IDORepoClass<BASE, KEY, CONFIG, BINDING, SERVICES>;
@@ -209,24 +211,22 @@ export function makeDORepo<
   initializeSchema: (
     activation: ISchemaActivation<CONFIG>,
   ) => Effect.Effect<void, IAnyError>,
-  preflightSchema?: (
+  preflightSchema: (
     activation: ISchemaActivation<CONFIG>,
   ) => Effect.Effect<void, IAnyError>,
 ): unknown {
   const { namespaceBinding, runInvocation, encodeRpcOutcome, repoType } = props;
   const { bootstrap, dbConfig: dbConfigFn, nameUtils } = config;
-  const agentRepo =
-    repoType === 'AggregateAgentRepo' || repoType === 'ServiceAgentRepo';
   const preflight =
     props.repoType === 'SystemRepo' ? props.preflight : undefined;
 
   // Validate the physical identity before resolving the owner database.
   const initialize = Effect.fn('DORepo.initialize')(function* (input: {
     ctx: DurableObjectState;
-    deferActivation: boolean;
+    deferPreflight: boolean;
     boundConfig: IAgentWorkerConfig | undefined;
   }) {
-    const { ctx, deferActivation } = input;
+    const { ctx, deferPreflight } = input;
     const name = ctx.id.name;
     invariant(name, 'DORepo must be accessed via getByName');
 
@@ -253,7 +253,7 @@ export function makeDORepo<
       storage: ctx.storage,
       dbConfig: resolvedDbConfig,
     });
-    if (preflight !== undefined && !deferActivation) {
+    if (preflight !== undefined && !deferPreflight) {
       yield* preflight({ key, db, storage: ctx.storage });
     }
 
@@ -283,7 +283,7 @@ export function makeDORepo<
     readonly dbConfig: CONFIG;
     readonly schema: IDbConfigSchema<CONFIG>;
     readonly repoAlarms: IRepoAlarms<SERVICES>;
-    readonly #activate: () => Promise<void>;
+    readonly activate: () => Promise<void>;
 
     static get [agentWorkerConfig](): IAgentWorkerConfig | undefined {
       return undefined;
@@ -303,11 +303,11 @@ export function makeDORepo<
           ? props.managedRuntime
           : requireAgentWorkerConfig(boundConfig).managedRuntime;
       // Resolve the identity and owner database synchronously.
-      const deferActivation =
+      const deferPreflight =
         props.repoType === 'SystemRepo' &&
-        props.deferActivation?.(env, ctx.storage) === true;
+        props.deferPreflight?.(env, ctx.storage) === true;
       const exit = runSynchronousExit(
-        initialize({ ctx, deferActivation, boundConfig }),
+        initialize({ ctx, deferPreflight, boundConfig }),
         this.#runtime.runSyncExit,
       );
       if (Exit.isFailure(exit)) {
@@ -352,15 +352,13 @@ export function makeDORepo<
               configuredSystemId: yield* Effect.promise(resolveReleaseSystemId),
             });
           }
-          if (preflight !== undefined && deferActivation) {
+          if (preflight !== undefined && deferPreflight) {
             yield* preflight({ key, db, storage: ctx.storage });
           }
           const isBootstrapped =
             ctx.storage.kv.get(IS_BOOTSTRAPPED_KV_KEY) === 'true';
           const activation = { ctx, db, dbConfig, isBootstrapped };
-          if (preflightSchema !== undefined) {
-            yield* preflightSchema(activation);
-          }
+          yield* preflightSchema(activation);
 
           // 2 — Registration checks the executable deployment or Agent
           // installation before initialization can change the child's storage.
@@ -449,11 +447,13 @@ export function makeDORepo<
         }
       };
 
-      // SystemRepo may open a cold AgentRepo solely to inspect its storage.
-      // Activating here would register the child and mutate the catalog being reviewed.
+      // SystemRepo may open any child solely for a physical storage check.
+      // Normal RPCs and alarms share a single activation. Synchronous
+      // capability getters take this gate before handing the caller a
+      // subscriber or queue, so its next RPC also waits for startup.
       let activation: Promise<void> | undefined;
-      this.#activate = () => (activation ??= ctx.blockConcurrencyWhile(start));
-      if (!deferActivation && !agentRepo) void this.#activate();
+      this.activate = () => (activation ??= ctx.blockConcurrencyWhile(start));
+      if (repoType === undefined) void this.activate();
     }
 
     onRepoStartup(
@@ -463,12 +463,13 @@ export function makeDORepo<
     }
 
     async onAlarm(): Promise<void> {
-      if (agentRepo) await this.#activate();
+      await this.activate();
       return this.#runtime.runPromise(runInvocation(this.repoAlarms.run()));
     }
 
     /** Preserve superclass initialization before its native-compatible alarm hook. */
     override async alarm(): Promise<void> {
+      await this.activate();
       const inheritedAlarm = BaseClass.prototype.alarm;
       if (inheritedAlarm !== undefined) {
         await inheritedAlarm.call(this);
@@ -477,13 +478,25 @@ export function makeDORepo<
       await this.onAlarm();
     }
 
+    preflightStorage() {
+      return this.#runtime.runPromise(
+        preflightSchema({
+          ctx: this.ctx,
+          db: this.db,
+          dbConfig: this.dbConfig,
+          isBootstrapped:
+            this.ctx.storage.kv.get(IS_BOOTSTRAPPED_KV_KEY) === 'true',
+        }).pipe(encodeRpcOutcome),
+      );
+    }
+
     async awaitStartup() {
-      await this.#activate();
+      await this.activate();
       return this.#runtime.runPromise(encodeRpcOutcome(awaitStartup()));
     }
 
     async getRepoTableRows({ tableName }: { tableName: string }) {
-      if (agentRepo) await this.#activate();
+      await this.activate();
       // Encode table inspection at the RPC boundary.
       return this.#runtime.runPromise(
         getRepoTableRows({

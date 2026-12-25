@@ -9,18 +9,20 @@ import type {
 } from './deploymentTypes.js';
 import { readWorkerDeployment } from './readWorkerDeployment.js';
 import type {
-  ISystemTrafficIntent,
+  ISystemPreparation,
   systemTrafficRecord,
 } from './systemTrafficRecord.js';
+import { verifyServingSystem } from './verifyServingSystem.js';
 import { writeSystemWorkerTraffic } from './writeSystemWorkerTraffic.js';
 
 export const promoteSystemWorkerUpdate = makeFn('promoteSystemWorkerUpdate')(
-  function* (
-    workspace: IWranglerDeploymentWorkspace,
-    candidate: ICandidateDeployment,
-    record: ReturnType<typeof systemTrafficRecord>,
-    preparation: NonNullable<ISystemTrafficIntent['preparation']>,
-  ) {
+  function* (props: {
+    workspace: IWranglerDeploymentWorkspace;
+    candidate: ICandidateDeployment;
+    record: ReturnType<typeof systemTrafficRecord>;
+    preparation: ISystemPreparation;
+  }) {
+    const { workspace, candidate, record, preparation } = props;
     const current = (yield* readWorkerDeployment(workspace)).deployment;
     if (
       current?.id !== candidate.stagedDeploymentId ||
@@ -45,6 +47,14 @@ export const promoteSystemWorkerUpdate = makeFn('promoteSystemWorkerUpdate')(
       });
     }
 
+    // The incumbent can open an owner's first Chain while releases are staged.
+    // Check its live catalog again while the candidate still has no traffic.
+    yield* verifyServingSystem({
+      workspace,
+      deployment: current,
+      priorTraffic: yield* record.read,
+      reviewed: preparation.reviewed,
+    });
     return yield* writeSystemWorkerTraffic(workspace, record, {
       phase: 'promote',
       preparation,

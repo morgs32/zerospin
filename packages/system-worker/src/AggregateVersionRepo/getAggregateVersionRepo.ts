@@ -38,6 +38,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       readReleaseApi: (...args) => worker.readAggregateApi(key, ...args),
       deliverCommands: (...args) =>
         worker.deliverAggregateCommands(key, ...args),
+      preflightStorage: () => worker.preflightAggregateVersionRepo(key),
       getRepoTableRows: (...args) =>
         worker.getAggregateVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
@@ -57,6 +58,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       | 'getReleaseApiMethods'
       | 'readReleaseApi'
       | 'deliverCommands'
+      | 'preflightStorage'
       | 'getRepoTableRows'
     >,
   ownerWorker,

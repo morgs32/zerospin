@@ -5,8 +5,7 @@ import {
   encodeServiceEvaluatedCommandRow,
   type IEvaluatedServiceCommand,
 } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
-
-import { serviceVersionRepoDbConfig } from '../serviceVersionRepoDbConfig.js';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 
 import type { readServiceOccurrenceTx } from './readServiceOccurrenceTx.js';
 

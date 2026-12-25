@@ -8,9 +8,9 @@ import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegi
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import type { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import * as Effect from 'effect/Effect';
 
-import type { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 import { executeServiceOccurrence } from './utils/executeServiceOccurrence.js';
 import { makeEvaluatedServiceCommand } from './utils/makeEvaluatedServiceCommand.js';
 import { readServiceOccurrenceTx } from './utils/readServiceOccurrenceTx.js';

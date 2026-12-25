@@ -70,6 +70,7 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedAggregateCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — Even a retry must carry complete evaluated commands so the Archive
@@ -133,6 +134,7 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IEvaluatedAggregateCommand | null, IZerospinErrorJson>
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.try({
         try: () => {
@@ -168,6 +170,7 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.try({
         try: () => {

@@ -39,18 +39,27 @@ import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import type { IHostedCatalogCommit } from '../../src/hostedDeploymentAttempt.ts';
+import {
+  initializeMigratableSchema,
+  preflightRepoStorage,
+} from '../../src/makeMigratableDORepo/initializeMigratableSchema.ts';
 import { makeMigratableDORepo } from '../../src/makeMigratableDORepo/makeMigratableDORepo.ts';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
 import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import { serviceAgentRepoDbConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
+import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
+import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
+import { serviceVersionRepoDbConfig } from '../../src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import {
   commitHostedCatalog,
@@ -164,7 +173,9 @@ function inHostedCatalog(
 ) {
   return runInDurableObject(
     exports.SystemRepo.getByName('system'),
-    async ({ db }, state) => {
+    async (instance, state) => {
+      await instance.awaitStartup();
+      const { db } = instance;
       const { kv } = state.storage;
       const repo = new SystemRepo(state, {
         ...env,
@@ -242,12 +253,12 @@ it.each([
 it('requires the hosted issuer before looking up a declaration or registering a Repo', () =>
   inHostedCatalog(async repo => {
     const error = 'Unrecognized hosted registration issuer';
-    expect(() =>
+    await expect(
       repo.registerHostedRepo('wrong', scope, registration, 'agent-v1'),
-    ).toThrow(error);
-    expect(() => repo.getHostedSystemSpec('wrong', scope, 'agent-v1')).toThrow(
-      error,
-    );
+    ).rejects.toThrow(error);
+    await expect(
+      repo.getHostedSystemSpec('wrong', scope, 'agent-v1'),
+    ).rejects.toThrow(error);
     expect(
       (await repo.getHostedSystemSpec(credential, scope, hostedVersion)).result,
     ).toEqual({
@@ -412,7 +423,7 @@ it('distinguishes unreachable Agent storage from a confirmed hosted layout refus
       withEnv(routing, () => repo.hostedDeployment(credential, command));
     const inspect = { action: 'inspect', ...declaration };
     await expect(execute(inspect)).rejects.toThrow('Agent unreachable');
-    const reason = 'Installed Agent storage requires a runtime upgrade.';
+    const reason = 'Installed Repo storage requires a runtime upgrade.';
     expect(await execute(inspect)).toEqual({ status: 'incompatible', reason });
     const attempt = newAttempt(2);
     expect(
@@ -451,7 +462,9 @@ it('distinguishes unreachable Agent storage from a confirmed hosted layout refus
 it('keeps omitted owners executable at their accepted addresses', async () => {
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
-    async ({ db }, state) => {
+    async (instance, state) => {
+      await instance.awaitStartup();
+      const { db } = instance;
       const { kv } = state.storage;
       const repo = new SystemRepo(state, {
         ...env,
@@ -491,7 +504,9 @@ it('keeps omitted owners executable at their accepted addresses', async () => {
       const owner = {
         repoType: 'ServiceVersionRepo',
         repoName: `svr_${systemId}/agent-reservations/1`,
-        tableNames: [],
+        tableNames: Object.values(serviceVersionRepoDbConfig.schema).map(
+          getTableName,
+        ),
       };
       const admission = await repo.registerHostedRepo(
         credential,
@@ -539,6 +554,7 @@ it('orders overlapping preparations by successful activation or reuse and replay
   const delayed = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
   const rejected = { attemptId: crypto.randomUUID(), acceptanceOrder: 3 };
   const reuse = { attemptId: crypto.randomUUID(), acceptanceOrder: 4 };
+  await repo.awaitStartup();
   await runInDurableObject(repo, async (instance, state) => {
     const call = (command: unknown) =>
       hostedDeployment({
@@ -1768,17 +1784,13 @@ it('hands native Errors to the Durable Object activation gate', async () => {
   );
   const repo = exports.SystemRepo.getByName('system');
   await runInDurableObject(repo, async (_repo, state) => {
-    let startup: Promise<unknown> | undefined;
-    vi.spyOn(state, 'blockConcurrencyWhile').mockImplementation(callback => {
-      const pending = callback();
-      void pending.catch(() => {});
-      startup = pending;
-      return pending;
-    });
+    vi.spyOn(state, 'blockConcurrencyWhile').mockImplementation(callback =>
+      callback(),
+    );
     vi.spyOn(SystemRepo.prototype, 'onRepoStartup').mockReturnValue(
       Effect.fail(failure),
     );
-    new SystemRepo(state, env);
+    const startup = new SystemRepo(state, env).awaitStartup();
 
     await expect(startup).rejects.toBeInstanceOf(Error);
     await expect(startup).rejects.toThrow(failure.message);
@@ -1922,7 +1934,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
   await runInDurableObject(source, (_, { storage }) =>
     storage.setAlarm(Date.now() + 60_000),
   );
-  expect(nativeEvents).toEqual(['activation']);
+  expect(nativeEvents).toEqual([]);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   expect((await source.awaitStartup()).result._tag).toBe('Success');
   expect(nativeEvents).toEqual(['activation', 'alarm']);
@@ -2168,7 +2180,7 @@ serviceTest(
     await runInDurableObject(chain, (_, { storage }) =>
       storage.setAlarm(Date.now() + 60_000),
     );
-    expect(partyEvents).toEqual(['activation']);
+    expect(partyEvents).toEqual([]);
     expect(await runDurableObjectAlarm(chain)).toBe(true);
     expect((await chain.awaitStartup()).result._tag).toBe('Success');
     expect(partyEvents).toEqual(['activation', 'start', 'alarm']);
@@ -2200,6 +2212,91 @@ serviceTest(
   },
 );
 
+serviceTest.each([
+  {
+    layout: 'evaluation access',
+    column: 'actorAccess',
+    binding: 'SERVICE_VERSION_ARCHIVE',
+    name: `sva_${systemId}/reservations/1/1`,
+    Repo: ServiceVersionArchive,
+    change: 'ALTER TABLE commands RENAME COLUMN actorAccess TO previousAccess',
+  },
+  {
+    layout: 'subscriber cursors',
+    column: 'projectionKey',
+    binding: 'SERVICE_VERSION_CHAIN',
+    name: `svc_${systemId}/reservations/1`,
+    Repo: ServiceVersionChain,
+    change:
+      'ALTER TABLE actorVersionRepoFanoutSubscribers RENAME COLUMN projectionKey TO userId',
+  },
+] as const)(
+  'checks physical $layout before registering or starting a release Repo',
+  async ({ binding, name, Repo, change, column }) => {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (await catalog.registerSystemSpec({ spec: catalogSpec })).result._tag,
+    ).toBe('Success');
+    const repo = env[binding].getByName(name);
+    await repo.awaitStartup();
+    await evictDurableObject(repo);
+    const startup = vi.spyOn(Repo.prototype, 'onRepoStartup');
+    expect((await catalog.preflightDeployment(catalogSpec)).result._tag).toBe(
+      'Success',
+    );
+    expect(startup).not.toHaveBeenCalled();
+    await runInDurableObject(repo, (_, state) => {
+      state.storage.sql.exec(change);
+    });
+    const refusal = {
+      _tag: 'Failure',
+      failure: {
+        code: 'system-worker-storage-layout-incompatible',
+        message: expect.stringContaining(column),
+      },
+    };
+    expect(
+      (await catalog.preflightDeployment(catalogSpec)).result,
+    ).toMatchObject(refusal);
+    expect(
+      (await catalog.registerSystemSpec({ spec: emptySpec })).result,
+    ).toMatchObject(refusal);
+    expect(await catalog.hasAcceptedSystemSpec(emptySpec.hash)).toBe(false);
+    await runInDurableObject(repo, async (_, state) => {
+      const { sql } = state.storage;
+      const contents = () => ({
+        schema: sql
+          .exec('SELECT sql FROM sqlite_schema ORDER BY name')
+          .toArray(),
+        ledger: sql.exec('SELECT * FROM applied_migrations').toArray(),
+        changes: sql.exec('SELECT total_changes()').one(),
+      });
+      const before = contents();
+      const registerRepo = vi.fn(async () => ({
+        result: { _tag: 'Success', success: undefined },
+        telemetry: emptyTelemetryBatch(),
+      }));
+      const hosted = { ...env };
+      Reflect.set(hosted, 'ZEROSPIN_HOSTED_REGISTRATION', {
+        getInstanceSystemId: async () => systemId,
+        registerRepo,
+      });
+      vi.spyOn(state, 'blockConcurrencyWhile').mockImplementation(callback =>
+        callback(),
+      );
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      await withEnv(hosted, async () => {
+        await expect(new Repo(state, hosted).awaitStartup()).rejects.toThrow(
+          `column "${column}" differs`,
+        );
+      });
+      expect(registerRepo).not.toHaveBeenCalled();
+      expect(startup).not.toHaveBeenCalled();
+      expect(contents()).toEqual(before);
+    });
+  },
+);
+
 function readPreflightState(storage: DurableObjectStorage) {
   const { sql, kv } = storage;
   return {
@@ -2208,6 +2305,7 @@ function readPreflightState(storage: DurableObjectStorage) {
     specs: sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
     current: sql.exec('SELECT * FROM currentSystemSpec').toArray(),
     registrations: sql.exec('SELECT * FROM repos').toArray(),
+    aggregates: sql.exec('SELECT * FROM aggregates').toArray(),
     changes: sql.exec('SELECT total_changes()').one(),
     markers: Array.from(kv.list()),
   };
@@ -2301,6 +2399,322 @@ it.each([
   },
 );
 
+it.each([
+  [
+    USER_BOUND_ACTOR_STORAGE_KEY,
+    'actor-user-projection-storage-reset-required',
+  ],
+  [
+    ORDINARY_CONTINUATION_STORAGE_KEY,
+    'recorded-command-storage-reset-required',
+  ],
+  [
+    ARCHIVE_BACKED_AGGREGATE_HISTORY_KEY,
+    'aggregate-history-storage-incompatible',
+  ],
+  [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
+  [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
+])(
+  'rechecks %s under the write guard before the first Chain opens',
+  async (storageKey, code) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    const repo = await openCatalog();
+    clock.mockRestore();
+    const api = new SystemApi(systemId);
+    const aggregate = { aggregateName: 'account', aggregateId: 'acc_first' };
+    expect((await repo.registerAggregate(aggregate)).result._tag).toBe(
+      'Success',
+    );
+    const before = await runInDurableObject(repo, (_, { storage }) =>
+      readPreflightState(storage),
+    );
+    expect(before.registrations).toEqual([]);
+    expect(
+      (
+        await api.preflightDeployment({
+          args: [{ systemSpec: emptySpec }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT },
+    });
+
+    await runInDurableObject(repo, async (instance, state) => {
+      expect(readPreflightState(state.storage)).toEqual(before);
+      const guard = state.blockConcurrencyWhile.bind(state);
+      let changed: ReturnType<typeof readPreflightState> | undefined;
+      vi.spyOn(state, 'blockConcurrencyWhile').mockImplementationOnce(
+        callback => {
+          state.storage.kv.delete(storageKey);
+          changed = readPreflightState(state.storage);
+          return guard(callback);
+        },
+      );
+      expect(
+        (await instance.registerSystemSpec({ spec: emptySpec })).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
+      expect(readPreflightState(state.storage)).toEqual(changed);
+    });
+
+    expect((await repo.getAcceptedSystemSpec()).result).toEqual({
+      _tag: 'Success',
+      success: catalogSpec,
+    });
+    const chain = Effect.runSync(
+      AggregateChain.getRepo({ key: { systemId, ...aggregate } }),
+    );
+    const executed = await chain.executeDirectCommand({
+      command: {
+        ...aggregate,
+        aggregateVersion: 1,
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
+        commandName: 'receiveCommand',
+        contractVersion: 1,
+        payload: '{}',
+      },
+    });
+    expect(executed.result).toMatchObject({
+      _tag: 'Success',
+      success: { result: { _tag: 'Success' } },
+    });
+  },
+);
+
+const addColumn = {
+  id: 1,
+  name: 'add column',
+  sql: ['ALTER TABLE repos ADD COLUMN added TEXT'],
+};
+const sourceTables = systemRepoDbConfig.definition.provisioning;
+
+it.each([
+  {
+    fault: 'missing source',
+    migrations: [addColumn],
+    message: 'Migration 1 must declare the supported source tables',
+  },
+  {
+    fault: 'second migration that still expects the original tables',
+    migrations: [
+      { ...addColumn, sourceTables },
+      {
+        id: 2,
+        name: 'remove column',
+        sourceTables,
+        sql: ['ALTER TABLE repos DROP COLUMN added'],
+      },
+    ],
+    message:
+      'Cannot verify the source of migration 2 before applying migration 1',
+  },
+])(
+  'refuses a $fault before applying the first migration',
+  async ({ migrations, message }) => {
+    const repo = await openCatalog(emptySpec);
+    await runInDurableObject(repo, async (instance, ctx) => {
+      const before = readPreflightState(ctx.storage);
+      const activation = {
+        ctx,
+        db: instance.db,
+        dbConfig: systemRepoDbConfig,
+        isBootstrapped: false,
+        migrations,
+      };
+      const refusal = {
+        _tag: 'Failure',
+        failure: { code: 'migratable-do-repo-migrations-invalid', message },
+      };
+      const checked = await config.managedRuntime.runPromise(
+        preflightRepoStorage(activation).pipe(Effect.result),
+      );
+      expect(checked).toMatchObject(refusal);
+      expect(readPreflightState(ctx.storage)).toEqual(before);
+      const started = await config.managedRuntime.runPromise(
+        initializeMigratableSchema(activation).pipe(Effect.result),
+      );
+      expect(started).toMatchObject(refusal);
+      expect(readPreflightState(ctx.storage)).toEqual(before);
+    });
+  },
+);
+
+it('applies a single migration after read-only preflight and skips it on reopen', async () => {
+  const repo = await openCatalog(emptySpec);
+  await runInDurableObject(repo, async (instance, ctx) => {
+    const before = readPreflightState(ctx.storage);
+    const activation = {
+      ctx,
+      db: instance.db,
+      dbConfig: systemRepoDbConfig,
+      isBootstrapped: false,
+      migrations: [
+        {
+          id: 1,
+          name: 'temporary column',
+          sourceTables,
+          sql: [...addColumn.sql, 'ALTER TABLE repos DROP COLUMN added'],
+        },
+      ],
+    };
+    await config.managedRuntime.runPromise(preflightRepoStorage(activation));
+    expect(readPreflightState(ctx.storage)).toEqual(before);
+    await config.managedRuntime.runPromise(
+      initializeMigratableSchema(activation),
+    );
+    const after = readPreflightState(ctx.storage);
+    expect(after.migrations).toEqual([
+      ...before.migrations,
+      expect.objectContaining({ migrationId: 1 }),
+    ]);
+    await config.managedRuntime.runPromise(
+      initializeMigratableSchema(activation),
+    );
+    expect(readPreflightState(ctx.storage)).toEqual(after);
+  });
+});
+
+it('checks the reviewed pins under the write guard even if the new catalog is compatible', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+  const repo = await openCatalog(catalogSpec);
+  clock.mockRestore();
+  await runInDurableObject(repo, async (instance, state) => {
+    const request = {
+      spec: emptySpec,
+      reviewed: {
+        systemId,
+        incumbentSpecHash: catalogSpec.hash,
+        acceptedOwnerReleases: [],
+      },
+    };
+    const guard = state.blockConcurrencyWhile.bind(state);
+    let changed: ReturnType<typeof readPreflightState> | undefined;
+    vi.spyOn(state, 'blockConcurrencyWhile').mockImplementationOnce(
+      callback => {
+        state.storage.sql.exec(
+          'UPDATE acceptedSystemSpecs SET ownerReleases = ? WHERE hash = ?',
+          JSON.stringify([{ ...workerPin, systemId }]),
+          catalogSpec.hash,
+        );
+        changed = readPreflightState(state.storage);
+        return guard(callback);
+      },
+    );
+    expect((await instance.registerSystemSpec(request)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'zerospin-deployment-changed' },
+    });
+    expect(readPreflightState(state.storage)).toEqual(changed);
+  });
+});
+
+it('refuses key-value data added after reviewing an empty Chain before provisioning', async () => {
+  const chain = Effect.runSync(
+    ServiceChain.getRepo({ key: { systemId, serviceName: 'dispatcher' } }),
+  );
+  expect((await chain.preflightStorage()).result._tag).toBe('Success');
+  await runInDurableObject(chain, async (instance, ctx) => {
+    const { storage } = ctx;
+    const schema = () =>
+      storage.sql.exec('SELECT sql FROM sqlite_schema ORDER BY name').toArray();
+    storage.kv.put('retained', true);
+    const before = schema();
+    const result = await Effect.runPromise(
+      initializeMigratableSchema({
+        ctx,
+        db: instance.db,
+        dbConfig: instance.dbConfig,
+        isBootstrapped: false,
+        migrations: [],
+      }).pipe(Effect.result),
+    );
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'migratable-do-repo-storage-reset-required' },
+    });
+    expect(schema()).toEqual(before);
+    expect(Array.from(storage.kv.list())).toEqual([['retained', true]]);
+  });
+});
+
+it('requires branch checkpoints for a registered Aggregate before its first Chain', async () => {
+  const repo = await openCatalog(emptySpec);
+  await runInDurableObject(repo, async (instance, { storage }) => {
+    await instance.registerAggregate({
+      aggregateName: 'account',
+      aggregateId: 'acc_first',
+    });
+    storage.kv.delete(AGGREGATE_BRANCH_STORAGE_KEY);
+    const before = readPreflightState(storage);
+    expect(
+      (await instance.preflightDeployment(catalogSpec)).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-branch-storage-reset-required' },
+    });
+    expect(readPreflightState(storage)).toEqual(before);
+  });
+});
+
+it.each(['registered Aggregate', 'retained Actor archive'])(
+  'refuses the previous Actor layout for a %s without an accepted owner declaration',
+  async retained => {
+    const repo = await openCatalog(emptySpec);
+    await runInDurableObject(repo, async (instance, { storage }) => {
+      if (retained === 'registered Aggregate') {
+        await instance.registerAggregate({
+          aggregateName: 'account',
+          aggregateId: 'acc_first',
+        });
+      } else {
+        storage.sql.exec(
+          'INSERT INTO repos(repoType, repoName, tableNames) VALUES (?, ?, ?)',
+          'ServiceActorVersionArchive',
+          Effect.runSync(
+            serviceActorVersionArchiveNameUtils.makeName({
+              systemId,
+              serviceName: 'reservations',
+              serviceVersion: 1,
+              actorName: 'operator',
+              actorVersion: 1,
+              projection: {},
+              firstServiceIndex: 1,
+            }),
+          ),
+          JSON.stringify(['exposedCommands', 'commandResolutions']),
+        );
+      }
+      expect(
+        (await instance.preflightDeployment(catalogSpec)).result._tag,
+      ).toBe('Success');
+      storage.kv.put(
+        SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
+        'actor-execution-access-v1',
+      );
+      const before = readPreflightState(storage);
+      expect(
+        (await instance.preflightDeployment(catalogSpec)).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: {
+          code: 'system-worker-storage-layout-incompatible',
+          message: expect.stringContaining(
+            'SystemRepo reported actor-execution-access-v1',
+          ),
+        },
+      });
+      expect(readPreflightState(storage)).toEqual(before);
+    });
+  },
+);
+
 it('rejects a changed authorize declaration before modifying the serving catalog', async () => {
   const api = new SystemApi(systemId);
   const repo = exports.SystemRepo.getByName('system');
@@ -2331,14 +2745,93 @@ it('rejects a changed authorize declaration before modifying the serving catalog
       ),
     },
   });
-  await runInDurableObject(repo, (_, { storage }) => {
-    expect(readPreflightState(storage)).toEqual(before);
+  await runInDurableObject(repo, async (_, state) => {
+    const bootstrap = new SystemRepo(state, {
+      ...env,
+      ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true,
+    });
+    const startup = vi.spyOn(bootstrap, 'onRepoStartup');
+    expect(
+      (await bootstrap.registerSystemSpec({ spec: candidate })).result,
+    ).toEqual(result);
+    expect(startup).not.toHaveBeenCalled();
+    expect(readPreflightState(state.storage)).toEqual(before);
   });
   expect((await repo.getAcceptedSystemSpec()).result).toEqual({
     _tag: 'Success',
     success: spec,
   });
 });
+
+it('inspects a cold ordinary SystemRepo without provisioning or activating it', async () => {
+  const repo = exports.SystemRepo.getByName('system');
+  const startup = vi.spyOn(SystemRepo.prototype, 'onRepoStartup');
+  const api = new SystemApi(systemId);
+  const { result } = await api.preflightDeployment({
+    args: [{ systemSpec: catalogSpec }],
+    traceContext: null,
+  });
+  expect(result._tag).toBe('Success');
+  expect(startup).not.toHaveBeenCalled();
+  await runInDurableObject(repo, (_, { storage }) => {
+    expect(
+      storage.sql
+        .exec(
+          "SELECT name FROM sqlite_schema WHERE name IN ('acceptedSystemSpecs','applied_migrations','repos')",
+        )
+        .toArray(),
+    ).toEqual([]);
+    expect(Array.from(storage.kv.list())).toEqual([]);
+  });
+});
+
+it.each(['compatible', 'incompatible'])(
+  'checks %s storage registered after physical inspection before writing the catalog',
+  async layout => {
+    const repo = await openCatalog(emptySpec);
+    const repoName = `ac_${systemId}/acc_during/account`;
+    const chain = env.AGGREGATE_CHAIN.getByName(repoName);
+    if (layout === 'incompatible') {
+      await runInDurableObject(chain, (_, state) => {
+        state.storage.sql.exec('CREATE TABLE commands (previousAccess TEXT)');
+      });
+    }
+    const startup = vi.spyOn(AggregateChain.prototype, 'onRepoStartup');
+    const inspect = vi.spyOn(AggregateChain.prototype, 'preflightStorage');
+    await runInDurableObject(repo, async (instance, state) => {
+      const guard = state.blockConcurrencyWhile.bind(state);
+      let changed: ReturnType<typeof readPreflightState> | undefined;
+      vi.spyOn(state, 'blockConcurrencyWhile').mockImplementationOnce(
+        callback => {
+          state.storage.sql.exec(
+            'INSERT INTO repos(repoType, repoName, tableNames) VALUES (?, ?, ?)',
+            'AggregateChain',
+            repoName,
+            JSON.stringify(
+              Object.values(aggregateChainDbConfig.schema).map(getTableName),
+            ),
+          );
+          changed = readPreflightState(state.storage);
+          return guard(callback);
+        },
+      );
+      const { result } = await instance.registerSystemSpec({
+        spec: catalogSpec,
+      });
+      if (layout === 'compatible') {
+        expect(result).toMatchObject({ _tag: 'Success' });
+      } else {
+        expect(result).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'system-worker-storage-layout-incompatible' },
+        });
+        expect(readPreflightState(state.storage)).toEqual(changed);
+      }
+      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(startup).not.toHaveBeenCalled();
+    });
+  },
+);
 
 it('attests an unmarked Service-only catalog without changing its Aggregate storage marker', async () => {
   const repo = exports.SystemRepo.getByName('system');
@@ -2350,14 +2843,47 @@ it('attests an unmarked Service-only catalog without changing its Aggregate stor
     }),
   });
   expect((await repo.registerSystemSpec({ spec })).result._tag).toBe('Success');
-  await runInDurableObject(repo, async (instance, { storage }) => {
-    storage.kv.delete(AGGREGATE_BRANCH_STORAGE_KEY);
-    expect(await instance.hasAggregateBranchCheckpointStorage()).toBe(true);
+  await runInDurableObject(repo, (_, { storage }) =>
+    storage.kv.delete(AGGREGATE_BRANCH_STORAGE_KEY),
+  );
+  await evictDurableObject(repo);
+  expect((await repo.preflightDeployment(spec)).result._tag).toBe('Success');
+  await runInDurableObject(repo, (_, { storage }) => {
     expect(storage.kv.get(AGGREGATE_BRANCH_STORAGE_KEY)).toBeUndefined();
   });
 });
 
 it.each([
+  {
+    fault: 'Aggregate Actor address keyed by user',
+    repoType: 'AggregateActorVersionArchive',
+    name: `aava_${systemId}/acc_A/account/1/viewer/1/alice/1`,
+    tables: ['exposedCommands', 'commandResolutions'],
+  },
+  {
+    fault: 'Service Actor address keyed by user',
+    repoType: 'ServiceActorVersionArchive',
+    name: `sava_${systemId}/reservations/1/operator/1/alice/1`,
+    tables: ['exposedCommands', 'commandResolutions'],
+  },
+  {
+    fault: 'missing Aggregate subscriber cursors',
+    repoType: 'AggregateVersionChain',
+    name: `avc_${systemId}/acc_A/account/1`,
+    tables: ['historyHead', 'archives'],
+  },
+  {
+    fault: 'missing Service evaluations',
+    repoType: 'ServiceVersionChain',
+    name: `svc_${systemId}/reservations/1`,
+    tables: ['actorVersionRepoFanoutSubscribers'],
+  },
+  {
+    fault: 'missing admitted commands',
+    repoType: 'AggregateChain',
+    name: `ac_${systemId}/acc_A/account`,
+    tables: ['replaySubscribers'],
+  },
   {
     fault: 'retired Aggregate class',
     repoType: 'AggregateAgentVersionRepo',
@@ -2385,7 +2911,7 @@ it.each([
     tables: [],
   },
 ])(
-  'refuses a stranded Agent registration ($fault) before catalog writes',
+  'refuses a stranded registration ($fault) before catalog writes',
   async ({ repoType, name, tables = registration.tableNames }) => {
     const repo = await openCatalog(emptySpec);
     await runInDurableObject(repo, async (instance, { storage }) => {
@@ -2487,6 +3013,7 @@ it.each([
     const hash = conflict === 'invalid hash' ? 'a'.repeat(64) : baseline.hash;
     const raw =
       conflict === 'invalid content' ? '{}' : JSON.stringify(baseline);
+    await repo.awaitStartup();
     await runInDurableObject(repo, (_, state) => {
       const { storage } = state;
       storage.sql.exec(
@@ -2714,6 +3241,7 @@ it.each(['changed RAW selection', 'route-based Actor declaration'])(
     retained.hash = hashSystemSpec(retained);
     expect(retained.hash).not.toBe(candidate.hash);
 
+    await repo.awaitStartup();
     await runInDurableObject(repo, async (systemRepo, { storage }) => {
       storage.sql.exec(
         'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
@@ -2919,6 +3447,43 @@ it.each([
 
 const acceptedPin = { ...workerPin, systemId };
 it.each([
+  ['foreign System', { ...acceptedPin, systemId: 'sys_other' }, invalidPins],
+  ['wrong hash', { ...acceptedPin, specHash: 'a'.repeat(64) }, pinConflict],
+] as const)(
+  'refuses a %s pin before activating a deferred bootstrap',
+  async (_fault, pin, code) => {
+    const repo = exports.SystemRepo.getByName('system');
+    await runInDurableObject(repo, async (_, state) => {
+      const { storage } = state;
+      await storage.deleteAll();
+      const bootstrap = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true,
+      });
+      const startup = vi.spyOn(bootstrap, 'onRepoStartup');
+      const read = () => ({
+        schema: storage.sql
+          .exec('SELECT sql FROM sqlite_schema ORDER BY name')
+          .toArray(),
+        changes: storage.sql.exec('SELECT total_changes()').one(),
+        markers: Array.from(storage.kv.list()),
+      });
+      const before = read();
+      const reply = await bootstrap.registerSystemSpec({
+        spec: catalogSpec,
+        ownerReleases: [pin],
+      });
+      expect(reply.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
+      expect(startup).not.toHaveBeenCalled();
+      expect(read()).toEqual(before);
+    });
+  },
+);
+
+it.each([
   ['duplicate', [acceptedPin, acceptedPin]],
   ['replacement', [{ ...acceptedPin, versionId: 'other' }]],
   ['new release', [{ ...acceptedPin, release: dispatcher }]],
@@ -2933,6 +3498,7 @@ it.each([
       success: {
         acceptedOwnerReleases: [acceptedPin],
         incumbentSystemSpec: spec,
+        storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
       },
     };
     expect((await repo.registerSystemSpec(original)).result._tag).toBe(
@@ -3273,8 +3839,12 @@ it('rejects mismatching content without retaining a snapshot', async () => {
     _tag: 'Failure',
     failure: { code: 'system-spec-hash-mismatch' },
   });
-  await runInDurableObject(repo, ({ db, schema }) => {
-    expect(db.select().from(schema.acceptedSystemSpecs).all()).toEqual([]);
+  await runInDurableObject(repo, (_, { storage }) => {
+    expect(
+      storage.sql
+        .exec("SELECT name FROM sqlite_master WHERE name='acceptedSystemSpecs'")
+        .toArray(),
+    ).toEqual([]);
   });
 });
 
@@ -3577,32 +4147,31 @@ it.each([
 );
 
 it('uses a unique ticket hash as the only lookup key', async () => {
-  await runInDurableObject(
-    exports.SystemRepo.getByName('system'),
-    (_, { storage: { sql } }) => {
-      expect(
-        sql
-          .exec(
-            `SELECT name, type, "notnull", pk FROM pragma_table_info('sessionWebSocketTickets')`,
-          )
-          .toArray(),
-      ).toEqual([
-        { name: 'ticketHash', type: 'TEXT', notnull: 1, pk: 0 },
-        { name: 'sessionFamily', type: 'TEXT', notnull: 1, pk: 0 },
-        { name: 'admission', type: 'TEXT', notnull: 1, pk: 0 },
-        { name: 'expiresAt', type: 'INTEGER', notnull: 1, pk: 0 },
-      ]);
-      const index = sql
-        .exec<{ name: string; unique: number }>(
-          'PRAGMA index_list(sessionWebSocketTickets)',
+  const repo = exports.SystemRepo.getByName('system');
+  await repo.awaitStartup();
+  await runInDurableObject(repo, (_, { storage: { sql } }) => {
+    expect(
+      sql
+        .exec(
+          `SELECT name, type, "notnull", pk FROM pragma_table_info('sessionWebSocketTickets')`,
         )
-        .one();
-      expect(index.unique).toBe(1);
-      expect(
-        sql.exec(`PRAGMA index_info('${index.name}')`).toArray(),
-      ).toMatchObject([{ name: 'ticketHash' }]);
-    },
-  );
+        .toArray(),
+    ).toEqual([
+      { name: 'ticketHash', type: 'TEXT', notnull: 1, pk: 0 },
+      { name: 'sessionFamily', type: 'TEXT', notnull: 1, pk: 0 },
+      { name: 'admission', type: 'TEXT', notnull: 1, pk: 0 },
+      { name: 'expiresAt', type: 'INTEGER', notnull: 1, pk: 0 },
+    ]);
+    const index = sql
+      .exec<{ name: string; unique: number }>(
+        'PRAGMA index_list(sessionWebSocketTickets)',
+      )
+      .one();
+    expect(index.unique).toBe(1);
+    expect(
+      sql.exec(`PRAGMA index_info('${index.name}')`).toArray(),
+    ).toMatchObject([{ name: 'ticketHash' }]);
+  });
 });
 
 it.each([

@@ -60,37 +60,8 @@ export const preflightDeployment = rpcMethod({
         }),
     });
     const catalog = yield* readRpcEnvelope(preflight);
-    const branchCheckpointStorage = yield* Effect.tryPromise({
-      try: () => repo.hasAggregateBranchCheckpointStorage(),
-      catch: () =>
-        makeZerospinError('zerospin-deployment-system-repo-unavailable'),
-    });
-    if (!branchCheckpointStorage) {
-      return yield* makeZerospinError(
-        'aggregate-branch-storage-reset-required',
-      );
-    }
-    const pageableStorage = yield* Effect.tryPromise({
-      try: () => repo.hasPageableServiceStorage(),
-      catch: () => makeZerospinError('service-branch-storage-reset-required'),
-    });
-    if (!pageableStorage) {
-      return yield* makeZerospinError('service-branch-storage-reset-required');
-    }
-    const userBoundStorage = yield* Effect.tryPromise({
-      try: () => repo.hasUserBoundActorStorage(),
-      catch: () =>
-        makeZerospinError('zerospin-deployment-system-repo-unavailable'),
-    });
-    if (!userBoundStorage) {
-      return yield* makeZerospinError(
-        'actor-user-projection-storage-reset-required',
-      );
-    }
-    const storageLayout = yield* Effect.tryPromise({
-      try: () => repo.getSystemWorkerStorageLayout(),
-      catch: () => systemWorkerStorageLayoutMismatch('SystemRepo', undefined),
-    });
+    // One Repo call attests the layout and the catalog it actually inspected.
+    const { storageLayout } = catalog;
     if (storageLayout !== SYSTEM_WORKER_STORAGE_LAYOUT) {
       return yield* systemWorkerStorageLayoutMismatch(
         'SystemRepo',
@@ -98,7 +69,6 @@ export const preflightDeployment = rpcMethod({
       );
     }
     return {
-      storageLayout,
       supportsUserBoundActorStorage: true as const,
       versionId: env.ZEROSPIN_VERSION_METADATA?.id ?? null,
       systemId: getInstanceSystemId(),

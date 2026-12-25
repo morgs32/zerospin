@@ -46,10 +46,13 @@ beforeEach(async () => {
 });
 afterEach(() => reset());
 
-const repo = (version: number) =>
-  env.SERVICE_VERSION_REPO.getByName(
+async function openRepo(version: number) {
+  const repo = env.SERVICE_VERSION_REPO.getByName(
     `svr_${getInstanceSystemId()}/reservations/${version}`,
   );
+  await repo.awaitStartup();
+  return repo;
+}
 function readMaterialization({
   db,
   schema,
@@ -137,7 +140,7 @@ it.each([
 ] as const)(
   'retains %s as a release-local refusal and continues replay',
   async (_, change, failure) => {
-    await runInDurableObject(repo(2), async instance => {
+    await runInDurableObject(await openRepo(2), async instance => {
       const { db, key, repoAlarms } = instance;
       const replay = {
         key,
@@ -256,7 +259,7 @@ it.each([
 ] as const)(
   'rejects replay before publication (%s)',
   async (...[_, change, code, preparedReplayInput]) => {
-    await runInDurableObject(repo(2), async instance => {
+    await runInDurableObject(await openRepo(2), async instance => {
       const before = readMaterialization(instance);
       const exit = await runtime.runPromise(
         materializeCommandTx(instance.db, {
@@ -281,7 +284,7 @@ it.each([
 );
 
 it('rejects an original addressed to another release without committing', async () => {
-  await runInDurableObject(repo(2), async instance => {
+  await runInDurableObject(await openRepo(2), async instance => {
     const before = readMaterialization(instance);
     const exit = await runtime.runPromise(
       materializeCommandTx(instance.db, {
@@ -376,7 +379,7 @@ for (const [execution, cases] of [
     `aborts ${execution.mode} execution on down adapter error (%s)`,
     async (_, contractVersion, response, reason) => {
       using _down = vi.spyOn(workAdapter, 'down').mockReturnValueOnce(response);
-      await runInDurableObject(repo(1), async instance => {
+      await runInDurableObject(await openRepo(1), async instance => {
         const before = readMaterialization(instance);
         const exit = await runtime.runPromise(
           materializeCommandTx(instance.db, {
@@ -417,7 +420,7 @@ testV1(
   'retains an explicit down adapter refusal on replay and executes the next command',
   async () => {
     using down = vi.spyOn(workAdapter, 'down').mockReturnValueOnce(refused);
-    await runInDurableObject(repo(1), async instance => {
+    await runInDurableObject(await openRepo(1), async instance => {
       const { db, key, repoAlarms } = instance;
       const props = {
         key,

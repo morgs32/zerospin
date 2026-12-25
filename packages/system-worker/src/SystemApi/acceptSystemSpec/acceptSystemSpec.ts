@@ -2,7 +2,7 @@ import {
   SYSTEM_WORKER_STORAGE_LAYOUT,
   systemWorkerStorageLayoutMismatch,
 } from '@zerospin/core/system/ownerReleaseDeployment';
-import { DeploymentWorkerVersionArgsSchema } from '@zerospin/core/systemApi/DeploymentWorkerVersionArgsSchema';
+import { AcceptSystemSpecArgsSchema } from '@zerospin/core/systemApi/DeploymentWorkerVersionArgsSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
@@ -19,7 +19,7 @@ import { Initialized } from '../Initialized.js';
 /** Schema-backed SystemApi.acceptSystemSpec boundary; domain work starts after decoding. */
 export const acceptSystemSpec = rpcMethod({
   name: 'SystemApi.acceptSystemSpec',
-  schema: rpcRequestSchema(DeploymentWorkerVersionArgsSchema),
+  schema: rpcRequestSchema(AcceptSystemSpecArgsSchema),
   parseError: {
     code: 'system-api-arguments-invalid',
     prefix: 'SystemApi.acceptSystemSpec received invalid arguments',
@@ -61,18 +61,6 @@ export const acceptSystemSpec = rpcMethod({
     const systemRepo = yield* systemRepos.getRepo({
       key: { systemId: authResults.systemId },
     });
-    const archiveBackedHistoryRequired = () =>
-      makeZerospinError({
-        code: 'aggregate-history-storage-incompatible',
-        message:
-          'Could not establish archive-backed Aggregate history on the serving SystemRepo. This deployment requires fresh storage.',
-      });
-    const recordedCommandStorageRequired = () =>
-      makeZerospinError({
-        code: 'recorded-command-storage-reset-required',
-        message:
-          'Ordinary continuations require fresh command history storage before accepting this deployment.',
-      });
     return yield* Effect.gen(function* () {
       const storageLayout = yield* Effect.tryPromise({
         try: () => systemRepo.getSystemWorkerStorageLayout(),
@@ -88,86 +76,17 @@ export const acceptSystemSpec = rpcMethod({
           storageLayout,
         );
       }
-      const recordedCommandStorage = yield* Effect.tryPromise({
-        try: () => systemRepo.hasOrdinaryContinuationStorage(),
-        catch: error =>
-          error instanceof Error &&
-          error.message.includes('hasOrdinaryContinuationStorage')
-            ? recordedCommandStorageRequired()
-            : error,
-      });
-      if (recordedCommandStorage !== true) {
-        return yield* recordedCommandStorageRequired();
-      }
-      const archiveBackedHistory = yield* Effect.tryPromise({
-        try: () => systemRepo.hasArchiveBackedAggregateHistory(),
-        catch: error =>
-          error instanceof Error &&
-          error.message.includes(SYSTEM_REPO_PREFLIGHT_PREFIX)
-            ? error
-            : archiveBackedHistoryRequired(),
-      });
-      if (archiveBackedHistory !== true) {
-        return yield* archiveBackedHistoryRequired();
-      }
-      if (Object.keys(spec.aggregates).length > 0) {
-        const branchCheckpointStorage = yield* Effect.tryPromise({
-          try: () => systemRepo.hasAggregateBranchCheckpointStorage(),
-          catch: error =>
-            error instanceof Error &&
-            error.message.includes(SYSTEM_REPO_PREFLIGHT_PREFIX)
-              ? error
-              : makeZerospinError(
-                  'zerospin-deployment-system-repo-unavailable',
-                ),
-        });
-        if (!branchCheckpointStorage) {
-          return yield* makeZerospinError(
-            'aggregate-branch-storage-reset-required',
-          );
-        }
-      }
-      if (Object.keys(spec.services).length > 0) {
-        const pageableStorage = yield* Effect.tryPromise({
-          try: () => systemRepo.hasPageableServiceStorage(),
-          catch: () =>
-            makeZerospinError('service-branch-storage-reset-required'),
-        });
-        if (!pageableStorage) {
-          return yield* makeZerospinError(
-            'service-branch-storage-reset-required',
-          );
-        }
-      }
-      if (
-        Object.keys(spec.services).length ||
-        Object.keys(spec.aggregates).length
-      ) {
-        const userBoundStorage = yield* Effect.tryPromise({
-          try: () => systemRepo.hasUserBoundActorStorage(),
-          catch: error =>
-            error instanceof Error &&
-            error.message.includes('hasUserBoundActorStorage')
-              ? makeZerospinError(
-                  'actor-user-projection-storage-reset-required',
-                )
-              : error,
-        });
-        if (!userBoundStorage) {
-          return yield* makeZerospinError(
-            'actor-user-projection-storage-reset-required',
-          );
-        }
-      }
-      const envelope = yield* Effect.tryPromise({
+      // The serving Repo must implement the current layout. Its registration
+      // gate rechecks the live schema and markers before committing the spec.
+      return yield* Effect.tryPromise({
         try: () =>
           systemRepo.registerSystemSpec({
             spec,
             ownerReleases: listPinnedOwnerReleases(),
+            reviewed: deployment?.reviewed,
           }),
         catch: error => error,
       });
-      return yield* readRpcEnvelope(envelope);
     }).pipe(
       Effect.catch(error => {
         if (isZerospinError(error)) return Effect.fail(error);
@@ -195,6 +114,7 @@ export const acceptSystemSpec = rpcMethod({
           makeZerospinError({ code, message: failure.slice(separator + 2) }),
         );
       }),
+      Effect.flatMap(readRpcEnvelope),
     );
   },
   {

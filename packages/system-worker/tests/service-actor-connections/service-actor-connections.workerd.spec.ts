@@ -1974,6 +1974,7 @@ it('preserves hibernating attachments, prunes absent admissions atomically, and 
     db.run(sql`DROP TRIGGER reject_pruning`);
   });
   await evictDurableObject(chain, { webSockets: 'hibernate' });
+  await chain.awaitStartup();
   expect((await readLocks()).map(row => row.connectionId)).toEqual([
     'awaiting',
     'live',

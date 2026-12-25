@@ -1,12 +1,13 @@
 import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** AgentRepos persist the import attempt alongside each installation phase. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-execution-access-v1';
+/** Actor execution access, projection addresses and subscriber cursors change together. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-projections-v2';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,
@@ -48,6 +49,46 @@ export const OwnerReleaseIdentitySchema = Schema.Struct({
 });
 
 export type IOwnerReleaseIdentity = typeof OwnerReleaseIdentitySchema.Type;
+
+export const ReviewedCatalogSchema = Schema.Struct({
+  systemId: Schema.NonEmptyString,
+  incumbentSpecHash: Schema.NullOr(OwnerReleaseIdentitySchema.fields.specHash),
+  acceptedOwnerReleases: Schema.Array(OwnerReleaseIdentitySchema),
+});
+
+export type IReviewedCatalog = typeof ReviewedCatalogSchema.Type;
+
+/** A preparation is valid only for the System, selection and bindings it reviewed. */
+export function matchesReviewedCatalog(props: {
+  reviewed: IReviewedCatalog;
+  systemId: string;
+  incumbentSystemSpec: { hash: string } | null;
+  acceptedOwnerReleases: readonly IOwnerReleaseIdentity[];
+}) {
+  const { reviewed, systemId, incumbentSystemSpec, acceptedOwnerReleases } =
+    props;
+  if (
+    systemId !== reviewed.systemId ||
+    (incumbentSystemSpec?.hash ?? null) !== reviewed.incumbentSpecHash ||
+    acceptedOwnerReleases.length !== reviewed.acceptedOwnerReleases.length
+  ) {
+    return false;
+  }
+
+  // Catalog reads have no ordering guarantee. Consume each binding exactly once.
+  const expected = new Map(
+    reviewed.acceptedOwnerReleases.map(pin => [
+      getOwnerReleaseBindingName(pin.release),
+      pin,
+    ]),
+  );
+  for (const pin of acceptedOwnerReleases) {
+    const name = getOwnerReleaseBindingName(pin.release);
+    if (!isEqual(expected.get(name), pin)) return false;
+    expected.delete(name);
+  }
+  return expected.size === 0;
+}
 
 export const OwnerReleaseDeclarationSchema = Schema.Struct({
   identity: OwnerReleaseIdentitySchema,

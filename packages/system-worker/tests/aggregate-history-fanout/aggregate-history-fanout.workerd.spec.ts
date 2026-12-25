@@ -625,6 +625,7 @@ it.each([
   async (changed, code) => {
     await registerAccount();
     const repo = versionRepo('acc_retry');
+    expect((await repo.awaitStartup()).result._tag).toBe('Success');
     using subscriber = await repo.finalizeCommandSubscriber;
     const state = () =>
       runInDurableObject(repo, ({ db, schema }) => ({
@@ -1120,6 +1121,7 @@ it.each([
     await registerAccount();
     const { key } = viewer('acc_source');
     const history = versionChain('acc_source');
+    expect((await history.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(history, async instance => {
       const { result } = await instance.actorVersionChainFanout.subscribe({
         ...key,

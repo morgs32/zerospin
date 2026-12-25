@@ -54,6 +54,7 @@ import {
   decodeServiceEvaluatedCommandRow,
   type IEvaluatedServiceCommand,
 } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
+import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import type {
   IServiceOriginalCommandReceiver,
   IServiceVersionRepo,
@@ -84,7 +85,6 @@ import { readPage } from './readPage.js';
 import { readServiceMaterializationHead } from './readServiceMaterializationHead.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
-import { serviceVersionRepoDbConfig } from './serviceVersionRepoDbConfig.js';
 import { serviceVersionRepoMigratableDORepoConfig } from './serviceVersionRepoMigratableDORepoConfig.js';
 
 const getServiceChain = bindRepoNamespace(
@@ -142,7 +142,8 @@ export class ServiceVersionRepo
     },
   });
 
-  inspectPinnedReads(registrationId: string) {
+  async inspectPinnedReads(registrationId: string) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       makeWorkerRpcEnvelope(
         Effect.sync(() => this.#pinnedReads.inspect(registrationId)),
@@ -168,19 +169,22 @@ export class ServiceVersionRepo
     },
   });
 
-  inspectPendingInvocations() {
+  async inspectPendingInvocations() {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.inspectPendingInvocations().pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  inspectInvocation(position: IExternalOperationPosition) {
+  async inspectInvocation(position: IExternalOperationPosition) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.inspectInvocation(position).pipe(makeWorkerRpcEnvelope),
     );
   }
 
-  enqueueInvocation(input: typeof ServiceInvocation.Type) {
+  async enqueueInvocation(input: typeof ServiceInvocation.Type) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.enqueueInvocation(input).pipe(makeWorkerRpcEnvelope),
     );
@@ -267,6 +271,7 @@ export class ServiceVersionRepo
     });
 
   get executeCommandSubscriber(): IOriginalCommandSubscriber {
+    void this.activate();
     return this.#executeCommandSubscriber;
   }
 
@@ -281,6 +286,7 @@ export class ServiceVersionRepo
     IErrorJson<IZerospinError<'fanout-page-invalid'>>,
     IErrorJson<IFanoutEnrollmentError>
   > {
+    void this.activate();
     const exit = Effect.runSyncExit(
       replayCommandsFanoutSubscriber({
         getCurrentIndex: () =>
@@ -361,6 +367,7 @@ export class ServiceVersionRepo
       IErrorJson<Effect.Error<ReturnType<typeof awaitEvaluatedCommand>>>
     >
   > {
+    await this.activate();
     const { serviceIndex } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       awaitEvaluatedCommand({
@@ -388,6 +395,7 @@ export class ServiceVersionRepo
     cursor: IResourceBranchCursor | null,
     minimumServiceIndex?: number,
   ) {
+    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const system = yield* System;
@@ -418,6 +426,7 @@ export class ServiceVersionRepo
   async readActorResource(
     props: Parameters<IServiceVersionRepo['readActorResource']>[0],
   ): ReturnType<IServiceVersionRepo['readActorResource']> {
+    await this.activate();
     const { actorName, actorVersion, projection, modelName, id } = props;
     return this.#pinnedReads.run('readActorResource', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
@@ -466,27 +475,32 @@ export class ServiceVersionRepo
     return release;
   }
 
-  deliverCommands(
+  async deliverCommands(
     commands: Parameters<IOriginalCommandSubscriber['receive']>[0],
   ) {
+    await this.activate();
     return this.executeCommandSubscriber.receive(commands);
   }
 
-  replayCommands(
+  async replayCommands(
     delivery: Parameters<IServiceVersionRepo['replayCommands']>[0],
   ) {
+    await this.activate();
     return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
   }
 
-  catchupCommands(index?: number) {
+  async catchupCommands(index?: number) {
+    await this.activate();
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 
   async getReleaseApiMethods() {
+    await this.activate();
     return Object.keys(this.#getRelease().api);
   }
 
-  readReleaseApi(method: string, input: unknown) {
+  async readReleaseApi(method: string, input: unknown) {
+    await this.activate();
     return readReleaseApi(
       {
         pinnedReads: this.#pinnedReads,
@@ -503,6 +517,7 @@ export class ServiceVersionRepo
   async executeServiceQuery(
     query: IReadQuery,
   ): ReturnType<IServiceVersionRepo['executeServiceQuery']> {
+    await this.activate();
     return this.#pinnedReads.run('executeServiceQuery', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         executeServiceQuery({
@@ -518,6 +533,7 @@ export class ServiceVersionRepo
   async checkSessionAccess(
     props: Parameters<IServiceVersionRepo['checkSessionAccess']>[0],
   ): ReturnType<IServiceVersionRepo['checkSessionAccess']> {
+    await this.activate();
     return this.#pinnedReads.run('checkSessionAccess', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         checkServiceAccess({
@@ -546,6 +562,7 @@ export class ServiceVersionRepo
       IZerospinErrorJson
     >
   > {
+    await this.activate();
     const { serviceSessionLock, sessionName, claims } = props;
     return this.#pinnedReads.run('authorizeServiceSession', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
