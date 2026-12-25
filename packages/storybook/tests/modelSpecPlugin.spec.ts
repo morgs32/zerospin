@@ -16,12 +16,13 @@ const { viteFinal }: typeof StorybookPreset = createRequire(import.meta.url)(
 
 const config = `
   import * as sdk from '@zerospin/sdk';
+  import * as server from '@zerospin/sdk/server';
   import { model } from '@authored/model';
-  const release = sdk.makeAggregate({definition:sdk.defineAggregate({ name: 'list' }),
+  const release = server.makeAggregate({definition:sdk.defineAggregate({ name: 'list' }),
     version: 1, models: { item: model }, actors: {}
   });
-  const system = sdk.makeSystem({ name: 'demo', aggregates: { list: { releases: { 1: release } } } });
-  export default sdk.makeConfig({ system });
+  const system = server.makeSystem({ name: 'demo', aggregates: { list: { releases: { 1: release } } } });
+  export default server.makeConfig({ system });
 `;
 const source = (attribute: string) => `
   import * as sdk from '@zerospin/sdk';
@@ -114,7 +115,7 @@ it('refreshes aliased and linked models, keeping the last valid preview through 
     const repaired = ['closed', 'title'];
     await expect.poll(preview).toEqual({ error: null, fields: repaired });
 
-    await fs.writeFile(configFile, config.replace('sdk.makeConfig', ''));
+    await fs.writeFile(configFile, config.replace('server.makeConfig', ''));
     server.watcher.emit('change', configFile);
     await expect.poll(preview).toEqual({
       error: `Invalid Zerospin config at ${configFile}. Export the result of makeConfig({ system }).`,

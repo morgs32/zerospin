@@ -1,6 +1,6 @@
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import type { ISystem } from '@zerospin/core/system/types';
-import { makeIdentity } from '@zerospin/sdk/browser';
+import { makeIdentity } from '@zerospin/sdk';
 
 import { sendMessageV2 } from '../../system-worker/tests/team-chatroom-identity/contracts/sendMessageV2.ts';
 import { chatIdentity } from '../../system-worker/tests/team-chatroom-identity/identities.ts';

@@ -1,5 +1,5 @@
 /* oxlint-disable react-hooks/rules-of-hooks -- Effect Context service use is not a React hook. */
-import * as sdk from '@zerospin/sdk';
+import * as sdk from '@zerospin/sdk/server';
 
 import { ShoppingProviders } from '../../../ShoppingProviders';
 

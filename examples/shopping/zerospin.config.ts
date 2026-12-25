@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk';
+import * as sdk from '@zerospin/sdk/server';
 
 import { system } from './src/zerospin/system';
 

@@ -15,8 +15,8 @@
           {
             "paths": [
               {
-                "name": "@zerospin/sdk",
-                "message": "Use the matching @zerospin/core/* module outside examples/shopping."
+                "name": "@zerospin/sdk/browser",
+                "message": "Use @zerospin/sdk for shared declarations and Session helpers."
               }
             ],
             "patterns": [

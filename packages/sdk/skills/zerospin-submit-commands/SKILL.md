@@ -24,7 +24,7 @@ apply its model-data invariant throughout this task.
 1. Use an initialized session and its exact public contract map. Import
    `validateAggregateSessionCommand`, `stageAggregateSessionCommand`,
    `validateServiceSessionCommand` and `stageServiceSessionCommand` from
-   `@zerospin/sdk/browser`. Each takes `{ session, contractName, payload }`.
+   `@zerospin/sdk`. Each takes `{ session, contractName, payload }`.
    Names and payloads follow the selected Actor's explicit contract grant. Put named business IDs
    and all other contract inputs in that payload. `resourceId` belongs to model
    operations, not command invocation.

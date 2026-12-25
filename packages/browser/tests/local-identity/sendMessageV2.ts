@@ -3,7 +3,7 @@ import {
   makeContract,
   makeIdentity,
   primitives,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 import { Effect, Schema } from 'effect';
 
 export const member = makeIdentity({

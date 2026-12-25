@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 export const listItem = sdk.defineModel({
   name: 'listItem',

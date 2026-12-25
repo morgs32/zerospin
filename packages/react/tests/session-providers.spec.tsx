@@ -40,12 +40,7 @@ import {
   useSession,
   useSessionState,
 } from '@zerospin/react';
-import {
-  defineModel,
-  makeModel,
-  primitives,
-  RowNotFound,
-} from '@zerospin/sdk/browser';
+import { defineModel, makeModel, primitives, RowNotFound } from '@zerospin/sdk';
 import { CuidFactory } from '@zerospin/shapes';
 import { eq } from 'drizzle-orm';
 import * as Context from 'effect/Context';

@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 import { PurchaseQuoteResult, PurchaseSnapshot } from '../../../purchaseQuote';
 

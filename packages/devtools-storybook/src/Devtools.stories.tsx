@@ -6,7 +6,7 @@ import { devtoolsStore } from '@zerospin/devtools/store';
 import type { IZerospinDevtoolsTheme } from '@zerospin/devtools/types';
 import { ZerospinDevtools } from '@zerospin/devtools/ZerospinDevtools';
 import { useStandaloneAggregateSession } from '@zerospin/react';
-import { stageAggregateSessionCommand } from '@zerospin/sdk/browser';
+import { stageAggregateSessionCommand } from '@zerospin/sdk';
 
 // oxlint-disable-next-line import/default -- Vite exports the bundled SharedWorker URL for this query.
 import sharedWorkerUrl from './list.worker?sharedworker&url';

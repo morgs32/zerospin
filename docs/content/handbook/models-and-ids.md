@@ -13,7 +13,7 @@ import {
   defineModel,
   makeModel,
   primitives,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 
 export const game = makeModel({
   definition: defineModel({ name: 'game', abbreviation: 'gam' }),
@@ -64,7 +64,7 @@ Cart can store that ID without a local Product model or row. Use
 Resource IDs start with the model abbreviation, for example `gam_...`. Generate one using the initialized session's ID helper when the user creates a new resource:
 
 ```ts
-import { makeAggregateSessionModelId } from '@zerospin/sdk/browser';
+import { makeAggregateSessionModelId } from '@zerospin/sdk';
 import { useSession } from '@zerospin/react';
 import { gameSessionDefinition } from './gameSessionDefinition';
 import { game } from './gameV1';
@@ -80,7 +80,7 @@ The helper uses the session's private runtime and returns the typed ID synchrono
 If your domain already has a stable unprefixed identifier, use `prefixId(model, suffix)`:
 
 ```ts
-import { prefixId } from '@zerospin/sdk/browser';
+import { prefixId } from '@zerospin/sdk';
 import { game } from './gameV1';
 
 const gameId = prefixId(game, 'example-game'); // gam_example-game

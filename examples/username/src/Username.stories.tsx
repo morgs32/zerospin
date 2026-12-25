@@ -12,7 +12,7 @@ import {
   useSession,
   useStandaloneAggregateSession,
 } from '@zerospin/react';
-import { stageAggregateSessionCommand } from '@zerospin/sdk/browser';
+import { stageAggregateSessionCommand } from '@zerospin/sdk';
 
 import { userId } from './userId';
 // oxlint-disable-next-line import/default -- Vite generates the URL module.

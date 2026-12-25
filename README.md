@@ -484,7 +484,7 @@ is deferred; applications can display `getBackendTrace(error)` identifiers for
 investigation in their configured provider.
 
 ```tsx
-import { getBackendTrace } from '@zerospin/sdk/browser';
+import { getBackendTrace } from '@zerospin/sdk';
 
 function BackendErrorReference({ error }: { error: unknown }) {
   const trace = getBackendTrace(error);

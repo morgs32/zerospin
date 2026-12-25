@@ -35,7 +35,7 @@ full field table.
 
 Follow [Render system diagrams](/guides/system-diagrams) to import
 `SystemDiagrams` into another React application. Generate
-`sdk.makeSystemSpec({ system })` outside the browser and pass the metadata from
+`server.makeSystemSpec({ system })` outside the browser and pass the metadata from
 the application's server component or existing data-loading path.
 
 ## Inspect an Agent

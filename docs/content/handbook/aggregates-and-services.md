@@ -27,7 +27,8 @@ Call the Zerospin `make*` constructor directly in the file that defines each rel
 Reuse imported declarations as field values. Never pass a prebuilt configuration object, spread it into the literal, or generate it with a helper. The Tic Tac Toe release shows how to name each binding at the call site.
 
 ```ts title="src/gameAggregateReleaseV1.ts"
-import { defineAggregate, makeAggregate } from '@zerospin/sdk';
+import { defineAggregate } from '@zerospin/sdk';
+import { makeAggregate } from '@zerospin/sdk/server';
 
 import { deterministicComputerMove } from './chooseComputerMove';
 import { applyComputerMoveV1 } from './contracts/applyComputerMoveV1';

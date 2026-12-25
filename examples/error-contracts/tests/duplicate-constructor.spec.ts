@@ -20,7 +20,7 @@ it('reports both module URLs when a browser loads distinct error constructors', 
   expect(second.ZerospinError).not.toBe(first.ZerospinError);
   expect(report).toHaveBeenCalledExactlyOnceWith(
     expect.stringContaining(
-      'how @zerospin/sdk/browser and @zerospin/core resolve @zerospin/error',
+      'how @zerospin/sdk and @zerospin/core resolve @zerospin/error',
     ),
     {
       firstModuleUrl: new URL(

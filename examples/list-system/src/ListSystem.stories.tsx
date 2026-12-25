@@ -14,7 +14,7 @@ import {
 import {
   makeAggregateSessionModelId,
   stageAggregateSessionCommand,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 
 import { listItemV1 } from './listItemV1';
 // oxlint-disable-next-line import/default -- Vite generates the URL module.

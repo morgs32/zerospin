@@ -51,7 +51,7 @@ pending work or continuation history in application models.
    data. Keep every model and recorded mutation inside its owner; resource IDs
    and aggregate instance IDs are different identities.
 2. Import shared models, ordinary contracts and primitives from
-   `@zerospin/sdk/browser`; use `@zerospin/sdk` for owner releases, `makeSystem`
+   `@zerospin/sdk`; use `@zerospin/sdk/server` for owner releases, `makeSystem`
    and `makeConfig` in the backend graph. Put each concrete version in its own
    defining file and [call the Zerospin constructor directly with an inline object literal](../zerospin-parallel-models/SKILL.md#call-zerospin-constructors-directly).
    Authored versions are positive safe integers, starting at `1`,
@@ -119,7 +119,7 @@ When authoring an ordinary create command or wiring its registrations, read the
 
 ## Stable model IDs and local relationships
 
-Import `modelId` and `modelRef` from `@zerospin/sdk/browser` and use stable
+Import `modelId` and `modelRef` from `@zerospin/sdk` and use stable
 `defineModel` identities. `modelId({ model: site })` declares an ID value, including
 payloads and cross-owner IDs. `modelRef({ model: site, relation: 'site', inverse: 'pages' })`
 adds a local SQL/query relationship. The owning aggregate/service release selects
@@ -141,7 +141,8 @@ the contract and versioned model as values. For example, schedule expiry
 only for reservations still awaiting a purchase.
 
 ```ts
-export const reservationsAgentV1 = sdk.makeServiceAgentRelease({
+import * as server from '@zerospin/sdk/server';
+export const reservationsAgentV1 = server.makeServiceAgentRelease({
   serviceName: 'promotion',
   serviceVersion: 1,
   agentName: 'reservations',
@@ -160,7 +161,7 @@ export const reservationsAgentV1 = sdk.makeServiceAgentRelease({
 });
 ```
 
-Use `sdk.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`
+Use `server.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`
 for an Aggregate. Put the Agent under its `agentName` in the owner’s `agents`
 map alongside `releases`. Require at least one schedule. Each key equals
 `contract.commandName`. Multiple Agents can schedule the same contract.

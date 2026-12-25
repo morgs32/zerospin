@@ -51,8 +51,8 @@
           {
             "paths": [
               {
-                "name": "@zerospin/sdk",
-                "message": "Use the matching @zerospin/core/* module outside examples/shopping."
+                "name": "@zerospin/sdk/browser",
+                "message": "Use @zerospin/sdk for shared declarations and Session helpers."
               }
             ],
             "patterns": [
@@ -93,8 +93,12 @@
           {
             "paths": [
               {
-                "name": "@zerospin/sdk",
-                "message": "Import @zerospin/sdk only in examples/shopping. Use the matching @zerospin/core/* module elsewhere."
+                "name": "@zerospin/sdk/browser",
+                "message": "Use @zerospin/sdk for shared declarations and Session helpers."
+              },
+              {
+                "name": "@zerospin/sdk/server",
+                "message": "Keep executable server declarations outside browser stories."
               }
             ],
             "patterns": [
@@ -115,8 +119,8 @@
           {
             "paths": [
               {
-                "name": "@zerospin/sdk",
-                "message": "Import @zerospin/sdk only in examples/shopping. Use the matching @zerospin/core/* module elsewhere."
+                "name": "@zerospin/sdk/browser",
+                "message": "Use @zerospin/sdk for shared declarations and Session helpers."
               }
             ],
             "patterns": [
@@ -508,8 +512,8 @@
       {
         "paths": [
           {
-            "name": "@zerospin/sdk",
-            "message": "Import @zerospin/sdk only in examples/shopping. Use the matching @zerospin/core/* module elsewhere."
+            "name": "@zerospin/sdk/browser",
+            "message": "Use @zerospin/sdk for shared declarations and Session helpers."
           }
         ],
         "patterns": [

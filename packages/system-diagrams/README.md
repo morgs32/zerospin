@@ -75,15 +75,15 @@ library, and the page follows the OS light/dark preference.
 Project your existing declarations in server or build code:
 
 ```ts
-import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import { system } from './zerospin/system';
 
-const systemSpec = sdk.makeSystemSpec({ system });
+const systemSpec = server.makeSystemSpec({ system });
 ```
 
 The synchronous projection returns `ISystemSpec`, also exported as a type from
 `@zerospin/sdk`. It does not start a runtime or fetch backend data. Keep the
-authored system and root SDK runtime import outside the browser bundle.
+authored system and SDK server runtime import outside the browser bundle.
 Pass serialized metadata through the application's existing server/build data
 path. The package entry declares its client boundary for React Server Component
 applications. Studio supplies metadata through RSC and mounts the board only in

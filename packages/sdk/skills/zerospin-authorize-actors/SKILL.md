@@ -17,7 +17,7 @@ requires:
 First load `pnpm exec intent load @zerospin/sdk#zerospin-parallel-models` and
 apply its model-data invariant throughout this task.
 
-1. Define connected Actors through `@zerospin/sdk`. Require credentials and verify the user in `authentication.authenticate`. Return `{ identity, claims, expiresAt? }` and verify the requested Aggregate in policy.
+1. Define connected Actors through `@zerospin/sdk/server`. Require credentials and verify the user in `authentication.authenticate`. Return `{ identity, claims, expiresAt? }` and verify the requested Aggregate in policy.
 2. Share one pure `makeIdentity` shape between `authentication.identity` and each Session definition. Declare any private policy facts in `authentication.claimsSchema`. Keep provider code on the backend. Standalone Aggregate Sessions take local `identity` and `aggregateId`.
 3. Declare each actor's `selections` object directly in its version declaration.
    Never extract selection maps into separate files, import or spread shared

@@ -42,7 +42,7 @@ before proposing application checkpoints or lifecycle models. Retain additional
 recovery state only for a concrete provider interruption or partial-completion
 requirement; external contracts do not guarantee exactly-once provider effects.
 
-1. Keep one ordinary program in `@zerospin/sdk/browser`. Its named `operations`
+1. Keep one ordinary program in `@zerospin/sdk`. Its named `operations`
    may include model, command and same-family external operation definitions. Both
    optimistic staging and original execution validate the complete ordered batch and
    declared result. Browser staging applies only model operations, preserving

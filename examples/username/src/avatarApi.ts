@@ -1,4 +1,4 @@
-import { prefixId } from '@zerospin/sdk/browser';
+import { prefixId } from '@zerospin/sdk';
 import { makeSystemApi, type ISystemApi } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { importPKCS8, SignJWT } from 'jose';

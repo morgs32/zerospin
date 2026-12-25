@@ -1,4 +1,4 @@
-import { prefixId } from '@zerospin/sdk/browser';
+import { prefixId } from '@zerospin/sdk';
 import { importJWK, jwtVerify, type JWK } from 'jose';
 
 import { gameModel } from './gameModel';

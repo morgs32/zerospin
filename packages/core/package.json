@@ -10,6 +10,21 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./actor/makeActor": {
+      "types": "./dist/actor/makeActor.d.ts",
+      "workerd": "./dist/actor/makeActor.js",
+      "node": "./dist/actor/makeActor.js"
+    },
+    "./actor/upgradeActor": {
+      "types": "./dist/actor/upgradeActor.d.ts",
+      "workerd": "./dist/actor/upgradeActor.js",
+      "node": "./dist/actor/upgradeActor.js"
+    },
+    "./actor/constructActor": {
+      "types": "./dist/actor/constructActor.d.ts",
+      "workerd": "./dist/actor/constructActor.js",
+      "node": "./dist/actor/constructActor.js"
+    },
     "./*": {
       "types": "./dist/*.d.ts",
       "import": "./dist/*.js",

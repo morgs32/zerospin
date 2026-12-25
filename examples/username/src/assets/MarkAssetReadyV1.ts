@@ -3,7 +3,7 @@ import {
   defineServiceContract,
   makeContract,
   modelId,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
 import { asset } from './asset';

@@ -1,4 +1,4 @@
-import type * as sdk from '@zerospin/sdk';
+import type * as sdk from '@zerospin/sdk/server';
 import * as Console from 'effect/Console';
 import * as Effect from 'effect/Effect';
 

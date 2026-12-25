@@ -6,13 +6,13 @@ and compare `payload.id` to `claims.instanceId` in its `createGame` guard.
 Keep the shared contract portable.
 
 ```ts title="src/gameModel.ts"
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 export const gameModel = sdk.defineModel({ name: 'game', abbreviation: 'gam' });
 ```
 
 ```ts title="src/gameV1.ts"
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 import { gameModel } from './gameModel';
 
@@ -28,7 +28,7 @@ export const game = sdk.makeModel({
 ```
 
 ```ts title="src/contracts/createGameV1.ts"
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 import { Effect } from 'effect';
 
 import { gameModel } from '../gameModel';
@@ -85,8 +85,8 @@ offer New game with a separate Game identity.
   contracts. The actor, owner and browser all use one ordinary declaration and
   program, including when it records command or pure external operations.
 - Register the release under its exact name/version in `makeSystem`. Import
-  `defineAggregate`, `makeAggregate`, `makeSystem` and `makeConfig` from
-  `@zerospin/sdk` in backend files. Retain the application's stable `systemId`.
+  `defineAggregate` from `@zerospin/sdk`. Import `makeAggregate`, `makeSystem`,
+  and `makeConfig` from `@zerospin/sdk/server` in backend files. Retain the application's stable `systemId`.
 
 Use existing application type/build checks for declaration and browser-import
 coherence. Behavioral success is one creation; a repeated or unauthorized

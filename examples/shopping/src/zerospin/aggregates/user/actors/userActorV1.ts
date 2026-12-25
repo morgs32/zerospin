@@ -1,4 +1,5 @@
 import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 
 import { shoppingLogin } from '../../../verifyClerkIdentity';
@@ -21,8 +22,8 @@ const db = sdk.makeQueryDbVersion({
     purchaseItem: purchaseItemV1,
   },
 });
-export const userActorV1 = sdk.makeActor({
-  definition: sdk.defineAggregateActor({ name: 'user' }),
+export const userActorV1 = server.makeActor({
+  definition: server.defineAggregateActor({ name: 'user' }),
   version: 1,
   db,
   session: { exposedModels: db.models },
@@ -30,7 +31,7 @@ export const userActorV1 = sdk.makeActor({
   authorize: ({ identity, aggregateId }) =>
     identity.userId === aggregateId
       ? Effect.void
-      : Effect.fail(new sdk.ActorAccessDenied()),
+      : Effect.fail(new server.ActorAccessDenied()),
   contracts: {
     addToCart: addToCartV1,
     applyPromotion: applyPromotionV1,

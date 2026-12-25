@@ -15,13 +15,13 @@ The defining files are deliberately separate. Each model/contract version has it
 `src/gameV1.ts` gives the row a stable model identity and attributes:
 
 ```ts title="src/gameModel.ts"
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 export const gameModel = sdk.defineModel({ name: 'game', abbreviation: 'gam' });
 ```
 
 ```ts title="src/gameV1.ts — model declaration"
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 import { gameModel } from './gameModel';
 
@@ -45,7 +45,7 @@ The board is nine characters: `.` means empty. `outcome()` in the same source fi
 This is the complete `src/contracts/createGameV1.ts` declaration:
 
 ```ts title="src/contracts/createGameV1.ts"
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
 import { gameModel } from '../gameModel';
