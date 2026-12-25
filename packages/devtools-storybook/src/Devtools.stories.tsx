@@ -89,7 +89,9 @@ export const PopulatedDatabase: StoryObj<typeof meta> = {
   name: 'Populated Database',
   parameters: {
     docs: {
-      description: { story: 'Open Database to browse the seeded grocery list.' },
+      description: {
+        story: 'Open Database to browse the seeded grocery list.',
+      },
     },
   },
 };

@@ -7,7 +7,9 @@ if (paths.length === 0) {
 
 for (const path of paths) {
   const { entries } = JSON.parse(readFileSync(path, 'utf8'));
-  const stories = Object.values(entries).filter(entry => entry.type === 'story');
+  const stories = Object.values(entries).filter(
+    entry => entry.type === 'story',
+  );
   if (stories.length === 0) {
     throw new Error(`No stories found in ${path}`);
   }
