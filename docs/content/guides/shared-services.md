@@ -13,14 +13,13 @@ Place commands that require ordered, atomic personal state together. Cart edits 
 ## Register the shared catalog
 
 [marketplaceServiceReleaseV1.ts](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/services/marketplace/marketplaceServiceReleaseV1.ts)
-registers the product model and catalog Actor. That Actor explicitly grants
-`createProduct` and `deleteProduct`. The release also grants the same canonical
-`createProduct` through `system`, so the [seed program](/reference/cli#run-a-named-seed-program)
-can create the catalog without inventing a second contract. The System registers
+registers the product model and two Actors. The `catalog` Actor authenticates
+shoppers through Clerk and selects products without granting any commands.
+Only the `system` Actor grants `createProduct` for the
+[seed program](/reference/cli#run-a-named-seed-program). The System registers
 this release under `services.marketplace.releases[1]`.
 
-The catalog Actor authenticates Clerk and selects products. Its Actor grant does
-not grant System execution for `deleteProduct`. Product prices use integer cents;
+Product prices use integer cents;
 the UI formats them for display. A browser's selected catalog row is display data;
 payment uses an authoritative quote.
 

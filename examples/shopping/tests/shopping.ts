@@ -36,7 +36,7 @@ export const marketplace = {
   serviceName: marketplaceServiceReleaseV1.name,
   serviceVersion: marketplaceServiceReleaseV1.version,
 } as const;
-const catalog = {
+export const catalog = {
   ...marketplace,
   kind: 'actor',
   origin: 'session',
@@ -62,7 +62,11 @@ export const removePromotion = {
 } as const;
 export const checkout = { ...userContract, commandName: 'checkout' } as const;
 export const createProduct = {
-  ...catalog,
+  ...marketplace,
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   contractVersion: 1,
   commandName: 'createProduct',
 } as const;
