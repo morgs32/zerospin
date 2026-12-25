@@ -5,7 +5,7 @@ import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
-import { makeSystemApi } from '@zerospin/sdk/server';
+import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
 import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Clock from 'effect/Clock';
@@ -398,7 +398,14 @@ it('refuses to open when the welcome conflicts with an existing message', async 
   });
 });
 
-it('binds the two Team senders, refuses substituted originals, and copies from the verified owner', async () => {
+/*
+ * 1. Give Alice and Bob different originals with the same filename.
+ * 2. Prove each Session's first valid position survives forgery and reply loss.
+ * 3. Run trusted, credential-only and system sends on the same Team.
+ * 4. Compare retained commands, selected rows, copied bytes and private progress.
+ */
+it('binds Session and direct Team senders and copies only from the verified owner', async () => {
+  // 1 — A successful copy alone cannot prove the correct source.
   for (const userId of ['user_alice', 'user_bob']) {
     const member = await Effect.runPromise(
       api.executeSystemAggregateCommand(teamV2, {
@@ -416,11 +423,12 @@ it('binds the two Team senders, refuses substituted originals, and copies from t
       }),
     );
     expect(asset.result._tag).toBe('Success');
-    // Same file name, different bytes. A successful copy alone cannot prove the correct source.
     await env.PUBLIC_FILES.put(`originals/${userId}/${assetId}`, userId);
   }
 
   const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+  // 2 — Both Sessions have distinct private producers.
+  const readers = [];
   for (const { definition, credentials, identity, messageId } of [
     {
       definition: memberTeamSession,
@@ -454,6 +462,7 @@ it('binds the two Team senders, refuses substituted originals, and copies from t
       sessionName,
       aggregateSessionLock: lock,
     });
+    readers.push({ session, nodeId });
     const snapshot = await readTeamSnapshot(session, nodeId);
     const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
       snapshot;
@@ -619,44 +628,131 @@ it('binds the two Team senders, refuses substituted originals, and copies from t
         _tag: 'Success',
         success: { ...command, id: admitted.admission.id },
       });
-      const attachmentId = `mat_${messageId}-0`;
       await expect
         .poll(
           async () => {
             const { result } = await session.getSnapshot(snapshotRequest);
-            if (result._tag === 'Success') return result.success.resources;
+            if (result._tag === 'Success') return result.success;
           },
           { timeout: 10000 },
         )
-        .toEqual(
-          expect.arrayContaining([
+        .toMatchObject({
+          resolvedThrough: 1,
+          resources: expect.arrayContaining([
             expect.objectContaining({
-              id: messageId,
-              senderUserId: identity.userId,
+              id: `mat_${messageId}-0`,
+              status: 'ready',
             }),
-            expect.objectContaining({ id: attachmentId, status: 'ready' }),
           ]),
-        );
-      const file = await env.PUBLIC_FILES.get(
-        `teams/${aggregateId}/${attachmentId}`,
-      );
-      expect(file?.customMetadata?.source).toBe(
-        `originals/${identity.userId}/${assetId}`,
-      );
-      expect(await file?.text()).toBe(identity.userId);
+        });
     } finally {
       socket.close();
     }
   }
+
+  // 3 — The same named contract completes the sender at each public SDK boundary.
+  using _http = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  const url = 'https://api.team-chatroom.zerospin.localhost';
+  const trusted = makeSystemApi({ url, secretKey: 'sk_dev' }).getAggregateApi(
+    teamV2,
+    aggregateId,
+  );
+  const verified = makeActorApi({ url }).getAggregateApi(teamV2, aggregateId);
+  const content = { body: 'Hello Red', attachments: [{ assetId }] };
+  const trustedOutcome = await Effect.runPromise(
+    trusted.actors
+      .member({ identity: { userId: 'user_alice' }, claims: {} })
+      .sendMessage({ ...content, messageId: 'msg_trusted' }),
+  );
+  const credentialedOutcome = await Effect.runPromise(
+    verified.actors
+      .moderator({ credentials: { assertion: 'bob-moderator' } })
+      .sendMessage({ ...content, messageId: 'msg_credential' }),
+  );
+  const systemOutcome = await Effect.runPromise(
+    trusted.actors.system().sendMessage({
+      ...content,
+      messageId: 'msg_system',
+      senderUserId: 'user_alice',
+    }),
+  );
+  for (const outcome of [trustedOutcome, credentialedOutcome, systemOutcome]) {
+    expect(outcome.result._tag).toBe('Success');
+  }
+
+  // 4 — Neither a peer's position nor a direct send resolves a Session command.
   const history = await teamHistory(aggregateId);
   const { result } = await history.getEvaluatedCommandPage({ afterIndex: 0 });
   if (result._tag === 'Failure') expect.fail(result.failure.message);
-  expect(
-    result.success.rows.filter(row => row.commandName === 'sendMessage'),
-  ).toHaveLength(2);
+  const sends = result.success.rows.filter(
+    row => row.commandName === 'sendMessage',
+  );
+  expect(sends).toHaveLength(5);
   expect(
     result.success.rows.filter(row => row.commandName === 'finishAttachment'),
-  ).toHaveLength(2);
+  ).toHaveLength(5);
+  const snapshots = await Promise.all(
+    readers.map(({ session, nodeId }) => readTeamSnapshot(session, nodeId)),
+  );
+  for (const snapshot of snapshots) expect(snapshot.resolvedThrough).toBe(1);
+  for (const [messageId, senderUserId, actorName, origin] of [
+    ['msg_alice', 'user_alice', 'member', 'session'],
+    ['msg_bob', 'user_bob', 'moderator', 'session'],
+    ['msg_trusted', 'user_alice', 'member', 'direct'],
+    ['msg_credential', 'user_bob', 'moderator', 'direct'],
+    ['msg_system', 'user_alice', 'system', 'system'],
+  ] as const) {
+    const attachmentId = `mat_${messageId}-0`;
+    const expected = JSON.parse(stagedPayloads[senderUserId]);
+    const send = sends.find(
+      row => JSON.parse(row.payload!).messageId === messageId,
+    );
+    expect(send).toMatchObject({
+      actorName,
+      origin,
+      contractVersion: 2,
+      outcome: { result: { _tag: 'Success' } },
+      operations: [
+        { resourceId: messageId },
+        { resourceId: attachmentId },
+        { operationName: 'external' },
+      ],
+    });
+    expect(JSON.parse(send!.payload!)).toEqual({ ...expected, messageId });
+    if (origin !== 'session') expect(send).not.toHaveProperty('nodeId');
+    if (origin !== 'system') {
+      expect(send).toMatchObject({
+        claims: { identity: { userId: senderUserId } },
+      });
+    }
+    expect(JSON.stringify(send)).not.toContain('bob-moderator');
+    for (const snapshot of snapshots) {
+      expect(snapshot.resources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: messageId,
+            senderUserId,
+            body: 'Hello Red',
+          }),
+          expect.objectContaining({
+            id: attachmentId,
+            messageId,
+            status: 'ready',
+            originalAssetId: assetId,
+          }),
+        ]),
+      );
+    }
+    const file = await env.PUBLIC_FILES.get(
+      `teams/${aggregateId}/${attachmentId}`,
+    );
+    expect(file?.customMetadata?.source).toBe(
+      `originals/${senderUserId}/${assetId}`,
+    );
+    expect(await file?.text()).toBe(senderUserId);
+  }
 }, 30000);
 
 /*

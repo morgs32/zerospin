@@ -1,8 +1,10 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
+import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import { makeSystemApi } from '@zerospin/sdk/server';
+import { newWebSocketRpcSession } from 'capnweb';
 import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -303,18 +305,75 @@ it.each([
   },
 );
 
-it('finishes a committed message copy after the sender leaves the Team', async () => {
-  const teamId = 'departure';
-  const userId = 'user_alice';
-  const assetId = 'before-departure';
-  const team = instance.getAggregateApi(teamV1, teamId);
+async function readAfterMembership(aggregateId: string) {
+  const history = await Effect.runPromise(
+    getAggregateVersionChain({
+      key: {
+        systemId: getInstanceSystemId(),
+        aggregateName: 'team',
+        aggregateVersion: 1,
+        aggregateId,
+      },
+    }),
+  );
+  const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  return result.success.rows;
+}
+
+/*
+ * 1. Lose the reply after the Gateway finishes and check the SDK made one call.
+ * 2. Retry explicitly and compare the effects of the two separate admissions.
+ */
+it('leaves the first HTTP send uncertain and creates no second message on explicit retry', async () => {
+  const aggregateId = 'lost-reply';
+  const team = instance.getAggregateApi(teamV1, aggregateId);
   const joined = await Effect.runPromise(
-    team.actors.system().addTeamMember({ userId }),
+    team.actors.system().addTeamMember({ userId: 'user_alice' }),
   );
   expect(joined.result._tag).toBe('Success');
-  const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
-  expect(upload.status).toBe(201);
+  const member = team.actors.member(aliceFacts);
+  const message = {
+    messageId: 'msg_lost',
+    body: 'Only once',
+    attachments: [],
+  } as const;
+  // 1 — The client cannot tell whether the first call committed.
+  const http = vi
+    .mocked(fetch)
+    .mockClear()
+    .mockImplementationOnce(async (input, init) => {
+      const response = await SELF.fetch(input, init);
+      await response.text();
+      throw new Error('lost reply');
+    });
+  const lost = await Effect.runPromise(
+    Effect.exit(member.sendMessage(message)),
+  );
+  expect(lost).toMatchObject({
+    _tag: 'Failure',
+    cause: {
+      reasons: [
+        { _tag: 'Fail', error: { code: 'command-admission-uncertain' } },
+      ],
+    },
+  });
+  expect(http).toHaveBeenCalledTimes(1);
+  // 2 — The retry gets a fresh command ID and creates no second message.
+  const retried = await Effect.runPromise(member.sendMessage(message));
+  expect(retried.result._tag).toBe('Success');
+  const sends = await readAfterMembership(aggregateId);
+  expect(sends).toMatchObject([
+    {
+      operations: [{ resourceId: 'msg_lost' }],
+      outcome: { result: { _tag: 'Success' } },
+    },
+    { operations: [], outcome: retried },
+  ]);
+  expect(sends[0]!.id).not.toBe(sends[1]!.id);
+});
 
+function holdOwnershipRead(userId: string) {
   let checking = false;
   const release = Promise.withResolvers<void>();
   const issue = InstanceRouter.prototype.readAggregateApi;
@@ -327,6 +386,119 @@ it('finishes a committed message copy after the sender leaves the Team', async (
       return issue.call(this, address, method, input);
     },
   );
+  return { checking: () => checking, release: release.resolve };
+}
+
+/*
+ * 1. Hold the copy at the User ownership read after the message commits.
+ * 2. Drop the RPC socket and verify the Chain's waiter stops.
+ * 3. Release the copy and verify one continuation completed.
+ */
+it('continues a committed Team copy after the foreground caller disconnects', async () => {
+  const aggregateId = 'disconnect';
+  const team = instance.getAggregateApi(teamV1, aggregateId);
+  const userId = 'user_alice';
+  const assetId = 'held.txt';
+  const messageId = 'msg_disconnect';
+  const joined = await Effect.runPromise(
+    team.actors.system().addTeamMember({ userId }),
+  );
+  expect(joined.result._tag).toBe('Success');
+  const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
+  expect(upload.status).toBe(201);
+  const response = await SELF.fetch(apiUrl, {
+    headers: { Upgrade: 'websocket' },
+  });
+  const socket = response.webSocket;
+  if (!socket) expect.fail('Expected the trusted Gateway socket');
+  socket.accept();
+  using gateway = newWebSocketRpcSession<ISystemGatewayRpc>(socket);
+  using system = await gateway.getSystemApi({ zerospinSecretKey: secretKey });
+  const waiter = vi.spyOn(AggregateChain.prototype, 'executeDirectCommand');
+  const { checking, release } = holdOwnershipRead(userId);
+  // 1 — A pending attachment proves a committed send before loss of the caller.
+  const command = {
+    kind: 'actor',
+    origin: 'system',
+    actorName: 'system',
+    actorVersion: 1,
+    aggregateName: 'team',
+    aggregateVersion: 1,
+    aggregateId,
+    commandName: 'sendMessage',
+    contractVersion: 2,
+    payload: Effect.runSync(
+      encodePayload(teamV1.actors.system.contracts.sendMessage, {
+        version: 2,
+        payload: {
+          messageId,
+          senderUserId: userId,
+          body: 'Disconnect',
+          attachments: [{ assetId }],
+        },
+      }),
+    ),
+  } as const;
+  const call = Promise.allSettled([
+    system.executeSystemAggregateCommand({
+      args: [{ command }],
+      traceContext: null,
+    }),
+  ]);
+  try {
+    await vi.waitUntil(checking, 10000);
+    expect(
+      await Effect.runPromise(team.queries.welcomeAttachments({ messageId })),
+    ).toMatchObject({ success: [{ assetId, status: 'pending' }] });
+    // 2 — Losing this wait must not cancel the durable copy.
+    socket.close(1000, 'caller disconnected');
+    expect(await call).toMatchObject([{ status: 'rejected' }]);
+    await expect(waiter.mock.results[0]?.value).resolves.toMatchObject({
+      result: {
+        _tag: 'Failure',
+        failure: { code: 'foreground-caller-disconnected' },
+      },
+    });
+  } finally {
+    release();
+    socket.close();
+  }
+  // 3 — One external operation and one completion survive the disconnect.
+  await expect
+    .poll(
+      () => Effect.runPromise(team.queries.welcomeAttachments({ messageId })),
+      { timeout: 10000 },
+    )
+    .toMatchObject({ success: [{ assetId, status: 'ready' }] });
+  expect(await readAfterMembership(aggregateId)).toMatchObject([
+    {
+      commandName: 'sendMessage',
+      operations: [
+        { resourceId: messageId },
+        { resourceId: 'mat_msg_disconnect-0' },
+        { operationName: 'external' },
+      ],
+    },
+    {
+      commandName: 'finishAttachment',
+      operations: [{ resourceId: 'mat_msg_disconnect-0' }],
+    },
+  ]);
+}, 30000);
+
+it('finishes a committed message copy after the sender leaves the Team', async () => {
+  const teamId = 'departure';
+  const userId = 'user_alice';
+  const assetId = 'before-departure';
+  const team = instance.getAggregateApi(teamV1, teamId);
+  const joined = await Effect.runPromise(
+    team.actors.system().addTeamMember({ userId }),
+  );
+  expect(joined.result._tag).toBe('Success');
+  const upload = await uploadPersonalAsset(uploadRequest(alice, assetId), app);
+  expect(upload.status).toBe(201);
+
+  const { checking, release } = holdOwnershipRead(userId);
   const messageId = 'msg_departure';
   const sent = Effect.runPromise(
     team.actors.system().sendMessage({
@@ -337,7 +509,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
     }),
   );
   try {
-    await vi.waitUntil(() => checking);
+    await vi.waitUntil(checking);
     const result = await Effect.runPromise(
       team.queries.welcomeAttachments({ messageId }),
     );
@@ -347,7 +519,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
     );
     expect(removed.result._tag).toBe('Success');
   } finally {
-    release.resolve();
+    release();
   }
   expect((await sent).result._tag).toBe('Success');
   const result = await Effect.runPromise(
@@ -418,7 +590,11 @@ it('reports the failed welcome file after foreground continuations and retains t
     const sent = result.success.rows.find(
       row => row.commandName === 'sendMessage',
     );
-    expect(sent?.outcome.result._tag).toBe('Success');
+    expect(sent).toMatchObject({
+      actorName: 'system',
+      contractVersion: 2,
+      outcome: { result: { _tag: 'Success' } },
+    });
   } finally {
     vi.doUnmock('node:fs');
     vi.doUnmock('@zerospin/media-library/local');
@@ -483,7 +659,7 @@ it.each([
   },
 );
 
-it('admits a WebSocket command and projects the verified member over the supplied sender', async () => {
+it('rejects a stale grant and a forged sender before admitting the verified member', async () => {
   const aggregateId = 'actor-team';
   const membership = await Effect.runPromise(
     instance
@@ -549,10 +725,10 @@ it('admits a WebSocket command and projects the verified member over the supplie
       pushIndex: 1,
       kind: 'actor',
       commandName: 'sendMessage',
-      contractVersion: 1,
+      contractVersion: 2,
       payload: Effect.runSync(
         encodePayload(member.contracts.sendMessage, {
-          version: 1,
+          version: 2,
           payload: {
             messageId: 'msg_alice_actor',
             body: 'From Alice',
@@ -564,7 +740,7 @@ it('admits a WebSocket command and projects the verified member over the supplie
     };
     const push = { type: 'pushAggregateCommand', command };
     socket.send(
-      JSON.stringify({ ...push, command: { ...command, contractVersion: 2 } }),
+      JSON.stringify({ ...push, command: { ...command, contractVersion: 1 } }),
     );
     await expect
       .poll(() => frames.at(-1))

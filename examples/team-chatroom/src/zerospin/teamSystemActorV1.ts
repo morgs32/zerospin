@@ -4,7 +4,7 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 
 import { addTeamMemberV1 } from './contracts/addTeamMemberV1.ts';
 import { removeTeamMemberV1 } from './contracts/removeTeamMemberV1.ts';
-import { sendMessageV1 } from './contracts/sendMessageV1.ts';
+import { sendMessageV2 } from './contracts/sendMessageV2.ts';
 import { membershipV1 } from './models/membershipV1.ts';
 import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
 import { messageV1 } from './models/messageV1.ts';
@@ -28,6 +28,6 @@ export const teamSystemActorV1 = makeActor({
   contracts: {
     addTeamMember: addTeamMemberV1,
     removeTeamMember: removeTeamMemberV1,
-    sendMessage: sendMessageV1,
+    sendMessage: sendMessageV2,
   },
 });

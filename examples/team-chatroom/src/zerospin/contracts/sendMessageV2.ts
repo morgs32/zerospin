@@ -15,9 +15,9 @@ import { messageV1 } from '../models/messageV1.ts';
 
 import { copyAttachmentDefinitionV1 } from './copyAttachmentDefinitionV1.ts';
 
-export const sendMessageV1 = makeContract({
+export const sendMessageV2 = makeContract({
   definition: defineAggregateContract('sendMessage'),
-  version: 1,
+  version: 2,
   payload: {
     messageId: modelId({ model: message }),
     senderUserId: memberIdentity.userId,

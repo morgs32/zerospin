@@ -82,7 +82,7 @@ and assertions in each test. Use explicit barriers for races.
 
 ## A tour: follow `sendMessage` through the lanes
 
-Team Chatroom's `sendMessage` appears in two suites:
+Follow Team Chatroom’s `sendMessage@2` from local prediction to recovery.
 
 1. **Local staging (Node).**
    [sendMessage.spec.ts](../examples/team-chatroom/tests/sendMessage.spec.ts)
@@ -96,6 +96,25 @@ Team Chatroom's `sendMessage` appears in two suites:
    returned `outcome`. The Team’s `welcomeAttachments` query reports one ready
    copy and one failed copy. The member can download the ready copy. A failed
    copy or the wrong Team or member gets a 404 with no body.
+
+3. **Actor identity and recovery (workerd).**
+   [The identity suite](../packages/system-worker/tests/team-chatroom-identity/team-chatroom-identity.workerd.spec.ts)
+   compares the two Sessions, direct Actors and System on Red. Each reader
+   sees both senders and each producer keeps its own outcome.
+   [The recovery test](../packages/system-worker/tests/team-chatroom-identity/team-chatroom-recovery.workerd.spec.ts)
+   interrupts execution before commit, retries after commit and replays a
+   historical sender while current access is denied.
+4. **Continuous delivery (Chromium and workerd).**
+   [The Team browser test](../packages/browser/tests/browser/team-chatroom-workerd.spec.mjs)
+   stages Bob’s message offline in SQLite. Alice takes the same ID while Bob’s
+   push is paused. The Gateway expires Bob’s first attempt. His SharedWorker
+   renews and retries the original position. Only Bob gets the conflict.
+   The test needs the [Team API route](https://api.team-chatroom.zerospin.localhost)
+   free for its isolated Portless fixture. Run the browser target from the root.
+
+```sh
+pnpm nx run @zerospin/browser:test:browser
+```
 
 ## Browser tests
 

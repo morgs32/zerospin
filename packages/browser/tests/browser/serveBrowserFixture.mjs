@@ -5,7 +5,21 @@ import * as Bun from 'bun';
 export const ticTacToeOrigin = 'https://tic-tac-toe.zerospin.localhost';
 
 // Reuse the configured Vite server only when it can serve this fixture.
-export async function serveBrowserFixture(url, title) {
+export function serveBrowserFixture(url, title) {
+  return servePortlessFixture({
+    url,
+    title,
+    route: 'tic-tac-toe.zerospin',
+    cwd: fileURLToPath(
+      new URL('../../../../examples/tic-tac-toe/', import.meta.url),
+    ),
+    command: ['pnpm', 'run', 'dev:app'],
+    reuse: true,
+  });
+}
+
+export async function servePortlessFixture(props) {
+  const { url, title, route, cwd, command, reuse = false } = props;
   async function ready() {
     try {
       const response = await fetch(url, {
@@ -20,28 +34,26 @@ export async function serveBrowserFixture(url, title) {
       return false;
     }
   }
-  if (await ready()) return null;
+  if (await ready()) {
+    if (reuse) return null;
+    throw new Error('An isolated fixture is already using ' + url);
+  }
 
-  // Let Portless forward shutdown to Vite and refuse to replace a live route.
+  // Let Portless forward shutdown to the fixture and refuse to replace a live route.
   const cli = fileURLToPath(
     new URL('./cli.js', import.meta.resolve('portless')),
   );
-  const server = Bun.spawn(
-    ['node', cli, 'tic-tac-toe.zerospin', 'pnpm', 'run', 'dev:app'],
-    {
-      cwd: fileURLToPath(
-        new URL('../../../../examples/tic-tac-toe/', import.meta.url),
-      ),
-      env: {
-        ...process.env,
-        PORTLESS_PORT: '443',
-        PORTLESS_HTTPS: '1',
-        PORTLESS_WILDCARD: '1',
-      },
-      stdout: 'inherit',
-      stderr: 'inherit',
+  const server = Bun.spawn(['node', cli, route, ...command], {
+    cwd,
+    env: {
+      ...process.env,
+      PORTLESS_PORT: '443',
+      PORTLESS_HTTPS: '1',
+      PORTLESS_WILDCARD: '1',
     },
-  );
+    stdout: 'inherit',
+    stderr: 'inherit',
+  });
   // Cancellation can arrive during startup, before the caller owns the disposer.
   const signals = ['SIGINT', 'SIGTERM'];
   function cancel(signal) {
