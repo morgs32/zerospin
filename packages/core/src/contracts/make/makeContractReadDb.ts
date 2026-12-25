@@ -188,6 +188,7 @@ type IReadSource = {
     model: IReadModel,
     options: Record<string, unknown>,
     first: boolean,
+    related: ReadonlySet<string>,
   ): Effect.Effect<unknown>;
 };
 
@@ -413,13 +414,13 @@ export function scopeContractReadDb(
         throw makeZerospinError('contract-read-model-out-of-scope');
       }
       const dependencies = 'read' in source ? source.dependencies : undefined;
-      const related = dependencies && new Set<string>();
+      const related = new Set<string>();
       check(name, options, related);
-      if (related) dependencies.record(name, options.where, related);
+      dependencies?.record(name, options.where, related);
       const scopedOptions = limitOptions(name, options);
       let result: Effect.Effect<unknown>;
       if ('read' in source) {
-        result = source.read(model, scopedOptions, first);
+        result = source.read(model, scopedOptions, first, related);
       } else {
         const sourceModel = source.models[name];
         if (sourceModel === undefined) {

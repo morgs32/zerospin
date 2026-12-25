@@ -20,6 +20,7 @@ import type {
   IAggregateOperationDefinitions,
   IServiceOperationDefinitions,
 } from '../operationDefinition.ts';
+import type { IPayloadHistory } from '../payloadHistory.ts';
 import type {
   IAssertReadProjectionPatch,
   IProjectedReadModels,
@@ -108,12 +109,14 @@ export function upgradeContract<
   payload?: PATCH & IExistingRemovals<C['payload'], PATCH>;
   version: NEXT_VERSION;
   up?: (props: {
+    history: IPayloadHistory | undefined;
     payload: IContractInput<C['payload']>['payload'];
   }) => Effect.Effect<
     IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>,
     IAnyError
   >;
   down?: (props: {
+    history: IPayloadHistory | undefined;
     payload: IInferCommandPayload<IPatchedPayload<C['payload'], PATCH>>;
   }) => Effect.Effect<
     IContractInput<C['payload']>['payload'] | typeof DownAdapterRefused,

@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { guardAccess, type IActorAccess } from '../actor/ActorAccessSchema.ts';
+import { guardFacts } from '../actor/Unrecorded.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
@@ -61,8 +62,8 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
             payload,
             ...(actor.authentication
               ? {
-                  identity,
-                  claims: claims?.claims,
+                  identity: guardFacts(identity),
+                  claims: guardFacts(claims?.claims),
                   ...guardAccess(actorAccess),
                 }
               : {}),

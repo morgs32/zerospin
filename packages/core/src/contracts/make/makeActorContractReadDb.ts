@@ -98,29 +98,32 @@ export function makeActorContractReadDb(props: {
   const schemas = renderDrizzleSchemas(definition, true);
   const relations = renderDrizzleRelations(definition, schemas);
   const session = new ActorReadSession(dialect);
-  const selections = Object.values(
-    mapValues(projected, (model, name): Query => {
+  // A declared model can be unused on this branch. Bind only this read's
+  // root and nested relations, so unrelated historical facts stay unresolved.
+  function visibleRows(root: string, related: ReadonlySet<string>): Query {
+    const selections = Array.from(new Set([root, ...related]), name => {
+      const model = projected[name];
+      const selection = actor.capturedSelections[name];
+      if (!model || !selection) {
+        throw new Error(`Missing Actor selection for ${name}`);
+      }
       const columns = Object.keys(model.table.shape)
         .map(column => dialect.escapeName(column))
         .join(', ');
-      const selection = actor.capturedSelections[name];
-      if (selection === undefined) {
-        throw new Error(`Missing Actor selection for ${String(name)}`);
-      }
       const selected = selection.bind(identity);
       return {
         sql: `${dialect.escapeName(names[name]!)} as (select ${columns} from (${selected.sql}))`,
         params: selected.params,
       };
-    }),
-  );
-  const visible: Query = {
-    sql: `with ${selections.map(selection => selection.sql).join(', ')}`,
-    params: selections.flatMap(selection => selection.params),
-  };
+    });
+    return {
+      sql: `with ${selections.map(selection => selection.sql).join(', ')}`,
+      params: selections.flatMap(selection => selection.params),
+    };
+  }
   return scopeContractReadDb(
     {
-      read: (model, options, first) =>
+      read: (model, options, first, related) =>
         Effect.sync(() => {
           const relation = relations[model.modelName];
           if (relation === undefined) {
@@ -136,7 +139,7 @@ export function makeActorContractReadDb(props: {
             options,
             first ? 'first' : 'many',
             true,
-          ).read(db, visible);
+          ).read(db, visibleRows(model.modelName, related));
         }),
     },
     projected,

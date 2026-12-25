@@ -7,6 +7,7 @@ export {
   upgradeService,
 } from '@zerospin/core/service/make/makeService';
 export { makeActor } from '@zerospin/core/actor/makeActor';
+export { Unrecorded } from '@zerospin/core/actor/Unrecorded';
 export { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 export { makeContract } from '@zerospin/core/contracts/make/makeContract';
 export { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';

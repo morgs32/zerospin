@@ -1,3 +1,4 @@
+import type { IInferDecodedRow } from '@zerospin/shapes';
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
@@ -29,6 +30,7 @@ import {
 import type { IAnyModels } from '../models/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
+import { ActorAdapter, actorUpgrades } from './adaptActorFacts.ts';
 import {
   AggregateActorReleaseSchema,
   constructAggregateActor,
@@ -43,6 +45,7 @@ import type {
   IAuthorization,
   IInitialization,
 } from './types.ts';
+import type { IHistoricalFields } from './Unrecorded.ts';
 
 type IActor = IAnyAggregateActorRelease | IAnyServiceActorRelease;
 type IUpdatedDb<
@@ -71,6 +74,17 @@ type IExposed<ACTOR extends IActor> = ACTOR['session'] extends {
   ? M
   : {};
 type ILogin<ACTOR extends IActor> = NonNullable<ACTOR['authentication']>;
+type IHistoricalFacts<
+  IDENTITY extends IIdentityShape,
+  CLAIMS extends IClaimsSchema,
+> = {
+  identity: IHistoricalFields<IInferDecodedRow<IDENTITY>>;
+  claims: IHistoricalFields<CLAIMS['Type']>;
+};
+type IPreviousFacts<ACTOR extends IActor> = IHistoricalFacts<
+  ILogin<ACTOR>['identity'],
+  NonNullable<ILogin<ACTOR>['claimsSchema']>
+>;
 type IPreviousAuthorization<ACTOR extends IActor> = ReturnType<
   NonNullable<ACTOR['authorize']>
 >;
@@ -114,6 +128,16 @@ export function upgradeActor<
         IExistingRemovals<ACTOR['deprecated']['contracts'], DEPRECATED> &
         IValidActorContracts<NoInfer<IPatched<{}, DEPRECATED>>, DB['models']>;
     };
+    up?: ACTOR['name'] extends 'system'
+      ? never
+      : (
+          facts: IPreviousFacts<ACTOR>,
+        ) => IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>;
+    down?: ACTOR['name'] extends 'system'
+      ? never
+      : (
+          facts: IHistoricalFacts<NoInfer<IDENTITY>, NoInfer<CLAIMS>>,
+        ) => IPreviousFacts<ACTOR>;
     authentication?: ACTOR['name'] extends 'system'
       ? never
       : IAuthentication<IAddress<ACTOR['kind']>, CREDENTIALS, EXTRA, IDENTITY>;
@@ -221,6 +245,8 @@ const ActorChangesSchema = Schema.Struct({
       }),
     ),
   ),
+  up: Schema.optionalKey(ActorAdapter),
+  down: Schema.optionalKey(ActorAdapter),
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
@@ -232,13 +258,11 @@ const ActorChangesSchema = Schema.Struct({
 
 // A release can adopt multiple Actor upgrades at once. Only the upgrades
 // from its own predecessor prove that a missing grant passed through deprecation.
-const previousActor = new WeakMap<object, IActor>();
-
 export function assertActorGrantTransition(
   from: IActor,
   next: IActor | undefined,
 ) {
-  for (let actor = next; actor; actor = previousActor.get(actor)) {
+  for (let actor = next; actor; actor = actorUpgrades.get(actor)?.previous) {
     if (actor === from) return;
   }
   const retained = (name: string) =>
@@ -274,10 +298,15 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     contracts,
     deprecated,
     guards,
+    up,
+    down,
     ...fields
   } = Schema.decodeUnknownSync(ActorChangesSchema, {
     onExcessProperty: 'error',
   })(changes);
+  if ((up || down) && !actor.authentication) {
+    throw new Error('System Actor has no facts to adapt');
+  }
   if ('aggregateApis' in fields && !('authorize' in fields)) {
     throw new Error(
       'Declare the authorization policy with its pinned Aggregate APIs',
@@ -342,6 +371,6 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     ? constructAggregateActor(actor.name, updated, actor)
     : constructServiceActor(actor.name, updated, actor);
   assertInheritedGuardInputs(actor, next, actor.guards, next.guards);
-  previousActor.set(next, actor);
+  actorUpgrades.set(next, { previous: actor, up, down });
   return next;
 }

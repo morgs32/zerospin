@@ -1,12 +1,18 @@
+import {
+  DownFactsSchema,
+  prepareDownFacts,
+} from '@zerospin/core/actor/adaptActorFacts';
 import { EncodedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
 import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/decodeAndAdaptPayload';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
+import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { makeZerospinError } from '@zerospin/error';
 import { runSynchronousExit } from '@zerospin/shapes';
@@ -17,6 +23,7 @@ import { decodeAndValidateActorClaims } from '../ServiceVersionRepo/utils/decode
 
 export const ServiceReplaySourceRequestSchema = Schema.Struct({
   command: EncodedServiceCommandSchema,
+  receivingActorVersion: Schema.NullOr(VersionSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
   finalizedAt: Schema.Date,
 });
@@ -27,6 +34,7 @@ export const PreparedServiceReplayInputSchema = Schema.Union([
     sourceHasExtension: Schema.Boolean,
     sourcePayload: Schema.Record(Schema.String, Schema.Unknown),
     adaptedPayload: Schema.String,
+    downFacts: Schema.NullOr(DownFactsSchema),
     actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
   }),
   Schema.Struct({ _tag: Schema.Literal('Unsupported') }),
@@ -40,7 +48,12 @@ export function prepareServiceReplaySource(
   release: IAnyServiceRelease,
   request: typeof ServiceReplaySourceRequestSchema.Type,
 ) {
-  const { command, receivingContractVersion, finalizedAt } = request;
+  const {
+    command,
+    receivingContractVersion,
+    receivingActorVersion,
+    finalizedAt,
+  } = request;
   const preparation = Effect.gen(function* () {
     const actor =
       command.kind === 'actor' ? release.actors[command.actorName] : undefined;
@@ -62,6 +75,15 @@ export function prepareServiceReplaySource(
     }
     const actorClaims = yield* decodeAndValidateActorClaims(command, actor);
     const sourcePayload = yield* decodeAndAdaptPayload(contract, { command });
+    if (actor && actorClaims) {
+      yield* validateIdentityPayload({
+        actor,
+        contract,
+        claims: actorClaims,
+        payload: sourcePayload,
+        requireBindings: false,
+      });
+    }
     let adaptedPayload = command.payload;
     if (
       receivingContractVersion !== null &&
@@ -76,6 +98,7 @@ export function prepareServiceReplaySource(
         fromVersion: command.contractVersion,
         toVersion: receivingContractVersion,
         payload: sourcePayload,
+        history: payloadHistory(command, actorClaims),
       });
       adaptedPayload = yield* encodePayload(contract, {
         version: receivingContractVersion,
@@ -88,6 +111,12 @@ export function prepareServiceReplaySource(
       sourcePayload,
       adaptedPayload,
       actorClaims: actorClaims ?? null,
+      downFacts: yield* prepareDownFacts({
+        actor,
+        original: actorClaims,
+        receivingActorVersion:
+          receivingContractVersion === null ? null : receivingActorVersion,
+      }),
     } satisfies IPreparedServiceReplayInput;
   }).pipe(
     Effect.catchIf(

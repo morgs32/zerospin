@@ -39,6 +39,7 @@ import type {
   IOperationDefinitions,
   IRecordingOperations,
 } from './operationDefinition.ts';
+import type { IPayloadHistory } from './payloadHistory.ts';
 import type {
   IProjectedReadModels,
   IReadModels,
@@ -365,10 +366,16 @@ export interface IContractRelease<
     | undefined;
   readonly next: IContractRelease | undefined;
   readonly up:
-    | ((props: { payload: unknown }) => Effect.Effect<unknown, IAnyError>)
+    | ((props: {
+        payload: unknown;
+        history: IPayloadHistory | undefined;
+      }) => Effect.Effect<unknown, IAnyError>)
     | undefined;
   readonly down:
-    | ((props: { payload: unknown }) => Effect.Effect<unknown, IAnyError>)
+    | ((props: {
+        payload: unknown;
+        history: IPayloadHistory | undefined;
+      }) => Effect.Effect<unknown, IAnyError>)
     | undefined;
   readonly commandName: COMMAND_NAME;
   readonly knownCommandSchema: Schema.Codec<

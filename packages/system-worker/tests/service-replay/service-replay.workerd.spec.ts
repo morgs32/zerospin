@@ -42,6 +42,7 @@ import { reservationV1 as reservation } from '../declarations/models/reservation
 import { observeSessionCommands } from '../observeSessionCommands.ts';
 import { testIn } from '../workerdProject.ts';
 
+import { authenticate, authorize } from './employeeV2.ts';
 import { extendedReservationsV1 } from './extendedReservationsV1.ts';
 import { extendedReservationsV2 } from './extendedReservationsV2.ts';
 import { historicalReservationsV1 } from './historicalReservationsV1.ts';
@@ -662,6 +663,7 @@ const retained = {
 
 const historicalInput = prepareServiceReplaySource(historicalReservationsV1, {
   command: retained,
+  receivingActorVersion: 2,
   receivingContractVersion: 3,
   finalizedAt: retained.outcome.finalizedAt,
 });
@@ -801,6 +803,7 @@ historical.each([
 ])('replay $name', async ({ release, expected }) => {
   const prepared = prepareServiceReplaySource(release, {
     command: retained,
+    receivingActorVersion: 2,
     receivingContractVersion: 3,
     finalizedAt: retained.outcome.finalizedAt,
   });
@@ -934,6 +937,7 @@ historical.each([
       'nodeId' in change
         ? { ...retained, ...change, origin: 'session' }
         : { ...retained, ...change },
+    receivingActorVersion: 2,
     receivingContractVersion: 3,
     finalizedAt: retained.outcome.finalizedAt,
   });
@@ -942,3 +946,213 @@ historical.each([
     cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
   });
 });
+
+const preferenceSystem = makeSystem({
+  name: 'preferences',
+  aggregates: {},
+  services: { reservations: { releases: { 1: historicalReservationsV1 } } },
+});
+
+historical.each([
+  {
+    name: 'local employee',
+    local: true,
+    showReservations: false,
+    showName: false,
+    supported: true,
+  },
+  {
+    name: 'unused selection',
+    local: false,
+    showReservations: false,
+    showName: false,
+    supported: true,
+  },
+  {
+    name: 'reservation selection',
+    local: false,
+    showReservations: true,
+    showName: false,
+    supported: false,
+  },
+  {
+    name: 'write selection',
+    local: false,
+    book: true,
+    showReservations: false,
+    showName: false,
+    supported: false,
+  },
+  {
+    name: 'guard claim',
+    local: false,
+    showReservations: false,
+    showName: true,
+    supported: false,
+  },
+])(
+  'resolves unrecorded employee preferences on consumption ($name)',
+  async ({ local, book = false, showReservations, showName, supported }) => {
+    const row = {
+      ...retained,
+      ...actor,
+      actorName: 'employee',
+      origin: 'session',
+      actorAccess: { _tag: 'Authorized', access: {} },
+      commandName: 'preferences',
+      payload: JSON.stringify({ book, showReservations, showName }),
+    } as const;
+    const prepared = prepareServiceReplaySource(historicalReservationsV1, {
+      command: row,
+      receivingContractVersion: 2,
+      receivingActorVersion: 3,
+      finalizedAt: row.outcome.finalizedAt,
+    });
+    assert(prepared._tag === 'Success');
+    const requests = recordReservationWorkRequests.length;
+    await runInDurableObject(historicalRepo(), async repo => {
+      const evaluated = await runtime.runPromise(
+        materializeCommandTx(repo.db, {
+          commitWithRecovery: repo.repoAlarms.commitWithRecovery,
+          row,
+          preparedReplayInput: local ? undefined : prepared.value,
+          serviceRelease: historicalReservationsV2,
+          key: repo.key,
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(
+          Effect.provideService(
+            System,
+            local ? preferenceSystem : replaySystem,
+          ),
+        ),
+      );
+      expect(evaluated).toMatchObject({
+        ...row,
+        operations: [],
+        outcome: {
+          result: supported
+            ? { _tag: 'Success', success: 'one' }
+            : {
+                _tag: 'Failure',
+                failure: { code: 'service-contract-unsupported' },
+              },
+        },
+      });
+      expect(
+        repo.db.select().from(repo.schema.materializationHead).get(),
+      ).toMatchObject({ serviceIndex: 1 });
+      expect(repo.db.select().from(reservation.drizzleSchema).all()).toEqual(
+        [],
+      );
+    });
+    expect(authenticate).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+    expect(recordReservationWorkRequests).toHaveLength(requests);
+  },
+);
+
+historical(
+  'holds Service progress when the Actor down adapter is missing',
+  async () => {
+    const row = {
+      ...retained,
+      ...actor,
+      actorName: 'employee',
+      origin: 'session',
+      actorVersion: 3,
+      serviceVersion: 2,
+      contractVersion: 2,
+      actorAccess: { _tag: 'Authorized', access: {} },
+      claims: {
+        identity: { employeeId: 'one', organizationId: 'rsv_red' },
+        claims: { team: 'billing', name: 'Alice' },
+      },
+      commandName: 'preferences',
+      payload: JSON.stringify({
+        employeeId: 'one',
+        book: false,
+        showReservations: false,
+        showName: false,
+      }),
+    } as const;
+    await runInDurableObject(historicalRepo(), async repo => {
+      const exit = await runtime.runPromise(
+        materializeCommandTx(repo.db, {
+          commitWithRecovery: repo.repoAlarms.commitWithRecovery,
+          row,
+          serviceRelease: historicalReservationsV1,
+          key: { ...repo.key, serviceVersion: 1 },
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, replaySystem), Effect.exit),
+      );
+      expect(exit).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'actor-facts-adapter-missing' } },
+          ],
+        },
+      });
+      expect(
+        repo.db.select().from(repo.schema.materializationHead).all(),
+      ).toEqual([]);
+      expect(
+        repo.db.select().from(repo.schema.serviceVersionChainOutbox).all(),
+      ).toEqual([]);
+    });
+  },
+);
+
+historical(
+  'rejects invalid adapted employee preferences even with an unrecorded name',
+  async () => {
+    const row = {
+      ...retained,
+      ...actor,
+      actorName: 'employee',
+      origin: 'session',
+      actorAccess: { _tag: 'Authorized', access: {} },
+      claims: { ...actor.claims, claims: { department: '' } },
+      commandName: 'preferences',
+      payload: JSON.stringify({
+        book: false,
+        showReservations: false,
+        showName: false,
+      }),
+    } as const;
+    await runInDurableObject(historicalRepo(), async repo => {
+      const exit = await runtime.runPromise(
+        materializeCommandTx(repo.db, {
+          commitWithRecovery: repo.repoAlarms.commitWithRecovery,
+          row,
+          serviceRelease: historicalReservationsV2,
+          key: repo.key,
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, preferenceSystem), Effect.exit),
+      );
+      expect(exit).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            {
+              _tag: 'Fail',
+              error: { code: 'actor-facts-adapter-output-invalid' },
+            },
+          ],
+        },
+      });
+      expect(
+        repo.db.select().from(repo.schema.materializationHead).all(),
+      ).toEqual([]);
+      expect(
+        repo.db.select().from(repo.schema.serviceVersionChainOutbox).all(),
+      ).toEqual([]);
+      expect(repo.db.select().from(reservation.drizzleSchema).all()).toEqual(
+        [],
+      );
+    });
+  },
+);

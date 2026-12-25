@@ -1,3 +1,7 @@
+import {
+  DownFactsSchema,
+  receivingActorFacts,
+} from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
 import type { AggregateChainedCommandSchema } from '@zerospin/core/contracts/CommandSchema';
@@ -7,8 +11,10 @@ import {
   isAggregateContract,
   isNonExternalContract,
 } from '@zerospin/core/contracts/make/constructContractRelease';
+import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
@@ -24,6 +30,7 @@ export const PreparedAggregateReplayPayloadSchema = Schema.Union([
     _tag: Schema.Literal('Prepared'),
     sourcePayload: Schema.Record(Schema.String, Schema.Unknown),
     adaptedPayload: Schema.String,
+    downFacts: Schema.NullOr(DownFactsSchema),
     actorClaims: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
     sourceHasExtension: Schema.Boolean,
   }),
@@ -82,6 +89,7 @@ export const resolveAggregateExecution = makeFn(
       return yield* makeZerospinError('aggregate-contract-unsupported');
     }
     const payload = yield* decodeAndAdaptPayload(executionContract, {
+      history: payloadHistory(command, actorClaims),
       command: {
         commandName: command.commandName,
         contractVersion: Math.min(
@@ -94,7 +102,17 @@ export const resolveAggregateExecution = makeFn(
     return {
       executionContract,
       actorName,
-      actorClaims,
+      actorClaims:
+        command.kind === 'actor'
+          ? yield* receivingActorFacts({
+              actor: executionAggregateRelease.actors[command.actorName],
+              fromVersion: command.actorVersion,
+              original: actorClaims,
+              downFacts: preparedReplayPayload.downFacts,
+              contract: executionContract,
+              payload,
+            })
+          : undefined,
       invocation: {
         contract: executionContract,
         command: { ...command, payload: preparedReplayPayload.sourcePayload },
@@ -123,49 +141,58 @@ export const resolveAggregateExecution = makeFn(
   const actorClaims =
     originalActorClaims ??
     (yield* decodeAndValidateActorClaims(command, actor));
-  const validateSourceCommand = Effect.gen(function* () {
-    if (
-      !isAggregateContract(sourceContract) ||
-      !isNonExternalContract(sourceContract)
-    ) {
-      return yield* makeZerospinError('external-contract-kind-mismatch');
-    }
-    const actorContract = actor?.contracts[command.commandName];
-    if (
-      actor !== undefined &&
-      (actorContract === undefined ||
-        resolveContractVersion(actorContract, command.contractVersion) ===
-          undefined)
-    ) {
-      return yield* makeZerospinError('actor-contract-lineage-unsupported');
-    }
-    const payload = yield* decodeAndAdaptPayload(sourceContract, {
-      command,
-    });
-    yield* prepareAggregateInvocation({
-      contract: sourceContract,
-      command: { ...command, payload },
-    });
-  });
-  const validateDownAdapterRefusal = (failure: unknown) =>
-    failure === DownAdapterRefused ? validateSourceCommand : Effect.void;
-  if (executionContract === undefined) {
-    yield* validateSourceCommand;
-    return yield* makeZerospinError('aggregate-contract-unsupported');
-  }
+  const originatingRelease = aggregateRegistry[command.aggregateVersion];
   if (
-    resolveContractVersion(executionContract, command.contractVersion) ===
-    undefined
+    !isAggregateContract(sourceContract) ||
+    !isNonExternalContract(sourceContract)
   ) {
-    yield* validateSourceCommand;
-    return yield* makeZerospinError('aggregate-contract-unsupported');
+    return yield* makeZerospinError('external-contract-kind-mismatch');
+  }
+  // A receiving grant cannot prove what the addressed release admitted.
+  const replay = command.aggregateVersion !== executionAggregateRelease.version;
+  if (
+    replay &&
+    command.kind === 'actor' &&
+    (originatingRelease?.actors[command.actorName]?.version !==
+      command.actorVersion ||
+      actor?.contracts[command.commandName]?.version !==
+        command.contractVersion)
+  ) {
+    return yield* makeZerospinError('actor-contract-lineage-unsupported');
   }
   const decodedPayload = yield* decodeAndAdaptPayload(sourceContract, {
     command,
   });
+  if (replay && actor && actorClaims) {
+    yield* validateIdentityPayload({
+      actor,
+      contract: sourceContract,
+      claims: actorClaims,
+      payload: decodedPayload,
+      requireBindings: command.kind === 'actor' && command.origin === 'session',
+    });
+  }
+  if (
+    !executionContract ||
+    !resolveContractVersion(executionContract, command.contractVersion)
+  ) {
+    return yield* makeZerospinError('aggregate-contract-unsupported');
+  }
   const invocation = yield* prepareAggregateInvocation({
     contract: executionContract,
     command: { ...command, payload: decodedPayload },
-  }).pipe(Effect.tapError(validateDownAdapterRefusal));
-  return { executionContract, actorName, actorClaims, invocation };
+    history: replay ? payloadHistory(command, actorClaims) : undefined,
+  });
+  const adapted =
+    command.kind === 'actor' && replay
+      ? yield* receivingActorFacts({
+          actor: executionAggregateRelease.actors[command.actorName],
+          source: actor,
+          fromVersion: command.actorVersion,
+          original: actorClaims,
+          contract: executionContract,
+          payload: invocation.payload,
+        })
+      : actorClaims;
+  return { executionContract, actorName, actorClaims: adapted, invocation };
 });

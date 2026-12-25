@@ -1,5 +1,7 @@
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
+import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import type { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
@@ -26,6 +28,8 @@ import { testIn } from '../workerdProject.ts';
 import { workAdapter } from './performReservationWorkV2.ts';
 import { reservationsV2 } from './reservationsV2.ts';
 import config, { system } from './system.ts';
+import { workSourceV2 } from './workSourceV2.ts';
+import { workSourceV3 } from './workSourceV3.ts';
 
 const runtime = config.managedRuntime;
 const it = testIn('service-adapter-failures');
@@ -193,6 +197,7 @@ const prepared = {
   sourcePayload: reservationInput,
   adaptedPayload: command.payload,
   actorClaims: null,
+  downFacts: null,
 } as const;
 const unsupported = { _tag: 'Unsupported' } as const;
 const invalidSource = 'service-contract-version-unsupported';
@@ -302,10 +307,25 @@ it('rejects an original addressed to another release without committing', async 
   });
 });
 
-const newer = { ...command, ...work, contractVersion: 2, serviceVersion: 2 };
+// The withdrawal fixture deliberately removes this grant. Replay adapter
+// failures need an original release that actually granted each newer version.
+const workHistory = makeSystem({
+  name: 'reservation-work-history',
+  aggregates: {},
+  services: {
+    reservations: { releases: { 2: workSourceV2, 3: workSourceV3 } },
+  },
+});
+const newer = {
+  ...command,
+  ...work,
+  contractVersion: 2,
+  serviceVersion: 2,
+  actorVersion: 2,
+};
 const original = {
   mode: 'original',
-  row: { ...newer, serviceVersion: 1, outcome: null },
+  row: { ...newer, serviceVersion: 1, actorVersion: 1, outcome: null },
 } as const;
 const replay = { mode: 'replay', retainedCommand: null, row: newer } as const;
 const refused = Effect.succeed<typeof DownAdapterRefused>(DownAdapterRefused);
@@ -364,8 +384,22 @@ for (const [execution, cases] of [
             commitWithRecovery: instance.repoAlarms.commitWithRecovery,
             serviceRelease: reservationsV1,
             ...execution,
-            row: { ...execution.row, contractVersion },
-          }).pipe(Effect.exit),
+            row:
+              execution.mode === 'original'
+                ? { ...execution.row, contractVersion }
+                : {
+                    ...execution.row,
+                    contractVersion,
+                    actorVersion: contractVersion,
+                    serviceVersion: contractVersion,
+                  },
+          }).pipe(
+            Effect.provideService(
+              System,
+              execution.mode === 'original' ? system : workHistory,
+            ),
+            Effect.exit,
+          ),
         );
         expect(exit).toMatchObject({
           _tag: 'Failure',
@@ -391,7 +425,11 @@ testV1(
         serviceRelease: reservationsV1,
         ...replay,
       };
-      const result = await runtime.runPromise(materializeCommandTx(db, props));
+      const result = await runtime.runPromise(
+        materializeCommandTx(db, props).pipe(
+          Effect.provideService(System, workHistory),
+        ),
+      );
       expect(down).toHaveBeenCalledOnce();
       expect(result).toMatchObject({
         operations: [],
@@ -415,9 +453,8 @@ testV1(
             ...newer,
             id: 'cmd_after_refusal',
             serviceIndex: 2,
-            contractVersion: 1,
           },
-        }),
+        }).pipe(Effect.provideService(System, workHistory)),
       );
       expect(next?.outcome.result._tag).toBe('Success');
       expect(reservationWorkEvaluations).toBe(1);

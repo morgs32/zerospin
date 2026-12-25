@@ -50,7 +50,7 @@ Call each factory directly with one named object. Pass the stable definition to 
 | `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                                         | Stable actor definition                                                                                                                               |
 | `makeIdentity`                                | A record of required fields                                                                                                        | Share these pure fields between contracts, Actors and browser Session definitions.                                                                    |
 | `makeActor`                                   | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Use the definition for the chosen family. Every Actor except `system` requires authentication.                                                        |
-| `upgradeActor`                                | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, ... }`                                                 | Patch maps by name. The default version is the previous version plus one.                                                                             |
+| `upgradeActor`                                | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, up?, down?, ... }`                                     | Patch maps by name. The default version is the previous version plus one.                                                                             |
 | `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                  | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
 | `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                                  | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                                 |
 
@@ -185,6 +185,30 @@ The owning canonical transaction prepares complete outgoing intents and encodes 
 result before committing its model changes and `outcome`. Failure retains no
 successful output or dispatchable work. See [contracts and operations](/handbook/contracts-and-operations)
 and [external work](/handbook/external-work).
+
+### Historical adapters
+
+`upgradeActor` accepts pure synchronous `up` and `down` functions on authenticated Actors. Each receives `{ identity, claims }` in the input version and returns both records in the destination version. Omit a direction when the existing facts already satisfy that version. Return `Unrecorded` from `@zerospin/sdk` for an unavailable field. An earlier adapter may already have returned `Unrecorded`, so narrow the field before transforming it. The [receiving release](/handbook/version-history#adapt-historical-actor-commands) resolves it on use.
+
+Only ordinary contract payload adapters receive `{ payload, history }`. For an Actor command, `history.actorName` and `history.actorVersion` identify the original Actor. Use `yield* history.facts({ identity, claimsSchema })` with the original identity declaration and claims schema to read typed, verified facts. The Effect yields `undefined` for `system` and fails if the requested schema disagrees with the recorded facts. Outside Actor replay, `history` is undefined. Contract guards, programs and extensions receive the completed payload.
+
+```ts
+const sendMessageV2 = upgradeContract({
+  from: sendMessageV1,
+  version: 2,
+  payload: { sender: null, senderUserId: chatIdentity.userId },
+  up: ({ payload, history }) => Effect.gen(function* () {
+    const facts = history ? yield* history.facts({
+      identity: memberIdentityV1,
+      claimsSchema: memberClaimsV1,
+    }) : undefined;
+    return {
+      senderUserId: facts?.identity.accountId ?? payload.sender,
+    };
+  }),
+  down: ({ payload }) => Effect.succeed({ sender: payload.senderUserId }),
+});
+```
 
 ## Operation definitions and recording methods
 

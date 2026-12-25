@@ -105,6 +105,10 @@ export const dispatchAggregateReplayAdapter = Effect.fn(
 
   const sourceRequest: IAggregateReplaySourceRequest = {
     command: sourceCommand,
+    receivingActorVersion:
+      command.kind === 'actor'
+        ? (receivingRelease.actors[command.actorName] ?? null)
+        : null,
     receivingContractVersion: findReplayContractVersion(
       registry,
       receivingRelease,

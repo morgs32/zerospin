@@ -1,6 +1,4 @@
-import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
@@ -8,11 +6,9 @@ import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused'
 import { encodeOperation } from '@zerospin/core/contracts/encodeAppliedOperation';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -63,6 +59,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
+import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
 import {
   decodeAggregateEvaluatedCommandRow,
   type IEvaluatedAggregateCommand,
@@ -83,7 +80,11 @@ import type { GameReplayWriter } from './gameReplayWriter.ts';
 import { payment } from './paymentV1.ts';
 import { accountV1 as replaySource } from './replay/accountV1.ts';
 import { accountV2 as aggregateRelease } from './replay/accountV2.ts';
+import { payloadAdapter } from './replay/adaptPayloadV2.ts';
+import { authenticate, authorize } from './replay/memberV1.ts';
 import { program as replayProgram } from './replay/program.ts';
+import { teamV1 } from './replay/teamV1.ts';
+import { teamV2 } from './replay/teamV2.ts';
 import config, {
   pinnedOlderConfig,
   pinnedStableConfig,
@@ -2110,41 +2111,19 @@ for (const [name, adapter, code] of [
       const repo = env.AGGREGATE_VERSION_REPO.getByName(
         `avr_${getInstanceSystemId()}/acc_adapter/account/1`,
       );
-      const program = vi.fn(() => Effect.void);
-      const adaptPayload = makeContract({
-        definition: defineAggregateContract('adaptPayload'),
-        version: 1,
-        payload: { value: primitives.integer() },
-        program,
-      });
-      upgradeContract({ from: adaptPayload, version: 2, ...adapter });
-      const aggregateRelease = makeAggregate({
-        definition: { name: 'account' },
-        version: 1,
-        models: {},
-        actors: {
-          system: makeActor({
-            definition: defineAggregateActor({ name: 'system' }),
-            version: 1,
-            db: makeQueryDbVersion({ models: {} }),
-            selections: {},
-            contracts: { adaptPayload },
-          }),
-        },
-      });
-      const localSystem = makeSystem({
-        name: 'adapter-failures',
-        aggregates: { account: { releases: { 1: aggregateRelease } } },
-      });
+      // refuseReplay has no down adapter. Other cases inject the fault in the V2 declaration.
+      if ('down' in adapter) {
+        vi.spyOn(payloadAdapter, 'down').mockImplementation(adapter.down);
+      }
       const row = {
         ...replayInput,
         aggregateId: 'acc_adapter',
-        commandName: 'adaptPayload',
+        commandName: name === 'missing' ? 'refuseReplay' : 'adaptPayload',
         contractVersion: 2,
-        payload: '{"value":0}',
+        payload: name === 'missing' ? '{"phase":"program"}' : '{"value":0}',
         kind: 'actor',
         actorName: 'system',
-        actorVersion: 1,
+        actorVersion: mode === 'original' ? 1 : 3,
         origin: 'system',
         aggregateVersion,
         outcome,
@@ -2155,7 +2134,11 @@ for (const [name, adapter, code] of [
           key,
           repoAlarms: { commitWithRecovery },
         } = instance;
-        const input = { key, commitWithRecovery, aggregateRelease };
+        const input = {
+          key,
+          commitWithRecovery,
+          aggregateRelease: replaySource,
+        };
         const execution =
           mode === 'original' ? { mode } : { mode, retainedCommand: null };
         const exit = await config.managedRuntime.runPromise(
@@ -2164,7 +2147,7 @@ for (const [name, adapter, code] of [
             Effect.exit,
           ),
         );
-        expect(program).not.toHaveBeenCalled();
+        expect(replayProgram).not.toHaveBeenCalled();
         if (name === 'refused' && mode === 'replay') {
           assert(Exit.isSuccess(exit) && exit.value);
           expect(exit.value.outcome.result).toMatchObject({
@@ -2180,13 +2163,15 @@ for (const [name, adapter, code] of [
               row: {
                 ...row,
                 id: 'cmd_after_refusal',
+                commandName: 'afterRefusal',
+                payload: '{}',
                 contractVersion: 1,
                 aggregateIndex: 2,
               },
             }).pipe(Effect.provideService(System, localSystem)),
           );
           expect(next?.outcome.result._tag).toBe('Success');
-          expect(program).toHaveBeenCalledOnce();
+          expect(replayProgram).toHaveBeenCalledOnce();
           expect(readMaterialization(instance).head).toMatchObject([
             { aggregateIndex: 2 },
           ]);
@@ -2926,3 +2911,282 @@ describeOutbox?.('Aggregate external operation outbox', () => {
     );
   });
 });
+
+const teamSystem = makeSystem({
+  name: 'team-replay',
+  aggregates: { team: { releases: { 1: teamV1, 2: teamV2 } } },
+});
+const message = {
+  ...replayInput,
+  aggregateName: 'team',
+  commandName: 'sendMessage',
+  kind: 'actor',
+  origin: 'direct',
+  actorName: 'member',
+  actorVersion: 1,
+  claims: { identity: { accountId: 'alice' }, claims: { role: 'writer' } },
+  actorAccess: { _tag: 'Authorized', access: {} },
+  payload: JSON.stringify({ sender: 'untrusted' }),
+} as const;
+
+testAccountV2.each([
+  { row: message, sender: 'alice' },
+  {
+    row: {
+      ...replayInput,
+      ...systemInput,
+      aggregateName: 'team',
+      commandName: 'sendMessage',
+      payload: '{"sender":"welcome"}',
+    },
+    sender: 'welcome',
+  },
+])(
+  'replays Team messages with the original sender $sender',
+  async ({ row, sender }) => {
+    await runInDurableObject(accountRepoV2(), async instance => {
+      const evaluated = await config.managedRuntime.runPromise(
+        materializeCommandTx(instance.db, {
+          key: { ...instance.key, aggregateName: 'team' },
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+          row,
+          aggregateRelease: teamV2,
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, teamSystem)),
+      );
+      expect(evaluated).toMatchObject({
+        ...row,
+        outcome: { result: { _tag: 'Success', success: sender } },
+      });
+      expect(readMaterialization(instance).head).toMatchObject([
+        { aggregateIndex: 1 },
+      ]);
+      expect(authenticate).not.toHaveBeenCalled();
+      expect(authorize).not.toHaveBeenCalled();
+      expect(await readAggregateExternalAttempts()).toEqual([]);
+    });
+  },
+);
+
+testAccountV2.each([
+  {
+    name: 'adapter disagreement despite an unrecorded organization',
+    row: {
+      ...message,
+      claims: { claims: { role: 'legacy' }, identity: { accountId: 'Alice' } },
+    },
+    code: 'command-payload-identity-mismatch',
+  },
+  {
+    name: 'missing originating release',
+    row: { ...message, aggregateVersion: 42 },
+    code: 'actor-contract-lineage-unsupported',
+  },
+  {
+    name: 'contract version absent from the source grant',
+    row: {
+      ...message,
+      contractVersion: 2,
+      payload: '{"organizationId":"staff","senderUserId":"alice"}',
+    },
+    code: 'actor-contract-lineage-unsupported',
+  },
+])('stops Team replay on $name', async ({ row, code }) => {
+  const original = structuredClone(row);
+  await runInDurableObject(accountRepoV2(), async instance => {
+    const before = readMaterialization(instance);
+    const exit = await config.managedRuntime.runPromise(
+      materializeCommandTx(instance.db, {
+        key: { ...instance.key, aggregateName: 'team' },
+        commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+        row,
+        aggregateRelease: teamV2,
+        mode: 'replay',
+        retainedCommand: null,
+      }).pipe(Effect.provideService(System, teamSystem), Effect.exit),
+    );
+    expect(exit).toMatchObject({
+      _tag: 'Failure',
+      cause: { reasons: [{ _tag: 'Fail', error: { code } }] },
+    });
+    expect(readMaterialization(instance)).toEqual(before);
+    expect(row).toEqual(original);
+  });
+});
+
+const latestMessage = {
+  ...message,
+  aggregateVersion: 2,
+  actorVersion: 2,
+  contractVersion: 2,
+  claims: {
+    identity: { userId: 'alice', organizationId: 'staff' },
+    claims: { badge: 'writer' },
+  },
+  payload: '{"organizationId":"staff","senderUserId":"alice"}',
+} as const;
+
+testAccountV1.each([
+  { badge: 'writer', result: { _tag: 'Success', success: 'alice' } },
+  {
+    badge: 'unknown',
+    result: {
+      _tag: 'Failure',
+      failure: { code: 'aggregate-contract-unsupported' },
+    },
+  },
+])(
+  'adapts Team facts and payload down in the V2 source release ($badge)',
+  async ({ badge, result }) => {
+    const row = {
+      ...latestMessage,
+      claims: { ...latestMessage.claims, claims: { badge } },
+    };
+    const prepared = prepareAggregateReplaySource(teamV2, {
+      command: row,
+      receivingContractVersion: 1,
+      receivingActorVersion: 1,
+      finalizedAt: latestMessage.outcome.finalizedAt,
+    });
+    assert(Exit.isSuccess(prepared));
+    const repo = env.AGGREGATE_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateVersionRepoNameUtils.makeName({
+          ...accountKey,
+          aggregateVersion: 1,
+        }),
+      ),
+    );
+    await runInDurableObject(repo, async instance => {
+      const evaluated = await config.managedRuntime.runPromise(
+        materializeCommandTx(instance.db, {
+          key: { ...instance.key, aggregateName: 'team' },
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+          row,
+          aggregateRelease: teamV1,
+          mode: 'replay',
+          retainedCommand: null,
+          preparedReplayPayload: structuredClone(prepared.value),
+        }),
+      );
+      expect(evaluated).toMatchObject({
+        ...row,
+        operations: [],
+        outcome: { result },
+      });
+    });
+  },
+);
+
+testAccountV1(
+  'stops Team replay when prepared facts target a different Actor version',
+  async () => {
+    const prepared = prepareAggregateReplaySource(teamV2, {
+      command: latestMessage,
+      receivingContractVersion: 1,
+      receivingActorVersion: 1,
+      finalizedAt: latestMessage.outcome.finalizedAt,
+    });
+    assert(Exit.isSuccess(prepared));
+    const input = prepared.value;
+    assert(input._tag === 'Prepared' && input.downFacts);
+    const downFacts = { ...input.downFacts, actorVersion: 2 };
+    const repo = env.AGGREGATE_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateVersionRepoNameUtils.makeName({
+          ...accountKey,
+          aggregateVersion: 1,
+        }),
+      ),
+    );
+    await runInDurableObject(repo, async instance => {
+      const before = readMaterialization(instance);
+      const exit = await config.managedRuntime.runPromise(
+        materializeCommandTx(instance.db, {
+          key: { ...instance.key, aggregateName: 'team' },
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+          row: latestMessage,
+          aggregateRelease: teamV1,
+          mode: 'replay',
+          retainedCommand: null,
+          preparedReplayPayload: { ...input, downFacts },
+        }).pipe(Effect.exit),
+      );
+      expect(exit).toMatchObject({
+        _tag: 'Failure',
+        cause: {
+          reasons: [
+            { _tag: 'Fail', error: { code: 'actor-facts-adapter-missing' } },
+          ],
+        },
+      });
+      expect(readMaterialization(instance)).toEqual(before);
+    });
+  },
+);
+
+testAccountV1(
+  'refuses a forged Team sender before the source down adapter can discard it',
+  () => {
+    const prepared = prepareAggregateReplaySource(teamV2, {
+      command: {
+        ...latestMessage,
+        payload: '{"organizationId":"staff","senderUserId":"mallory"}',
+      },
+      receivingContractVersion: 1,
+      receivingActorVersion: 1,
+      finalizedAt: latestMessage.outcome.finalizedAt,
+    });
+    expect(prepared).toMatchObject({
+      _tag: 'Failure',
+      cause: {
+        reasons: [
+          {
+            _tag: 'Fail',
+            error: { code: 'command-payload-identity-mismatch' },
+          },
+        ],
+      },
+    });
+  },
+);
+
+testAccountV2.each([
+  { role: 'legacy', consumer: 'protected organization binding' },
+  { role: 'guest', consumer: 'guard claim' },
+])(
+  'advances Team replay without operations for an unrecorded $consumer',
+  async ({ role }) => {
+    const row = {
+      ...message,
+      claims: { ...message.claims, claims: { role } },
+    };
+    await runInDurableObject(accountRepoV2(), async instance => {
+      const evaluated = await config.managedRuntime.runPromise(
+        materializeCommandTx(instance.db, {
+          key: { ...instance.key, aggregateName: 'team' },
+          commitWithRecovery: instance.repoAlarms.commitWithRecovery,
+          row,
+          aggregateRelease: teamV2,
+          mode: 'replay',
+          retainedCommand: null,
+        }).pipe(Effect.provideService(System, teamSystem)),
+      );
+      expect(evaluated).toMatchObject({
+        payload: row.payload,
+        claims: row.claims,
+        operations: [],
+        outcome: {
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'aggregate-contract-unsupported' },
+          },
+        },
+      });
+      expect(readMaterialization(instance).head).toMatchObject([
+        { aggregateIndex: 1 },
+      ]);
+    });
+  },
+);
