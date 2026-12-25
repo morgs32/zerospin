@@ -1032,7 +1032,15 @@ export class SystemRepo extends SystemRepoBase {
           hasServiceBranchStorage: kv.get(SERVICE_BRANCH_STORAGE_KEY) === true,
         });
       }).pipe(
-        Effect.tap(this.#preflightDeploymentStorage(input)),
+        // The local bootstrap reads a SystemRepo snapshot to discover owner
+        // pins. Once the CLI binds those Workers, registerSystemSpec checks
+        // their live storage before activation or catalog writes.
+        Effect.tap(
+          this.env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' &&
+            this.env.ZEROSPIN_DEPLOYMENT_BOOTSTRAP === true
+            ? this.#preflightServingStorage
+            : this.#preflightDeploymentStorage(input),
+        ),
         Effect.map(catalog => ({
           ...catalog,
           storageLayout: SYSTEM_WORKER_STORAGE_LAYOUT,
