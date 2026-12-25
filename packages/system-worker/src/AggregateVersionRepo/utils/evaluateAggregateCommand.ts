@@ -3,10 +3,8 @@ import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActor
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { validateAggregateCommand } from '@zerospin/core/contracts/validateAggregateCommand';
-import { mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import type { readAggregateCommandTx } from './readAggregateCommandTx.js';
 import type { resolveAggregateExecution } from './resolveAggregateExecution.js';
@@ -16,7 +14,6 @@ export const evaluateAggregateCommand = makeFn(
   'AggregateVersionRepo.evaluateAggregateCommand',
 )(function* (
   tx: Parameters<typeof readAggregateCommandTx>[0],
-  command: Parameters<typeof resolveAggregateExecution>[0],
   executionAggregateRelease: Parameters<typeof resolveAggregateExecution>[1],
   execution: Effect.Success<ReturnType<typeof resolveAggregateExecution>>,
 ) {
@@ -26,47 +23,24 @@ export const evaluateAggregateCommand = makeFn(
     actorClaims,
     invocation,
   } = execution;
-  yield* validateAggregateCommand({
+  const selection = yield* validateAggregateCommand({
     aggregateRelease: executionAggregateRelease,
     actorName,
     contract,
     db: tx,
-    command: invocation.command,
+    aggregateId: invocation.command.aggregateId,
     payload: invocation.payload,
     claims: actorClaims,
   });
-  const canonicalDb = makeContractReadDb({
-    db: tx,
-    models: executionAggregateRelease.models,
-  });
-  const visibleActor =
-    actorName === undefined
-      ? undefined
-      : executionAggregateRelease.actors[actorName];
-  const actorDb =
-    visibleActor === undefined || command.kind !== 'actor'
-      ? undefined
+  const db =
+    selection === undefined
+      ? makeContractReadDb({ db: tx, models: executionAggregateRelease.models })
       : makeActorContractReadDb({
           db: tx,
-          actor: visibleActor,
-          identity: {
-            ...(visibleActor.name === 'system'
-              ? {}
-              : yield* Schema.decodeUnknownEffect(
-                  Schema.Record(Schema.String, Schema.Unknown),
-                )(actorClaims?.identity).pipe(
-                  mapParseError({
-                    code: 'command-claims-unsupported',
-                    prefix: 'Invalid retained Actor identity',
-                  }),
-                )),
-            aggregateId: command.aggregateId,
-          },
+          ...selection,
+          models: contract.models,
         });
-  const evaluated = yield* evaluatePreparedContract(
-    invocation,
-    actorDb ?? canonicalDb,
-  );
+  const evaluated = yield* evaluatePreparedContract(invocation, db);
   const encodedResult = yield* encodeContractResult(contract, evaluated.result);
-  return { operations: evaluated.operations, encodedResult };
+  return { operations: evaluated.operations, encodedResult, selection };
 });

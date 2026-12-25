@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { applyOperationTx } from '../../contracts/applyOperationTx.ts';
+import { checkActorWrites } from '../../contracts/checkActorWrites.ts';
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import {
   evaluatePreparedContract,
@@ -25,6 +26,7 @@ import type {
 } from '../../contracts/types.ts';
 import { validateAggregateCommand } from '../../contracts/validateAggregateCommand.ts';
 import { validateServiceCommand } from '../../contracts/validateServiceCommand.ts';
+import { validateContractModels } from '../../declaration/validateActorContracts.ts';
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
 import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
@@ -75,6 +77,16 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* forbidden();
     }
+    const { exposedModels } = actor.session;
+    yield* Effect.try({
+      try: () =>
+        validateContractModels({
+          entry: contract,
+          models: exposedModels,
+          context: command.sessionName,
+        }),
+      catch: forbidden,
+    });
     const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
       command.claims,
       { onExcessProperty: 'error' },
@@ -97,11 +109,7 @@ export const resolveHarnessPrincipal = Effect.fn(
       payload: command.payload,
       requireBindings: actor.kind === 'aggregate',
     });
-    const { identity } = claims;
-    if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
-      return yield* makeZerospinError('command-claims-unsupported');
-    }
-    return { actor, claims, contract, identity };
+    return { actor, claims, contract };
   }
   if (command.kind === 'agent') {
     const agent =
@@ -132,11 +140,11 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* forbidden();
     }
-    return { actor, claims: undefined, contract, identity: {} };
+    return { actor, claims: undefined, contract };
   } else if (!framework || !isClaimsFreeOrdinaryContract(contract)) {
     return yield* forbidden();
   }
-  return { actor: undefined, claims: undefined, contract, identity: {} };
+  return { actor: undefined, claims: undefined, contract };
 });
 
 type IHarnessPrincipal = Effect.Success<
@@ -163,26 +171,27 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
       command,
       claims,
     });
-    yield* validateAggregateCommand({
+    const selection = yield* validateAggregateCommand({
       aggregateRelease: store.release,
       actorName: actor?.name,
       contract,
       db: tx,
-      command: invocation.command,
+      aggregateId: invocation.command.aggregateId,
       payload: invocation.payload,
       claims,
     });
     const db =
-      actor === undefined
+      selection === undefined
         ? makeContractReadDb({ db: tx, models: store.release.models })
         : makeActorContractReadDb({
             db: tx,
-            actor,
-            identity: { ...principal.identity, aggregateId: store.aggregateId },
+            ...selection,
+            models: contract.models,
           });
     const evaluated = yield* evaluatePreparedContract(invocation, db);
     return {
       ...evaluated,
+      selection,
       payload: invocation.payload,
       claims: invocation.claims,
       encodedResult: yield* encodeContractResult(contract, evaluated.result),
@@ -210,26 +219,26 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
       command,
       claims,
     });
-    yield* validateServiceCommand({
+    const selection = yield* validateServiceCommand({
       serviceRelease: store.release,
       actorName: actor?.name,
       contract,
       db: tx,
-      command: invocation.command,
       payload: invocation.payload,
       claims,
     });
     const db =
-      actor === undefined
+      selection === undefined
         ? makeContractReadDb({ db: tx, models: store.release.models })
         : makeActorContractReadDb({
             db: tx,
-            actor,
-            identity: principal.identity,
+            ...selection,
+            models: contract.models,
           });
     const evaluated = yield* evaluatePreparedContract(invocation, db);
     return {
       ...evaluated,
+      selection,
       payload: invocation.payload,
       claims: invocation.claims,
       encodedResult: yield* encodeContractResult(contract, evaluated.result),
@@ -248,7 +257,9 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
 ) {
   const { store, command, principal } = props;
   const evaluated = yield* Effect.gen(function* (): Effect.fn.Return<
-    Effect.Success<ReturnType<typeof evaluateAggregate>>,
+    Effect.Success<
+      ReturnType<typeof evaluateAggregate | typeof evaluateService>
+    >,
     IContractFailure | typeof DownAdapterRefused,
     unknown
   > {
@@ -273,6 +284,12 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   });
   const appliedAt = new Date(yield* Clock.currentTimeMillis);
   const work = [...prepared.work];
+  const shared = {
+    db: tx,
+    selection: evaluated.selection,
+    operations: evaluated.operations,
+  };
+  yield* checkActorWrites({ ...shared, phase: 'before' });
   for (const { operation } of prepared.modelOperations) {
     yield* applyOperationTx({
       tx,
@@ -280,6 +297,7 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
       appliedAt,
     });
   }
+  yield* checkActorWrites({ ...shared, phase: 'after' });
   const extensionInput = {
     payload: evaluated.payload,
     claims: evaluated.claims,

@@ -1,3 +1,4 @@
+import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
@@ -79,7 +80,6 @@ export const executeAggregateCommandTx = makeFn(
         executionContract = execution.executionContract;
         const evaluated = yield* evaluateAggregateCommand(
           commandTx,
-          command,
           executionAggregateRelease,
           execution,
         );
@@ -89,14 +89,21 @@ export const executeAggregateCommandTx = makeFn(
           executionAggregateRelease,
           mode,
         );
+        const shared = {
+          db: commandTx,
+          selection: evaluated.selection,
+          operations: evaluated.operations,
+        };
+        yield* checkActorWrites({ ...shared, phase: 'before' });
         const applied = yield* applyAggregateOperationsTx(
           commandTx,
           output,
           commandContext,
         );
+        yield* checkActorWrites({ ...shared, phase: 'after' });
 
-        // 3 — The extension sees the base writes and continues their operation
-        // indexes. Replay cannot add an extension absent from the source.
+        // 3 — The trusted extension can now move rows outside the selection.
+        // Replay cannot add an extension absent from the source.
         const extension =
           executionAggregateRelease.extensions[
             execution.executionContract.commandName

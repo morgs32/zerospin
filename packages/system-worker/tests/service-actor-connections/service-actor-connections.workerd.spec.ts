@@ -1240,17 +1240,41 @@ it('filters real Actor selections and private failures while isolating broadcast
   ).toMatchObject({
     _tag: 'Success',
   });
-  expect((await source.executeCommandsThrough(3)).result._tag).toBe('Success');
+  // The viewer cannot create the hidden reservation. A later system
+  // command can, and its committed row must still stay out of this view.
+  const admitted = await source.admitDirectCommand({
+    command: {
+      ...release,
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
+      commandName: 'createReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({
+        reservationId: 'rsv_hidden',
+        expiresAt: 60_000,
+      }),
+    },
+  });
+  expect(admitted.result._tag).toBe('Success');
+  expect((await source.executeCommandsThrough(4)).result._tag).toBe('Success');
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 4 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { actorName: 'system', outcome: { result: { _tag: 'Success' } } },
+  });
   for (const client of [reader, ...peers, empty]) {
     await expect
       .poll(() => delivered(client).map(command => command.serviceIndex))
-      .toEqual([1, 2, 3]);
+      .toEqual([1, 2, 3, 4]);
   }
   const readerCommands = delivered(reader);
   const emptyCommands = delivered(empty);
   expect(
     readerCommands.map(command => command.delta.upserted.map(row => row.id)),
-  ).toEqual([['rsv_selected'], [], []]);
+  ).toEqual([['rsv_selected'], [], [], []]);
   for (const peer of peers) {
     const commands = delivered(peer);
     expect(commands.map(command => command.delta)).toEqual(
@@ -1263,11 +1287,12 @@ it('filters real Actor selections and private failures while isolating broadcast
     ).toBe(true);
   }
   expect(emptyCommands.map(command => command.delta)).toEqual(
-    Array(3).fill({ upserted: [], deleted: [] }),
+    Array(4).fill({ upserted: [], deleted: [] }),
   );
   for (const own of [readerCommands, emptyCommands]) {
-    expect(own.map(command => command.pushIndex)).toEqual([1, 2, 3]);
-    expect(own.at(-1)?.failure).toMatchObject({
+    expect(own.map(command => command.pushIndex)).toEqual([1, 2, 3, undefined]);
+    expect(own[1]?.failure).toMatchObject({ code: 'operation-row-not-found' });
+    expect(own[2]?.failure).toMatchObject({
       code: 'reservation-work-refused',
     });
   }
@@ -1287,7 +1312,7 @@ it('filters real Actor selections and private failures while isolating broadcast
   expect(snapshot.result).toMatchObject({
     _tag: 'Success',
     success: {
-      serviceIndex: 3,
+      serviceIndex: 4,
       resolvedThrough: 3,
       resources: [{ id: 'rsv_selected' }],
     },
@@ -1310,8 +1335,8 @@ it('filters real Actor selections and private failures while isolating broadcast
         sourceKey: key,
         commands: [
           {
-            serviceIndex: 4,
-            dispositionChainHash: '4'.repeat(64),
+            serviceIndex: 5,
+            dispositionChainHash: '5'.repeat(64),
             id: 'cmd_broadcast_cleanup',
             commandName: 'probeCapability',
             delta: { upserted: [], deleted: [] },
@@ -1323,7 +1348,7 @@ it('filters real Actor selections and private failures while isolating broadcast
   ).toBe('Success');
   await expect
     .poll(() => editor.frames.at(-1))
-    .toMatchObject({ type: 'commands', commands: [{ serviceIndex: 4 }] });
+    .toMatchObject({ type: 'commands', commands: [{ serviceIndex: 5 }] });
   await runInDurableObject(chain, instance =>
     Effect.runPromise(instance.archiveFanout.drain()),
   );
@@ -1336,14 +1361,14 @@ it('filters real Actor selections and private failures while isolating broadcast
   expect(history.result).toMatchObject({
     _tag: 'Success',
     success: {
-      serviceIndex: 4,
-      commands: [1, 2, 3, 4].map(serviceIndex => ({ serviceIndex })),
+      serviceIndex: 5,
+      commands: [1, 2, 3, 4, 5].map(serviceIndex => ({ serviceIndex })),
     },
   });
   const privateProgress = await chain.getResolvedThrough({
     owner: { ...key, ...viewer },
     afterOutcomeIndex: 0,
-    throughServiceIndex: 4,
+    throughServiceIndex: 5,
   });
   expect(privateProgress.result).toMatchObject({ _tag: 'Success', success: 3 });
   expect((await readLocks()).map(row => row.connectionId)).toEqual([

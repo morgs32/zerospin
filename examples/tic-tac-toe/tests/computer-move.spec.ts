@@ -322,7 +322,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
           actorName: 'human',
           contract: playX,
           db,
-          command,
+          aggregateId: command.aggregateId,
           payload,
           claims: { ...human.claims, claims: identity },
         }).pipe(Effect.provideContext(noServices), Effect.exit);

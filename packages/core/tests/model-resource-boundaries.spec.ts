@@ -269,7 +269,9 @@ describe('Persisted model references', () => {
   const edit = {
     version: 1,
     payload: {
-      action: primitives.enum({ values: ['create', 'dangling', 'remove'] }),
+      action: primitives.enum({
+        values: ['create', 'dangling', 'remove', 'hidden'],
+      }),
     },
     operations: cartOperations,
     program: Effect.fn('editCart')(function* (
@@ -288,6 +290,7 @@ describe('Persisted model references', () => {
         resourceId: create ? 'crt_one' : 'crt_rollback',
         attributes: {},
       });
+      if (payload.action === 'hidden') return;
       yield* operations.addItem({
         resourceId: create ? 'cit_one' : 'cit_two',
         attributes: {
@@ -318,13 +321,17 @@ describe('Persisted model references', () => {
     { action: 'dangling', reason: 'a missing Cart' },
     { action: 'remove', reason: 'deletion of a referenced Cart' },
   ] as const;
+  const harnessFailures = [
+    ...failures,
+    { action: 'hidden', reason: 'creation outside the selected carts' },
+  ] as const;
   it.effect.each([
-    ...failures.map(failure => ({
+    ...harnessFailures.map(failure => ({
       ...failure,
       family: 'Aggregate',
       address: aggregate,
     })),
-    ...failures.map(failure => ({
+    ...harnessFailures.map(failure => ({
       ...failure,
       family: 'Service',
       address: service,
@@ -343,7 +350,7 @@ describe('Persisted model references', () => {
               version: 1,
               db: shop,
               selections: {
-                cart: shop.findMany(cartV1),
+                cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
                 cartItem: shop.findMany(cartItemV1),
               },
               contracts: { editCart },
@@ -359,7 +366,7 @@ describe('Persisted model references', () => {
               version: 1,
               db: shop,
               selections: {
-                cart: shop.findMany(cartV1),
+                cart: shop.findMany(cartV1, { where: { id: 'crt_one' } }),
                 cartItem: shop.findMany(cartItemV1),
               },
               contracts: {
@@ -394,7 +401,10 @@ describe('Persisted model references', () => {
         const exit = yield* Effect.exit(
           harness.push({ ...command, id: 'cmd_invalid', payload: { action } }),
         );
-        expect(Exit.findErrorOption(exit)).toMatchObject({ value: refused });
+        expect(Exit.findErrorOption(exit)).toMatchObject({
+          value:
+            action === 'hidden' ? { code: 'operation-row-not-found' } : refused,
+        });
         const carts = shop.findMany(cartV1);
         const items = shop.findMany(cartItemV1);
         const { executeAggregateQuery, executeServiceQuery } =
@@ -2596,7 +2606,12 @@ describe('Contract read projections', () => {
       ).toBe(false);
       const reader = (userId: string) =>
         scopeContractReadDb(
-          makeActorContractReadDb({ db, actor, identity: { userId } }),
+          makeActorContractReadDb({
+            db,
+            actor,
+            identity: { userId },
+            models: fields,
+          }),
           projected,
         );
       expect(
@@ -2606,6 +2621,7 @@ describe('Contract read projections', () => {
 
       const filtered = makeActorContractReadDb({
         db,
+        models: fields,
         identity: { userId: folderRow.id },
         actor: {
           ...actor,
@@ -2629,10 +2645,10 @@ describe('Contract read projections', () => {
       const entries = makeQueryDbVersion({ models: { entry: entryV1 } });
       const childOnly = makeActorContractReadDb({
         db,
+        models: { entry: fields.entry },
         identity: { userId: folderRow.id },
         actor: {
           db: entries,
-          session: { exposedModels: { entry: limited } },
           capturedSelections: captureSelections(entries, {
             entry: entries.findMany(entryV1),
           }),

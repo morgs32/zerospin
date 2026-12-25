@@ -36,13 +36,11 @@ export const getResourceRow = Effect.fn('getResourceRow')(function* <
     tx.select().from(table).where(eq(id, resourceId)).get(),
   );
   if (row === undefined) {
-    return yield* Effect.fail(
-      makeZerospinError({
-        code: 'operation-row-not-found',
-        message: `Cannot apply ${operationName} operation on missing row "${resourceId}"`,
-        extra: { modelName: model.modelName, resourceId },
-      }),
-    );
+    return yield* operationRowNotFound({
+      modelName: model.modelName,
+      resourceId,
+      operationName,
+    });
   }
   if (!('updatedAt' in row) || !(row.updatedAt instanceof Date)) {
     return yield* Effect.fail(
@@ -62,3 +60,16 @@ export const getResourceRow = Effect.fn('getResourceRow')(function* <
   };
   return resourceRow;
 });
+
+export function operationRowNotFound(props: {
+  modelName: string;
+  resourceId: string;
+  operationName: IOperationName;
+}) {
+  const { modelName, resourceId, operationName } = props;
+  return makeZerospinError({
+    code: 'operation-row-not-found',
+    message: `Cannot apply ${operationName} operation on missing row "${resourceId}"`,
+    extra: { modelName, resourceId },
+  });
+}

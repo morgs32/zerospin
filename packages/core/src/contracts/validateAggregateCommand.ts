@@ -1,4 +1,6 @@
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IDb } from '../drizzle/types.ts';
@@ -6,20 +8,16 @@ import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
-import type {
-  IAggregateSessionSubmissionInput,
-  IContractRelease,
-  IDecodedAggregateCommand,
-} from './types.ts';
+import type { IContractRelease } from './types.ts';
 
-/** Authoritative only: the caller must apply operations in the same savepoint. */
+/** Run the Actor guard and bind the selection for the shared reads and writes. */
 export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
   function* (props: {
     aggregateRelease: IAnyAggregateRelease;
     actorName: string | undefined;
     contract: IContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
-    command: IDecodedAggregateCommand | IAggregateSessionSubmissionInput;
+    aggregateId: string;
     payload: unknown;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
@@ -28,13 +26,25 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       actorName,
       contract,
       db,
-      command,
+      aggregateId,
       payload,
       claims,
     } = props;
     if (actorName === undefined) return;
     const actor = aggregateRelease.actors[actorName];
-    if (!actor) return;
+    if (!actor) {
+      return yield* makeZerospinError('aggregate-contract-unsupported');
+    }
+    const identity = actor.authentication
+      ? yield* Schema.decodeUnknownEffect(
+          Schema.Record(Schema.String, Schema.Unknown),
+        )(claims?.identity).pipe(
+          mapParseError({
+            code: 'command-claims-unsupported',
+            prefix: 'Invalid retained Actor identity',
+          }),
+        )
+      : {};
     const guard = actor.guards[contract.commandName];
     yield* runAuthoredCallback({
       program: Effect.suspend(
@@ -44,15 +54,17 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
               db,
               models: actor.db.models,
             }),
-            aggregateId: command.aggregateId,
-            identity: claims?.identity,
+            aggregateId,
             payload,
-            claims: claims?.claims ?? {},
+            ...(actor.authentication
+              ? { identity, claims: claims?.claims }
+              : {}),
             failures: contract.failures,
           }) ?? Effect.void,
       ),
       code: 'aggregate-guard-failed',
       validateBusinessFailure: failure => validateFailure(contract, failure),
     });
+    return { actor, identity: { ...identity, aggregateId } };
   },
 );

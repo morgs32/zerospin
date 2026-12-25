@@ -159,6 +159,35 @@ The contract's `guard` receives its declared models through a read-only database
 
 Browser validation makes the interface responsive, but a browser claim or local row does not authorize a server write. Actor and aggregate guards enforce access and current authoritative domain state. A game move should validate the old board and turn; a cart mutation should validate the authenticated shopper's ownership. Read [actors and authorization](/handbook/actors-and-authorization).
 
+## Check shared writes before the extension
+
+For every Actor, including `system`, the shared guard and program read only
+selected rows and the fields listed in the contract's `models`. A direct call
+to a Session-eligible command has the same limits. A direct-only command can
+read a private model if the Actor selects it and the contract declares it.
+Actor guards can read canonical rows within the Actor's `db`.
+
+`AggregateVersionRepo` and `ServiceVersionRepo` check the rows written by the
+shared program at two points inside the business savepoint.
+
+1. Before applying any writes, check that each existing row to be updated,
+   moved or deleted belongs to the Actor's selection. A hidden row and a
+   missing row produce the same public `operation-row-not-found` failure.
+2. After the whole shared batch, check every created, updated or moved row
+   that still exists. A row may leave the selection temporarily between
+   writes. Changing a relationship can also hide untouched rows.
+
+Only then can a trusted extension run. It sees the shared writes and uses
+its own declared canonical fields and operations. For a repository transfer,
+the Actor guard checks source administration and destination permission.
+The shared contract validates the visible repository. The extension moves
+ownership, and the [committed projection](/handbook/selected-views) removes
+the repository from the former owner's view.
+
+A selection refusal or extension refusal rolls back both batches and
+discards outgoing work. The Version Repo commits the failed `outcome` and
+advances its checkpoint so the next admitted command can run.
+
 ## Record outgoing work from the same program
 
 The ordinary program may declare model, command and same-family pure external

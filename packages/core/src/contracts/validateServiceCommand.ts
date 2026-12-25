@@ -1,5 +1,6 @@
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { IDb } from '../drizzle/types.ts';
 import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
@@ -7,11 +8,7 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
-import type {
-  IDecodedServiceCommand,
-  IServiceContractRelease,
-  IServiceSessionSubmissionInput,
-} from './types.ts';
+import type { IServiceContractRelease } from './types.ts';
 
 /** Validate the Actor grant and run its Service guard. */
 export const validateServiceCommand = Effect.fn('validateServiceCommand')(
@@ -20,19 +17,10 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     actorName: string | undefined;
     contract: IServiceContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
-    command: IDecodedServiceCommand | IServiceSessionSubmissionInput;
     payload: unknown;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
-    const {
-      serviceRelease,
-      actorName,
-      contract,
-      db,
-      command,
-      payload,
-      claims,
-    } = props;
+    const { serviceRelease, actorName, contract, db, payload, claims } = props;
     if (actorName === undefined) {
       return;
     }
@@ -45,7 +33,8 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
     ) {
       return yield* makeZerospinError('service-command-actor-forbidden');
     }
-    if (actor.authentication && claims === undefined) {
+    const identity = actor.authentication ? claims?.identity : {};
+    if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
       return yield* makeZerospinError('service-command-claims-invalid');
     }
     yield* runAuthoredCallback({
@@ -54,12 +43,12 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
           actor.guards[contract.commandName]?.({
             db: makeContractReadDb({
               db,
-              models: serviceRelease.models,
+              models: actor.db.models,
             }),
-            command,
             payload,
-            identity: claims?.identity,
-            claims: claims?.claims ?? {},
+            ...(actor.authentication
+              ? { identity, claims: claims?.claims }
+              : {}),
             failures: contract.failures,
           }) ?? Effect.void,
       ),
@@ -67,5 +56,6 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
       validateBusinessFailure: failure =>
         validateFailure(contract, failure, 'actor'),
     });
+    return { actor, identity };
   },
 );

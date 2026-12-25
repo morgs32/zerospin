@@ -1,0 +1,35 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
+import { sql } from 'drizzle-orm';
+
+import { listOrganizationsV1 } from './listOrganizationsV1.ts';
+import { organizationV1 } from './organizationV1.ts';
+import { repositoryDb as db } from './repositoryDb.ts';
+import { repositoryV1 } from './repositoryV1.ts';
+import { serviceTransferV1 } from './serviceTransferV1.ts';
+import { authentication, checkTransfer } from './transferRepository.ts';
+
+export const hostingMemberV1 = makeActor({
+  definition: defineServiceActor({ name: 'member' }),
+  version: 1,
+  db,
+  authentication,
+  session: { exposedModels: { repository: repositoryV1 } },
+  contracts: {
+    transfer: serviceTransferV1,
+    listOrganizations: listOrganizationsV1,
+  },
+  guards: { transfer: checkTransfer },
+  deprecated: { contracts: {} },
+  selections: {
+    repository: db.findMany(repositoryV1, {
+      where: {
+        owner: { admin: { eq: sql.placeholder('userId') } },
+        name: { ne: 'hidden' },
+      },
+    }),
+    organization: db.findMany(organizationV1, {
+      where: { admin: { eq: sql.placeholder('userId') } },
+    }),
+  },
+});

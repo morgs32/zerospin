@@ -17,7 +17,10 @@ import type {
   IAnyQueryDbVersion,
   ISelection,
 } from '../../models/make/makeQueryDbVersion.ts';
-import type { IAnyModels } from '../../models/types.ts';
+import {
+  makeProjectedReadModels,
+  type IReadProjections,
+} from '../readProjection.ts';
 
 import { scopeContractReadDb } from './makeContractReadDb.ts';
 
@@ -62,53 +65,52 @@ class ActorReadQuery extends SQLiteRelationalQuery<
   }
 }
 
-/** Public programs read selected rows and exposed columns from the current canonical transaction. */
+/** Shared guards and programs read selected rows and declared fields in the owning transaction. */
 export function makeActorContractReadDb(props: {
   db: Pick<IDb, '_'>;
   actor: {
-    session?: { exposedModels: IAnyModels } | undefined;
     db: IAnyQueryDbVersion;
     capturedSelections: Readonly<Record<string, ISelection>>;
   };
+  models: IReadProjections;
   identity: Readonly<Record<string, unknown>>;
 }) {
-  const { db, actor, identity } = props;
-  // Direct-only Actors bind their selected models without allocating a Session.
-  const exposedModels = actor.session?.exposedModels ?? actor.db.models;
+  const { db, actor, identity, models } = props;
+  // A Session-eligible grant already fits its exposure. A direct-only grant
+  // may require private fields. Both read exactly the contract projection.
+  const projected = makeProjectedReadModels(models);
   const dialect = new SQLiteDialect({ codecs: durableSQLiteCodecs });
   const physicalNames = new Set(
     Object.values(actor.db.config.definition.tables).map(table =>
       table.physicalName.toLowerCase(),
     ),
   );
-  const names = mapValues(exposedModels, (_model, name) => {
+  const names = mapValues(projected, (_model, name) => {
     let alias = `__actor_visible_${String(name)}`;
     while (physicalNames.has(alias.toLowerCase())) alias = `_${alias}`;
     physicalNames.add(alias.toLowerCase());
     return alias;
   });
   const definition = bindDatabaseDefinition(
-    mapValues(exposedModels, model => model.table),
-    { physicalTableNames: names, projectedModels: exposedModels },
+    mapValues(projected, model => model.table),
+    { physicalTableNames: names, projectedModels: actor.db.models },
   );
   const schemas = renderDrizzleSchemas(definition, true);
   const relations = renderDrizzleRelations(definition, schemas);
   const session = new ActorReadSession(dialect);
   const selections = Object.values(
-    mapValues(exposedModels, (model, name): Query => {
+    mapValues(projected, (model, name): Query => {
       const columns = Object.keys(model.table.shape)
         .map(column => dialect.escapeName(column))
         .join(', ');
       const selection = actor.capturedSelections[name];
-      const selected = selection?.bind(identity);
-      const canonicalName =
-        actor.db.config.definition.tables[name]?.physicalName;
-      if (canonicalName === undefined) {
-        throw new Error(`Missing canonical actor model ${String(name)}`);
+      if (selection === undefined) {
+        throw new Error(`Missing Actor selection for ${String(name)}`);
       }
+      const selected = selection.bind(identity);
       return {
-        sql: `${dialect.escapeName(names[name]!)} as (select ${columns} from ${selected === undefined ? `${dialect.escapeName(canonicalName)} where 0` : `(${selected.sql})`})`,
-        params: selected?.params ?? [],
+        sql: `${dialect.escapeName(names[name]!)} as (select ${columns} from (${selected.sql}))`,
+        params: selected.params,
       };
     }),
   );
@@ -137,6 +139,6 @@ export function makeActorContractReadDb(props: {
           ).read(db, visible);
         }),
     },
-    exposedModels,
+    projected,
   );
 }
