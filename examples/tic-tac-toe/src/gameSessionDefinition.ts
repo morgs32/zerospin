@@ -3,7 +3,7 @@ import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition
 import { createGame } from './contracts/createGameV1';
 import { playX } from './contracts/playXV1';
 import { savePositionV2 } from './contracts/savePositionV2';
-import { claimsSchema, game } from './gameV1';
+import { game } from './gameV1';
 import { playerIdentity } from './playerIdentity';
 import { savedPositionV2 } from './savedPositionV2';
 import type { system } from './system';
@@ -21,5 +21,4 @@ export const gameSessionDefinition = makeAggregateSessionDefinition<
   actorVersion: 3,
   models: { game, savedPosition: savedPositionV2 },
   contracts: { createGame, playX, savePosition: savePositionV2 },
-  claimsSchema,
 });

@@ -1620,9 +1620,10 @@ const gameRequest = {
   pattern: '/games/:aggregateId',
   path: '/games/standalone',
   claims: {
-    userId: 'player',
+    identity: { userId: 'player' },
     aggregateId: 'standalone',
-    instanceId: 'gam_attachment_a',
+    identityBindings: {},
+    projection: {},
   },
 };
 const draftRequest = {
@@ -2640,7 +2641,10 @@ describe('Standalone authoritative execution controls', () => {
           ...createGame,
           sessionIndex: 1,
           sessionId: 'sesn_original_b' as const,
-          claims: { ...gameRequest.claims, instanceId: 'gam_original_b' },
+          claims: {
+            ...gameRequest.claims,
+            identity: { userId: 'other-player' },
+          },
           payload: '{"id":"gam_original_b"}',
         };
         expect(
@@ -2704,7 +2708,7 @@ describe('Standalone authoritative execution controls', () => {
           expect(await db.select().from(game.drizzleSchema)).toEqual([]);
         });
 
-        // 2 — Using the attachment's instanceId here would fail the createGame guard.
+        // 2 — The recovered command and the current attachment keep independent identities.
         expect(yield* runtime.pushProgram(attachment.boundNodeId)).toEqual({
           status: 'pushed',
         });

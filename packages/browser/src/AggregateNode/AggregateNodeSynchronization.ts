@@ -314,7 +314,11 @@ export class AggregateNodeSynchronization {
                   this.node.connectionState('blocked', error);
                   return;
                 }
-                if (code === 'session-access-expired' && this.renewal) {
+                // A restored identity Session can need renewal before this process has opened a socket.
+                const renewable =
+                  this.renewal !== undefined ||
+                  this.request.localAccountId !== undefined;
+                if (code === 'session-access-expired' && renewable) {
                   // A rejected credential sets no new deadline. Keep any socket
                   // challenge and wait for an explicit resume without polling.
                   if (this.retry !== null) clearTimeout(this.retry);
@@ -342,7 +346,7 @@ export class AggregateNodeSynchronization {
                   (isDevelopmentSystemStarting(this.request.apiUrl, error) ||
                     code === 'session-access-unavailable' ||
                     code === 'node-credentials-timeout' ||
-                    (this.renewal && isAggregateRenewalUnavailable(code)) ||
+                    (renewable && isAggregateRenewalUnavailable(code)) ||
                     code === 'node-authentication-unavailable' ||
                     (this.verifiedLocalHistory &&
                       (code === 'node-backend-timeout' ||

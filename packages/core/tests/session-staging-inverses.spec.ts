@@ -1692,14 +1692,15 @@ describe('Session lifetime ownership', () => {
       await lifecycle.dispose();
     }
   });
-  it('rejects a definition requiring additional claims before acquiring a replica', () => {
+  it('rejects extra identity fields before acquiring a replica', () => {
+    const identity = { userId: 'alice', instanceId: 'gam_other' };
     expect(() =>
       makeMockAggregateSession({
         aggregateId: 'test',
-        identity: { userId: 'alice' },
+        identity,
         definition: gameSessionDefinition,
       }),
-    ).toThrow(expect.objectContaining({ code: 'command-claims-invalid' }));
+    ).toThrow(/Expected no excess property.*instanceId/s);
   });
 
   it.each([
