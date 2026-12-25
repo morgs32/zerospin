@@ -142,10 +142,23 @@ the reusable `alpha-pending` tag. It downloads every package from the tarball
 URL advertised by npm and checks the bytes against the retained SHA-512
 integrity. If a version or tarball is still unavailable, CI waits 30 seconds
 between retries, up to 30 times. An integrity mismatch stops verification
-immediately. Once every download passes, CI installs the exact SDK and CLI
-from public npm in an empty project, imports `makeSystem` and runs the
-installed `zerospin --help`.
-Successful verification enables the serialized promotion job. npm updates
+immediately.
+
+Once every download passes, CI checks two separate, empty npm projects
+outside the workspace. Both install the exact candidate versions from npm.
+
+1. Install the SDK and CLI, import `makeSystem` and run the installed
+   `zerospin --help`. Keeping this project separate prevents other packages
+   from masking a missing dependency.
+2. Install every package in the release manifest together with
+   `npm install --prefer-online`. npm chooses the external peer versions,
+   so a new upstream release can block promotion even when workspace tests pass.
+
+CI removes each project on success or failure. If either check fails,
+the candidate versions stay published and CI leaves the previous `alpha`
+tags in place.
+
+Passing both checks enables the serialized promotion job. npm updates
 one package at a time. The job reads all `alpha` tags before changing any
 and confirms them afterward. Each new release reuses `alpha-pending`.
 Ordinary pushes run CI without publishing.
@@ -163,14 +176,16 @@ Configure the GitHub Actions environment `npm-alpha` for the `main` branch
 with an `NPM_TOKEN` secret authorized to publish and manage dist-tags for
 the group. Only the upload and promotion steps receive this credential.
 
-For an interrupted upload or promotion, rerun failed jobs in the original CI
-run. Matching tarballs are skipped, missing versions are uploaded, and a newer
-`alpha` on any member prevents an older run from moving tags backward. An
-integrity conflict or loss of the original tarballs requires a fresh group
-version. A failed consumer check leaves the previous `alpha` tags in place. For live
-acceptance, record the passing run, exact package versions, startup checks
-and tag readback on [MOR-531](https://linear.app/morganatwork/issue/MOR-531)
-when the next intended alpha is published.
+For transient failures during upload, verification or promotion, rerun the
+failed jobs in the original CI run to reuse the retained tarballs. Matching
+tarballs are skipped, missing versions are uploaded, and a newer `alpha` on
+any member prevents an older run from moving tags backward. Prepare a new
+group version if you need to change a published package, the integrity
+check fails or the original tarballs are lost.
+
+When the next intended alpha is published, record the passing run, exact
+package versions, installation and startup checks, and tag readback on
+[MOR-531](https://linear.app/morganatwork/issue/MOR-531).
 
 ### Local package releases
 

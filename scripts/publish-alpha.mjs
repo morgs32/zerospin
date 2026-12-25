@@ -1,16 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
+import { verifyAlphaConsumers } from './alpha-consumers.mjs';
 import {
   publishedGroup,
   registryState,
@@ -136,7 +128,7 @@ function readArtifacts() {
 }
 
 // npm checks the current project's devEngines even for an explicit tarball.
-// Keep publication outside the Bun workspace and verification in its empty project.
+// Keep publication and consumer verification outside the workspace.
 function npm(args, cwd = artifacts) {
   execFileSync(
     'npm',
@@ -185,45 +177,10 @@ async function verify(packages) {
   console.log(
     `Verified all ${packages.length} tarball downloads for ${version}.`,
   );
-  const temp = relative(process.cwd(), realpathSync(tmpdir()));
-  if (temp !== '..' && !temp.startsWith(`..${sep}`)) {
-    throw new Error(
-      'Set TMPDIR outside the workspace for clean consumer verification.',
-    );
-  }
-  const cwd = mkdtempSync(join(tmpdir(), 'zerospin-alpha-'));
-  try {
-    writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true }));
-    npm(
-      [
-        'install',
-        '--no-audit',
-        '--no-fund',
-        '--prefer-online',
-        `@zerospin/sdk@${version}`,
-        `@zerospin/cli@${version}`,
-      ],
-      cwd,
-    );
-    execFileSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        "import { makeSystem } from '@zerospin/sdk'; import assert from 'node:assert/strict'; assert.equal(typeof makeSystem, 'function');",
-      ],
-      { cwd, stdio: 'inherit' },
-    );
-    execFileSync(join(cwd, 'node_modules', '.bin', 'zerospin'), ['--help'], {
-      cwd,
-      stdio: 'inherit',
-    });
-    console.log(
-      `Verified SDK import and CLI startup for ${version} from ${registry.href}`,
-    );
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
+  verifyAlphaConsumers(packages, version, npm);
+  console.log(
+    `Verified SDK import, CLI startup and all ${packages.length} packages together for ${version} from ${registry.href}`,
+  );
 }
 
 // The workflow holds the shared alpha promotion lock from this first registry read

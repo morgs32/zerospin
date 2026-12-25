@@ -18,7 +18,7 @@ import { SystemDiagrams } from '@zerospin/system-diagrams';
 and exports `ISystemDiagramsProps`. The host owns route matching, redirects,
 and unknown-owner responses. The component performs no fetching or authentication
 and requires no runtime session.
-React and React DOM peers remain `>=19 <19.3`.
+Use matching stable versions of React and React DOM in the `^19.0.0` range.
 
 ## Declaration board
 
