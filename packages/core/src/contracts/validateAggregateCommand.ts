@@ -7,9 +7,9 @@ import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
 import type {
+  IAggregateSessionSubmissionInput,
   IContractRelease,
   IDecodedAggregateCommand,
-  IAggregateSessionSubmissionInput,
 } from './types.ts';
 
 /** Authoritative only: the caller must apply operations in the same savepoint. */
@@ -33,18 +33,21 @@ export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
       claims,
     } = props;
     if (actorName === undefined) return;
-    const guard = aggregateRelease.guards[actorName]?.[contract.commandName];
+    const actor = aggregateRelease.actors[actorName];
+    if (!actor) return;
+    const guard = actor.guards[contract.commandName];
     yield* runAuthoredCallback({
       program: Effect.suspend(
         () =>
           guard?.({
             db: makeContractReadDb({
               db,
-              models: aggregateRelease.models,
+              models: actor.db.models,
             }),
-            command,
+            aggregateId: command.aggregateId,
+            identity: claims?.identity,
             payload,
-            claims: claims ?? {},
+            claims: claims?.claims ?? {},
             failures: contract.failures,
           }) ?? Effect.void,
       ),

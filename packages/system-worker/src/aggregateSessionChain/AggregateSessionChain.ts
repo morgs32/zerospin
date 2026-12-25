@@ -243,7 +243,7 @@ export class AggregateSessionChain {
       const actor =
         this.system.aggregates[aggregateName]?.releases[aggregateVersion]
           ?.actors[actorName];
-      const groups = actor?.authentication.identity
+      const groups = actor?.authentication?.identity
         ? connections.map(item => [item])
         : [connections];
       for (const group of groups) {

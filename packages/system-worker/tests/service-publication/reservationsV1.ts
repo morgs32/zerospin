@@ -3,11 +3,13 @@ import { makeService } from '@zerospin/core/service/make/makeService';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
-import { createReservationV1 } from './createReservationV1.ts';
+import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
 export const reservationsV1 = makeService({
   definition: reservationService,
   version: 1,
   models: { reservation: reservationV1 },
-  system: { createReservation: createReservationV1 },
+  actors: {
+    system: reservationsSystemActorV1,
+  },
 });

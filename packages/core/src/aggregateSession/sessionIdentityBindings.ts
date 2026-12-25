@@ -1,10 +1,12 @@
-import type { IShape } from '@zerospin/shapes';
+import { makeShapeCodecs, type IShape } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
-import type { IAggregateContracts } from '../contracts/types.ts';
-import type { aggregateActorClaimsSchema } from '../identity/actorClaimsSchema.ts';
 import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
-import type { IIdentityField } from '../identity/makeIdentity.ts';
+import type {
+  IIdentityField,
+  IIdentityShape,
+} from '../identity/makeIdentity.ts';
 import type { IInferPayloadInput } from '../models/types.ts';
 
 import type { IAggregateSessionLock } from './AggregateSessionLockSchema.ts';
@@ -37,25 +39,14 @@ export const SessionIdentityClaimsSchema = Schema.Struct({
   identityBindings: IdentityBindingsSchema,
 });
 
-export type IDefaultSessionClaimsSchema<CONTRACTS extends IAggregateContracts> =
-  [
-    {
-      [K in keyof CONTRACTS]: IProtectedKeys<CONTRACTS[K]['payload']>;
-    }[keyof CONTRACTS],
-  ] extends [never]
-    ? typeof aggregateActorClaimsSchema
-    : typeof SessionIdentityClaimsSchema;
-
 /** The browser can check completeness and the exact release without importing an Actor. */
 export function sessionIdentityClaimsSchema(
   contracts: IAggregateSessionLock['contracts'],
 ) {
   return SessionIdentityClaimsSchema.check(
-    Schema.makeFilter(({ identity, identityBindings, claims, projection }) => {
+    Schema.makeFilter(({ identity, identityBindings, projection }) => {
       for (const key of Object.keys(projection)) {
-        const value = Object.hasOwn(identity, key)
-          ? identity[key]
-          : claims[key];
+        const value = identity[key];
         if (projection[key] !== value) return false;
       }
       for (const name of Object.keys(identityBindings)) {
@@ -83,6 +74,24 @@ export function sessionIdentityClaimsSchema(
         }
       }
       return true;
+    }),
+  );
+}
+
+export function aggregateSessionClaims<I extends IIdentityShape>(
+  shape: I,
+  bindings: typeof IdentityBindingsSchema.Type,
+) {
+  return Schema.Struct({
+    ...SessionIdentityClaimsSchema.fields,
+    identity: makeShapeCodecs(shape).portableCompleteCodec,
+  }).check(
+    Schema.makeFilter(({ identity, identityBindings, projection }) => {
+      if (!isEqual(identityBindings, bindings)) return false;
+      const values: Readonly<Record<string, unknown>> = identity;
+      return Object.keys(projection).every(
+        key => projection[key] === values[key],
+      );
     }),
   );
 }

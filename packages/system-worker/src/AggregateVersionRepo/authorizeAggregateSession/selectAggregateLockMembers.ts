@@ -34,11 +34,12 @@ export const selectAggregateLockMembers = Effect.fn(
         reason,
       },
     });
+  const exposedModels = actor.session?.exposedModels ?? {};
   const models = yield* Effect.all(
     mapValues(lock.models, (requested, modelName) =>
       Effect.gen(function* () {
-        const model = Object.hasOwn(actor.exposedModels, modelName)
-          ? actor.exposedModels[modelName]
+        const model = Object.hasOwn(exposedModels, modelName)
+          ? exposedModels[modelName]
           : undefined;
         if (model === undefined || model.version !== requested.version) {
           return yield* unsupported(

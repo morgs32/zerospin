@@ -57,7 +57,11 @@ export const sendMessageV1 = makeContract({
   }) {
     const { messageId, body, attachments } = payload;
     const senderUserId =
-      kind === 'system' ? payload.senderUserId : claims?.userId;
+      kind === 'system'
+        ? payload.senderUserId
+        : Schema.is(Schema.Struct({ userId: Schema.String }))(claims?.identity)
+          ? claims.identity.userId
+          : undefined;
     if (typeof senderUserId !== 'string' || !senderUserId) {
       return yield* failures.senderNotMember.make({
         message: 'A verified sender is required.',

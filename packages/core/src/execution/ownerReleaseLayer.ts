@@ -72,10 +72,6 @@ type IActorGuardRequirements<ACTOR> = ACTOR extends {
     }[keyof GUARDS]
   : never;
 
-export type IAggregateGuardRequirements<GUARDS> = {
-  [N in keyof GUARDS]-?: IActorGuardRequirements<{ guards: GUARDS[N] }>;
-}[keyof GUARDS];
-
 export type IOwnerActorRequirements<
   ACTORS extends Readonly<
     Record<
@@ -90,7 +86,10 @@ export type IOwnerActorRequirements<
   [K in keyof ACTORS]-?:
     | IRequiredOwnerServices<NonNullable<ACTORS[K]['__authorizeRequirements']>>
     | IActorGuardRequirements<ACTORS[K]>
-    | IOwnerContractRequirements<ACTORS[K]['contracts']>;
+    | IOwnerContractRequirements<ACTORS[K]['contracts']>
+    | (ACTORS[K] extends { deprecated: { contracts: infer C } }
+        ? IOwnerContractRequirements<C>
+        : never);
 }[keyof ACTORS];
 
 export type IOwnerReleaseLayerProps<REQUIREMENTS> = [REQUIREMENTS] extends [

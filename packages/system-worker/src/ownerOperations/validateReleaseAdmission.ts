@@ -71,7 +71,11 @@ export const validateNativeAggregateAdmission = Effect.fn(
   const payload = yield* validateSubmittedPayload(contract, command.payload);
   if (command.kind === 'actor') {
     const actor = release?.actors[command.actorName];
-    if (actor?.version !== command.actorVersion) {
+    if (
+      actor?.version !== command.actorVersion ||
+      !actor.claimsSchema ||
+      !actor.session
+    ) {
       return yield* makeZerospinError('aggregate-chain-command-invalid');
     }
     const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
@@ -114,7 +118,11 @@ export const validateNativeServiceAdmission = Effect.fn(
   yield* checkAdmission({ command, contract });
   if (command.kind === 'actor' && contract !== undefined) {
     const actor = release?.actors[command.actorName];
-    if (actor?.version !== command.actorVersion) {
+    if (
+      actor?.version !== command.actorVersion ||
+      !actor.claimsSchema ||
+      !actor.session
+    ) {
       return yield* makeZerospinError('admission-contract-not-found');
     }
     const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(

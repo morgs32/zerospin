@@ -3,14 +3,16 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { membershipV1 } from './membershipV1.ts';
-import { setAccessV1 } from './setAccessV1.ts';
+import { organizationSystemActorV1 } from './organizationSystemActorV1.ts';
 
 export const organizationV1 = makeAggregate({
   definition: { name: 'organization' },
   version: 1,
   models: { membership: membershipV1 },
-  actors: {},
-  system: { setAccess: setAccessV1 },
+  actors: {
+    system: organizationSystemActorV1,
+  },
+
   api: {
     canAccessMailbox: {
       input: Schema.Struct({

@@ -171,22 +171,39 @@ const sendDigestV1 = {
 const mentorV1 = {
   name: 'mentor',
   version: 1,
-  authentication: { credentialsJsonSchema: {}, claimsJsonSchema: {} },
-  exposedModels: {
-    roster: { ...rosterV1, propertiesShape: { displayName: textProperty } },
+  authentication: {
+    identity: { userId: textProperty },
+    credentialsJsonSchema: {},
+    claimsJsonSchema: {},
+  },
+  identityBindings: {},
+  guards: [],
+  deprecated: { contracts: {} },
+  models: { roster: 1 },
+  session: {
+    initialize: false,
+    exposedModels: {
+      roster: { ...rosterV1, propertiesShape: { displayName: textProperty } },
+    },
   },
   contracts: {},
-  selections: {},
+  selections: {
+    roster: { modelName: 'roster', definition: { config: ['record', {}] } },
+  },
 } satisfies IStoryActor;
 const mentorV2 = {
   ...mentorV1,
   version: 2,
-  exposedModels: {
-    roster: {
-      ...rosterV2,
-      propertiesShape: { displayName: textProperty, email: textProperty },
+  session: {
+    initialize: false,
+    exposedModels: {
+      roster: {
+        ...rosterV2,
+        propertiesShape: { displayName: textProperty, email: textProperty },
+      },
     },
   },
+  models: { roster: 2 },
   contracts: { updateRoster: 2 },
 } satisfies IStoryActor;
 const administratorV1 = {
@@ -215,7 +232,6 @@ const organizationReleaseV2 = {
   models: { roster: 2, audit: 1 },
   actors: { mentor: 2 },
   contracts: { updateRoster: 2, sendDigest: 1 },
-  system: {},
   external: {},
 } satisfies ISystemSpec['aggregates'][string]['releases'][number];
 
@@ -231,7 +247,6 @@ export const filteringSystemSpec = {
           models: { roster: 1, audit: 1, digest: 1 },
           actors: { mentor: 1, administrator: 1 },
           contracts: { updateRoster: 1, sendDigest: 1 },
-          system: {},
           external: {},
         },
         2: organizationReleaseV2,

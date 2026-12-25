@@ -4,10 +4,12 @@ import * as Schema from 'effect/Schema';
 
 import { createUserV1 } from './createUserV1';
 import { updateUsernameV1 } from './updateUsernameV1';
+import { userIdentity } from './userIdentity';
 import { userV1 } from './userV1';
 
 export const usernameStorySessionDefinition =
   makeAggregateSessionDefinition<ISystem>()({
+    identity: userIdentity,
     systemName: 'standalone',
     aggregateName: 'user',
     aggregateVersion: 1,

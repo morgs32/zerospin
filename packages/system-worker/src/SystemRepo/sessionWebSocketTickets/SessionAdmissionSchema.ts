@@ -28,6 +28,14 @@ export const AggregateSessionClaimsSchema = Schema.Union([
   SessionIdentityClaimsSchema,
 ]);
 
+export const ServiceSessionClaimsSchema = Schema.Struct({
+  identity: Schema.StructWithRest(serviceActorClaimsSchema, [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+  claims: Schema.Record(Schema.String, Schema.Unknown),
+  expiresAt: Schema.optionalKey(Schema.Finite),
+});
+
 /** One retained admission tuple selects exactly one physical session owner. */
 export const SessionAdmissionSchema = Schema.Union([
   Schema.Struct({
@@ -42,9 +50,7 @@ export const SessionAdmissionSchema = Schema.Union([
     nodeId: Schema.NullOr(Schema.NonEmptyString),
     serviceName: Schema.NonEmptyString,
     serviceVersion: VersionSchema,
-    claims: Schema.StructWithRest(serviceActorClaimsSchema, [
-      Schema.Record(Schema.String, Schema.Unknown),
-    ]),
+    claims: ServiceSessionClaimsSchema,
     serviceSessionLock: Schema.Struct({
       ...ServiceSessionLockSchema.fields,
       sessionName: Schema.NonEmptyString,

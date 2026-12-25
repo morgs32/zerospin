@@ -2,10 +2,12 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { memberIdentity } from './memberIdentity.ts';
 import { verifyClerkSession } from './verifyClerkSession.ts';
 
 const credentialsSchema = Schema.Struct({ token: Schema.NonEmptyString });
 export const authentication = {
+  identity: memberIdentity,
   credentialsSchema,
   authenticate: ({
     aggregateId,
@@ -24,7 +26,7 @@ export const authentication = {
           env,
         );
         if (!userId) throw new Error('Invalid Clerk session');
-        return { aggregateId, userId };
+        return { identity: { userId }, claims: {} };
       },
       catch: () => makeZerospinError('clerk-session-invalid'),
     }),

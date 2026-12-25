@@ -19,6 +19,7 @@ import { sharedWorkerVersion } from '@zerospin/browser/sharedWorkerVersion';
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
@@ -94,6 +95,7 @@ const createCounter = makeContract({
   }),
 });
 export const serviceHostDefinition = makeServiceSessionDefinition({
+  identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'plan234Host',
   serviceName: 'counter',
   serviceVersion: 1,

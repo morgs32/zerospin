@@ -57,7 +57,10 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
     let grant;
     if (command.kind === 'actor') {
       const actorVersion = release.actors[command.actorName];
-      if (actorVersion === command.actorVersion) {
+      if (
+        command.actorName !== 'system' &&
+        actorVersion === command.actorVersion
+      ) {
         grant =
           owner.actorVersions[command.actorName]?.[actorVersion]?.contracts[
             command.commandName
@@ -76,7 +79,13 @@ export const resolveAdmissionGrant = Effect.fn('resolveAdmissionGrant')(
         grant = agent.commandSchedules[command.commandName]?.contractVersion;
       }
     } else {
-      grant = release.system[command.commandName];
+      const systemVersion = release.actors.system;
+      if (systemVersion !== undefined) {
+        grant =
+          owner.actorVersions.system?.[systemVersion]?.contracts[
+            command.commandName
+          ];
+      }
     }
     if (
       grant !== command.contractVersion ||

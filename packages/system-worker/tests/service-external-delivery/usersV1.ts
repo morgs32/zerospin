@@ -4,7 +4,7 @@ import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { createUserV1 } from './createUserV1.ts';
+import { usersSystemActorV1 } from './usersSystemActorV1.ts';
 import { userV1 } from './userV1.ts';
 
 const models = { user: userV1 };
@@ -17,7 +17,9 @@ export const usersV1 = makeService({
   definition: defineService({ name: 'users' }),
   version: 1,
   models,
-  system: { createUser: createUserV1 },
+  actors: {
+    system: usersSystemActorV1,
+  },
   api: {
     findUsername: {
       input: findUsernameInput,

@@ -51,10 +51,16 @@ export const onConnect = Effect.fn('ServiceActorVersionChain.onConnect')(
     )(request.headers.get('x-zerospin-claims'), {
       onExcessProperty: 'error',
     });
+    if (!actor.claimsSchema) {
+      return yield* makeZerospinError('service-session-lock-invalid');
+    }
     yield* Schema.decodeUnknownEffect(actor.claimsSchema)(claims, {
       onExcessProperty: 'error',
     });
-    if (claims.userId !== key.userId) {
+    if (
+      !Schema.is(Schema.Struct({ userId: Schema.String }))(claims.identity) ||
+      claims.identity.userId !== key.userId
+    ) {
       return yield* makeZerospinError('service-session-identity-invalid');
     }
     const issuedNodeId = yield* Schema.decodeUnknownEffect(

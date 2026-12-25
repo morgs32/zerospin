@@ -507,7 +507,8 @@ it.each([
 
 it('rejects a caller-supplied continuation payload', async () => {
   const operation =
-    dispatcherV1.system.dispatchWithContinuation.operations.reserve;
+    dispatcherV1.actors.system.contracts.dispatchWithContinuation.operations
+      .reserve;
   const invalid = Reflect.apply(operation.make, undefined, [
     {
       payload: { reservationId: 'rsv_missing', expiresAt: 1 },

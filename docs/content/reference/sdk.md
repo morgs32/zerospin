@@ -45,17 +45,22 @@ Call each factory directly with one named object. Pass the stable definition to 
 | Export                                        | Inputs                                                                                                                 | Result and failure boundary                                                                                          |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `defineAggregate` / `defineService`           | `{ name }`                                                                                                             | Stable owner definition; invalid declaration input throws                                                            |
-| `makeAggregate`                        | `{ definition, version, models?, actors, contracts?, system?, external?, guards?, layer? }`                  | Exact Aggregate release with declared contracts and invocation grants                                                |
-| `makeService`                          | `{ definition, version, models, actors?, contracts?, system?, external?, layer? }`                             | Exact service release owning its models and explicit invocation grants                                               |
+| `makeAggregate`                        | `{ definition, version, models?, actors, contracts?, external?, layer? }`                  | Exact Aggregate release with declared contracts and invocation grants                                                |
+| `makeService`                          | `{ definition, version, models, actors?, contracts?, external?, layer? }`                             | Exact service release owning its models and explicit invocation grants                                               |
 | `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                             | Stable actor definition                                                                                              |
-| `makeActor` | `{ definition, version, db, models, authentication, selections, contracts, authorize? }` | Use the Actor definition for the chosen family. Aggregate Actors also accept `sessionAccess` and `initialize`. Service Actors accept `guards`. |
-| `upgradeActor` | `{ from, version?, models?, contracts?, selections?, ... }` | Patch maps by name. The default version is the previous version plus one. |
+| `makeIdentity` | A record of required fields | Share these pure fields between contracts, Actors and browser Session definitions. |
+| `makeActor` | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, authorize?, guards?, session? }` | Use the definition for the chosen family. Every Actor except `system` requires authentication. |
+| `upgradeActor` | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, ... }` | Patch maps by name. The default version is the previous version plus one. |
 | `upgradeAggregate` / `upgradeService` | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }` | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
 | `makeGuard`                                   | `{ models, payload: Schema, claims: Schema, failures?, program }`                                                      | Reusable Effect check taking `{ db, payload, claims }`; scopes its read capability to the declared models            |
 
-For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or set it to `null` to remove it. The Actor's `models` become its `exposedModels`. Its query `db` can also contain private models. To expose limited fields, pass the full canonical database alongside the limited declarations. Removing an Actor grant leaves the owner's contract available for replay.
+For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. Adding a command to `deprecated.contracts` withdraws its inherited active grant. An explicit grant in both maps is invalid. The release retains its command inventory for replay.
 
-Authenticate credentials with `authentication.credentialsSchema` and `authenticate`. Both Actor families return verified `userId`. An Aggregate Actor also receives the requested `aggregateId` and returns that same value after checking access. Declare additional fields in `authentication.claimsSchema`. The resolved `actor.claimsSchema` includes all fields. Connected session definitions that use only the built-in fields omit `claimsSchema`. For extra fields, share their declaration with the Actor and extend `aggregateActorClaimsSchema` or `serviceActorClaimsSchema` from `@zerospin/sdk/browser` to decode the complete claims in the browser.
+Register trusted commands on a separately versioned `actors.system` with its own `db`, `selections` and `contracts`. It takes the complete payload and has no authentication, identity, claims, authorization hook or Session.
+
+On authenticated Actors, declare `authentication.identity`, `credentialsSchema`, optional `claimsSchema` and `authenticate`. The result contains `{ identity, claims, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. A protected payload field takes its value from the one identity field with the same reference.
+
+Omit `session` for direct-only grants. Otherwise declare `session.exposedModels` and optional `session.initialize`. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
 
 An Aggregate Actor's optional [`sessionAccess`](/handbook/actors-and-authorization#check-ongoing-aggregate-access)
 requires `check({ db, aggregateId, userId, aggregateApis })` returning
@@ -66,12 +71,12 @@ Declare named Aggregate releases in `aggregateApis`
 on that same object to infer their read methods, inputs and results.
 `upgradeActor` inherits an omitted `sessionAccess`.
 
-Each Actor release has one projection per user within the owning Aggregate instance or Service release. Use Drizzle's `sql.placeholder('userId')` in selections. Aggregate Actors can also bind `sql.placeholder('aggregateId')`. Define a separate Actor for a differently restricted view.
+Selections can bind declared string identity fields with Drizzle placeholders. An Aggregate Actor can also use `sql.placeholder('aggregateId')`. Declare a selection for each shared read and mutation, including private models and deprecated grants. Use `db.findMany(model)` for all rows.
 
 Do not read “selection” as write authorization. Exposing a cart query does not grant permission to mutate any cart ID. See [actors and authorization](/handbook/actors-and-authorization), [the aggregate actor](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts).
 
 Register Agent-only commands in the owner's `contracts` map. Ordinary contracts
-can also be granted through an Actor or `system`. The owner combines these
+can also be granted through an authenticated Actor or `actors.system`. The owner combines these
 declarations with `external` into one execution inventory. Repeated references
 to one canonical object coalesce. A command name must resolve to one contract
 version in that release. Actor grants validate claims. System grants require

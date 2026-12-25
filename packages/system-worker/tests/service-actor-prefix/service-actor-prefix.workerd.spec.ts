@@ -52,6 +52,7 @@ const key = {
 const claims = { userId: 'rsv_selected', role: 'reader' };
 const actor = system.services.reservations.releases[1].actors.capabilityViewer;
 const lock = makeServiceSessionLock({
+  identity: actor.authentication.identity,
   kind: 'service',
   serviceName: key.serviceName,
   serviceVersion: 1,

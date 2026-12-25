@@ -1,10 +1,12 @@
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { callActorRelease } from '../../ownerOperations/callActorRelease.js';
 import { ServiceAccessApi } from '../../ServiceAccessApi/ServiceAccessApi.js';
 import { ServiceAccessApiFailure } from '../../ServiceAccessApi/ServiceAccessApiFailure/ServiceAccessApiFailure.js';
+import { ServiceSessionClaimsSchema } from '../../SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.js';
 import { Initialized } from '../Initialized.js';
 
 import { admitService } from './admitService/admitService.js';
@@ -38,6 +40,9 @@ export const admit = rpcMethod({
       remote: (worker, systemId) =>
         worker.authenticateServiceActor(systemId, props),
     });
+    if (!Schema.is(ServiceSessionClaimsSchema)(claims)) {
+      return yield* makeZerospinError('identity-result-invalid');
+    }
     return {
       serviceName,
       serviceVersion,

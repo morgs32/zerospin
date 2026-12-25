@@ -67,6 +67,8 @@ export const resolveHarnessPrincipal = Effect.fn(
     const actor = store.release.actors[command.actorName];
     if (
       actor === undefined ||
+      !actor.claimsSchema ||
+      !actor.session ||
       actor.version !== command.actorVersion ||
       actor.contracts[command.commandName] !== contract ||
       !isOrdinaryContract(contract)
@@ -119,7 +121,9 @@ export const resolveHarnessPrincipal = Effect.fn(
     }
   } else if (command.kind === 'system') {
     if (
-      (store.release.system[command.commandName] !== contract && !framework) ||
+      (store.release.actors.system?.contracts[command.commandName] !==
+        contract &&
+        !framework) ||
       !isClaimsFreeOrdinaryContract(contract)
     ) {
       return yield* forbidden();
@@ -164,14 +168,17 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
       claims,
     });
     const db =
-      actor === undefined || claims === undefined
+      actor === undefined ||
+      !actor.claimsSchema ||
+      !actor.session ||
+      claims === undefined
         ? makeContractReadDb({ db: tx, models: store.release.models })
         : makeActorContractReadDb({
             db: tx,
             actor,
             identity: {
               ...(actor.kind === 'aggregate' &&
-              actor.authentication.identity &&
+              actor.authentication?.identity &&
               Schema.is(Schema.Record(Schema.String, Schema.String))(
                 claims.projection,
               )
@@ -220,7 +227,10 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
       claims,
     });
     const db =
-      actor === undefined || claims === undefined
+      actor === undefined ||
+      !actor.claimsSchema ||
+      !actor.session ||
+      claims === undefined
         ? makeContractReadDb({ db: tx, models: store.release.models })
         : makeActorContractReadDb({
             db: tx,

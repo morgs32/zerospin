@@ -84,19 +84,30 @@ const request = {
   systemName: 'test',
   sessionName: 'web',
 };
-const lock = { sessionName: request.sessionName, models: {}, contracts: {} };
+const lock = {
+  identity: {},
+  identityBindings: {},
+  sessionName: request.sessionName,
+  models: {},
+  contracts: {},
+};
 const actor = { actorName: 'web', actorVersion: 1 };
 const aggregateRequest = {
   ...request,
   aggregateName: 'mailbox',
   aggregateVersion: 1,
-  lock: { ...lock, origin: { kind: 'actor' as const, ...actor } },
+  lock: {
+    ...lock,
+    aggregateName: 'mailbox',
+    aggregateVersion: 1,
+    origin: { kind: 'actor' as const, ...actor },
+  },
 };
 const serviceRequest = {
   ...request,
   serviceName: 'mailbox',
   serviceVersion: 1,
-  lock: { ...lock, ...actor },
+  lock: { ...lock, serviceName: 'mailbox', serviceVersion: 1, ...actor },
 };
 const claims = { aggregateId: 'mailbox', userId: 'reader' };
 const original = {
@@ -244,7 +255,7 @@ function socketFixture(
     serviceName: 'mailbox',
     serviceVersion: 1,
     apiUrl: remote,
-    lock: { ...aggregateRequest.lock, ...actor },
+    lock: { ...aggregateRequest.lock, ...serviceRequest.lock },
   };
   const authenticate = vi.fn(async () => ({
     identity,

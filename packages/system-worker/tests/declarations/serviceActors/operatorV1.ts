@@ -1,6 +1,8 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
+import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -14,12 +16,16 @@ export const operatorV1 = makeActor({
   definition: defineServiceActor({ name: 'operator' }),
   version: 1,
   db: reservationQueries,
-  models: { reservation },
+  session: { exposedModels: { reservation } },
   authentication: {
+    identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('operator') }),
     claimsSchema: Schema.Struct({ department: Schema.String }),
     authenticate: () =>
-      Effect.succeed({ userId: 'one', department: 'billing' }),
+      Effect.succeed({
+        identity: { userId: 'one' },
+        claims: { department: 'billing' },
+      }),
   },
   contracts: {
     performReservationWork,

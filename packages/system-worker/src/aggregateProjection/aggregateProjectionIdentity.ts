@@ -9,10 +9,18 @@ export const ProjectionValues = Schema.Record(Schema.String, Schema.String);
 
 /** The Aggregate address supplies aggregateId. One remaining field fits the existing subscriber key. */
 export const projectionField = Effect.fn('projectionField')(function* (
-  actor: Pick<IAnyAggregateActorRelease, 'capturedSelections'>,
+  actor: Pick<IAnyAggregateActorRelease, 'capturedSelections' | 'session'>,
 ) {
   let field: string | undefined;
   for (const selection of Object.values(actor.capturedSelections)) {
+    if (
+      !Object.hasOwn(
+        actor.session?.exposedModels ?? {},
+        selection.model.modelName,
+      )
+    ) {
+      continue;
+    }
     for (const binding of selection.query.bindings) {
       if (binding.type !== 'identity' || binding.name === 'aggregateId') {
         continue;

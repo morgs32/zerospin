@@ -4,9 +4,11 @@ import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggreg
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { primitives } from '@zerospin/shapes';
 import { Effect, Schema } from 'effect';
 import { assert, type Equals } from 'tsafe';
 
@@ -59,11 +61,12 @@ export function makeInbox() {
     definition: defineAggregateActor({ name: 'web' }),
     version: 1,
     db: makeQueryDbVersion({ models: {} }),
-    models: {},
+    session: { exposedModels: {} },
     authentication: {
+      identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,
-      authenticate: ({ aggregateId, credentials }) =>
-        Effect.succeed({ aggregateId, userId: credentials }),
+      authenticate: ({ credentials }) =>
+        Effect.succeed({ identity: { userId: credentials }, claims: {} }),
     },
     selections: {},
     contracts: { append },
@@ -91,8 +94,16 @@ export function makeInbox() {
   const mailboxV1 = makeAggregate({
     definition: { name: 'mailbox' },
     version: 1,
-    actors: { web: webV1 },
-    system: { archive },
+    actors: {
+      system: makeActor({
+        definition: defineAggregateActor({ name: 'system' }),
+        version: 1,
+        db: makeQueryDbVersion({ models: {} }),
+        selections: {},
+        contracts: { archive },
+      }),
+      web: webV1,
+    },
   });
   const aggregates = {
     mailbox: { releases: { 1: mailboxV1 } },
@@ -100,6 +111,7 @@ export function makeInbox() {
   };
   const system = makeSystem({ name: 'inbox', aggregates });
   const definition = makeAggregateSessionDefinition<typeof system>()({
+    identity: webV1.authentication.identity,
     systemName: 'inbox',
     ...binding,
     contracts: { append },

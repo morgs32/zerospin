@@ -31,39 +31,33 @@ export function validateDeclarationMetadata(system: ISystem): void {
     actors.add(actor);
     validateActorModels({
       actorName: actor.name,
-      exposedModels: actor.exposedModels,
+      exposedModels: actor.session?.exposedModels ?? {},
       canonicalModels: actor.db.models,
     });
-    mapValues(actor.selections, (_selection, modelName) => {
-      if (!Object.hasOwn(actor.exposedModels, modelName)) {
-        throw new Error(
-          `Actor ${actor.name} selection ${modelName} requires an exposed model`,
-        );
+    mapValues(actor.session?.exposedModels ?? {}, (_model, name) => {
+      if (!Object.hasOwn(actor.selections, name)) {
+        throw new Error(`Actor ${actor.name} requires selection ${name}`);
       }
     });
     mapValues(actor.capturedSelections, selection =>
       assertSelectionQueryModels({ selection, models: actor.db.models }),
     );
+    const contracts = { ...actor.contracts, ...actor.deprecated.contracts };
     validateActorContracts({
       actorName: actor.name,
-      exposedModels: actor.exposedModels,
-      contracts: actor.contracts,
-      claimsSchema:
-        actor.kind === 'aggregate' && actor.authentication.identity
-          ? actor.authentication.claimsSchema
-          : actor.claimsSchema,
-      identityBindings:
-        actor.kind === 'aggregate' ? actor.identityBindings : undefined,
+      exposedModels: actor.db.models,
+      contracts,
+      selections: actor.selections,
+      claimsSchema: actor.authentication?.claimsSchema,
+      identityBindings: actor.identityBindings,
     });
-    if (actor.kind === 'service') {
-      mapValues(actor.guards, (_guard, commandName) => {
-        if (!Object.hasOwn(actor.contracts, commandName)) {
-          throw new Error(
-            `Unknown service actor guard command ${actor.name}.${commandName}`,
-          );
-        }
-      });
-    }
+    mapValues(actor.guards, (_guard, commandName) => {
+      if (!Object.hasOwn(contracts, commandName)) {
+        throw new Error(
+          `Unknown ${actor.kind} actor guard command ${actor.name}.${commandName}`,
+        );
+      }
+    });
   };
 
   const validateRelease = (
@@ -99,10 +93,14 @@ export function validateDeclarationMetadata(system: ISystem): void {
         }
       });
     };
-    validateGrants(release.system, 'System grant', false, false);
     validateGrants(release.external, 'External grant', true, false);
     mapValues(release.actors, (actor, name) =>
-      validateGrants(actor.contracts, `Actor ${name}`, false, true),
+      validateGrants(
+        { ...actor.contracts, ...actor.deprecated.contracts },
+        `Actor ${name}`,
+        false,
+        name !== 'system',
+      ),
     );
     assertValidModels({ models, context });
     validateContractExternalOperations({ contracts, context });
@@ -144,24 +142,6 @@ export function validateDeclarationMetadata(system: ISystem): void {
         }
       });
       validateRelease(release, `Aggregate ${release.name}@${release.version}`);
-      mapValues(release.guards, (guards, actorName) => {
-        const actor = release.actors[actorName];
-        if (actor === undefined) {
-          throw new Error(`Unknown guard actor ${actorName}`);
-        }
-        if (guards === undefined) {
-          throw new Error(
-            `Aggregate guard ${actorName} must declare contract guards`,
-          );
-        }
-        for (const command of Object.keys(guards)) {
-          if (!Object.hasOwn(actor.contracts, command)) {
-            throw new Error(
-              `Unknown aggregate guard command ${actorName}.${command}`,
-            );
-          }
-        }
-      });
     }),
   );
   mapValues(system.services, registry =>

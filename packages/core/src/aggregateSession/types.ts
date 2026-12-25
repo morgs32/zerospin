@@ -21,6 +21,7 @@ import type {
   IResourceDrizzleSchemasFromModels,
   ISqliteDrizzleDb,
 } from '../drizzle/types.ts';
+import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type {
   IAggregateId,
   IAnyModels,
@@ -60,6 +61,7 @@ export type IAggregateSessionDefinition<
   aggregateVersion: AGGREGATE_VERSION;
   actorName: string;
   actorVersion: number;
+  identity: IIdentityShape;
   claimsSchema: CLAIMS;
   sessionName: DEFINITION_NAME;
   contracts: Readonly<CONTRACTS>;
@@ -81,6 +83,7 @@ export type IAnyAggregateSessionDefinition<INITIALIZE_REQUIREMENTS = never> =
     aggregateVersion: number;
     actorName: string;
     actorVersion: number;
+    identity: IIdentityShape;
     claimsSchema: Schema.Struct<
       Readonly<Record<string, Schema.Codec<unknown, unknown>>>
     >;

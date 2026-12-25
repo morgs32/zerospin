@@ -1,10 +1,12 @@
 import { makeService } from '@zerospin/core/service/make/makeService';
 
-import { recordServiceValueV2 } from './recordServiceValueV2.ts';
+import { historySystemActorV2 } from './historySystemActorV2.ts';
 
 export const historyV2 = makeService({
   definition: { name: 'history' },
   version: 2,
   models: {},
-  system: { recordValue: recordServiceValueV2 },
+  actors: {
+    system: historySystemActorV2,
+  },
 });

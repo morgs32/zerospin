@@ -15,6 +15,7 @@ import type {
   ISqliteClient,
   ISqliteDrizzleDb,
 } from '@zerospin/core/drizzle/types';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
@@ -251,6 +252,7 @@ function increment(replay: { evaluations: number; interrupt: boolean }) {
 const aggregateCounter = Effect.gen(function* () {
   const replay = { evaluations: 0, interrupt: false };
   const definition = makeAggregateSessionDefinition<ISystem>()({
+    identity: makeIdentity({ userId: primitives.text() }),
     ...aggregateSession,
     models,
     contracts: {
@@ -276,6 +278,7 @@ const serviceCounter = Effect.gen(function* () {
     payload: {},
   });
   const definition = makeServiceSessionDefinition({
+    identity: makeIdentity({ userId: primitives.text() }),
     ...serviceSession,
     models,
     contracts: { increment: serviceIncrement },
@@ -1009,6 +1012,7 @@ describe('Connected Node replay with partial Actor views', () => {
     }),
   } as const;
   const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
+    identity: makeIdentity({ userId: primitives.text() }),
     ...aggregateSession,
     // An authored System name does not determine the Node's execution mode.
     systemName: 'standalone',
@@ -1021,6 +1025,7 @@ describe('Connected Node replay with partial Actor views', () => {
     },
   });
   const serviceDefinition = makeServiceSessionDefinition({
+    identity: makeIdentity({ userId: primitives.text() }),
     ...serviceSession,
     models: moveModels,
     contracts: {
@@ -1166,6 +1171,7 @@ describe('Node unique label transfers', () => {
       name: 'Aggregate',
       open: openAggregate(
         makeAggregateSessionDefinition<ISystem>()({
+          identity: makeIdentity({ userId: primitives.text() }),
           ...aggregateSession,
           ...labels,
         }),
@@ -1178,7 +1184,11 @@ describe('Node unique label transfers', () => {
     {
       name: 'Service',
       open: openService(
-        makeServiceSessionDefinition({ ...serviceSession, ...labels }),
+        makeServiceSessionDefinition({
+          identity: makeIdentity({ userId: primitives.text() }),
+          ...serviceSession,
+          ...labels,
+        }),
       ),
       initial: { ...labelsBaseline, serviceIndex: 0 },
       first: { ...transfer, serviceIndex: 1 },

@@ -6,11 +6,15 @@ import { createReservationV1 } from '../declarations/contracts/createReservation
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
+import { extendedReservationsSystemActorV1 } from './extendedReservationsSystemActorV1.ts';
+
 export const extendedReservationsV1 = makeService({
   definition: reservationService,
   version: 1,
   models: { reservation: reservationV1 },
-  system: { createReservation: createReservationV1 },
+  actors: {
+    system: extendedReservationsSystemActorV1,
+  },
   extensions: {
     createReservation: makeServiceContractExtension(createReservationV1, {
       models: {},

@@ -111,7 +111,7 @@ export const requireProjectionSessionAccess = Effect.fn(
     sessionName: admission.sessionName,
     sessionAccess:
       actor.sessionAccess !== undefined ||
-      actor.authentication.identity !== undefined,
+      actor.authentication?.identity !== undefined,
   });
 });
 
@@ -136,7 +136,7 @@ export const requireRegisteredSessionAccess = Effect.fn(
     ...session,
     sessionAccess:
       actor.sessionAccess !== undefined ||
-      actor.authentication.identity !== undefined,
+      actor.authentication?.identity !== undefined,
   });
 });
 

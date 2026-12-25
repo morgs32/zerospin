@@ -72,13 +72,16 @@ export type IReleaseModels<
 export type IReleaseContracts<
   FROM extends IRelease,
   ACTORS extends Record<string, IActor>,
-  SYSTEM,
   EXTERNAL,
   CONTRACTS,
 > = IPatched<
   IPatched<
     FROM['contracts'],
-    IGrantedContracts<SYSTEM | EXTERNAL | ACTORS[keyof ACTORS]['contracts']>
+    IGrantedContracts<
+      | EXTERNAL
+      | ACTORS[keyof ACTORS]['contracts']
+      | ACTORS[keyof ACTORS]['deprecated']['contracts']
+    >
   >,
   CONTRACTS
 >;
@@ -91,7 +94,6 @@ const ChangesSchema = Schema.Struct({
   actors: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
   models: Schema.optionalKey(PatchSchema),
-  system: Schema.optionalKey(PatchSchema),
   external: Schema.optionalKey(PatchSchema),
   extensions: Schema.optionalKey(PatchSchema),
   api: Schema.optionalKey(PatchSchema),
@@ -118,18 +120,10 @@ export function upgradeRelease<A extends IActor>(
   changes: unknown,
   actorSchema: Schema.Decoder<A>,
 ) {
-  const {
-    models,
-    actors,
-    contracts,
-    system,
-    external,
-    api,
-    extensions,
-    ...fields
-  } = Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
-    changes,
-  );
+  const { models, actors, contracts, external, api, extensions, ...fields } =
+    Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
+      changes,
+    );
   const decodeActor = Schema.decodeUnknownSync(actorSchema);
   const adopt = Schema.decodeUnknownSync(
     Schema.Struct({
@@ -155,17 +149,14 @@ export function upgradeRelease<A extends IActor>(
     return decodeActor(value);
   });
   const nextActors = patchRecord<IActor>(from.actors, replacements);
-  const nextSystem = patchRecord<unknown>(from.system, system);
   const nextExternal = patchRecord<unknown>(from.external, external);
   const inventory = patchRecord<unknown>(from.contracts, contracts);
   const actorModels: Record<string, unknown> = Object.create(null);
-  const grants = new Set([
-    ...Object.keys(nextSystem),
-    ...Object.keys(nextExternal),
-  ]);
+  const grants = new Set([...Object.keys(nextExternal)]);
   mapValues(nextActors, actor => {
     Object.assign(actorModels, actor.db.models);
     for (const key of Object.keys(actor.contracts)) grants.add(key);
+    for (const key of Object.keys(actor.deprecated.contracts)) grants.add(key);
   });
   for (const key of grants) {
     if (contracts?.[key] === null) {
@@ -182,7 +173,6 @@ export function upgradeRelease<A extends IActor>(
     actors: nextActors,
     contracts: inventory,
     models: patchRecord<unknown>({ ...actorModels, ...from.models }, models),
-    system: nextSystem,
     external: nextExternal,
     api: patchRecord<unknown>(from.api, api),
     extensions: patchRecord<unknown>(from.extensions, extensions),

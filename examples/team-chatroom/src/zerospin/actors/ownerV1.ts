@@ -14,10 +14,10 @@ export const ownerV1 = makeActor({
   version: 1,
   authentication,
   db,
-  models,
+  session: { exposedModels: models },
   contracts: {},
-  authorize: ({ aggregateId, claims }) =>
-    aggregateId === claims.userId
+  authorize: ({ aggregateId, identity }) =>
+    aggregateId === identity.userId
       ? Effect.void
       : Effect.fail(makeZerospinError('user-aggregate-identity-mismatch')),
   selections: { asset: db.findMany(assetV1) },

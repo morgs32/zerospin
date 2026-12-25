@@ -28,7 +28,7 @@ export { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 export { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 export { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 
-export type { IAggregateActorRelease } from '@zerospin/core/aggregateActor/make/constructAggregateActorRelease/constructAggregateActorRelease';
+export type { IActorRelease } from '@zerospin/core/actor/types';
 export type {
   IAggregateActorAuthorization,
   IAggregateActorSessionAccess,
@@ -82,7 +82,6 @@ export { defineService } from '@zerospin/core/service/defineService';
 
 export { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 
-export type { IServiceActorRelease } from '@zerospin/core/serviceActor/make/constructServiceActorRelease';
 export type {
   IAnyServiceActorRelease,
   IServiceActorAuthorization,

@@ -11,12 +11,15 @@ import {
 import { reservationV1 } from '../models/reservationV1.ts';
 
 import { reservationService } from './reservationService.ts';
+import { reservationWorkSystemActorV1 } from './reservationWorkSystemActorV1.ts';
 
 export const reservationWorkV1 = makeService({
   definition: reservationService,
   version: 1,
   models: { reservation: reservationV1 },
-  actors: {},
+  actors: {
+    system: reservationWorkSystemActorV1,
+  },
   extensions: {
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
@@ -49,7 +52,7 @@ export const reservationWorkV1 = makeService({
       },
     ),
   },
-  system: { performReservationWork: performReservationWorkV1 },
+
   contracts: { recordReservationObservation },
   external: { recordReservationWork: recordReservationWorkV1 },
 });

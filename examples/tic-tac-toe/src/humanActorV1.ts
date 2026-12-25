@@ -7,8 +7,10 @@ import * as Effect from 'effect/Effect';
 
 import { createGame } from './contracts/createGameV1';
 import { playX } from './contracts/playXV1';
-import { credentialsSchema, game, gameClaimsSchema } from './gameV1';
+import { claimsSchema, credentialsSchema, game } from './gameV1';
 import { authenticateGameGuest } from './guestClaims';
+import { isValidMove } from './isValidMove';
+import { playerIdentity } from './playerIdentity';
 
 const db = makeQueryDbVersion({ models: { game } });
 // The verified Aggregate address is <guest UUID>.<game UUID>.
@@ -17,28 +19,47 @@ export const aggregateGameId = sql<string>`'gam_' || substr(${sql.placeholder('a
 export const human = makeActor({
   definition: defineAggregateActor({ name: 'human' }),
   authentication: {
+    identity: playerIdentity,
     credentialsSchema,
-    claimsSchema: gameClaimsSchema,
+    claimsSchema,
     authenticate: ({ aggregateId, credentials }) =>
       Effect.tryPromise({
         try: async () => {
           const { env } = await import('cloudflare:workers');
-          return authenticateGameGuest(
+          const { userId, instanceId } = await authenticateGameGuest(
             credentials.token,
             JSON.parse(env.EXAMPLE_VERIFICATION_JWK),
             aggregateId,
           );
+          return {
+            identity: { userId },
+            claims: { userId, aggregateId, instanceId },
+          };
         },
         catch: () => makeZerospinError('game-guest-unauthorized'),
       }),
   },
   version: 1,
   db,
-  models: db.models,
+  session: { exposedModels: db.models },
   selections: {
     game: db.findMany(game, {
       where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },
     }),
+  },
+  guards: {
+    playX: ({ db, payload, claims }) =>
+      Effect.gen(function* () {
+        const current = yield* db.findFirst(game, {
+          where: { id: { eq: payload.id } },
+        });
+        if (
+          claims.instanceId !== payload.id ||
+          !isValidMove(current?.board, payload, 'X')
+        ) {
+          return yield* makeZerospinError('invalid-move');
+        }
+      }),
   },
   contracts: { createGame, playX },
 });

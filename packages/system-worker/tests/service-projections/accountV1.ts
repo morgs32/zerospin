@@ -8,6 +8,6 @@ export const accountV1 = makeAggregate({
   version: 1,
   models: {},
   actors: { viewer: viewerV1 },
-  system: {},
+
   external: {},
 });

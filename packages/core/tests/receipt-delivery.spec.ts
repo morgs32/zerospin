@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineAggregateExternalContract } from '@zerospin/core/contracts/defineAggregateExternalContract';
@@ -13,10 +14,12 @@ import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperat
 import { assembleOwnerContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { makeOwnerReleaseLayerProvider } from '@zerospin/core/execution/provideReleaseLayer';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { applyInverseOperationTx } from '@zerospin/core/models/applyInverseOperationTx';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { evaluateServiceSessionCommandTx } from '@zerospin/core/serviceSession/evaluateServiceSessionCommandTx';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
@@ -34,7 +37,7 @@ import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSyst
 import { makeHarnessAgents } from '@zerospin/core/testing/systemHarness/reconcileHarnessAgents';
 import { runHarnessExternal } from '@zerospin/core/testing/systemHarness/runHarnessExternal';
 import { makeZerospinError } from '@zerospin/error';
-import { CuidFactory, primitives } from '@zerospin/shapes';
+import { CuidFactory, encodeShape, primitives } from '@zerospin/shapes';
 import { Context, Effect, Exit, Layer, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -189,21 +192,22 @@ describe('Receipt delivery', () => {
     expect(release.contracts.requestReceipt).toBe(requestReceiptV1);
     expect(release.contracts.sendExternalReceipt).toBe(sendExternalReceiptV1);
     const portable = spec.services.receipts!.releases[1]!;
-    expect(portable.system).toEqual({ requestReceipt: 1 });
+    expect(spec.services.receipts!.actorVersions.system![1]!.contracts).toEqual(
+      { requestReceipt: 1 },
+    );
     expect(portable.external).toEqual({ sendExternalReceipt: 1 });
   });
 
   it('requires the portable System grant registry', () => {
     const invalid = structuredClone(spec);
-    Reflect.deleteProperty(invalid.services.receipts!.releases[1]!, 'system');
-    expect(() => decode(invalid)).toThrow('["system"]');
+    Reflect.deleteProperty(invalid.services.receipts!.actorVersions, 'system');
+    expect(() => decode(invalid)).toThrow(/system/);
   });
 
-  const systemKind =
-    'System grant contract has incompatible external or claims metadata';
+  const systemKind = 'Invalid Actor contract version';
   const externalKind =
     'External grant contract has incompatible external or claims metadata';
-  const bound = 'System grant contract must match its release binding';
+  const bound = 'Invalid Actor contract version';
   const indirect =
     'Continuation contracts cannot have direct invocation grants';
   const required = 'External operation must match the owner external grant';
@@ -225,7 +229,13 @@ describe('Receipt delivery', () => {
     'refuses portable metadata with %s',
     (_issue, changed, message) => {
       const invalid = structuredClone(spec);
-      Object.assign(invalid.services.receipts!.releases[1]!, changed);
+      if ('system' in changed) {
+        Object.assign(invalid.services.receipts!.actorVersions.system![1]!, {
+          contracts: changed.system,
+        });
+      } else {
+        Object.assign(invalid.services.receipts!.releases[1]!, changed);
+      }
       expect(() => decode(invalid)).toThrow(message);
     },
   );
@@ -255,7 +265,15 @@ describe('Service contract evaluation', () => {
         definition: receiptsService,
         version: 1,
         models: {},
-        system: { readNative: contract },
+        actors: {
+          system: makeActor({
+            definition: defineServiceActor({ name: 'system' }),
+            version: 1,
+            db: makeQueryDbVersion({ models: {} }),
+            selections: {},
+            contracts: { readNative: contract },
+          }),
+        },
       });
       const system = makeSystem({
         ...receiptsSystem,
@@ -424,6 +442,7 @@ describe('Optimistic receipt operations', () => {
         aggregateVersion: 1,
       } as const;
       const definition = makeAggregateSessionDefinition<ISystem>()({
+        identity: makeIdentity({ userId: primitives.text() }),
         ...session,
         ...aggregate,
         claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
@@ -431,6 +450,9 @@ describe('Optimistic receipt operations', () => {
       });
       expect(makeAggregateSessionLock(definition)).toEqual({
         ...lock,
+        ...aggregate,
+        identity: encodeShape(definition.identity),
+        identityBindings: {},
         origin: { kind: 'actor', ...actor },
         contracts: {
           mixedReceipt: { commandName: 'mixedReceipt', version: 1 },
@@ -484,6 +506,7 @@ describe('Optimistic receipt operations', () => {
   );
 
   const definition = makeServiceSessionDefinition({
+    identity: makeIdentity({ userId: primitives.text() }),
     ...session,
     ...address,
     claimsSchema: Schema.Struct({}),
@@ -500,6 +523,9 @@ describe('Optimistic receipt operations', () => {
         );
         expect(makeServiceSessionLock(definition)).toEqual({
           ...lock,
+          ...address,
+          identity: encodeShape(definition.identity),
+          identityBindings: {},
           ...actor,
           contracts: {
             requestReceipt: { commandName: 'requestReceipt', version: 1 },
@@ -620,7 +646,19 @@ describe('Exact command destination registration', () => {
     operations: { child: operation },
   });
   const contracts = { child, source };
-  const props = { version: 1, models: {}, system: contracts } as const;
+  const props = {
+    version: 1,
+    models: {},
+    actors: {
+      system: makeActor({
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db: makeQueryDbVersion({ models: {} }),
+        selections: {},
+        contracts,
+      }),
+    },
+  } as const;
   const other = makeContract({
     definition: defineServiceContract('child'),
     version: 1,
@@ -633,7 +671,7 @@ describe('Exact command destination registration', () => {
     const release = makeService({ definition: owner, ...props, contracts });
     const coalesced = assembleOwnerContracts({
       ...release,
-      actors: { selected: { contracts } },
+      actors: { selected: { contracts, deprecated: { contracts: {} } } },
       declaredContracts: release.contracts,
     });
     expect(Object.keys(coalesced)).toEqual(['child', 'source']);
@@ -643,7 +681,18 @@ describe('Exact command destination registration', () => {
     expect(() => makeSystem({ ...receiptsSystem, services })).not.toThrow();
   });
 
-  const lookalike = { ...props, system: { source, child: other } };
+  const lookalike = {
+    ...props,
+    actors: {
+      system: makeActor({
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db: makeQueryDbVersion({ models: {} }),
+        selections: {},
+        contracts: { source, child: other },
+      }),
+    },
+  };
   const conflict = { ...props, contracts: { child: other } };
   it.each([
     [
@@ -902,7 +951,7 @@ describe('Receipt continuations', () => {
           definition: receiptsService,
           version: 1,
           models,
-          system: release.system,
+          actors: { system: release.actors.system },
           contracts: { recordReceiptDelivery },
           external: { sendExternalReceipt: request },
         });

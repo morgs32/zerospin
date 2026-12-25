@@ -1,45 +1,53 @@
 import type { IFrameworkError, IScopedError } from '@zerospin/error';
+import type { IInferDecodedRow } from '@zerospin/shapes';
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
+import type { IAddress } from '../actor/types.ts';
 import { assertInheritedActorClaims } from '../identity/actorClaimsSchema.ts';
+import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 import type { IAnyModels, IInferCommandPayload } from '../models/types.ts';
 
 import type { IFailureType } from './failures.ts';
 import type { IContractReadDb } from './make/makeContractReadDb.ts';
-import type {
-  IAggregateSessionSubmissionInput,
-  IAnyContracts,
-  IDecodedAggregateCommand,
-  IDecodedServiceCommand,
-  IServiceSessionSubmissionInput,
-} from './types.ts';
+import type { IAnyContracts } from './types.ts';
 
 export type IOwnerGuards<
   CONTRACTS extends IAnyContracts,
   MODELS extends IAnyModels,
   CLAIMS,
-  SCOPE extends IScopedError['scope'],
-  REQUIREMENTS = never,
+  K extends 'aggregate' | 'service',
+  NAME extends string,
+  IDENTITY extends IIdentityShape,
+  ACCESS,
 > = {
-  readonly [K in keyof CONTRACTS]?: (props: {
-    db: IContractReadDb<MODELS>;
-    command: SCOPE extends 'aggregate'
-      ? IDecodedAggregateCommand | IAggregateSessionSubmissionInput
-      : IDecodedServiceCommand | IServiceSessionSubmissionInput;
-    payload: IInferCommandPayload<CONTRACTS[K]['payload']>;
-    claims: CLAIMS;
-    failures: CONTRACTS[K]['failures'];
-  }) => Effect.Effect<
+  readonly [COMMAND in keyof CONTRACTS]?: (
+    props: IAddress<K> & {
+      db: IContractReadDb<MODELS>;
+      payload: IInferCommandPayload<CONTRACTS[COMMAND]['payload']>;
+      failures: CONTRACTS[COMMAND]['failures'];
+    } & (NAME extends 'system'
+        ? {}
+        : {
+            identity: IInferDecodedRow<IDENTITY>;
+            claims: CLAIMS;
+          } & (ACCESS extends void
+            ? {}
+            : {
+                access: {
+                  readonly [F in keyof ACCESS]: Effect.Effect<ACCESS[F]>;
+                };
+              })),
+  ) => Effect.Effect<
     void,
     | IFrameworkError
     | Extract<
-        IFailureType<CONTRACTS[K]['failures']>,
-        { readonly scope: SCOPE }
+        IFailureType<CONTRACTS[COMMAND]['failures']>,
+        { readonly scope: K extends 'aggregate' ? 'aggregate' : 'actor' }
       >,
-    REQUIREMENTS
+    unknown
   >;
 };
 
@@ -59,7 +67,8 @@ export const OwnerGuardsSchema = Schema.Record(
 type IGuardActor = {
   readonly name: string;
   readonly contracts: IAnyContracts;
-  readonly claimsSchema: IClaimsSchema;
+  readonly claimsSchema?: IClaimsSchema;
+  readonly deprecated: { contracts: IAnyContracts };
 };
 
 /** Guards can still use every field, failure and claim they were authored against. */
@@ -71,13 +80,18 @@ export function assertInheritedGuardInputs(
 ) {
   mapValues(guards, (guard, command) => {
     if (!guard || updated[command] !== guard) return;
-    const before = previous.contracts[command];
-    const after = next.contracts[command];
+    const before =
+      previous.contracts[command] ?? previous.deprecated.contracts[command];
+    const after = next.contracts[command] ?? next.deprecated.contracts[command];
     const context = `Inherited guard ${previous.name}.${command}`;
     if (!before || !after) {
       throw new Error(`${context} requires its original grant`);
     }
-    if (previous.claimsSchema !== next.claimsSchema) {
+    if (
+      previous.claimsSchema &&
+      next.claimsSchema &&
+      previous.claimsSchema !== next.claimsSchema
+    ) {
       assertInheritedActorClaims(previous.claimsSchema, next.claimsSchema);
     }
     if (before === after) return;

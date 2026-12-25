@@ -9,27 +9,14 @@ import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
 
 import type { IActorSpec } from './ReleaseSpecSchemas.ts';
 
-type IActorSpecDeclaration = Pick<
-  IAnyAggregateActorRelease | IAnyServiceActorRelease,
-  | 'name'
-  | 'version'
-  | 'contracts'
-  | 'exposedModels'
-  | 'claimsSchema'
-  | 'authentication'
-  | 'capturedSelections'
-> &
-  Pick<IAnyAggregateActorRelease, 'sessionAccess' | 'identityBindings'>;
-
-export function makeActorSpec(actor: IActorSpecDeclaration): IActorSpec {
-  const identity =
-    'identity' in actor.authentication
-      ? actor.authentication.identity
-      : undefined;
+export function makeActorSpec(
+  actor: IAnyAggregateActorRelease | IAnyServiceActorRelease,
+): IActorSpec {
+  const { authentication, session } = actor;
   return {
     name: actor.name,
     version: actor.version,
-    ...(actor.sessionAccess
+    ...('sessionAccess' in actor && actor.sessionAccess
       ? {
           sessionAccess: {
             aggregateApis: projectSortedRecord(
@@ -45,18 +32,40 @@ export function makeActorSpec(actor: IActorSpecDeclaration): IActorSpec {
     ...(actor.identityBindings
       ? { identityBindings: actor.identityBindings }
       : {}),
+    deprecated: {
+      contracts: projectSortedRecord(
+        actor.deprecated.contracts,
+        (contract: IContractRelease) => contract.version,
+      ),
+    },
+    models: projectSortedRecord(actor.db.models, model => model.version),
+    guards: Object.keys(actor.guards).sort(),
     contracts: projectSortedRecord(
       actor.contracts,
       (contract: IContractRelease) => contract.version,
     ),
-    exposedModels: projectSortedRecord(actor.exposedModels, projectModelSpec),
-    authentication: {
-      ...(identity ? { identity: encodeShape(identity) } : {}),
-      credentialsJsonSchema: Schema.toJsonSchemaDocument(
-        actor.authentication.credentialsSchema,
-      ),
-      claimsJsonSchema: Schema.toJsonSchemaDocument(actor.claimsSchema),
-    },
+    ...(session
+      ? {
+          session: {
+            exposedModels: projectSortedRecord(
+              session.exposedModels,
+              projectModelSpec,
+            ),
+            initialize: session.initialize !== undefined,
+          },
+        }
+      : {}),
+    ...(authentication && actor.claimsSchema
+      ? {
+          authentication: {
+            identity: encodeShape(authentication.identity),
+            credentialsJsonSchema: Schema.toJsonSchemaDocument(
+              authentication.credentialsSchema,
+            ),
+            claimsJsonSchema: Schema.toJsonSchemaDocument(actor.claimsSchema),
+          },
+        }
+      : {}),
     selections: projectSortedRecord(actor.capturedSelections, selection => ({
       modelName: selection.model.modelName,
       definition: selection.definition,

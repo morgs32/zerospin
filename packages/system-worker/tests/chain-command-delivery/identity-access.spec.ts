@@ -15,7 +15,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeZerospinError } from '@zerospin/error';
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { makeSessionAccessCheck } from '@zerospin/owner-release-worker/AggregateVersionRepo/makeSessionAccessCheck';
-import { primitives } from '@zerospin/shapes';
+import { encodeShape, primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
@@ -43,7 +43,7 @@ const moderator = makeActor({
   definition: defineAggregateActor({ name: 'moderator' }),
   version: 1,
   db: viewerV1.db,
-  models: {},
+  session: { exposedModels: {}, initialize },
   selections: {},
   contracts: {},
   authentication: {
@@ -68,7 +68,7 @@ const moderator = makeActor({
         expiresAt: 5000,
       }),
   },
-  initialize,
+
   authorize: Effect.fn('moderator.authorize')(function* (props) {
     const { identity, claims } = props;
     yield* completeAuthorizationRead();
@@ -139,6 +139,10 @@ it.effect(
         db,
         sessionName: subject.sessionName,
         aggregateSessionLock: {
+          aggregateName: account.name,
+          aggregateVersion: 1,
+          identity: encodeShape(moderator.authentication.identity),
+          identityBindings: {},
           sessionName: subject.sessionName,
           origin: {
             kind: 'actor' as const,

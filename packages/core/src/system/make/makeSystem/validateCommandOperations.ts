@@ -22,7 +22,8 @@ export function validateCommandOperations(system: ISystem): void {
           ? system.aggregates
           : system.services
       )[owner.name]?.releases[destination.version];
-      const destinationContract = registered?.system[contract.commandName];
+      const destinationContract =
+        registered?.actors.system?.contracts[contract.commandName];
       if (
         registered?.definition !== owner ||
         destinationContract === undefined ||

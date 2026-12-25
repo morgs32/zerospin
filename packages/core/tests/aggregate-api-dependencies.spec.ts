@@ -48,7 +48,13 @@ describe('Aggregate Actor access', () => {
   });
 
   const aggregateId = 'box';
-  const bob = { aggregateId, userId: 'bob' };
+  const bob = {
+    aggregateId,
+    identity: { userId: 'bob' },
+    claims: {},
+    identityBindings: {},
+    projection: {},
+  };
   it.effect.each([
     { userId: 'local', expected: [] },
     { userId: 'bob', expected: ['box', 'bob'] },
@@ -56,7 +62,7 @@ describe('Aggregate Actor access', () => {
     Effect.gen(function* () {
       const { system, definition, reads } = makeInbox();
       const harness = yield* makeSystemHarness({ system });
-      const claims = { aggregateId, userId };
+      const claims = { ...bob, identity: { userId } };
       yield* harness.openAggregateSession({ definition, aggregateId, claims });
       expect(reads).toEqual(expected);
     }),
@@ -86,13 +92,13 @@ describe('Aggregate Actor access', () => {
     },
     {
       field: 'denial',
-      claims: { ...bob, userId: 'carol' },
+      claims: { ...bob, identity: { userId: 'carol' } },
       code: 'session-access-revoked',
       expected: ['box', 'carol'],
     },
     {
       field: 'spoofed denial',
-      claims: { ...bob, userId: 'offline' },
+      claims: { ...bob, identity: { userId: 'offline' } },
       code: 'session-access-unavailable',
       expected: ['box', 'offline'],
     },

@@ -54,7 +54,15 @@ export const captureServiceSnapshot = Effect.fn(
     sessionName: request.sessionName,
     serviceSessionLock: request.serviceSessionLock,
   });
-  if (request.claims.userId !== key.userId) {
+  if (
+    !Schema.is(Schema.Struct({ userId: Schema.String }))(
+      request.claims.identity,
+    ) ||
+    request.claims.identity.userId !== key.userId
+  ) {
+    return yield* makeZerospinError('projection-state-identity-mismatch');
+  }
+  if (!admitted.actor.claimsSchema) {
     return yield* makeZerospinError('projection-state-identity-mismatch');
   }
   yield* Schema.decodeUnknownEffect(admitted.actor.claimsSchema)(

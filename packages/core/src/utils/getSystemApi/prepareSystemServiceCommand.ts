@@ -10,16 +10,20 @@ import type { IAnyServiceRelease } from '../../service/types.ts';
 
 export type ISystemServiceCommandInput<
   RELEASE extends IAnyServiceRelease,
-  NAME extends keyof RELEASE['system'] & string,
+  NAME extends keyof RELEASE['actors']['system']['contracts'] & string,
 > = {
   contractName: NAME;
-  payload: NoInfer<IInferPayloadInput<RELEASE['system'][NAME]['payload']>>;
+  payload: NoInfer<
+    IInferPayloadInput<
+      RELEASE['actors']['system']['contracts'][NAME]['payload']
+    >
+  >;
 };
 
 /** Freeze immutable invocation input; each execution admits a new command. */
 export function prepareSystemServiceCommand<
   RELEASE extends IAnyServiceRelease,
-  NAME extends keyof RELEASE['system'] & string,
+  NAME extends keyof RELEASE['actors']['system']['contracts'] & string,
 >(release: RELEASE, input: ISystemServiceCommandInput<RELEASE, NAME>) {
   return Effect.runSyncExit(
     Effect.gen(function* () {
@@ -34,9 +38,12 @@ export function prepareSystemServiceCommand<
           prefix: 'Invalid administrative command input',
         }),
       );
-      const contract = release.system[submitted.contractName];
+      const contract = release.actors.system?.contracts[submitted.contractName];
       if (
-        !Object.hasOwn(release.system, submitted.contractName) ||
+        !Object.hasOwn(
+          release.actors.system?.contracts ?? {},
+          submitted.contractName,
+        ) ||
         contract === undefined ||
         contract.external !== undefined ||
         contract.agentResource !== undefined ||

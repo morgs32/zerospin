@@ -1,12 +1,15 @@
 import { makeZerospinError } from '@zerospin/error';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
+import type { IAggregateApiRead } from '../contracts/aggregateApiDependencies.ts';
 import { makeContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import type { IDb } from '../drizzle/types.ts';
 import { provideReleaseLayer } from '../execution/provideReleaseLayer.ts';
 
+import { checkAggregateSessionAccess } from './checkAggregateSessionAccess.ts';
 import { SessionAccessDenied } from './SessionAccessDenied.ts';
 import type { IAnyAggregateActorRelease } from './types.ts';
 
@@ -16,7 +19,10 @@ export const authorizeIdentityActor = Effect.fn('authorizeIdentityActor')(
     aggregateRelease: IAnyAggregateRelease;
     actor: IAnyAggregateActorRelease;
     aggregateId: string;
-    sessionName: string;
+    readAggregateApi: IAggregateApiRead;
+    checkAccess?: (
+      userId: string,
+    ) => ReturnType<typeof checkAggregateSessionAccess>;
     db: IDb;
     facts: Readonly<Record<string, unknown>>;
     provideLayer?: typeof provideReleaseLayer;
@@ -25,26 +31,23 @@ export const authorizeIdentityActor = Effect.fn('authorizeIdentityActor')(
       aggregateRelease,
       actor,
       aggregateId,
-      sessionName,
+      readAggregateApi,
       db,
       facts,
       provideLayer = provideReleaseLayer,
     } = props;
-    return yield* Effect.suspend(() =>
-      actor.authorize({
+    const { authorize } = actor;
+    if (!authorize) return yield* makeZerospinError('admission-policy-invalid');
+    const allowed = yield* Effect.suspend(() =>
+      authorize({
         aggregateId,
-        sessionName,
-        db: makeContractReadDb({ db, models: aggregateRelease.models }),
+        db: makeContractReadDb({ db, models: actor.db.models }),
         identity: facts.identity,
         claims: facts.claims,
       }),
     ).pipe(
       program => provideLayer(aggregateRelease, program),
-      Effect.flatMap(result =>
-        result === undefined
-          ? Effect.succeed(true)
-          : Effect.fail(makeZerospinError('session-access-unavailable')),
-      ),
+      Effect.as(true),
       Effect.catchCause(cause => {
         const reason = cause.reasons[0];
         if (
@@ -63,5 +66,20 @@ export const authorizeIdentityActor = Effect.fn('authorizeIdentityActor')(
         );
       }),
     );
+    if (!allowed || !actor.sessionAccess) return allowed;
+    const identity = facts.identity;
+    if (
+      !Schema.is(Schema.Struct({ userId: Schema.NonEmptyString }))(identity)
+    ) {
+      return yield* makeZerospinError('session-access-subject-invalid');
+    }
+    if (props.checkAccess) return yield* props.checkAccess(identity.userId);
+    return yield* checkAggregateSessionAccess({
+      sessionAccess: actor.sessionAccess,
+      aggregateId,
+      userId: identity.userId,
+      db: makeContractReadDb({ db, models: actor.db.models }),
+      readAggregateApi,
+    });
   },
 );

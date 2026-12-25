@@ -1,4 +1,5 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import {
@@ -19,7 +20,7 @@ import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
-import { primitives } from '@zerospin/shapes';
+import { encodeShape, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -1828,8 +1829,18 @@ const viewer = {
   aggregateName: 'account',
   aggregateVersion: 1,
   nodeId: null,
-  claims: { aggregateId: 'acc_ticket', userId: 'one' },
+  claims: {
+    aggregateId: 'acc_ticket',
+    identity: { userId: 'one' },
+    claims: {},
+    projection: {},
+    identityBindings: {},
+  },
   aggregateSessionLock: {
+    aggregateName: 'account',
+    aggregateVersion: 1,
+    identity: encodeShape(makeIdentity({ userId: primitives.text() })),
+    identityBindings: {},
     sessionName: 'viewer',
     origin: { kind: 'actor', actorName: 'viewer', actorVersion: 1 },
     models: {},
@@ -1843,8 +1854,12 @@ const operator = {
   serviceName: 'reservations',
   serviceVersion: 1,
   nodeId: null,
-  claims: { userId: 'one', department: 'tickets' },
+  claims: { identity: { userId: 'one' }, claims: { department: 'tickets' } },
   serviceSessionLock: {
+    serviceName: 'reservations',
+    serviceVersion: 1,
+    identity: encodeShape(makeIdentity({ userId: primitives.text() })),
+    identityBindings: {},
     sessionName: 'operator',
     actorName: 'operator',
     actorVersion: 1,
@@ -3044,11 +3059,16 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
     definition: defineServiceActor({ name: 'viewer' }),
     version: 1,
     db: queries,
-    models: { largeNote: note },
+    session: { exposedModels: { largeNote: note } },
     authentication: {
+      identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('viewer'),
       claimsSchema: Schema.Struct({ note: largeText }),
-      authenticate: () => Effect.succeed({ userId: 'viewer', note: 'large' }),
+      authenticate: () =>
+        Effect.succeed({
+          identity: { userId: 'viewer' },
+          claims: { note: 'large' },
+        }),
     },
     selections: { largeNote: queries.findMany(note) },
   });
@@ -3200,14 +3220,14 @@ it('locks Agent versions while allowing replacement independently of the owner',
 
 const reservations = catalogSpec.services.reservations!;
 const releaseV1 = reservations.releases[1]!;
-const { createReservation: _grant, ...remainingGrants } = releaseV1.system;
+const { system: _system, ...remainingActors } = releaseV1.actors;
 
 it.each([
   ['undeclared queries', { queries: {} }],
   ['model', { models: { ...releaseV1.models, reservation: 99 } }],
   ['Actor', { actors: { ...releaseV1.actors, operator: 99 } }],
   ['contract', { contracts: { ...releaseV1.contracts, missing: 1 } }],
-  ['System grant', { system: { ...releaseV1.system, createReservation: 99 } }],
+  ['System grant', { actors: { ...releaseV1.actors, system: 99 } }],
   [
     'external',
     { external: { ...releaseV1.external, recordReservationWork: 99 } },
@@ -3293,7 +3313,7 @@ it.each([
           1: {
             ...operatorV1,
             authentication: {
-              ...operatorV1.authentication,
+              ...operatorV1.authentication!,
               claimsJsonSchema: { type: 'string' },
             },
           },
@@ -3332,7 +3352,7 @@ it.each([
     'System grant',
     '"release","1"',
     {
-      releases: { 1: { ...releaseV1, system: remainingGrants } },
+      releases: { 1: { ...releaseV1, actors: remainingActors } },
     },
   ],
 ] as const)(
@@ -3377,7 +3397,7 @@ it('allows a new release to drop a System grant while retaining its Actor and co
       'Success',
     );
   }
-  const releases = { 3: { ...third, system: remainingGrants } };
+  const releases = { 3: { ...third, actors: remainingActors } };
   const body = {
     ...history,
     services: { reservations: { ...reservations, releases } },
@@ -3667,8 +3687,14 @@ it.each([
   ],
   ['Service name', { ...operator, serviceName: 'missing' }],
   ['Service version', { ...operator, serviceVersion: 2 }],
-  ['missing department', { ...operator, claims: { userId: 'one' } }],
-  ['missing user', { ...operator, claims: { department: 'tickets' } }],
+  [
+    'missing department',
+    { ...operator, claims: { ...operator.claims, claims: {} } },
+  ],
+  [
+    'missing user',
+    { ...operator, claims: { ...operator.claims, identity: {} } },
+  ],
   ['duplicate actor', { ...operator, actorName: 'operator' }],
   ['Service session', operatorWithLock({ sessionName: '' })],
   ['Service actor name', operatorWithLock({ actorName: 'unknown' })],

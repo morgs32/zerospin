@@ -1,5 +1,7 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import {
   aggregateNodeCommands,
@@ -19,8 +21,11 @@ import type { IContractProgramInput } from '@zerospin/core/contracts/types';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
@@ -33,7 +38,7 @@ import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeS
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
-import { CuidFactory } from '@zerospin/shapes';
+import { CuidFactory, primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -114,14 +119,29 @@ const aggregate = makeAggregate({
   definition: defineAggregate({ name: 'pair' }),
   version: 1,
   models,
-  actors: {},
-  system: { incrementPair: aggregateIncrement },
+  actors: {
+    system: makeActor({
+      definition: defineAggregateActor({ name: 'system' }),
+      version: 1,
+      db: makeQueryDbVersion({ models }),
+      selections: {},
+      contracts: { incrementPair: aggregateIncrement },
+    }),
+  },
 });
 const service = makeService({
   definition: defineService({ name: 'pair' }),
   version: 1,
   models,
-  system: { incrementPair: serviceIncrement },
+  actors: {
+    system: makeActor({
+      definition: defineServiceActor({ name: 'system' }),
+      version: 1,
+      db: makeQueryDbVersion({ models }),
+      selections: {},
+      contracts: { incrementPair: serviceIncrement },
+    }),
+  },
 });
 const aggregateAddress = {
   aggregateName: aggregate.name,
@@ -132,6 +152,7 @@ const serviceAddress = {
   serviceVersion: service.version,
 };
 const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   ...actor,
   ...aggregateAddress,
   models,
@@ -139,6 +160,7 @@ const aggregateDefinition = makeAggregateSessionDefinition<ISystem>()({
   claimsSchema: Schema.Struct({ aggregateId: Schema.String }),
 });
 const serviceDefinition = makeServiceSessionDefinition({
+  identity: makeIdentity({ userId: primitives.text() }),
   ...actor,
   ...serviceAddress,
   models,

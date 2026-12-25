@@ -1,5 +1,6 @@
 import { expect, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
   upgradeAggregate,
@@ -52,7 +53,7 @@ const holder = makeActor({
   version: 1,
   db: makeQueryDbVersion({ models: { agentReservation } }),
   authentication: viewerV1.authentication,
-  models: {},
+  session: { exposedModels: {} },
   selections: {},
   contracts: {},
   sessionAccess: {
@@ -75,19 +76,36 @@ const holder = makeActor({
     }),
   },
 });
+const systemDb = makeQueryDbVersion({ models: { agentReservation } });
 const first = makeAggregate({
   definition: accountAggregate,
   version: 1,
-  actors: { holder },
+  actors: {
+    system: makeActor({
+      definition: defineAggregateActor({ name: 'system' }),
+      version: 1,
+      db: systemDb,
+      selections: {
+        agentReservation: systemDb.findMany(systemDb.models.agentReservation),
+      },
+      contracts: { changeAggregateReservation: changeAggregateReservationV1 },
+    }),
+    holder,
+  },
   models: { agentReservation },
-  system: { changeAggregateReservation: changeAggregateReservationV1 },
 });
 const second = upgradeAggregate({
   version: 2,
   rebuildFrom: first,
-  actors: { holder },
+  actors: {
+    system: upgradeActor({
+      from: first.actors.system,
+      version: 2,
+      contracts: { changeAggregateReservation: changeAggregateReservationV1 },
+    }),
+    holder,
+  },
   models: { agentReservation },
-  system: { changeAggregateReservation: changeAggregateReservationV1 },
 });
 const system = makeSystem({
   name: 'cached-access',

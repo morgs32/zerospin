@@ -58,6 +58,9 @@ export const validateServiceSessionLock = Effect.fn(
     serviceSessionLock,
   );
 
+  if (!actor.session || !actor.authentication || !actor.claimsSchema) {
+    return yield* makeZerospinError('service-session-lock-unsupported');
+  }
   // 2 — Every selected contract needs its exact read and mutation models.
   const selection = yield* selectServiceLockMembers({
     actor,
@@ -72,6 +75,7 @@ export const validateServiceSessionLock = Effect.fn(
     sessionName,
     actorName: actor.name,
     actorVersion: actor.version,
+    identity: actor.authentication?.identity,
     claimsSchema: actor.claimsSchema,
     ...selection,
     modelNames: Object.keys(selection.models).toSorted(),

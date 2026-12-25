@@ -33,7 +33,13 @@ async function openTeam(
   allowOnlyLocalSqliteWasm();
   const session = makeMockAggregateSession({
     definition: teamSession,
-    claims: { aggregateId: 'red', userId },
+    claims: {
+      aggregateId: 'red',
+      identity: { userId },
+      projection: {},
+      claims: {},
+      identityBindings: {},
+    },
     resources: {
       message: history,
       membership: [member],

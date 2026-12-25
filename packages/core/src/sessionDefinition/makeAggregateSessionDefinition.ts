@@ -4,24 +4,28 @@ import * as SchemaAST from 'effect/SchemaAST';
 import { mapValues } from 'es-toolkit';
 
 import { assertClaimsRequirements } from '../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
-import {
-  sessionIdentityClaimsSchema,
-  type IDefaultSessionClaimsSchema,
-} from '../aggregateSession/sessionIdentityBindings.ts';
+import { aggregateSessionClaims } from '../aggregateSession/sessionIdentityBindings.ts';
 import type { IAggregateSessionDefinition } from '../aggregateSession/types.ts';
 import { assertSameCoreInstance } from '../assertSameCoreInstance.ts';
 import type { IAssertContractOperationsInModels } from '../contracts/assertOperationsUseModels.ts';
 import { assertOrdinaryContracts } from '../contracts/externalContract.ts';
 import { isAggregateContract } from '../contracts/make/constructContractRelease.ts';
+import type { IInvalidReadProjectionNames } from '../contracts/readProjection.ts';
 import type {
   IAggregateContractRelease,
   IAggregateContracts,
   IUnscheduledGrants,
 } from '../contracts/types.ts';
-import { validateContractModels } from '../declaration/validateActorContracts.ts';
+import {
+  compileIdentityBindings,
+  validateContractModels,
+} from '../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import { aggregateActorClaimsSchema } from '../identity/actorClaimsSchema.ts';
-import { protectedKeys } from '../identity/makeIdentity.ts';
+import { IdentityShapeSchema } from '../identity/AuthenticationPolicySchema.ts';
+import {
+  protectedKeys,
+  type IIdentityShape,
+} from '../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
@@ -31,7 +35,6 @@ import type {
   IAssertValidModels,
   IModel,
 } from '../models/types.ts';
-import { projectSessionContracts } from '../system/project/projectSessionFacts.ts';
 import type { ISystem } from '../system/types.ts';
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
@@ -71,6 +74,7 @@ type IAggregateSessionDefinitionProps = {
   sessionName: string;
   actorName: string;
   actorVersion: number;
+  identity: IIdentityShape;
   claimsSchema?: IClaimsSchema;
   models: IAnyModels;
   aggregateName: string;
@@ -100,18 +104,22 @@ type ICheckedActor<
   P extends IAggregateSessionDefinitionProps,
   Actors,
 > = P['actorName'] extends keyof Actors
-  ? Actors[P['actorName']] extends {
-      version: infer Version;
-      exposedModels: infer Models;
-      contracts: infer Contracts;
-    }
-    ? {
-        systemName: S['name'];
-        actorVersion: Version;
-        models: ICheckedBindings<P['models'], Models>;
-        contracts: ICheckedBindings<P['contracts'], Contracts>;
-      }
-    : never
+  ? string extends keyof Actors
+    ? { systemName: S['name'] }
+    : Actors[P['actorName']] extends {
+          version: infer Version;
+          session: { exposedModels: infer Models };
+          authentication: { identity: infer Identity };
+          contracts: infer Contracts;
+        }
+      ? {
+          systemName: S['name'];
+          actorVersion: Version;
+          identity: Identity;
+          models: ICheckedBindings<P['models'], Models>;
+          contracts: ICheckedBindings<P['contracts'], Contracts>;
+        }
+      : never
   : never;
 
 export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
@@ -119,11 +127,25 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     props: P &
       ICheckedSession<SYSTEM, NoInfer<P>> & {
         http?: never;
+        authentication?: never;
+        authorize?: never;
+        guards?: never;
+        initialize?: never;
+        session?: never;
+        selections?: never;
         models: IAssertValidModels<NoInfer<P['models']>, true>;
         contracts: IUnscheduledGrants<P['contracts']> & {
           [K in keyof P['contracts'] &
             string]: K extends P['contracts'][K]['commandName']
-            ? IAssertContractOperationsInModels<P['contracts'][K], P['models']>
+            ? IInvalidReadProjectionNames<
+                P['contracts'][K]['models'],
+                P['models']
+              > extends never
+              ? IAssertContractOperationsInModels<
+                  P['contracts'][K],
+                  P['models']
+                >
+              : never
             : ITypeError<'Contract keys must match commandName'>;
         };
       },
@@ -138,10 +160,11 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       ?
           | Extract<P['claimsSchema'], IClaimsSchema>
           | (undefined extends P['claimsSchema']
-              ? IDefaultSessionClaimsSchema<P['contracts']>
+              ? ReturnType<typeof aggregateSessionClaims<P['identity']>>
               : never)
-      : IDefaultSessionClaimsSchema<P['contracts']>
+      : ReturnType<typeof aggregateSessionClaims<P['identity']>>
   > & {
+    readonly identity: P['identity'];
     readonly actorName: P['actorName'];
     readonly actorVersion: P['actorVersion'];
   };
@@ -157,6 +180,20 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
       aggregateVersion,
       contracts,
     } = props;
+    for (const field of [
+      'authentication',
+      'authorize',
+      'guards',
+      'initialize',
+      'session',
+      'selections',
+    ]) {
+      if (Object.hasOwn(props, field)) {
+        throw new Error(
+          `Session definitions cannot contain Actor policy ${field}`,
+        );
+      }
+    }
     for (const model of Object.values(models)) {
       assertSameCoreInstance({ value: model, expected: Model, kind: 'Model' });
     }
@@ -177,6 +214,17 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
         'Aggregate sessions require aggregateName, aggregateVersion, and contracts',
       );
     }
+    if (actorName === 'system') {
+      throw new Error('System Actor cannot open a Session');
+    }
+    const identity = Schema.decodeUnknownSync(IdentityShapeSchema)(
+      props.identity,
+    );
+    const bindings = compileIdentityBindings({
+      actorName,
+      contracts,
+      identity,
+    });
     const hasIdentity = Object.values(contracts).some(
       contract => protectedKeys(contract.payload).length > 0,
     );
@@ -185,9 +233,8 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
         'Protected commands use the authenticated Actor identity',
       );
     }
-    const claimsSchema = hasIdentity
-      ? sessionIdentityClaimsSchema(projectSessionContracts(contracts))
-      : (customClaimsSchema ?? aggregateActorClaimsSchema);
+    const claimsSchema =
+      customClaimsSchema ?? aggregateSessionClaims(identity, bindings);
     const decodedProps = Schema.decodeUnknownSync(AggregateSessionPropsSchema)(
       {
         sessionName,
@@ -208,7 +255,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     mapValues(decodedProps.contracts, (contract, name) => {
       // An identity Actor owns its private claims schema. Composition checks
       // the grant there, and staging decodes the authenticated policy claims.
-      if (!hasIdentity && contract.claims !== undefined) {
+      if (customClaimsSchema && contract.claims !== undefined) {
         assertClaimsRequirements(claimsSchema, contract.claims);
       }
       if (name !== contract.commandName) {
@@ -237,6 +284,7 @@ export function makeAggregateSessionDefinition<SYSTEM extends ISystem>() {
     const { claimsSchema: _, ...definition } = decodedProps;
     return Object.freeze({
       ...definition,
+      identity: Object.freeze(identity),
       aggregateName,
       aggregateVersion,
       actorName,

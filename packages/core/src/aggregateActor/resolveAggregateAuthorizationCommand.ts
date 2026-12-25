@@ -30,7 +30,7 @@ export const resolveAggregateAuthorizationCommand = Effect.fn(
     }),
   );
   const contract = yield* getByKeyOrThrow({
-    record: aggregateRelease.system,
+    record: aggregateRelease.actors.system?.contracts ?? {},
     key: command.commandName,
     recordKind: 'aggregate System grants',
   });

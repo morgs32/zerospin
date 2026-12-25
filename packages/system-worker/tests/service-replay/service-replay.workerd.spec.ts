@@ -1,3 +1,4 @@
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -6,6 +7,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { materializeCommandTx } from '@zerospin/owner-release-worker/ServiceVersionRepo/materializeCommandTx';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { primitives } from '@zerospin/shapes';
 import * as shapeIds from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
@@ -320,8 +322,13 @@ async function openServiceReservations() {
 
 async function observeOperator(nodeId: string, serviceVersion = 2) {
   const key = { ...operatorKey, serviceVersion };
-  const { claimsSchema, contracts, exposedModels } = operatorV1;
+  const {
+    claimsSchema,
+    contracts,
+    session: { exposedModels },
+  } = operatorV1;
   const lock = makeServiceSessionLock({
+    identity: makeIdentity({ userId: primitives.text() }),
     kind: 'service',
     ...key,
     sessionName: actor.sessionName,
@@ -342,7 +349,10 @@ async function observeOperator(nodeId: string, serviceVersion = 2) {
           serviceName: key.serviceName,
           serviceVersion,
           nodeId: null,
-          claims: actor.claims,
+          claims: {
+            identity: { userId: actor.claims.userId },
+            claims: { department: actor.claims.department },
+          },
           serviceSessionLock: lock,
         },
       }),

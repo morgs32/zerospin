@@ -365,11 +365,12 @@ const sessionName = 'team';
 const sessionRequest = {
   sessionName,
   aggregateSessionLock: makeAggregateSessionLock({
+    identity: member.authentication.identity,
     ...owner,
     sessionName,
     claimsSchema: member.claimsSchema,
-    models: member.exposedModels,
-    modelNames: Object.keys(member.exposedModels),
+    models: member.session.exposedModels,
+    modelNames: Object.keys(member.session.exposedModels),
     contracts: member.contracts,
   }),
 };

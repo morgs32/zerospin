@@ -1,3 +1,4 @@
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import {
   makeQueryDbVersion,
   prepareReadQuery,
@@ -8,6 +9,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeTelemetryCollector, makeTelemetryLayer } from '@zerospin/logger';
 import * as serviceQuery from '@zerospin/owner-release-worker/ServiceVersionRepo/executeServiceQuery/executeServiceQuery';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import { encodeShape, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { reset, runInDurableObject } from 'cloudflare:test';
 import { env, withEnv } from 'cloudflare:workers';
@@ -449,6 +451,9 @@ it('protects reads and authorization on an issued Service access handle through 
   const authorization = {
     sessionName: 'audit',
     serviceSessionLock: {
+      ...release,
+      identity: encodeShape(makeIdentity({ userId: primitives.text() })),
+      identityBindings: {},
       sessionName: 'audit',
       actorName: 'auditor',
       actorVersion: 1,

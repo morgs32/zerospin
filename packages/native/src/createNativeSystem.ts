@@ -151,7 +151,7 @@ export function createNativeSystem(system: ISystem) {
     release === undefined ||
     extraRelease !== undefined ||
     Object.keys(registry.agents ?? {}).length !== 0 ||
-    Object.keys(release.actors).length !== 0 ||
+    Object.keys(release.actors).some(name => name !== 'system') ||
     Object.keys(release.external).length !== 0
   ) {
     throw new Error(
@@ -159,7 +159,9 @@ export function createNativeSystem(system: ISystem) {
     );
   }
   const aggregateVersion = release.version;
-  for (const contract of Object.values(release.system)) {
+  for (const contract of Object.values(
+    release.actors.system?.contracts ?? {},
+  )) {
     if (
       contract.external !== undefined ||
       contract.claims !== undefined ||
@@ -172,14 +174,16 @@ export function createNativeSystem(system: ISystem) {
       );
     }
   }
-  const commands = Object.values(release.system).map(contract => ({
-    name: contract.commandName,
-    version: contract.version,
-    payloadShape:
-      systemSpec.aggregates[aggregateName]!.contractVersions[
-        contract.commandName
-      ]![contract.version]!.payloadShape,
-  }));
+  const commands = Object.values(release.actors.system?.contracts ?? {}).map(
+    contract => ({
+      name: contract.commandName,
+      version: contract.version,
+      payloadShape:
+        systemSpec.aggregates[aggregateName]!.contractVersions[
+          contract.commandName
+        ]![contract.version]!.payloadShape,
+    }),
+  );
   const inspection = {
     systemName: system.name,
     systemSpec,
@@ -630,7 +634,7 @@ export function createNativeSystem(system: ISystem) {
       payload: unknown;
     }) {
       // 1 — An unresolved predecessor must block admission of another command.
-      const contract = release!.system[props.commandName];
+      const contract = release!.actors.system?.contracts[props.commandName];
       if (contract === undefined) {
         throw new Error('Command is not granted to the System');
       }

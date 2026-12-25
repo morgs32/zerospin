@@ -2,8 +2,6 @@ import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
-import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
 import {
   recordReservationObservation,
   recordReservationWorkV1,
@@ -12,6 +10,7 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
 import { operatorV1 } from './operatorV1.ts';
+import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
 export const reservationsV1 = makeService({
   definition: reservationService,
@@ -36,11 +35,11 @@ export const reservationsV1 = makeService({
         ),
     },
   },
-  actors: { operator: operatorV1 },
-  system: {
-    createReservation: createReservationV1,
-    performReservationWork: performReservationWorkV1,
+  actors: {
+    system: reservationsSystemActorV1,
+    operator: operatorV1,
   },
+
   contracts: { recordReservationObservation },
   external: { recordReservationWork: recordReservationWorkV1 },
 });

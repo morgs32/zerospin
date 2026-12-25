@@ -10,7 +10,7 @@ export const catalogActorV1 = sdk.makeActor({
   definition: sdk.defineServiceActor({ name: 'catalog' }),
   version: 1,
   db,
-  models: db.models,
+  session: { exposedModels: db.models },
   authentication: shoppingLogin,
   contracts: {
     createProduct: createProductV1,

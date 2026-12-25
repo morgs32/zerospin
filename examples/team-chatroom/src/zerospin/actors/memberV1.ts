@@ -23,14 +23,15 @@ export const memberV1 = makeActor({
   version: 1,
   authentication,
   db,
-  models,
+  session: { exposedModels: models },
   contracts: { sendMessage: sendMessageV1 },
-  authorize: Effect.fn('member.authorize')(function* ({ db, claims }) {
-    const member = yield* db.findFirst(membershipV1, {
-      where: { id: { eq: prefixId(membershipV1, claims.userId) } },
-    });
-    if (!member) return yield* makeZerospinError('team-member-not-found');
-  }),
+  authorize: ({ db, identity }) =>
+    Effect.gen(function* () {
+      const member = yield* db.findFirst(membershipV1, {
+        where: { id: { eq: prefixId(membershipV1, identity.userId) } },
+      });
+      if (!member) return yield* makeZerospinError('team-member-not-found');
+    }),
   selections: {
     membership: db.findMany(membershipV1),
     message: db.findMany(messageV1),

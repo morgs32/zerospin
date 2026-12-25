@@ -19,6 +19,7 @@ import type {
   ISqliteClient,
   ISqliteDrizzleDb,
 } from '@zerospin/core/drizzle/types';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
@@ -287,6 +288,7 @@ describe('Subscription cost', () => {
         program: () => Effect.void,
       });
       const definition = makeAggregateSessionDefinition<ISystem>()({
+        identity: makeIdentity({ userId: primitives.text() }),
         systemName: 'standalone',
         ...aggregate,
         ...actor,
@@ -424,6 +426,7 @@ describe('Subscription cost', () => {
             ...writeSubject(evaluations, 'update'),
           });
           const definition = makeAggregateSessionDefinition<ISystem>()({
+            identity: makeIdentity({ userId: primitives.text() }),
             ...binding,
             ...aggregate,
             models,
@@ -551,6 +554,7 @@ describe('Subscription cost', () => {
             ...writeSubject(evaluations, 'update'),
           });
           const definition = makeServiceSessionDefinition({
+            identity: makeIdentity({ userId: primitives.text() }),
             ...binding,
             ...service,
             models,

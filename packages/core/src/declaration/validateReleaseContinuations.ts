@@ -39,7 +39,6 @@ export function validateReleaseContinuations(
   release: IReleaseContinuationDeclarations & {
     readonly name: string;
     readonly version: number;
-    readonly system: IAnyContracts;
     readonly actors: Readonly<
       Record<string, { readonly contracts: IAnyContracts }>
     >;
@@ -58,7 +57,6 @@ export function validateReleaseContinuations(
       );
     }
     if (
-      Object.hasOwn(release.system, name) ||
       Object.hasOwn(release.external, name) ||
       Object.values(release.actors).some(actor =>
         Object.hasOwn(actor.contracts, name),

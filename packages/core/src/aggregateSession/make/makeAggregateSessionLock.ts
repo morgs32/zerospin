@@ -1,3 +1,6 @@
+import { encodeShape } from '@zerospin/shapes';
+
+import { compileIdentityBindings } from '../../declaration/validateActorContracts.ts';
 import {
   projectSessionContracts,
   projectSessionModels,
@@ -10,6 +13,10 @@ export const makeAggregateSessionLock = (
   sessionDefinition: Omit<IAggregateSessionDefinition, 'systemName'>,
 ): IAggregateSessionLock => {
   return {
+    aggregateName: sessionDefinition.aggregateName,
+    aggregateVersion: sessionDefinition.aggregateVersion,
+    identity: encodeShape(sessionDefinition.identity),
+    identityBindings: compileIdentityBindings(sessionDefinition),
     sessionName: sessionDefinition.sessionName,
     origin: {
       kind: 'actor',

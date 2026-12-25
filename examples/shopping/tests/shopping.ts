@@ -21,7 +21,13 @@ export const shopper = {
   kind: 'actor',
   actorName: 'user',
   actorVersion: 1,
-  claims: { aggregateId: user.aggregateId, userId: user.aggregateId },
+  claims: {
+    aggregateId: user.aggregateId,
+    identity: { userId: user.aggregateId },
+    claims: {},
+    projection: {},
+    identityBindings: {},
+  },
   nodeId: 'node_shopper',
   sessionName: 'shopperSession',
 } as const;
@@ -34,7 +40,7 @@ const catalog = {
   kind: 'actor',
   actorName: 'catalog',
   actorVersion: 1,
-  claims: { userId: user.aggregateId },
+  claims: { identity: { userId: user.aggregateId }, claims: {} },
   nodeId: 'node_catalog',
   sessionName: 'catalogSession',
 } as const;

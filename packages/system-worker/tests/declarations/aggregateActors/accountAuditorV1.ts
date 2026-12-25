@@ -10,7 +10,7 @@ export const accountAuditorV1 = makeActor({
   definition: defineAggregateActor({ name: 'auditor' }),
   version: 1,
   db: accountQueries,
-  models: {},
+  session: { exposedModels: {} },
   authentication: viewer.authentication,
   selections: {},
   contracts: {},

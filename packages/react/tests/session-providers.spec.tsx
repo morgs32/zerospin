@@ -17,6 +17,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IAnyOperation } from '@zerospin/core/contracts/types';
 import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
@@ -69,6 +70,7 @@ vi.mock('@zerospin/browser/makeMockAggregateSession', () => ({
 }));
 
 const accountDefinition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'react-lifetime',
   sessionName: 'account',
   aggregateName: 'account',

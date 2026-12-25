@@ -5,6 +5,6 @@ export const dispatcherV1 = makeService({
   version: 1,
   models: {},
   actors: {},
-  system: {},
+
   external: {},
 });

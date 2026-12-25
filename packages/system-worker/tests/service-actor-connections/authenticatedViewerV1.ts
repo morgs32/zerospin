@@ -1,7 +1,9 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeZerospinError } from '@zerospin/error';
+import { primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -14,8 +16,9 @@ export const authenticatedViewerV1 = makeActor({
   definition: defineServiceActor({ name: 'authenticatedViewer' }),
   version: 1,
   db: noteQueries,
-  models: { reservationNote },
+  session: { exposedModels: { reservationNote } },
   authentication: {
+    identity: makeIdentity({ userId: primitives.text() }),
     claimsSchema: Schema.Struct({ role: Schema.String }),
     credentialsSchema: Schema.Struct({ token: Schema.String }),
     authenticate: ({ credentials }) => {
@@ -26,8 +29,8 @@ export const authenticatedViewerV1 = makeActor({
         return Effect.fail(makeZerospinError('fixture-credentials-refused'));
       }
       return Effect.succeed({
-        userId: 'rsv_authenticated',
-        role: 'reader',
+        identity: { userId: 'rsv_authenticated' },
+        claims: { role: 'reader' },
         ...(credentials.token === 'invalid-result' ? { untrusted: true } : {}),
       });
     },

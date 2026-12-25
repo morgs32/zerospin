@@ -7,6 +7,7 @@ import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { makeServiceNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { makeServiceNodeDefinition } from '@zerospin/browser/ServiceNode/makeServiceNodeDefinition';
 import { serviceSessionDiscovery } from '@zerospin/browser/ServiceNode/serviceSessionDiscovery';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
@@ -14,7 +15,7 @@ import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { stageServiceSessionCommand } from '@zerospin/core/serviceSession/stageServiceSessionCommand';
 import { isZerospinError } from '@zerospin/error';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
@@ -78,6 +79,7 @@ export async function runServicePublicDefinitionRefusal(
   workerUrl: string,
 ) {
   const definition = makeServiceSessionDefinition({
+    identity: makeIdentity({ userId: primitives.text() }),
     systemName: serviceHostDefinition.systemName,
     serviceName: serviceHostDefinition.serviceName,
     serviceVersion: serviceHostDefinition.serviceVersion,

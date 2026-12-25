@@ -1,4 +1,5 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   makeAggregate,
   upgradeAggregate,
@@ -14,6 +15,8 @@ import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { OwnerReleaseIdentitySchema } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -1136,8 +1139,13 @@ async function openAggregateReservations() {
 
 async function observeBooker(nodeId: string, aggregateVersion = 2) {
   const key = { ...bookerKey, aggregateVersion };
-  const { claimsSchema, contracts, exposedModels } = bookerV1;
+  const {
+    claimsSchema,
+    contracts,
+    session: { exposedModels },
+  } = bookerV1;
   const lock = makeAggregateSessionLock({
+    identity: makeIdentity({ userId: primitives.text() }),
     ...key,
     sessionName: booker.sessionName,
     claimsSchema,
@@ -1533,15 +1541,39 @@ function replayReleases() {
     definition: account,
     version: 1,
     models: {},
-    actors: { viewer: sourceViewer },
-    system: { afterRefusal, missingHere, lineage: original, refuseReplay },
+    actors: {
+      system: makeActor({
+        definition: defineAggregateActor({ name: 'system' }),
+        version: 1,
+        db: makeQueryDbVersion({ models: {} }),
+        selections: {},
+        contracts: {
+          afterRefusal,
+          missingHere,
+          lineage: original,
+          refuseReplay,
+        },
+      }),
+      viewer: sourceViewer,
+    },
   });
   const aggregateRelease = upgradeAggregate({
     version: 2,
     rebuildFrom: source,
     models: {},
-    actors: { viewer: localViewer },
-    system: { lineage: local, refuseReplay: replayV2, missingHere: null },
+    actors: {
+      system: upgradeActor({
+        from: source.actors.system,
+        version: 2,
+        contracts: {
+          lineage: local,
+          refuseReplay: replayV2,
+          missingHere: null,
+        },
+      }),
+      viewer: localViewer,
+    },
+
     contracts: { missingHere: null },
   });
   const localSystem = makeSystem({
@@ -1941,7 +1973,7 @@ testAccountV1.each(['accept', 'refuse'] as const)(
       version: 1,
       models: {},
       actors: {},
-      system: {},
+
       contracts: { continueWithoutActor: contract },
     });
     const localSystem = makeSystem({
@@ -2074,8 +2106,15 @@ for (const [name, adapter, code] of [
         definition: { name: 'account' },
         version: 1,
         models: {},
-        actors: {},
-        system: { adaptPayload },
+        actors: {
+          system: makeActor({
+            definition: defineAggregateActor({ name: 'system' }),
+            version: 1,
+            db: makeQueryDbVersion({ models: {} }),
+            selections: {},
+            contracts: { adaptPayload },
+          }),
+        },
       });
       const localSystem = makeSystem({
         name: 'adapter-failures',

@@ -2,6 +2,7 @@ import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import { ServiceActorReleaseSchema } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { isServiceContract } from '../../contracts/make/constructContractRelease.ts';
 import {
@@ -25,6 +26,8 @@ import {
   type IReleaseApi,
   type IReleaseApiDefinition,
 } from '../../declaration/releaseApi.ts';
+import '@zerospin/server-only';
+
 import {
   predecessor,
   upgradeRelease,
@@ -34,8 +37,6 @@ import {
   type IReleaseContracts,
   type IReleaseModels,
 } from '../../declaration/upgradeRelease.ts';
-import '@zerospin/server-only';
-
 import { validateContractExtensions } from '../../declaration/validateContractExtensions.ts';
 import { validateReleaseContinuations } from '../../declaration/validateReleaseContinuations.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
@@ -57,7 +58,6 @@ import type {
   IAssertValidModels,
   IModel,
 } from '../../models/types.ts';
-import { ServiceActorReleaseSchema } from '../../serviceActor/make/constructServiceActorRelease.ts';
 import type { IAnyServiceActorRelease } from '../../serviceActor/types.ts';
 import {
   AggregateApiGrantSchema,
@@ -87,9 +87,6 @@ const ServiceReleasePropsSchema = Schema.Struct({
   branchFrom: Schema.optionalKey(ServiceReleaseSchema),
   rebuildFrom: Schema.optionalKey(ServiceReleaseSchema),
   models: Schema.Record(Schema.String, CanonicalModelSchema),
-  system: Schema.optionalKey(
-    Schema.Record(Schema.String, CanonicalContractSchema),
-  ),
   external: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
@@ -111,7 +108,6 @@ const ServiceReleasePropsSchema = Schema.Struct({
 export function makeService<
   const NAME extends string,
   const MODELS extends IAnyModels,
-  const SYSTEM extends IServiceContracts = {},
   const EXTERNAL extends IServiceContracts = {},
   const ACTORS extends Readonly<Record<string, IAnyServiceActorRelease>> = {},
   const VERSION extends number = number,
@@ -131,7 +127,6 @@ export function makeService<
     api?: IReleaseApiDefinition<MODELS, API>;
     contracts?: CONTRACTS;
     models: MODELS & IAssertValidModels<NoInfer<MODELS>>;
-    system?: SYSTEM & IUnscheduledGrants<NoInfer<SYSTEM>>;
     external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
@@ -150,7 +145,6 @@ export function makeService<
     | IOwnerOperationRequirements<
         NoInfer<EXTENSIONS>[keyof EXTENSIONS]['operations']
       >
-    | IOwnerContractRequirements<NoInfer<SYSTEM>>
     | IOwnerContractRequirements<NoInfer<EXTERNAL>>
     | IOwnerContractRequirements<NoInfer<CONTRACTS>>
     | IOwnerActorRequirements<NoInfer<ACTORS>>
@@ -159,11 +153,13 @@ export function makeService<
   NAME,
   MODELS,
   IGrantedContracts<
-    SYSTEM | EXTERNAL | ACTORS[keyof ACTORS]['contracts'] | CONTRACTS
+    | EXTERNAL
+    | ACTORS[keyof ACTORS]['contracts']
+    | ACTORS[keyof ACTORS]['deprecated']['contracts']
+    | CONTRACTS
   >,
   ACTORS,
   VERSION,
-  SYSTEM,
   EXTERNAL,
   { readonly branchFrom?: never; readonly rebuildFrom?: never },
   API,
@@ -189,7 +185,6 @@ export function upgradeService<
   const REBUILD extends IAnyServiceRelease = never,
   const MODELS extends IPatch<IAnyModels> = {},
   const ACTORS extends IActorChanges<IAnyServiceRelease['actors'][string]> = {},
-  const SYSTEM extends IPatch<IServiceContracts> = {},
   const EXTERNAL extends IPatch<IServiceContracts> = {},
   const CONTRACTS extends IPatch<IServiceContracts> = {},
   const EXTENSIONS extends IPatch<IAnyServiceRelease['extensions']> = {},
@@ -200,7 +195,6 @@ export function upgradeService<
     ACTORS
   >,
   NEXT_MODELS extends IAnyModels = IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
-  NEXT_SYSTEM extends IServiceContracts = IPatched<FROM['system'], SYSTEM>,
   NEXT_EXTERNAL extends IServiceContracts = IPatched<
     FROM['external'],
     EXTERNAL
@@ -208,7 +202,6 @@ export function upgradeService<
   NEXT_CONTRACTS extends IServiceContracts = IReleaseContracts<
     FROM,
     NEXT_ACTORS,
-    NEXT_SYSTEM,
     NEXT_EXTERNAL,
     CONTRACTS
   >,
@@ -228,9 +221,6 @@ export function upgradeService<
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
     actors?: ACTORS & IExistingRemovals<FROM['actors'], ACTORS>;
-    system?: SYSTEM &
-      IExistingRemovals<FROM['system'], SYSTEM> &
-      IUnscheduledGrants<IPatched<{}, SYSTEM>>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
       IUnscheduledGrants<IPatched<{}, EXTERNAL>>;
@@ -263,7 +253,6 @@ export function upgradeService<
   NEXT_CONTRACTS,
   NEXT_ACTORS,
   VERSION,
-  NEXT_SYSTEM,
   NEXT_EXTERNAL,
   [REBUILD] extends [never]
     ? { readonly branchFrom: FROM; readonly rebuildFrom?: never }
@@ -312,7 +301,6 @@ function constructService(
     branchFrom,
     rebuildFrom,
     models,
-    system = {},
     external = {},
     extensions = {},
     actors = {},
@@ -323,14 +311,9 @@ function constructService(
   const contracts = assembleOwnerContracts({
     actors,
     declaredContracts,
-    system,
     external,
   });
   validateContractExtensions(extensions, contracts, models);
-  const systemGrants: IServiceContracts = Object.assign(
-    Object.create(null),
-    system,
-  );
   const externalGrants: IServiceContracts = Object.assign(
     Object.create(null),
     external,
@@ -348,7 +331,6 @@ function constructService(
     ...(rebuildFrom === undefined ? {} : { rebuildFrom }),
     models: { ...models },
     contracts,
-    system: systemGrants,
     external: externalGrants,
   };
   validateReleaseContinuations(fields, declaredContracts);

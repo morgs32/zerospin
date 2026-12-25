@@ -1,10 +1,12 @@
 import * as sdk from '@zerospin/sdk';
 
-import { addReleaseCartItemV2 } from './contracts/addReleaseCartItemV2';
 import { userAggregateReleaseV2 } from './userAggregateReleaseV2';
+import { userSystemActorV3 } from './userSystemActorV3';
 
 export const userAggregateReleaseV3 = sdk.upgradeAggregate({
   rebuildFrom: userAggregateReleaseV2,
   version: 3,
-  system: { addReleaseCartItem: addReleaseCartItemV2 },
+  actors: {
+    system: userSystemActorV3,
+  },
 });

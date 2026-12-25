@@ -66,34 +66,35 @@ class ActorReadQuery extends SQLiteRelationalQuery<
 export function makeActorContractReadDb(props: {
   db: Pick<IDb, '_'>;
   actor: {
-    exposedModels: IAnyModels;
+    session?: { exposedModels: IAnyModels } | undefined;
     db: IAnyQueryDbVersion;
     capturedSelections: Readonly<Record<string, ISelection>>;
   };
   identity: Readonly<Record<string, unknown>>;
 }) {
   const { db, actor, identity } = props;
+  const exposedModels = actor.session?.exposedModels ?? {};
   const dialect = new SQLiteDialect({ codecs: durableSQLiteCodecs });
   const physicalNames = new Set(
     Object.values(actor.db.config.definition.tables).map(table =>
       table.physicalName.toLowerCase(),
     ),
   );
-  const names = mapValues(actor.exposedModels, (_model, name) => {
+  const names = mapValues(exposedModels, (_model, name) => {
     let alias = `__actor_visible_${String(name)}`;
     while (physicalNames.has(alias.toLowerCase())) alias = `_${alias}`;
     physicalNames.add(alias.toLowerCase());
     return alias;
   });
   const definition = bindDatabaseDefinition(
-    mapValues(actor.exposedModels, model => model.table),
-    { physicalTableNames: names, projectedModels: actor.exposedModels },
+    mapValues(exposedModels, model => model.table),
+    { physicalTableNames: names, projectedModels: exposedModels },
   );
   const schemas = renderDrizzleSchemas(definition, true);
   const relations = renderDrizzleRelations(definition, schemas);
   const session = new ActorReadSession(dialect);
   const selections = Object.values(
-    mapValues(actor.exposedModels, (model, name): Query => {
+    mapValues(exposedModels, (model, name): Query => {
       const columns = Object.keys(model.table.shape)
         .map(column => dialect.escapeName(column))
         .join(', ');
@@ -135,6 +136,6 @@ export function makeActorContractReadDb(props: {
           ).read(db, visible);
         }),
     },
-    actor.exposedModels,
+    exposedModels,
   );
 }

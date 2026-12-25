@@ -23,8 +23,14 @@ it('patches Wishlist without changing the previous descriptor', () => {
 it('adopts Wishlist once, then withdraws the grant without deleting inventory', () => {
   const userWithWishlist = upgradeActor({
     from: userActorV1,
-    models: { wishlist: wishlistV1 },
+    session: { exposedModels: { wishlist: wishlistV1 } },
     contracts: { addToWishlist: addToWishlistV1 },
+    guards: {
+      addToWishlist: ({ payload }) =>
+        Effect.sync(() => {
+          payload.product.trim();
+        }),
+    },
   });
 
   expectTypeOf(userWithWishlist.contracts.addToWishlist).toEqualTypeOf(
@@ -49,14 +55,6 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
         selections: db => ({ wishlist: db.findMany(wishlistV1) }),
       },
     },
-    guards: {
-      user: {
-        addToWishlist: ({ payload }) =>
-          Effect.sync(() => {
-            payload.product.trim();
-          }),
-      },
-    },
   });
   expect(userV4.models.wishlist).toBe(wishlistV1);
   expect(userV4.actors.user.capturedSelections.wishlist.model).toBe(wishlistV1);
@@ -72,15 +70,10 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
   });
   expect(changed.previous).toBe(addToWishlistV1);
   expect(addToWishlistV1.next).toBe(changed);
-  const incompatible = upgradeActor({
-    from: userV4.actors.user,
-    contracts: { addToWishlist: changed },
-  });
   expect(() =>
-    upgradeAggregate({
-      branchFrom: userV4,
-      version: 5,
-      actors: { user: incompatible },
+    upgradeActor({
+      from: userV4.actors.user,
+      contracts: { addToWishlist: changed },
     }),
   ).toThrow(
     'Inherited guard user.addToWishlist requires its original payload field product',
@@ -89,12 +82,12 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
   const reader = upgradeActor({
     from: userV4.actors.user,
     contracts: { addToWishlist: null },
+    guards: { addToWishlist: null },
   });
   const userV5 = upgradeAggregate({
     branchFrom: userV4,
     version: 5,
     actors: { user: reader },
-    guards: { user: { addToWishlist: null } },
   });
   expectTypeOf(userV5.actors.user.version).toEqualTypeOf<3>();
   expectTypeOf(userV5.actors.user.contracts).not.toHaveProperty(
@@ -109,16 +102,11 @@ it('adopts Wishlist once, then withdraws the grant without deleting inventory', 
 it('changes one guard without dropping the other guards on the same Actor', () => {
   const checkout = () => Effect.void;
   const addToCart = () => Effect.void;
-  const guarded = upgradeAggregate({
-    branchFrom: userAggregateReleaseV3,
-    version: 4,
-    guards: { user: { checkout, addToCart } },
+  const guarded = upgradeActor({
+    from: userActorV1,
+    guards: { checkout, addToCart },
   });
-  const revised = upgradeAggregate({
-    branchFrom: guarded,
-    version: 5,
-    guards: { user: { checkout: null } },
-  });
-  expect(revised.guards.user).toEqual({ addToCart });
-  expect(guarded.guards.user).toEqual({ checkout, addToCart });
+  const revised = upgradeActor({ from: guarded, guards: { checkout: null } });
+  expect(revised.guards).toEqual({ addToCart });
+  expect(guarded.guards).toEqual({ checkout, addToCart });
 });

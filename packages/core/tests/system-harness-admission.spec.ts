@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import {
@@ -14,6 +15,7 @@ import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { executeAggregateSessionCommand } from '@zerospin/core/testing/systemHarness/harnessAggregateSession';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
@@ -47,7 +49,15 @@ describe('Service harness admission', () => {
     const props = {
       version: 1,
       models: {},
-      system: { readCommandId },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { readCommandId },
+        }),
+      },
       extensions: { readCommandId: extension },
     } as const;
     const release = makeService({ definition: orders, ...props });
@@ -99,7 +109,13 @@ describe('Service harness admission', () => {
 });
 
 describe('Aggregate harness admission', () => {
-  const claims = { userId: 'bob', aggregateId: 'box' };
+  const claims = {
+    identity: { userId: 'bob' },
+    claims: {},
+    projection: {},
+    identityBindings: {},
+    aggregateId: 'box',
+  };
 
   const submission = {
     ...binding,
@@ -162,7 +178,7 @@ describe('Aggregate harness admission', () => {
     { nodeId: 'node_other' },
     { pushIndex: 2 },
     { sessionName: 'other' },
-    { claims: { ...claims, userId: 'other' } },
+    { claims: { ...claims, identity: { userId: 'other' } } },
   ])('withholds a retained result from a retry with %j', changed =>
     Effect.gen(function* () {
       const { system, state } = makeInbox();
@@ -281,12 +297,11 @@ describe('Scheduled Agent harness admission', () => {
       ...behavior,
     });
     const { mailbox: inbox, organization } = makeInbox().system.aggregates;
-    const { actors, system: grants } = inbox.releases[1];
+    const { actors } = inbox.releases[1];
     const props = {
       models: { letter },
       actors,
       contracts: { expire, unscheduled },
-      system: grants,
     };
     const first = makeAggregate({
       definition: { name: 'mailbox' },
@@ -486,7 +501,13 @@ describe('Scheduled Agent harness admission', () => {
           nodeId: 'node_first',
           pushIndex: 1,
           aggregateId: 'box',
-          claims: { userId: 'bob', aggregateId: 'box' },
+          claims: {
+            identity: { userId: 'bob' },
+            claims: {},
+            projection: {},
+            identityBindings: {},
+            aggregateId: 'box',
+          },
         }),
       );
       expect(Exit.findErrorOption(system)).toMatchObject({

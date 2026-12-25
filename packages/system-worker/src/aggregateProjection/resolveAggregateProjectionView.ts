@@ -3,8 +3,10 @@ import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getA
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedResources';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { pick } from 'es-toolkit';
 
 import { projectionField } from './aggregateProjectionIdentity.js';
 
@@ -36,7 +38,11 @@ export const resolveAggregateProjectionView = Effect.fn(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
-  const field = actor.authentication.identity
+  if (!actor.session) {
+    return yield* makeZerospinError('actor-capability-mismatch');
+  }
+  const { exposedModels } = actor.session;
+  const field = actor.authentication?.identity
     ? yield* projectionField(actor)
     : 'userId';
   const projection: Record<string, string> = { aggregateId: key.aggregateId };
@@ -45,8 +51,8 @@ export const resolveAggregateProjectionView = Effect.fn(
     readSelectedResources({
       db,
       models: aggregateRelease.models,
-      exposedModels: actor.exposedModels,
-      selections: actor.capturedSelections,
+      exposedModels,
+      selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
       identity: projection,
     });
 });

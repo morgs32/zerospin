@@ -4,11 +4,14 @@ import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { makeCommittedContractReads } from '@zerospin/browser/StandaloneNode/makeCommittedContractReads';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import {
   makeAggregate,
   upgradeAggregate,
 } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
@@ -35,8 +38,10 @@ import {
 } from '@zerospin/core/drizzle/rowChanges';
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
 import { defineService } from '@zerospin/core/service/defineService';
@@ -44,6 +49,7 @@ import {
   makeService,
   upgradeService,
 } from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
@@ -386,6 +392,7 @@ const entriesSession = {
 
 describe('Standalone committed contract reads', () => {
   const definition = makeAggregateSessionDefinition<ISystem>()({
+    identity: makeIdentity({ userId: primitives.text() }),
     ...entriesSession,
     contracts: {},
   });
@@ -452,7 +459,18 @@ describe('Aggregate operation inventory', () => {
       }),
     },
   });
-  const sender = { version: 1, system: { send }, actors: {} } as const;
+  const sender = {
+    version: 1,
+    actors: {
+      system: makeActor({
+        definition: defineAggregateActor({ name: 'system' }),
+        version: 1,
+        db: makeQueryDbVersion({ models: {} }),
+        selections: {},
+        contracts: { send },
+      }),
+    },
+  } as const;
   it('requires an explicitly registered continuation', () => {
     expect(() => makeAggregate({ definition: aggregate, ...sender })).toThrow(
       /explicitly registered/,
@@ -469,13 +487,27 @@ describe('Aggregate operation inventory', () => {
       version: 2,
       branchFrom: origin,
       contracts: { followUp: followUpV2, send: null },
-      system: { send: null },
+      actors: {
+        system: upgradeActor({
+          from: origin.actors.system,
+          version: 2,
+          contracts: { send: null },
+        }),
+      },
     });
     const destination = makeService({
       definition: service,
       version: 1,
       models: {},
-      system: { receive },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { receive },
+        }),
+      },
     });
     const spec = makeSystemSpec({
       system: makeSystem({
@@ -733,6 +765,7 @@ describe('Aggregate Session staging', () => {
       }),
     });
     const sessionDefinition = makeAggregateSessionDefinition<ISystem>()({
+      identity: makeIdentity({ userId: primitives.text() }),
       ...entriesSession,
       contracts: { moveThenDelete: contract },
     });
@@ -945,7 +978,7 @@ describe('Aggregate Session staging', () => {
 describe('Service Session staging', () => {
   const { commands, serviceSessionMetadata } =
     serviceSessionRepoDbConfig.schema;
-  const claims = { userId: 'one' };
+  const claims = { identity: { userId: 'one' }, claims: {} };
   const service = {
     ...member,
     systemName: 'staging',
@@ -1037,6 +1070,7 @@ describe('Service Session staging', () => {
       }),
     });
     const definition = makeServiceSessionDefinition({
+      identity: makeIdentity({ userId: primitives.text() }),
       ...service,
       models,
       contracts: { moveThenDelete: contract },
@@ -1098,6 +1132,7 @@ describe('Service Session staging', () => {
             }),
         });
         const definition = makeServiceSessionDefinition({
+          identity: makeIdentity({ userId: primitives.text() }),
           ...service,
           models,
           contracts: { rename },
@@ -1167,6 +1202,7 @@ describe('Service Session staging', () => {
           }),
         });
         const definition = makeServiceSessionDefinition({
+          identity: makeIdentity({ userId: primitives.text() }),
           ...service,
           models,
           contracts: { relocate },
@@ -1676,7 +1712,8 @@ describe('Session lifetime ownership', () => {
           claims: Schema.decodeUnknownSync(
             catalogSessionDefinition.claimsSchema,
           )({
-            userId: 'user_lifetime',
+            identity: { userId: 'user_lifetime' },
+            claims: {},
           }),
         }),
     },
@@ -1714,6 +1751,7 @@ const readGreeting = makeContract({
   program: () => StagingGreeting,
 });
 const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'test',
   aggregateName: 'user',
   aggregateVersion: 1,
@@ -1791,7 +1829,15 @@ describe('Fresh harness commands', () => {
         definition: service,
         version: 1,
         models: {},
-        system: { greet },
+        actors: {
+          system: makeActor({
+            definition: defineServiceActor({ name: 'system' }),
+            version: 1,
+            db: makeQueryDbVersion({ models: {} }),
+            selections: {},
+            contracts: { greet },
+          }),
+        },
         layer: Layer.effect(
           StagingGreeting,
           Effect.promise(async () => {
@@ -1804,7 +1850,13 @@ describe('Fresh harness commands', () => {
         version: 2,
         rebuildFrom: first,
         models: {},
-        system: { greet },
+        actors: {
+          system: upgradeActor({
+            from: first.actors.system,
+            version: 2,
+            contracts: { greet },
+          }),
+        },
         layer: Layer.succeed(StagingGreeting, 'second'),
       });
       const harness = yield* makeSystemHarness({
@@ -1872,8 +1924,16 @@ describe('Fresh harness commands', () => {
       definition: defineAggregate({ name: 'staging' }),
       version: 1,
       models: {},
-      actors: {},
-      system: { create: aggregateCommand },
+      actors: {
+        system: makeActor({
+          definition: defineAggregateActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { create: aggregateCommand },
+        }),
+      },
+
       extensions: { create: extension },
     });
     const serviceCommand = makeContract({
@@ -1891,7 +1951,15 @@ describe('Fresh harness commands', () => {
       definition: defineService({ name: 'staging-service' }),
       version: 1,
       models: {},
-      system: { create: serviceCommand },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { create: serviceCommand },
+        }),
+      },
     });
     const system = makeSystem({
       name: 'staging',

@@ -7,12 +7,16 @@ import {
   recoverStagedCommands,
   type IStagedCommandRecovery,
 } from '@zerospin/browser/stagedCommandJournal/recoverStagedCommands';
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { IServiceNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import { makeServiceSession } from '@zerospin/core/serviceSession/make/makeServiceSession';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
@@ -21,6 +25,7 @@ import { makeServiceSessionSpec } from '@zerospin/core/serviceSession/make/makeS
 import { serviceSessionRepoTables } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
 import { stageServiceSessionCommandTx } from '@zerospin/core/serviceSession/stageServiceSessionCommandTx';
 import { recognizeZerospinError } from '@zerospin/error';
+import { primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -54,9 +59,18 @@ const release = makeService({
   definition: defineService({ name: 'replica' }),
   version: 1,
   models,
-  system: { increment },
+  actors: {
+    system: makeActor({
+      definition: defineServiceActor({ name: 'system' }),
+      version: 1,
+      db: makeQueryDbVersion({ models }),
+      selections: {},
+      contracts: { increment },
+    }),
+  },
 });
 const definition = makeServiceSessionDefinition({
+  identity: makeIdentity({ userId: primitives.text() }),
   ...member,
   serviceName: release.name,
   serviceVersion: release.version,

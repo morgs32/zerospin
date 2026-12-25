@@ -4,6 +4,7 @@ import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
@@ -21,7 +22,11 @@ import {
 import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { createServerClient } from '@zerospin/sdk/server';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import {
+  encodeShape,
+  makeDrizzleSchemaFromTable,
+  primitives,
+} from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { serialize } from 'capnweb';
 import {
@@ -143,11 +148,12 @@ const viewerAddress = {
   actorVersion: viewer.version,
 };
 const viewerLock = makeAggregateSessionLock({
+  identity: viewer.authentication.identity,
   ...viewerAddress,
   sessionName: 'reader',
   claimsSchema: viewer.claimsSchema,
-  models: viewer.exposedModels,
-  modelNames: Object.keys(viewer.exposedModels),
+  models: viewer.session.exposedModels,
+  modelNames: Object.keys(viewer.session.exposedModels),
   contracts: viewer.contracts,
 });
 const viewerRequest = {
@@ -173,13 +179,14 @@ const operatorAddress = {
 };
 const operatorClaims = { userId: 'service reader', department: 'finance' };
 const operatorLock = makeServiceSessionLock({
+  identity: operator.authentication.identity,
   kind: 'service',
   ...reservations,
   ...operatorAddress,
   sessionName: 'operator',
   claimsSchema: operator.claimsSchema,
-  models: operator.exposedModels,
-  modelNames: Object.keys(operator.exposedModels),
+  models: operator.session.exposedModels,
+  modelNames: Object.keys(operator.session.exposedModels),
   contracts: operator.contracts,
 });
 const operatorRequest = {
@@ -297,11 +304,12 @@ describeSystem?.('Organization access to Mailbox', () => {
   const request = {
     sessionName: 'reader',
     aggregateSessionLock: makeAggregateSessionLock({
+      identity: web.authentication.identity,
       ...webAddress,
       sessionName: 'reader',
       claimsSchema: web.claimsSchema,
-      models: web.exposedModels,
-      modelNames: Object.keys(web.exposedModels),
+      models: web.session.exposedModels,
+      modelNames: Object.keys(web.session.exposedModels),
       contracts: web.contracts,
     }),
   };
@@ -878,8 +886,13 @@ describeSystem?.('Native typed SystemApi', () => {
               ...release,
               kind: 'serviceActor',
               nodeId: null,
-              claims: { userId: 'reader' },
+              claims: { identity: { userId: 'reader' }, claims: {} },
               serviceSessionLock: {
+                ...release,
+                identity: encodeShape(
+                  makeIdentity({ userId: primitives.text() }),
+                ),
+                identityBindings: {},
                 actorName: 'viewer',
                 actorVersion: 1,
                 sessionName: 'view',
@@ -1151,7 +1164,7 @@ describeSystem?.('Native typed SystemApi', () => {
     expect(schedule.contract).toBe(
       agentAccount.contracts.expireScheduledReservation,
     );
-    expect(agentAccount.system).not.toHaveProperty(
+    expect(agentAccount.actors.system.contracts).not.toHaveProperty(
       'expireScheduledReservation',
     );
     await initializeApi();
@@ -1613,11 +1626,12 @@ describeHolder?.('Account holder access', () => {
     actorVersion: actor.version,
   };
   const aggregateSessionLock = makeAggregateSessionLock({
+    identity: actor.authentication.identity,
     ...definition,
     sessionName: 'reader',
     claimsSchema: actor.claimsSchema,
-    models: actor.exposedModels,
-    modelNames: Object.keys(actor.exposedModels),
+    models: actor.session.exposedModels,
+    modelNames: Object.keys(actor.session.exposedModels),
     contracts: actor.contracts,
   });
 
@@ -2864,36 +2878,39 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
       definition: defineAggregateActor({ name: 'viewer' }),
       version: 1,
       db: original.actors.viewer.db,
-      models: original.actors.viewer.exposedModels,
+
       authentication: original.actors.viewer.authentication,
       selections: {},
       contracts: {},
-      authorize: ({ executeCommand }) => {
-        if (mode === 'forged') {
-          return Effect.fail(
-            makeZerospinError('aggregate-admission-backlog-full'),
-          );
-        }
-        const execution = executeCommand({
-          commandName: 'changeAggregateReservation',
-          contractVersion: 1,
-          payload: {
-            reservationId: 'arv_authorization',
-            expiresAt: 1_000,
-            action: 'create',
-          },
-        });
-        return (
-          mode === 'copied'
-            ? execution.pipe(
-                Effect.catch(() =>
-                  Effect.fail(
-                    makeZerospinError('aggregate-admission-backlog-full'),
+      session: {
+        exposedModels: original.actors.viewer.session.exposedModels,
+        initialize: ({ executeCommand }) => {
+          if (mode === 'forged') {
+            return Effect.fail(
+              makeZerospinError('aggregate-admission-backlog-full'),
+            );
+          }
+          const execution = executeCommand({
+            commandName: 'changeAggregateReservation',
+            contractVersion: 1,
+            payload: {
+              reservationId: 'arv_authorization',
+              expiresAt: 1_000,
+              action: 'create',
+            },
+          });
+          return (
+            mode === 'copied'
+              ? execution.pipe(
+                  Effect.catch(() =>
+                    Effect.fail(
+                      makeZerospinError('aggregate-admission-backlog-full'),
+                    ),
                   ),
-                ),
-              )
-            : execution
-        ).pipe(Effect.asVoid);
+                )
+              : execution
+          ).pipe(Effect.asVoid);
+        },
       },
     });
     const release = makeAggregate({
@@ -2901,8 +2918,8 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
       version: 1,
       models: original.models,
       api: original.api,
-      actors: { viewer },
-      system: original.system,
+      actors: { system: original.actors.system, viewer },
+
       contracts: { completeCount: original.contracts.completeCount },
       external: original.external,
     });

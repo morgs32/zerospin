@@ -413,9 +413,6 @@ function finishContractDefinition(
   const payload = mapValues(inputPayload, field =>
     isIdentityField(field) ? field : captureDescriptor(field),
   );
-  if (!aggregate && Object.values(payload).some(isIdentityField)) {
-    throw new Error('Identity fields require an Aggregate contract');
-  }
   const models = captureModels(inputModels);
   const operations = { ...inputOperations };
   const operationsSchema = deriveOperationsSchema(operations);

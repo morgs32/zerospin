@@ -3,7 +3,7 @@ import * as sdk from '@zerospin/sdk';
 import * as Schema from 'effect/Schema';
 
 import { catalogActorV1 } from './actors/catalogActorV1';
-import { createProductV1 } from './contracts/createProduct/CreateProductV1';
+import { marketplaceSystemActorV1 } from './marketplaceSystemActorV1';
 import { productV1 } from './models/product/ProductV1';
 
 const models = { product: productV1 };
@@ -28,6 +28,8 @@ export const marketplaceServiceReleaseV1 = sdk.makeService({
         }),
     },
   },
-  actors: { catalog: catalogActorV1 },
-  system: { createProduct: createProductV1 },
+  actors: {
+    system: marketplaceSystemActorV1,
+    catalog: catalogActorV1,
+  },
 });

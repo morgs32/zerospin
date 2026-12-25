@@ -1,0 +1,178 @@
+import type { IAnyError } from '@zerospin/error';
+import type { IInferDecodedRow } from '@zerospin/shapes';
+import type { Effect, Schema } from 'effect';
+
+import type { SessionAccessDenied } from '../aggregateActor/SessionAccessDenied.ts';
+import type { IAggregateActorSessionAccess } from '../aggregateActor/types.ts';
+import type { IAggregateApiDependencies } from '../contracts/aggregateApiDependencies.ts';
+import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
+import type { IContractReadDb } from '../contracts/make/makeContractReadDb.ts';
+import type { IAnyOwnerGuard } from '../contracts/ownerGuards.ts';
+import type {
+  IAggregateContracts,
+  IAnyContracts,
+  ICommand,
+  IInferContractExecutionRequirements,
+  IServiceContracts,
+} from '../contracts/types.ts';
+import type {
+  aggregateIdentityClaims,
+  serviceIdentityClaims,
+} from '../identity/actorClaimsSchema.ts';
+import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
+import type { IIdentityShape } from '../identity/makeIdentity.ts';
+import type { IAuthentication, IClaimsSchema } from '../identity/types.ts';
+import type {
+  IAnyQueryDbVersion,
+  ICapturedSelections,
+  IQuerySelections,
+  ISelection,
+} from '../models/make/makeQueryDbVersion.ts';
+import type { IAnyModels } from '../models/types.ts';
+
+export type IAddress<K> = K extends 'aggregate' ? { aggregateId: string } : {};
+export type IActorContracts<K> = K extends 'aggregate'
+  ? IAggregateContracts
+  : IServiceContracts;
+type IPolicyInputs<
+  K,
+  MODELS extends IAnyModels,
+  IDENTITY extends IIdentityShape,
+  CLAIMS,
+> = IAddress<K> & {
+  identity: IInferDecodedRow<IDENTITY>;
+  claims: CLAIMS;
+  db: IContractReadDb<MODELS>;
+};
+export type IAuthorization<
+  K,
+  MODELS extends IAnyModels,
+  IDENTITY extends IIdentityShape,
+  CLAIMS,
+  ACCESS,
+  R,
+> = (
+  props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS>,
+) => Effect.Effect<ACCESS, IAnyError | SessionAccessDenied, R>;
+
+export type IInitialization<
+  K,
+  MODELS extends IAnyModels,
+  IDENTITY extends IIdentityShape,
+  CLAIMS,
+> = (
+  props: IPolicyInputs<K, MODELS, IDENTITY, CLAIMS> & {
+    executeCommand(
+      command: Omit<ICommand, 'id'>,
+    ): Effect.Effect<ICommandOutcome, IAnyError>;
+  },
+) => Effect.Effect<void, IAnyError>;
+
+export type IActorRelease<
+  K extends 'aggregate' | 'service',
+  NAME extends string,
+  VERSION extends number,
+  DB extends IAnyQueryDbVersion,
+  MODELS extends IAnyModels | undefined,
+  SELECTIONS extends IQuerySelections,
+  CONTRACTS extends IAnyContracts,
+  DEPRECATED extends IAnyContracts,
+  GUARDS extends Readonly<Record<string, unknown>>,
+  CREDENTIALS extends Schema.Codec<unknown, unknown>,
+  IDENTITY extends IIdentityShape,
+  EXTRA extends IClaimsSchema,
+  ACCESS,
+  R,
+  DEPENDENCIES extends IAggregateApiDependencies,
+> = {
+  readonly kind: K;
+  readonly name: NAME;
+  readonly version: VERSION;
+  readonly db: DB;
+  readonly selections: SELECTIONS;
+  readonly capturedSelections: ICapturedSelections<DB['models'], SELECTIONS>;
+  readonly contracts: CONTRACTS;
+  readonly deprecated: { readonly contracts: DEPRECATED };
+  readonly guards: {
+    readonly [P in keyof GUARDS]: Extract<GUARDS[P], IAnyOwnerGuard>;
+  };
+  readonly __contractRequirements?: IInferContractExecutionRequirements<
+    CONTRACTS[keyof CONTRACTS]
+  >;
+} & (NAME extends 'system'
+  ? {}
+  : {
+      readonly authentication: IAuthentication<
+        IAddress<K>,
+        CREDENTIALS,
+        EXTRA,
+        IDENTITY
+      >;
+      readonly claimsSchema: K extends 'aggregate'
+        ? ReturnType<typeof aggregateIdentityClaims<IDENTITY, EXTRA>>
+        : ReturnType<typeof serviceIdentityClaims<IDENTITY, EXTRA>>;
+      readonly identityBindings: IIdentityBindings;
+      readonly authorize: IAuthorization<
+        K,
+        DB['models'],
+        IDENTITY,
+        EXTRA['Type'],
+        ACCESS,
+        R
+      >;
+      readonly __authorizeRequirements?: R;
+      readonly session: MODELS extends IAnyModels
+        ? {
+            readonly exposedModels: MODELS;
+            readonly initialize?: IInitialization<
+              K,
+              DB['models'],
+              IDENTITY,
+              EXTRA['Type']
+            >;
+          }
+        : undefined;
+    } & (K extends 'aggregate'
+      ? {
+          readonly sessionAccess?: IAggregateActorSessionAccess<
+            DB['models'],
+            DEPENDENCIES
+          >;
+        }
+      : {}));
+
+/** Runtime lookup erases individual callback inputs after the declaration has been checked. */
+export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
+  readonly kind: K;
+  readonly name: string;
+  readonly version: number;
+  readonly db: IAnyQueryDbVersion;
+  readonly selections: IQuerySelections;
+  readonly capturedSelections: Readonly<Record<string, ISelection>>;
+  readonly contracts: IActorContracts<K>;
+  readonly deprecated: { readonly contracts: IActorContracts<K> };
+  readonly guards: Readonly<Record<string, IAnyOwnerGuard | undefined>>;
+  readonly __contractRequirements?: unknown;
+  readonly authentication?: IAuthentication<
+    IAddress<K>,
+    Schema.Codec<unknown, unknown>,
+    IClaimsSchema,
+    IIdentityShape
+  >;
+  readonly claimsSchema?: IClaimsSchema;
+  readonly identityBindings?: IIdentityBindings;
+  readonly session?:
+    | {
+        readonly exposedModels: IAnyModels;
+        readonly initialize?: {
+          bivarianceHack(props: unknown): Effect.Effect<void, IAnyError>;
+        }['bivarianceHack'];
+      }
+    | undefined;
+  readonly authorize?: {
+    bivarianceHack(
+      props: unknown,
+    ): Effect.Effect<unknown, IAnyError | SessionAccessDenied, unknown>;
+  }['bivarianceHack'];
+  readonly __authorizeRequirements?: unknown;
+};

@@ -630,7 +630,7 @@ export class AggregateVersionRepo
       this.#getRelease().actors[aggregateSessionLock.origin.actorName];
     // A protected authorizer can read local membership before issuing its own commands.
     const prepare =
-      actor?.sessionAccess || actor?.authentication.identity
+      actor?.sessionAccess || actor?.authentication?.identity
         ? prepareSessionAccess({ repo: this, key: this.key })
         : Effect.void;
     return this.#pinnedReads.run('authorizeAggregateSession', () =>

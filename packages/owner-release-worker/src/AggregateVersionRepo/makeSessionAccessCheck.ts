@@ -64,16 +64,13 @@ export function makeSessionAccessCheck(props: {
   ) {
     const { actorName } = subject;
     const actor = aggregateRelease.actors[actorName];
-    if (actor?.authentication.identity) {
+    if (actor?.authentication && actor.claimsSchema && 'claims' in subject) {
       // The user's role, organization and other policy inputs can change
       // between checks. Never reuse a decision across those inputs.
-      if (
-        !('claims' in subject) ||
-        subject.claims.aggregateId !== aggregateId
-      ) {
+      if (subject.claims.aggregateId !== aggregateId) {
         return yield* makeZerospinError('session-access-subject-invalid');
       }
-      const { claims, sessionName } = subject;
+      const { claims } = subject;
       const facts = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
         claims,
         {
@@ -89,50 +86,63 @@ export function makeSessionAccessCheck(props: {
         aggregateRelease,
         actor,
         aggregateId,
-        sessionName,
+        readAggregateApi: readAggregateApi({
+          aggregateName: aggregateRelease.name,
+          aggregateVersion: aggregateRelease.version,
+          actorName,
+        }),
         db,
         facts,
+        checkAccess: userId => checkAccess(actorName, userId),
       });
     }
-    const sessionAccess = actor?.sessionAccess;
-    if (!sessionAccess || !('userId' in subject)) {
+    if (!('userId' in subject)) {
       return yield* makeZerospinError('session-access-unavailable');
     }
-
-    // 1 — A cached denial is a real decision. An incomplete check has no result.
-    const { userId } = subject;
-    const key = JSON.stringify([actorName, userId]);
-    const cached = decisions.get(key)?.allowed;
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    // 2 — Register dependencies before reading so a concurrent commit can discard them.
-    const decision = trackReads(key);
-    const read = readAggregateApi({
-      aggregateName: aggregateRelease.name,
-      aggregateVersion: aggregateRelease.version,
-      actorName,
-    });
-    const allowed = yield* checkAggregateSessionAccess({
-      aggregateId,
-      userId,
-      sessionAccess,
-      db: makeContractReadDb({
-        db,
-        models: aggregateRelease.models,
-        dependencies: decision.dependencies,
-      }),
-      // A remote change leaves no local row event. Executing the method
-      // invalidates reuse, while merely constructing its Effect does not.
-      readAggregateApi: (...args) => {
-        discard(key, decision);
-        return read(...args);
-      },
-    }).pipe(Effect.onError(() => Effect.sync(() => discard(key, decision))));
-
-    // 3 — An evicted entry cannot overwrite the decision that replaced it.
-    decision.allowed = allowed;
-    return allowed;
+    return yield* checkAccess(actorName, subject.userId);
   });
+
+  function checkAccess(actorName: string, userId: string) {
+    return Effect.gen(function* () {
+      const sessionAccess = aggregateRelease.actors[actorName]?.sessionAccess;
+      if (!sessionAccess) {
+        return yield* makeZerospinError('session-access-unavailable');
+      }
+
+      // 1 — A cached denial is a real decision. An incomplete check has no result.
+      const key = JSON.stringify([actorName, userId]);
+      const cached = decisions.get(key)?.allowed;
+      if (cached !== undefined) {
+        return cached;
+      }
+
+      // 2 — Register dependencies before reading so a concurrent commit can discard them.
+      const decision = trackReads(key);
+      const read = readAggregateApi({
+        aggregateName: aggregateRelease.name,
+        aggregateVersion: aggregateRelease.version,
+        actorName,
+      });
+      const allowed = yield* checkAggregateSessionAccess({
+        aggregateId,
+        userId,
+        sessionAccess,
+        db: makeContractReadDb({
+          db,
+          models: aggregateRelease.models,
+          dependencies: decision.dependencies,
+        }),
+        // A remote change leaves no local row event. Executing the method
+        // invalidates reuse, while merely constructing its Effect does not.
+        readAggregateApi: (...args) => {
+          discard(key, decision);
+          return read(...args);
+        },
+      }).pipe(Effect.onError(() => Effect.sync(() => discard(key, decision))));
+
+      // 3 — An evicted entry cannot overwrite the decision that replaced it.
+      decision.allowed = allowed;
+      return allowed;
+    });
+  }
 }

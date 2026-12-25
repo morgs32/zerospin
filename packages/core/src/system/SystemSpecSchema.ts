@@ -16,8 +16,8 @@ import {
 } from '../declaration/AuthoredNameSchema.ts';
 import {
   ActorSpecSchema,
+  checkActorSpec,
   checkExtensionSources,
-  checkIdentityBindings,
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
@@ -85,42 +85,6 @@ type IOwner = typeof aggregateOwner.Type | typeof serviceOwner.Type;
 type IRelease = typeof AggregateSpecSchema.Type | typeof ServiceSpecSchema.Type;
 type IContract = typeof ContractSpecSchema.Type;
 type IActor = typeof ActorSpecSchema.Type;
-
-/** Limited Actor projections retain their canonical identity and selected descriptors. */
-function validProjection(
-  projection: typeof ModelSpecSchema.Type,
-  canonical: typeof ModelSpecSchema.Type | undefined,
-) {
-  if (
-    canonical === undefined ||
-    projection.modelName !== canonical.modelName ||
-    projection.version !== canonical.version ||
-    projection.abbreviation !== canonical.abbreviation
-  ) {
-    return false;
-  }
-  const resourceFields = [
-    'id',
-    'modelName',
-    'version',
-    'createdAt',
-    'updatedAt',
-  ];
-  return (
-    resourceFields.every(field =>
-      Object.hasOwn(projection.propertiesShape, field),
-    ) &&
-    projection.attributes.every(field =>
-      canonical.attributes.includes(field),
-    ) &&
-    Object.keys(projection.propertiesShape).every(field =>
-      isEqual(
-        projection.propertiesShape[field],
-        canonical.propertiesShape[field],
-      ),
-    )
-  );
-}
 
 function validateOwner(
   owner: IOwner,
@@ -224,13 +188,12 @@ function validateOwner(
           `Actor ${ownerName}.${actorName}@${version} identity must match its registry`,
         );
       }
-      if (
-        actor.authentication.identity &&
-        !Object.hasOwn(spec.aggregates, ownerName)
-      ) {
-        reject('Identity fields require an Aggregate Actor');
-      }
-      const checked = checkIdentityBindings(actor, owner.contractVersions);
+      const checked = checkActorSpec(
+        actor,
+        owner.contractVersions,
+        owner.modelVersions,
+        Object.hasOwn(spec.aggregates, ownerName) ? ['aggregateId'] : [],
+      );
       if (checked !== true) reject(checked);
       if (actor.sessionAccess) {
         if (!Object.hasOwn(spec.aggregates, ownerName)) {
@@ -257,29 +220,6 @@ function validateOwner(
         actor.contracts,
         `Actor ${ownerName}.${actorName}@${version}`,
       );
-      mapValues(actor.exposedModels, (projection, modelName) => {
-        if (
-          projection.modelName !== modelName ||
-          !validProjection(
-            projection,
-            requireModel(modelName, projection.version, `Actor ${actorName}`),
-          )
-        ) {
-          reject(
-            `Actor ${ownerName}.${actorName} projection must retain its canonical model facts`,
-          );
-        }
-      });
-      mapValues(actor.selections, (selection, modelName) => {
-        if (
-          selection.modelName !== modelName ||
-          !Object.hasOwn(actor.exposedModels, modelName)
-        ) {
-          reject(
-            `Actor ${ownerName}.${actorName} selection requires its exposed model`,
-          );
-        }
-      });
     }),
   );
   mapValues(owner.agentVersions, (versions, agentName) =>
@@ -333,16 +273,8 @@ function validateOwner(
           `Contract ${ownerName}.${contract.commandName} model must match its release binding`,
         );
       }
-      if (
-        actor &&
-        !isEqual(
-          actor.exposedModels[modelName],
-          owner.modelVersions[modelName]?.[version],
-        )
-      ) {
-        reject(
-          `Actor ${ownerName}.${actor.name} command requires its complete canonical model`,
-        );
+      if (actor && actor.models[modelName] !== version) {
+        reject('Actor mutation must match its database');
       }
     };
     mapValues(contract.models, (projection, modelName) => {
@@ -351,11 +283,11 @@ function validateOwner(
         version === undefined
           ? undefined
           : owner.modelVersions[modelName]?.[version];
-      const exposed = actor?.exposedModels[modelName];
+
       if (
         model === undefined ||
         model.abbreviation !== projection.abbreviation ||
-        (actor !== undefined && exposed === undefined)
+        (actor !== undefined && actor.models[modelName] !== version)
       ) {
         reject(
           `Contract ${ownerName}.${contract.commandName} read model ${modelName} is unavailable`,
@@ -364,15 +296,12 @@ function validateOwner(
       }
       mapValues(projection.fields, (expected, field) => {
         const actual = model.propertiesShape[field];
-        const visible = exposed?.propertiesShape[field];
+
         const normalized = (descriptor: typeof actual) =>
           descriptor === undefined
             ? undefined
             : normalizeReadField(descriptor, projectedModels);
-        if (
-          !isEqual(expected, normalized(actual)) ||
-          (actor !== undefined && !isEqual(expected, normalized(visible)))
-        ) {
+        if (!isEqual(expected, normalized(actual))) {
           reject(
             `Contract ${ownerName}.${contract.commandName} read field ${modelName}.${field} is incompatible`,
           );
@@ -500,7 +429,9 @@ function validateOwner(
       actor?: IActor,
     ) => {
       mapValues(grants, (contractVersion, commandName) => {
-        granted.add(commandName);
+        if (!actor || Object.hasOwn(actor.contracts, commandName)) {
+          granted.add(commandName);
+        }
         const contract = owner.contractVersions[commandName]?.[contractVersion];
         if (
           release.contracts[commandName] !== contractVersion ||
@@ -520,7 +451,6 @@ function validateOwner(
         }
       });
     };
-    validateGrants(release.system, 'System grant', false, false);
     validateGrants(release.external, 'External grant', true, false);
     mapValues(release.external, (contractVersion, commandName) => {
       const request =
@@ -564,14 +494,32 @@ function validateOwner(
         );
         return;
       }
-      mapValues(actor.exposedModels, (model, modelName) => {
+      mapValues(actor.session?.exposedModels ?? {}, (model, modelName) => {
         if (release.models[modelName] !== model.version) {
           reject(
             `Actor ${ownerName}.${actorName} model must match its release binding`,
           );
         }
       });
-      validateGrants(actor.contracts, 'Actor grant', false, true, actor);
+      mapValues(actor.models, (version, name) => {
+        if (release.models[name] !== version) {
+          reject('Actor database model must match its release binding');
+        }
+      });
+      validateGrants(
+        actor.deprecated.contracts,
+        'Deprecated Actor grant',
+        false,
+        actor.name !== 'system',
+        actor,
+      );
+      validateGrants(
+        actor.contracts,
+        'Actor grant',
+        false,
+        actor.name !== 'system',
+        actor,
+      );
     });
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];

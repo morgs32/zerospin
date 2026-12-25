@@ -1,7 +1,5 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
-import { makeZerospinError } from '@zerospin/error';
-import * as Effect from 'effect/Effect';
 
 import { deterministicComputerMove } from './chooseComputerMove';
 import {
@@ -10,7 +8,6 @@ import {
 } from './contracts/playExternalOMoveV1';
 import { game } from './gameV1';
 import { human } from './humanActorV1';
-import { isValidMove } from './isValidMove';
 
 export const aggregateRelease = makeAggregate({
   definition: defineAggregate({ name: 'game' }),
@@ -20,23 +17,4 @@ export const aggregateRelease = makeAggregate({
   external: { playExternalOMove },
   contracts: { applyComputerMove },
   actors: { human },
-  guards: {
-    human: {
-      playX: Effect.fn('game.authoritativePlayX')(function* ({
-        db,
-        payload,
-        claims,
-      }) {
-        const current = yield* db.findFirst(game, {
-          where: { id: { eq: payload.id } },
-        });
-        if (
-          claims.instanceId !== payload.id ||
-          !isValidMove(current?.board, payload, 'X')
-        ) {
-          return yield* makeZerospinError('invalid-move');
-        }
-      }),
-    },
-  },
 });

@@ -2,7 +2,6 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
-import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { recordReservationWorkDefinitionV1 } from '../declarations/contracts/recordReservationWorkDefinitionV1.ts';
 import {
@@ -21,7 +20,7 @@ import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefiniti
 import { probeReservationWorkV1 } from './probeReservationWorkV1.ts';
 import { recordFailedProbeV1 } from './recordFailedProbeV1.ts';
 import { rejectProbeObservation } from './rejectProbeObservationV1.ts';
-import { requestReservationUsernameV1 } from './requestReservationUsernameV1.ts';
+import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
 export const reservationsV1 = makeService({
   definition: reservationService,
@@ -29,13 +28,10 @@ export const reservationsV1 = makeService({
   layer: externalProbeLayer(1),
   models: { reservation: reservationV1 },
   actors: {
+    system: reservationsSystemActorV1,
     operator: operatorV1,
   },
-  system: {
-    createReservation: createReservationV1,
-    performReservationWork: performReservationWorkV1,
-    requestReservationUsername: requestReservationUsernameV1,
-  },
+
   extensions: {
     recordReservationObservation: makeServiceContractExtension(
       recordReservationObservation,

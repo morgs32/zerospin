@@ -1,8 +1,7 @@
 import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
-import { clerkCredentialsSchema } from '../../../claims';
-import { verifyClerkIdentity } from '../../../verifyClerkIdentity';
+import { shoppingLogin } from '../../../verifyClerkIdentity';
 import { addToCartV1 } from '../contracts/addToCartV1';
 import { applyPromotionV1 } from '../contracts/applyPromotionV1';
 import { checkoutV1 } from '../contracts/checkoutV1';
@@ -26,19 +25,10 @@ export const userActorV1 = sdk.makeActor({
   definition: sdk.defineAggregateActor({ name: 'user' }),
   version: 1,
   db,
-  models: db.models,
-  authentication: {
-    credentialsSchema: clerkCredentialsSchema,
-    authenticate: ({ credentials }) =>
-      verifyClerkIdentity(credentials).pipe(
-        Effect.map(userId => ({
-          userId,
-          aggregateId: userId,
-        })),
-      ),
-  },
-  authorize: ({ claims, aggregateId }) =>
-    claims.aggregateId === claims.userId && aggregateId === claims.aggregateId
+  session: { exposedModels: db.models },
+  authentication: shoppingLogin,
+  authorize: ({ identity, aggregateId }) =>
+    identity.userId === aggregateId
       ? Effect.void
       : Effect.fail(
           sdk.makeZerospinError({

@@ -34,15 +34,16 @@ export const memberV2 = makeActor({
       return { identity: { userId: 'user_alice' }, claims: {} };
     }),
   },
-  authorize: Effect.fn('member.authorize')(function* (props) {
-    const { db, identity } = props;
-    const member = yield* db.findFirst(membershipV1, {
-      where: { id: { eq: prefixId(membershipV1, identity.userId) } },
-    });
-    if (!member) return yield* new SessionAccessDenied();
-  }),
+  authorize: props =>
+    Effect.gen(function* () {
+      const { db, identity } = props;
+      const member = yield* db.findFirst(membershipV1, {
+        where: { id: { eq: prefixId(membershipV1, identity.userId) } },
+      });
+      if (!member) return yield* new SessionAccessDenied();
+    }),
   db,
-  models,
+  session: { exposedModels: models },
   selections: {
     membership: db.findMany(membershipV1),
     message: db.findMany(messageV1),

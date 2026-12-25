@@ -25,7 +25,6 @@ type IAggregateSpecDeclaration = Pick<
   | 'models'
   | 'aggregateApiGrants'
   | 'actors'
-  | 'system'
   | 'external'
   | 'extensions'
 > & { readonly contracts: IAnyContracts };
@@ -40,7 +39,6 @@ type IServiceSpecDeclaration = Pick<
   | 'models'
   | 'aggregateApiGrants'
   | 'actors'
-  | 'system'
   | 'external'
   | 'extensions'
 > & { readonly contracts: IAnyContracts };
@@ -70,7 +68,6 @@ export function makeAggregateSpec(
       release.contracts,
       contract => contract.version,
     ),
-    system: projectSortedRecord(release.system, contract => contract.version),
     external: projectSortedRecord(
       release.external,
       contract => contract.version,
@@ -98,7 +95,6 @@ export function makeServiceSpec(
       release.contracts,
       contract => contract.version,
     ),
-    system: projectSortedRecord(release.system, contract => contract.version),
     external: projectSortedRecord(
       release.external,
       contract => contract.version,

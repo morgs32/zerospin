@@ -92,7 +92,7 @@ export function makeSystemApi(props: { rpc: IApi<ISystemApiRpc> }) {
     }),
     executeSystemAggregateCommand<
       RELEASE extends IAnyAggregateRelease,
-      NAME extends keyof RELEASE['system'] & string,
+      NAME extends keyof RELEASE['actors']['system']['contracts'] & string,
     >(release: RELEASE, input: ISystemAggregateCommandInput<RELEASE, NAME>) {
       const prepared = prepareSystemAggregateCommand(release, input);
       return Effect.flatMap(prepared, command =>
@@ -108,7 +108,7 @@ export function makeSystemApi(props: { rpc: IApi<ISystemApiRpc> }) {
     },
     executeServiceCommand<
       RELEASE extends IAnyServiceRelease,
-      NAME extends keyof RELEASE['system'] & string,
+      NAME extends keyof RELEASE['actors']['system']['contracts'] & string,
     >(release: RELEASE, input: ISystemServiceCommandInput<RELEASE, NAME>) {
       const prepared = prepareSystemServiceCommand(release, input);
       return Effect.flatMap(prepared, command =>

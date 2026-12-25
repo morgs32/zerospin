@@ -71,7 +71,8 @@ export function shopperSessionDefinitionExamples() {
     contracts: {
       // @ts-expect-error The release grants addReleaseCartItem to the System only.
       addReleaseCartItem:
-        system.aggregates.user.releases[3].system.addReleaseCartItem,
+        system.aggregates.user.releases[3].actors.system.contracts
+          .addReleaseCartItem,
     },
   });
 }

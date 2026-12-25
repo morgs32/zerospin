@@ -1,6 +1,6 @@
 import type { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
-import { mapParseError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Schema from 'effect/Schema';
 
@@ -12,6 +12,9 @@ export const decodeAndValidateActorClaims = makeFn(
   actor: IAnyServiceActorRelease | undefined,
 ) {
   if (actor === undefined || command.kind !== 'actor') return undefined;
+  if (!actor.claimsSchema) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
   return yield* Schema.decodeUnknownEffect(actor.claimsSchema)(command.claims, {
     onExcessProperty: 'error',
   }).pipe(

@@ -13,12 +13,13 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
@@ -548,6 +549,7 @@ export async function verifyAggregatePublicDefinitionRefusal(
   workerUrl: string,
 ) {
   const other = makeAggregateSessionDefinition<ISystem>()({
+    identity: makeIdentity({ userId: primitives.text() }),
     systemName: definition.systemName,
     aggregateName: definition.aggregateName,
     aggregateVersion: definition.aggregateVersion,

@@ -6,17 +6,25 @@ order: 5
 
 ## An actor is a capability
 
-An actor release describes authentication, identity, selected resources, and exposed contracts. A shopper and a catalog reader can connect to the same marketplace service with different capabilities. A human player connects to one game aggregate. Names such as `shopper@1` identify authored actor releases, not individual users.
+A versioned Actor grants commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Reserve `actors.system` for trusted commands. It has its own version, selections, contracts and guards. It never authenticates or opens a Session.
 
-An actor declaration supplies `models` separately from its canonical `db` and row `selections`. Use `makeLimitedModel` for only public top-level attributes, sharing descriptors with the complete server model and retaining model identity/version. Public references bind visible destination schemas; indexes use visible columns. A model without a selection exposes no existing rows. Actor releases govern visibility changes.
+For an authenticated Actor, share a pure identity declaration with the Session and the command payload.
 
-Each connected Actor release using `userId` claims has one projection per verified `userId` within its owning Aggregate instance or Service release. Declare a second Actor when the same user needs a differently restricted view. Write selections against `makeQueryDbVersion({ models })` and bind the projection's `userId` with Drizzle's `sql.placeholder('userId')`. An Aggregate Actor can also bind its owning `aggregateId`.
+```ts
+export const chatIdentity = makeIdentity({ userId: primitives.text() });
+export const moderatorIdentity = makeIdentity({
+  ...chatIdentity,
+  organizationId: primitives.text(),
+});
+```
+
+Using `chatIdentity.userId` for the contract’s `senderUserId` binds that payload key to the verified user on both Actors. Two independently created text fields cannot establish this binding. Each protected field needs exactly one source, even after an upgrade.
+
+Keep canonical models in `db`. Omit `session` for a direct-only Actor. Otherwise choose public models in `session.exposedModels`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
 ## Authenticate credentials on the server
 
-Credentials are the input to authentication; claims are the output. Shopping receives Clerk credentials and verifies them before deriving `userId`. It does not accept a user ID supplied by a browser as proof of identity.
-
-The app selects a user through the connected-user provider and supplies a fresh-credentials callback. A `userId` Actor returns verified claims containing that field. An Aggregate Actor with `authentication.identity` returns the full verified identity, current claims and an optional expiry. Aggregate inputs also supply the independently selected `aggregateId`.
+Shopping verifies Clerk credentials on the server before deriving `userId`. Each authenticated Actor declares its own `authentication.identity` and returns `{ identity, claims, expiresAt? }`. An Aggregate also receives the requested `aggregateId` independently of those facts.
 
 At the Gateway, the browser calls the selected Aggregate Actor in two steps:
 
@@ -214,7 +222,7 @@ Use three distinct checks:
 
 1. A contract guard validates its own command and declares expected business failures.
 2. An actor's authorization and command rules restrict what the verified identity may do.
-3. Aggregate release guards enforce the owner policy against authoritative state.
+3. Actor guards check the specific granted command against authoritative state.
 
 Shopping verifies that `aggregateId` equals the authenticated Clerk subject. Personal cart and purchase commands then execute only within that user aggregate.
 
@@ -222,60 +230,21 @@ Declare scoped error schemas at their actual use sites: `ContractError` for cont
 
 ## Keep exact release capabilities explicit
 
-Register the completed Actor release on its Aggregate or Service release. The
-owner combines Actor grants with its declared contracts. A contract appearing
-only in historical SystemSpec metadata grants no fresh invocation. Public
-contracts bind the Actor’s exposed models and compatible claims. External
-implementations belong in the owner’s `external` map.
+Register each Actor once. Its `contracts` grant exact versions from the owner’s command inventory. An authenticated Actor and `actors.system` may grant the same claims-free ordinary command. System callers supply every payload field. External implementations belong in the owner’s `external` map. An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate Agent-only command.
 
-An Actor and `system` can each grant the same claims-free ordinary contract.
-An [Agent schedule](/reference/sdk#agent-command-schedules) requires a separate
-Agent-only contract. Changing an unrelated owner
-`system` or `external` grant does not change the Actor's selected session lock.
+Give every shared read and mutation an explicit selection, including write-only models, private models and deprecated commands. Use `db.findMany(model)` for all rows. Placeholders may reference string fields from the declared identity and, for Aggregates, `aggregateId`. The query for a public model may depend on a private relation. That relation stays private.
 
-For `userId` Actors, the full claims object binds the Session and private results.
-Additional fields in `authentication.claimsSchema` can inform authorization
-and commands without partitioning the projection. For Aggregate Actors with
-`authentication.identity`, stable identity binds private work. Only fields
-referenced by selections partition the projection.
+A Session can choose any subset of active grants, including none. Each chosen command must be able to read its declared fields and mutate its exact models within the selected public models. For example, a Session can select `sendMessage` while `reportAbuse` writes a private report and remains direct-only. Registration and Session locks carry exact versions and the protected field mapping.
 
-Actor constructors capture selections eagerly. `upgradeActor` creates a new Actor and inherits omitted fields. Patch `models`, `contracts`, `selections` and Service `guards` by key. A `null` entry removes that key. Use the Actor's `models` input for exposed fields and its `db` for canonical queries. An added model extends the query database unless you supply a replacement database.
+Use `upgradeActor` to patch `session.exposedModels`, `contracts`, `deprecated.contracts`, `selections` and `guards` by key. Moving an inherited grant to `deprecated.contracts` removes it from active grants. A command cannot appear explicitly in both maps. An explicit `null` removes a key. Removing a Session exposure leaves the Actor’s canonical query database intact.
 
 Both families reuse an inherited capture as long as its original database models remain bound to the same declarations. An added model preserves compatible captures. Replacing a dependency requires a new selection from the chosen database. Changing closed-over values or query options after capture leaves the previous selection unchanged. `makeSystem` checks the complete composition before `makeSystemSpec` projects its portable metadata.
 
 ## Provision through an owner command during authorization
 
-For an Aggregate Actor with `authentication.identity`, `authorize` is read-only.
-Provision in `initialize`, which receives the verified identity, current claims,
-read-only database and `executeCommand` after authorization succeeds.
-For example, two opens can submit separate commands to create a welcome
-message. Give it a stable ID and check existing content in the command
-transaction. An identical retry can succeed with no operations. A different
-message at that ID can produce a conflict. Check `outcome.result` in
-`initialize` and fail the open if provisioning failed.
+Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. At Aggregate open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact `actors.system.contracts` grant. Check `outcome.result` before completing open.
 
-For a `userId` Aggregate Actor,
-`authorize({ claims, aggregateId, sessionName, db, executeCommand })`
-can read owner models with `yield* db.findFirst(model, options)`, then execute
-a claims-free ordinary command in the bound Aggregate release's explicit
-`system` map. Pass `{ commandName, contractVersion, payload }` using that exact
-grant; `executeCommand` allocates a fresh command `id`, supplies the bound Aggregate coordinates and
-`kind: 'system'`, then returns
-`outcome: { result: Success | Failure, finalizedAt }`. Check
-`outcome.result._tag` before granting access; authorization itself returns `void`.
-An Aggregate or Service Actor can pass an imported model declaration from its owning release directly to `db.findFirst`, `db.findFirstOrThrow`, or `db.findMany`. The release checks the model and supplies its committed rows, including models omitted from the Actor’s query database and `exposedModels`. The Actor’s query database supplies additional model declarations for typed relations. Authentication only verifies credentials and returns claims; it has no command
-execution capability.
-
-For create-if-absent provisioning, derive the identity from verified claims,
-read first, execute the owner's creation command when absent, handle its
-recognized existing-row result, and read again. The command transaction owns
-uniqueness. A later authorization refusal does not undo a creation that already
-committed. Keep that internal command outside the browser Actor catalogue;
-creating another Actor solely to issue the command adds no authority.
-
-Authorization runs outside the owner's execution transaction so the command can
-reenter canonical execution. State-dependent command policy still belongs to
-[owner guards](/handbook/contracts-and-operations#put-business-checks-at-the-right-boundary).
+Two concurrent opens can request the same welcome message. Give it a stable ID and check the existing content in the command transaction. An identical retry can succeed without emitting operations. Reject conflicting content and fail that open. A failed open cannot undo a command that already committed.
 
 ## Replace the session when identity changes
 

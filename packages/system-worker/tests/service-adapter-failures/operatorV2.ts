@@ -4,7 +4,7 @@ import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
 export const operatorV2 = upgradeActor({
   from: operatorV1,
   version: 2,
-  models: { reservation: null },
+  session: { exposedModels: { reservation: null } },
   selections: { reservation: null },
   contracts: { performReservationWork: null, createReservation: null },
 });

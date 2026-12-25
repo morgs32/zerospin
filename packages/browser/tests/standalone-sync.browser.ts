@@ -6,10 +6,11 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -58,6 +59,7 @@ export const folderTable = folderV1.drizzleSchema;
 export const fileTable = fileV1.drizzleSchema;
 
 export const definition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'standalone',
   aggregateName: 'draft',
   aggregateVersion: 1,

@@ -16,6 +16,7 @@ import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRe
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
@@ -42,6 +43,7 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { SqliteSession } from '@zerospin/core/drizzle/SqliteSession';
 import { makeGuard } from '@zerospin/core/guards/make/makeGuard';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { getGraph } from '@zerospin/core/models/getGraph';
@@ -199,6 +201,7 @@ describe('Persisted model references', () => {
           ownership: Promise.resolve(),
           execution: {
             sessionDefinition: makeAggregateSessionDefinition<ISystem>()({
+              identity: makeIdentity({ userId: primitives.text() }),
               ...standalone,
               models: incomplete,
             }),
@@ -216,6 +219,7 @@ describe('Persisted model references', () => {
         makeStandaloneAggregateSession({
           // @ts-expect-error A standalone Session definition must include Cart.
           definition: makeAggregateSessionDefinition<ISystem>()({
+            identity: makeIdentity({ userId: primitives.text() }),
             ...standalone,
             models: incomplete,
           }),
@@ -333,16 +337,37 @@ describe('Persisted model references', () => {
         const userV1 = makeAggregate({
           definition: user,
           ...release,
-          actors: {},
-          system: { editCart },
+          actors: {
+            system: makeActor({
+              definition: defineAggregateActor({ name: 'system' }),
+              version: 1,
+              db: shop,
+              selections: {
+                cart: shop.findMany(cartV1),
+                cartItem: shop.findMany(cartItemV1),
+              },
+              contracts: { editCart },
+            }),
+          },
         });
         const storeV1 = makeService({
           definition: store,
           ...release,
-          system: {
-            editCart: makeContract({
-              definition: defineServiceContract('editCart'),
-              ...edit,
+          actors: {
+            system: makeActor({
+              definition: defineServiceActor({ name: 'system' }),
+              version: 1,
+              db: shop,
+              selections: {
+                cart: shop.findMany(cartV1),
+                cartItem: shop.findMany(cartItemV1),
+              },
+              contracts: {
+                editCart: makeContract({
+                  definition: defineServiceContract('editCart'),
+                  ...edit,
+                }),
+              },
             }),
           },
         });
@@ -389,6 +414,7 @@ describe('Persisted model references', () => {
     allowOnlyLocalSqliteWasm();
     const session = makeMockAggregateSession({
       definition: makeAggregateSessionDefinition<ISystem>()({
+        identity: makeIdentity({ userId: primitives.text() }),
         ...standalone,
         systemName: 'shop',
         models: shoppingModels,
@@ -449,6 +475,7 @@ describe('Persisted model references', () => {
       create: () =>
         makeMockAggregateSession({
           definition: makeAggregateSessionDefinition<ISystem>()({
+            identity: makeIdentity({ userId: primitives.text() }),
             ...standalone,
             ...guest,
           }),
@@ -460,8 +487,12 @@ describe('Persisted model references', () => {
       family: 'Service',
       create: () =>
         makeMockServiceSession({
-          definition: makeServiceSessionDefinition({ ...guest, ...service }),
-          claims: { userId: 'one' },
+          definition: makeServiceSessionDefinition({
+            identity: makeIdentity({ userId: primitives.text() }),
+            ...guest,
+            ...service,
+          }),
+          claims: { identity: { userId: 'one' }, claims: {} },
           resources,
         }),
     },
@@ -488,6 +519,7 @@ describe('Persisted model references', () => {
     async ({ action }) => {
       allowOnlyLocalSqliteWasm();
       const definition = makeAggregateSessionDefinition<ISystem>()({
+        identity: makeIdentity({ userId: primitives.text() }),
         ...standalone,
         models: shoppingModels,
         contracts: { editCart },
@@ -548,13 +580,22 @@ describe('Service release declarations', () => {
     },
     { models: {}, grant: source, reason: 'must belong to its owner release' },
   ])('checks the extension binding: $reason', ({ models, grant, reason }) => {
+    const systemDb2 = makeQueryDbVersion({ models: folderModels });
     expect(() =>
       makeService({
         definition: files,
         version: 1,
         extensions: { changeFolder },
         models,
-        system: { changeFolder: grant },
+        actors: {
+          system: makeActor({
+            definition: defineServiceActor({ name: 'system' }),
+            version: 1,
+            db: systemDb2,
+            selections: { folder: systemDb2.findMany(systemDb2.models.folder) },
+            contracts: { changeFolder: grant },
+          }),
+        },
       }),
     ).toThrow(reason);
   });
@@ -568,11 +609,20 @@ describe('Service release declarations', () => {
   const release = { version: 1, models: {} } as const;
   it('keeps the original release spec stable after composition', () => {
     const originalBook = makeContract({ definition: book, ...emptyContract });
+    const systemDb3 = makeQueryDbVersion({ models: folderModels });
     const original = makeService({
       definition: reservations,
       version: 1,
       models: folderModels,
-      system: { Book: originalBook },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: systemDb3,
+          selections: { folder: systemDb3.findMany(systemDb3.models.folder) },
+          contracts: { Book: originalBook },
+        }),
+      },
     });
     const expected = makeReleaseSpec(original);
     const successor = upgradeContract({ from: originalBook, version: 2 });
@@ -580,7 +630,13 @@ describe('Service release declarations', () => {
       version: 2,
       rebuildFrom: original,
       models: folderModels,
-      system: { Book: successor },
+      actors: {
+        system: upgradeActor({
+          from: original.actors.system,
+          version: 2,
+          contracts: { Book: successor },
+        }),
+      },
     });
     makeSystem({
       name: 'booking',
@@ -597,7 +653,8 @@ describe('Service release declarations', () => {
     expect(Object.keys(expected.contracts.Book!)).toEqual(['1']);
     expect(makeReleaseSpec(original)).toEqual(expected);
     expect(expected).toMatchObject({
-      service: { name: 'reservations', version: 1, system: { Book: 1 } },
+      service: { name: 'reservations', version: 1, actors: { system: 1 } },
+      actors: { system: { contracts: { Book: 1 } } },
       contracts: { Book: { 1: { commandName: 'Book', version: 1 } } },
       models: { folder: { 1: { attributes: ['label'] } } },
     });
@@ -618,7 +675,15 @@ describe('Service release declarations', () => {
   const sourceRelease = makeService({
     definition: reservations,
     ...release,
-    system: { Book },
+    actors: {
+      system: makeActor({
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db: makeQueryDbVersion({ models: {} }),
+        selections: {},
+        contracts: { Book },
+      }),
+    },
   });
 
   it('preserves operation keys even when portable destinations are identical', () => {
@@ -630,7 +695,15 @@ describe('Service release declarations', () => {
     const second = makeService({
       definition: reservations,
       ...release,
-      system: { Book: swapped },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { Book: swapped },
+        }),
+      },
     });
     expect(makeContractSpec(Book)).toEqual(makeContractSpec(swapped));
     expect(
@@ -677,7 +750,15 @@ describe('Service release declarations', () => {
     const granted = makeService({
       definition: files,
       ...release,
-      system: { Hold: hold },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { Hold: hold },
+        }),
+      },
     });
     expect(() =>
       makeSystem({
@@ -1471,11 +1552,22 @@ describe('Scheduled Agent commands', () => {
           program: ({ payload, operations }) =>
             operations.update({ resourceId: 'fld_one', attributes: payload }),
         });
+        const systemDb7 = makeQueryDbVersion({ models: folderModels });
         const owner = makeService({
           definition: files,
           version: 1,
           models: folderModels,
-          system: { create, setReminder },
+          actors: {
+            system: makeActor({
+              definition: defineServiceActor({ name: 'system' }),
+              version: 1,
+              db: systemDb7,
+              selections: {
+                folder: systemDb7.findMany(systemDb7.models.folder),
+              },
+              contracts: { create, setReminder },
+            }),
+          },
           contracts: { remind },
         });
         const agent = makeServiceAgentRelease({
@@ -1639,12 +1731,21 @@ describe('Scheduled Agent commands', () => {
           },
         },
       });
+    const systemDb8 = makeQueryDbVersion({ models: folderModels });
     const owner = makeService({
       definition: files,
       version: 1,
       models: folderModels,
       contracts: { record },
-      system: { writeFolder },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: systemDb8,
+          selections: { folder: systemDb8.findMany(systemDb8.models.folder) },
+          contracts: { writeFolder },
+        }),
+      },
     });
     const system = makeSystem({
       name: 'confirm-in-order',
@@ -1985,20 +2086,28 @@ describe('Agent command schedules', () => {
         contract: remove,
       }),
     ).toThrow('Command operations require a claims-free ordinary contract');
+    const systemDb9 = makeQueryDbVersion({ models: folderModels });
     const release = makeAggregate({
       definition: account,
       version: 1,
-      actors: {},
+      actors: {
+        system: makeActor({
+          definition: defineAggregateActor({ name: 'system' }),
+          version: 1,
+          db: systemDb9,
+          selections: { folder: systemDb9.findMany(systemDb9.models.folder) },
+          // @ts-expect-error Exercise the JavaScript System grant guard.
+          contracts: { remove },
+        }),
+      },
       models: folderModels,
-      // @ts-expect-error Exercise the JavaScript System grant guard.
-      system: { remove },
     });
     expect(() =>
       makeSystem({
         name: 'bad-grant',
         aggregates: { account: { releases: { 1: release } } },
       }),
-    ).toThrow('System grant contract remove must be claims-free ordinary');
+    ).toThrow('Actor system contract remove must be claims-free ordinary');
   });
   it('requires the actual registered declarations even at matching versions', () => {
     const copy = makeModel({
@@ -2324,8 +2433,12 @@ describe('Actor SQL selections', () => {
   });
 
   it('limits Service selection inputs to userId even when authentication returns more claims', () => {
-    const claims = { userId: 'reader', department: 'books' };
+    const claims = {
+      identity: { userId: 'reader' },
+      claims: { department: 'books' },
+    };
     const authentication = {
+      identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,
       claimsSchema: Schema.Struct({ department: Schema.String }),
       authenticate: () => Effect.succeed(claims),
@@ -2335,7 +2448,7 @@ describe('Actor SQL selections', () => {
         definition: defineServiceActor({ name: 'reader' }),
         version: 1,
         db,
-        models: db.models,
+        session: { exposedModels: db.models },
         authentication,
         authorize: () => Effect.void,
         selections: {
@@ -2351,8 +2464,10 @@ describe('Actor SQL selections', () => {
       'selection identity field department',
     );
     const authenticationWithoutDepartment = {
+      identity: authentication.identity,
       credentialsSchema: Schema.String,
-      authenticate: () => Effect.succeed({ userId: 'reader' }),
+      authenticate: () =>
+        Effect.succeed({ identity: { userId: 'reader' }, claims: {} }),
     };
     expect(() =>
       upgradeActor({
@@ -2370,7 +2485,11 @@ describe('Actor SQL selections', () => {
           ...authentication.claimsSchema.fields,
           team: Schema.String,
         }),
-        authenticate: () => Effect.succeed({ ...claims, team: 'library' }),
+        authenticate: () =>
+          Effect.succeed({
+            ...claims,
+            claims: { ...claims.claims, team: 'library' },
+          }),
       },
     });
     expect(extended.authorize).toBe(actor.authorize);
@@ -2445,10 +2564,12 @@ describe('Contract read projections', () => {
         definition: defineServiceActor({ name: 'reader' }),
         version: 1,
         db: graphDb,
-        models: { ...folderModels, entry: limited },
+        session: { exposedModels: { ...folderModels, entry: limited } },
         authentication: {
+          identity: makeIdentity({ userId: primitives.text() }),
           credentialsSchema: Schema.String,
-          authenticate: () => Effect.succeed({ userId: folderRow.id }),
+          authenticate: () =>
+            Effect.succeed({ identity: { userId: folderRow.id }, claims: {} }),
         },
         selections: {
           folder: graphDb.findMany(folderV1, { where: { id: { eq } } }),
@@ -2496,7 +2617,7 @@ describe('Contract read projections', () => {
         identity: { userId: folderRow.id },
         actor: {
           db: entries,
-          exposedModels: { entry: limited },
+          session: { exposedModels: { entry: limited } },
           capturedSelections: captureSelections(entries, {
             entry: entries.findMany(entryV1),
           }),

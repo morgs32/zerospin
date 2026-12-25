@@ -1,8 +1,10 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeIdSchema } from '@zerospin/core/models/make/makeIdSchema';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -17,11 +19,12 @@ export const holderV1 = makeActor({
   definition: defineAggregateActor({ name: 'holder' }),
   version: 1,
   db: accountQueries,
-  models: { agentReservation: agentReservationV1 },
+  session: { exposedModels: { agentReservation: agentReservationV1 } },
   authentication: {
+    identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),
-    authenticate: ({ aggregateId, credentials }) =>
-      Effect.succeed({ aggregateId, ...credentials }),
+    authenticate: ({ credentials }) =>
+      Effect.succeed({ identity: credentials, claims: {} }),
   },
   sessionAccess: {
     check: Effect.fn(function* (props) {

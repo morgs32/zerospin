@@ -1,3 +1,6 @@
+import { encodeShape } from '@zerospin/shapes';
+
+import { compileIdentityBindings } from '../../declaration/validateActorContracts.ts';
 import {
   projectSessionContracts,
   projectSessionModels,
@@ -8,6 +11,10 @@ import type { IServiceSessionDefinition } from '../types.ts';
 export const makeServiceSessionLock = (
   sessionDefinition: Omit<IServiceSessionDefinition, 'systemName'>,
 ): IServiceSessionLock => ({
+  serviceName: sessionDefinition.serviceName,
+  serviceVersion: sessionDefinition.serviceVersion,
+  identity: encodeShape(sessionDefinition.identity),
+  identityBindings: compileIdentityBindings(sessionDefinition),
   sessionName: sessionDefinition.sessionName,
   actorName: sessionDefinition.actorName,
   actorVersion: sessionDefinition.actorVersion,

@@ -1,3 +1,4 @@
+import { AggregateReleaseSchema } from '@zerospin/core/aggregate/AggregateReleaseSchema';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { finalizeContractLineage } from '@zerospin/core/contracts/make/constructContractRelease';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
@@ -15,6 +16,7 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as ManagedRuntime from 'effect/ManagedRuntime';
+import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 export type IOwnerReleaseWorkerConfig = {
@@ -33,7 +35,7 @@ export function configureOwnerReleaseRuntime(
   }
   const system: ISystem = {
     name: config.systemName,
-    ...('guards' in release
+    ...(Schema.is(AggregateReleaseSchema)(release)
       ? {
           aggregates: {
             [release.name]: { releases: { [release.version]: release } },
@@ -57,7 +59,7 @@ export function configureOwnerReleaseRuntime(
     for (const [buildId, build] of serviceBuilds) {
       if (
         !buildId ||
-        'guards' in release ||
+        Schema.is(AggregateReleaseSchema)(release) ||
         build.name !== release.name ||
         build.version !== release.version
       ) {

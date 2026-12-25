@@ -1,11 +1,12 @@
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
-import { recordAggregateValueV3 } from './recordAggregateValueV3.ts';
+import { accountSystemActorV2 } from './accountSystemActorV2.ts';
 
 export const accountV2 = makeAggregate({
   definition: { name: 'account' },
   version: 2,
-  actors: {},
+  actors: {
+    system: accountSystemActorV2,
+  },
   models: {},
-  system: { recordValue: recordAggregateValueV3 },
 });

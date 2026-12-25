@@ -11,7 +11,7 @@ export const userActorV2 = upgradeActor({
   from: userActorV1,
   version: 2,
   db,
-  models: { avatar: avatarV1 },
+  session: { exposedModels: { avatar: avatarV1 } },
   selections: {
     avatar: db.findMany(avatarV1, { where: { id: { eq: avatarId } } }),
   },

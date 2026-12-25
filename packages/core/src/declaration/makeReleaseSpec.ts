@@ -1,3 +1,6 @@
+import * as Schema from 'effect/Schema';
+
+import { AggregateReleaseSchema } from '../aggregate/AggregateReleaseSchema.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import { projectCommandOperationBindings } from '../contracts/operationSchema.ts';
 import type { IContractRelease } from '../contracts/types.ts';
@@ -29,7 +32,7 @@ export function makeReleaseSpec(
         commandOperations: projectCommandOperationBindings(contract.operations),
       }),
     );
-  if ('guards' in release) {
+  if (Schema.is(AggregateReleaseSchema)(release)) {
     return {
       aggregate: makeAggregateSpec(release),
       extensionCommandOperations: projectSortedRecord(

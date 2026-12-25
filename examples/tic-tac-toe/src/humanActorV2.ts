@@ -14,7 +14,7 @@ export const humanV2 = upgradeActor({
   from: human,
   version: 2,
   db,
-  models: db.models,
+  session: { exposedModels: db.models },
   selections: {
     game: db.findMany(game, {
       where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },

@@ -4,6 +4,10 @@ import { AggregateSessionLockSchema } from '../aggregateSession/AggregateSession
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 export const ServiceSessionLockSchema = Schema.Struct({
+  serviceName: Schema.NonEmptyString,
+  serviceVersion: VersionSchema,
+  identity: AggregateSessionLockSchema.fields.identity,
+  identityBindings: AggregateSessionLockSchema.fields.identityBindings,
   sessionName: Schema.String,
   actorName: Schema.String,
   actorVersion: VersionSchema,

@@ -40,7 +40,7 @@ export const readResource = rpcMethod({
       repo.readActorResource({
         actorName,
         actorVersion,
-        userId: claims.userId,
+        userId: claims.identity.userId,
         modelName,
         id,
       }),

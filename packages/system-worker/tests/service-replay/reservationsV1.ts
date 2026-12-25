@@ -11,8 +11,8 @@ export const reservationsV1 = makeService({
   definition: reservationService,
   version: 1,
   models: { reservation: reservationV1 },
-  actors: { operator: operatorV1 },
-  system: reservationWorkV1.system,
+  actors: { system: reservationWorkV1.actors.system, operator: operatorV1 },
+
   external: reservationWorkV1.external,
   contracts: { recordReservationObservation },
   extensions: reservationWorkV1.extensions,

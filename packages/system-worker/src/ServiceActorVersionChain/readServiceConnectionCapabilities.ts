@@ -69,18 +69,25 @@ export function readServiceConnectionCapabilities(props: {
         : undefined;
     if (release === undefined) return null;
     const actor = getServiceActorVersion({ [release.version]: release }, key);
+    if (!actor.claimsSchema || !actor.session) return null;
+    const { exposedModels } = actor.session;
     Effect.runSync(
       Schema.decodeUnknownEffect(actor.claimsSchema)(state.claims, {
         onExcessProperty: 'error',
       }),
     );
-    if (state.claims.userId !== key.userId) {
+    if (
+      !Schema.is(Schema.Struct({ userId: Schema.String }))(
+        state.claims.identity,
+      ) ||
+      state.claims.identity.userId !== key.userId
+    ) {
       return null;
     }
     const models: IAnyModels = Object.fromEntries(
       capabilities.modelNames.map(modelName => {
-        const model = Object.hasOwn(actor.exposedModels, modelName)
-          ? actor.exposedModels[modelName]
+        const model = Object.hasOwn(exposedModels, modelName)
+          ? exposedModels[modelName]
           : undefined;
         if (model === undefined) {
           throw new Error('Admitted Service model is unavailable');

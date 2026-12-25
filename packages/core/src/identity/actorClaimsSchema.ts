@@ -1,4 +1,4 @@
-import { makeShapeCodecs } from '@zerospin/shapes';
+import { makeShapeCodecs, PrimitiveKind } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import * as SchemaAST from 'effect/SchemaAST';
 import { isEqual, mapValues } from 'es-toolkit';
@@ -30,39 +30,44 @@ export function aggregateIdentityClaims<
   });
 }
 
-// Placeholders are addressed by name. An ambiguous name cannot bind a selection.
-export function aggregateSelectionFields(
+export function serviceIdentityClaims<
+  IDENTITY extends IIdentityShape,
+  EXTRA extends IClaimsSchema,
+>(identity: IDENTITY, claims: EXTRA) {
+  return Schema.Struct({
+    identity: makeShapeCodecs(identity).portableCompleteCodec,
+    claims,
+    expiresAt: Schema.optionalKey(Schema.Finite),
+  });
+}
+
+export function isSelectionField(kind: PrimitiveKind) {
+  return (
+    kind === PrimitiveKind.Text ||
+    kind === PrimitiveKind.Id ||
+    kind === PrimitiveKind.Enum ||
+    kind === PrimitiveKind.Cursor
+  );
+}
+
+export function selectionFields(
   identity: IIdentityShape,
-  claims?: IClaimsSchema,
+  address: Readonly<Record<string, typeof Schema.String>>,
 ) {
-  const fields: Record<string, typeof Schema.String> = {
-    aggregateId: Schema.String,
-    ...mapValues(identity, () => Schema.String),
-  };
-  for (const name of Object.keys(claims?.fields ?? {})) {
-    if (Object.hasOwn(fields, name)) delete fields[name];
-    else fields[name] = Schema.String;
-  }
-  if (Object.hasOwn(identity, 'aggregateId')) delete fields.aggregateId;
+  const fields: Record<string, typeof Schema.String> = { ...address };
+  mapValues(identity, (field, name) => {
+    if (Object.hasOwn(address, name)) {
+      throw new Error(`Ambiguous selection identity field ${name}`);
+    }
+    if (isSelectionField(field.kind)) {
+      fields[name] = Schema.String;
+    }
+  });
   return Schema.Struct(fields);
 }
 
-/** Add the owner family's required claims, preserving checks on extra fields. */
-export function completeActorClaims(
-  required: IClaimsSchema,
-  extra?: IClaimsSchema,
-) {
-  if (extra === undefined) return required;
-  for (const name of Object.keys(required.fields)) {
-    if (Object.hasOwn(extra.fields, name)) {
-      throw new Error(
-        `Actor authentication already supplies the required claim ${name}`,
-      );
-    }
-  }
-  return extra.mapFields(fields => ({ ...required.fields, ...fields }), {
-    unsafePreserveChecks: true,
-  });
+function isStruct(schema: Schema.Top): schema is IClaimsSchema {
+  return 'fields' in schema && schema.ast._tag === 'Objects';
 }
 
 /** An inherited callback must still receive each decoded field with its original meaning. */
@@ -81,6 +86,16 @@ export function assertInheritedActorClaims(
   for (const name of Object.keys(previous.fields)) {
     const before = previous.fields[name];
     const after = next.fields[name];
+    if (
+      before &&
+      after &&
+      (name === 'identity' || name === 'claims') &&
+      isStruct(before) &&
+      isStruct(after)
+    ) {
+      assertInheritedActorClaims(before, after);
+      continue;
+    }
     if (
       before === undefined ||
       after === undefined ||

@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
 import { makeServiceSession } from '@zerospin/core/serviceSession/make/makeServiceSession';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
@@ -14,7 +15,7 @@ import {
   TelemetryCollector,
   type ILogRecord,
 } from '@zerospin/logger';
-import { CuidFactory } from '@zerospin/shapes';
+import { CuidFactory, primitives } from '@zerospin/shapes';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
@@ -158,6 +159,7 @@ describe('Session telemetry', () => {
         makeAggregateSession({
           ...runtime(),
           sessionDefinition: makeAggregateSessionDefinition<ISystem>()({
+            identity: makeIdentity({ userId: primitives.text() }),
             ...member,
             aggregateName: 'account',
             aggregateVersion: 1,
@@ -172,6 +174,7 @@ describe('Session telemetry', () => {
           ...runtime(),
           models: {},
           sessionDefinition: makeServiceSessionDefinition({
+            identity: makeIdentity({ userId: primitives.text() }),
             ...member,
             serviceName: 'catalog',
             serviceVersion: 1,

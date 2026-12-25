@@ -12,6 +12,9 @@ export const decodeAndValidateActorClaims = makeFn(
   actor: IAnyAggregateActorRelease | undefined,
 ) {
   if (actor === undefined || command.kind !== 'actor') return undefined;
+  if (!actor.claimsSchema) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
+  }
   const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
     command.claims,
     { onExcessProperty: 'error' },

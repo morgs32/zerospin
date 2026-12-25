@@ -135,7 +135,7 @@ export const finalizeCommand = Effect.fn(
       if (command.kind === 'actor') {
         const { actorName, claims, sessionName } = command;
         const actor = aggregateRelease.actors[actorName];
-        if (actor?.authentication.identity) {
+        if (actor?.authentication?.identity) {
           accessGranted = yield* checkSessionAccess({
             actorName,
             claims,

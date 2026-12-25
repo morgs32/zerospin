@@ -52,7 +52,7 @@ export const evaluateAggregateCommand = makeFn(
           db: tx,
           actor: visibleActor,
           identity: {
-            ...(visibleActor.authentication.identity
+            ...(visibleActor.authentication?.identity
               ? yield* Schema.decodeUnknownEffect(ProjectionValues)(
                   command.claims.projection,
                 ).pipe(

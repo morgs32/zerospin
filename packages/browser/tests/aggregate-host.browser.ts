@@ -26,6 +26,7 @@ import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/st
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
@@ -112,6 +113,7 @@ const createCounters = makeContract({
   }),
 });
 export const definition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'hostVerification',
   aggregateName: 'account',
   aggregateVersion: 1,
@@ -272,6 +274,7 @@ export function installHandoffBarriers<STREAM extends INodeStream>(node: {
 }
 
 export const standaloneDefinition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   systemName: 'standalone',
   aggregateName: 'draft',
   aggregateVersion: 1,

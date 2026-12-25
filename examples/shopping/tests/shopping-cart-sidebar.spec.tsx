@@ -36,7 +36,13 @@ it('renders both staged additions before the User Aggregate executes either comm
     >();
   function Shopper() {
     const shopper = useMockAggregateSession(shopperSessionDefinition, {
-      claims: { aggregateId: 'user_one', userId: 'user_one' },
+      claims: {
+        aggregateId: 'user_one',
+        identity: { userId: 'user_one' },
+        claims: {},
+        projection: {},
+        identityBindings: {},
+      },
     });
     useEffect(() => {
       if (shopper.session) ready.resolve(shopper.session);

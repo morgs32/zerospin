@@ -1,10 +1,11 @@
 import { resolveAggregateActorVersion } from '@zerospin/core/aggregateActor/getAggregateActorVersion';
+import { validateContractModels } from '@zerospin/core/declaration/validateActorContracts';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { mapValues, pick } from 'es-toolkit';
 
 import { aggregateProjectionIdentity } from '../aggregateProjection/aggregateProjectionIdentity.js';
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
@@ -57,6 +58,8 @@ export const readAggregateConnectionCapabilities = Effect.fn(
       { [key.aggregateVersion]: release },
       key,
     );
+    if (!actor.claimsSchema || !actor.session) return null;
+    const { exposedModels } = actor.session;
     const claims = yield* Schema.decodeUnknownEffect(
       Schema.Record(Schema.String, Schema.Unknown),
     )(admission.claims);
@@ -84,16 +87,24 @@ export const readAggregateConnectionCapabilities = Effect.fn(
       new Set(capabilities.modelNames).size !==
         capabilities.modelNames.length ||
       capabilities.modelNames.some(
-        modelName => !Object.hasOwn(actor.exposedModels, modelName),
+        modelName => !Object.hasOwn(exposedModels, modelName),
       )
     ) {
       return null;
     }
+    const models = pick(exposedModels, capabilities.modelNames);
     const contractsAvailable = Object.values(
       mapValues(capabilities.contractVersions, (version, contractName) => {
         const contract = Object.hasOwn(actor.contracts, contractName)
           ? actor.contracts[contractName]
           : undefined;
+        if (contract) {
+          validateContractModels({
+            entry: contract,
+            models,
+            context: 'Aggregate connection',
+          });
+        }
         return (
           contract !== undefined &&
           contract.external === undefined &&

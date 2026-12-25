@@ -14,7 +14,6 @@ export const ServiceSpecSchema = Schema.Struct({
   rebuildFrom: Schema.optionalKey(VersionSchema),
   models: Schema.Record(Schema.String, VersionSchema),
   contracts: Schema.Record(Schema.String, VersionSchema),
-  system: Schema.Record(Schema.String, VersionSchema),
   external: Schema.Record(Schema.String, VersionSchema),
   extensions: Schema.optionalKey(ContractExtensionsSpecSchema),
   apiMethods: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),

@@ -56,7 +56,7 @@ export const forwardSessionSocket = Effect.fn(
         serviceVersion: admission.serviceVersion,
         actorName: admission.serviceSessionLock.actorName,
         actorVersion: admission.serviceSessionLock.actorVersion,
-        userId: admission.claims.userId,
+        userId: admission.claims.identity.userId,
       })
     : yield* aggregateActorVersionChainNameUtils.makeName({
         systemId,

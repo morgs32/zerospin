@@ -159,12 +159,16 @@ describe('Shopping cart', () => {
     ...shopperSessionDefinition,
     contracts: { addReleaseCartItem: addReleaseCartItemV2 },
   };
-  const other = { userId: 'user_other', aggregateId: 'user_other' };
+  const other = {
+    ...claims,
+    identity: { userId: 'user_other' },
+    aggregateId: 'user_other',
+  };
   for (const [name, change, code] of [
     [
       'verified subject',
-      { claims: { ...claims, userId: 'user_other' } },
-      'aggregate-authorization-failed',
+      { claims: { ...claims, identity: { userId: 'user_other' } } },
+      'session-access-unavailable',
     ],
     ['addressed User', { claims: other }, mismatch],
     ['System-only contract', { definition: ungranted }, forbidden],
@@ -198,13 +202,14 @@ describe('Shopping cart', () => {
           definition: {
             ...shopperSessionDefinition,
             claimsSchema: Schema.Struct({
-              userId: Schema.NumberFromString,
+              ...shopperSessionDefinition.claimsSchema.fields,
+              identity: Schema.Struct({ userId: Schema.NumberFromString }),
               aggregateId: Schema.String,
             }),
             contracts: { updateCartItemQuantity: updateCartItemQuantityV1 },
           },
           aggregateId: '32',
-          claims: { userId: 32, aggregateId: '32' },
+          claims: { ...claims, identity: { userId: 32 }, aggregateId: '32' },
         });
         const outsideSession = {
           session,

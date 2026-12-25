@@ -9,7 +9,7 @@ export const failureActor = makeActor({
   definition: defineAggregateActor({ name: 'failure' }),
   version: 1,
   db: viewerV1.db,
-  models: {},
+  session: { exposedModels: {} },
   authentication: viewerV1.authentication,
   selections: {},
   contracts: { failActorCommand },

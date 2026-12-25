@@ -28,7 +28,6 @@ export type IServiceRelease<
     IAnyServiceActorRelease
   >,
   VERSION extends number = number,
-  SYSTEM extends IServiceContracts = IServiceContracts,
   EXTERNAL extends IServiceContracts = IServiceContracts,
   HISTORY extends IServiceReleaseHistory<IServiceReleaseIdentity<NAME>> =
     IServiceReleaseHistory<IServiceReleaseIdentity<NAME>>,
@@ -47,7 +46,6 @@ export type IServiceRelease<
   readonly version: VERSION;
   readonly models: Readonly<MODELS>;
   readonly contracts: Readonly<CONTRACTS>;
-  readonly system: Readonly<SYSTEM>;
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
 export type IAnyServiceRelease = {
@@ -61,7 +59,6 @@ export type IAnyServiceRelease = {
   readonly version: number;
   readonly models: IAnyModels;
   readonly contracts: IServiceContracts;
-  readonly system: IServiceContracts;
   readonly external: IServiceContracts;
 } & IServiceReleaseHistory<IServiceReleaseIdentity>;
 

@@ -9,8 +9,11 @@ import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { modelId } from '@zerospin/core/models/modelId';
+import { makeService } from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -55,7 +58,7 @@ describe('makeIdentity', () => {
       return Effect.void;
     },
     db: makeQueryDbVersion({ models: {} }),
-    models: {},
+    session: { exposedModels: {} },
     selections: {},
     contracts: { send },
   });
@@ -90,12 +93,49 @@ describe('makeIdentity', () => {
     ).toBe(false);
   });
 
+  it('withdraws only the inherited grant and keeps protected bindings until explicit removal', () => {
+    const deprecated = upgradeActor({
+      from: member,
+      deprecated: { contracts: { send } },
+    });
+    expect(deprecated.contracts).toEqual({});
+    expect(deprecated.deprecated.contracts.send).toBe(send);
+    expect(deprecated.identityBindings?.send?.identityBindings).toEqual({
+      sender: 'chatUserId',
+    });
+    const removed = upgradeActor({
+      from: deprecated,
+      deprecated: { contracts: { send: null } },
+      session: null,
+    });
+    expect(removed.deprecated.contracts).toEqual({});
+    expect(removed.session).toBeUndefined();
+    expect(removed.identityBindings).toEqual({});
+    expect(() =>
+      upgradeActor({
+        from: member,
+        contracts: { send },
+        deprecated: { contracts: { send } },
+      }),
+    ).toThrow('both active and deprecated');
+    expect(member.contracts.send).toBe(send);
+    expect(member.session?.exposedModels).toEqual({});
+  });
+
   it('compiles a renamed source into both portable inventories and checks the grant version', () => {
     const team = makeAggregate({
       definition: { name: 'team' },
       version: 2,
-      actors: { member },
-      system: { send },
+      actors: {
+        member,
+        system: makeActor({
+          definition: defineAggregateActor({ name: 'system' }),
+          version: 7,
+          db: member.db,
+          selections: {},
+          contracts: { send },
+        }),
+      },
     });
     const system = makeSystem({
       name: 'chat',
@@ -116,12 +156,27 @@ describe('makeIdentity', () => {
         identityBindings: { sender: 'chatUserId' },
       },
     });
-    expect(actor?.authentication.identity?.chatUserId?.kind).toBe('text');
+    expect(actor?.authentication?.identity?.chatUserId?.kind).toBe('text');
     expect(local.actors.member).toEqual(actor);
+    expect(local.actors.system).toMatchObject({
+      name: 'system',
+      version: 7,
+      contracts: { send: 2 },
+    });
+    expect(local.actors.system).not.toHaveProperty('session');
+    expect(local.actors.system).not.toHaveProperty('authentication');
     expect(local.contracts.send?.[2]?.protectedKeys).toEqual(['sender']);
     const invalid = JSON.parse(JSON.stringify(release));
     invalid.actors.member.identityBindings.send.contractVersion = 3;
     expect(Schema.is(ReleaseSpecSchema)(invalid)).toBe(false);
+    const incomplete = structuredClone(release);
+    Reflect.deleteProperty(incomplete.actors, 'member');
+    expect(Schema.is(ReleaseSpecSchema)(incomplete)).toBe(false);
+    const illegal = structuredClone(release);
+    Object.assign(illegal.actors.system!, {
+      authentication: local.actors.member!.authentication,
+    });
+    expect(Schema.is(ReleaseSpecSchema)(illegal)).toBe(false);
     const incompatible = JSON.parse(JSON.stringify(spec));
     incompatible.aggregates.team.actorVersions.member[2].authentication.identity.chatUserId.kind =
       'integer';
@@ -161,45 +216,295 @@ describe('makeIdentity', () => {
     },
   );
 
-  it('keeps protected input off Actors without identities and Service contracts', () => {
-    const guest = makeActor({
-      definition: defineAggregateActor({ name: 'guest' }),
+  it('requires identity even for read-only Actors', () => {
+    expect(() =>
+      makeActor({
+        definition: defineAggregateActor({ name: 'guest' }),
+        version: 1,
+        db: member.db,
+        selections: {},
+        session: { exposedModels: {} },
+        // @ts-expect-error A credentials schema cannot stand in for identity.
+        authentication: {
+          credentialsSchema: Schema.String,
+          authenticate: () => Effect.die('unused'),
+        },
+      }),
+    ).toThrow('identity');
+  });
+
+  it.each([
+    { authentication: member.authentication },
+    { session: { exposedModels: {} } },
+    { authorize: () => Effect.void },
+  ])('rejects System Actor policy facts %o', facts => {
+    const props = {
+      definition: defineServiceActor({ name: 'system' }),
       version: 1,
       db: member.db,
       selections: {},
-      models: {},
-      contracts: { send },
+      ...facts,
+    };
+    expect(() => Reflect.apply(makeActor, undefined, [props])).toThrow(
+      'System Actor cannot declare',
+    );
+  });
+
+  it('keeps canonical queries when narrowing exposure and accepts literal lists starting with identity', () => {
+    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const viewer = makeActor({
+      definition: defineServiceActor({ name: 'viewer' }),
+      version: 1,
+      db,
+      session: { exposedModels: db.models },
       authentication: {
+        identity: chat,
         credentialsSchema: Schema.String,
         authenticate: () => Effect.die('unused'),
       },
+      selections: {
+        receipt: db.findMany(receiptV1, {
+          where: { recipient: { in: ['identity', 'billing'] } },
+        }),
+      },
     });
+    const receipt = makeLimitedModel({
+      definition: { name: 'receipt', abbreviation: 'rcp' },
+      version: 1,
+      attributes: { recipient: receiptV1.attributes.recipient },
+      indexes: [],
+    });
+    const limited = upgradeActor({
+      from: viewer,
+      session: { exposedModels: { receipt } },
+    });
+    expect(limited.db.models.receipt).toBe(receiptV1);
+    expect(limited.capturedSelections.receipt).toBe(
+      viewer.capturedSelections.receipt,
+    );
+    expect(limited.session.exposedModels.receipt).toBe(receipt);
+    const mail = makeService({
+      definition: { name: 'mail' },
+      version: 1,
+      actors: { viewer: limited },
+      models: db.models,
+    });
+    const system = makeSystem({
+      name: 'chat',
+      aggregates: {},
+      services: { mail: { releases: { 1: mail } } },
+    });
+    expect(Schema.is(SystemSpecSchema)(makeSystemSpec({ system }))).toBe(true);
+    expect(Schema.is(ReleaseSpecSchema)(makeReleaseSpec(mail))).toBe(true);
+  });
+
+  function privateGrants() {
+    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const reportAbuse = makeContract({
+      definition: defineAggregateContract('reportAbuse'),
+      version: 1,
+      payload: { sender: chat.userId },
+      operations: { report: receiptV1.operations.create },
+    });
+    const reporter = upgradeActor({
+      from: member,
+      db,
+      contracts: { reportAbuse },
+      selections: { receipt: db.findMany(receiptV1) },
+    });
+    const reader = upgradeActor({
+      from: reporter,
+      deprecated: { contracts: { reportAbuse } },
+    });
+    return { db, reporter, reader };
+  }
+
+  it('registers private write-only grants through deprecation', () => {
+    const { db, reader } = privateGrants();
     const team = makeAggregate({
       definition: { name: 'team' },
-      version: 2,
-      actors: { guest },
+      version: 1,
+      models: db.models,
+      actors: { member: reader },
+    });
+    const system = makeSystem({
+      name: 'chat',
+      aggregates: { team: { releases: { 1: team } } },
+    });
+    const spec = Schema.decodeUnknownSync(SystemSpecSchema)(
+      JSON.parse(JSON.stringify(makeSystemSpec({ system }))),
+    );
+    const registered = spec.aggregates.team?.actorVersions.member?.[4];
+    expect(registered?.contracts).toEqual({ send: 2 });
+    expect(registered?.deprecated.contracts).toEqual({ reportAbuse: 1 });
+    expect(registered?.identityBindings?.reportAbuse?.contractVersion).toBe(1);
+    expect(registered?.session?.exposedModels).toEqual({});
+    const unselected = structuredClone(spec);
+    Reflect.deleteProperty(
+      unselected.aggregates.team!.actorVersions.member![4]!.selections,
+      'receipt',
+    );
+    expect(Schema.is(SystemSpecSchema)(unselected)).toBe(false);
+    const forged = structuredClone(makeReleaseSpec(team));
+    Object.assign(forged.actors.member!.selections.receipt!.definition, {
+      config: ['identity', 'unknown'],
+    });
+    expect(Schema.is(ReleaseSpecSchema)(forged)).toBe(false);
+    const missingModel = structuredClone(makeReleaseSpec(team));
+    Reflect.deleteProperty(missingModel.models, 'receipt');
+    expect(Schema.is(ReleaseSpecSchema)(missingModel)).toBe(false);
+  });
+
+  it.each([
+    ['active', 'reporter'],
+    ['deprecated', 'reader'],
+  ] as const)('rejects an unselected %s write-only grant', (_, actor) => {
+    const grants = privateGrants();
+    const { db } = grants;
+    const previous = grants[actor];
+    const missing = upgradeActor({
+      from: previous,
+      selections: { receipt: null },
+    });
+    const invalid = makeAggregate({
+      definition: { name: 'team' },
+      version: 1,
+      models: db.models,
+      actors: { member: missing },
     });
     expect(() =>
       makeSystem({
         name: 'chat',
-        aggregates: { team: { releases: { 2: team } } },
+        aggregates: { team: { releases: { 1: invalid } } },
       }),
-    ).toThrow('requires an authenticated identity');
-    expect(() =>
-      makeContract({
-        definition: defineServiceContract('send'),
-        version: 2,
-        payload: { sender: chat.userId },
-      }),
-    ).toThrow('Identity fields require an Aggregate contract');
+    ).toThrow('reportAbuse requires selection receipt');
   });
 
-  it('binds a selection to a declared role and refuses an ambiguous source', () => {
+  it('requires a selection for a read even when the release declares its model', () => {
+    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const readReceipt = makeContract({
+      definition: defineAggregateContract('readReceipt'),
+      version: 1,
+      payload: {},
+      models: { receipt: { model: receiptV1, fields: ['recipient'] } },
+    });
+    const actor = upgradeActor({
+      from: member,
+      db,
+      contracts: { readReceipt },
+    });
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 1,
+      models: db.models,
+      actors: { member: actor },
+    });
+    expect(() =>
+      makeSystem({
+        name: 'chat',
+        aggregates: { team: { releases: { 1: team } } },
+      }),
+    ).toThrow('readReceipt requires selection receipt');
+  });
+
+  it('preserves a protected sender on a Service command', () => {
+    const sendMessage = makeContract({
+      definition: defineServiceContract('sendMessage'),
+      version: 2,
+      payload: { sender: chat.userId },
+    });
+    expect(sendMessage.payload.sender).toBe(chat.userId);
+    const operator = makeActor({
+      definition: defineServiceActor({ name: 'operator' }),
+      version: 4,
+      authentication: {
+        identity: renamed,
+        credentialsSchema: Schema.String,
+        authenticate: ({ credentials }) =>
+          Effect.succeed({ identity: { chatUserId: credentials }, claims: {} }),
+      },
+      db: member.db,
+      selections: {},
+      contracts: { sendMessage },
+    });
+    const service = makeService({
+      definition: { name: 'mail' },
+      version: 3,
+      models: {},
+      actors: { operator },
+    });
+    const system = makeSystem({
+      name: 'chat',
+      aggregates: {},
+      services: { mail: { releases: { 3: service } } },
+    });
+    const spec = Schema.decodeUnknownSync(SystemSpecSchema)(
+      JSON.parse(JSON.stringify(makeSystemSpec({ system }))),
+    );
+    const release = Schema.decodeUnknownSync(ReleaseSpecSchema)(
+      JSON.parse(JSON.stringify(makeReleaseSpec(service))),
+    );
+    expect(release.actors.operator).toEqual(
+      spec.services.mail?.actorVersions.operator?.[4],
+    );
+    expect(release.actors.operator?.identityBindings).toEqual({
+      sendMessage: {
+        contractVersion: 2,
+        identityBindings: { sender: 'chatUserId' },
+      },
+    });
+    expect(release.actors.operator?.session).toBeUndefined();
+  });
+
+  it('permits only string identities and the Aggregate address as placeholders', () => {
+    const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
+    const authentication = {
+      identity: makeIdentity({ id: primitives.integer() }),
+      credentialsSchema: Schema.String,
+      authenticate: () => Effect.die('unused'),
+    };
+    const props = {
+      version: 1,
+      db,
+      authentication,
+      selections: {
+        receipt: db.findMany(receiptV1, {
+          where: { recipient: { eq: sql.placeholder('aggregateId') } },
+        }),
+      },
+    };
+    const actor = makeActor({
+      ...props,
+      definition: defineAggregateActor({ name: 'viewer' }),
+    });
+    expect(
+      actor.capturedSelections.receipt.bind({ aggregateId: 'box' }).params,
+    ).toContain('box');
+    expect(() =>
+      makeActor({
+        ...props,
+        definition: defineServiceActor({ name: 'viewer' }),
+      }),
+    ).toThrow('aggregateId');
+    expect(() =>
+      makeActor({
+        ...props,
+        definition: defineServiceActor({ name: 'operator' }),
+        selections: {
+          receipt: db.findMany(receiptV1, {
+            where: { recipient: { eq: sql.placeholder('id') } },
+          }),
+        },
+      }),
+    ).toThrow('id');
+  });
+
+  it('binds a selection to the declared identity and refuses claims-only placeholders', () => {
     const db = makeQueryDbVersion({ models: { receipt: receiptV1 } });
     const policy = {
       version: 1,
       db,
-      models: db.models,
+      session: { exposedModels: db.models },
       contracts: {},
       selections: {
         receipt: db.findMany(receiptV1, {
@@ -216,7 +521,10 @@ describe('makeIdentity', () => {
     const actor = makeActor({
       definition: defineAggregateActor({ name: 'viewer' }),
       ...policy,
-      authentication,
+      authentication: {
+        ...authentication,
+        identity: makeIdentity({ ...chat, role: primitives.text() }),
+      },
     });
     expect(
       actor.capturedSelections.receipt.bind({ role: 'reviewer' }).params,
@@ -225,12 +533,9 @@ describe('makeIdentity', () => {
       makeActor({
         definition: defineAggregateActor({ name: 'other' }),
         ...policy,
-        authentication: {
-          ...authentication,
-          identity: makeIdentity({ ...chat, role: primitives.text() }),
-        },
+        authentication,
       }),
-    ).toThrow('selection identity field role');
+    ).toThrow('role');
   });
 
   it.effect(
@@ -247,6 +552,7 @@ describe('makeIdentity', () => {
           aggregates: { team: { releases: { 2: team } } },
         });
         const definition = makeAggregateSessionDefinition<typeof system>()({
+          identity: renamed,
           systemName: 'chat',
           aggregateName: 'team',
           aggregateVersion: 2,
@@ -320,7 +626,7 @@ describe('makeIdentity', () => {
             }),
         },
         db: makeQueryDbVersion({ models: {} }),
-        models: {},
+        session: { exposedModels: {} },
         selections: {},
         contracts: { post },
       });
@@ -334,6 +640,7 @@ describe('makeIdentity', () => {
         aggregates: { board: { releases: { 1: board } } },
       });
       const definition = makeAggregateSessionDefinition<typeof system>()({
+        identity: chat,
         systemName: 'discussion',
         aggregateName: 'board',
         aggregateVersion: 1,
@@ -372,7 +679,6 @@ describe('makeIdentity', () => {
   it('rejects raw Actor fields even when the type checker is bypassed', () => {
     expect(() =>
       upgradeActor({
-        // @ts-expect-error The Actor references an invalid raw identity below.
         from: member,
         version: 3,
         authentication: {

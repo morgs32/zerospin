@@ -49,6 +49,9 @@ export const authorizeServiceSession = makeFn(
         serviceSessionLock,
       });
       const { actor, serviceRelease } = selected;
+      if (!actor.claimsSchema || !actor.session) {
+        return yield* makeZerospinError('admission-policy-invalid');
+      }
       const authorize = actor.authorize;
       if (typeof authorize !== 'function') {
         return selected.serviceSessionLock;
@@ -80,8 +83,9 @@ export const authorizeServiceSession = makeFn(
       yield* Effect.suspend(() =>
         authorize.call(actor, {
           sessionName,
-          claims: decodedClaims,
-          db: makeContractReadDb({ db, models: serviceRelease.models }),
+          identity: decodedClaims.identity,
+          claims: decodedClaims.claims,
+          db: makeContractReadDb({ db, models: actor.db.models }),
         }),
       ).pipe(
         Effect.provideContext(context),

@@ -8,6 +8,8 @@ import {
   checkContractLineage,
   ContractSpecSchema,
 } from '../contracts/ContractSpecSchema.ts';
+import { normalizeReadField } from '../contracts/readProjection.ts';
+import { isSelectionField } from '../identity/actorClaimsSchema.ts';
 import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.ts';
@@ -33,17 +35,27 @@ export const ActorSpecSchema = Schema.Struct({
     }),
   ),
   contracts: Schema.Record(Schema.String, VersionSchema),
+  deprecated: Schema.Struct({
+    contracts: Schema.Record(Schema.String, VersionSchema),
+  }),
+  models: Schema.Record(Schema.String, VersionSchema),
+  guards: Schema.Array(Schema.String),
   identityBindings: Schema.optionalKey(IdentityBindingsSchema),
   name: Schema.String,
   version: VersionSchema,
-  authentication: Schema.Struct({
-    identity: Schema.optionalKey(
-      encodedShapeSchema.check(Schema.isMinProperties(1)),
-    ),
-    credentialsJsonSchema: jsonSchema,
-    claimsJsonSchema: jsonSchema,
-  }),
-  exposedModels: Schema.Record(Schema.String, ModelSpecSchema),
+  authentication: Schema.optionalKey(
+    Schema.Struct({
+      identity: encodedShapeSchema.check(Schema.isMinProperties(1)),
+      credentialsJsonSchema: jsonSchema,
+      claimsJsonSchema: jsonSchema,
+    }),
+  ),
+  session: Schema.optionalKey(
+    Schema.Struct({
+      exposedModels: Schema.Record(Schema.String, ModelSpecSchema),
+      initialize: Schema.Boolean,
+    }),
+  ),
   selections: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -96,27 +108,208 @@ const releaseFacts = {
   ),
 };
 
-export function checkIdentityBindings(
+/** Limited Actor projections retain their canonical identity and selected descriptors. */
+function validProjection(
+  projection: typeof ModelSpecSchema.Type,
+  canonical: typeof ModelSpecSchema.Type | undefined,
+) {
+  if (
+    canonical === undefined ||
+    projection.modelName !== canonical.modelName ||
+    projection.version !== canonical.version ||
+    projection.abbreviation !== canonical.abbreviation
+  ) {
+    return false;
+  }
+  const resourceFields = [
+    'id',
+    'modelName',
+    'version',
+    'createdAt',
+    'updatedAt',
+  ];
+  return (
+    resourceFields.every(field =>
+      Object.hasOwn(projection.propertiesShape, field),
+    ) &&
+    projection.attributes.every(field =>
+      canonical.attributes.includes(field),
+    ) &&
+    Object.keys(projection.propertiesShape).every(field =>
+      isEqual(
+        projection.propertiesShape[field],
+        canonical.propertiesShape[field],
+      ),
+    )
+  );
+}
+
+function validSelectionInputs(
+  value: Schema.Json,
+  fields: Set<string>,
+): boolean {
+  if (!value || typeof value !== 'object') return true;
+  if (Array.isArray(value) && value[0] === 'text') return true;
+  if (Array.isArray(value) && (value[0] === 'array' || value[0] === 'sql')) {
+    const items = value[1];
+    return (
+      Array.isArray(items) &&
+      items.every(item => validSelectionInputs(item, fields))
+    );
+  }
+  if (Array.isArray(value) && value[0] === 'identity') {
+    return (
+      value.length === 2 && typeof value[1] === 'string' && fields.has(value[1])
+    );
+  }
+  return Object.values(value).every(child =>
+    validSelectionInputs(child, fields),
+  );
+}
+
+/** Both registration and an independently deployed release must prove the same Actor facts. */
+export function checkActorSpec(
   actor: IActorSpec,
   contracts: Readonly<
     Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
   >,
+  models: Readonly<
+    Record<string, Readonly<Record<number, typeof ModelSpecSchema.Type>>>
+  >,
+  addressFields: readonly string[],
 ) {
-  const identity = actor.authentication.identity;
+  const fields = new Set(addressFields);
+  if (!fields.has('aggregateId') && actor.sessionAccess) {
+    return 'Only Aggregate Actors can declare sessionAccess';
+  }
+  const identity = actor.authentication?.identity;
+  if (
+    fields.has('aggregateId') &&
+    identity &&
+    Object.hasOwn(identity, 'aggregateId')
+  ) {
+    return 'Ambiguous Aggregate identity';
+  }
+  mapValues(identity ?? {}, (field, name) => {
+    if (isSelectionField(field.kind)) {
+      fields.add(name);
+    }
+  });
+  const all = { ...actor.contracts, ...actor.deprecated.contracts };
+  if (
+    Object.keys(actor.contracts).some(name =>
+      Object.hasOwn(actor.deprecated.contracts, name),
+    ) ||
+    actor.guards.some(name => !Object.hasOwn(all, name))
+  ) {
+    return 'Invalid Actor grant or guard';
+  }
+  for (const name of Object.keys(all)) {
+    const version = all[name];
+    const contract =
+      version === undefined ? undefined : contracts[name]?.[version];
+    if (
+      !contract ||
+      contract.commandName !== name ||
+      contract.version !== version ||
+      contract.external ||
+      contract.agentResource
+    ) {
+      return 'Invalid Actor contract version';
+    }
+    if (actor.name === 'system' && contract.claimsJsonSchema !== null) {
+      return 'System Actor grants must be claims-free';
+    }
+    for (const model of [
+      ...Object.keys(contract.models),
+      ...contract.operations.flatMap(operation =>
+        'model' in operation ? [operation.model.modelName] : [],
+      ),
+    ]) {
+      if (!Object.hasOwn(actor.selections, model)) {
+        return 'Actor grant requires a selection for every shared model';
+      }
+    }
+    const reads = new Set(Object.keys(contract.models));
+    for (const name of reads) {
+      const read = contract.models[name];
+      const version = actor.models[name];
+      const model = version === undefined ? undefined : models[name]?.[version];
+      if (!read || !model || model.abbreviation !== read.abbreviation) {
+        return 'Actor read model is unavailable';
+      }
+      for (const field of Object.keys(read.fields)) {
+        const descriptor = model.propertiesShape[field];
+        if (
+          !descriptor ||
+          !isEqual(normalizeReadField(descriptor, reads), read.fields[field])
+        ) {
+          return `Actor read field ${name}.${field} is incompatible`;
+        }
+      }
+    }
+    for (const operation of contract.operations) {
+      if (
+        'model' in operation &&
+        actor.models[operation.model.modelName] !== operation.model.version
+      ) {
+        return 'Actor mutation must match its database';
+      }
+    }
+  }
+  for (const name of Object.keys(actor.models)) {
+    const version = actor.models[name];
+    const model = version === undefined ? undefined : models[name]?.[version];
+    if (!model || model.modelName !== name || model.version !== version) {
+      return 'Actor model is unavailable';
+    }
+    const exposed = actor.session?.exposedModels[name];
+    if (exposed && !validProjection(exposed, model)) {
+      return 'Actor projection must retain its canonical model facts';
+    }
+    const selection = actor.selections[name];
+    if (
+      selection &&
+      !validSelectionInputs(selection.definition.config, fields)
+    ) {
+      return 'Undeclared selection identity field';
+    }
+  }
+  if (
+    Object.keys(actor.selections).some(
+      name =>
+        actor.selections[name]?.modelName !== name ||
+        !Object.hasOwn(actor.models, name),
+    ) ||
+    Object.keys(actor.session?.exposedModels ?? {}).some(
+      name => !Object.hasOwn(actor.selections, name),
+    )
+  ) {
+    return 'Invalid Actor selection';
+  }
+  if (actor.name === 'system') {
+    return actor.authentication ||
+      actor.session ||
+      actor.sessionAccess ||
+      actor.identityBindings
+      ? 'System Actor cannot declare authentication, authorization or a Session'
+      : true;
+  }
+  if (!actor.authentication) return 'Actor requires authentication';
+
   const grants = actor.identityBindings;
   if (
-    (identity === undefined) !== (grants === undefined) ||
+    !identity ||
+    !grants ||
     Object.values(identity ?? {}).some(
       field => field.nullable || 'defaultValue' in field,
     ) ||
-    Object.keys(grants ?? {}).some(
-      name => !Object.hasOwn(actor.contracts, name),
-    )
+    Object.keys(grants ?? {}).some(name => !Object.hasOwn(all, name))
   ) {
     return 'Invalid Actor identity declaration';
   }
-  for (const name of Object.keys(actor.contracts)) {
-    const version = actor.contracts[name];
+  for (const name of Object.keys(all)) {
+    const version = all[name];
     if (version === undefined) return 'Missing Actor grant version';
     const contract = contracts[name]?.[version];
     const keys = contract?.protectedKeys;
@@ -185,21 +378,37 @@ export const ReleaseSpecSchema = Schema.Union([
   }),
 ]).check(
   Schema.makeFilter(spec => {
-    for (const actor of Object.values(spec.actors)) {
-      if (actor.authentication.identity) {
-        if ('service' in spec) {
-          return 'Identity fields require an Aggregate Actor';
-        }
-        if (
-          spec.aggregate.actors[actor.name] !== actor.version ||
-          Object.keys(actor.contracts).some(
-            name => spec.aggregate.contracts[name] !== actor.contracts[name],
-          )
-        ) {
-          return 'Actor identity must match its release and contract versions';
-        }
+    const release = 'aggregate' in spec ? spec.aggregate : spec.service;
+    if (
+      Object.keys(release.actors).length !== Object.keys(spec.actors).length
+    ) {
+      return 'Missing Actor declaration';
+    }
+    for (const name of Object.keys(spec.actors)) {
+      const actor = spec.actors[name];
+      if (!actor || actor.name !== name) {
+        return 'Actor name must match the registry';
       }
-      const valid = checkIdentityBindings(actor, spec.contracts);
+      if (
+        release.actors[actor.name] !== actor.version ||
+        Object.keys(actor.contracts).some(
+          name => release.contracts[name] !== actor.contracts[name],
+        ) ||
+        Object.keys(actor.deprecated.contracts).some(
+          name => release.contracts[name] !== actor.deprecated.contracts[name],
+        ) ||
+        Object.keys(actor.models).some(
+          name => release.models[name] !== actor.models[name],
+        )
+      ) {
+        return 'Actor must match its release and contract versions';
+      }
+      const valid = checkActorSpec(
+        actor,
+        spec.contracts,
+        spec.models,
+        'aggregate' in spec ? ['aggregateId'] : [],
+      );
       if (valid !== true) return valid;
     }
     return true;

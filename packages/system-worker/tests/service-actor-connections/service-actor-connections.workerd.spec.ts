@@ -1,3 +1,4 @@
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import {
   ServiceSocketServerMessageSchema,
@@ -6,7 +7,7 @@ import {
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IRpcEnvelope } from '@zerospin/logger';
-import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -63,11 +64,15 @@ const key = {
   ...actorIdentity,
   userId: 'rsv_selected',
 };
-const claims = { userId: 'rsv_selected', role: 'reader' };
+const claims = {
+  identity: { userId: 'rsv_selected' },
+  claims: { role: 'reader' },
+};
 const locks = ([1, 2] as const).map(version => {
   const actor =
     system.services.reservations.releases[version].actors.capabilityViewer;
   return makeServiceSessionLock({
+    identity: actor.authentication.identity,
     kind: 'service',
     serviceName: key.serviceName,
     serviceVersion: version,
@@ -388,7 +393,7 @@ it('replays a Service command published between ready and resume before the firs
       commandName: 'createReservation',
       contractVersion: 1,
       payload: JSON.stringify({
-        reservationId: claims.userId,
+        reservationId: claims.identity.userId,
         expiresAt: 60_000,
       }),
     },
@@ -419,7 +424,7 @@ it('replays a Service command published between ready and resume before the firs
           {
             id: concurrentId,
             serviceIndex: 1,
-            delta: { upserted: [{ id: claims.userId }] },
+            delta: { upserted: [{ id: claims.identity.userId }] },
           },
         ],
       },
@@ -454,13 +459,17 @@ const authenticatedActor = {
   actorName: 'authenticatedViewer',
   actorVersion: 1,
 };
-const authenticatedClaims = { userId: 'rsv_authenticated', role: 'reader' };
+const authenticatedClaims = {
+  identity: { userId: 'rsv_authenticated' },
+  claims: { role: 'reader' },
+};
 const authenticatedKey = {
   ...key,
   ...authenticatedActor,
-  userId: authenticatedClaims.userId,
+  userId: authenticatedClaims.identity.userId,
 };
 const authenticatedLock = makeServiceSessionLock({
+  identity: makeIdentity({ userId: primitives.text() }),
   kind: 'service',
   ...release,
   ...authenticatedActor,
@@ -802,9 +811,13 @@ it.each([
   [
     'user ID',
     admissionClaims,
-    JSON.stringify({ ...claims, userId: 'rsv_other' }),
+    JSON.stringify({ ...claims, identity: { userId: 'rsv_other' } }),
   ],
-  ['claim type', admissionClaims, JSON.stringify({ ...claims, role: 1 })],
+  [
+    'claim type',
+    admissionClaims,
+    JSON.stringify({ ...claims, claims: { role: 1 } }),
+  ],
   ['excess claim', admissionClaims, JSON.stringify({ ...claims, extra: 1 })],
   ['empty producer', 'x-zerospin-producer', '""'],
 ])(
@@ -891,7 +904,7 @@ it.each([
   ['actorName', { actorName: 'authenticatedViewer' }],
   ['actorVersion', { actorVersion: 2 }],
   ['sessionName', { sessionName: 'other' }],
-  ['claims', { claims: { ...claims, role: 'editor' } }],
+  ['claims', { claims: { ...claims, claims: { role: 'editor' } } }],
   ['commandName', { commandName: 'createReservation' }],
   ['contractVersion', { contractVersion: 2 }],
 ] as const)(
@@ -1123,7 +1136,7 @@ it.each([
   ['actorName', { actorName: 'other' }],
   ['actorVersion', { actorVersion: 2 }],
   ['nodeId', { nodeId: 'node_other' }],
-  ['claims', { claims: { ...claims, role: 1 } }],
+  ['claims', { claims: { ...claims, claims: { role: 1 } } }],
 ] as const)(
   'rechecks retained %s before processing a live frame',
   async (_, change) => {
@@ -1158,7 +1171,10 @@ function delivered({ frames }: IJoinedSocket) {
 it('filters real Actor selections and private failures while isolating broadcast teardown from committed history', async () => {
   const reader = await openSocket('reader');
   const editor = await openSocket('editor', {
-    [admissionClaims]: JSON.stringify({ ...claims, role: 'editor' }),
+    [admissionClaims]: JSON.stringify({
+      ...claims,
+      claims: { role: 'editor' },
+    }),
   });
   const otherSession = await openSocket('other_session', {
     'x-zerospin-session-name': 'another',
@@ -1190,7 +1206,7 @@ it('filters real Actor selections and private failures while isolating broadcast
     }
     connection.setState({
       ...connection.state,
-      claims: { ...connection.state.claims, userId: 'two' },
+      claims: { ...connection.state.claims, identity: { userId: 'two' } },
     });
   });
   const commands = [

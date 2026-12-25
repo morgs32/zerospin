@@ -11,9 +11,8 @@ import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import { authorizeIdentityActor } from '../../aggregateActor/authorizeIdentityActor.ts';
-import { checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
+import { type checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
 import { resolveAggregateAuthorizationCommand } from '../../aggregateActor/resolveAggregateAuthorizationCommand.ts';
-import { SessionAccessDenied } from '../../aggregateActor/SessionAccessDenied.ts';
 import { validateAggregateSessionPayload } from '../../aggregateSession/prepareAggregateSessionCommand.ts';
 import type { IAggregateSessionPayload } from '../../aggregateSession/sessionIdentityBindings.ts';
 import type { IAggregateSessionDefinition } from '../../aggregateSession/types.ts';
@@ -73,10 +72,14 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
   return Effect.try({
     try: () => {
       const { models, contracts, actorName, sessionName } = definition;
+      if (!actor.session || !actor.authentication) {
+        throw makeZerospinError('actor-capability-mismatch');
+      }
+      const { exposedModels } = actor.session;
       mapValues(models, (model, name) => {
         if (
-          !Object.hasOwn(actor.exposedModels, name) ||
-          model !== actor.exposedModels[name]
+          !Object.hasOwn(exposedModels, name) ||
+          model !== exposedModels[name]
         ) {
           throw makeZerospinError('actor-capability-mismatch');
         }
@@ -95,9 +98,8 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
         actorName,
         contracts,
         exposedModels: models,
-        claimsSchema: actor.authentication.identity
-          ? actor.authentication.claimsSchema
-          : definition.claimsSchema,
+        selections: actor.selections,
+        claimsSchema: actor.authentication.claimsSchema,
         identityBindings: actor.identityBindings,
       });
       return Object.freeze({ ...contracts });
@@ -146,6 +148,9 @@ export const openHarnessAggregateSession = Effect.fn(
     definition.systemName !== system.name ||
     !release ||
     !actor ||
+    !actor.authentication ||
+    !actor.claimsSchema ||
+    !actor.session ||
     actor.version !== actorVersion ||
     !sessionName
   ) {
@@ -176,7 +181,7 @@ export const openHarnessAggregateSession = Effect.fn(
   const owner = { aggregateName, aggregateVersion, aggregateId };
   const store = yield* stores.forAggregate(owner);
   const context = yield* Effect.context<unknown>();
-  const db = makeContractReadDb({ db: store.db, models: release.models });
+  const db = makeContractReadDb({ db: store.db, models: actor.db.models });
   const executeCommand = Effect.fn(
     'systemHarness.authorization.executeCommand',
   )(function* (command: Omit<ICommand, 'id'>) {
@@ -208,50 +213,16 @@ export const openHarnessAggregateSession = Effect.fn(
       aggregateRelease: release,
       actor,
       aggregateId,
-      sessionName,
+      readAggregateApi,
       db: store.db,
       facts: actorClaims,
       provideLayer: provideReleaseLayer,
     }).pipe(Effect.provide(context));
-  } else {
-    yield* provideReleaseLayer(
-      release,
-      runAuthoredCallback({
-        code: 'aggregate-authorization-failed',
-        program: Effect.suspend(() =>
-          actor.authorize({
-            aggregateId,
-            sessionName,
-            claims: actorClaims,
-            db,
-            executeCommand,
-          }),
-        ),
-      }).pipe(
-        Effect.mapError(error =>
-          error instanceof SessionAccessDenied
-            ? makeZerospinError('session-access-revoked')
-            : error,
-        ),
-      ),
-    );
-    if (actor.sessionAccess) {
-      if (typeof actorClaims.userId !== 'string') {
-        return yield* makeZerospinError('authorization-claims-invalid');
-      }
-      access = checkAggregateSessionAccess({
-        sessionAccess: actor.sessionAccess,
-        userId: actorClaims.userId,
-        aggregateId,
-        db,
-        readAggregateApi,
-      });
-    }
   }
   if (access && !(yield* access)) {
     return yield* makeZerospinError('session-access-revoked');
   }
-  const { initialize } = actor;
+  const { initialize } = actor.session;
   if (initialize) {
     yield* runAuthoredCallback({
       code: 'aggregate-initialization-failed',

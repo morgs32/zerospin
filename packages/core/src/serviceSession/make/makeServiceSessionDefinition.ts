@@ -1,18 +1,25 @@
+import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
 import { assertClaimsRequirements } from '../../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
+import type { IAssertContractOperationsInModels } from '../../contracts/assertOperationsUseModels.ts';
 import { assertOrdinaryContracts } from '../../contracts/externalContract.ts';
 import { isServiceContract } from '../../contracts/make/constructContractRelease.ts';
+import type { IInvalidReadProjectionNames } from '../../contracts/readProjection.ts';
 import type {
   IServiceContractRelease,
   IServiceContracts,
   IUnscheduledGrants,
 } from '../../contracts/types.ts';
-import { validateContractModels } from '../../declaration/validateActorContracts.ts';
+import {
+  compileIdentityBindings,
+  validateContractModels,
+} from '../../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
-import { serviceActorClaimsSchema } from '../../identity/actorClaimsSchema.ts';
+import { IdentityShapeSchema } from '../../identity/AuthenticationPolicySchema.ts';
+import type { IIdentityShape } from '../../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../../identity/types.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
@@ -23,6 +30,13 @@ import type {
   IModel,
 } from '../../models/types.ts';
 import type { IServiceSessionDefinition } from '../types.ts';
+function serviceClaimsSchema<I extends IIdentityShape>(identity: I) {
+  return Schema.Struct({
+    identity: makeShapeCodecs(identity).portableCompleteCodec,
+    claims: Schema.Record(Schema.String, Schema.Json),
+    expiresAt: Schema.optionalKey(Schema.Finite),
+  });
+}
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
 );
@@ -36,6 +50,7 @@ const ClaimsSchema = Schema.declare(
     Schema.isSchema(input) && 'fields' in input && input.ast._tag === 'Objects',
 );
 export const ServiceSessionPropsSchema = Schema.Struct({
+  identity: IdentityShapeSchema,
   systemName: Schema.String,
   actorName: Schema.String,
   actorVersion: VersionSchema,
@@ -58,6 +73,7 @@ export const ServiceSessionPropsSchema = Schema.Struct({
  * The constructor captures the complete system/service/actor identity.
  */
 export function makeServiceSessionDefinition<
+  const IDENTITY extends IIdentityShape,
   const SYSTEM_NAME extends string,
   const SERVICE_NAME extends string,
   const ACTOR_NAME extends string,
@@ -65,26 +81,38 @@ export function makeServiceSessionDefinition<
   const SERVICE_VERSION extends number,
   const DEFINITION_NAME extends string,
   const MODELS extends IAnyModels,
-  const CLAIMS extends IClaimsSchema = typeof serviceActorClaimsSchema,
+  const CLAIMS extends IClaimsSchema = ReturnType<
+    typeof serviceClaimsSchema<IDENTITY>
+  >,
   const CONTRACTS extends IServiceContracts = {},
 >(
   props: {
     systemName: SYSTEM_NAME;
+    identity: IDENTITY;
     actorName: ACTOR_NAME;
     actorVersion: ACTOR_VERSION;
     serviceName: SERVICE_NAME;
     serviceVersion: SERVICE_VERSION;
     sessionName: DEFINITION_NAME;
     claimsSchema?: CLAIMS;
-    contracts?: CONTRACTS & IUnscheduledGrants<NoInfer<CONTRACTS>>;
+    contracts?: CONTRACTS &
+      IUnscheduledGrants<NoInfer<CONTRACTS>> & {
+        [K in keyof CONTRACTS & string]: K extends CONTRACTS[K]['commandName']
+          ? IInvalidReadProjectionNames<
+              CONTRACTS[K]['models'],
+              MODELS
+            > extends never
+            ? IAssertContractOperationsInModels<CONTRACTS[K], MODELS>
+            : never
+          : never;
+      };
     models: MODELS &
       IAssertValidModels<NoInfer<MODELS>, true> & {
         [K in keyof MODELS]: MODELS[K];
       };
-  } & (keyof CONTRACTS extends never ? unknown : { contracts: CONTRACTS }) &
-    (typeof serviceActorClaimsSchema extends CLAIMS
-      ? unknown
-      : { claimsSchema: CLAIMS }),
+  } & (ReturnType<typeof serviceClaimsSchema<IDENTITY>> extends CLAIMS
+    ? unknown
+    : { claimsSchema: CLAIMS }),
 ): Readonly<
   Omit<
     IServiceSessionDefinition<
@@ -97,6 +125,7 @@ export function makeServiceSessionDefinition<
     >,
     'contracts' | 'actorName' | 'actorVersion'
   > & {
+    identity: IDENTITY;
     actorName: ACTOR_NAME;
     actorVersion: ACTOR_VERSION;
     contracts: Readonly<CONTRACTS>;
@@ -121,13 +150,26 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
     serviceName,
     serviceVersion,
     sessionName,
-    claimsSchema = serviceActorClaimsSchema,
+    claimsSchema = serviceClaimsSchema(decodedProps.identity),
     contracts = {},
     models: authoredModels,
   } = decodedProps;
+  if (actorName === 'system') {
+    throw new Error('System Actor cannot open a Session');
+  }
+  compileIdentityBindings({
+    actorName,
+    contracts,
+    identity: decodedProps.identity,
+  });
   assertOrdinaryContracts(contracts, `Service session ${sessionName}`);
   mapValues(contracts, (contract, name) => {
-    if (contract.claims !== undefined) {
+    if (name !== contract.commandName) {
+      throw new Error(
+        `Contract key ${name} must match ${contract.commandName}`,
+      );
+    }
+    if (decodedProps.claimsSchema && contract.claims !== undefined) {
       assertClaimsRequirements(claimsSchema, contract.claims);
     }
     validateContractModels({
@@ -145,6 +187,7 @@ export function makeServiceSessionDefinition(props: unknown): unknown {
   });
   return {
     kind: 'service',
+    identity: Object.freeze(decodedProps.identity),
     systemName,
     actorName,
     actorVersion,

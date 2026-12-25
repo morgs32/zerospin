@@ -1,6 +1,7 @@
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 
 import { sendMessageV1 } from './contracts/sendMessageV1.ts';
+import { memberIdentity } from './memberIdentity.ts';
 import { assetV1 } from './models/assetV1.ts';
 import { membershipV1 } from './models/membershipV1.ts';
 import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
@@ -9,6 +10,7 @@ import type { system } from './system.ts';
 
 const defineSession = makeAggregateSessionDefinition<typeof system>();
 export const teamSession = defineSession({
+  identity: memberIdentity,
   systemName: 'team-chatroom',
   aggregateName: 'team',
   aggregateVersion: 1,
@@ -23,6 +25,7 @@ export const teamSession = defineSession({
   contracts: { sendMessage: sendMessageV1 },
 });
 export const librarySession = defineSession({
+  identity: memberIdentity,
   systemName: 'team-chatroom',
   aggregateName: 'user',
   aggregateVersion: 1,

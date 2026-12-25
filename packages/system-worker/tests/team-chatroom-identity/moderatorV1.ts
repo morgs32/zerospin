@@ -58,38 +58,46 @@ export const moderatorV1 = makeActor({
       };
     }),
   },
-  authorize: Effect.fn('moderator.authorize')(function* (props) {
-    const { db, identity, claims } = props;
-    if (identity.organizationId !== 'org_acme' || claims.role !== 'moderator') {
-      return yield* new SessionAccessDenied();
-    }
-    const member = yield* db.findFirst(membershipV1, {
-      where: { id: { eq: prefixId(membershipV1, identity.userId) } },
-    });
-    if (!member) return yield* new SessionAccessDenied();
-  }),
-  initialize: Effect.fn('moderator.initialize')(function* (props) {
-    const { aggregateId, identity, executeCommand } = props;
-    if (!['renewal', 'opening', 'opening-conflict'].includes(aggregateId)) {
-      return;
-    }
-    // Every invocation issues a command, even when the welcome message already exists.
-    const outcome = yield* executeCommand({
-      commandName: 'sendMessage',
-      contractVersion: 2,
-      payload: {
-        messageId: 'msg_welcome',
-        senderUserId: identity.userId,
-        body: 'Welcome!',
-        attachments: [],
-      },
-    });
-    if (outcome.result._tag === 'Failure') {
-      return yield* makeZerospinError('welcome-message-failed');
-    }
-  }),
+  authorize: props =>
+    Effect.gen(function* () {
+      const { db, identity, claims } = props;
+      if (
+        identity.organizationId !== 'org_acme' ||
+        claims.role !== 'moderator'
+      ) {
+        return yield* new SessionAccessDenied();
+      }
+      const member = yield* db.findFirst(membershipV1, {
+        where: { id: { eq: prefixId(membershipV1, identity.userId) } },
+      });
+      if (!member) return yield* new SessionAccessDenied();
+    }),
+
   db,
-  models,
+  session: {
+    exposedModels: models,
+    initialize: props =>
+      Effect.gen(function* () {
+        const { aggregateId, identity, executeCommand } = props;
+        if (!['renewal', 'opening', 'opening-conflict'].includes(aggregateId)) {
+          return;
+        }
+        // Every invocation issues a command, even when the welcome message already exists.
+        const outcome = yield* executeCommand({
+          commandName: 'sendMessage',
+          contractVersion: 2,
+          payload: {
+            messageId: 'msg_welcome',
+            senderUserId: identity.userId,
+            body: 'Welcome!',
+            attachments: [],
+          },
+        });
+        if (outcome.result._tag === 'Failure') {
+          return yield* makeZerospinError('welcome-message-failed');
+        }
+      }),
+  },
   selections: {
     membership: db.findMany(membershipV1),
     message: db.findMany(messageV1),

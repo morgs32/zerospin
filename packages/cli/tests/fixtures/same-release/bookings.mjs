@@ -1,10 +1,13 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
 import { makeService } from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { ContractError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import { env } from 'cloudflare:workers';
@@ -122,18 +125,37 @@ const Book = makeContract({
   }),
 });
 
+const systemDb = makeQueryDbVersion({ models: { reservation } });
 export const reservations = makeService({
   definition: reservationsService,
   version: 1,
   models: { reservation },
-  actors: {},
-  system: { Book },
+  actors: {
+    system: makeActor({
+      definition: defineServiceActor({ name: 'system' }),
+      version: 1,
+      db: systemDb,
+      selections: {
+        reservation: systemDb.findMany(systemDb.models.reservation),
+      },
+      contracts: { Book },
+    }),
+  },
+
   contracts: { completeBooking },
 });
+const systemDb1 = makeQueryDbVersion({ models: { hold } });
 export const inventory = makeService({
   definition: inventoryService,
   version: 1,
   models: { hold },
-  actors: {},
-  system: { Hold },
+  actors: {
+    system: makeActor({
+      definition: defineServiceActor({ name: 'system' }),
+      version: 1,
+      db: systemDb1,
+      selections: { hold: systemDb1.findMany(systemDb1.models.hold) },
+      contracts: { Hold },
+    }),
+  },
 });

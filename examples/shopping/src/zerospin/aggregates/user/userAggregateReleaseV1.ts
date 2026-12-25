@@ -3,8 +3,6 @@ import * as sdk from '@zerospin/sdk';
 import { ShoppingProvidersLive } from '../../ShoppingProvidersLive';
 
 import { userActorV1 } from './actors/userActorV1';
-import { addReleaseCartItemV1 } from './contracts/addReleaseCartItemV1';
-import { addToCartV1 } from './contracts/addToCartV1';
 import { applyPaymentObservationV1 } from './contracts/applyPaymentObservationV1';
 import { applyPromotionCommitmentV1 } from './contracts/applyPromotionCommitmentV1';
 import { applyPurchaseQuoteV1 } from './contracts/applyPurchaseQuoteV1';
@@ -22,15 +20,13 @@ import { cartItemV1 } from './models/cartItem/CartItemV1';
 import { purchaseV1 } from './models/purchase/PurchaseV1';
 import { purchaseItemV1 } from './models/purchaseItem/PurchaseItemV1';
 import { userAggregate } from './userAggregate';
+import { userSystemActorV1 } from './userSystemActorV1';
 
 export const userAggregateReleaseV1 = sdk.makeAggregate({
   definition: userAggregate,
   version: 1,
   layer: ShoppingProvidersLive,
-  system: {
-    addToCart: addToCartV1,
-    addReleaseCartItem: addReleaseCartItemV1,
-  },
+
   contracts: {
     createTrackingLabel: createTrackingLabelV1,
     updateTrackingInfo: updateTrackingInfoV1,
@@ -53,5 +49,8 @@ export const userAggregateReleaseV1 = sdk.makeAggregate({
     createExternalTrackingLabel: createExternalTrackingLabelV1,
     refreshExternalTrackingInfo: refreshExternalTrackingInfoV1,
   },
-  actors: { user: userActorV1 },
+  actors: {
+    system: userSystemActorV1,
+    user: userActorV1,
+  },
 });

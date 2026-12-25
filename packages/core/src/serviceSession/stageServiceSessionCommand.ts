@@ -6,11 +6,12 @@ import {
 import * as Effect from 'effect/Effect';
 
 import { makeSessionResult } from '../aggregateSession/makeSessionResult.ts';
+import type { IAggregateSessionPayload } from '../aggregateSession/sessionIdentityBindings.ts';
 import type {
   IInferContractResult,
   IInferFailure,
 } from '../contracts/types.ts';
-import type { IAnyModels, IInferPayloadInput } from '../models/types.ts';
+import type { IAnyModels } from '../models/types.ts';
 import { runSessionPreflight } from '../sessionExecution/runSessionPreflight.ts';
 
 import { ServiceSessionCommandExecution } from './ServiceSessionCommandExecution.ts';
@@ -29,7 +30,7 @@ export function stageServiceSessionCommand<
 >(props: {
   session: IServiceSession<D, MODELS, SERVICES>;
   contractName: K;
-  payload: IInferPayloadInput<
+  payload: IAggregateSessionPayload<
     NonNullable<D['contracts'][K]['__payloads']>[D['contracts'][K]['version']]
   >;
 }): IResult<

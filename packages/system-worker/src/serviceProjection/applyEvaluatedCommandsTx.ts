@@ -3,6 +3,7 @@ import type { ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServiceActorVersion';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
@@ -39,7 +40,10 @@ export const applyEvaluatedCommandsTx = makeTx(
           command.serviceVersion === key.serviceVersion &&
           command.actorName === key.actorName &&
           command.actorVersion === key.actorVersion &&
-          command.claims.userId === key.userId;
+          Schema.is(Schema.Struct({ userId: Schema.String }))(
+            command.claims.identity,
+          ) &&
+          command.claims.identity.userId === key.userId;
         const failure =
           ownsResolution && command.outcome.result._tag === 'Failure'
             ? command.outcome.result.failure

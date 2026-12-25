@@ -15,6 +15,7 @@ import type { makeWorkerConnections } from '@zerospin/browser/Node/makeWorkerCon
 import { subscribe as subscribeService } from '@zerospin/browser/ServiceNode/subscribe/subscribe';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { makeNodeSubscriptions } from '@zerospin/core/Node/makeNodeSubscriptions';
 import type {
@@ -33,6 +34,7 @@ import type { IServiceNodeCommand } from '@zerospin/core/ServiceNode/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { makeZerospinError, type IAnyError } from '@zerospin/error';
+import { primitives } from '@zerospin/shapes';
 import { RpcStub } from 'capnweb';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
@@ -822,6 +824,7 @@ describe('Node storage owner cleanup', () => {
               import('@zerospin/browser/AggregateNode/AggregateSharedWorkerApi'),
             ]);
           const definition = makeAggregateSessionDefinition<ISystem>()({
+            identity: makeIdentity({ userId: primitives.text() }),
             systemName: 'cleanup',
             aggregateName: 'account',
             aggregateVersion: 1,

@@ -65,12 +65,13 @@ const receive = {
 };
 const declaration = system.aggregates.account.releases[1].actors.viewer;
 const aggregateSessionLock = makeAggregateSessionLock({
+  identity: declaration.authentication.identity,
   ...release,
   ...actor,
   sessionName: 'viewer',
   claimsSchema: declaration.claimsSchema,
   contracts: declaration.contracts,
-  models: declaration.exposedModels,
+  models: declaration.session.exposedModels,
   modelNames: [],
 });
 

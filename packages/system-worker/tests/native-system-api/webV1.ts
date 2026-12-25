@@ -1,7 +1,9 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -15,11 +17,12 @@ export const webV1 = makeActor({
   definition: defineAggregateActor({ name: 'web' }),
   version: 1,
   db: queries,
-  models: { mailbox: mailboxModelV1 },
+  session: { exposedModels: { mailbox: mailboxModelV1 } },
   authentication: {
+    identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),
-    authenticate: ({ aggregateId, credentials }) =>
-      Effect.succeed({ aggregateId, ...credentials }),
+    authenticate: ({ credentials }) =>
+      Effect.succeed({ identity: credentials, claims: {} }),
   },
   sessionAccess: {
     aggregateApis: { organization: organizationV1 },

@@ -3,16 +3,7 @@ import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 import type { Sum } from 'type-fest';
 
-import {
-  AggregateActorReleaseSchema,
-  constructAggregateActorRelease,
-  type IAggregateActorRelease,
-  type IAuthorizationClaims,
-  type IValidActorContracts,
-} from '../aggregateActor/make/constructAggregateActorRelease/constructAggregateActorRelease.ts';
 import type {
-  IAggregateActorAuthorization,
-  IAggregateActorInitialization,
   IAggregateActorSessionAccess,
   IAnyAggregateActorRelease,
 } from '../aggregateActor/types.ts';
@@ -21,10 +12,6 @@ import {
   assertInheritedGuardInputs,
   type IOwnerGuards,
 } from '../contracts/ownerGuards.ts';
-import type {
-  IAggregateContracts,
-  IServiceContracts,
-} from '../contracts/types.ts';
 import {
   patchRecord,
   type IExistingRemovals,
@@ -32,15 +19,8 @@ import {
   type IPatch,
   type IPatched,
 } from '../declaration/patchRecord.ts';
-import { assertInheritedActorClaims } from '../identity/actorClaimsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import type {
-  IAggregateAuthentication,
-  IClaimsSchema,
-  IServiceActorClaimsSchema,
-  IServiceAuthentication,
-  IUpdatedActorClaims,
-} from '../identity/types.ts';
+import type { IAuthentication, IClaimsSchema } from '../identity/types.ts';
 import { isModel } from '../models/make/makeModel.ts';
 import {
   makeQueryDbVersion,
@@ -50,207 +30,189 @@ import {
   type IValidQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../models/types.ts';
-import {
-  constructServiceActorRelease,
-  ServiceActorReleaseSchema,
-  type IServiceActorRelease,
-} from '../serviceActor/make/constructServiceActorRelease.ts';
-import type {
-  IAnyServiceActorRelease,
-  IServiceActorAuthorization,
-} from '../serviceActor/types.ts';
+import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
-type IUpdatedIdentity<
-  PREVIOUS extends IAnyAggregateActorRelease,
-  CREDENTIALS,
-  IDENTITY,
-> = [CREDENTIALS] extends [never]
-  ? Required<PREVIOUS['authentication']>['identity']
-  : IDENTITY;
+import {
+  AggregateActorReleaseSchema,
+  constructAggregateActor,
+  constructServiceActor,
+  ServiceActorReleaseSchema,
+} from './constructActor.ts';
+import type { IValidActorContracts } from './makeActor.ts';
+import type {
+  IActorContracts,
+  IActorRelease,
+  IAddress,
+  IAuthorization,
+  IInitialization,
+} from './types.ts';
 
 type IActor = IAnyAggregateActorRelease | IAnyServiceActorRelease;
 type IUpdatedDb<
-  A extends IActor,
+  ACTOR extends IActor,
   M extends IPatch<IAnyModels>,
 > = keyof M extends never
-  ? A['db']
+  ? ACTOR['db']
   : IQueryDbVersion<
       IPatched<
-        A['db']['models'],
-        { [K in keyof M as M[K] extends null ? never : K]: M[K] }
+        ACTOR['db']['models'],
+        {
+          [K in keyof M as M[K] extends null
+            ? never
+            : K extends keyof ACTOR['db']['models']
+              ? M[K] extends { version: ACTOR['db']['models'][K]['version'] }
+                ? never
+                : K
+              : K]: M[K];
+        }
       >
     >;
-type ISame<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-type IAuthorizeRequirements<
-  AUTHORIZE extends IAnyAggregateActorRelease['authorize'],
-> = Effect.Services<ReturnType<AUTHORIZE>>;
-/** Inherit omitted fields and replace supplied map entries by key. */
+
+type IExposed<ACTOR extends IActor> = ACTOR['session'] extends {
+  exposedModels: infer M extends IAnyModels;
+}
+  ? M
+  : {};
+type ILogin<ACTOR extends IActor> = NonNullable<ACTOR['authentication']>;
+type IPreviousAuthorization<ACTOR extends IActor> = ReturnType<
+  NonNullable<ACTOR['authorize']>
+>;
+type IUpdatedGrants<ACTOR extends IActor, CONTRACTS, DEPRECATED> = Omit<
+  IPatched<ACTOR['contracts'], CONTRACTS>,
+  keyof IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>
+>;
+
 export function upgradeActor<
-  const PREVIOUS extends IAnyAggregateActorRelease,
-  const VERSION extends number = Sum<PREVIOUS['version'], 1>,
+  const ACTOR extends IActor,
+  const VERSION extends number = Sum<ACTOR['version'], 1>,
   const MODELS extends IPatch<IAnyModels> = {},
-  const DB extends IAnyQueryDbVersion = IUpdatedDb<PREVIOUS, MODELS>,
-  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
+  const DB extends IAnyQueryDbVersion = IUpdatedDb<ACTOR, MODELS>,
   const SELECTIONS extends IPatch<IQuerySelections> = {},
-  const CONTRACTS extends IPatch<IAggregateContracts> = {},
-  const AUTHORIZE extends IAnyAggregateActorRelease['authorize'] =
-    PREVIOUS['authorize'],
-  AUTHORIZE_REQUIREMENTS = never,
+  const CONTRACTS extends IPatch<IActorContracts<ACTOR['kind']>> = {},
+  const DEPRECATED extends IPatch<IActorContracts<ACTOR['kind']>> = {},
+  const GUARDS extends Readonly<Record<string, unknown>> = {},
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
+  const IDENTITY extends IIdentityShape = ILogin<ACTOR>['identity'],
+  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
+  ACCESS = Effect.Success<IPreviousAuthorization<ACTOR>>,
+  R = Effect.Services<IPreviousAuthorization<ACTOR>>,
   const DEPENDENCIES extends IAggregateApiDependencies = {},
-  const IDENTITY extends IIdentityShape | undefined = undefined,
   const CHANGES extends object = {},
+  CLAIMS extends IClaimsSchema = [CREDENTIALS] extends [never]
+    ? NonNullable<ILogin<ACTOR>['claimsSchema']>
+    : EXTRA,
 >(
   props: CHANGES & {
-    from: PREVIOUS;
+    from: ACTOR;
     version?: VERSION;
-    authentication?: IAggregateAuthentication<CREDENTIALS, EXTRA, IDENTITY>;
-    initialize?: IAggregateActorInitialization<
-      IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>['Type'],
-      DB['models'],
-      IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
-    >;
     db?: DB;
-    models?: MODELS & IExistingRemovals<PREVIOUS['exposedModels'], MODELS>;
     selections?: SELECTIONS &
-      IExistingRemovals<PREVIOUS['selections'], SELECTIONS>;
-    contracts?: CONTRACTS & IExistingRemovals<PREVIOUS['contracts'], CONTRACTS>;
-    sessionAccess?: IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>;
-    authorize?: AUTHORIZE &
-      IAggregateActorAuthorization<
-        IAuthorizationClaims<
-          IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
-          IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
-        >,
-        AUTHORIZE_REQUIREMENTS,
-        DB['models'],
-        IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
-      >;
-  } & (ISame<AUTHORIZE, PREVIOUS['authorize']> extends true
-      ? unknown
-      : { authorize: AUTHORIZE }) &
-    (IPatched<PREVIOUS['selections'], SELECTIONS> extends IValidQuerySelections<
-      DB['models'],
-      IPatched<PREVIOUS['selections'], SELECTIONS>
-    >
-      ? unknown
-      : { selections: never }) &
-    (IPatched<PREVIOUS['contracts'], CONTRACTS> extends IValidActorContracts<
-      IPatched<PREVIOUS['contracts'], CONTRACTS>,
-      IPatched<PREVIOUS['exposedModels'], MODELS>,
-      IAuthorizationClaims<
-        IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
-        IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>
-      >
-    >
-      ? unknown
-      : { contracts: never }),
-): IAggregateActorRelease<
-  PREVIOUS['name'],
-  VERSION,
-  DB,
-  IPatched<PREVIOUS['exposedModels'], MODELS>,
-  IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
-  IPatched<PREVIOUS['selections'], SELECTIONS>,
-  IPatched<PREVIOUS['contracts'], CONTRACTS>,
-  IAuthorizeRequirements<AUTHORIZE>,
-  [CREDENTIALS] extends [never]
-    ? PREVIOUS['authentication']['credentialsSchema']
-    : CREDENTIALS,
-  'sessionAccess' extends keyof CHANGES
-    ? DEPENDENCIES
-    : NonNullable<NonNullable<PREVIOUS['sessionAccess']>['aggregateApis']>,
-  IUpdatedIdentity<PREVIOUS, CREDENTIALS, IDENTITY>,
-  AUTHORIZE
->;
-export function upgradeActor<
-  const PREVIOUS extends IAnyServiceActorRelease,
-  const VERSION extends number = Sum<PREVIOUS['version'], 1>,
-  const MODELS extends IPatch<IAnyModels> = {},
-  const DB extends IAnyQueryDbVersion = IUpdatedDb<PREVIOUS, MODELS>,
-  const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
-  const SELECTIONS extends IPatch<IQuerySelections> = {},
-  const CONTRACTS extends IPatch<IServiceContracts> = {},
-  AUTHORIZE_REQUIREMENTS = Effect.Services<
-    ReturnType<NonNullable<PREVIOUS['authorize']>>
-  >,
-  const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
-  const GUARDS extends Readonly<Record<string, unknown>> = {},
->(
-  props: {
-    from: PREVIOUS;
-    version?: VERSION;
-    authentication?: IServiceAuthentication<CREDENTIALS, EXTRA>;
-    db?: DB;
-    models?: MODELS & IExistingRemovals<PREVIOUS['exposedModels'], MODELS>;
-    selections?: SELECTIONS &
-      IExistingRemovals<PREVIOUS['selections'], SELECTIONS>;
-    contracts?: CONTRACTS & IExistingRemovals<PREVIOUS['contracts'], CONTRACTS>;
-    authorize?: IServiceActorAuthorization<
-      IServiceActorClaimsSchema<
-        IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
-      >['Type'],
-      AUTHORIZE_REQUIREMENTS,
-      DB['models']
-    >;
+      IExistingRemovals<ACTOR['selections'], SELECTIONS>;
+    contracts?: CONTRACTS &
+      IExistingRemovals<ACTOR['contracts'], CONTRACTS> &
+      IValidActorContracts<NoInfer<IPatched<{}, CONTRACTS>>, DB['models']>;
+    deprecated?: {
+      contracts: DEPRECATED &
+        IExistingRemovals<ACTOR['deprecated']['contracts'], DEPRECATED> &
+        IValidActorContracts<NoInfer<IPatched<{}, DEPRECATED>>, DB['models']>;
+    };
+    authentication?: ACTOR['name'] extends 'system'
+      ? never
+      : IAuthentication<IAddress<ACTOR['kind']>, CREDENTIALS, EXTRA, IDENTITY>;
+    authorize?: ACTOR['name'] extends 'system'
+      ? never
+      : IAuthorization<
+          ACTOR['kind'],
+          DB['models'],
+          IDENTITY,
+          CLAIMS['Type'],
+          ACCESS,
+          R
+        >;
+    sessionAccess?: ACTOR['name'] extends 'system'
+      ? never
+      : ACTOR['kind'] extends 'aggregate'
+        ? IAggregateActorSessionAccess<DB['models'], DEPENDENCIES>
+        : never;
+    session?: ACTOR['name'] extends 'system'
+      ? never
+      : null | {
+          exposedModels?: MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
+          initialize?: IInitialization<
+            ACTOR['kind'],
+            DB['models'],
+            IDENTITY,
+            CLAIMS['Type']
+          >;
+        };
     guards?: GUARDS &
       Record<
         Exclude<
           keyof GUARDS,
-          | keyof PREVIOUS['guards']
-          | keyof IPatched<PREVIOUS['contracts'], CONTRACTS>
+          | keyof ACTOR['guards']
+          | keyof IUpdatedGrants<ACTOR, CONTRACTS, DEPRECATED>
+          | keyof IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>
         >,
         never
       > &
       IKeyedChanges<
         IOwnerGuards<
-          IPatched<PREVIOUS['contracts'], CONTRACTS>,
+          IUpdatedGrants<ACTOR, CONTRACTS, DEPRECATED> &
+            IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>,
           DB['models'],
-          IServiceActorClaimsSchema<
-            IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
-          >['Type'],
-          'actor',
-          unknown
+          CLAIMS['Type'],
+          ACTOR['kind'],
+          ACTOR['name'],
+          IDENTITY,
+          ACCESS
         >
-      > & {
-        [K in Exclude<
-          keyof PREVIOUS['guards'],
-          keyof IPatched<PREVIOUS['contracts'], CONTRACTS>
-        >]?: null;
-      };
-  } & (IPatched<
-    PREVIOUS['selections'],
-    SELECTIONS
-  > extends IValidQuerySelections<
-    DB['models'],
-    IPatched<PREVIOUS['selections'], SELECTIONS>
-  >
-    ? unknown
-    : { selections: never }) &
-    (IPatched<PREVIOUS['contracts'], CONTRACTS> extends IValidActorContracts<
-      IPatched<PREVIOUS['contracts'], CONTRACTS>,
-      IPatched<PREVIOUS['exposedModels'], MODELS>,
-      IServiceActorClaimsSchema<
-        IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>
-      >['Type']
+      >;
+  } & (Exclude<keyof ACTOR['guards'], keyof GUARDS> extends never
+      ? unknown
+      : Effect.Success<IPreviousAuthorization<ACTOR>> extends void
+        ? unknown
+        : [ACCESS] extends [Effect.Success<IPreviousAuthorization<ACTOR>>]
+          ? unknown
+          : { authorize: never }) &
+    (IPatched<ACTOR['selections'], SELECTIONS> extends IValidQuerySelections<
+      DB['models'],
+      IPatched<ACTOR['selections'], SELECTIONS>
     >
       ? unknown
-      : { contracts: never }),
-): IServiceActorRelease<
-  PREVIOUS['name'],
+      : { selections: never }),
+): IActorRelease<
+  ACTOR['kind'],
+  ACTOR['name'],
   VERSION,
   DB,
-  IPatched<PREVIOUS['exposedModels'], MODELS>,
-  IUpdatedActorClaims<PREVIOUS, CREDENTIALS, EXTRA>,
-  IPatched<PREVIOUS['selections'], SELECTIONS>,
-  IPatched<PREVIOUS['contracts'], CONTRACTS>,
-  AUTHORIZE_REQUIREMENTS,
+  CHANGES extends { session: null }
+    ? undefined
+    : CHANGES extends { session: object }
+      ? IPatched<IExposed<ACTOR>, MODELS>
+      : ACTOR['session'] extends undefined
+        ? undefined
+        : IExposed<ACTOR>,
+  IPatched<ACTOR['selections'], SELECTIONS>,
+  IUpdatedGrants<ACTOR, CONTRACTS, DEPRECATED>,
+  IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>,
+  IPatched<ACTOR['guards'], GUARDS>,
   [CREDENTIALS] extends [never]
-    ? PREVIOUS['authentication']['credentialsSchema']
+    ? ILogin<ACTOR>['credentialsSchema']
     : CREDENTIALS,
-  IPatched<PREVIOUS['guards'], GUARDS>
+  IDENTITY,
+  CLAIMS,
+  ACCESS,
+  R,
+  CHANGES extends { sessionAccess: object }
+    ? DEPENDENCIES
+    : ACTOR extends {
+          sessionAccess?: IAggregateActorSessionAccess<infer _Models, infer P>;
+        }
+      ? P
+      : {}
 >;
-export function upgradeActor({ from, ...changes }: { from: IActor }): unknown {
+export function upgradeActor(props: { from: IActor }): unknown {
+  const { from, ...changes } = props;
   return applyActorChanges(from, changes);
 }
 
@@ -258,81 +220,91 @@ const PatchSchema = Schema.Record(Schema.String, Schema.Unknown);
 const ActorChangesSchema = Schema.Struct({
   version: Schema.optionalKey(Schema.Number),
   db: Schema.optionalKey(Schema.Unknown),
-  models: Schema.optionalKey(
-    Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
+  session: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        exposedModels: Schema.optionalKey(
+          Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
+        ),
+        initialize: Schema.optionalKey(Schema.Unknown),
+      }),
+    ),
   ),
   authentication: Schema.optionalKey(Schema.Unknown),
   selections: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
+  deprecated: Schema.optionalKey(Schema.Struct({ contracts: PatchSchema })),
   authorize: Schema.optionalKey(Schema.Unknown),
   sessionAccess: Schema.optionalKey(Schema.Unknown),
-  initialize: Schema.optionalKey(Schema.Unknown),
   guards: Schema.optionalKey(PatchSchema),
 });
 
-/** A release can finish an Actor's selections without changing its version. */
 export function applyActorChanges(from: IActor, changes: unknown): unknown {
   const actor = Schema.decodeUnknownSync(
     Schema.Union([AggregateActorReleaseSchema, ServiceActorReleaseSchema]),
   )(from);
   const {
     version = actor.version + 1,
-    models,
+    session,
     selections,
     contracts,
+    deprecated,
     guards,
     ...fields
   } = Schema.decodeUnknownSync(ActorChangesSchema, {
     onExcessProperty: 'error',
   })(changes);
+  const models = session?.exposedModels;
   let db = actor.db;
   if (models && !('db' in fields)) {
-    // Withdrawal removes exposure only. Private reads may still use the model.
     const queryModels = { ...actor.db.models };
     mapValues(models, (model, name) => {
-      if (model !== null) queryModels[name] = model;
+      if (model !== null && model.version !== queryModels[name]?.version) {
+        queryModels[name] = model;
+      }
     });
     db = makeQueryDbVersion({ models: queryModels });
   }
-  const props = {
+  const nextSession =
+    session === null
+      ? undefined
+      : session === undefined
+        ? actor.session
+        : {
+            ...actor.session,
+            ...session,
+            exposedModels: patchRecord(
+              actor.session?.exposedModels ?? {},
+              models,
+            ),
+          };
+  const active = patchRecord<unknown>(actor.contracts, contracts);
+  const withdrawn = patchRecord<unknown>(
+    actor.deprecated.contracts,
+    deprecated?.contracts,
+  );
+  mapValues(withdrawn, (_, name) => {
+    if (!Object.hasOwn(contracts ?? {}, name)) delete active[name];
+  });
+  const updated = {
     version,
     db,
-    models: patchRecord(actor.exposedModels, models),
-    authentication: actor.authentication,
-    ...(actor.authorize === undefined ? {} : { authorize: actor.authorize }),
+    ...(actor.authentication
+      ? { authentication: actor.authentication, authorize: actor.authorize }
+      : {}),
+    ...('sessionAccess' in actor && actor.sessionAccess
+      ? { sessionAccess: actor.sessionAccess }
+      : {}),
+    ...(nextSession ? { session: nextSession } : {}),
     ...fields,
     selections: patchRecord<unknown>(actor.selections, selections),
-    contracts: patchRecord<unknown>(actor.contracts, contracts),
+    contracts: active,
+    deprecated: { contracts: withdrawn },
+    guards: patchRecord<unknown>(actor.guards, guards),
   };
-  if (actor.kind === 'aggregate') {
-    if (guards !== undefined) {
-      throw new Error('Aggregate guards belong on the release');
-    }
-    return constructAggregateActorRelease(
-      { name: actor.name },
-      {
-        ...(actor.sessionAccess ? { sessionAccess: actor.sessionAccess } : {}),
-        ...(actor.initialize ? { initialize: actor.initialize } : {}),
-        ...props,
-      },
-      actor,
-    );
-  }
-  const next = constructServiceActorRelease(
-    { name: actor.name },
-    {
-      ...props,
-      guards: patchRecord<unknown>(actor.guards, guards),
-    },
-    actor,
-  );
+  const next = Schema.is(AggregateActorReleaseSchema)(actor)
+    ? constructAggregateActor(actor.name, updated, actor)
+    : constructServiceActor(actor.name, updated, actor);
   assertInheritedGuardInputs(actor, next, actor.guards, next.guards);
-  if (
-    actor.authentication.claimsSchema !== next.authentication.claimsSchema &&
-    actor.authorize !== undefined &&
-    actor.authorize === next.authorize
-  ) {
-    assertInheritedActorClaims(actor.claimsSchema, next.claimsSchema);
-  }
   return next;
 }

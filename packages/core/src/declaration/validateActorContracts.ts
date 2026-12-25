@@ -68,6 +68,7 @@ export function validateContractExternalOperations(props: {
 export function validateActorContracts(props: {
   actorName: string;
   exposedModels: IAnyModels;
+  selections: Readonly<Record<string, unknown>>;
   contracts: IAnyContracts;
   claimsSchema: IClaimsSchema | undefined;
   identityBindings: IIdentityBindings | undefined;
@@ -75,6 +76,7 @@ export function validateActorContracts(props: {
   const {
     actorName,
     exposedModels,
+    selections,
     contracts,
     claimsSchema,
     identityBindings,
@@ -93,12 +95,25 @@ export function validateActorContracts(props: {
         `Actor ${actorName} contract ${contractName} must be ordinary`,
       );
     }
+    for (const name of [
+      ...Object.keys(contract.models),
+      ...getOperationLeaves(contract.operations).flatMap(operation =>
+        'model' in operation ? [operation.model.modelName] : [],
+      ),
+    ]) {
+      if (!Object.hasOwn(selections, name)) {
+        throw new Error(
+          `Actor ${actorName} contract ${contractName} requires selection ${name}`,
+        );
+      }
+    }
     validateContractModels({
       entry: contract,
       models: exposedModels,
       context: `Actor ${actorName}`,
     });
     if (
+      actorName !== 'system' &&
       !identityBindings?.[contractName] &&
       protectedKeys(contract.payload).length
     ) {
@@ -123,11 +138,11 @@ export function compileIdentityBindings(props: {
 }): IIdentityBindings {
   const { actorName, contracts, identity } = props;
   const sources = Object.keys(identity);
-  const grants: Record<string, IIdentityBindings[string]> = {};
+  const grants: Record<string, IIdentityBindings[string]> = Object.create(null);
   mapValues(contracts, (contract, name) => {
     const keys = protectedKeys(contract.payload);
     if (!keys.length) return;
-    const bindings: Record<string, string> = {};
+    const bindings: Record<string, string> = Object.create(null);
     for (const key of keys) {
       const matches = sources.filter(
         source => identity[source] === contract.payload[key],
@@ -142,8 +157,8 @@ export function compileIdentityBindings(props: {
     }
     grants[name] = Object.freeze({
       contractVersion: contract.version,
-      identityBindings: Object.freeze(bindings),
+      identityBindings: Object.freeze({ ...bindings }),
     });
   });
-  return Object.freeze(grants);
+  return Object.freeze({ ...grants });
 }

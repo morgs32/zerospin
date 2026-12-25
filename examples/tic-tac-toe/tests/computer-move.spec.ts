@@ -210,7 +210,13 @@ const human = {
   actorName: 'human',
   actorVersion: 1,
   sessionName: 'gameSession',
-  claims,
+  claims: {
+    aggregateId: owner.aggregateId,
+    identity: { userId: claims.userId },
+    claims,
+    projection: {},
+    identityBindings: {},
+  },
   contractVersion: 1,
 } as const;
 const session = {
@@ -317,7 +323,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
           db,
           command,
           payload,
-          claims: identity,
+          claims: { ...human.claims, claims: identity },
         }).pipe(Effect.provideContext(noServices), Effect.exit);
         expect(Exit.findErrorOption(canonical)).toMatchObject({
           value: { code: 'aggregate-guard-failed' },
@@ -621,12 +627,21 @@ describe('Game ownership', () => {
     { name: 'Agent', principal: agent, code: denied },
     {
       name: 'wrong Aggregate',
-      principal: { ...actor, claims: { ...claims, aggregateId: 'player.two' } },
+      principal: {
+        ...actor,
+        claims: { ...human.claims, aggregateId: 'player.two' },
+      },
       code: 'aggregate-command-scope-mismatch',
     },
     {
       name: 'wrong instance',
-      principal: { ...actor, claims: { ...claims, instanceId: 'gam_two' } },
+      principal: {
+        ...actor,
+        claims: {
+          ...human.claims,
+          claims: { ...claims, instanceId: 'gam_two' },
+        },
+      },
       code: 'invalid-move',
     },
   ])('refuses creation for $name', ({ principal, code }) =>
@@ -671,7 +686,11 @@ describe('Game ownership', () => {
             aggregateId,
             id: `cmd_create_${key}`,
             commandName: 'createGame',
-            claims: { userId: 'player', aggregateId, instanceId },
+            claims: {
+              ...human.claims,
+              aggregateId,
+              claims: { userId: 'player', aggregateId, instanceId },
+            },
             payload: { id: instanceId },
           });
         }
@@ -692,7 +711,10 @@ describe('Game ownership', () => {
           .push({
             ...move,
             id: 'cmd_wrong_claims',
-            claims: { ...claims, instanceId: 'gam_two' },
+            claims: {
+              ...human.claims,
+              claims: { ...claims, instanceId: 'gam_two' },
+            },
           })
           .pipe(Effect.exit);
         expect(Exit.findErrorOption(refused)).toMatchObject({

@@ -1,8 +1,13 @@
 import * as Schema from 'effect/Schema';
 
 import { VersionSchema } from '../declaration/VersionSchema.ts';
+import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
 
 export const AggregateSessionLockSchema = Schema.Struct({
+  aggregateName: Schema.NonEmptyString,
+  aggregateVersion: VersionSchema,
+  identity: Schema.Record(Schema.NonEmptyString, Schema.Json),
+  identityBindings: IdentityBindingsSchema,
   sessionName: Schema.String,
   origin: Schema.Struct({
     kind: Schema.Literal('actor'),

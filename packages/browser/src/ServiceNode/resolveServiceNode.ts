@@ -64,7 +64,7 @@ export async function resolveServiceNode(props: {
     () => BrowserRpc.run(network.ticketProgram()),
     { timeoutMs: 10_000 },
   );
-  if (ticket.claims.userId !== userId) {
+  if (ticket.claims.identity.userId !== userId) {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
   assertSessionClaims(boundClaims, ticket.claims);

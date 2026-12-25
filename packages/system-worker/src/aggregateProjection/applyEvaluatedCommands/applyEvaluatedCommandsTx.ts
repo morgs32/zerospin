@@ -123,7 +123,7 @@ export const applyEvaluatedCommandsTx = makeTx(
       evaluatedCommand.actorVersion === key.actorVersion &&
       // A role can change the selected rows. Keep the stable recipient so
       // each attachment can recover only its own progress across views.
-      (aggregateRelease.actors[key.actorName]?.authentication.identity !==
+      (aggregateRelease.actors[key.actorName]?.authentication?.identity !==
         undefined ||
         evaluatedCommand.claims.userId === key.userId) &&
       evaluatedCommand.claims.aggregateId === key.aggregateId

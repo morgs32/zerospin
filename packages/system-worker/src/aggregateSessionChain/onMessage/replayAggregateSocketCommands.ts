@@ -97,7 +97,7 @@ export const replayAggregateSocketCommands = makeFn(
   if (
     env.ZEROSPIN_LOCAL_DEVELOPMENT === 'true' ||
     actor?.sessionAccess ||
-    actor?.authentication.identity
+    actor?.authentication?.identity
   ) {
     const registered = yield* registerSessionNode({
       session: { ...key, ...admission },

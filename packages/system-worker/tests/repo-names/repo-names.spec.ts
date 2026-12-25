@@ -27,6 +27,7 @@ import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import { makeContractSpec } from '@zerospin/core/declaration/makeContractSpec';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import type { IAggregateAuthentication } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
@@ -54,7 +55,7 @@ import { ServiceQuerySchema } from '@zerospin/core/systemApi/ServiceQuerySchema'
 import type { IApi } from '@zerospin/core/utils/getApi/getApi';
 import { makeSystemApi } from '@zerospin/core/utils/getSystemApi/makeSystemApi';
 import { encodeError, makeZerospinError } from '@zerospin/error';
-import { primitives } from '@zerospin/shapes';
+import { encodeShape, primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
@@ -464,7 +465,7 @@ describe('Actor Release specs', () => {
       { value: string }
     >()('tests/RequiredService') {}
     const extension = makeAggregateContractExtension(
-      accountV1.system.receiveCommand,
+      accountV1.actors.system.contracts.receiveCommand,
       {
         models: {},
         operations: {},
@@ -499,7 +500,7 @@ describe('Actor Release specs', () => {
       definition: defineAggregateActor({ name: 'fixed' }),
       version: 1,
       db,
-      models: db.models,
+      session: { exposedModels: db.models },
       authentication: viewer.authentication,
       contracts: {},
       selections: {
@@ -553,7 +554,7 @@ describe('Actor Release specs', () => {
       definition: defineAggregateActor({ name: 'context' }),
       version: 1,
       db,
-      models: db.models,
+      session: { exposedModels: db.models },
       authentication: viewer.authentication,
       contracts: {},
       selections: {
@@ -584,7 +585,7 @@ describe('Actor Release specs', () => {
         from: actor,
         version: 2,
         db: extendedDb,
-        models: extendedDb.models,
+        session: { exposedModels: extendedDb.models },
         selections: {
           agentReservation: extendedDb.findMany(agentReservationV1),
         },
@@ -622,10 +623,10 @@ describe('Actor Release specs', () => {
   it('keeps native capabilities and compiles portable metadata through makeSystemSpec', () => {
     const credentialsSchema = Schema.Struct({ userId: Schema.String });
     const authentication = {
+      identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema,
       authenticate: props => {
-        const { aggregateId, credentials } = props;
-        return Effect.succeed({ aggregateId, ...credentials });
+        return Effect.succeed({ identity: props.credentials, claims: {} });
       },
     } satisfies IAggregateAuthentication<typeof credentialsSchema>;
     const authorize = () => Effect.void;
@@ -648,7 +649,9 @@ describe('Actor Release specs', () => {
     );
     expect(aggregate.authorize).toBe(authorize);
     expect(service.authorize).toBe(operator.authorize);
-    expect(service.claimsSchema.fields).toEqual(operator.claimsSchema.fields);
+    expect(Schema.toJsonSchemaDocument(service.claimsSchema)).toEqual(
+      Schema.toJsonSchemaDocument(operator.claimsSchema),
+    );
     expect(service.db).toBe(operator.db);
     expect(viewer.version).toBe(1);
     expect(operator.version).toBe(1);
@@ -656,7 +659,7 @@ describe('Actor Release specs', () => {
       definition: accountV1.definition,
       version: 2,
       models: accountV1.models,
-      system: accountV1.system,
+
       external: accountV1.external,
       actors: { ...accountV1.actors, viewer: aggregate },
     });
@@ -664,8 +667,7 @@ describe('Actor Release specs', () => {
       definition: reservationsV1.definition,
       ...reservationProps,
       version: 3,
-      actors: { operator: service },
-      system: reservationsV1.system,
+      actors: { system: reservationsV1.actors.system, operator: service },
     });
     const system = makeSystem({
       name: 'actor-metadata',
@@ -683,7 +685,7 @@ describe('Actor Release specs', () => {
     expect(release.contracts.createReservation).toBe(
       service.contracts.createReservation,
     );
-    expect(release.system.createReservation).toBe(
+    expect(release.actors.system.contracts.createReservation).toBe(
       service.contracts.createReservation,
     );
   });
@@ -694,7 +696,7 @@ describe('Actor Release specs', () => {
       version: 2,
       actors: { operator },
     });
-    expect(release.system).toEqual({});
+    expect(release.actors).not.toHaveProperty('system');
     expect(release.actors.operator).toBe(operator);
   });
   it('defers credentials projection failure until makeSystemSpec', () => {
@@ -710,11 +712,15 @@ describe('Actor Release specs', () => {
       definition: defineServiceActor({ name: 'metadataFailure' }),
       version: 1,
       db: operator.db,
-      models: operator.exposedModels,
+      session: { exposedModels: operator.session.exposedModels },
       authentication: {
+        identity: makeIdentity({ userId: primitives.text() }),
         credentialsSchema,
         authenticate: () =>
-          Effect.succeed({ userId: 'reader', department: 'sales' }),
+          Effect.succeed({
+            identity: { userId: 'reader' },
+            claims: { department: 'sales' },
+          }),
       },
       contracts: operator.contracts,
       selections: operator.selections,
@@ -723,8 +729,8 @@ describe('Actor Release specs', () => {
       definition: reservationsV1.definition,
       version: 2,
       ...reservationProps,
-      system: reservationsV1.system,
-      actors: { metadataFailure: actor },
+
+      actors: { system: reservationsV1.actors.system, metadataFailure: actor },
     });
     const system = makeSystem({
       name: 'metadata-failure',
@@ -771,7 +777,7 @@ describe('Projected reads', () => {
     definition: defineServiceActor({ name: 'limited' }),
     version: 1,
     db,
-    models: { reservation: visible },
+    session: { exposedModels: { reservation: visible } },
     authentication: reservationsV1.actors.operator.authentication,
     contracts: { readReservation: read },
     selections: { reservation: db.findMany(newer) },
@@ -783,11 +789,20 @@ describe('Projected reads', () => {
     models: { reservation: newer },
     actors: { limited: actor },
   });
-  const grants = { version: 2, system: { readReservation: read } } as const;
+  const oldDb = makeQueryDbVersion({ models: { reservation: reservationV1 } });
   const olderRelease = upgradeService({
-    ...grants,
+    version: 2,
     rebuildFrom: release,
-    actors: { limited: null },
+    actors: {
+      limited: null,
+      system: makeActor({
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db: oldDb,
+        selections: { reservation: oldDb.findMany(reservationV1) },
+        contracts: { readReservation: read },
+      }),
+    },
     models: { reservation: reservationV1 },
   });
   const system = makeSystem({
@@ -827,7 +842,8 @@ describe('Projected reads', () => {
     });
     const badRelease = makeService({
       definition: projected,
-      ...grants,
+      version: 2,
+      actors: { system: olderRelease.actors.system },
       models: { reservation: incompatible },
     });
     expect(() =>
@@ -877,7 +893,7 @@ describe('Inverse cardinality', () => {
         definition: defineAggregateActor({ name: 'viewer' }),
         version: 1,
         db,
-        models: exposedModels,
+        session: { exposedModels },
         authentication: accountV1.actors.viewer.authentication,
         contracts: {},
         selections: { projectionChild: db.findMany(childV2) },
@@ -889,6 +905,7 @@ describe('Inverse cardinality', () => {
         actors: { viewer },
       });
       const aggregateSessionLock = makeAggregateSessionLock({
+        identity: viewer.authentication.identity,
         aggregateName: aggregateRelease.name,
         aggregateVersion: aggregateRelease.version,
         actorName: viewer.name,
@@ -917,11 +934,25 @@ describe('Inverse cardinality', () => {
         projectionChild: { model: childV1, fields: ['parentId'] },
       },
     });
+    const systemDb = makeQueryDbVersion({ models });
     const incompatible = makeService({
       definition: { name: 'relations' },
       version: 1,
       models,
-      system: { readMany },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: systemDb,
+          selections: {
+            projectionParent: systemDb.findMany(
+              systemDb.models.projectionParent,
+            ),
+            projectionChild: systemDb.findMany(systemDb.models.projectionChild),
+          },
+          contracts: { readMany },
+        }),
+      },
     });
     expect(() =>
       makeSystem({
@@ -943,11 +974,27 @@ describe('Inverse cardinality', () => {
         projectionChild: { model: childV2, fields: ['parentId'] },
       },
     });
+    const systemDb1 = makeQueryDbVersion({ models });
     const release = makeService({
       definition: { name: 'relations' },
       version: 1,
       models,
-      system: { readOne },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: systemDb1,
+          selections: {
+            projectionParent: systemDb1.findMany(
+              systemDb1.models.projectionParent,
+            ),
+            projectionChild: systemDb1.findMany(
+              systemDb1.models.projectionChild,
+            ),
+          },
+          contracts: { readOne },
+        }),
+      },
     });
     const spec = makeSystemSpec({
       system: makeSystem({
@@ -990,6 +1037,7 @@ describe('SystemSpec bindings', () => {
   it('projects Actor metadata and explicit System and external grants', () => {
     const account = spec.aggregates.account!;
     expect(account.actorVersions.viewer![1]!.authentication).toEqual({
+      identity: encodeShape(accountV1.actors.viewer.authentication.identity),
       credentialsJsonSchema: Schema.toJsonSchemaDocument(
         accountV1.actors.viewer.authentication.credentialsSchema,
       ),
@@ -1009,9 +1057,8 @@ describe('SystemSpec bindings', () => {
     });
     expect(operator.contracts.createReservation).toBe(1);
     expect(operator.selections.reservation?.modelName).toBe('reservation');
-    expect(account.releases[1]!.system.receiveCommand).toBe(1);
+    expect(account.actorVersions.system![1]!.contracts.receiveCommand).toBe(1);
     expect(release).toMatchObject({
-      system: { createReservation: 1 },
       external: { recordReservationWork: 1 },
       models: { reservation: 1 },
       actors: { operator: 1 },
@@ -1085,9 +1132,7 @@ describe('SystemSpec bindings', () => {
     Reflect.set(versions, 99, unbound);
     expect(decode(invalid)).toEqual(invalid);
     unbound.contracts.createReservation = 999;
-    expect(() => decode(invalid)).toThrow(
-      'Actor reservations.operator@99 refers to missing contract createReservation@999',
-    );
+    expect(() => decode(invalid)).toThrow('Invalid Actor contract version');
   });
   it.each(['constructor', '__proto__'])(
     'requires an exposed selection for %s',
@@ -1098,7 +1143,7 @@ describe('SystemSpec bindings', () => {
         [modelName]: { ...actor.selections.reservation!, modelName },
       });
       expect(() => decode(invalid)).toThrow(
-        'selection requires its exposed model',
+        'Actor grant requires a selection for every shared model',
       );
     },
   );
@@ -1181,10 +1226,16 @@ function receiptHistory() {
     definition: defineServiceActor({ name: 'reader' }),
     version: 1,
     db: makeQueryDbVersion({ models: {} }),
-    models: {},
+    session: { exposedModels: {} },
     authentication: {
+      identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('reader'),
-      authenticate: () => Effect.succeed({ userId: 'reader' }),
+      claimsSchema: claims,
+      authenticate: () =>
+        Effect.succeed({
+          identity: { userId: 'reader' },
+          claims: { userId: 'reader' },
+        }),
     },
     selections: {},
     contracts: { recordReceipt: v2 },
@@ -1204,7 +1255,15 @@ describe('Claims-bearing contracts', () => {
       definition: { name: 'receipt-history' },
       version: 1,
       models: {},
-      system: { recordReceipt: v2 },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { recordReceipt: v2 },
+        }),
+      },
     });
     expect(() =>
       makeSystem({
@@ -1215,7 +1274,7 @@ describe('Claims-bearing contracts', () => {
         },
       }),
     ).toThrow(
-      'System grant contract recordReceipt must be claims-free ordinary',
+      'Actor system contract recordReceipt must be claims-free ordinary',
     );
   });
   it('rejects claims-bearing Actor contracts in Agent schedules', () => {
@@ -1314,7 +1373,15 @@ describe('SystemSpec serialization', () => {
       definition: { name: 'prototype-names' },
       version: 1,
       models: {},
-      system: { ['__proto__']: contract },
+      actors: {
+        system: makeActor({
+          definition: defineServiceActor({ name: 'system' }),
+          version: 1,
+          db: makeQueryDbVersion({ models: {} }),
+          selections: {},
+          contracts: { ['__proto__']: contract },
+        }),
+      },
     });
     const system = makeSystem({
       name: 'prototype-names',
@@ -1330,7 +1397,7 @@ describe('SystemSpec serialization', () => {
     expect(Object.hasOwn(owner.releases[1]?.contracts ?? {}, '__proto__')).toBe(
       true,
     );
-    expect(owner.releases[1]?.system['__proto__']).toBe(1);
+    expect(owner.actorVersions.system?.[1]?.contracts['__proto__']).toBe(1);
     const decoded = decode(JSON.parse(JSON.stringify(spec)));
     expect(decoded).toEqual(spec);
     expect(hashSystemSpec(decoded)).toBe(spec.hash);
@@ -1554,12 +1621,20 @@ describe('SDK command preparation', () => {
       });
       const input = Object.assign({ ...service }, row.change);
       const requestReceipt = Object.assign(
-        { ...receipts.system.requestReceipt },
+        { ...receipts.actors.system.contracts.requestReceipt },
         'grant' in row ? row.grant : {},
       );
       const release = Object.assign(
         { ...receipts },
-        { system: { requestReceipt } },
+        {
+          actors: {
+            ...receipts.actors,
+            system: {
+              ...receipts.actors.system,
+              contracts: { requestReceipt },
+            },
+          },
+        },
       );
       expect(
         yield* Effect.flip(api.executeServiceCommand(release, input)),
@@ -1583,12 +1658,25 @@ describe('SDK command preparation', () => {
       });
       const input = Object.assign({ ...aggregate }, row.change);
       const changeAggregateReservation = Object.assign(
-        { ...agentAccountV1.system.changeAggregateReservation },
+        {
+          ...agentAccountV1.actors.system.contracts.changeAggregateReservation,
+        },
         'grant' in row ? row.grant : {},
       );
       const release = Object.assign(
         { ...agentAccountV1 },
-        { system: { ...agentAccountV1.system, changeAggregateReservation } },
+        {
+          actors: {
+            ...agentAccountV1.actors,
+            system: {
+              ...agentAccountV1.actors.system,
+              contracts: {
+                ...agentAccountV1.actors.system.contracts,
+                changeAggregateReservation,
+              },
+            },
+          },
+        },
       );
       expect(
         yield* Effect.flip(api.executeSystemAggregateCommand(release, input)),

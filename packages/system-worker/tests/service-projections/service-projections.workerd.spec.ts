@@ -1,8 +1,10 @@
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import {
   captureSelections,
   makeQueryDbVersion,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { encodeShape, primitives } from '@zerospin/shapes';
 import * as shapeIds from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -451,6 +453,10 @@ it('constructs AggregateSessionApi with snapshot access and no administrative Se
     claims: { aggregateId: 'acc_session', userId: 'one' },
     sessionName: 'reader',
     aggregateSessionLock: {
+      aggregateName: 'account',
+      aggregateVersion: 1,
+      identity: encodeShape(makeIdentity({ userId: primitives.text() })),
+      identityBindings: {},
       sessionName: 'reader',
       origin: {
         kind: 'actor',

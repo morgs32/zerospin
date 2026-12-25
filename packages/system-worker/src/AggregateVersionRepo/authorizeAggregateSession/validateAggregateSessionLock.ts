@@ -42,6 +42,9 @@ export const validateAggregateSessionLock = Effect.fn(
     return yield* makeZerospinError('actor-version-unsupported');
   }
 
+  if (!actor.session || !actor.authentication || !actor.claimsSchema) {
+    return yield* makeZerospinError('aggregate-session-lock-unsupported');
+  }
   // 2 — A subset must still cover the operations of every selected contract.
   const selection = yield* selectAggregateLockMembers({
     aggregateRelease,
@@ -54,6 +57,7 @@ export const validateAggregateSessionLock = Effect.fn(
     aggregateVersion: aggregateRelease.version,
     actorName: actor.name,
     actorVersion: actor.version,
+    identity: actor.authentication?.identity,
     claimsSchema: actor.claimsSchema,
     sessionName,
     ...selection,

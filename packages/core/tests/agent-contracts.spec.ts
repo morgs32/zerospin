@@ -18,6 +18,7 @@ import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepa
 import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
@@ -30,6 +31,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { ContractError } from '@zerospin/error';
+import { primitives } from '@zerospin/shapes';
 import { Context, Effect, Exit, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
@@ -706,11 +708,19 @@ it('refuses unknown removals and removal of an active grant from inventory', () 
     definition: defineService({ name: 'mail' }),
     version: 1,
     models: {},
-    system: { deliver },
+    actors: {
+      system: makeActor({
+        definition: defineServiceActor({ name: 'system' }),
+        version: 1,
+        db: makeQueryDbVersion({ models: {} }),
+        selections: {},
+        contracts: { deliver },
+      }),
+    },
   });
   expect(() =>
     Reflect.apply(upgradeService, undefined, [
-      { branchFrom: owner, version: 2, system: { missing: null } },
+      { branchFrom: owner, version: 2, actors: { missing: null } },
     ]),
   ).toThrow('Cannot remove unknown declaration "missing"');
   expect(() =>
@@ -720,7 +730,7 @@ it('refuses unknown removals and removal of an active grant from inventory', () 
       contracts: { deliver: null },
     }),
   ).toThrow('Cannot remove granted contract "deliver"');
-  expect(owner.system.deliver).toBe(deliver);
+  expect(owner.actors.system.contracts.deliver).toBe(deliver);
   expect(owner.contracts.deliver).toBe(deliver);
 });
 
@@ -803,11 +813,12 @@ it('rejects an inherited Service guard after removing its grant or a required fa
     definition: defineServiceActor({ name: 'reader' }),
     version: 1,
     authentication: {
+      identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,
       authenticate: ({ credentials }) =>
-        Effect.succeed({ userId: credentials }),
+        Effect.succeed({ identity: { userId: credentials }, claims: {} }),
     },
-    models: {},
+    session: { exposedModels: {} },
     db: makeQueryDbVersion({ models: {} }),
     selections: {},
     contracts: { reserve },

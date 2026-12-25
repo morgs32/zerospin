@@ -1,8 +1,10 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeAggregatePendingReader } from '@zerospin/browser/sessionReplica/makeAggregatePendingReader';
 import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
@@ -10,6 +12,8 @@ import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
@@ -17,7 +21,7 @@ import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition
 import type { ISystem } from '@zerospin/core/system/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import { makeTelemetryCollector, TelemetryCollector } from '@zerospin/logger';
-import { CuidFactory } from '@zerospin/shapes';
+import { CuidFactory, primitives } from '@zerospin/shapes';
 import { sql } from 'drizzle-orm';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
@@ -48,10 +52,19 @@ const release = makeAggregate({
   definition: defineAggregate({ name: 'account' }),
   version: 1,
   models,
-  system: { increment },
-  actors: {},
+
+  actors: {
+    system: makeActor({
+      definition: defineAggregateActor({ name: 'system' }),
+      version: 1,
+      db: makeQueryDbVersion({ models }),
+      selections: {},
+      contracts: { increment },
+    }),
+  },
 });
 const definition = makeAggregateSessionDefinition<ISystem>()({
+  identity: makeIdentity({ userId: primitives.text() }),
   ...member,
   aggregateName: release.name,
   aggregateVersion: release.version,

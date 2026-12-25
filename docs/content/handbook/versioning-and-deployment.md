@@ -110,7 +110,7 @@ For example, a Shopping author can grant Wishlist to a new user Actor and choose
 ```ts
 export const userWithWishlist = upgradeActor({
   from: userActorV1,
-  models: { wishlist: wishlistV1 },
+  session: { exposedModels: { wishlist: wishlistV1 } },
   contracts: { addToWishlist: addToWishlistV1 },
 });
 ```
@@ -132,7 +132,7 @@ The release gains the new canonical model and contract. Existing bindings must a
 
 Omitted keys and empty maps preserve entries. To withdraw a grant, use `upgradeActor({ from: userV4.actors.user, contracts: { addToWishlist: null } })` and adopt that Actor in another release. The owner retains its canonical contract and model. Remove them separately with `null` only after removing every dependency. An unknown removal is an error.
 
-Contract upgrades patch named operations and failures the same way. For example, `failures: { busy: null }` removes only `busy`. When removing an operation, supply a replacement for any authored program. When removing a failure, replace any authored guard and program. Update callbacks that read a removed payload field. When withdrawing a guarded grant, remove its guard in the same upgrade. Set the command key to `null` under the Aggregate's `guards[actorName]` or the Service Actor's `guards` to preserve its siblings.
+Contract upgrades patch named operations and failures the same way. For example, `failures: { busy: null }` removes only `busy`. When removing an operation, supply a replacement for any authored program. When removing a failure, replace any authored guard and program. Update callbacks that read a removed payload field. When withdrawing a guarded grant, remove its guard in the same upgrade. Set the command key to `null` under the Actor's `guards` to preserve its siblings. To retain a historical grant while withdrawing fresh access, add the command to `deprecated.contracts`. This automatically withdraws the inherited active grant.
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 

@@ -51,7 +51,7 @@ const member = makeActor({
   db: viewerV1.db,
   authentication: viewerV1.authentication,
   selections: {},
-  models: {},
+  session: { exposedModels: {} },
   contracts: { update },
   sessionAccess: { check },
 });
@@ -123,7 +123,13 @@ it.effect(
               actorName: binding.actorName,
               actorVersion: 1,
               nodeId: binding.nodeId,
-              claims: { aggregateId: key.aggregateId, userId: binding.userId },
+              claims: {
+                aggregateId: key.aggregateId,
+                identity: { userId: binding.userId },
+                claims: {},
+                identityBindings: {},
+                projection: {},
+              },
               sessionName: 'web',
               commandName: 'update',
               contractVersion: 1,

@@ -3,7 +3,7 @@ import { AuthenticationPolicySchema } from '@zerospin/core/identity/Authenticati
 import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
-import { mapParseError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -17,6 +17,9 @@ export const authenticateServiceClaims = makeFn(
 }) {
   const { actor, request } = props;
   const { authentication } = actor;
+  if (!authentication || !actor.claimsSchema) {
+    return yield* makeZerospinError('admission-policy-invalid');
+  }
   yield* Schema.decodeUnknownEffect(AuthenticationPolicySchema)(
     authentication,
     {

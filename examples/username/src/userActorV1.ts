@@ -8,6 +8,7 @@ import { importJWK, jwtVerify } from 'jose';
 
 import { updateUsernameV1 } from './updateUsernameV1';
 import { avatarDemoAggregateId, userId } from './userId';
+import { userIdentity } from './userIdentity';
 import { userV1 } from './userV1';
 
 const db = makeQueryDbVersion({ models: { user: userV1 } });
@@ -16,8 +17,33 @@ export const userActorV1 = makeActor({
   definition: defineAggregateActor({ name: 'user' }),
   version: 1,
   db,
-  models: { user: userV1 },
+  session: {
+    exposedModels: { user: userV1 },
+    initialize: ({ db, executeCommand }) =>
+      Effect.gen(function* () {
+        const user = yield* db.findFirst(userV1, {
+          where: { id: { eq: userId } },
+        });
+        if (user !== undefined) return;
+
+        const outcome = yield* executeCommand({
+          commandName: 'createUser',
+          contractVersion: 1,
+          payload: { id: userId },
+        });
+        if (
+          outcome.result._tag === 'Failure' &&
+          outcome.result.failure.code !== 'user-already-exists'
+        ) {
+          return yield* makeZerospinError({
+            code: 'username-user-creation-failed',
+            message: outcome.result.failure.message,
+          });
+        }
+      }),
+  },
   authentication: {
+    identity: userIdentity,
     credentialsSchema: Schema.Struct({ token: Schema.String }),
     authenticate: Effect.fn('user.authenticate')(function* ({
       aggregateId,
@@ -44,30 +70,10 @@ export const userActorV1 = makeActor({
       if (aggregateId !== avatarDemoAggregateId) {
         return yield* makeZerospinError('avatar-aggregate-mismatch');
       }
-      return { userId, aggregateId };
+      return { identity: { userId }, claims: {} };
     }),
   },
-  authorize: Effect.fn('user.authorize')(function* ({ db, executeCommand }) {
-    const user = yield* db.findFirst(userV1, {
-      where: { id: { eq: userId } },
-    });
-    if (user !== undefined) return;
 
-    const outcome = yield* executeCommand({
-      commandName: 'createUser',
-      contractVersion: 1,
-      payload: { id: userId },
-    });
-    if (
-      outcome.result._tag === 'Failure' &&
-      outcome.result.failure.code !== 'user-already-exists'
-    ) {
-      return yield* makeZerospinError({
-        code: 'username-user-creation-failed',
-        message: outcome.result.failure.message,
-      });
-    }
-  }),
   contracts: { updateUsername: updateUsernameV1 },
   selections: {
     user: db.findMany(userV1, { where: { id: { eq: userId } } }),

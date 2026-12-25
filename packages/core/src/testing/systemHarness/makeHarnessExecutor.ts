@@ -12,7 +12,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { authorizeIdentityActor } from '../../aggregateActor/authorizeIdentityActor.ts';
-import { checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
+import { type checkAggregateSessionAccess } from '../../aggregateActor/checkAggregateSessionAccess.ts';
 import type { IAggregateApiRead } from '../../contracts/aggregateApiDependencies.ts';
 import type { ICommandOutcome } from '../../contracts/CommandOutcomeSchema.ts';
 import type {
@@ -28,7 +28,6 @@ import { decodeAndAdaptPayload } from '../../contracts/decodeAndAdaptPayload/dec
 import { DownAdapterRefused } from '../../contracts/DownAdapterRefused.ts';
 import { encodePayload } from '../../contracts/encodePayload.ts';
 import { encodeCommandRefusal } from '../../contracts/failureCodec.ts';
-import { makeContractReadDb } from '../../contracts/make/makeContractReadDb.ts';
 import { nextCommandUuidV7 } from '../../contracts/nextCommandUuidV7.ts';
 import type {
   IAggregateCommand,
@@ -262,7 +261,7 @@ export function makeHarnessExecutor(props: {
       if (
         store.kind === 'aggregate' &&
         actor?.kind === 'aggregate' &&
-        actor.authentication.identity
+        actor.authentication?.identity
       ) {
         if (
           !claims ||
@@ -275,29 +274,11 @@ export function makeHarnessExecutor(props: {
           aggregateRelease: store.release,
           actor,
           aggregateId: store.aggregateId,
-          sessionName: command.sessionName,
+          readAggregateApi,
           db: store.db,
           facts: claims,
           provideLayer: provideReleaseLayer,
         }).pipe(Effect.provide(yield* Effect.context<unknown>()));
-      } else if (
-        store.kind === 'aggregate' &&
-        actor?.kind === 'aggregate' &&
-        actor.sessionAccess
-      ) {
-        if (typeof claims?.userId !== 'string' || !claims.userId) {
-          return yield* makeZerospinError('command-claims-unsupported');
-        }
-        access = checkAggregateSessionAccess({
-          sessionAccess: actor.sessionAccess,
-          aggregateId: store.aggregateId,
-          userId: claims.userId,
-          db: makeContractReadDb({
-            db: store.db,
-            models: store.release.models,
-          }),
-          readAggregateApi,
-        });
       }
       // Session admission already checked access before assigning pushIndex.
       if (

@@ -13,6 +13,7 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { validateAggregateSessionLock } from '@zerospin/system-worker/AggregateVersionRepo/authorizeAggregateSession/validateAggregateSessionLock';
+import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
 import type { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import type { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
 import * as Cause from 'effect/Cause';
@@ -82,6 +83,9 @@ export const authorizeAggregateSession = Effect.fn(
   });
 
   // 2 — claims validation applies even to the default authorizer
+  if (!actor.claimsSchema || !actor.session) {
+    return yield* makeZerospinError('admission-policy-invalid');
+  }
   const claims = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
     suppliedClaims,
     { onExcessProperty: 'error' },
@@ -107,7 +111,7 @@ export const authorizeAggregateSession = Effect.fn(
 
   // 3 — Authorization is read-only for identity Actors. Provisioning can
   // reenter AggregateChain only after this check and only while opening.
-  if (actor.authentication.identity) {
+  if (actor.authentication?.identity) {
     if (!actor.identityBindings) {
       return yield* makeZerospinError('admission-policy-invalid');
     }
@@ -126,7 +130,11 @@ export const authorizeAggregateSession = Effect.fn(
       aggregateRelease,
       actor,
       aggregateId,
-      sessionName,
+      readAggregateApi: readAggregateApi({
+        aggregateName,
+        aggregateVersion,
+        actorName: actor.name,
+      }),
       db,
       facts: claims,
     });
@@ -174,17 +182,16 @@ export const authorizeAggregateSession = Effect.fn(
   const access = {
     aggregateId,
     sessionName,
-    db: makeContractReadDb({ db, models: aggregateRelease.models }),
+    db: makeContractReadDb({ db, models: actor.db.models }),
     executeCommand,
   };
-  yield* Effect.suspend(() =>
-    actor.authentication.identity
-      ? (actor.initialize?.({
-          ...access,
-          identity: claims.identity,
-          claims: claims.claims,
-        }) ?? Effect.void)
-      : actor.authorize({ ...access, claims }),
+  yield* Effect.suspend(
+    () =>
+      actor.session?.initialize?.({
+        ...access,
+        identity: claims.identity,
+        claims: claims.claims,
+      }) ?? Effect.void,
   ).pipe(
     program => provideReleaseLayer(aggregateRelease, program),
     Effect.catchCause(cause => {
