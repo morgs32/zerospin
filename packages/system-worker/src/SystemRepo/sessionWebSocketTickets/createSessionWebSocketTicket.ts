@@ -45,6 +45,7 @@ export const createSessionWebSocketTicket = Effect.fn(
   'SystemRepo.createSessionWebSocketTicket',
 )(function* (props: {
   db: IDb<typeof systemRepoDbConfig>;
+  activate: () => Promise<void>;
   admission: ISessionAdmission;
 }) {
   const { db, admission: inputAdmission } = props;
@@ -57,6 +58,7 @@ export const createSessionWebSocketTicket = Effect.fn(
       prefix: 'Invalid session admission',
     }),
   );
+  yield* Effect.promise(props.activate);
   const spec = yield* getSystemSpec();
   yield* requireAcceptedSystemSpec(db, spec.hash);
   yield* validateSessionAdmission(admission);

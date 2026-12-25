@@ -126,6 +126,8 @@ type IFanoutDeliveryProps<
   runInvocation: IWorkerInvocationRunner;
   encodeRpcOutcome: IWorkerRpcEncoder;
   background?: (promise: Promise<unknown>) => void;
+  /** A Replay RPC can reach the queue before its source Chain has activated. */
+  activate?: () => Promise<void>;
   name: NAME;
   recoveryRegistry: IRecoveryRegistry;
   db: IDb;
@@ -321,6 +323,7 @@ function makeFanoutDelivery<
               prefix: 'Invalid fanout page request',
             }),
           );
+          if (props.activate) yield* Effect.promise(props.activate);
           const suffix = yield* getSuffix({
             afterIndex,
             ...(maxIndex === undefined ? {} : { maxIndex }),
@@ -544,6 +547,7 @@ export function makeFanoutQueue<
               prefix: 'Invalid fanout subscriber index',
             }),
           );
+          if (props.activate) yield* Effect.promise(props.activate);
           const lastIndex = readTip();
           if (currentIndex > lastIndex) {
             return yield* Effect.fail(

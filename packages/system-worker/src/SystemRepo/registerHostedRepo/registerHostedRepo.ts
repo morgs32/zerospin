@@ -20,6 +20,7 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
   function* (
     db: IDb<typeof systemRepoDbConfig>,
     kv: DurableObjectStorage['kv'],
+    activate: () => Promise<void>,
     systemId: string,
     input: { scope: unknown; registration: unknown; versionId: unknown },
   ) {
@@ -64,6 +65,7 @@ export const registerHostedRepo = Effect.fn('SystemRepo.registerHostedRepo')(
     ) {
       return yield* makeZerospinError('system-spec-not-accepted');
     }
+    yield* Effect.promise(activate);
     const hash = readCurrentSystemSpecHash(db);
     if (!hash) return yield* makeZerospinError('system-spec-not-accepted');
     const pins = readHostedPins(kv, hash);

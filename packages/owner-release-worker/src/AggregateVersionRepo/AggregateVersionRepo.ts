@@ -57,6 +57,7 @@ import {
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import { AggregateVersionChains } from '@zerospin/system-worker/repoServices/AggregateVersionChains';
 import { AggregateVersionRepos } from '@zerospin/system-worker/repoServices/AggregateVersionRepos';
+import { resourcePageRequest } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import {
@@ -470,9 +471,17 @@ export class AggregateVersionRepo
     cursor: IResourceBranchCursor | null,
     minimumAggregateIndex?: number,
   ) {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
+        if (
+          !Schema.is(resourcePageRequest)({
+            cursor,
+            index: minimumAggregateIndex,
+          })
+        ) {
+          return yield* makeZerospinError('aggregate-branch-cursor-invalid');
+        }
+        yield* Effect.promise(this.activate);
         const release =
           requireAuthoredWorkerConfig().system.aggregates[
             this.key.aggregateName
@@ -544,7 +553,6 @@ export class AggregateVersionRepo
     input: unknown,
     freshness?: 'finalized',
   ) {
-    await this.activate();
     if (freshness !== undefined) {
       Effect.runSync(
         Schema.decodeUnknownEffect(Schema.Literal('finalized'))(freshness).pipe(
@@ -555,6 +563,7 @@ export class AggregateVersionRepo
         ),
       );
     }
+    await this.activate();
     return readReleaseApi(
       {
         pinnedReads: this.#pinnedReads,
@@ -592,7 +601,6 @@ export class AggregateVersionRepo
   async checkSessionAccess(
     props: Parameters<IAggregateVersionRepo['checkSessionAccess']>[0],
   ) {
-    await this.activate();
     const subject = Schema.decodeUnknownResult(
       Schema.Struct({
         actorName: Schema.NonEmptyString,
@@ -611,6 +619,7 @@ export class AggregateVersionRepo
         ),
       );
     }
+    await this.activate();
     return this.#pinnedReads.run('checkSessionAccess', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         makeWorkerRpcEnvelope(

@@ -362,6 +362,26 @@ const upgraded = { ...create, modelVersion: 2 };
 it.each([
   ['owner', [{ ...published, serviceName: 'other' }], badOwner],
   ['duplicate position', [published, published], badOrder],
+] as const)(
+  'refuses invalid publication %s before provisioning ServiceVersionChain',
+  async (_, commands, code) => {
+    const { result } = await history.appendEvaluatedCommands({ commands });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    await runInDurableObject(history, (_, { storage }) => {
+      expect(
+        storage.sql.exec('SELECT name FROM sqlite_schema').toArray(),
+      ).toEqual([]);
+      expect(Array.from(storage.kv.list())).toEqual([]);
+    });
+    const page = await history.getEvaluatedCommandPage({ afterIndex: 0 });
+    expect(page.result).toEqual({
+      _tag: 'Success',
+      success: { rows: [], lastIndex: 0 },
+    });
+  },
+);
+
+it.each([
   ['gap', [{ ...published, serviceIndex: 2 }], gap],
   ['gap after the first insert', [valid, third], gap],
   ['dispositionChainHash', [published], 'service-evaluated-command-invalid'],

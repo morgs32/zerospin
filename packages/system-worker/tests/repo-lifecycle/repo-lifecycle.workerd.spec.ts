@@ -157,7 +157,7 @@ const invalidUse = {
 function newAttempt(acceptanceOrder: number) {
   return { attemptId: crypto.randomUUID(), acceptanceOrder };
 }
-const registration = {
+const registration: IRepoRegistration = {
   repoType: 'ServiceAgentRepo',
   repoName: `sanr_${systemId}/agent-reservations/service-expiry`,
   tableNames: Object.values(serviceAgentRepoDbConfig.schema).map(getTableName),
@@ -2770,6 +2770,164 @@ it.each([
     });
   },
 );
+
+const emptyStorage = { tables: [], markers: [] };
+
+function readColdStorage(_: unknown, { storage }: DurableObjectState) {
+  return {
+    tables: storage.sql
+      .exec('SELECT name FROM sqlite_schema ORDER BY name')
+      .toArray(),
+    markers: Array.from(storage.kv.list()),
+  };
+}
+
+it('rejects malformed Aggregate requests before activating a cold Chain', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const chain = Effect.runSync(
+    AggregateChain.getRepo({
+      key: { systemId, aggregateName: 'account', aggregateId: 'acc_cold' },
+    }),
+  );
+  const registration = await chain.registerNode(
+    // @ts-expect-error A malformed registration must not create storage.
+    { nodeId: 'node_cold' },
+  );
+  expect(registration.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-node-registration-invalid' },
+  });
+  const page = await chain.admitFromAggregateNode({
+    // @ts-expect-error The envelope is valid but the command is incomplete.
+    commands: [{ pushIndex: 1 }],
+  });
+  expect(page.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-chain-command-invalid' },
+  });
+  expect((await chain.readReplayPage({ afterIndex: -1 })).result).toMatchObject(
+    {
+      _tag: 'Failure',
+      failure: { code: 'fanout-page-invalid' },
+    },
+  );
+  const execution = await chain.executeCommandsThrough(-1);
+  expect(execution.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-execution-index-invalid' },
+  });
+  expect(await runInDurableObject(chain, readColdStorage)).toEqual(
+    emptyStorage,
+  );
+  expect(await runInDurableObject(catalog, readColdStorage)).toEqual(
+    emptyStorage,
+  );
+  await openCatalog();
+  expect(
+    (await chain.getAggregateCommand({ aggregateIndex: 1 })).result,
+  ).toEqual(unbound);
+  expect(
+    (await runInDurableObject(chain, readColdStorage)).tables,
+  ).toContainEqual({ name: 'commands' });
+});
+
+it('rejects malformed Service requests before activating a cold Chain', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const chain = Effect.runSync(
+    ServiceChain.getRepo({
+      key: { systemId, serviceName: 'dispatcher' },
+    }),
+  );
+  const registration = await chain.registerNode(
+    // @ts-expect-error A malformed registration must not create storage.
+    { nodeId: 'node_cold' },
+  );
+  expect(registration.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-node-registration-invalid' },
+  });
+  const page = await chain.admitFromServiceNode({
+    // @ts-expect-error The envelope is valid but the command is incomplete.
+    commands: [{ pushIndex: 1 }],
+  });
+  expect(page.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-admission-encode-failed' },
+  });
+  expect(
+    (
+      await chain.subscribeReplay({
+        systemId,
+        serviceName: 'dispatcher',
+        serviceVersion: 1,
+        currentIndex: -1,
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'fanout-subscriber-index-invalid' },
+  });
+  const execution = await chain.executeCommandsThrough(-1);
+  expect(execution.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-execution-index-invalid' },
+  });
+  const branch = await chain.readServiceBranchPage({
+    serviceVersion: 1,
+    cursor: { lastIndex: -1, modelName: 'orders', resourceId: 'order_1' },
+  });
+  expect(branch.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-branch-cursor-invalid' },
+  });
+  expect(await runInDurableObject(chain, readColdStorage)).toEqual(
+    emptyStorage,
+  );
+  expect(await runInDurableObject(catalog, readColdStorage)).toEqual(
+    emptyStorage,
+  );
+  await openCatalog();
+  expect((await chain.getServiceCommand({ serviceIndex: 1 })).result).toEqual(
+    unbound,
+  );
+  expect(
+    (await runInDurableObject(chain, readColdStorage)).tables,
+  ).toContainEqual({ name: 'commands' });
+});
+
+it('rejects malformed catalog requests before activating a cold SystemRepo', async () => {
+  const repo = exports.SystemRepo.getByName('system');
+  expect(
+    (await repo.acceptServiceBuild({ ...build, buildId: '' })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-build-input-invalid' },
+  });
+  expect(
+    (
+      await repo.registerRepo({
+        registration,
+        systemSpecHash: 'malformed',
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'system-spec-invalid' },
+  });
+  await runInDurableObject(repo, async instance => {
+    const missing = await instance.getRepoTableRows({ tableName: 'missing' });
+    expect(missing.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'repo-explorer-table-not-found' },
+    });
+  });
+  expect(await runInDurableObject(repo, readColdStorage)).toEqual(emptyStorage);
+  await openCatalog();
+  expect((await repo.acceptServiceBuild(build)).result).toEqual({
+    _tag: 'Success',
+    success: build.buildId,
+  });
+});
 
 it('inspects a cold ordinary SystemRepo without provisioning or activating it', async () => {
   const repo = exports.SystemRepo.getByName('system');

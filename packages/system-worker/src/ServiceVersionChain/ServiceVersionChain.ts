@@ -538,7 +538,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     caughtUpThrough: number;
     dispositionChainHash: string;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { caughtUpThrough, dispositionChainHash } =
@@ -567,6 +566,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         ) {
           return yield* makeZerospinError('service-branch-predecessor-invalid');
         }
+        yield* Effect.promise(this.activate);
         const stored = this.db.select().from(this.schema.branchPoint).get();
         if (stored !== undefined) {
           if (
@@ -703,7 +703,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedServiceCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — Check owner and order before contending for the append permit.
@@ -735,6 +734,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             );
           }
         }
+        yield* Effect.promise(this.activate);
         yield* Effect.gen({ self: this }, function* () {
           const serviceRelease =
             requireAuthoredWorkerConfig().system.services[this.key.serviceName]
@@ -780,7 +780,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     afterIndex: number;
     maxIndex?: number;
   }): Promise<IRpcEnvelope<IServiceHistoryPage, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(
@@ -804,6 +803,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             prefix: 'Invalid Service history page',
           }),
         );
+        yield* Effect.promise(this.activate);
         const result = yield* this.#readPage(page);
         return {
           rows: result.rows.map(entry => entry.row),
@@ -818,7 +818,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IEvaluatedServiceCommand | null, IZerospinErrorJson>
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(
@@ -834,6 +833,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             prefix: 'Invalid result cursor',
           }),
         );
+        yield* Effect.promise(this.activate);
         return yield* this.#readEvaluatedCommand(serviceIndex);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -844,7 +844,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
   ): Promise<
     IRpcEnvelope<IServiceCommandCheckpoint | null, IZerospinErrorJson>
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(
@@ -862,6 +861,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             prefix: 'Invalid checkpoint cursor',
           }),
         );
+        yield* Effect.promise(this.activate);
         const index = serviceIndex ?? readTip(this.db);
         if (index === 0) {
           return {

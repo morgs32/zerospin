@@ -82,6 +82,7 @@ export function applyServiceMembership(
 export const enrollServiceReleases = Effect.fn(
   'ServiceChain.enrollServiceReleases',
 )(function* (props: {
+  activate: () => Promise<void>;
   db: IDb;
   kv: DurableObjectStorage['kv'];
   recoveryRegistry: IRecoveryRegistry;
@@ -96,6 +97,7 @@ export const enrollServiceReleases = Effect.fn(
       prefix: 'Invalid Service enrollment',
     }),
   );
+  yield* Effect.promise(props.activate);
   return yield* Effect.try({
     try: () =>
       db.transaction(tx => {

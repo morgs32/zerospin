@@ -31,6 +31,7 @@ const TicketParamsSchema = Schema.Struct({
  */
 export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
   function* (props: {
+    activate: () => Promise<void>;
     request: Request;
     db: IDb<typeof systemRepoDbConfig>;
     systemId: string;
@@ -67,6 +68,7 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
       );
     }
 
+    yield* Effect.promise(props.activate);
     // 2 — A later failure requires a fresh ticket, even if the Actor VersionChain
     // never received this request.
     const admission = yield* consumeSessionWebSocketTicket({

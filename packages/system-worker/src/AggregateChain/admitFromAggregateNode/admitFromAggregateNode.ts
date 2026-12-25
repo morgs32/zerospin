@@ -1,5 +1,5 @@
+import type { AggregateNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 
@@ -14,40 +14,26 @@ import {
   readAggregateNodeProducer,
 } from './aggregateNodePushIndex.js';
 import { classifyAggregateAdmissionFailure } from './classifyAggregateAdmissionFailure.js';
-import { validateAggregateSubmission } from './validateAggregateSubmission.js';
 
 /**
  * AggregateChain binds a Node push to producer progress. A successful reply
  * lets the Node advance while finalizeCommandOutbox owns execution.
  *
- * 1. Validate the submitted page.
- * 2. Validate fresh positions and check current Actor access.
- * 3. Commit the page with recovery armed.
+ * 1. Validate fresh positions and check current Actor access.
+ * 2. Commit the page with recovery armed.
  */
 export const admitFromAggregateNode = makeFn(
   'AggregateChain.admitFromAggregateNode',
 )(function* <E, R>(props: {
-  commands: readonly unknown[];
+  commands: readonly (typeof AggregateNodePushSchema.Type)[];
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   db: IDb;
   key: { systemId: string; aggregateId: string; aggregateName: string };
   admission: (version: number) => Effect.Effect<unknown, E, R>;
 }) {
-  const {
-    commands: submittedCommands,
-    db,
-    key,
-    admission,
-    commitWithRecovery,
-  } = props;
+  const { commands, db, key, admission, commitWithRecovery } = props;
 
-  // 1 — Reject an oversized page before reading or advancing any producer.
-  if (submittedCommands.length > 64) {
-    return yield* makeZerospinError('aggregate-admission-batch-too-large');
-  }
-  const commands = yield* validateAggregateSubmission(submittedCommands, key);
-
-  // 2 — An earlier push in this batch can fill the next slot. A concurrent
+  // 1 — An earlier push in this batch can fill the next slot. A concurrent
   // retry can also commit while release validation is in flight.
   const batchPositions = new Map<string, number>();
   const entries = [];
@@ -93,7 +79,7 @@ export const admitFromAggregateNode = makeFn(
     entries.push({ command, registered, admittedCommand });
   }
 
-  // 3 — A competing push can be compacted even while recovery is arming.
+  // 2 — A competing push can be compacted even while recovery is arming.
   // Roll back the whole page before reading published history. Each retry
   // supplies one more immutable input and rechecks every producer under makeTx.
   for (;;) {

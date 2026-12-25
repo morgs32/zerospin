@@ -1,9 +1,7 @@
-import { ServiceNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { ServiceNodePushSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isNextNodePushIndex } from '../../nextNodePushIndex.js';
@@ -22,44 +20,20 @@ import { readServiceNodeProducer } from './serviceNodePushIndex.js';
  * ServiceChain binds a Node push to producer progress. A successful reply
  * lets the Node advance while executeCommandOutbox owns execution.
  *
- * 1. Validate the submitted page.
- * 2. Resolve release admission for fresh positions.
- * 3. Commit the page with recovery armed.
+ * 1. Resolve release admission for fresh positions.
+ * 2. Commit the page with recovery armed.
  */
 export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
   function* (props: {
-    commands: readonly unknown[];
+    commands: readonly (typeof ServiceNodePushSchema.Type)[];
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     db: IDb;
     key: { systemId: string; serviceName: string };
     admission: ReturnType<typeof makeChainReleaseWork>['admission'];
   }) {
-    // 1 — Validate every command against this Service before checking release grants.
-    const { key, commands: inputCommands, db } = props;
+    const { key, commands, db } = props;
 
-    const commands = yield* Schema.decodeUnknownEffect(
-      Schema.Array(
-        ServiceNodePushSchema.check(
-          Schema.makeFilter(
-            command =>
-              command.serviceName === key.serviceName || {
-                path: ['serviceName'],
-                issue: 'Command does not match the bound service',
-              },
-          ),
-        ),
-      ),
-    )(inputCommands, { concurrency: 1, onExcessProperty: 'error' }).pipe(
-      mapParseError({
-        code: 'service-admission-encode-failed',
-        prefix: 'Invalid service input',
-      }),
-    );
-    if (commands.length > 64) {
-      return yield* makeZerospinError('service-admission-batch-too-large');
-    }
-
-    // 2 — An earlier push in this batch can fill the next slot. A concurrent
+    // 1 — An earlier push in this batch can fill the next slot. A concurrent
     // retry can also commit while release validation is in flight.
     const batchPositions = new Map<string, number>();
     const validated = [];
@@ -96,7 +70,7 @@ export const admitFromServiceNode = makeFn('ServiceChain.admitFromServiceNode')(
       validated.push({ command, registered });
     }
 
-    // 3 — Roll back before reading published history. Another caller may
+    // 2 — Roll back before reading published history. Another caller may
     // have appended and compacted this position while recovery was arming.
     for (;;) {
       const result = yield* admitFromServiceNodeTx(db, validated).pipe(

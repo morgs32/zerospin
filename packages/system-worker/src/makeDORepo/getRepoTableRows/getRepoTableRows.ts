@@ -23,6 +23,7 @@ import * as Effect from 'effect/Effect';
  */
 export const getRepoTableRows = makeFn('makeDORepo.getRepoTableRows')(
   function* (props: {
+    activate: () => Promise<void>;
     db: IDb;
     schema: IAnyDrizzleSchemas;
     tableName: string;
@@ -44,6 +45,8 @@ export const getRepoTableRows = makeFn('makeDORepo.getRepoTableRows')(
         }),
       );
     }
+
+    yield* Effect.promise(props.activate);
 
     // 3 — report name, SQL type, primary-key flag, and nullability
     const columns = Object.values(getTableColumns(table)).map(column => ({

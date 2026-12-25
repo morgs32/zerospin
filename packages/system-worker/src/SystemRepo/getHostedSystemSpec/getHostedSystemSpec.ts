@@ -5,8 +5,8 @@ import * as Schema from 'effect/Schema';
 
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import {
-  hasHostedPin,
   findHostedOwnerSpec,
+  hasHostedPin,
   HostedReleaseRequestSchema,
   readHostedPins,
 } from '../hostedCatalog.js';
@@ -17,6 +17,7 @@ export const getHostedSystemSpec = Effect.fn('SystemRepo.getHostedSystemSpec')(
   function* (
     db: IDb<typeof systemRepoDbConfig>,
     kv: DurableObjectStorage['kv'],
+    activate: () => Promise<void>,
     input: { scope: unknown; versionId: unknown },
   ) {
     const { scope, versionId } = yield* Schema.decodeUnknownEffect(
@@ -29,6 +30,7 @@ export const getHostedSystemSpec = Effect.fn('SystemRepo.getHostedSystemSpec')(
         prefix: 'Invalid hosted SystemSpec request',
       }),
     );
+    yield* Effect.promise(activate);
     const hash = readCurrentSystemSpecHash(db);
     const spec =
       hash && hasHostedPin(scope, versionId, readHostedPins(kv, hash))

@@ -497,9 +497,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   async initializeBranchHistory(
     checkpoint: IResourceBranchCheckpoint,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       initializeBranchHistory({
+        activate: this.activate,
         db: this.db,
         key: this.key,
         checkpoint,
@@ -522,7 +522,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedAggregateCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — A new branch needs an inherited head before the first local append.
@@ -547,6 +546,16 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         ) {
           return yield* makeZerospinError('aggregate-command-owner-mismatch');
         }
+        let previousIndex = 0;
+        for (const command of commands) {
+          if (command.aggregateIndex <= previousIndex) {
+            return yield* makeZerospinError(
+              'aggregate-evaluated-command-order-invalid',
+            );
+          }
+          previousIndex = command.aggregateIndex;
+        }
+        yield* Effect.promise(this.activate);
         const aggregateRelease =
           requireAuthoredWorkerConfig().system.aggregates[
             this.key.aggregateName
@@ -564,14 +573,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         // 2 — Serializing comparison with append keeps two overlapping retries
         // from claiming different content for the next index.
         const head = this.#readHead()?.aggregateIndex ?? 0;
-        let previousIndex = 0;
         for (const command of commands) {
-          if (command.aggregateIndex <= previousIndex) {
-            return yield* makeZerospinError(
-              'aggregate-evaluated-command-order-invalid',
-            );
-          }
-          previousIndex = command.aggregateIndex;
           if (command.aggregateIndex <= head) {
             const retained = yield* this.#readCommand(command.aggregateIndex);
             if (!isEqual(retained, command)) {
@@ -624,7 +626,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IEvaluatedAggregateCommand | null, IZerospinErrorJson>
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateIndex } = yield* Schema.decodeUnknownEffect(
@@ -640,6 +641,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             prefix: 'Invalid result cursor',
           }),
         );
+        yield* Effect.promise(this.activate);
         return yield* this.#readCommand(aggregateIndex);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -655,7 +657,6 @@ export class AggregateVersionChain extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(
@@ -677,7 +678,13 @@ export class AggregateVersionChain extends makeMigratableDORepo(
               ),
             ),
           }),
-        )(props, { onExcessProperty: 'error' });
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-result-cursor-invalid',
+            prefix: 'Invalid Aggregate history page',
+          }),
+        );
+        yield* Effect.promise(this.activate);
         const retained = yield* this.#readPage(page);
         return {
           rows: retained.rows.map(entry => entry.row),

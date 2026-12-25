@@ -1,11 +1,7 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
-import {
-  OwnerReleaseSchema,
-  type IOwnerRelease,
-} from '@zerospin/core/system/ownerReleaseDeployment';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
+import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
-import * as Schema from 'effect/Schema';
 
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { isReleaseRetired } from '../retireRelease/retiredRelease.js';
@@ -18,16 +14,7 @@ export const getExecutableOwnerSpec = makeFn(
   kv: SyncKvStorage;
   release: IOwnerRelease;
 }) {
-  const { db, kv } = props;
-  const release = yield* Schema.decodeUnknownEffect(OwnerReleaseSchema)(
-    props.release,
-    { onExcessProperty: 'error' },
-  ).pipe(
-    mapParseError({
-      code: 'owner-release-invalid',
-      prefix: 'Invalid owner release',
-    }),
-  );
+  const { db, kv, release } = props;
   if (isReleaseRetired(kv, release)) {
     return yield* makeZerospinError('owner-release-retired');
   }
