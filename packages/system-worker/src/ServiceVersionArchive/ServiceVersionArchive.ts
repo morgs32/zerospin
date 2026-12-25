@@ -22,12 +22,12 @@ import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
 } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
+
 import {
   decodeServiceHistoryCommand,
   readServiceCommandPage,
-} from '../ServiceVersionChain/readServiceCommandPage.js';
-import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
-
+} from './readServiceCommandPage.js';
 import { serviceVersionArchiveDbConfig } from './serviceVersionArchiveDbConfig.js';
 import { serviceVersionArchiveName } from './serviceVersionArchiveName.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
@@ -126,10 +126,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
                 if (stored !== undefined) {
                   if (
                     !isEqual(
-                      decodeServiceHistoryCommand(
-                        serviceVersionArchiveDbConfig,
-                        stored,
-                      ),
+                      decodeServiceHistoryCommand(stored),
                       command,
                     )
                   ) {
@@ -196,7 +193,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
           .get();
         return row === undefined
           ? null
-          : decodeServiceHistoryCommand(serviceVersionArchiveDbConfig, row);
+          : decodeServiceHistoryCommand(row);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -232,19 +229,23 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
           }),
         );
         yield* Effect.promise(this.activate);
-        const lastIndex = this.#readTip();
-        return {
-          rows: readServiceCommandPage({
+        const tip = this.#readTip();
+        const lastIndex = Math.min(tip, page.maxIndex ?? tip);
+        const rows = yield* Effect.try({
+          try: () => readServiceCommandPage({
             db: this.db,
-            dbConfig: serviceVersionArchiveDbConfig,
             afterIndex: Math.max(
               page.afterIndex,
               this.key.firstServiceIndex - 1,
             ),
-            maxIndex: Math.min(lastIndex, page.maxIndex ?? lastIndex),
-          }).map(entry => entry.row),
-          lastIndex,
-        };
+            maxIndex: lastIndex,
+          }),
+          catch: error => ensureZerospinError({
+            code: 'service-version-archive-read-failed',
+            error,
+          }),
+        });
+        return { rows, lastIndex };
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

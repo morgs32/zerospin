@@ -62,11 +62,6 @@ const cursors = () =>
   });
 const alarm = () =>
   runInDurableObject(history, (_, { storage }) => storage.getAlarm());
-const pending = () =>
-  runInDurableObject(history, ({ db, schema }) =>
-    db.select().from(schema.commands).all(),
-  );
-
 type IDelivery = Parameters<IServiceProjectionSubscriber['receive']>[0];
 function interceptActorDelivery(
   handle: (
@@ -269,19 +264,17 @@ it.each([
   expect(await cursors()).toEqual([]);
 });
 
-it('enrolls an imported actor ahead of publication without advancing Archive retention', async () => {
+it('enrolls an imported actor ahead of publication without advancing the published head', async () => {
   expect(
     (await history.enrollActorFromImportedCheckpoint(enrollment)).result._tag,
   ).toBe('Success');
   await runInDurableObject(history, instance => {
-    const { actorVersionRepoFanoutSubscribers, archiveFanoutSubscribers } =
-      instance.schema;
+    const { actorVersionRepoFanoutSubscribers, historyHead } = instance.schema;
     expect(
       instance.db.select().from(actorVersionRepoFanoutSubscribers).all(),
     ).toMatchObject([{ projectionKey: '{}', acknowledgedServiceIndex: 246 }]);
     expect(
-      instance.db.select().from(archiveFanoutSubscribers).get()
-        ?.acknowledgedServiceIndex,
+      instance.db.select().from(historyHead).get()?.serviceIndex,
     ).toBe(0);
   });
 });
@@ -384,10 +377,6 @@ it('retains history while subscribers acknowledge independently and a committed 
     { id: 'rsv_fanout', expiresAt: 60_000 },
   ]);
   expect(committed.head).toMatchObject([{ serviceIndex: 1 }]);
-  await runInDurableObject(history, instance =>
-    config.managedRuntime.runPromise(instance.archiveFanout.drain()),
-  );
-  expect(await pending()).toEqual([]);
   const retained = { _tag: 'Success', success: command };
   expect(
     (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
@@ -445,12 +434,11 @@ it('retains history while subscribers acknowledge independently and a committed 
   expect(
     (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
   ).toEqual(retained);
-  expect(await pending()).toEqual([]);
   await runInDurableObject(history, instance => instance.onAlarm());
   await expect.poll(alarm).toBeNull();
 }, 20_000);
 
-it('recovers Archive delivery independently of a held Actor and catches up during enrollment', async () => {
+it('publishes full Archive pages across lost replies, eviction and range rollover', async () => {
   const slow = actorFor('operator');
   const late = actorFor('auditor');
   await slow.getInitializationStatus();
@@ -470,7 +458,7 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
   expect((await agent.initialize()).result._tag).toBe('Success');
   const commands: IEvaluatedServiceCommand[] = [];
   let previousDispositionChainHash = genesisDispositionChainHash();
-  for (let serviceIndex = 1; serviceIndex <= 67; serviceIndex++) {
+  for (let serviceIndex = 1; serviceIndex <= 129; serviceIndex++) {
     const id = `cmd_history_${serviceIndex}` as const;
     const outcome: IEvaluatedServiceCommand['outcome'] = {
       result: { _tag: 'Success', success: null },
@@ -500,180 +488,105 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
     });
     previousDispositionChainHash = dispositionChainHash;
   }
-  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
-  let releaseArchive: (() => void) | undefined;
-  let blockArchive = true;
-  let lostArchiveReplies = 0;
+  const archiveFor = (firstServiceIndex: number) =>
+    env.SERVICE_VERSION_ARCHIVE.getByName(
+      Effect.runSync(serviceVersionArchiveNameUtils.makeName({ ...release, firstServiceIndex })),
+    );
+  const routes = () => runInDurableObject(history, ({ db, schema }) =>
+    db.select().from(schema.archives).orderBy(schema.archives.firstServiceIndex).all(),
+  );
+  const archiveStored = Promise.withResolvers<void>();
+  const releaseArchive = Promise.withResolvers<void>();
+  let lostArchiveReply = false;
   const appendArchive = ServiceVersionArchive.prototype.appendEvaluatedCommands;
   const archiveSends = vi
     .spyOn(ServiceVersionArchive.prototype, 'appendEvaluatedCommands')
     .mockImplementation(async function (this: ServiceVersionArchive, props) {
-      if (blockArchive && this.key.firstServiceIndex === 1) {
-        await new Promise<void>(resolve => {
-          releaseArchive = resolve;
-        });
+      const first = props.commands[0]?.serviceIndex;
+      if (first === 1) {
+        const reply = await appendArchive.call(this, props);
+        archiveStored.resolve();
+        await releaseArchive.promise;
+        return reply;
       }
-      if (
-        this.key.firstServiceIndex === 1 &&
-        (props.commands.at(-1)?.serviceIndex ?? 0) >= 66
-      ) {
+      if (this.key.firstServiceIndex === 1 &&
+          first === 65 && (props.commands.at(-1)?.serviceIndex ?? 0) > 65) {
+        if (!lostArchiveReply) {
+          const prefix = await appendArchive.call(this, { commands: props.commands.slice(0, 1) });
+          expect(prefix.result._tag).toBe('Success');
+          lostArchiveReply = true;
+          throw new Error('Lost Archive reply after command 65 committed');
+        }
         return config.managedRuntime.runPromise(
-          makeWorkerRpcEnvelope(
-            Effect.fail(
-              makeZerospinError({
-                code: 'service-version-archive-full',
-                extra: { lastServiceIndex: 65 },
-              }),
-            ),
-          ),
+          makeWorkerRpcEnvelope(Effect.fail(makeZerospinError({
+            code: 'service-version-archive-full',
+            extra: { lastServiceIndex: 65 },
+          }))),
         );
       }
-      const reply = await appendArchive.call(this, props);
-      if (
-        this.key.firstServiceIndex === 1 &&
-        props.commands.some(command => command.serviceIndex === 65) &&
-        lostArchiveReplies === 0 &&
-        reply.result._tag === 'Success'
-      ) {
-        lostArchiveReplies += 1;
-        throw new Error('Lost Archive reply after command 65 committed');
-      }
-      return reply;
+      return appendArchive.call(this, props);
     });
   const attempts: { actorName: string; delivery: IDelivery }[] = [];
-  let releaseReply: (() => void) | undefined;
-  interceptActorDelivery(async (actorName, delivery, receive) => {
+  interceptActorDelivery((actorName, delivery, receive) => {
     attempts.push({ actorName, delivery });
-    const reply = await receive(delivery);
-    if (actorName === 'operator' && delivery.rows.at(-1)?.serviceIndex === 10) {
-      await new Promise<void>(resolve => {
-        releaseReply = resolve;
-      });
-    }
-    return reply;
+    return receive(delivery);
   });
-  const firstPage = await history.appendEvaluatedCommands({
-    commands: commands.slice(0, 10),
-  });
-  expect(firstPage.result._tag).toBe('Success');
-  await evictDurableObject(history);
-  expect(
-    (await history.getEvaluatedCommand({ serviceIndex: 10 })).result,
-  ).toMatchObject({ success: commands[9] });
+  const checkAppend = async (rows: readonly IEvaluatedServiceCommand[], code: string) => {
+    expect((await history.appendEvaluatedCommands({ commands: rows })).result)
+      .toMatchObject({ _tag: 'Failure', failure: { code } });
+  };
+  await checkAppend(commands.slice(0, 65), 'service-evaluated-command-batch-too-large');
+  await checkAppend([commands[0]!, commands[2]!], 'service-execution-history-gap');
+  await checkAppend([
+    commands[0]!,
+    { ...commands[1]!, dispositionChainHash: '0'.repeat(64) },
+  ], 'service-evaluated-command-invalid');
   expect(archiveSends).not.toHaveBeenCalled();
-  expect(await runDurableObjectAlarm(history)).toBe(true);
-  await expect
-    .poll(() => releaseReply !== undefined && releaseArchive !== undefined)
-    .toBe(true);
-  expect(
-    await runInDurableObject(history, ({ archiveFanout, db, schema }) => ({
-      canSubscribe: 'subscribe' in archiveFanout,
-      archivedThrough: db.select().from(schema.archiveFanoutSubscribers).get()
-        ?.acknowledgedServiceIndex,
-    })),
-  ).toEqual({ canSubscribe: false, archivedThrough: 0 });
-  expect(
-    (await history.getEvaluatedCommand({ serviceIndex: 1 })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: commands[0],
-  });
-  const next = await history.appendEvaluatedCommands({
-    commands: commands.slice(10, 11),
-  });
-  expect(next.result._tag).toBe('Success');
-  expect(await runDurableObjectAlarm(history)).toBe(true);
-  await expect
-    .poll(agents)
-    .toMatchObject([
-      { agentName: 'projection-reader', acknowledgedServiceIndex: 11 },
-    ]);
-  expect(archiveSends).toHaveBeenCalledTimes(1);
-  expect(attempts).toHaveLength(1);
-  const fill = await history.appendEvaluatedCommands({
-    commands: commands.slice(11, 64),
-  });
-  expect(fill.result._tag).toBe('Success');
-  const overflow = { commands: commands.slice(64, 65) };
-  expect(
-    (await history.appendEvaluatedCommands(overflow)).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'service-version-archive-backlog-full' },
-  });
-  expect(
-    (await history.appendEvaluatedCommands({ commands: commands.slice(0, 1) }))
-      .result._tag,
-  ).toBe('Success');
-  expect(
-    await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.historyHead).all(),
-    ),
-  ).toMatchObject([{ serviceIndex: 64 }]);
-  blockArchive = false;
-  await runInDurableObject(
-    env.SERVICE_VERSION_ARCHIVE.getByName(
-      Effect.runSync(
-        serviceVersionArchiveNameUtils.makeName({
-          ...release,
-          firstServiceIndex: 1,
-        }),
-      ),
-    ),
-    () => releaseArchive?.(),
-  );
-  // The Archive must drain the suffix without another alarm while the Actor waits.
-  await expect
-    .poll(() =>
-      runInDurableObject(
-        history,
-        ({ db, schema }) =>
-          db.select().from(schema.archiveFanoutSubscribers).get()
-            ?.acknowledgedServiceIndex,
-      ),
-    )
-    .toBe(64);
-  expect(attempts.map(attempt => attempt.delivery.rows.length)).toEqual([10]);
-  expect((await projection(slow)).head).toMatchObject([{ serviceIndex: 10 }]);
-  expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
-  {
-    using fanout = await history.actorVersionRepoFanout;
-    expect(
-      (await fanout.subscribe({ ...actor, currentIndex: 10 })).result._tag,
-    ).toBe('Success');
+  const firstPage = history.appendEvaluatedCommands({ commands: commands.slice(0, 64) });
+  try {
+    await archiveStored.promise;
+    expect((await history.getEvaluatedCommandPage({ afterIndex: 0 })).result)
+      .toMatchObject({ success: { rows: [], lastIndex: 0 } });
+    expect((await history.getEvaluatedCommand({ serviceIndex: 64 })).result)
+      .toEqual({ _tag: 'Success', success: null });
+    expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
+    expect(await agents()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
+    expect(attempts).toEqual([]);
+  } finally {
+    await runInDurableObject(archiveFor(1), () => releaseArchive.resolve());
   }
-  expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 10 }]);
-  const retry = await history.appendEvaluatedCommands(overflow);
-  expect(retry.result._tag).toBe('Success');
+  expect((await firstPage).result._tag).toBe('Success');
+  const secondPage = { commands: commands.slice(64, 128) };
+  expect((await history.appendEvaluatedCommands(secondPage)).result).toMatchObject({ _tag: 'Failure' });
+  expect(lostArchiveReply).toBe(true);
+  expect(await routes()).toEqual([{ firstServiceIndex: 1 }]);
+  await evictDurableObject(history);
+  await evictDurableObject(archiveFor(1));
+  expect((await history.getEvaluatedCommandPage({ afterIndex: 63 })).result)
+    .toMatchObject({ success: { rows: [commands[63]], lastIndex: 64 } });
+  expect((await history.getInputCheckpoint({ serviceIndex: 65 })).result)
+    .toEqual({ _tag: 'Success', success: null });
+  expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe('Success');
+  expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe('Success');
+  expect(archiveSends).toHaveBeenCalledTimes(5);
+  await checkAppend([{ ...commands[64]!, payload: '{}' }, commands[128]!], 'service-evaluated-command-mismatch');
+  expect(archiveSends).toHaveBeenCalledTimes(5);
+  for (const [afterIndex, maxIndex, rows] of [
+    [64, 128, commands.slice(64, 65)],
+    [65, 67, commands.slice(65, 67)],
+    [65, 129, commands.slice(65, 128)],
+  ] as const) {
+    expect((await history.getEvaluatedCommandPage({ afterIndex, maxIndex })).result)
+      .toEqual({ _tag: 'Success', success: { rows, lastIndex: 128 } });
+  }
   await runDurableObjectAlarm(history);
-  await expect.poll(() => lostArchiveReplies).toBe(1);
-  const rollover = await history.appendEvaluatedCommands({
-    commands: commands.slice(65, 66),
-  });
-  expect(rollover.result._tag).toBe('Success');
-  vi.mocked(Date.now).mockRestore();
-  await runInDurableObject(slow, () => releaseReply?.());
-  await runInDurableObject(history, instance =>
-    config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
-  );
-  expect(
-    attempts.flatMap(attempt =>
-      attempt.delivery.rows.map(row => row.serviceIndex),
-    ),
-  ).toEqual(Array.from({ length: 66 }, (_, index) => index + 1));
-  expect(attempts[0]?.delivery.lastIndex).toBe(10);
-  expect(
-    attempts.slice(1).every(attempt => attempt.delivery.lastIndex === 66),
-  ).toBe(true);
-  expect(attempts.every(attempt => attempt.delivery.rows.length <= 64)).toBe(
-    true,
-  );
-  expect((await projection(slow)).head).toMatchObject([{ serviceIndex: 66 }]);
+  await expect.poll(agents).toMatchObject([{ acknowledgedServiceIndex: 128 }]);
+  await expect.poll(cursors).toMatchObject([{ acknowledgedServiceIndex: 128 }]);
   // This fanout scenario supplies evaluated commands directly. Its imported
-  // page must describe the same no-op prefix as those 66 publications.
+  // page must describe the same no-op prefix as those 128 publications.
   const checkpoint = {
-    caughtUpThrough: 66,
-    dispositionChainHash: commands[65]!.dispositionChainHash,
+    caughtUpThrough: 128,
+    dispositionChainHash: commands[127]!.dispositionChainHash,
   };
   const owner = env.SERVICE_VERSION_REPO.getByName(
     Effect.runSync(serviceVersionRepoNameUtils.makeName(release)),
@@ -697,7 +610,7 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
     if (props.actorName === 'auditor' && !appendedDuringEnrollment) {
       appendedDuringEnrollment = true;
       expect(
-        (await this.appendEvaluatedCommands({ commands: commands.slice(66) }))
+        (await this.appendEvaluatedCommands({ commands: commands.slice(128) }))
           .result._tag,
       ).toBe('Success');
     }
@@ -712,12 +625,12 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
     config.managedRuntime.runPromise(instance.actorVersionRepoFanout.drain()),
   );
   expect(appendedDuringEnrollment).toBe(true);
-  expect((await projection(late)).head).toMatchObject([{ serviceIndex: 67 }]);
+  expect((await projection(late)).head).toMatchObject([{ serviceIndex: 129 }]);
   expect(
     attempts
       .filter(attempt => attempt.actorName === 'auditor')
       .map(attempt => attempt.delivery),
-  ).toEqual([{ rows: commands.slice(66), lastIndex: 67 }]);
+  ).toEqual([{ rows: commands.slice(128), lastIndex: 129 }]);
   expect(
     (
       await history.enrollActorFromImportedCheckpoint({
@@ -729,12 +642,11 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
     ).result._tag,
   ).toBe('Success');
   expect(await cursors()).toMatchObject([
-    { actorName: 'auditor', acknowledgedServiceIndex: 67 },
-    { actorName: 'operator', acknowledgedServiceIndex: 67 },
+    { actorName: 'auditor', acknowledgedServiceIndex: 129 },
+    { actorName: 'operator', acknowledgedServiceIndex: 129 },
   ]);
   await evictDurableObject(history);
   await runDurableObjectAlarm(history);
-  await expect.poll(pending).toEqual([]);
   expect(
     await runInDurableObject(history, ({ db, schema }) =>
       db.select().from(schema.archives).all(),
@@ -749,13 +661,21 @@ it('recovers Archive delivery independently of a held Actor and catches up durin
   expect((await history.getInputCheckpoint()).result).toEqual({
     _tag: 'Success',
     success: {
-      serviceIndex: 67,
-      id: commands[66]!.id,
-      dispositionChainHash: commands[66]!.dispositionChainHash,
+      serviceIndex: 129,
+      id: commands[128]!.id,
+      dispositionChainHash: commands[128]!.dispositionChainHash,
     },
   });
   await runInDurableObject(history, async (instance, { storage }) => {
     await instance.onAlarm();
     expect(await storage.getAlarm()).toBeNull();
   });
+  await runInDurableObject(archiveFor(66), (_, { storage }) => {
+    storage.sql.exec('DELETE FROM commands WHERE serviceIndex = 66');
+  });
+  expect((await history.getEvaluatedCommand({ serviceIndex: 66 })).result)
+    .toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-version-archive-history-missing' },
+    });
 }, 20_000);

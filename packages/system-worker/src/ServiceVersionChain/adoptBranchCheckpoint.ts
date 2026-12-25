@@ -37,12 +37,6 @@ export function adoptBranchCheckpoint(
       })
       .where(eq(schema.historyHead.singletonId, 1))
       .run();
-    tx.update(schema.archiveFanoutSubscribers)
-      .set({
-        acknowledgedServiceIndex: caughtUpThrough,
-      })
-      .where(eq(schema.archiveFanoutSubscribers.singletonId, 1))
-      .run();
     tx.insert(schema.archives)
       .values({ firstServiceIndex: caughtUpThrough + 1 })
       .onConflictDoNothing()

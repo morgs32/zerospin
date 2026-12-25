@@ -1903,15 +1903,6 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
   await expect.poll(() => delivery.mock.calls.length).toBeGreaterThan(0);
   expect(delivery.mock.calls[0]![2].rows).toHaveLength(64);
   expect(await acknowledgedIndex()).toBe(0);
-  await expect
-    .poll(async () => {
-      const { result }: IRpcEnvelope<IRepoTableData> =
-        await history.getRepoTableRows({
-          tableName: 'archiveFanoutSubscribers',
-        });
-      return result;
-    })
-    .toMatchObject({ success: { rows: [{ acknowledgedServiceIndex: 64 }] } });
   const appended = await history.appendEvaluatedCommands({
     commands: rows.slice(64),
   });
