@@ -17,14 +17,14 @@ export const decodeSessionAccess = Effect.fn(
   aggregateId: string;
   subject: unknown;
 }) {
-  const { aggregateRelease: release, aggregateId } = props;
+  const { aggregateRelease: release, aggregateId, subject: input } = props;
   const subject = yield* Schema.decodeUnknownEffect(
     Schema.Struct({
       actorName: Schema.NonEmptyString,
       origin: Schema.Literals(['session', 'direct']),
       claims: Schema.Record(Schema.String, Schema.Unknown),
     }),
-  )(props.subject, { onExcessProperty: 'error' }).pipe(
+  )(input, { onExcessProperty: 'error' }).pipe(
     mapParseError({
       code: 'session-access-subject-invalid',
       prefix: 'Invalid Aggregate Actor access subject',

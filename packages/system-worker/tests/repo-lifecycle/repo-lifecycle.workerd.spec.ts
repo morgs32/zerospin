@@ -1923,8 +1923,9 @@ aggregateTest(
       origin: 'session' as const,
       claims,
     };
-    for (const [change, code] of [
+    const invalidSessions = [
       [
+        'zero Aggregate version',
         {
           aggregateSessionLock: {
             ...aggregateSessionLock,
@@ -1933,15 +1934,27 @@ aggregateTest(
         },
         'aggregate-session-lock-invalid',
       ],
-      [{ sessionName: 'writer' }, 'aggregate-session-lock-unsupported'],
-      [{ claims: invalid }, 'authorization-claims-invalid'],
-      [{ claims: { ...claims, expiresAt: 0 } }, 'session-access-expired'],
-    ] as const) {
+      [
+        'unknown Session',
+        { sessionName: 'writer' },
+        'aggregate-session-lock-unsupported',
+      ],
+      ['non-text user ID', { claims: invalid }, 'authorization-claims-invalid'],
+      [
+        'expired claims',
+        { claims: { ...claims, expiresAt: 0 } },
+        'session-access-expired',
+      ],
+    ] as const;
+    for (const [reason, change, code] of invalidSessions) {
       const { result } = await repo.authorizeAggregateSession({
         ...valid,
         ...change,
       });
-      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+      expect(result, reason).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
     }
     expect(
       (await repo.checkSessionAccess({ ...subject, claims: invalid })).result,
@@ -1994,30 +2007,55 @@ serviceTest(
       origin: 'session' as const,
       claims,
     };
-    for (const [change, code] of [
-      [{ actorName: '' }, 'session-access-subject-invalid'],
-      [{ claims: invalid }, 'authorization-claims-invalid'],
-    ] as const) {
+    const invalidSubjects = [
+      ['empty Actor name', { actorName: '' }, 'session-access-subject-invalid'],
+      [
+        'non-text department',
+        { claims: invalid },
+        'authorization-claims-invalid',
+      ],
+    ] as const;
+    for (const [reason, change, code] of invalidSubjects) {
       const { result } = await repo.checkSessionAccess({
         ...subject,
         ...change,
       });
-      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+      expect(result, reason).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
     }
-    for (const [change, code] of [
+    const invalidSessions = [
       [
+        'zero Service version',
         { serviceSessionLock: { ...serviceSessionLock, serviceVersion: 0 } },
         'service-session-lock-invalid',
       ],
-      [{ sessionName: 'writer' }, 'service-session-lock-unsupported'],
-      [{ claims: invalid }, 'authorization-claims-invalid'],
-      [{ claims: { ...claims, expiresAt: 0 } }, 'session-access-expired'],
-    ] as const) {
+      [
+        'unknown Session',
+        { sessionName: 'writer' },
+        'service-session-lock-unsupported',
+      ],
+      [
+        'non-text department',
+        { claims: invalid },
+        'authorization-claims-invalid',
+      ],
+      [
+        'expired claims',
+        { claims: { ...claims, expiresAt: 0 } },
+        'session-access-expired',
+      ],
+    ] as const;
+    for (const [reason, change, code] of invalidSessions) {
       const { result } = await repo.authorizeServiceSession({
         ...valid,
         ...change,
       });
-      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+      expect(result, reason).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
     }
     expect(await runInDurableObject(repo, readColdStorage)).toEqual(
       emptyStorage,
