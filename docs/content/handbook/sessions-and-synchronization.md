@@ -144,6 +144,19 @@ journal intact. Installing A replays B over the shared draft. When B's own
 allocation arrives, the shared prediction takes over. The subject stays
 visible once throughout. ServiceNode follows the same rule.
 
+Suppose the folder belongs to someone else. Only the Aggregate Actor's
+selection can check that private relationship. The Session runs the contract
+guard, shared program and ordinary model constraints on its selected rows.
+It preserves the original input before the program runs. Prediction and
+replay skip selection queries, Actor guards, extensions and outgoing work.
+
+When AggregateNode installs A's failed outcome, the draft disappears. B's
+guard now finds no draft, so B has no visible effect. Its input and position
+stay intact. If the draft becomes visible again, replay can apply B until its
+own outcome arrives. Likewise, a repository transferred by a Service
+extension stays visible to its previous owner until ServiceNode installs the
+deletion from the committed projection.
+
 While offline, a connected Node shares retained predictions with live tabs.
 A tab reopening before owner execution sees those edits in its initial
 snapshot. The Node rebuilds them from the retained originals if it restarts.

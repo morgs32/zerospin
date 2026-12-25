@@ -919,7 +919,8 @@ describe('Aggregate Session staging', () => {
         stop();
         const payload = { label: 'untitled', token: 'value!' };
         expect(observations).toEqual([
-          { ...expectedGuardRead, payload, encodes: 1, decodes: 1 },
+          // JSON input validation and journal encoding both precede the guard.
+          { ...expectedGuardRead, payload, encodes: 2, decodes: 1 },
         ]);
         expect(staged).toMatchObject({ sessionIndex: lastIndex, payload });
         const rows = db.select().from(commands).all();

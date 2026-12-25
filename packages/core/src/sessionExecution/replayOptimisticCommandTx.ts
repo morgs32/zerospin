@@ -1,12 +1,10 @@
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
-import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import { mapValues } from 'es-toolkit';
 
-import { encodeFailure } from '../contracts/failureCodec.ts';
-import { modelOperationConflictCodes } from '../contracts/modelOperationConflictCodes.ts';
+import { encodeCommandRefusal } from '../contracts/failureCodec.ts';
 import { encodeContractResult } from '../contracts/resultCodec.ts';
 import type { IContractOutput, IContractRelease } from '../contracts/types.ts';
 import { rowChanges, type IRowChange } from '../drizzle/rowChanges.ts';
@@ -37,19 +35,7 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
       tx,
       program: ({ tx }) =>
         Effect.gen(function* () {
-          const made = yield* evaluate(tx).pipe(
-            Effect.catch(failure =>
-              encodeFailure(contract, failure).pipe(
-                Effect.flatMap(retained =>
-                  Effect.fail(
-                    retained.scope !== undefined
-                      ? makeZerospinError('pending-command-business-failure')
-                      : makeZerospinError(retained),
-                  ),
-                ),
-              ),
-            ),
-          );
+          const made = yield* evaluate(tx);
           yield* encodeContractResult(contract, made.result);
           const inverses = yield* applyOptimisticOperationsTx({
             tx,
@@ -69,26 +55,11 @@ export const replayOptimisticCommandTx = Effect.fn('replayOptimisticCommandTx')(
         }).pipe(Effect.scoped),
     }).pipe(Effect.exit);
     if (Exit.isSuccess(replayed)) return replayed.value;
-    const reason = replayed.cause.reasons[0];
-    if (
-      replayed.cause.reasons.length !== 1 ||
-      reason === undefined ||
-      !Cause.isFailReason(reason)
-    ) {
-      return yield* Effect.failCause(replayed.cause);
-    }
-    const failure = reason.error;
-    if (
-      isZerospinError(failure) &&
-      [
-        'pending-command-business-failure',
-        ...modelOperationConflictCodes,
-        'service-resource-deleted',
-      ].includes(failure.code)
-    ) {
-      return null;
-    }
-    return yield* Effect.fail(failure);
+
+    // Only a single declared refusal or model conflict can hide a prediction.
+    // An accompanying defect must abort installation with the complete cause.
+    yield* encodeCommandRefusal({ contract, cause: replayed.cause });
+    return null;
   },
 );
 

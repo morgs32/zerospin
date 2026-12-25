@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect';
 
+import { encodeCommand } from '../contracts/encodeCommand.ts';
 import { evaluatePreparedContract } from '../contracts/make/constructContractRelease.ts';
 import { makeContractReadDb } from '../contracts/make/makeContractReadDb.ts';
 import { encodeContractResult } from '../contracts/resultCodec.ts';
@@ -12,7 +13,6 @@ import { dutils } from '../utils/dutils.ts';
 import { getAggregateSessionModels } from './executionDefinition.ts';
 import type { IInitializedAggregateSession } from './makeInitializedAggregateSession.ts';
 import { prepareAggregateSessionCommand } from './prepareAggregateSessionCommand.ts';
-import { makeAggregateSessionSubmission } from './stageCommand/makeAggregateSessionSubmission.ts';
 
 /** Prepare, evaluate, validate results and rehearse mutations under one synchronous savepoint. */
 export const evaluateAggregateSessionCommandTx = Effect.fn(
@@ -39,21 +39,11 @@ export const evaluateAggregateSessionCommandTx = Effect.fn(
           payload,
         });
         const { sessionDefinition } = initialized;
-        const command = yield* makeAggregateSessionSubmission<
-          IAggregateContractRelease,
-          IAggregateContractRelease['version']
-        >({
-          aggregateId: initialized.aggregateId,
-          aggregateName: sessionDefinition.aggregateName,
-          aggregateVersion: sessionDefinition.aggregateVersion,
-          actorName: sessionDefinition.actorName,
-          actorVersion: sessionDefinition.actorVersion,
-          claims: initialized.encodedClaims,
+        // The decoded payload can contain mutable values such as a URL.
+        // Preserve the wire input before giving it to the guard and program.
+        const encodedInput = yield* encodeCommand({
           contract,
-          sessionName: sessionDefinition.sessionName,
-          sessionId: initialized.sessionId,
-          validatedPayload: invocation.payload,
-          version: contract.version,
+          command: invocation.command,
         });
         const madeOperations = yield* evaluatePreparedContract(
           invocation,
@@ -76,7 +66,7 @@ export const evaluateAggregateSessionCommandTx = Effect.fn(
 
         return {
           contract,
-          command,
+          encodedInput,
           madeOperations,
           encodedResult,
           inverseOperations,

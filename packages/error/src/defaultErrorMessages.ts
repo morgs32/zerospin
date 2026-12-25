@@ -687,10 +687,6 @@ export const defaultErrorMessages = new Map<string, string>([
     'The pending command belongs to a different actor name or version.',
   ],
   [
-    'pending-command-business-failure',
-    'The pending command was refused by its declared business rules during replay.',
-  ],
-  [
     'pending-command-contract-missing',
     'The contract required to replay the pending command is unavailable.',
   ],

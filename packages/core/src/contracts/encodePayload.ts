@@ -4,12 +4,13 @@ import {
   type IZerospinError,
 } from '@zerospin/error';
 /* oxlint-disable typescript/no-explicit-any -- Erased contract payloads retain the existing runtime-validation boundary. */
-import { makeEffectSchema, type IShape } from '@zerospin/shapes';
+import type { IShape } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type { IInferCommandPayload } from '../models/types.ts';
 
+import { makeCommandPayloadCodec } from './makeCommandPayloadCodec.ts';
 import type { IContractRelease } from './types.ts';
 
 export function encodePayload<
@@ -33,8 +34,7 @@ export function encodePayload<
 > {
   return Effect.fn('contracts.encodePayload')(function* () {
     const { commandName, version } = contract;
-    const payloadSchema = makeEffectSchema(contract.payload);
-    const payloadJsonSchema = Schema.fromJsonString(payloadSchema);
+    const payloadJsonSchema = makeCommandPayloadCodec(contract.payload);
     const { payload, version: sourceVersion } = props;
     if (sourceVersion !== version) {
       const parent = contract.previous;

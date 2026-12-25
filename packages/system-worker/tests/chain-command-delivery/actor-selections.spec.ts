@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
+import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
@@ -14,6 +15,7 @@ import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll } from 'vitest';
 
+import { openMemory } from '../../../../tests/support/openTestDb.ts';
 import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggregateProjectionDbConfig.ts';
 import { applyEvaluatedCommandsTx as projectAggregate } from '../../src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
@@ -24,6 +26,7 @@ import { serviceProjectionDbConfig } from '../../src/serviceProjection/servicePr
 import { accountV1 as account } from './actor-selections/accountV1.ts';
 import { hostingV1 as hosting } from './actor-selections/hostingV1.ts';
 import { organizationV1 } from './actor-selections/organizationV1.ts';
+import { repositorySession } from './actor-selections/repositorySession.ts';
 import { repositoryV1 } from './actor-selections/repositoryV1.ts';
 
 const aggregateModels: IAnyModels = account.models;
@@ -363,6 +366,75 @@ describe('Actor selections during command execution', () => {
     },
   ] as const;
   const permitted = { userId: 'alice', payload: allowed, failure: null };
+  const transferDelta = {
+    deleted: [{ modelName: 'repository', id: 'rep_one' }],
+    upserted: [],
+  };
+  /*
+   * 1. Predict the shared rename without the private organizations.
+   * 2. Replay over a refresh, then install the committed transfer.
+   */
+  it.effect(
+    'ServiceNode keeps the repository visible until the extension move is committed',
+    () =>
+      Effect.gen(function* () {
+        const context = yield* Effect.context<never>();
+        const view = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            makeServiceNodeOptimisticView({
+              sessionDefinition: repositorySession,
+              openMemory,
+              runSync: Effect.runSyncWith(context),
+            }),
+          ),
+          view => Effect.sync(() => view.close()),
+        );
+        const repository = {
+          modelName: 'repository',
+          version: 1,
+          id: 'rep_one',
+          ownerId: 'org_source',
+          name: 'first',
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        };
+        // 1 — Only the shared rename is predictable.
+        view.rebuild([repository], []);
+        view.append({
+          kind: 'actor',
+          actorName: 'member',
+          actorVersion: 1,
+          serviceName: 'hosting',
+          commandName: 'transfer',
+          contractVersion: 1,
+          claims: { identity: { userId: 'alice' }, claims: {} },
+          payload: JSON.stringify(allowed),
+          sessionName: 'repositories',
+          sessionId: 'sesn_member',
+          sessionIndex: 1,
+          id: null,
+          nodeId: 'node_one',
+          nodeIndex: 1,
+          pushIndex: 1,
+          stagingOutcome: {
+            result: ['id', 'name'],
+            completedAt: new Date(1).toISOString(),
+          },
+        });
+        const predicted = [
+          { ...repository, name: 'edited', updatedAt: new Date(1) },
+        ];
+        expect(view.snapshot()).toEqual(predicted);
+        // 2 — The repository leaves the selection with the committed move.
+        view.reconcile([{ upserted: [repository], deleted: [] }], new Set());
+        expect(view.snapshot()).toEqual(predicted);
+        expect(view.reconcile([transferDelta], new Set([1]))).toEqual(
+          transferDelta,
+        );
+        expect(view.snapshot()).toEqual([]);
+      }).pipe(Effect.provide(runtime)),
+  );
+
   it.effect.each(denials)(
     'Aggregate rejects $reason, then commits a transfer that removes the repository from the projection',
     denied =>
@@ -445,10 +517,7 @@ describe('Actor selections during command execution', () => {
           yield* aggregateProjectionDbConfig.tables.exposedCommandOutbox.decodeRow(
             publication!,
           );
-        expect(delta).toEqual({
-          deleted: [{ modelName: 'repository', id: 'rep_one' }],
-          upserted: [],
-        });
+        expect(delta).toEqual(transferDelta);
       }).pipe(Effect.provide(runtime)),
   );
 
@@ -534,10 +603,7 @@ describe('Actor selections during command execution', () => {
           yield* serviceProjectionDbConfig.tables.exposedCommandOutbox.decodeRow(
             publication!,
           );
-        expect(delta).toEqual({
-          deleted: [{ modelName: 'repository', id: 'rep_one' }],
-          upserted: [],
-        });
+        expect(delta).toEqual(transferDelta);
       }).pipe(Effect.provide(runtime)),
   );
 });

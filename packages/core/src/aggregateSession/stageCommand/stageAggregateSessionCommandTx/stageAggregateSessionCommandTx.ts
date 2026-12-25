@@ -4,15 +4,15 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 
 import type { IAggregateNodeCommand } from '../../../AggregateNode/types.ts';
-import { encodeCommand } from '../../../contracts/encodeCommand.ts';
+import { decodeAndAdaptPayload } from '../../../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import { StagingOutcomeSchema } from '../../../contracts/StagingOutcomeSchema.ts';
 import type {
   IAggregateContractRelease,
+  IAggregateSessionSubmission,
   IContractFailure,
   IInferAggregateSessionSubmissionInput,
   IInferContractExecutionRequirements,
   IInferContractResult,
-  IAggregateSessionSubmission,
 } from '../../../contracts/types.ts';
 import { makeTx } from '../../../drizzle/make/makeTx.ts';
 import type { IDb, ITx } from '../../../drizzle/types.ts';
@@ -57,7 +57,7 @@ export function stageAggregateSessionCommandTx(db: IDb, props: IProps) {
     // 1 — A refusal rolls back any speculative operations before allocating an index.
     const {
       contract,
-      command,
+      encodedInput,
       madeOperations,
       encodedResult,
       inverseOperations,
@@ -66,7 +66,6 @@ export function stageAggregateSessionCommandTx(db: IDb, props: IProps) {
 
     // 2 — The session owns this position. Node retention and Chain admission come later.
     const sessionIndex = yield* allocateAggregateSessionIndexTx(tx);
-    const encodedInput = yield* encodeCommand({ contract, command });
     const encodedCommand = {
       ...encodedInput,
       sessionIndex,
@@ -110,7 +109,10 @@ export function stageAggregateSessionCommandTx(db: IDb, props: IProps) {
     return {
       encodedOriginal,
       submission: {
-        ...command,
+        ...encodedInput,
+        payload: yield* decodeAndAdaptPayload(contract, {
+          command: encodedInput,
+        }),
         sessionIndex,
         stagingOutcome: {
           ...encodedCommand.stagingOutcome,
