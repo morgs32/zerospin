@@ -1,5 +1,5 @@
 {
-  "name": "zerospin-swift",
+  "name": "@zerospin/swift",
   "private": true,
   "scripts": {
     "build": "swift build"

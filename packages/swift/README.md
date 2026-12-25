@@ -40,7 +40,7 @@ into the generated `Resources/host.bundle.js` resource. JavaScriptExecutor loads
 single compiled bootstrap before the application entry; no second authored resource
 or module loader is retained.
 
-Run `pnpm nx run zerospin-swift:build` for the actual Swift compiler; its Nx dependency
+Run `pnpm nx run @zerospin/swift:build` for the actual Swift compiler; its Nx dependency
 first runs `@zerospin/native:build` to generate the bootstrap resource. Persistent reopen,
 concurrent directory ownership and foreground/background shutdown timing need a
 running application; compilation alone supplies no evidence for those cases.

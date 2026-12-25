@@ -76,7 +76,7 @@ jobs:
         run: nx run-many -t ts --all --exclude=zerospin --nxBail
 
       - name: Build libraries and applications
-        run: nx run-many -t lib build --all --exclude=zerospin,zerospin-swift
+        run: nx run-many -t lib build --all --exclude=zerospin,@zerospin/swift
 
       - name: Typecheck tests
         env:
@@ -191,7 +191,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build Swift and package List System for iOS
         run: |
-          pnpm exec nx run-many -p zerospin-swift @zerospin/list-system-example -t build package:ios
+          pnpm exec nx run-many -p @zerospin/swift @zerospin/list-system-example -t build package:ios
           unzip -t examples/list-system/dist/zerospin-system.zip
 
       - name: Build Zerospin for iOS Simulator
