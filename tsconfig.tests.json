@@ -30,7 +30,7 @@
     "examples/tic-tac-toe/tests/**/*.ts",
     "examples/username/tests/**/*.ts",
     "packages/core/tests/**/*.ts",
-    "packages/error/tests/**/*.ts",
+    "examples/error-contracts/tests/**/*.ts",
     "packages/browser/tests/**/*.ts",
     "packages/native/tests/**/*.ts",
     "packages/media-library/tests/**/*.ts",

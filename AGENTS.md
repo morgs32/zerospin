@@ -109,6 +109,11 @@ See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-mo
 - Read directly from the database. Use `makeTx` for writes that must commit together and `withSavepoint` for partial rollback. Keep network work outside synchronous transactions. Append immutable migrations with their expected source tables. Preserve the [activation and recovery order](docs/content/handbook/system-runtime.md).
 - Arm recovery through `repoAlarms.commitWithRecovery` before producing durable work. Attach drains to the Repo's recovery registry and Agent deadlines to its wake registry. A retry must keep the exact unacknowledged work. Keep cooldowns in memory and derive remaining work from stored progress.
 
+## Test ownership
+
+- Keep Storybook stories outside `examples/` visual. Use props or fixtures for preview states and keep ordinary manual interaction. Interaction tests belong only in Zerospin examples.
+- Put new or relocated framework runtime, browser and compiler cases in the runnable example that owns the scenario. Keep app-specific assertions with the app and the public SDK harness in its package.
+
 ## Existing local development URLs
 
 Use only this repository's existing, configured Portless `.localhost` URLs and

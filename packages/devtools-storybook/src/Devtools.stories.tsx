@@ -5,10 +5,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { devtoolsStore } from '@zerospin/devtools/store';
 import type { IZerospinDevtoolsTheme } from '@zerospin/devtools/types';
 import { ZerospinDevtools } from '@zerospin/devtools/ZerospinDevtools';
-import { zerospinDevtoolsController } from '@zerospin/devtools/zerospinDevtoolsController';
 import { useStandaloneAggregateSession } from '@zerospin/react';
 import { stageAggregateSessionCommand } from '@zerospin/sdk/browser';
-import { expect, userEvent, within } from 'storybook/test';
 
 // oxlint-disable-next-line import/default -- Vite exports the bundled SharedWorker URL for this query.
 import sharedWorkerUrl from './list.worker?sharedworker&url';
@@ -89,17 +87,11 @@ export default meta;
 
 export const PopulatedDatabase: StoryObj<typeof meta> = {
   name: 'Populated Database',
-  play: async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await zerospinDevtoolsController.open();
-    const database = await page.findByRole(
-      'link',
-      { name: 'Database' },
-      { timeout: 15_000 },
-    );
-    await userEvent.click(database);
-    await expect(
-      await page.findByRole('cell', { name: 'Peaches' }),
-    ).toBeVisible();
+  parameters: {
+    docs: {
+      description: {
+        story: 'Open Database to browse the seeded grocery list.',
+      },
+    },
   },
 };
