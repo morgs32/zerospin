@@ -57,7 +57,9 @@ dispatch. A repeated covered index returns the committed cursor.
 The pinned AggregateVersionRepo or ServiceVersionRepo starts the invocation at each new `enqueueIndex`. Its alarm skips a
 request already running in that activation. After a restart it repeats an
 unfinished request with the frozen payload, rebuilds a continuation from a
-recorded response, or resends the exact stored command. An exact resend returns
+recorded response, or resends the exact stored command. `AggregateVersionRepo`
+supplies the same owning `aggregateId` from its pinned address on every provider
+call. Service requests and continuation mappers do not receive that field. An exact resend returns
 the original Chain index. A content conflict stops that delivery, surfaces to
 the waiting caller, and leaves other invocations free to finish.
 

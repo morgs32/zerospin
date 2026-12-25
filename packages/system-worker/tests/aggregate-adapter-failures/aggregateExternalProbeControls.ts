@@ -4,17 +4,21 @@ import * as Effect from 'effect/Effect';
 const attemptsPrefix = 'aggregate-external-attempt/';
 
 export async function readAggregateExternalAttempts() {
-  return (await env.BUCKET.list({ prefix: attemptsPrefix })).objects;
+  const { objects } = await env.BUCKET.list({ prefix: attemptsPrefix });
+  return Promise.all(
+    objects.map(async ({ key }) => (await env.BUCKET.get(key))?.json()),
+  );
 }
 
 export const requestAggregateExternalProbe = (
   contractVersion: number,
+  aggregateId: string,
   payload: { reservationId: `rsv_${string}` },
 ) =>
   Effect.promise(async () => {
     await env.BUCKET.put(
       attemptsPrefix + crypto.randomUUID(),
-      JSON.stringify(payload),
+      JSON.stringify({ aggregateId, payload }),
     );
     return contractVersion === 1
       ? null

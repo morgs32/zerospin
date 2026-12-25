@@ -9,10 +9,10 @@ import { retryAggregateProbeV1 } from './retryAggregateProbeV1.ts';
 
 export const probeAggregateReservationWorkV1 = makeExternalContract({
   definition: probeAggregateReservationWorkDefinitionV1,
-  request: ({ payload }) =>
+  request: ({ aggregateId, payload }) =>
     payload.reservationId === 'rsv_unavailable'
       ? Effect.fail(makeZerospinError('aggregate-probe-unavailable'))
-      : requestAggregateExternalProbe(1, payload),
+      : requestAggregateExternalProbe(1, aggregateId, payload),
   onSuccess: {
     contract: recordAggregateProbeV1,
     payload: ({ payload }) => {

@@ -28,9 +28,17 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
     ).pipe(
       Effect.mapError(() => makeZerospinError('external-payload-invalid')),
     );
+    const address =
+      work.store.kind === 'aggregate'
+        ? {
+            aggregateName: work.store.release.name,
+            aggregateId: work.store.aggregateId,
+          }
+        : { serviceName: work.store.release.name };
     const externalOutcome = yield* provideReleaseLayer(
       work.store.release,
       executeExternalRequest({
+        address,
         external: work.contract.external,
         payload,
         readServiceApi: props.readServiceApi,
@@ -48,14 +56,7 @@ export const runHarnessExternal = Effect.fn('systemHarness.runExternal')(
       origin: 'external',
       branch: externalOutcome._tag === 'Success' ? 'onSuccess' : 'onFailure',
       externalOrigin: work.externalOrigin,
-      id: executor.assignCommandId(
-        work.store.kind === 'aggregate'
-          ? {
-              aggregateName: work.store.release.name,
-              aggregateId: work.store.aggregateId,
-            }
-          : { serviceName: work.store.release.name },
-      ),
+      id: executor.assignCommandId(address),
     });
   },
 );

@@ -79,7 +79,10 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    initiating program and record payload alone. Keep the pure definition in a
    provider-free module. The backend consumes it with
    `makeExternalContract({ definition, request, onSuccess, onFailure })` for
-   either owner. Give each branch `{ contract, payload }` and register
+   either owner. An Aggregate `request` receives `{ aggregateId, payload, serviceApis }`
+   from the pinned AggregateVersionRepo. Use `aggregateId` from this context, not
+   from the recorded payload. A Service `request` receives `{ payload, serviceApis }`.
+   Give each branch `{ contract, payload }` and register
    the exact claims-free ordinary contract in the emitting release's
    `contracts` inventory. Keep the provider implementation in backend files.
 5. Return the continuation payload synchronously. Identical frozen input and

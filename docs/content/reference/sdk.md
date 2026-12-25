@@ -160,6 +160,11 @@ unless the inherited program already returns a value the new codec accepts.
 The factories reject authored `claims`,
 `payload`, `up` and `down`. See [Agent-only contracts](/handbook/contracts-and-operations#agent-only-contracts).
 
+An Aggregate external `request` receives `{ aggregateId, payload, serviceApis }`.
+`aggregateId` is the owning instance's address, supplied by the pinned
+`AggregateVersionRepo`, not part of the recorded operation payload. A Service
+external `request` receives `{ payload, serviceApis }`.
+
 An external request can read a Service release's declared API methods. Bind
 `serviceApis: { users: { release: usersV1, methods: ['findUsername'] } }`
 on the external implementation, then call

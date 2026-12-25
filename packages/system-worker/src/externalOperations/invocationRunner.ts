@@ -37,6 +37,9 @@ const invocationFields = invocationTable.codec.fields;
 type IAssignment = typeof invocationFields.assignment.Type;
 type ISubmission = NonNullable<typeof invocationFields.submission.Type>;
 type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
+type IDestination =
+  | { serviceName: string; serviceVersion: number }
+  | { aggregateName: string; aggregateVersion: number; aggregateId: string };
 
 const PendingInvocationSteps = Schema.Array(
   Schema.Struct({
@@ -110,6 +113,7 @@ const enqueueInvocationTx = makeTx('VersionRepo.enqueueInvocation')(function* (
 const requestInvocation = Effect.fn('VersionRepo.requestInvocation')(function* (
   release: IRelease,
   assignment: IAssignment,
+  destination: IDestination,
 ) {
   const contract = yield* resolveWorkContract(release, assignment);
   if (!contract.external) {
@@ -123,6 +127,7 @@ const requestInvocation = Effect.fn('VersionRepo.requestInvocation')(function* (
   return yield* provideReleaseLayer(
     release,
     executeExternalRequest({
+      address: destination,
       external: contract.external,
       payload,
       readServiceApi: readExternalServiceApi(assignment.externalContractName),
@@ -146,9 +151,7 @@ export function makeInvocationRunner<
   acknowledgementSchema(
     submission: SUBMISSION,
   ): Schema.Codec<ACKNOWLEDGEMENT, ACKNOWLEDGEMENT>;
-  destination:
-    | { serviceName: string; serviceVersion: number }
-    | { aggregateName: string; aggregateVersion: number; aggregateId: string };
+  destination: IDestination;
   admit(
     submission: SUBMISSION,
   ): Promise<IRpcEnvelope<NoInfer<ACKNOWLEDGEMENT>, IZerospinErrorJson>>;
@@ -209,7 +212,7 @@ export function makeInvocationRunner<
       // the frozen payload, including after eviction.
       if (row.externalOutcome === null) {
         externalOutcome = await runWorkerPromise(
-          requestInvocation(release, work),
+          requestInvocation(release, work, destination),
         );
         db.update(invocationDbConfig.schema.externalInvocations)
           .set({

@@ -6,6 +6,7 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { vi } from 'vitest';
 
 import { domainsV1 } from './fixtures/service-api-dependencies/domainsV1.ts';
 import { domainsWithMissingMethodV1 } from './fixtures/service-api-dependencies/domainsWithMissingMethodV1.ts';
@@ -39,8 +40,10 @@ describe('Service API dependencies', () => {
 
   it.effect('calls the selected method on the original release', () =>
     Effect.gen(function* () {
+      const request = vi.fn(lookupUsernameV1.external.request);
       const observation = yield* executeExternalRequest({
-        external: lookupUsernameV1.external,
+        address: { serviceName: domainsV1.name },
+        external: { ...lookupUsernameV1.external, request },
         payload: {},
         readServiceApi: (alias, release, name, input) => {
           expect(release).toBe(usersV1);
@@ -56,6 +59,10 @@ describe('Service API dependencies', () => {
         },
       });
       expect(observation).toMatchObject({ _tag: 'Success', success: 'morgan' });
+      expect(request).toHaveBeenCalledExactlyOnceWith({
+        payload: {},
+        serviceApis: { directory: { findUsername: expect.any(Function) } },
+      });
     }),
   );
 

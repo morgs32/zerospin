@@ -211,9 +211,10 @@ consumes that same definition and supplies the provider request and two branches
 Both branches use the same [ordinary continuation](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/contracts/applyComputerMoveV1.ts).
 Each branch maps its response or failure to the continuation payload synchronously.
 The owner release resolves exact definition identity before preparing work.
-The recording accepts payload alone; aggregate identity and release come from
-originating execution. Completed games record no O request. An escaping failure
-rolls back the entire source transaction.
+The recording accepts payload alone. In the backend `request`, use the
+top-level `aggregateId` for the owning Aggregate instance instead of copying
+that address into the payload. Completed games record no O request. An escaping
+failure rolls back the entire source transaction.
 
 ## Provide the external dependency
 
@@ -224,7 +225,7 @@ import { Context, Effect, Layer } from 'effect';
 
 export class ChooseComputerMove extends Context.Service<
   ChooseComputerMove,
-  (board: string) => Effect.Effect<number>
+  (board: string, aggregateId: string) => Effect.Effect<number>
 >()('ChooseComputerMove') {}
 
 export const deterministicComputerMove = Layer.succeed(

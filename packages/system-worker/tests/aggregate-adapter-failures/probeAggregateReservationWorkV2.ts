@@ -7,7 +7,8 @@ import { recordVersionedAggregateProbeV1 } from './recordVersionedAggregateProbe
 
 export const probeAggregateReservationWorkV2 = makeExternalContract({
   definition: probeAggregateReservationWorkDefinitionV2,
-  request: ({ payload }) => requestAggregateExternalProbe(2, payload),
+  request: ({ aggregateId, payload }) =>
+    requestAggregateExternalProbe(2, aggregateId, payload),
   onSuccess: {
     contract: recordVersionedAggregateProbeV1,
     payload: ({ payload, response }) => {

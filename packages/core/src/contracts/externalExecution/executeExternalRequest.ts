@@ -16,19 +16,25 @@ import { encodeExternalResponse } from './encodeExternalResponse.ts';
 export const executeExternalRequest = Effect.fn('executeExternalRequest')(
   function* <SERVICES>(props: {
     external: IExternalContractDefinition<SERVICES>;
+    address: { aggregateId: string } | { serviceName: string };
     payload: unknown;
     readServiceApi: IServiceApiRead;
   }) {
-    const { external, payload } = props;
-    const request = yield* Effect.suspend(() =>
-      external.request({
+    const { address, external, payload } = props;
+    const request = yield* Effect.suspend(() => {
+      const input = {
         payload,
         serviceApis: bindServiceApiReads(
           external.serviceApis ?? {},
           props.readServiceApi,
         ),
-      }),
-    ).pipe(
+      };
+      const requestInput =
+        'aggregateId' in address
+          ? { ...input, aggregateId: address.aggregateId }
+          : input;
+      return external.request(requestInput);
+    }).pipe(
       Effect.flatMap(response =>
         encodeExternalResponse(external.response, response),
       ),
