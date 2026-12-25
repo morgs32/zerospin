@@ -1,4 +1,3 @@
-import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
@@ -79,18 +78,22 @@ import * as Semaphore from 'effect/Semaphore';
 
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
+import { runSessionRead } from '../runSessionRead.js';
 
-import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
+import {
+  authorizeAggregateSession,
+  decodeAggregateSession,
+} from './authorizeAggregateSession/authorizeAggregateSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import {
   checkSessionAccess,
+  decodeSessionAccess,
   prepareSessionAccess,
 } from './checkSessionAccess/checkSessionAccess.js';
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
-import { makeSessionAccessCheck } from './makeSessionAccessCheck.js';
 import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
@@ -238,12 +241,6 @@ export class AggregateVersionRepo
       ),
     );
   }
-
-  readonly #checkSessionAccess = makeSessionAccessCheck({
-    db: this.db,
-    aggregateRelease: this.#getRelease(),
-    aggregateId: this.key.aggregateId,
-  });
 
   readonly #execution = Effect.runSync(Semaphore.make(1));
   readonly #aggregateVersionChainOutbox: IWorkerOutboxQueue<
@@ -610,66 +607,37 @@ export class AggregateVersionRepo
   /** Pull one fixed finalized prefix before evaluating access, without forcing pending originals. */
   async checkSessionAccess(
     props: Parameters<IAggregateVersionRepo['checkSessionAccess']>[0],
-  ) {
-    const subject = Schema.decodeUnknownResult(
-      Schema.Struct({
-        actorName: Schema.NonEmptyString,
-        origin: Schema.Literals(['session', 'direct']),
-        claims: Schema.Record(Schema.String, Schema.Unknown),
+  ): ReturnType<IAggregateVersionRepo['checkSessionAccess']> {
+    return runSessionRead({
+      method: 'checkSessionAccess',
+      activate: this.activate,
+      pinnedReads: this.#pinnedReads,
+      decode: decodeSessionAccess({
+        aggregateRelease: this.#getRelease(),
+        aggregateId: this.key.aggregateId,
+        subject: props,
       }),
-    )(props, { onExcessProperty: 'error' });
-    if (subject._tag === 'Failure') {
-      return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        Effect.fail(subject.failure).pipe(
-          mapParseError({
-            code: 'session-access-subject-invalid',
-            prefix: 'Invalid Aggregate Actor access subject',
-          }),
-          makeWorkerRpcEnvelope,
-        ),
-      );
-    }
-    await this.activate();
-    return this.#pinnedReads.run('checkSessionAccess', () =>
-      authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        makeWorkerRpcEnvelope(
-          checkSessionAccess({
-            repo: this,
-            key: this.key,
-            db: this.db,
-            subject: subject.success,
-            evaluate: this.#checkSessionAccess,
-          }),
-        ),
-      ),
-    );
+      read: subject =>
+        checkSessionAccess({ repo: this, key: this.key, db: this.db, subject }),
+    });
   }
 
-  /** Run the Actor authorizer with verified claims before checking current access. */
-  async authorizeAggregateSession(props: {
-    sessionName: string;
-    claims: Readonly<Record<string, unknown>>;
-    aggregateSessionLock: IAggregateSessionLock;
-  }): Promise<
-    IRpcEnvelope<
-      Effect.Success<ReturnType<typeof authorizeAggregateSession>>,
-      IZerospinErrorJson
-    >
-  > {
-    await this.activate();
-    const { sessionName, claims, aggregateSessionLock } = props;
-    const prepare = prepareSessionAccess({ repo: this, key: this.key });
-    return this.#pinnedReads.run('authorizeAggregateSession', () =>
-      authoredReleaseRepoRuntime.managedRuntime.runPromise(
-        prepare.pipe(
+  async authorizeAggregateSession(
+    props: Parameters<IAggregateVersionRepo['authorizeAggregateSession']>[0],
+  ): ReturnType<IAggregateVersionRepo['authorizeAggregateSession']> {
+    return runSessionRead({
+      method: 'authorizeAggregateSession',
+      activate: this.activate,
+      pinnedReads: this.#pinnedReads,
+      decode: decodeAggregateSession({ ...this.key, request: props }),
+      read: session =>
+        prepareSessionAccess({ repo: this, key: this.key }).pipe(
           Effect.andThen(
             authorizeAggregateSession({
+              session,
               executeSystemAggregateCommand,
-              sessionName,
-              claims,
-              aggregateSessionLock,
               db: this.db,
-              ...this.key,
+              systemId: this.key.systemId,
             }),
           ),
           Effect.provideService(AggregateVersionChains, {
@@ -681,9 +649,7 @@ export class AggregateVersionRepo
           Effect.provideService(AggregateVersionRepos, {
             getRepo: getAggregateVersionRepo,
           }),
-          effect => makeWorkerRpcEnvelope(effect),
         ),
-      ),
-    );
+    });
   }
 }

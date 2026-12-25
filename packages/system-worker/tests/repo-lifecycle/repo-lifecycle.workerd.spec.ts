@@ -1892,6 +1892,155 @@ afterEach(async () => {
   await reset();
 });
 
+aggregateTest(
+  'rejects invalid Session requests before activating a cold AggregateVersionRepo',
+  async () => {
+    const {
+      aggregateName,
+      aggregateVersion,
+      aggregateId,
+      claims,
+      aggregateSessionLock,
+    } = viewer;
+    const repo = env.AGGREGATE_VERSION_REPO.getByName(
+      Effect.runSync(
+        aggregateVersionRepoNameUtils.makeName({
+          systemId,
+          aggregateName,
+          aggregateVersion,
+          aggregateId,
+        }),
+      ),
+    );
+    const valid = {
+      sessionName: aggregateSessionLock.sessionName,
+      aggregateSessionLock,
+      claims,
+    };
+    const invalid = { ...claims, identity: { userId: 42 } };
+    const subject = {
+      actorName: aggregateSessionLock.origin.actorName,
+      origin: 'session' as const,
+      claims,
+    };
+    for (const [change, code] of [
+      [
+        {
+          aggregateSessionLock: {
+            ...aggregateSessionLock,
+            aggregateVersion: 0,
+          },
+        },
+        'aggregate-session-lock-invalid',
+      ],
+      [{ sessionName: 'writer' }, 'aggregate-session-lock-unsupported'],
+      [{ claims: invalid }, 'authorization-claims-invalid'],
+      [{ claims: { ...claims, expiresAt: 0 } }, 'session-access-expired'],
+    ] as const) {
+      const { result } = await repo.authorizeAggregateSession({
+        ...valid,
+        ...change,
+      });
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    }
+    expect(
+      (await repo.checkSessionAccess({ ...subject, claims: invalid })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'session-access-subject-invalid' },
+    });
+    expect(await runInDurableObject(repo, readColdStorage)).toEqual(
+      emptyStorage,
+    );
+
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (await catalog.registerSystemSpec({ spec: catalogSpec })).result._tag,
+    ).toBe('Success');
+    expect((await repo.authorizeAggregateSession(valid)).result).toMatchObject({
+      _tag: 'Success',
+      success: { aggregateSessionLock },
+    });
+    expect((await repo.checkSessionAccess(subject)).result).toEqual({
+      _tag: 'Success',
+      success: 0,
+    });
+    expect(
+      (await runInDurableObject(repo, readColdStorage)).tables,
+    ).toContainEqual({ name: 'materializationHead' });
+  },
+);
+
+serviceTest(
+  'rejects invalid Session requests before activating a cold ServiceVersionRepo',
+  async () => {
+    const { serviceName, serviceVersion, claims, serviceSessionLock } =
+      operator;
+    const repo = env.SERVICE_VERSION_REPO.getByName(
+      Effect.runSync(
+        serviceVersionRepoNameUtils.makeName({
+          systemId,
+          serviceName,
+          serviceVersion,
+        }),
+      ),
+    );
+    const { sessionName, actorName, actorVersion } = serviceSessionLock;
+    const valid = { sessionName, serviceSessionLock, claims };
+    const invalid = { ...claims, claims: { department: 42 } };
+    const subject = {
+      actorName,
+      actorVersion,
+      origin: 'session' as const,
+      claims,
+    };
+    for (const [change, code] of [
+      [{ actorName: '' }, 'session-access-subject-invalid'],
+      [{ claims: invalid }, 'authorization-claims-invalid'],
+    ] as const) {
+      const { result } = await repo.checkSessionAccess({
+        ...subject,
+        ...change,
+      });
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    }
+    for (const [change, code] of [
+      [
+        { serviceSessionLock: { ...serviceSessionLock, serviceVersion: 0 } },
+        'service-session-lock-invalid',
+      ],
+      [{ sessionName: 'writer' }, 'service-session-lock-unsupported'],
+      [{ claims: invalid }, 'authorization-claims-invalid'],
+      [{ claims: { ...claims, expiresAt: 0 } }, 'session-access-expired'],
+    ] as const) {
+      const { result } = await repo.authorizeServiceSession({
+        ...valid,
+        ...change,
+      });
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    }
+    expect(await runInDurableObject(repo, readColdStorage)).toEqual(
+      emptyStorage,
+    );
+
+    // Catalog startup also enrolls Service releases. Keep it after the cold assertions.
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (await catalog.registerSystemSpec({ spec: catalogSpec })).result._tag,
+    ).toBe('Success');
+    expect((await repo.checkSessionAccess(subject)).result._tag).toBe(
+      'Success',
+    );
+    expect((await repo.authorizeServiceSession(valid)).result).toMatchObject({
+      _tag: 'Success',
+      success: serviceSessionLock,
+    });
+    expect(
+      (await runInDurableObject(repo, readColdStorage)).tables,
+    ).toContainEqual({ name: 'materializationHead' });
+  },
+);
+
 it('dispatches the native ServiceChain alarm once after schema and activation', async () => {
   const systemRepo = await openCatalog();
   const spec = catalogSpec;

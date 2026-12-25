@@ -74,10 +74,13 @@ import * as Semaphore from 'effect/Semaphore';
 
 import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
+import { runSessionRead } from '../runSessionRead.js';
 
 import {
   authorizeServiceSession,
   checkServiceAccess,
+  decodeServiceAccess,
+  decodeServiceSession,
 } from './authorizeServiceSession/authorizeServiceSession.js';
 import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
@@ -553,52 +556,41 @@ export class ServiceVersionRepo
   async checkSessionAccess(
     props: Parameters<IServiceVersionRepo['checkSessionAccess']>[0],
   ): ReturnType<IServiceVersionRepo['checkSessionAccess']> {
-    await this.activate();
-    return this.#pinnedReads.run('checkSessionAccess', () =>
-      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+    return runSessionRead({
+      method: 'checkSessionAccess',
+      activate: this.activate,
+      pinnedReads: this.#pinnedReads,
+      decode: decodeServiceAccess({
+        release: this.#getRelease(),
+        subject: props,
+      }),
+      read: subject =>
         checkServiceAccess({
-          release: this.#getRelease(),
           db: this.db,
-          subject: props,
+          subject,
           materialization: { repo: this, key: this.key },
-        }).pipe(makeWorkerRpcEnvelope),
-      ),
-    );
+        }),
+    });
   }
 
   async authorizeServiceSession(
-    props: Omit<
-      Parameters<typeof authorizeServiceSession>[0],
-      | 'materialization'
-      | 'execution'
-      | 'db'
-      | 'serviceName'
-      | 'serviceVersion'
-      | 'systemId'
-    >,
-  ): Promise<
-    IRpcEnvelope<
-      Effect.Success<ReturnType<typeof authorizeServiceSession>>,
-      IZerospinErrorJson
-    >
-  > {
-    await this.activate();
-    const { serviceSessionLock, sessionName, claims } = props;
-    return this.#pinnedReads.run('authorizeServiceSession', () =>
-      authoredReleaseRepoRuntime.managedRuntime.runPromise(
+    props: Parameters<IServiceVersionRepo['authorizeServiceSession']>[0],
+  ): ReturnType<IServiceVersionRepo['authorizeServiceSession']> {
+    return runSessionRead({
+      method: 'authorizeServiceSession',
+      activate: this.activate,
+      pinnedReads: this.#pinnedReads,
+      decode: decodeServiceSession({ ...this.key, request: props }),
+      read: session =>
         authorizeServiceSession({
           materialization: { repo: this, key: this.key },
-          ...this.key,
+          systemId: this.key.systemId,
           execution: this.#execution,
-          serviceSessionLock,
-          sessionName,
-          claims,
+          session,
           db: this.db,
         }).pipe(
           Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
-          makeWorkerRpcEnvelope,
         ),
-      ),
-    );
+    });
   }
 }

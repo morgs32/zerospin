@@ -13,7 +13,7 @@ import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLaye
 import { runAuthoredCallback } from '@zerospin/core/execution/runAuthoredCallback';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
-import type { IServiceSessionLock } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
+import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { readAggregateApi } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateApi';
 import { executeDirectServiceCommand } from '@zerospin/system-worker/executeDirectServiceCommand/executeDirectServiceCommand';
@@ -26,15 +26,10 @@ import { catchupMaterialization } from '../catchupMaterialization/catchupMateria
 
 type IMaterialization = Parameters<typeof catchupMaterialization>[0];
 
-export const checkServiceAccess = Effect.fn(
-  'ServiceVersionRepo.checkServiceAccess',
-)(function* (props: {
-  release: IAnyServiceRelease;
-  db: IDb;
-  materialization: IMaterialization;
-  subject: unknown;
-}) {
-  const { release, db, materialization, subject } = props;
+export const decodeServiceAccess = Effect.fn(
+  'ServiceVersionRepo.decodeServiceAccess',
+)(function* (props: { release: IAnyServiceRelease; subject: unknown }) {
+  const { release, subject } = props;
   const { actorName, actorVersion, origin, claims } =
     yield* Schema.decodeUnknownEffect(
       Schema.Struct({
@@ -57,32 +52,92 @@ export const checkServiceAccess = Effect.fn(
   ) {
     return yield* makeZerospinError('actor-version-unsupported');
   }
-  yield* authorizeServiceActor({ actor, release, db, claims, materialization });
+  return yield* decodeServiceActor({ actor, release, claims });
 });
 
-const authorizeServiceActor = Effect.fn(
-  'ServiceVersionRepo.authorizeServiceActor',
+export const decodeServiceSession = Effect.fn(
+  'ServiceVersionRepo.decodeServiceSession',
+)(function* (props: {
+  serviceName: string;
+  serviceVersion: number;
+  request: unknown;
+}) {
+  const { serviceName, serviceVersion, request } = props;
+  const input = yield* Schema.decodeUnknownEffect(
+    Schema.Struct({
+      sessionName: Schema.String,
+      serviceSessionLock: Schema.Unknown,
+      claims: Schema.Unknown,
+    }),
+  )(request, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'service-authorization-arguments-invalid',
+      prefix: 'Invalid Service authorization arguments',
+    }),
+  );
+  const lock = yield* Schema.decodeUnknownEffect(ServiceSessionLockSchema)(
+    input.serviceSessionLock,
+    { onExcessProperty: 'error' },
+  ).pipe(
+    mapParseError({
+      code: 'service-session-lock-invalid',
+      prefix: 'Invalid Service Session lock',
+    }),
+  );
+  const {
+    actor,
+    serviceRelease: release,
+    serviceSessionLock,
+  } = yield* validateServiceSessionLock({
+    serviceName,
+    serviceVersion,
+    sessionName: input.sessionName,
+    serviceSessionLock: lock,
+  });
+  const subject = yield* decodeServiceActor({
+    actor,
+    release,
+    claims: input.claims,
+  });
+  return { subject, serviceSessionLock };
+});
+
+const decodeServiceActor = Effect.fn('ServiceVersionRepo.decodeServiceActor')(
+  function* (props: {
+    release: IAnyServiceRelease;
+    actor: IAnyServiceActorRelease;
+    claims: unknown;
+  }) {
+    const { release, actor, claims } = props;
+    if (!actor.claimsSchema || !actor.authentication) {
+      return yield* makeZerospinError('admission-policy-invalid');
+    }
+    const facts = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(
+      claims,
+      {
+        onExcessProperty: 'error',
+      },
+    ).pipe(
+      mapParseError({
+        code: 'authorization-claims-invalid',
+        prefix: 'Invalid Actor claims',
+      }),
+    );
+    yield* requireUnexpired(facts);
+    return { release, actor, facts };
+  },
+);
+
+export const checkServiceAccess = Effect.fn(
+  'ServiceVersionRepo.checkServiceAccess',
 )(function* (props: {
   materialization: IMaterialization;
   execution?: Semaphore.Semaphore;
-  release: IAnyServiceRelease;
-  actor: IAnyServiceActorRelease;
+  subject: Effect.Success<ReturnType<typeof decodeServiceActor>>;
   db: IDb;
-  claims: Readonly<Record<string, unknown>>;
 }) {
-  const { release, actor, db, claims, materialization, execution } = props;
-  if (!actor.claimsSchema || !actor.authentication) {
-    return yield* makeZerospinError('admission-policy-invalid');
-  }
-  const facts = yield* Schema.decodeUnknownEffect(actor.claimsSchema)(claims, {
-    onExcessProperty: 'error',
-  }).pipe(
-    mapParseError({
-      code: 'authorization-claims-invalid',
-      prefix: 'Invalid Actor claims',
-    }),
-  );
-  yield* requireUnexpired(facts);
+  const { db, subject, materialization, execution } = props;
+  const { release, actor, facts } = subject;
   yield* catchupMaterialization(materialization).pipe(
     Effect.catchCause(() =>
       Effect.fail(makeZerospinError('session-access-unavailable')),
@@ -110,7 +165,6 @@ const authorizeServiceActor = Effect.fn(
     return yield* makeZerospinError('session-access-revoked');
   }
   yield* requireUnexpired(facts);
-  return facts;
 });
 
 /** Only a fresh open can initialize. Its System command reenters this Repo, so it must run outside the execution permit. */
@@ -120,35 +174,14 @@ export const authorizeServiceSession = Effect.fn(
   materialization: IMaterialization;
   execution: Semaphore.Semaphore;
   systemId: string;
-  serviceName: string;
-  serviceVersion: number;
-  serviceSessionLock: IServiceSessionLock;
-  sessionName: string;
-  claims: Readonly<Record<string, unknown>>;
+  session: Effect.Success<ReturnType<typeof decodeServiceSession>>;
   db: IDb;
 }) {
-  const {
-    systemId,
-    serviceName,
-    serviceVersion,
-    db,
-    claims,
-    execution,
-    materialization,
-  } = props;
-  const {
-    actor,
-    serviceRelease: release,
-    serviceSessionLock,
-  } = yield* validateServiceSessionLock(props);
-  const facts = yield* authorizeServiceActor({
-    actor,
-    release,
-    db,
-    claims,
-    execution,
-    materialization,
-  });
+  const { systemId, session, db, execution, materialization } = props;
+  const { subject, serviceSessionLock } = session;
+  const { actor, release, facts } = subject;
+  const { name: serviceName, version: serviceVersion } = release;
+  yield* checkServiceAccess({ subject, db, execution, materialization });
   const initialize = actor.session?.initialize;
   if (!initialize) return serviceSessionLock;
   const executeCommand = Effect.fn(

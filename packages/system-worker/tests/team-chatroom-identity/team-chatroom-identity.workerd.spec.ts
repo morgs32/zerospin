@@ -4,7 +4,10 @@ import { validateAggregateSessionPayload } from '@zerospin/core/aggregateSession
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { System } from '@zerospin/core/system/System';
 import { makeZerospinError } from '@zerospin/error';
-import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
+import {
+  authorizeAggregateSession,
+  decodeAggregateSession,
+} from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
 import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
@@ -1313,16 +1316,24 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
     );
     using initialize = vi.spyOn(actor.session, 'initialize');
     const failure = await config.managedRuntime.runPromise(
-      authorizeAggregateSession({
-        ...moderatorRequest,
-        db,
-        systemId,
+      decodeAggregateSession({
         aggregateName,
         aggregateVersion,
         aggregateId,
-        claims,
-        executeSystemAggregateCommand: () => Effect.die('Unexpected welcome'),
-      }).pipe(Effect.provideService(System, system), Effect.flip),
+        request: { ...moderatorRequest, claims },
+      }).pipe(
+        Effect.flatMap(session =>
+          authorizeAggregateSession({
+            session,
+            db,
+            systemId,
+            executeSystemAggregateCommand: () =>
+              Effect.die('Unexpected welcome'),
+          }),
+        ),
+        Effect.provideService(System, system),
+        Effect.flip,
+      ),
     );
     expect(policy).toHaveBeenCalledOnce();
     expect(failure).toMatchObject({ code: 'session-access-expired' });

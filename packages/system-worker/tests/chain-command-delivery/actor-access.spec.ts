@@ -14,7 +14,10 @@ import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersio
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { emptyTelemetryBatch } from '@zerospin/logger';
-import { makeSessionAccessCheck } from '@zerospin/owner-release-worker/AggregateVersionRepo/makeSessionAccessCheck';
+import {
+  decodeSessionAccess,
+  evaluateSessionAccess,
+} from '@zerospin/owner-release-worker/AggregateVersionRepo/checkSessionAccess/checkSessionAccess';
 import { replayCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/replayCommands/replayCommand';
 import { env } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
@@ -203,7 +206,13 @@ const activate = Effect.gen(function* () {
     commitWithRecovery: <A, E, R>(tx: Effect.Effect<A, E, R>) => tx,
   } as const;
   checked.mockClear();
-  return { db, replay, activation, check: makeSessionAccessCheck(activation) };
+  const check = (subject: typeof bob) =>
+    decodeSessionAccess({ ...activation, subject }).pipe(
+      Effect.flatMap(decoded =>
+        evaluateSessionAccess({ db, subject: decoded }),
+      ),
+    );
+  return { db, replay, activation, check };
 });
 
 // 1. Catch up through a missing row's insertion. 2. Commit Carol's change
@@ -249,7 +258,11 @@ it.effect(
       expect(checked).toHaveBeenCalledTimes(6);
 
       // 3. A new activation reads the same committed state.
-      expect(yield* makeSessionAccessCheck(activation)(bob)).toBe(true);
+      const subject = yield* decodeSessionAccess({
+        ...activation,
+        subject: bob,
+      });
+      expect(yield* evaluateSessionAccess({ db, subject })).toBe(true);
       expect(checked).toHaveBeenCalledTimes(7);
     }).pipe(Effect.provide(services)),
 );
