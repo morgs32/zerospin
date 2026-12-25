@@ -1,6 +1,6 @@
-import { isAggregateRenewalUnavailable } from '@zerospin/browser/AggregateNode/isAggregateRenewalUnavailable';
 import { receiveCommandRows } from '@zerospin/browser/AggregateNode/receiveCommandRows';
 import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
+import { isRenewalUnavailable } from '@zerospin/browser/Node/isRenewalUnavailable';
 import { makeSessionFailureObserver } from '@zerospin/browser/Node/makeSessionFailureObserver';
 import { makeOutboxSubscriber } from '@zerospin/browser/outbox/makeOutboxSubscriber';
 import { makeSessionCommandHandoff } from '@zerospin/browser/outbox/makeSessionCommandHandoff';
@@ -420,7 +420,7 @@ export async function makeNativeSession(props: {
                   session.store.getState().initialized !== null &&
                   (error.code === 'session-access-expired' ||
                     error.code === 'session-access-unavailable' ||
-                    isAggregateRenewalUnavailable(error.code))
+                    isRenewalUnavailable(error.code))
                 ) {
                   // Restore only the cached attachment. A signed-out Session needs successful authentication first.
                   node.connectionState('offline', error);
