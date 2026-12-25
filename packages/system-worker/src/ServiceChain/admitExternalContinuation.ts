@@ -1,16 +1,15 @@
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
-import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { findPublishedExternalCommand } from '../externalOperations/evaluateForegroundCommand.js';
 import { externalOperationAt } from '../externalOperations/externalOperationAt.js';
-import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
+import type { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 
@@ -70,15 +69,7 @@ export const admitExternalContinuation = Effect.fn(
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
-  const { db, key } = props;
-  const submission = yield* Schema.decodeUnknownEffect(
-    Schema.toType(ServiceExternalContinuationSchema),
-  )(props.submission, { onExcessProperty: 'error' }).pipe(
-    mapParseError({
-      code: 'external-continuation-invalid',
-      prefix: 'Invalid external continuation',
-    }),
-  );
+  const { db, key, submission } = props;
   const { command, parentServiceIndex } = submission;
   const readPending = () =>
     db

@@ -41,6 +41,7 @@ import {
 } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import { ServiceVersionChains } from '@zerospin/system-worker/repoServices/ServiceVersionChains';
+import { resourcePageRequest } from '@zerospin/system-worker/resourceBranch/readResourceChangePage';
 import type { IResourceBranchCursor } from '@zerospin/system-worker/resourceBranch/resourceBranch';
 import {
   makeWorkerRpcEnvelope,
@@ -68,6 +69,7 @@ import { DurableObject, RpcTarget } from 'cloudflare:workers';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
 import { readReleaseApi } from '../readReleaseApi.js';
@@ -395,9 +397,17 @@ export class ServiceVersionRepo
     cursor: IResourceBranchCursor | null,
     minimumServiceIndex?: number,
   ) {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
+        if (
+          !Schema.is(resourcePageRequest)({
+            cursor,
+            index: minimumServiceIndex,
+          })
+        ) {
+          return yield* makeZerospinError('service-branch-cursor-invalid');
+        }
+        yield* Effect.promise(this.activate);
         const system = yield* System;
         const release =
           system.services[this.key.serviceName]?.releases[

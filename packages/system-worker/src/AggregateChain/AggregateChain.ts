@@ -51,6 +51,7 @@ import {
   readRecordedPosition,
   serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
+import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import {
   makeFanoutQueue,
@@ -105,6 +106,7 @@ import {
   type IAggregateExternalContinuation,
 } from './admitExternalContinuation.js';
 import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggregateNode.js';
+import { validateAggregateSubmission } from './admitFromAggregateNode/validateAggregateSubmission.js';
 import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
@@ -276,6 +278,7 @@ export class AggregateChain
     IZerospinError | IZerospinErrorJson
   > = makeFanoutQueue({
     RpcTarget,
+    activate: this.activate,
     managedRuntime: frameworkWorkerRuntime,
     runInvocation: runWorkerInvocation,
     background: promise => this.ctx.waitUntil(promise),
@@ -325,14 +328,12 @@ export class AggregateChain
 
   /** Read replay input without transferring the Chain's queue to the consuming release. */
   async readReplayPage(page: { afterIndex: number; maxIndex?: number }) {
-    await this.activate();
     return this.#replayCommandsFanout.getPage(page);
   }
 
   async subscribeReplay(
     props: Parameters<AggregateChain['replayCommandsFanout']['subscribe']>[0],
   ) {
-    await this.activate();
     return this.#replayCommandsFanout.subscribe(props);
   }
 
@@ -537,7 +538,6 @@ export class AggregateChain
   }): Promise<
     IRpcEnvelope<IAdmittedAggregateCommand | null, IZerospinErrorJson>
   > {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateIndex } = yield* Schema.decodeUnknownEffect(
@@ -553,6 +553,7 @@ export class AggregateChain
             prefix: 'Invalid admitted input cursor',
           }),
         );
+        yield* Effect.promise(this.activate);
         return yield* readAggregateCommand({
           db: this.db,
           key: this.key,
@@ -576,13 +577,13 @@ export class AggregateChain
       IZerospinErrorJson
     >
   > {
-    await this.activate();
     return runWorkerPromise(
       readAggregatePredecessor(
         this.db,
         this.key.aggregateName,
         props,
         this.recoveryRegistry,
+        this.activate,
       ).pipe(makeWorkerRpcEnvelope),
     );
   }
@@ -598,7 +599,6 @@ export class AggregateChain
       IZerospinErrorJson
     >
   > {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const index = Schema.Number.check(
@@ -618,6 +618,7 @@ export class AggregateChain
               prefix: 'Invalid inherited Aggregate history page',
             }),
           );
+        yield* Effect.promise(this.activate);
         const enrollment = yield* readAggregateEnrollment(
           this.db,
           this.key.aggregateName,
@@ -662,7 +663,6 @@ export class AggregateChain
     aggregateVersion: number;
     cursor: IResourceBranchCursor | null;
   }): Promise<IRpcEnvelope<IResourceBranchPage, IZerospinErrorJson>> {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateVersion, cursor } = yield* Schema.decodeUnknownEffect(
@@ -676,6 +676,7 @@ export class AggregateChain
             prefix: 'Invalid Aggregate branch page request',
           }),
         );
+        yield* Effect.promise(this.activate);
         return yield* readAggregateBranchPage({
           recoveryRegistry: this.recoveryRegistry,
           aggregateVersion,
@@ -692,7 +693,6 @@ export class AggregateChain
     aggregateVersion: number;
     caughtUpThrough: number;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateVersion, caughtUpThrough } =
@@ -710,6 +710,7 @@ export class AggregateChain
               prefix: 'Invalid Aggregate branch checkpoint',
             }),
           );
+        yield* Effect.promise(this.activate);
         return yield* acknowledgeAggregateBranch({
           aggregateVersion,
           caughtUpThrough,
@@ -731,7 +732,6 @@ export class AggregateChain
   async catchupAggregatePredecessor(props: {
     aggregateVersion: number;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — The watermark can include commands still awaiting execution. A
@@ -741,6 +741,7 @@ export class AggregateChain
           this.key.aggregateName,
           props,
           this.recoveryRegistry,
+          this.activate,
         );
         if (point.aggregateIndex === 0) return;
         yield* executeCommandsThrough({
@@ -798,16 +799,20 @@ export class AggregateChain
   ): Promise<
     IRpcEnvelope<IPreparedAggregateReplayPayload, IZerospinErrorJson>
   > {
-    await this.activate();
     return runWorkerPromise(
       dispatchAggregateReplayAdapter({
         request,
         key: this.key,
         readFinalizedCommand: aggregateIndex =>
-          this.#readReplayPage({
-            afterIndex: aggregateIndex - 1,
-            maxIndex: aggregateIndex,
-          }).pipe(Effect.map(page => page.rows[0]?.row ?? null)),
+          Effect.promise(this.activate).pipe(
+            Effect.andThen(() =>
+              this.#readReplayPage({
+                afterIndex: aggregateIndex - 1,
+                maxIndex: aggregateIndex,
+              }),
+            ),
+            Effect.map(page => page.rows[0]?.row ?? null),
+          ),
         callSourceAdapter: this.callAggregateReplaySourceAdapter,
       }).pipe(makeWorkerRpcEnvelope),
     );
@@ -817,12 +822,20 @@ export class AggregateChain
   async executeCommandsThrough(
     aggregateIndex?: number,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return runWorkerPromise(
-      executeCommandsThrough({
-        db: this.db,
-        aggregateIndex,
-        finalizeCommandOutbox: this.#finalizeCommandOutbox,
+      Effect.gen({ self: this }, function* () {
+        if (
+          aggregateIndex !== undefined &&
+          (!Number.isSafeInteger(aggregateIndex) || aggregateIndex < 0)
+        ) {
+          return yield* makeZerospinError('aggregate-execution-index-invalid');
+        }
+        yield* Effect.promise(this.activate);
+        return yield* executeCommandsThrough({
+          db: this.db,
+          aggregateIndex,
+          finalizeCommandOutbox: this.#finalizeCommandOutbox,
+        });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -858,19 +871,29 @@ export class AggregateChain
   async admitFromAggregateNode(props: {
     commands: readonly (typeof AggregateNodePushSchema.Type)[];
   }) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
-        const { commands } = yield* Schema.decodeUnknownEffect(
-          Schema.Struct({
-            commands: Schema.Array(Schema.Unknown),
-          }),
-        )(props, { onExcessProperty: 'error' }).pipe(
-          mapParseError({
-            code: 'aggregate-chain-command-invalid',
-            prefix: 'Invalid aggregate input',
-          }),
+        const { commands: submittedCommands } =
+          yield* Schema.decodeUnknownEffect(
+            Schema.Struct({
+              commands: Schema.Array(Schema.Unknown),
+            }),
+          )(props, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'aggregate-chain-command-invalid',
+              prefix: 'Invalid aggregate input',
+            }),
+          );
+        if (submittedCommands.length > 64) {
+          return yield* makeZerospinError(
+            'aggregate-admission-batch-too-large',
+          );
+        }
+        const commands = yield* validateAggregateSubmission(
+          submittedCommands,
+          this.key,
         );
+        yield* Effect.promise(this.activate);
         return yield* admitFromAggregateNode({
           commands,
           db: this.db,
@@ -890,7 +913,6 @@ export class AggregateChain
 
   /** Establish or verify the authenticated Node's producer binding. */
   async registerNode(props: IAggregateNodeRegistration) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* Schema.decodeUnknownEffect(
@@ -909,6 +931,7 @@ export class AggregateChain
             prefix: 'Invalid Aggregate Node registration',
           }),
         );
+        yield* Effect.promise(this.activate);
         return yield* registerNode({
           db: this.db,
           key: this.key,
@@ -954,22 +977,25 @@ export class AggregateChain
         makeZerospinError('aggregate-producer-binding-invalid'),
       );
     }
-    const hasPriorPosition = () =>
-      readRecordedPosition(this.db, source, position) !== undefined;
-    if (hasPriorPosition()) return Effect.succeed(undefined);
-    if (!this.#isThisAggregate(command)) {
-      return Effect.fail(makeZerospinError('aggregate-command-owner-mismatch'));
-    }
-    return this.#validateFreshCommand({
-      ...command,
-      origin: 'recorded',
-      source,
-      ...position,
-    }).pipe(
-      Effect.catch(error =>
-        hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),
-      ),
-    );
+    return Effect.gen({ self: this }, function* () {
+      yield* Effect.promise(this.activate);
+      const hasPriorPosition = () =>
+        readRecordedPosition(this.db, source, position) !== undefined;
+      if (hasPriorPosition()) return undefined;
+      if (!this.#isThisAggregate(command)) {
+        return yield* makeZerospinError('aggregate-command-owner-mismatch');
+      }
+      return yield* this.#validateFreshCommand({
+        ...command,
+        origin: 'recorded',
+        source,
+        ...position,
+      }).pipe(
+        Effect.catch(error =>
+          hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),
+        ),
+      );
+    });
   }
 
   async admitFromAggregateChain(props: {
@@ -977,7 +1003,6 @@ export class AggregateChain
     position: { sourceIndex: number; operationIndex: number };
     command: typeof RecordedAggregateInputSchema.Type;
   }) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const decoded = yield* Schema.decodeUnknownEffect(
@@ -1020,7 +1045,6 @@ export class AggregateChain
     position: { sourceIndex: number; operationIndex: number };
     command: typeof RecordedAggregateInputSchema.Type;
   }) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const decoded = yield* Schema.decodeUnknownEffect(
@@ -1059,7 +1083,6 @@ export class AggregateChain
   }
 
   async activateAgentVersion(props: IAgentNodeVersion) {
-    await this.activate();
     return runWorkerPromise(
       Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
         onExcessProperty: 'error',
@@ -1068,6 +1091,7 @@ export class AggregateChain
           code: 'agent-node-producer-version-invalid',
           prefix: 'Invalid Agent producer version',
         }),
+        Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
             this.db,
@@ -1081,7 +1105,6 @@ export class AggregateChain
   }
 
   async retireAgentVersion(props: IAgentNodeVersion) {
-    await this.activate();
     return runWorkerPromise(
       Schema.decodeUnknownEffect(AgentNodeVersionSchema)(props, {
         onExcessProperty: 'error',
@@ -1090,6 +1113,7 @@ export class AggregateChain
           code: 'agent-node-producer-version-invalid',
           prefix: 'Invalid Agent producer version',
         }),
+        Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(({ agentName, agentVersion }) =>
           transitionAgentNodeProducerTx(
             this.db,
@@ -1112,7 +1136,6 @@ export class AggregateChain
     pushIndex: number;
     command: typeof AgentAggregateSubmissionSchema.Type;
   }) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const decoded = yield* Schema.decodeUnknownEffect(
@@ -1136,6 +1159,7 @@ export class AggregateChain
         if (!matchesAggregateAgentProducer(this.key, source, command)) {
           return yield* makeZerospinError('aggregate-producer-binding-invalid');
         }
+        yield* Effect.promise(this.activate);
         const readPosition = () =>
           readActiveProducerPosition(
             this.db,
@@ -1209,7 +1233,6 @@ export class AggregateChain
   async admitDirectCommand(props: {
     command: typeof DirectAggregateCommandSchema.Type;
   }) {
-    await this.activate();
     return runWorkerPromise(
       this.#admitDirectCommand(props.command).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
@@ -1218,27 +1241,37 @@ export class AggregateChain
   }
 
   async admitExternalContinuation(
-    submission: IAggregateExternalContinuation,
+    input: IAggregateExternalContinuation,
   ): Promise<IRpcEnvelope<{ aggregateIndex: number }, IZerospinErrorJson>> {
-    await this.activate();
     return runWorkerPromise(
-      admitExternalContinuation({
-        db: this.db,
-        key: this.key,
-        submission,
-        admission: this.#releaseWork.admission,
-        readSubmission: (aggregateVersion, position) =>
-          getAggregateVersionRepo({
-            key: { ...this.key, aggregateVersion },
-          }).pipe(
-            Effect.flatMap(repo =>
-              Effect.promise(() => repo.inspectInvocation(position)),
+      Effect.gen({ self: this }, function* () {
+        const submission = yield* Schema.decodeUnknownEffect(
+          Schema.toType(AggregateExternalContinuationSchema),
+        )(input, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'external-continuation-invalid',
+            prefix: 'Invalid external continuation',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return yield* admitExternalContinuation({
+          db: this.db,
+          key: this.key,
+          submission,
+          admission: this.#releaseWork.admission,
+          readSubmission: (aggregateVersion, position) =>
+            getAggregateVersionRepo({
+              key: { ...this.key, aggregateVersion },
+            }).pipe(
+              Effect.flatMap(repo =>
+                Effect.promise(() => repo.inspectInvocation(position)),
+              ),
+              Effect.flatMap(readRpcEnvelope),
+              Effect.map(({ invocation }) => invocation?.submission ?? null),
             ),
-            Effect.flatMap(readRpcEnvelope),
-            Effect.map(({ invocation }) => invocation?.submission ?? null),
-          ),
-        commitWithRecovery: this.repoAlarms.commitWithRecovery,
-        readPage: page => this.#readReplayPage(page),
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+          readPage: page => this.#readReplayPage(page),
+        });
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -1256,7 +1289,6 @@ export class AggregateChain
     command: typeof DirectAggregateCommandSchema.Type;
     callerLifetime?: ReadableStream<Uint8Array>;
   }) {
-    await this.activate();
     return runWorkerPromise(
       executeDirectCommand({
         admission: this.#admitDirectCommand(props.command),
@@ -1282,6 +1314,7 @@ export class AggregateChain
       if (!this.#isThisAggregate(command)) {
         return yield* makeZerospinError('aggregate-command-scope-mismatch');
       }
+      yield* Effect.promise(this.activate);
       const systemSpec = yield* this.#validateFreshCommand(command);
       if ('claims' in command) {
         yield* requireSessionAccess({ ...this.key, ...command });

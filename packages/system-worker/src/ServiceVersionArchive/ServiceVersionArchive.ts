@@ -81,7 +81,6 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedServiceCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — Even a retry must carry complete evaluated commands so the Archive
@@ -98,6 +97,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
             prefix: 'Invalid archived evaluated command',
           }),
         );
+        yield* Effect.promise(this.activate);
         yield* Effect.try({
           try: () =>
             // 2 — Exact repeats leave retained rows untouched. A conflicting repeat
@@ -173,7 +173,6 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IEvaluatedServiceCommand | null, IZerospinErrorJson>
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(
@@ -189,6 +188,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
             prefix: 'Invalid Archive cursor',
           }),
         );
+        yield* Effect.promise(this.activate);
         const row = this.db
           .select()
           .from(this.schema.commands)
@@ -210,7 +210,6 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(
@@ -232,6 +231,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
             prefix: 'Invalid Archive page',
           }),
         );
+        yield* Effect.promise(this.activate);
         const lastIndex = this.#readTip();
         return {
           rows: readServiceCommandPage({

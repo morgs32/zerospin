@@ -16,6 +16,7 @@ import { readBranchHistoryPage } from '../readBranchHistoryPage.js';
 export const initializeBranchHistory = Effect.fn(
   'AggregateVersionChain.initializeBranchHistory',
 )(function* (props: {
+  activate: () => Promise<void>;
   db: IDb<typeof aggregateVersionChainDbConfig>;
   key: Parameters<typeof aggregateVersionChainNameUtils.makeName>[0];
   checkpoint: IResourceBranchCheckpoint;
@@ -49,6 +50,7 @@ export const initializeBranchHistory = Effect.fn(
     return yield* makeZerospinError('aggregate-branch-predecessor-invalid');
   }
   const { caughtUpThrough, dispositionChainHash } = checkpoint;
+  yield* Effect.promise(props.activate);
   const stored = db.select().from(branchPoint).get();
   if (stored !== undefined) {
     if (

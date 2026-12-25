@@ -15,8 +15,11 @@ import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
 export const prepareRecordedServiceDelivery = Effect.fn(
   'ServiceChain.prepareRecordedServiceDelivery',
 )(function* <SOURCE extends { systemId: string }, E, R>(
-  db: IDb<typeof serviceChainDbConfig>,
-  key: { systemId: string },
+  chain: {
+    db: IDb<typeof serviceChainDbConfig>;
+    key: { systemId: string };
+    activate: () => Promise<void>;
+  },
   producer: {
     schema: Schema.Codec<SOURCE>;
     address: (source: SOURCE) => string;
@@ -44,7 +47,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
       prefix: 'Invalid recorded command delivery',
     }),
   );
-  if (source.systemId !== key.systemId) {
+  if (source.systemId !== chain.key.systemId) {
     return yield* makeZerospinError('service-command-producer-mismatch');
   }
   const command = yield* Schema.decodeUnknownEffect(RecordedServiceInputSchema)(
@@ -57,8 +60,9 @@ export const prepareRecordedServiceDelivery = Effect.fn(
     }),
   );
   const address = producer.address(source);
+  yield* Effect.promise(chain.activate);
   const hasPriorPosition = () =>
-    readRecordedPosition(db, address, position) !== undefined;
+    readRecordedPosition(chain.db, address, position) !== undefined;
   const registered = hasPriorPosition()
     ? undefined
     : yield* validateFresh(command, address, position).pipe(

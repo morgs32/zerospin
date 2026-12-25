@@ -92,7 +92,6 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
     sourceKey: IServiceProjectionKey;
     commands: readonly IServiceExposedPublication[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { sourceKey, commands } = yield* Schema.decodeUnknownEffect(
@@ -114,6 +113,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
         if (!isEqual(sourceKey, boundSource)) {
           return yield* makeZerospinError('projection-history-source-mismatch');
         }
+        let prior = 0;
         for (const publication of commands) {
           yield* Schema.decodeUnknownEffect(
             Schema.toType(ServiceExposedCommandSchema),
@@ -123,23 +123,23 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
               prefix: 'Invalid archived Service Actor output',
             }),
           );
+          if (
+            !Number.isSafeInteger(publication.serviceIndex) ||
+            publication.serviceIndex < firstServiceIndex ||
+            publication.serviceIndex <= prior
+          ) {
+            return yield* makeZerospinError(
+              'service-actor-version-archive-command-invalid',
+            );
+          }
+          prior = publication.serviceIndex;
         }
+        yield* Effect.promise(this.activate);
         yield* Effect.try({
           try: () =>
             this.db.transaction(tx => {
               let tip = this.#readTip();
-              let prior = 0;
               for (const publication of commands) {
-                if (
-                  !Number.isSafeInteger(publication.serviceIndex) ||
-                  publication.serviceIndex < firstServiceIndex ||
-                  publication.serviceIndex <= prior
-                ) {
-                  throw makeZerospinError(
-                    'service-actor-version-archive-command-invalid',
-                  );
-                }
-                prior = publication.serviceIndex;
                 const retained = readServiceActorPublication(
                   tx,
                   publication.serviceIndex,
@@ -198,7 +198,6 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IServiceExposedPublication | null, IZerospinErrorJson>
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const { serviceIndex } = yield* Schema.decodeUnknownEffect(
@@ -209,6 +208,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
             prefix: 'Invalid Archive checkpoint',
           }),
         );
+        yield* Effect.promise(this.activate);
         return yield* Effect.try({
           try: () => readServiceActorPublication(this.db, serviceIndex),
           catch: error =>
@@ -229,7 +229,6 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const page = yield* Schema.decodeUnknownEffect(
@@ -251,6 +250,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
         ) {
           return yield* makeZerospinError('session-replay-cursor-invalid');
         }
+        yield* Effect.promise(this.activate);
         return yield* Effect.try({
           try: () => {
             const lastIndex = this.#readTip();
@@ -284,7 +284,6 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IServiceActorResolutionSummary, IZerospinErrorJson>
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         const request = yield* Schema.decodeUnknownEffect(
@@ -311,6 +310,7 @@ export class ServiceActorVersionArchive extends makeMigratableDORepo(
         ) {
           return yield* makeZerospinError('node-recovery-caller-mismatch');
         }
+        yield* Effect.promise(this.activate);
         return yield* Effect.try({
           try: () => readServiceActorResolutionSummary(this.db, request),
           catch: error =>

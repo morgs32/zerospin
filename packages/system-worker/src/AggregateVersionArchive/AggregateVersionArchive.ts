@@ -70,7 +70,6 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedAggregateCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
         // 1 — Even a retry must carry complete evaluated commands so the Archive
@@ -98,6 +97,7 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
             'aggregate-version-archive-owner-mismatch',
           );
         }
+        yield* Effect.promise(this.activate);
         yield* Effect.try({
           try: () =>
             // 2 — Exact repeats leave retained rows untouched. A conflicting repeat
@@ -134,29 +134,36 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
   }): Promise<
     IRpcEnvelope<IEvaluatedAggregateCommand | null, IZerospinErrorJson>
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      Effect.try({
-        try: () => {
-          const { aggregateIndex } = Schema.decodeUnknownSync(
-            Schema.Struct({
-              aggregateIndex: Schema.Number.check(
-                Schema.isInt(),
-                Schema.isGreaterThan(0),
-              ),
-            }),
-          )(props);
-          return readLocalAggregateHistoryCommand(
-            aggregateVersionArchiveDbConfig,
-            this.db,
-            aggregateIndex,
-          );
-        },
-        catch: cause =>
-          makeZerospinError({
-            code: 'aggregate-version-archive-read-failed',
-            cause: prettyUnknownFailure(cause),
+      Effect.gen({ self: this }, function* () {
+        const { aggregateIndex } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            aggregateIndex: Schema.Number.check(
+              Schema.isInt(),
+              Schema.isGreaterThan(0),
+            ),
           }),
+        )(props).pipe(
+          mapParseError({
+            code: 'aggregate-version-archive-read-failed',
+            prefix: 'Invalid Archive checkpoint',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return yield* Effect.try({
+          try: () => {
+            return readLocalAggregateHistoryCommand(
+              aggregateVersionArchiveDbConfig,
+              this.db,
+              aggregateIndex,
+            );
+          },
+          catch: cause =>
+            makeZerospinError({
+              code: 'aggregate-version-archive-read-failed',
+              cause: prettyUnknownFailure(cause),
+            }),
+        });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -170,50 +177,57 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
       IZerospinErrorJson
     >
   > {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      Effect.try({
-        try: () => {
-          const page = Schema.decodeUnknownSync(
-            Schema.Struct({
-              afterIndex: Schema.Number.check(
+      Effect.gen({ self: this }, function* () {
+        const page = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            afterIndex: Schema.Number.check(
+              Schema.isInt(),
+              Schema.isGreaterThanOrEqualTo(0),
+            ),
+            maxIndex: Schema.optionalKey(
+              Schema.Number.check(
                 Schema.isInt(),
                 Schema.isGreaterThanOrEqualTo(0),
               ),
-              maxIndex: Schema.optionalKey(
-                Schema.Number.check(
-                  Schema.isInt(),
-                  Schema.isGreaterThanOrEqualTo(0),
-                ),
-              ),
-            }),
-          )(props);
-          const result = readLocalAggregateHistoryPage(
-            aggregateVersionArchiveDbConfig,
-            this.db,
-            {
-              ...page,
-              afterIndex: Math.max(
-                page.afterIndex,
-                this.key.firstAggregateIndex - 1,
-              ),
-            },
-            readAggregateArchiveTip(
+            ),
+          }),
+        )(props).pipe(
+          mapParseError({
+            code: 'aggregate-version-archive-read-failed',
+            prefix: 'Invalid Archive page',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return yield* Effect.try({
+          try: () => {
+            const result = readLocalAggregateHistoryPage(
               aggregateVersionArchiveDbConfig,
               this.db,
-              this.key.firstAggregateIndex,
-            ),
-          );
-          return {
-            rows: result.rows.map(entry => entry.row),
-            lastIndex: result.lastIndex,
-          };
-        },
-        catch: cause =>
-          makeZerospinError({
-            code: 'aggregate-version-archive-read-failed',
-            cause: prettyUnknownFailure(cause),
-          }),
+              {
+                ...page,
+                afterIndex: Math.max(
+                  page.afterIndex,
+                  this.key.firstAggregateIndex - 1,
+                ),
+              },
+              readAggregateArchiveTip(
+                aggregateVersionArchiveDbConfig,
+                this.db,
+                this.key.firstAggregateIndex,
+              ),
+            );
+            return {
+              rows: result.rows.map(entry => entry.row),
+              lastIndex: result.lastIndex,
+            };
+          },
+          catch: cause =>
+            makeZerospinError({
+              code: 'aggregate-version-archive-read-failed',
+              cause: prettyUnknownFailure(cause),
+            }),
+        });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

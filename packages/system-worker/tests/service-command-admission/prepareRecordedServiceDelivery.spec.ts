@@ -82,12 +82,13 @@ describe('Recorded Service delivery', () => {
     ({ reason, code = 'service-command-producer-invalid', ...change }) =>
       Effect.gen(function* () {
         const db = yield* openChain;
+        const activate = vi.fn(() => Promise.resolve());
+        const chain = { db, key, activate };
         const validate = vi.fn(() => Effect.fail(unavailable));
         const delivery = { source, position, command, ...change };
         const error = yield* Effect.exit(
           prepareRecordedServiceDelivery(
-            db,
-            key,
+            chain,
             aggregateCommandProducer,
             delivery,
             validate,
@@ -96,6 +97,7 @@ describe('Recorded Service delivery', () => {
         expect(Exit.findError(error), reason).toMatchObject({
           success: { code },
         });
+        expect(activate).not.toHaveBeenCalled();
         expect(validate).not.toHaveBeenCalled();
         expect(db.select().from(checkpoints).all()).toEqual([]);
       }),
@@ -106,19 +108,21 @@ describe('Recorded Service delivery', () => {
     () =>
       Effect.gen(function* () {
         const db = yield* openChain;
+        const activate = vi.fn(() => Promise.resolve());
+        const chain = { db, key, activate };
         const source = { systemId: key.systemId, serviceName: 'checkout' };
         const delivery = { source, position, command };
         const validate = vi.fn(() => Effect.fail(unavailable));
         const error = yield* Effect.exit(
           prepareRecordedServiceDelivery(
-            db,
-            key,
+            chain,
             serviceCommandProducer,
             delivery,
             validate,
           ),
         );
         expect(Result.getOrThrow(Exit.findError(error))).toBe(unavailable);
+        expect(activate).toHaveBeenCalledOnce();
         expect(validate).toHaveBeenCalledExactlyOnceWith(
           command,
           serviceCommandProducer.address(source),
@@ -136,8 +140,7 @@ describe('Recorded Service delivery', () => {
           return Effect.fail(unavailable);
         });
         const raced = yield* prepareRecordedServiceDelivery(
-          db,
-          key,
+          chain,
           serviceCommandProducer,
           delivery,
           validate,
@@ -146,8 +149,7 @@ describe('Recorded Service delivery', () => {
         expect(validate).toHaveBeenCalledTimes(2);
         validate.mockClear();
         const retry = yield* prepareRecordedServiceDelivery(
-          db,
-          key,
+          chain,
           serviceCommandProducer,
           delivery,
           validate,

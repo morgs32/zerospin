@@ -36,6 +36,7 @@ export type IServiceReplayRequest = typeof ServiceReplayRequestSchema.Type;
 export const prepareServiceReplayInput = Effect.fn(
   'ServiceChain.prepareServiceReplayInput',
 )(function* (props: {
+  activate: () => Promise<void>;
   request: IServiceReplayRequest;
   key: { systemId: string; serviceName: string };
   db: Parameters<typeof readServiceCommand>[0];
@@ -57,6 +58,7 @@ export const prepareServiceReplayInput = Effect.fn(
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
+  yield* Effect.promise(props.activate);
   const command = yield* readServiceCommand(db, key, request.serviceIndex);
   if (
     command === null ||

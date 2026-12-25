@@ -496,10 +496,10 @@ export function makeDORepo<
     }
 
     async getRepoTableRows({ tableName }: { tableName: string }) {
-      await this.activate();
       // Encode table inspection at the RPC boundary.
       return this.#runtime.runPromise(
         getRepoTableRows({
+          activate: this.activate,
           db: this.db,
           schema: this.schema,
           tableName,

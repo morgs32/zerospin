@@ -16,6 +16,7 @@ import {
   type IOwnerReleaseIdentity,
   type IReviewedCatalog,
 } from '@zerospin/core/system/ownerReleaseDeployment';
+import { RepoTypeSchema } from '@zerospin/core/system/RepoTypeSchema';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type {
   IRepoRegistration,
@@ -152,6 +153,16 @@ const serviceExecution = Schema.Struct({
   ...serviceBuildRelease.fields,
   serviceIndex: ServicePositiveIndexSchema,
 });
+const repoRegistration = Schema.Struct({
+  registration: Schema.Struct({
+    repoType: RepoTypeSchema.pick(
+      RepoTypeSchema.literals.filter(type => type !== 'SystemRepo'),
+    ),
+    repoName: Schema.NonEmptyString,
+    tableNames: Schema.Array(Schema.String),
+  }),
+  systemSpecHash: OwnerReleaseIdentitySchema.fields.specHash,
+});
 const acceptedSystemSpecSelection = Schema.Union([
   Schema.Undefined,
   OwnerReleaseIdentitySchema.fields.specHash,
@@ -163,6 +174,17 @@ interface IHostedReadIdentity {
   credential: string;
   scope: IHostedReleaseScope;
   versionId: string;
+}
+
+function decodeOwnerRelease(input: IOwnerRelease) {
+  return Schema.decodeUnknownEffect(OwnerReleaseSchema)(input, {
+    onExcessProperty: 'error',
+  }).pipe(
+    mapParseError({
+      code: 'owner-release-invalid',
+      prefix: 'Invalid owner release',
+    }),
+  );
 }
 
 function decodeReleaseUseRegistration(input: IReleaseUseRegistration) {
@@ -489,10 +511,10 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Run native WebSocket admission once with this Repo's durable ownership. */
   override async fetch(request: Request): Promise<Response> {
-    await this.activate();
     return runWorkerPromise(
       runWorkerInvocation(
         handleFetch({
+          activate: this.activate,
           request,
           db: this.db,
           systemId: this.key.systemId,
@@ -504,12 +526,12 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   async initialize(expectedVersionId?: string) {
-    await this.activate();
     return runWorkerPromise(
       requireWorkerVersion(
         expectedVersionId,
         this.env.ZEROSPIN_VERSION_METADATA?.id,
       ).pipe(
+        Effect.tap(Effect.promise(this.activate)),
         Effect.andThen(
           initialize({
             explicitRetry: expectedVersionId === undefined,
@@ -526,11 +548,11 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Retain one validated admission tuple; disclose its one-use secret only after commit. */
   async createSessionWebSocketTicket(props: { admission: ISessionAdmission }) {
-    await this.activate();
     const { admission } = props;
 
     return runWorkerPromise(
       createSessionWebSocketTicket({
+        activate: this.activate,
         db: this.db,
         admission,
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -729,12 +751,13 @@ export class SystemRepo extends SystemRepoBase {
     );
   }
 
-  #checkHostedReadOwner = Effect.fn('SystemRepo.checkHostedReadOwner')(
+  #activateReleaseUse = Effect.fn('SystemRepo.activateReleaseUse')(
     function* (
       this: SystemRepo,
-      hosted: IHostedReadIdentity,
+      hosted: IHostedReadIdentity | undefined,
       registration: IReleaseUseRegistration,
     ) {
+      if (hosted === undefined) return yield* Effect.promise(this.activate);
       if (
         !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
         hosted.credential !== this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY
@@ -750,6 +773,7 @@ export class SystemRepo extends SystemRepoBase {
       ) {
         return yield* makeZerospinError('release-use-registration-invalid');
       }
+      yield* Effect.promise(this.activate);
       if (
         !(yield* findHostedOwnerSpec(
           this.db,
@@ -767,11 +791,9 @@ export class SystemRepo extends SystemRepoBase {
     input: IReleaseUseRegistration,
     hosted?: IHostedReadIdentity,
   ) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
-        if (hosted) yield* this.#checkHostedReadOwner(hosted, registration);
         if (
           !(yield* matchesReleaseUseOwner(
             this.env,
@@ -781,6 +803,7 @@ export class SystemRepo extends SystemRepoBase {
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
+        yield* this.#activateReleaseUse(hosted, registration);
         const { storage } = this.ctx;
         return yield* storage.transactionSync(() => {
           if (isReleaseRetired(storage.kv, registration.release)) {
@@ -797,11 +820,9 @@ export class SystemRepo extends SystemRepoBase {
     input: IReleaseUseRegistration,
     hosted?: IHostedReadIdentity,
   ) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
-        if (hosted) yield* this.#checkHostedReadOwner(hosted, registration);
         // Chains keep using their acknowledged grant until inspectReleaseWork
         // fences that generation. Only pinned reads end by explicit release.
         if (
@@ -815,6 +836,7 @@ export class SystemRepo extends SystemRepoBase {
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
+        yield* this.#activateReleaseUse(hosted, registration);
         this.ctx.storage.transactionSync(() => {
           this.ctx.storage.kv.delete(releaseUseKey(registration));
         });
@@ -823,12 +845,12 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   async reconcileReleaseUse(release: IOwnerRelease) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(OwnerReleaseSchema)(release)) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
+        yield* Effect.promise(this.activate);
         const { storage } = this.ctx;
         return yield* reconcileReleaseUse(
           storage,
@@ -839,10 +861,13 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Commit retirement of one accepted Aggregate or Service release across all its owners. */
-  async retireRelease(release: IOwnerRelease) {
-    await this.activate();
+  async retireRelease(input: IOwnerRelease) {
     return runWorkerPromise(
-      retireRelease(this.db, this.ctx.storage, release).pipe(
+      decodeOwnerRelease(input).pipe(
+        Effect.tap(Effect.promise(this.activate)),
+        Effect.flatMap(release =>
+          retireRelease(this.db, this.ctx.storage, release),
+        ),
         makeWorkerRpcEnvelope,
       ),
     );
@@ -850,12 +875,12 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Publish a verified hosted build under a previously accepted Service declaration. */
   async acceptServiceBuild(props: typeof serviceBuildAcceptance.Type) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceBuildAcceptance)(props)) {
           return yield* makeZerospinError('service-build-input-invalid');
         }
+        yield* Effect.promise(this.activate);
         const {
           serviceName,
           serviceVersion,
@@ -906,12 +931,12 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   async readAcceptedServiceBuild(props: typeof serviceBuildRelease.Type) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceBuildRelease)(props)) {
           return yield* makeZerospinError('service-build-input-invalid');
         }
+        yield* Effect.promise(this.activate);
         const key = JSON.stringify([
           'acceptedServiceBuild',
           props.serviceName,
@@ -924,12 +949,12 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Bind the Chain occurrence at its first execution, before authored code can run. */
   async startServiceExecution(props: typeof serviceExecution.Type) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceExecution)(props)) {
           return yield* makeZerospinError('service-build-input-invalid');
         }
+        yield* Effect.promise(this.activate);
         const { serviceName, serviceVersion, serviceIndex } = props;
         const storage = this.ctx.storage;
         const key = JSON.stringify([
@@ -968,12 +993,12 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Resolve the emitting command's build for a reply without starting any work. */
   async getServiceExecutionBuild(props: typeof serviceExecution.Type) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         if (!Schema.is(serviceExecution)(props)) {
           return yield* makeZerospinError('service-build-input-invalid');
         }
+        yield* Effect.promise(this.activate);
         const { serviceName, serviceVersion, serviceIndex } = props;
         const key = JSON.stringify([
           'serviceExecutionBuild',
@@ -1114,7 +1139,6 @@ export class SystemRepo extends SystemRepoBase {
 
   /** Read the current SystemSpec, an exact hash, or the retained declaration of an owner release or selected Agent. */
   async getAcceptedSystemSpec(input?: typeof acceptedSystemSpecSelection.Type) {
-    await this.activate();
     return runWorkerPromise(
       Schema.decodeUnknownEffect(acceptedSystemSpecSelection)(input, {
         onExcessProperty: 'error',
@@ -1123,6 +1147,7 @@ export class SystemRepo extends SystemRepoBase {
           code: 'system-spec-invalid',
           prefix: 'Invalid accepted SystemSpec selection',
         }),
+        Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(selection =>
           getAcceptedSystemSpec({ db: this.db, selection }),
         ),
@@ -1132,14 +1157,19 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Look up the accepted declaration for fresh use of one exact owner release. */
-  async getExecutableOwnerSpec(release: IOwnerRelease) {
-    await this.activate();
+  async getExecutableOwnerSpec(input: IOwnerRelease) {
     return runWorkerPromise(
-      getExecutableOwnerSpec({
-        db: this.db,
-        kv: this.ctx.storage.kv,
-        release,
-      }).pipe(makeWorkerRpcEnvelope),
+      decodeOwnerRelease(input).pipe(
+        Effect.tap(Effect.promise(this.activate)),
+        Effect.flatMap(release =>
+          getExecutableOwnerSpec({
+            db: this.db,
+            kv: this.ctx.storage.kv,
+            release,
+          }),
+        ),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -1155,14 +1185,19 @@ export class SystemRepo extends SystemRepoBase {
     ) {
       throw new Error('Unrecognized hosted registration issuer');
     }
-    await this.activate();
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
-        registerHostedRepo(this.db, this.ctx.storage.kv, this.key.systemId, {
-          scope,
-          registration,
-          versionId,
-        }),
+        registerHostedRepo(
+          this.db,
+          this.ctx.storage.kv,
+          this.activate,
+          this.key.systemId,
+          {
+            scope,
+            registration,
+            versionId,
+          },
+        ),
       ),
     );
   }
@@ -1178,10 +1213,12 @@ export class SystemRepo extends SystemRepoBase {
     ) {
       throw new Error('Unrecognized hosted registration issuer');
     }
-    await this.activate();
     return runWorkerPromise(
       makeWorkerRpcEnvelope(
-        getHostedSystemSpec(this.db, this.ctx.storage.kv, { scope, versionId }),
+        getHostedSystemSpec(this.db, this.ctx.storage.kv, this.activate, {
+          scope,
+          versionId,
+        }),
       ),
     );
   }
@@ -1206,11 +1243,16 @@ export class SystemRepo extends SystemRepoBase {
     systemSpecHash: string;
     agentInstallation?: IExpectedAgentInstallation;
   }) {
-    await this.activate();
-    const { registration, systemSpecHash } = props;
-
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
+        const { registration, systemSpecHash } =
+          yield* Schema.decodeUnknownEffect(repoRegistration)(props).pipe(
+            mapParseError({
+              code: 'system-spec-invalid',
+              prefix: 'Invalid Repo registration',
+            }),
+          );
+        yield* Effect.promise(this.activate);
         // A Node can retain an earlier accepted package across unrelated deployments.
         // Its executing selection must match this SystemWorker and the current catalog.
         if (
@@ -1278,7 +1320,6 @@ export class SystemRepo extends SystemRepoBase {
     aggregateName: string;
     aggregateId: IAggregateId;
   }) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { aggregateName, aggregateId } =
@@ -1293,6 +1334,7 @@ export class SystemRepo extends SystemRepoBase {
               prefix: 'SystemRepo received an invalid Aggregate identity',
             }),
           );
+        yield* Effect.promise(this.activate);
         yield* registerAggregate(this.db, { aggregateName, aggregateId });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
@@ -1302,7 +1344,6 @@ export class SystemRepo extends SystemRepoBase {
   async recordFailedAggregateAgentInstallation(
     input: Extract<IAgentInstallation, { aggregateId: string }>,
   ) {
-    await this.activate();
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const installation = yield* Schema.decodeUnknownEffect(
@@ -1316,6 +1357,7 @@ export class SystemRepo extends SystemRepoBase {
             prefix: 'Invalid failed Aggregate Agent installation',
           }),
         );
+        yield* Effect.promise(this.activate);
         const spec = yield* getAcceptedSystemSpec({
           db: this.db,
           selection: undefined,

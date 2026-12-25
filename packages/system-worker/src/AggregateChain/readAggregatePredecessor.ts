@@ -16,6 +16,7 @@ export const readAggregatePredecessor = Effect.fn(
   aggregateName: string,
   props: { aggregateVersion: number },
   recoveryRegistry: IRecoveryRegistry,
+  activate: () => Promise<void>,
 ) {
   const { aggregateVersion } = yield* Schema.decodeUnknownEffect(
     Schema.Struct({ aggregateVersion: VersionSchema }),
@@ -25,6 +26,7 @@ export const readAggregatePredecessor = Effect.fn(
       prefix: 'Invalid Aggregate predecessor request',
     }),
   );
+  yield* Effect.promise(activate);
   const subscriber = yield* readAggregateEnrollment(
     db,
     aggregateName,

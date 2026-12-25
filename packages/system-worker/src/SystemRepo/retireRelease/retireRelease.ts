@@ -1,12 +1,8 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import {
-  OwnerReleaseSchema,
-  type IOwnerRelease,
-} from '@zerospin/core/system/ownerReleaseDeployment';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import {
@@ -78,18 +74,10 @@ const decideRetirementTx = makeTx('SystemRepo.decideRetirementTx')(function* (
 export const retireRelease = Effect.fn('SystemRepo.retireRelease')(function* (
   db: IDb<typeof systemRepoDbConfig>,
   storage: Pick<DurableObjectStorage, 'kv' | 'transactionSync'>,
-  input: IOwnerRelease,
+  release: IOwnerRelease,
 ) {
   // 1 — Retrying a committed retirement must still succeed when the current
   // deployment omits the release.
-  const release = yield* Schema.decodeUnknownEffect(OwnerReleaseSchema)(input, {
-    onExcessProperty: 'error',
-  }).pipe(
-    mapParseError({
-      code: 'owner-release-invalid',
-      prefix: 'Invalid owner release',
-    }),
-  );
   const { kv } = storage;
   if (isReleaseRetired(kv, release)) {
     return { status: 'retired', release } as const;
