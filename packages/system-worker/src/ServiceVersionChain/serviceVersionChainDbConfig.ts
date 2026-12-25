@@ -3,15 +3,9 @@ import { makeTable, primitives } from '@zerospin/shapes';
 
 import { retiredAgentSubscriptions } from '../agentSubscriptions/agentSubscriptions.js';
 
-import { evaluatedServiceCommandShape } from './evaluatedServiceCommand.js';
-
 export const serviceVersionChainDbConfig = makeDbConfig({
   tables: {
     retiredAgentSubscriptions,
-    commands: makeTable({
-      name: 'commands',
-      shape: evaluatedServiceCommandShape,
-    }),
     branchPoint: makeTable({
       name: 'branchPoint',
       shape: {
@@ -33,13 +27,6 @@ export const serviceVersionChainDbConfig = makeDbConfig({
     archives: makeTable({
       name: 'archives',
       shape: { firstServiceIndex: primitives.integer({ primaryKey: true }) },
-    }),
-    archiveFanoutSubscribers: makeTable({
-      name: 'archiveFanoutSubscribers',
-      shape: {
-        singletonId: primitives.integer({ primaryKey: true }),
-        acknowledgedServiceIndex: primitives.integer(),
-      },
     }),
     agentVersionRepoFanoutSubscribers: makeTable({
       name: 'agentVersionRepoFanoutSubscribers',

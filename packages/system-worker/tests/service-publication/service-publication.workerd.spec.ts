@@ -85,7 +85,6 @@ function openService() {
   };
 }
 
-// 1. Lose the publication reply. 2. Retry after eviction. 3. Check compacted retries. 4. Recover archive delivery.
 testV1(
   'retries a lost publication reply after ServiceVersionRepo eviction without evaluating again',
   async () => {
@@ -104,16 +103,12 @@ testV1(
         head: db.select().from(schema.materializationHead).all(),
         outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
       }));
-    const publicationState = () =>
-      runInDurableObject(history, ({ db, schema }) => ({
-        commands: db.select().from(schema.commands).all(),
-        cursors: db
-          .select()
-          .from(schema.archiveFanoutSubscribers)
-          .all()
-          .map(row => row.acknowledgedServiceIndex),
-      }));
-    // 1. ServiceVersionChain commits while the archive is unavailable.
+    const archive = env.SERVICE_VERSION_ARCHIVE.getByName(`sva_${name}/1`);
+    const archived = () =>
+      runInDurableObject(archive, ({ db, schema }) =>
+        db.select().from(schema.commands).all(),
+      );
+    // Lose the Chain reply only after both the Archive and published head commit.
     const append = ServiceVersionChain.prototype.appendEvaluatedCommands;
     let lostReplies = 0;
     const publication = vi
@@ -166,7 +161,13 @@ testV1(
       'Success',
     );
     await runDurableObjectAlarm(repo);
-    await expect.poll(() => lostReplies).toBeGreaterThan(0);
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    expect((await history.getEvaluatedCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+    expect(await compactedThrough()).toBe(0);
+    expect(lostReplies).toBe(0);
 
     const pending = await materialization();
     expect(pending).toMatchObject({
@@ -174,7 +175,28 @@ testV1(
       head: [position],
       outbox: [{ id, serviceIndex: 1, serviceVersion: 1 }],
     });
-    expect((await publicationState()).commands).toEqual(pending.outbox);
+    archiveFault = 'after commit';
+    await evictDurableObject(repo);
+    await runDurableObjectAlarm(repo);
+    await expect.poll(() => lostArchiveReplies).toBeGreaterThan(0);
+    expect(await archived()).toEqual(pending.outbox);
+    expect((await history.getEvaluatedCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+    expect(await materialization()).toEqual(pending);
+    expect(await compactedThrough()).toBe(0);
+    expect(lostReplies).toBe(0);
+
+    archiveFault = null;
+    await evictDurableObject(history);
+    await evictDurableObject(archive);
+    await evictDurableObject(repo);
+    await runDurableObjectAlarm(repo);
+    await expect.poll(() => lostReplies).toBeGreaterThan(0);
+    expect(await archived()).toEqual(pending.outbox);
+    expect(await materialization()).toEqual(pending);
+    expect(sent.every(page => page.length === 1 && page[0] === 1)).toBe(true);
     expect(reservationEvaluations).toEqual(['rsv_one']);
     const retainedCommand = (await history.getEvaluatedCommand(position))
       .result;
@@ -189,7 +211,7 @@ testV1(
     await evictDurableObject(repo);
     await runDurableObjectAlarm(repo);
     await expect.poll(materialization).toEqual({ ...pending, outbox: [] });
-    expect((await publicationState()).commands).toEqual(pending.outbox);
+    expect(await archived()).toEqual(pending.outbox);
     expect(reservationEvaluations).toEqual(['rsv_one']);
     await expect
       .poll(
@@ -252,29 +274,6 @@ testV1(
       success: { id, serviceIndex: 1 },
     });
 
-    // 4. Lose the archive reply, then resend the same position after eviction.
-    await evictDurableObject(history);
-    const attempts = sent.length;
-    expect(attempts).toBeGreaterThan(0);
-    expect((await history.getEvaluatedCommand(position)).result).toEqual(
-      retainedCommand,
-    );
-    expect(sent).toHaveLength(attempts);
-    archiveFault = 'after commit';
-    expect(await runDurableObjectAlarm(history)).toBe(true);
-    await expect.poll(() => lostArchiveReplies).toBe(1);
-    expect(await publicationState()).toEqual({
-      commands: pending.outbox,
-      cursors: [0],
-    });
-    archiveFault = null;
-    await evictDurableObject(history);
-    expect(await runDurableObjectAlarm(history)).toBe(true);
-    await expect.poll(publicationState).toEqual({
-      commands: [],
-      cursors: [1],
-    });
-    expect(sent.slice(-2)).toEqual([[1], [1]]);
     expect((await history.getEvaluatedCommand(position)).result).toEqual(
       retainedCommand,
     );
@@ -282,6 +281,97 @@ testV1(
   },
   20_000,
 );
+
+testV1(
+  'refuses the prior physical ServiceVersionChain layout without writing',
+  async () => {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    expect((await catalog.initialize()).result._tag).toBe('Success');
+    const { key } = openService();
+    const name = Effect.runSync(
+      serviceVersionChainNameUtils.makeName({ ...key, serviceVersion: 1 }),
+    );
+    const history = env.SERVICE_VERSION_CHAIN.getByName(name);
+    expect((await history.getInputCheckpoint()).result._tag).toBe('Success');
+    const compatible = await catalog.preflightDeployment(spec);
+    expect(compatible.result._tag).toBe('Success');
+    await runInDurableObject(history, (_, { storage }) => {
+      storage.sql.exec(
+        'CREATE TABLE commands (serviceIndex INTEGER PRIMARY KEY)',
+      );
+      storage.sql.exec(
+        'CREATE TABLE archiveFanoutSubscribers (singletonId INTEGER PRIMARY KEY, acknowledgedServiceIndex INTEGER NOT NULL)',
+      );
+      storage.sql.exec('INSERT INTO commands VALUES (1)');
+      storage.sql.exec('INSERT INTO archiveFanoutSubscribers VALUES (1, 0)');
+    });
+    const state = () =>
+      runInDurableObject(history, (_, { storage }) => ({
+        schema: storage.sql
+          .exec('SELECT sql FROM sqlite_schema ORDER BY name')
+          .toArray(),
+        head: storage.sql.exec('SELECT * FROM historyHead').toArray(),
+        writes: storage.sql.exec('SELECT total_changes()').one(),
+      }));
+    const before = await state();
+    expect((await catalog.preflightDeployment(spec)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-worker-storage-layout-incompatible' },
+    });
+    expect(await state()).toEqual(before);
+  },
+);
+
+it('refuses a prior ServiceVersionChain registration without writing', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const active = readServingSystemSpec();
+  if (active === undefined) expect.fail('Expected the stable System Worker');
+  expect((await catalog.registerSystemSpec({ spec: active })).result._tag).toBe(
+    'Success',
+  );
+  const { key } = openService();
+  const name = Effect.runSync(
+    serviceVersionChainNameUtils.makeName({ ...key, serviceVersion: 2 }),
+  );
+  const history = env.CUTOVER_SERVICE_VERSION_CHAIN.getByName(name);
+  expect((await history.getInputCheckpoint()).result._tag).toBe('Success');
+  await runInDurableObject(catalog, async (instance, { storage }) => {
+    const registration = storage.sql
+      .exec<{ tableNames: string }>(
+        'SELECT tableNames FROM repos WHERE repoName = ?',
+        name,
+      )
+      .one();
+    const tableNames = [
+      ...JSON.parse(registration.tableNames),
+      'commands',
+      'archiveFanoutSubscribers',
+    ];
+    storage.sql.exec(
+      'UPDATE repos SET tableNames = ? WHERE repoName = ?',
+      JSON.stringify(tableNames),
+      name,
+    );
+    const state = () => ({
+      registrations: storage.sql
+        .exec('SELECT * FROM repos ORDER BY repoName')
+        .toArray(),
+      accepted: storage.sql
+        .exec('SELECT * FROM acceptedSystemSpecs ORDER BY hash')
+        .toArray(),
+      writes: storage.sql.exec('SELECT total_changes()').one(),
+    });
+    const before = state();
+    expect((await instance.preflightDeployment(active)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-worker-storage-layout-incompatible' },
+    });
+    expect(state()).toEqual(before);
+  });
+});
 
 // 1. Compact V1. 2. Omit V2. 3. Recover import. 4. Relist V2. 5. Retry the inherited checkpoint.
 it('restores the branch predecessor through enrollment and evaluates the next command on the child release', async () => {
@@ -508,6 +598,19 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     expect(result.success).toMatchObject({
       rows: [{ serviceIndex: 1 }],
       lastIndex: 2,
+    });
+    const suffix = await history.getEvaluatedCommandPage({
+      afterIndex: 1,
+      maxIndex: 2,
+    });
+    expect(suffix.result).toMatchObject({
+      success: { rows: [{ serviceIndex: 2 }], lastIndex: 2 },
+    });
+    const { result: archives }: IRpcEnvelope<IRepoTableData> =
+      await history.getRepoTableRows({ tableName: 'archives' });
+    expect(archives).toMatchObject({
+      _tag: 'Success',
+      success: { rows: [{ firstServiceIndex: 2 }] },
     });
     for (const [boundary, maxIndex] of [
       ['past inherited prefix', 2],

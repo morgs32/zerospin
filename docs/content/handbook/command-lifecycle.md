@@ -18,7 +18,7 @@ One `AggregateChain` orders commands across releases of **one instance**. One `S
 | Original acknowledgement | `AggregateChain` calls `recordOriginalCommandOutcomeTx` | `ServiceChain` calls `recordOriginalCommandOutcomeTx` | Original `outcome`, finalized position and pending outgoing operations   |
 | Publication              | `AggregateVersionChain`                                 | `ServiceVersionChain`                                 | Immutable evaluated history for this release                             |
 
-Publication and original acknowledgement can happen in either order after the execution commit. An Actor projection and the originating Node can each be further behind. To see what reached the player, follow [selected views](/handbook/selected-views).
+Publication and original acknowledgement can happen in either order after the execution commit. The VersionRepo clears its publication outbox only after the VersionChain has stored the entire page in its Archive and committed the published head. An Actor projection and the originating Node can each be further behind. To see what reached the player, follow [selected views](/handbook/selected-views).
 
 ## Admit a page once
 

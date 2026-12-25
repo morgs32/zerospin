@@ -61,9 +61,9 @@ The VersionRepo keeps each pending page until its VersionChain acknowledges publ
 
 **Aggregate publication** goes directly to `AggregateVersionArchive`. `AggregateVersionChain.appendEvaluatedCommands` validates the whole page, waits for every Archive write, then commits its published head with recovery armed. A crash can leave durable rows above that head. Readers cannot see them until a successful retry advances the head.
 
-**Service publication** commits the complete commands and head in `ServiceVersionChain` first. Its `archiveFanout` copies them to `ServiceVersionArchive`. The acknowledgement advances the Archive cursor and deletes the covered local copies in one transaction. The unarchived suffix is bounded at 64 positions. A full suffix delays fresh publication while exact retries remain possible.
+**Service publication** goes directly to `ServiceVersionArchive`. `ServiceVersionChain.appendEvaluatedCommands` validates the whole page, waits for every Archive write, then commits its published head with recovery armed. `ServiceVersionRepo` keeps the page pending until that acknowledgement. If the reply is lost, it retries the same commands without re-executing them. Actor and Agent delivery use their own cursors and never read beyond the published head.
 
-Each Archive range starts at a recorded owner index. A definite capacity refusal with a valid durable end position permits the VersionChain to record the successor route and retry the remaining range. A lost reply cannot establish a new route. A read stops at the inherited boundary, Archive range end or local suffix boundary and resumes from the last returned position.
+Each Archive range starts at a recorded owner index. A definite capacity refusal with a valid durable end position permits the VersionChain to record the successor route and retry the remaining range. A lost reply cannot establish a new route. A read stops at the inclusive inherited checkpoint, the Archive range end, the requested maximum or the published head, whichever applies first. It resumes from the last returned position.
 
 ## Compact admitted input
 

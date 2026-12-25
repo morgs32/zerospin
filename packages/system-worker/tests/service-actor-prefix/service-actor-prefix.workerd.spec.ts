@@ -1208,9 +1208,6 @@ it('bounds pending Actor publications before resource changes and drains them be
       .result._tag,
   ).toBe('Success');
   expect(await projection()).toEqual(full);
-  await runInDurableObject(source, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
-  );
   expect(
     (await source.appendEvaluatedCommands({ commands: commands.slice(64) }))
       .result._tag,

@@ -2,6 +2,7 @@ import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
+  ensureZerospinError,
   makeZerospinError,
   mapParseError,
   type IZerospinError,
@@ -24,10 +25,8 @@ import {
 } from '../agentSubscriptions/agentSubscriptions.js';
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import {
-  makeArchiveFanoutQueue,
   makeFanoutQueue,
   type IFanoutDelivery,
-  type IFanoutDeliveryQueue,
   type IFanoutQueue,
 } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
@@ -63,9 +62,9 @@ import {
   type IEvaluatedServiceCommand,
   type IServiceCommandCheckpoint,
 } from './evaluatedServiceCommand.js';
-import { readServiceCommandPage } from './readServiceCommandPage.js';
 import { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
 import { serviceVersionChainName } from './serviceVersionChainName.js';
+import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
 const getServiceChain = bindRepoNamespace(
@@ -309,58 +308,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
 
   readonly #appendSemaphore = Semaphore.makeUnsafe(1);
 
-  readonly #archiveFanout: IFanoutDeliveryQueue<
-    'archiveFanout',
-    IEvaluatedServiceCommand,
-    IServiceHistoryError
-  > = makeArchiveFanoutQueue({
-    RpcTarget,
-    managedRuntime: authoredReleaseRepoRuntime.managedRuntime,
-    runInvocation: runWorkerInvocation,
-    encodeRpcOutcome: makeWorkerRpcEnvelope,
-    background: promise => this.ctx.waitUntil(promise),
-    db: this.db,
-    recoveryRegistry: this.recoveryRegistry,
-    subscriberTable: this.schema.archiveFanoutSubscribers,
-    subscriberIdentityColumns: {
-      singletonId: this.schema.archiveFanoutSubscribers.singletonId,
-    },
-    subscriberIndexColumn:
-      this.schema.archiveFanoutSubscribers.acknowledgedServiceIndex,
-    readTip: () => readTip(this.db),
-    readPage: page => {
-      const lastIndex = readTip(this.db);
-      if (page.afterIndex >= Math.min(page.maxIndex ?? lastIndex, lastIndex)) {
-        return Effect.succeed({ rows: [], lastIndex });
-      }
-      const range = this.#archiveRange(page.afterIndex + 1);
-      return this.#readPage({
-        ...page,
-        maxIndex: Math.min(page.maxIndex ?? lastIndex, range.lastServiceIndex),
-      });
-    },
-    acknowledge: (tx, _identity, throughIndex) => {
-      tx.delete(this.schema.commands)
-        .where(lte(this.schema.commands.serviceIndex, throughIndex))
-        .run();
-    },
-    openReceiver: () =>
-      Effect.succeed({
-        receive: (delivery: IFanoutDelivery<IEvaluatedServiceCommand>) =>
-          authoredReleaseRepoRuntime.managedRuntime.runPromise(
-            this.#deliverArchivePage(delivery.rows).pipe(effect =>
-              makeWorkerRpcEnvelope(effect),
-            ),
-          ),
-        [Symbol.dispose]: () => {},
-      }),
-  });
-
-  get archiveFanout() {
-    void this.activate();
-    return this.#archiveFanout;
-  }
-
   override onRepoStartup() {
     return Effect.sync(() => {
       this.db.transaction(tx => {
@@ -382,22 +329,8 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             .onConflictDoNothing()
             .run();
         }
-        tx.insert(this.schema.archiveFanoutSubscribers)
-          .values({ singletonId: 1, acknowledgedServiceIndex: 0 })
-          .onConflictDoNothing()
-          .run();
       });
     });
-  }
-
-  #archivedThrough() {
-    return (
-      this.db
-        .select()
-        .from(this.schema.archiveFanoutSubscribers)
-        .where(eq(this.schema.archiveFanoutSubscribers.singletonId, 1))
-        .get()?.acknowledgedServiceIndex ?? 0
-    );
   }
 
   #archiveRange(serviceIndex: number) {
@@ -429,15 +362,8 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     };
   }
 
-  /*
-   * ServiceVersionChain writes an Archive page on behalf of archiveFanout.
-   * Only the queue acknowledgement can prune the local copies.
-   *
-   * 1. Select the range for the next position.
-   * 2. Handle a definite capacity refusal.
-   * 3. Advance only after a successful write.
-   */
-  #deliverArchivePage(
+  /** Store each range before publishing the logical head. */
+  #appendToArchives(
     rows: readonly IEvaluatedServiceCommand[],
   ): Effect.Effect<void, IServiceHistoryError> {
     return Effect.gen({ self: this }, function* () {
@@ -453,9 +379,14 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         const archive = yield* getLocalServiceVersionArchive({
           key: { ...this.key, firstServiceIndex: range.firstServiceIndex },
         });
-        const reply = yield* Effect.promise(() =>
-          archive.appendEvaluatedCommands({ commands: chunk }),
-        );
+        const reply = yield* Effect.tryPromise({
+          try: () => archive.appendEvaluatedCommands({ commands: chunk }),
+          catch: error =>
+            ensureZerospinError({
+              code: 'service-version-archive-transport-failed',
+              error,
+            }),
+        });
         const result = yield* readRpcEnvelope(reply).pipe(
           Effect.match({
             onSuccess: () => ({ _tag: 'Success' as const }),
@@ -484,8 +415,10 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             }),
           );
           if (
+            range.lastServiceIndex !== Number.MAX_SAFE_INTEGER ||
             lastServiceIndex < range.firstServiceIndex ||
-            lastServiceIndex >= range.lastServiceIndex
+            lastServiceIndex < first.serviceIndex - 1 ||
+            lastServiceIndex >= chunk.at(-1)!.serviceIndex
           ) {
             return yield* Effect.fail(error);
           }
@@ -636,76 +569,54 @@ export class ServiceVersionChain extends makeMigratableDORepo(
       const maxIndex = Math.min(lastIndex, page.maxIndex ?? lastIndex);
       if (page.afterIndex >= maxIndex) return { rows: [], lastIndex };
       const branch = this.db.select().from(this.schema.branchPoint).get();
-      if (branch && page.afterIndex < branch.caughtUpThrough) {
-        const { rows } = yield* this.#readPredecessorPage(
-          page.afterIndex,
-          Math.min(maxIndex, branch.caughtUpThrough),
-        );
-        if (rows[0]?.serviceIndex !== page.afterIndex + 1) {
-          return yield* makeZerospinError(
-            'service-predecessor-history-missing',
-          );
-        }
-        return {
-          rows: rows.map(row => ({ row, index: row.serviceIndex })),
-          lastIndex,
-        };
-      }
-      const archivedThrough = this.#archivedThrough();
-      if (page.afterIndex < archivedThrough) {
-        const range = this.#archiveRange(page.afterIndex + 1);
+      const { afterIndex } = page;
+      const inherited =
+        branch !== undefined && afterIndex < branch.caughtUpThrough;
+      let throughIndex: number;
+      let source: IServiceHistoryPage;
+      if (inherited) {
+        throughIndex = Math.min(maxIndex, branch.caughtUpThrough);
+        source = yield* this.#readPredecessorPage(afterIndex, throughIndex);
+      } else {
+        const range = this.#archiveRange(afterIndex + 1);
+        throughIndex = Math.min(maxIndex, range.lastServiceIndex);
         const archive = yield* getLocalServiceVersionArchive({
           key: { ...this.key, firstServiceIndex: range.firstServiceIndex },
         });
-        const archived = yield* Effect.promise(() =>
-          archive.getPage({
-            afterIndex: page.afterIndex,
-            maxIndex: Math.min(
-              maxIndex,
-              archivedThrough,
-              range.lastServiceIndex,
-            ),
-          }),
+        source = yield* Effect.promise(() =>
+          archive.getPage({ afterIndex, maxIndex: throughIndex }),
         ).pipe(Effect.flatMap(readRpcEnvelope));
-        if (archived.rows[0]?.serviceIndex !== page.afterIndex + 1) {
-          return yield* makeZerospinError(
-            'service-version-archive-history-missing',
-          );
-        }
-        return {
-          rows: archived.rows.map(row => ({ row, index: row.serviceIndex })),
-          lastIndex,
-        };
       }
-      const rows = readServiceCommandPage({
-        db: this.db,
-        dbConfig: serviceVersionChainDbConfig,
-        afterIndex: page.afterIndex,
-        maxIndex,
-      });
-      if (rows[0]?.index !== page.afterIndex + 1) {
+      const { rows } = source;
+      if (
+        source.lastIndex < throughIndex ||
+        rows.length === 0 ||
+        rows.some(
+          (row, offset) =>
+            row.serviceIndex !== afterIndex + offset + 1 ||
+            row.serviceIndex > throughIndex,
+        )
+      ) {
         return yield* makeZerospinError(
-          'service-version-archive-history-missing',
+          inherited
+            ? 'service-predecessor-history-missing'
+            : 'service-version-archive-history-missing',
         );
       }
-      return { rows, lastIndex };
+      return {
+        rows: rows.map(row => ({ row, index: row.serviceIndex })),
+        lastIndex,
+      };
     });
   }
 
-  /*
-   * ServiceVersionChain publishes a bounded local suffix. Actor, Agent and
-   * Archive delivery each advance independently from this history.
-   *
-   * 1. Validate the publication request.
-   * 2. Compare retries with immutable history.
-   * 3. Commit fresh rows with the logical head.
-   */
+  /** Publish only after every fresh command is durable in its Archive range. */
   async appendEvaluatedCommands(props: {
     commands: readonly IEvaluatedServiceCommand[];
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       Effect.gen({ self: this }, function* () {
-        // 1 — Check owner and order before contending for the append permit.
+        // Check owner and order before contending for the append permit.
         const { commands } = yield* Schema.decodeUnknownEffect(
           Schema.Struct({
             commands: Schema.Array(
@@ -739,8 +650,11 @@ export class ServiceVersionChain extends makeMigratableDORepo(
           const serviceRelease =
             requireAuthoredWorkerConfig().system.services[this.key.serviceName]
               ?.releases[this.key.serviceVersion];
+          if (serviceRelease === undefined) {
+            return yield* makeZerospinError('service-version-unsupported');
+          }
           if (
-            serviceRelease?.branchFrom &&
+            serviceRelease.branchFrom &&
             !this.db.select().from(this.schema.branchPoint).get()
           ) {
             return yield* makeZerospinError({
@@ -749,9 +663,13 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             });
           }
 
-          // 2 — The Archive may already own an acknowledged row. Read through
-          // the directory before deciding which positions are new.
-          const tip = readTip(this.db);
+          const head = this.db.select().from(this.schema.historyHead).get();
+          if (head === undefined) {
+            return yield* makeZerospinError(
+              'service-version-history-head-missing',
+            );
+          }
+          const tip = head.serviceIndex;
           for (const command of commands) {
             if (command.serviceIndex > tip) break;
             const retained = yield* this.#readEvaluatedCommand(
@@ -764,12 +682,18 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             }
           }
 
-          // 3 — The transaction checks Archive capacity and keeps the full output
-          // readable until archiveFanout acknowledges its own copy.
-          yield* appendEvaluatedCommandsTx(this.db, {
-            commands: commands.filter(command => command.serviceIndex > tip),
+          const fresh = commands.filter(command => command.serviceIndex > tip);
+          const last = fresh.at(-1);
+          if (last === undefined) return;
+          yield* validateEvaluatedCommandPublication({
+            commands: fresh,
+            head,
             serviceRelease,
-          }).pipe(this.repoAlarms.commitWithRecovery);
+          });
+          yield* this.#appendToArchives(fresh);
+          yield* appendEvaluatedCommandsTx(this.db, last).pipe(
+            this.repoAlarms.commitWithRecovery,
+          );
         }).pipe(this.#appendSemaphore.withPermits(1));
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );

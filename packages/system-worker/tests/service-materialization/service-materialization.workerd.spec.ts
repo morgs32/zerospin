@@ -25,6 +25,7 @@ import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
+import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import {
   reservationWorkEvaluations,
@@ -383,7 +384,7 @@ it.each([
 
 it.each([
   ['gap', [{ ...published, serviceIndex: 2 }], gap],
-  ['gap after the first insert', [valid, third], gap],
+  ['gap in the suffix', [valid, third], gap],
   ['dispositionChainHash', [published], 'service-evaluated-command-invalid'],
   ['model', [{ ...published, operations: [unknown] }], badModel],
   ['model version', [{ ...published, operations: [upgraded] }], badModel],
@@ -396,11 +397,13 @@ it.each([
 ] as const)(
   'refuses invalid publication %s without advancing history',
   async (_, commands, code) => {
+    const archiveAppend = vi.spyOn(
+      ServiceVersionArchive.prototype,
+      'appendEvaluatedCommands',
+    );
     const { result } = await history.appendEvaluatedCommands({ commands });
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
-    await runInDurableObject(history, ({ db, schema }) => {
-      expect(db.select().from(schema.commands).all()).toEqual([]);
-    });
+    expect(archiveAppend).not.toHaveBeenCalled();
     const page = await history.getEvaluatedCommandPage({ afterIndex: 0 });
     expect(page.result).toEqual({
       _tag: 'Success',
