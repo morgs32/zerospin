@@ -8,6 +8,7 @@ import {
   isNonExternalContract,
   isServiceContract,
 } from '../make/constructContractRelease.ts';
+import type { IPayloadHistory } from '../payloadHistory.ts';
 import { resolveContractVersion } from '../resolveContractVersion.ts';
 import { ServiceContractRelease } from '../ServiceContractRelease.ts';
 import type {
@@ -23,8 +24,9 @@ export function prepareServiceInvocation<
 >(props: {
   contract: C & { readonly external?: undefined };
   command: COMMAND;
+  history?: IPayloadHistory | undefined;
 }) {
-  const { contract, command } = props;
+  const { contract, command, history } = props;
 
   return Effect.gen(function* () {
     assertSameCoreInstance({
@@ -55,6 +57,7 @@ export function prepareServiceInvocation<
       fromVersion: source.version,
       toVersion: contract.version,
       payload: command.payload,
+      history,
     });
     const invocation = {
       contract,

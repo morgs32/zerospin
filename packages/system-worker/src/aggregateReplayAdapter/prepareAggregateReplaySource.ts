@@ -1,3 +1,4 @@
+import { prepareDownFacts } from '@zerospin/core/actor/adaptActorFacts';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { EncodedAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { adaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPayload/adaptPayload/adaptPayload';
@@ -5,9 +6,11 @@ import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPa
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { isNonExternalContract } from '@zerospin/core/contracts/make/constructContractRelease';
+import { payloadHistory } from '@zerospin/core/contracts/payloadHistory';
 import { resolveContractVersion } from '@zerospin/core/contracts/resolveContractVersion';
 import { withCommandEvaluationClock } from '@zerospin/core/contracts/withCommandEvaluationClock';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
+import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
 import { makeZerospinError } from '@zerospin/error';
 import { runSynchronousExit } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
@@ -18,6 +21,7 @@ import type { IPreparedAggregateReplayPayload } from '../AggregateVersionRepo/ut
 
 export const AggregateReplaySourceRequestSchema = Schema.Struct({
   command: EncodedAggregateCommandSchema,
+  receivingActorVersion: Schema.NullOr(VersionSchema),
   receivingContractVersion: Schema.NullOr(VersionSchema),
   finalizedAt: Schema.Date,
 });
@@ -29,7 +33,12 @@ export function prepareAggregateReplaySource(
   release: IAnyAggregateRelease,
   request: IAggregateReplaySourceRequest,
 ) {
-  const { command, finalizedAt, receivingContractVersion } = request;
+  const {
+    command,
+    finalizedAt,
+    receivingContractVersion,
+    receivingActorVersion,
+  } = request;
   const preparation = Effect.gen(function* () {
     const actor =
       command.kind === 'actor' ? release.actors[command.actorName] : undefined;
@@ -53,6 +62,16 @@ export function prepareAggregateReplaySource(
     }
     const actorClaims = yield* decodeAndValidateActorClaims(command, actor);
     const sourcePayload = yield* decodeAndAdaptPayload(contract, { command });
+    if (actor && actorClaims) {
+      yield* validateIdentityPayload({
+        actor,
+        contract,
+        claims: actorClaims,
+        payload: sourcePayload,
+        requireBindings:
+          command.kind === 'actor' && command.origin === 'session',
+      });
+    }
     let adaptedPayload = command.payload;
     if (
       receivingContractVersion !== null &&
@@ -67,6 +86,7 @@ export function prepareAggregateReplaySource(
         fromVersion: command.contractVersion,
         toVersion: receivingContractVersion,
         payload: sourcePayload,
+        history: payloadHistory(command, actorClaims),
       });
       adaptedPayload = yield* encodePayload(contract, {
         version: receivingContractVersion,
@@ -78,6 +98,12 @@ export function prepareAggregateReplaySource(
       sourcePayload,
       adaptedPayload,
       actorClaims: actorClaims ?? null,
+      downFacts: yield* prepareDownFacts({
+        actor,
+        original: actorClaims,
+        receivingActorVersion:
+          receivingContractVersion === null ? null : receivingActorVersion,
+      }),
       sourceHasExtension: release.extensions[command.commandName] !== undefined,
     } satisfies IPreparedAggregateReplayPayload;
   }).pipe(

@@ -12,6 +12,7 @@ import { mapValues } from 'es-toolkit';
 import { runAuthoredCallback } from '../../../execution/runAuthoredCallback.ts';
 import type { IInferCommandPayload } from '../../../models/types.ts';
 import { DownAdapterRefused } from '../../DownAdapterRefused.ts';
+import type { IPayloadHistory } from '../../payloadHistory.ts';
 import type { IContractRelease } from '../../types.ts';
 
 export function adaptPayload<
@@ -21,6 +22,7 @@ export function adaptPayload<
 >(
   contract: CONTRACT,
   props: {
+    history?: IPayloadHistory | undefined;
     fromVersion: FROM;
     toVersion: TO;
     payload: IShape extends NonNullable<CONTRACT['__payloads']>[FROM]
@@ -45,13 +47,23 @@ export function adaptPayload<
 >;
 export function adaptPayload(
   contract: IContractRelease,
-  props: { fromVersion: number; toVersion: number; payload: unknown },
+  props: {
+    fromVersion: number;
+    toVersion: number;
+    payload: unknown;
+    history?: IPayloadHistory | undefined;
+  },
 ): Effect.Effect<unknown, typeof DownAdapterRefused | IZerospinError>;
 export function adaptPayload(
   contract: IContractRelease,
-  props: { fromVersion: number; toVersion: number; payload: unknown },
+  props: {
+    fromVersion: number;
+    toVersion: number;
+    payload: unknown;
+    history?: IPayloadHistory | undefined;
+  },
 ) {
-  const { fromVersion, toVersion, payload } = props;
+  const { fromVersion, toVersion, payload, history } = props;
 
   return Effect.fn('contracts.adaptPayload')(function* () {
     const { commandName } = contract;
@@ -123,7 +135,7 @@ export function adaptPayload(
         );
       }
       const result = yield* runAuthoredCallback({
-        program: Effect.suspend(() => adapter({ payload: adapted })),
+        program: Effect.suspend(() => adapter({ payload: adapted, history })),
         code: 'contract-payload-adapter-failed',
       });
       if (!upward && result === DownAdapterRefused) {

@@ -1,0 +1,33 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
+import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { primitives } from '@zerospin/shapes';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+import { vi } from 'vitest';
+
+import { sendMessageV1 } from './sendMessageV1.ts';
+
+export const authenticate = vi.fn(() => Effect.die('replay authenticated'));
+export const authorize = vi.fn(() => Effect.void);
+export const memberV1 = makeActor({
+  definition: defineAggregateActor({ name: 'member' }),
+  version: 1,
+  db: makeQueryDbVersion({ models: {} }),
+  authentication: {
+    identity: makeIdentity({ accountId: primitives.text() }),
+    claimsSchema: Schema.Struct({ role: Schema.String }),
+    credentialsSchema: Schema.String,
+    authenticate,
+  },
+  authorize,
+  selections: {},
+  guards: {
+    sendMessage: ({ identity, claims }) =>
+      identity.accountId === 'alice' && claims.role === 'writer'
+        ? Effect.void
+        : Effect.die('wrong original guard facts'),
+  },
+  contracts: { sendMessage: sendMessageV1 },
+});

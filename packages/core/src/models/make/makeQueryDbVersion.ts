@@ -24,6 +24,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isPlainObject, mapValues } from 'es-toolkit';
 
+import { readRecorded } from '../../actor/Unrecorded.ts';
 import type {
   IContractReadOptions,
   IContractReadResult,
@@ -503,7 +504,7 @@ export function captureProjectionSource(
     for (const binding of bindings) {
       if (
         binding.type === 'identity' &&
-        typeof identity[binding.name] !== 'string'
+        typeof readRecorded(identity[binding.name]) !== 'string'
       ) {
         throw new Error(`Missing selection parameter ${binding.name}`);
       }

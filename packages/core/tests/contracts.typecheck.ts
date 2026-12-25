@@ -217,6 +217,16 @@ export function actorGrantExamples() {
     definition: defineAggregateContract('post'),
     version: 3,
     payload: { sender: identity.userId },
+    guard: input => {
+      // @ts-expect-error Only historical payload adapters receive verified facts.
+      void input.history;
+      return Effect.void;
+    },
+    program: input => {
+      // @ts-expect-error Ordinary programs operate on the completed payload.
+      void input.history;
+      return Effect.void;
+    },
   });
   const shared = {
     db: makeQueryDbVersion({ models: {} }),
@@ -258,6 +268,31 @@ export function actorGrantExamples() {
           void props.command;
         }),
     },
+  });
+  upgradeActor({
+    from: member,
+    // @ts-expect-error Actor fact adapters are synchronous and return both records.
+    up: facts => Effect.succeed(facts),
+  });
+  upgradeContract({
+    from: post,
+    version: 4,
+    up: ({ payload, history }) =>
+      Effect.gen(function* () {
+        const facts = history
+          ? yield* history.facts({
+              identity,
+              claimsSchema: Schema.Struct({ role: Schema.String }),
+            })
+          : undefined;
+        if (facts) {
+          assert<Equals<typeof facts.identity.userId, string>>();
+          assert<Equals<typeof facts.claims.role, string>>();
+          // @ts-expect-error No credentials are available from historical facts.
+          void facts.credentials;
+        }
+        return payload;
+      }),
   });
   upgradeActor({
     from: member,

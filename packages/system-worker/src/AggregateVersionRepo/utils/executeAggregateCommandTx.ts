@@ -1,3 +1,4 @@
+import { UnrecordedFact } from '@zerospin/core/actor/Unrecorded';
 import { checkActorWrites } from '@zerospin/core/contracts/checkActorWrites';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeBusinessFailure } from '@zerospin/core/contracts/failureCodec';
@@ -182,17 +183,21 @@ export const executeAggregateCommandTx = makeFn(
   }
   // Adapter failures, including suspension, abort materialization.
   let failure =
-    executionContract !== undefined &&
+    mode === 'replay' &&
     Cause.isDieReason(reason) &&
-    Cause.isAsyncFiberError(reason.defect)
-      ? makeZerospinError({
-          code: 'program-must-be-synchronous',
-          message:
-            'Programs and their capabilities must complete synchronously',
-        })
-      : Cause.isFailReason(reason)
-        ? reason.error
-        : undefined;
+    reason.defect instanceof UnrecordedFact
+      ? makeZerospinError('aggregate-contract-unsupported')
+      : executionContract !== undefined &&
+          Cause.isDieReason(reason) &&
+          Cause.isAsyncFiberError(reason.defect)
+        ? makeZerospinError({
+            code: 'program-must-be-synchronous',
+            message:
+              'Programs and their capabilities must complete synchronously',
+          })
+        : Cause.isFailReason(reason)
+          ? reason.error
+          : undefined;
   if (failure === undefined) return yield* Effect.failCause(exit.cause);
   // Source provenance and input were checked before a local support refusal.
   if (failure === DownAdapterRefused) {

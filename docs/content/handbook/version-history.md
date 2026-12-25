@@ -47,6 +47,14 @@ For an Actor command, `AggregateVersionRepo` and `ServiceVersionRepo` reuse the 
 
 The receiving Actor, including `system`, must have an active or [deprecated grant](/handbook/versioning-and-deployment#withdraw-an-actor-grant). Its selections still limit shared reads and writes after Session exposure ends. An extension runs only if the source also declared one. After grant removal, a valid command records `aggregate-contract-unsupported` or `service-contract-unsupported` with zero operations and advances the checkpoint, even when another Actor still grants the command. A rebuild can therefore omit rows a branch inherited through its inclusive checkpoint.
 
+### Adapt historical Actor commands
+
+Actor versions evolve independently of contract versions. The source release verifies its original grant, facts and protected payload. For an older receiving release the newer declaration supplies the reverse conversion. The receiving release can apply forward conversions from its own lineage. Both directions use the [Actor and contract adapters](/reference/sdk#historical-adapters).
+
+For example, Team V1 recorded a member’s account ID. In V2 the Actor maps that ID to `identity.userId`. The payload adapter independently derives `senderUserId` from the original verified account ID. A System message keeps its supplied sender. For an authenticated message the receiving release compares the protected sender with the adapted identity before the Actor guard runs. A disagreement, invalid source or missing required adapter stops materialization at the previous checkpoint. The admitted payload and verified facts stay unchanged.
+
+A fact such as an organization ID may never have been recorded. If an adapter returns `Unrecorded` for that field, a personal preference can still replay. Reading the field in an Actor guard, requiring it for a protected binding or binding it for a selected read or mutation makes that command unsupported. The VersionRepo rolls back the business savepoint, retains the family’s unsupported outcome with zero operations and advances the checkpoint. Declaring a selection alone does not consume its inputs.
+
 ## Publish and archive
 
 The VersionRepo keeps each pending page until its VersionChain acknowledges publication. The VersionChain compares old positions for exact equality and requires a contiguous new suffix.
