@@ -29,7 +29,6 @@ export const openDraftReplica = Effect.fn(function* (userId: string) {
       aggregateId,
       identity: { userId },
       projection: { userId },
-      claims: {},
       identityBindings: definition.identityBindings,
     },
   };

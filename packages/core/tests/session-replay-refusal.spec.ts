@@ -192,6 +192,8 @@ describe('Expected replay refusal preserves pending originals', () => {
         const refused = yield* Effect.exit(
           harness.push({
             ...createInput,
+            // Only the backend adds the author's verified policy claims.
+            claims: { ...createInput.claims, claims: {} },
             id: 'cmd_create',
             origin: 'session',
             nodeId: retained.nodeId,
