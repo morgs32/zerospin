@@ -81,6 +81,7 @@ import {
   sendExternalReceiptV1,
 } from './fixtures/receipts/sendExternalReceiptV1.ts';
 import { completeLookupV1 } from './fixtures/service-api-dependencies/completeLookupV1.ts';
+import { lookupUsernameV1 } from './fixtures/service-api-dependencies/lookupUsernameV1.ts';
 
 class ReleasePolicy extends Context.Service<ReleasePolicy, boolean>()(
   'ReleasePolicy',
@@ -587,6 +588,14 @@ export function rejectedExternalContractExamples() {
   const receipt = sendExternalReceiptV1.external;
   type IServiceRequest = Parameters<typeof receipt.request>[0];
   assert<Equals<keyof IServiceRequest, 'payload' | 'serviceApis'>>();
+  const lookup = lookupUsernameV1.external;
+  type ILookupRequest = Parameters<typeof lookup.request>[0];
+  makeExternalContract({
+    ...lookup,
+    // @ts-expect-error Service requests cannot require an Aggregate ID.
+    request: (input: ILookupRequest & { aggregateId: string }) =>
+      Effect.succeed(input.aggregateId.toUpperCase()),
+  });
   makeExternalContract({
     ...move,
     // @ts-expect-error External implementations cannot declare Actor claims.
