@@ -51,6 +51,7 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
   };
   const key = { systemId: getInstanceSystemId(), ...address };
   const repo = Effect.runSync(AggregateVersionRepo.getRepo({ key }));
+  await Effect.runPromise(readRpcEnvelope(await repo.awaitStartup()));
   const messages = teamV2.models.message.drizzleSchema;
   using authenticate = vi.spyOn(memberV2.authentication, 'authenticate');
   using authorize = vi.spyOn(memberV2, 'authorize');
@@ -198,6 +199,7 @@ it('rechecks interrupted V2 originals but preserves committed and historical sen
   if (!repo.name) expect.fail('Expected a named Team Repo');
   if (!hasRestoreRepo(env)) expect.fail('Missing Team restoration namespace');
   const restored = env.TEAM_RESTORE_REPO.getByName(repo.name);
+  await Effect.runPromise(readRpcEnvelope(await restored.awaitStartup()));
   await runInDurableObject(
     restored,
     async ({ db, key, schema, repoAlarms }, { storage }) => {
