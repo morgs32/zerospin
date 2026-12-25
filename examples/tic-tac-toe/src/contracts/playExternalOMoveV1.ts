@@ -8,8 +8,8 @@ import { playExternalOMoveDefinitionV1 } from './playExternalOMoveDefinitionV1';
 
 export const playExternalOMoveV1 = makeExternalContract({
   definition: playExternalOMoveDefinitionV1,
-  request: ({ payload }) =>
-    ChooseComputerMove.use(choose => choose(payload.board)),
+  request: ({ aggregateId, payload }) =>
+    ChooseComputerMove.use(choose => choose(payload.board, aggregateId)),
   onSuccess: {
     contract: applyComputerMoveV1,
     payload: ({ payload, response }) => ({

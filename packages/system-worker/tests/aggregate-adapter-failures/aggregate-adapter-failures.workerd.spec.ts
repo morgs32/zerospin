@@ -2256,6 +2256,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
       assert(parent._tag === 'Success');
       const operation = parent.success.operations[0];
       assert(operation?.operationName === 'external');
+      expect(operation.payload).toEqual({ reservationId });
       const position = {
         parentCommandId: parent.success.id,
         operationIndex: operation.operationIndex,
@@ -2285,6 +2286,17 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           success: { acknowledgedEnqueueIndex: 1, invocation: null },
         });
     }
+    const attempts = await readAggregateExternalAttempts();
+    expect(attempts).toHaveLength(2);
+    expect(attempts).toEqual(
+      expect.arrayContaining([
+        { aggregateId: 'acc_first', payload: { reservationId: 'rsv_probe' } },
+        {
+          aggregateId: 'acc_second',
+          payload: { reservationId: 'rsv_refused' },
+        },
+      ]),
+    );
   });
 
   it('retains and resends the Aggregate submission when its acknowledgement names the parent index', async () => {

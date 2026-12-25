@@ -34,6 +34,7 @@ export type IExternalContinuation<
 }>;
 
 export type IExternalReleaseImplementation<
+  CONTEXT,
   P extends IShape,
   X extends Schema.Codec<unknown, unknown>,
   SUCCESS extends IContractRelease,
@@ -43,10 +44,12 @@ export type IExternalReleaseImplementation<
 > = Readonly<{
   serviceApis?: DEPENDENCIES & ICheckedServiceApiMethods<NoInfer<DEPENDENCIES>>;
   request: {
-    bivarianceHack(input: {
-      payload: IInferCommandPayload<P>;
-      serviceApis: ISelectedServiceApis<DEPENDENCIES>;
-    }): Effect.Effect<X['Type'], IAnyError, SERVICES>;
+    bivarianceHack(
+      input: {
+        payload: IInferCommandPayload<P>;
+        serviceApis: ISelectedServiceApis<DEPENDENCIES>;
+      } & CONTEXT,
+    ): Effect.Effect<X['Type'], IAnyError, SERVICES>;
   }['bivarianceHack'];
   onSuccess: IExternalContinuation<
     SUCCESS,

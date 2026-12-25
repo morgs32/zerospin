@@ -541,7 +541,8 @@ export function acceptedExternalContractExamples() {
   });
   const next = makeExternalContract({
     definition: nextDefinition,
-    request: ({ payload }) => {
+    request: ({ aggregateId, payload }) => {
+      assert<Equals<typeof aggregateId, string>>();
       assert<Equals<typeof payload.reason, string>>();
       return Effect.succeed({ square: 4 });
     },
@@ -584,6 +585,8 @@ export function acceptedExternalContractExamples() {
 export function rejectedExternalContractExamples() {
   const move = playExternalOMoveV1.external;
   const receipt = sendExternalReceiptV1.external;
+  type IServiceRequest = Parameters<typeof receipt.request>[0];
+  assert<Equals<keyof IServiceRequest, 'payload' | 'serviceApis'>>();
   makeExternalContract({
     ...move,
     // @ts-expect-error External implementations cannot declare Actor claims.

@@ -33,6 +33,9 @@ export function makeExternalContract<
   const DEPENDENCIES extends IServiceApiDependencies = {},
 >(
   props: { definition: DEFINITION } & IExternalReleaseImplementation<
+    DEFINITION extends IAggregateExternalContractDefinition
+      ? { aggregateId: string }
+      : unknown,
     DEFINITION['payload'],
     DEFINITION['response'],
     SUCCESS,

@@ -321,6 +321,7 @@ describe('Shopping checkout', () => {
         const attempts: number[] = [];
         // 1. Read each distinct Product once per attempt.
         const request = yield* executeExternalRequest({
+          address: { aggregateId: 'usr_one' },
           external,
           payload: { snapshot },
           readServiceApi: (_alias, _release, _method, input) =>

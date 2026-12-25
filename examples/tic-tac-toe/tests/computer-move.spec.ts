@@ -246,7 +246,9 @@ const create = {
 
 function computerGame(choice: number) {
   return Effect.gen(function* () {
-    const choose = vi.fn(() => Effect.succeed(choice));
+    const choose = vi.fn<
+      (board: string, aggregateId: string) => Effect.Effect<number>
+    >(() => Effect.succeed(choice));
     const harness = yield* makeSystemHarness({
       system,
       layer: () => Layer.succeed(ChooseComputerMove, choose),
@@ -414,7 +416,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
           },
         ]);
         yield* harness.flush();
-        expect(choose.mock.calls).toEqual([['X........']]);
+        expect(choose.mock.calls).toEqual([['X........', 'player.one']]);
         expect(yield* games).toEqual(applied);
       }).pipe(Effect.provide(NanoIdFactory)),
   );
