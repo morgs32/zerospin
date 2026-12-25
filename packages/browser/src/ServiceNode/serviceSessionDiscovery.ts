@@ -1,6 +1,6 @@
 import type { IDevelopmentHistory } from '@zerospin/core/Node/DevelopmentHistorySchema';
 import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
-import { omit } from 'es-toolkit';
+import { mapValues, omit, pick } from 'es-toolkit';
 
 import { serviceJournals } from '../Node/nodeJournals.ts';
 import { makeNodeRetirement } from '../Node/nodeRetirement.ts';
@@ -26,6 +26,30 @@ const retirement = makeNodeRetirement({
 const discovery = makeSessionDiscovery('services', retirement.replaceProducer);
 export const serviceSessionDiscovery = {
   ...retirement,
+  async prepare(
+    subject: {
+      request: IServiceNodeRequest;
+      revision: number;
+      userId: string;
+      storageGeneration: number;
+    },
+    scope: string,
+  ) {
+    // Earlier Service Sessions used flat claims and had no protected keys.
+    const { lock, ...address } = omit(subject.request, ['localAccountId']);
+    const previousReference = await hashNodeValue({
+      ...address,
+      lock: {
+        ...pick(lock, ['sessionName', 'actorName', 'actorVersion', 'models']),
+        contracts: mapValues(lock.contracts, contract =>
+          pick(contract, ['commandName', 'version']),
+        ),
+      },
+    });
+    return retirement.prepare(subject, scope, [
+      { reference: previousReference },
+    ]);
+  },
   async reserve(
     request: IServiceNodeRequest,
     subject: { userId: string; revision: number; storageGeneration: number },

@@ -230,7 +230,7 @@ export function makeServiceSharedWorker(props: {
         userId: input.userId,
         storageGeneration: input.storageGeneration,
       };
-      const prepared = await serviceSessionDiscovery.prepare(subject, scope);
+      const prepared = await serviceSessionDiscovery.prepare(input, scope);
       const deny = (
         key: string,
         producerGeneration: number,

@@ -68,6 +68,43 @@ type IStorageSubject = {
 };
 type ICleanup = (generation: number, key: string) => Promise<void>;
 
+interface IPreviousSession {
+  reference: string;
+  scope?: string;
+}
+
+/** Never clean up or replace a producer under a different Session lock. */
+async function assertUpgradeReady(
+  tx: IDBTransaction,
+  previous: IPreviousSession,
+) {
+  // Deletion unlinks discovery first. Check its original storage scope as well.
+  if (previous.scope) {
+    const state = await readDiscoveryValue(
+      tx.objectStore('user'),
+      previous.scope,
+    );
+    if (state !== undefined && (!Schema.is(Storage)(state) || state.pending)) {
+      throw makeZerospinError({
+        code: 'node-discovery-incomplete',
+        message:
+          'Finish the interrupted Aggregate deletion with the previous runtime before reopening.',
+      });
+    }
+  }
+  const key = await readDiscoveryValue(
+    tx.objectStore('references'),
+    previous.reference,
+  );
+  if (key !== undefined) {
+    throw makeZerospinError({
+      code: 'node-storage-upgrade-identity-required',
+      message:
+        'Use the previous runtime to submit pending work for this Session, wait for the outcomes and sign out there before reopening.',
+    });
+  }
+}
+
 function decodeOwner(value: unknown) {
   return Effect.runSync(
     Schema.decodeUnknownEffect(Owner)(value).pipe(
@@ -252,12 +289,20 @@ export function makeNodeRetirement(props: {
     replaceProducer,
     clean,
     assertCurrent,
-    async prepare(subject: IStorageSubject, scope: string, cleanup?: ICleanup) {
+    async prepare(
+      subject: IStorageSubject,
+      scope: string,
+      previousLocks: readonly IPreviousSession[],
+      cleanup?: ICleanup,
+    ) {
       const current = await discoveryTransaction(
-        ['user'],
+        ['user', 'references'],
         'readonly',
         async tx => {
           assertSelectedRevision(await readUserSelection(tx), subject.revision);
+          for (const previous of previousLocks) {
+            await assertUpgradeReady(tx, previous);
+          }
           return readStorage(tx, scope);
         },
       );
