@@ -140,6 +140,11 @@ Chains. The release Workers host their own Repos and Actor projections.
 `AgentWorker` owns one AgentRepo per named installation. `zerospin deploy`
 publishes versions and promotes traffic in Cloudflare.
 
+On restart, the CLI checks a copy of the SystemRepo catalog to recover the
+accepted release Worker versions. Once those Workers are bound, SystemRepo
+checks the registered Repos in the selected history before accepting the
+SystemSpec. Incompatible storage stops startup.
+
 State defaults to `.wrangler/zerospin/dev-worker/<encoded-System-name>`. An empty
 `--state-dir` starts a separate history and preserves the previous storage and
 bundles. An explicit clean can replace a recorded older Worker layout after the
@@ -258,11 +263,11 @@ empty affected storage.
 `SystemRepo.preflightDeployment` checks retained declarations, registered
 Aggregates, Repo addresses and fixed table names even when an owner has
 yet to open its first Chain. It reads the SystemRepo schema and migration
-ledger and returns the layout with the catalog. It calls `preflightStorage`
-on each registered owner Repo through the local namespace or its pinned
-release Worker. The call checks the physical columns, indexes, migration
-ledger and required source tables without registering or starting the
-Repo. A cold Repo repeats these checks under its activation guard before
+ledger and returns the layout with the catalog. The serving Worker calls
+`preflightStorage` on each registered owner Repo through the local namespace
+or its pinned release Worker. The call checks the physical columns, indexes,
+migration ledger and required source tables without registering or starting
+the Repo. A cold Repo repeats these checks under its activation guard before
 registration and checks the source again before schema changes.
 The separate namespace inventory above covers objects missing from the
 catalog.
