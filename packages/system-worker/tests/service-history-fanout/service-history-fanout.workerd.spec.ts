@@ -490,11 +490,21 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   }
   const archiveFor = (firstServiceIndex: number) =>
     env.SERVICE_VERSION_ARCHIVE.getByName(
-      Effect.runSync(serviceVersionArchiveNameUtils.makeName({ ...release, firstServiceIndex })),
+      Effect.runSync(
+        serviceVersionArchiveNameUtils.makeName({
+          ...release,
+          firstServiceIndex,
+        }),
+      ),
     );
-  const routes = () => runInDurableObject(history, ({ db, schema }) =>
-    db.select().from(schema.archives).orderBy(schema.archives.firstServiceIndex).all(),
-  );
+  const routes = () =>
+    runInDurableObject(history, ({ db, schema }) =>
+      db
+        .select()
+        .from(schema.archives)
+        .orderBy(schema.archives.firstServiceIndex)
+        .all(),
+    );
   const archiveStored = Promise.withResolvers<void>();
   const releaseArchive = Promise.withResolvers<void>();
   let lostArchiveReply = false;
@@ -509,19 +519,28 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
         await releaseArchive.promise;
         return reply;
       }
-      if (this.key.firstServiceIndex === 1 &&
-          first === 65 && (props.commands.at(-1)?.serviceIndex ?? 0) > 65) {
+      if (
+        this.key.firstServiceIndex === 1 &&
+        first === 65 &&
+        (props.commands.at(-1)?.serviceIndex ?? 0) > 65
+      ) {
         if (!lostArchiveReply) {
-          const prefix = await appendArchive.call(this, { commands: props.commands.slice(0, 1) });
+          const prefix = await appendArchive.call(this, {
+            commands: props.commands.slice(0, 1),
+          });
           expect(prefix.result._tag).toBe('Success');
           lostArchiveReply = true;
           throw new Error('Lost Archive reply after command 65 committed');
         }
         return config.managedRuntime.runPromise(
-          makeWorkerRpcEnvelope(Effect.fail(makeZerospinError({
-            code: 'service-version-archive-full',
-            extra: { lastServiceIndex: 65 },
-          }))),
+          makeWorkerRpcEnvelope(
+            Effect.fail(
+              makeZerospinError({
+                code: 'service-version-archive-full',
+                extra: { lastServiceIndex: 65 },
+              }),
+            ),
+          ),
         );
       }
       return appendArchive.call(this, props);
@@ -531,24 +550,38 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     attempts.push({ actorName, delivery });
     return receive(delivery);
   });
-  const checkAppend = async (rows: readonly IEvaluatedServiceCommand[], code: string) => {
-    expect((await history.appendEvaluatedCommands({ commands: rows })).result)
-      .toMatchObject({ _tag: 'Failure', failure: { code } });
+  const checkAppend = async (
+    rows: readonly IEvaluatedServiceCommand[],
+    code: string,
+  ) => {
+    expect(
+      (await history.appendEvaluatedCommands({ commands: rows })).result,
+    ).toMatchObject({ _tag: 'Failure', failure: { code } });
   };
-  await checkAppend(commands.slice(0, 65), 'service-evaluated-command-batch-too-large');
-  await checkAppend([commands[0]!, commands[2]!], 'service-execution-history-gap');
-  await checkAppend([
-    commands[0]!,
-    { ...commands[1]!, dispositionChainHash: '0'.repeat(64) },
-  ], 'service-evaluated-command-invalid');
+  await checkAppend(
+    commands.slice(0, 65),
+    'service-evaluated-command-batch-too-large',
+  );
+  await checkAppend(
+    [commands[0]!, commands[2]!],
+    'service-execution-history-gap',
+  );
+  await checkAppend(
+    [commands[0]!, { ...commands[1]!, dispositionChainHash: '0'.repeat(64) }],
+    'service-evaluated-command-invalid',
+  );
   expect(archiveSends).not.toHaveBeenCalled();
-  const firstPage = history.appendEvaluatedCommands({ commands: commands.slice(0, 64) });
+  const firstPage = history.appendEvaluatedCommands({
+    commands: commands.slice(0, 64),
+  });
   try {
     await archiveStored.promise;
-    expect((await history.getEvaluatedCommandPage({ afterIndex: 0 })).result)
-      .toMatchObject({ success: { rows: [], lastIndex: 0 } });
-    expect((await history.getEvaluatedCommand({ serviceIndex: 64 })).result)
-      .toEqual({ _tag: 'Success', success: null });
+    expect(
+      (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
+    ).toMatchObject({ success: { rows: [], lastIndex: 0 } });
+    expect(
+      (await history.getEvaluatedCommand({ serviceIndex: 64 })).result,
+    ).toEqual({ _tag: 'Success', success: null });
     expect(await cursors()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
     expect(await agents()).toMatchObject([{ acknowledgedServiceIndex: 0 }]);
     expect(attempts).toEqual([]);
@@ -557,27 +590,39 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   }
   expect((await firstPage).result._tag).toBe('Success');
   const secondPage = { commands: commands.slice(64, 128) };
-  expect((await history.appendEvaluatedCommands(secondPage)).result).toMatchObject({ _tag: 'Failure' });
+  expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe(
+    'Failure',
+  );
   expect(lostArchiveReply).toBe(true);
   expect(await routes()).toEqual([{ firstServiceIndex: 1 }]);
   await evictDurableObject(history);
   await evictDurableObject(archiveFor(1));
-  expect((await history.getEvaluatedCommandPage({ afterIndex: 63 })).result)
-    .toMatchObject({ success: { rows: [commands[63]], lastIndex: 64 } });
-  expect((await history.getInputCheckpoint({ serviceIndex: 65 })).result)
-    .toEqual({ _tag: 'Success', success: null });
-  expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe('Success');
-  expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe('Success');
+  expect(
+    (await history.getEvaluatedCommandPage({ afterIndex: 63 })).result,
+  ).toMatchObject({ success: { rows: [commands[63]], lastIndex: 64 } });
+  expect((await history.getInputCheckpoint({ serviceIndex: 65 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe(
+      'Success',
+    );
+  }
   expect(archiveSends).toHaveBeenCalledTimes(5);
-  await checkAppend([{ ...commands[64]!, payload: '{}' }, commands[128]!], 'service-evaluated-command-mismatch');
+  await checkAppend(
+    [{ ...commands[64]!, payload: '{}' }, commands[128]!],
+    'service-evaluated-command-mismatch',
+  );
   expect(archiveSends).toHaveBeenCalledTimes(5);
   for (const [afterIndex, maxIndex, rows] of [
     [64, 128, commands.slice(64, 65)],
     [65, 67, commands.slice(65, 67)],
     [65, 129, commands.slice(65, 128)],
   ] as const) {
-    expect((await history.getEvaluatedCommandPage({ afterIndex, maxIndex })).result)
-      .toEqual({ _tag: 'Success', success: { rows, lastIndex: 128 } });
+    expect(
+      (await history.getEvaluatedCommandPage({ afterIndex, maxIndex })).result,
+    ).toEqual({ _tag: 'Success', success: { rows, lastIndex: 128 } });
   }
   await runDurableObjectAlarm(history);
   await expect.poll(agents).toMatchObject([{ acknowledgedServiceIndex: 128 }]);
@@ -673,9 +718,10 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   await runInDurableObject(archiveFor(66), (_, { storage }) => {
     storage.sql.exec('DELETE FROM commands WHERE serviceIndex = 66');
   });
-  expect((await history.getEvaluatedCommand({ serviceIndex: 66 })).result)
-    .toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'service-version-archive-history-missing' },
-    });
+  expect(
+    (await history.getEvaluatedCommand({ serviceIndex: 66 })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-version-archive-history-missing' },
+  });
 }, 20_000);

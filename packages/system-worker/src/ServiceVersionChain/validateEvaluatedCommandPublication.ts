@@ -5,8 +5,8 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { resolveWorkContract } from '../externalOperations/resolveWorkContract.js';
-import { serviceVersionArchiveDbConfig } from '../ServiceVersionArchive/serviceVersionArchiveDbConfig.js';
 import { advanceDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
+import { serviceVersionArchiveDbConfig } from '../ServiceVersionArchive/serviceVersionArchiveDbConfig.js';
 
 import {
   encodeServiceEvaluatedCommandRow,
@@ -23,7 +23,9 @@ export const validateEvaluatedCommandPublication = Effect.fn(
 }) {
   const { commands, head, serviceRelease } = props;
   if (commands.length > 64) {
-    return yield* makeZerospinError('service-evaluated-command-batch-too-large');
+    return yield* makeZerospinError(
+      'service-evaluated-command-batch-too-large',
+    );
   }
   let tip = head.serviceIndex;
   let previousDispositionChainHash = head.dispositionChainHash;

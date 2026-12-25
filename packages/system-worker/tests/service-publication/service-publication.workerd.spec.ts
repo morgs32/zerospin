@@ -104,9 +104,10 @@ testV1(
         outbox: db.select().from(schema.serviceVersionChainOutbox).all(),
       }));
     const archive = env.SERVICE_VERSION_ARCHIVE.getByName(`sva_${name}/1`);
-    const archived = () => runInDurableObject(archive, ({ db, schema }) =>
-      db.select().from(schema.commands).all(),
-    );
+    const archived = () =>
+      runInDurableObject(archive, ({ db, schema }) =>
+        db.select().from(schema.commands).all(),
+      );
     // Lose the Chain reply only after both the Archive and published head commit.
     const append = ServiceVersionChain.prototype.appendEvaluatedCommands;
     let lostReplies = 0;
@@ -161,8 +162,10 @@ testV1(
     );
     await runDurableObjectAlarm(repo);
     await expect.poll(() => sent.length).toBeGreaterThan(0);
-    expect((await history.getEvaluatedCommand(position)).result)
-      .toEqual({ _tag: 'Success', success: null });
+    expect((await history.getEvaluatedCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
     expect(await compactedThrough()).toBe(0);
     expect(lostReplies).toBe(0);
 
@@ -177,8 +180,10 @@ testV1(
     await runDurableObjectAlarm(repo);
     await expect.poll(() => lostArchiveReplies).toBeGreaterThan(0);
     expect(await archived()).toEqual(pending.outbox);
-    expect((await history.getEvaluatedCommand(position)).result)
-      .toEqual({ _tag: 'Success', success: null });
+    expect((await history.getEvaluatedCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
     expect(await materialization()).toEqual(pending);
     expect(await compactedThrough()).toBe(0);
     expect(lostReplies).toBe(0);
@@ -277,47 +282,37 @@ testV1(
   20_000,
 );
 
-testV1.each(['catalog', 'physical'] as const)(
-  'refuses the prior ServiceVersionChain %s layout without writing',
-  async layout => {
+testV1(
+  'refuses the prior physical ServiceVersionChain layout without writing',
+  async () => {
     const catalog = env.SYSTEM_REPO.getByName('system');
-    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe('Success');
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
     expect((await catalog.initialize()).result._tag).toBe('Success');
     const { key } = openService();
-    const name = Effect.runSync(serviceVersionChainNameUtils.makeName({ ...key, serviceVersion: 1 }));
+    const name = Effect.runSync(
+      serviceVersionChainNameUtils.makeName({ ...key, serviceVersion: 1 }),
+    );
     const history = env.SERVICE_VERSION_CHAIN.getByName(name);
     expect((await history.getInputCheckpoint()).result._tag).toBe('Success');
     expect((await catalog.preflightDeployment(spec)).result._tag).toBe('Success');
-    const oldTables = ['commands', 'archiveFanoutSubscribers'];
-    if (layout === 'catalog') {
-      await runInDurableObject(catalog, (_, { storage }) => {
-        const registration = storage.sql.exec<{ tableNames: string }>(
-          'SELECT tableNames FROM repos WHERE repoName = ?', name,
-        ).one();
-        storage.sql.exec('UPDATE repos SET tableNames = ? WHERE repoName = ?',
-          JSON.stringify([...JSON.parse(registration.tableNames), ...oldTables]), name,
-        );
-      });
-    } else {
-      await runInDurableObject(history, (_, { storage }) => {
-        storage.sql.exec('CREATE TABLE commands (serviceIndex INTEGER PRIMARY KEY)');
-        storage.sql.exec('CREATE TABLE archiveFanoutSubscribers (singletonId INTEGER PRIMARY KEY, acknowledgedServiceIndex INTEGER NOT NULL)');
-        storage.sql.exec('INSERT INTO commands VALUES (1)');
-        storage.sql.exec('INSERT INTO archiveFanoutSubscribers VALUES (1, 0)');
-      });
-    }
-    const state = async () => ({
-      catalog: await runInDurableObject(catalog, (_, { storage }) => ({
-        registrations: storage.sql.exec('SELECT * FROM repos ORDER BY repoName').toArray(),
-        accepted: storage.sql.exec('SELECT * FROM acceptedSystemSpecs ORDER BY hash').toArray(),
-        writes: storage.sql.exec('SELECT total_changes()').one(),
-      })),
-      history: await runInDurableObject(history, (_, { storage }) => ({
-        schema: storage.sql.exec('SELECT sql FROM sqlite_schema ORDER BY name').toArray(),
+    await runInDurableObject(history, (_, { storage }) => {
+      storage.sql.exec('CREATE TABLE commands (serviceIndex INTEGER PRIMARY KEY)');
+      storage.sql.exec(
+        'CREATE TABLE archiveFanoutSubscribers (singletonId INTEGER PRIMARY KEY, acknowledgedServiceIndex INTEGER NOT NULL)',
+      );
+      storage.sql.exec('INSERT INTO commands VALUES (1)');
+      storage.sql.exec('INSERT INTO archiveFanoutSubscribers VALUES (1, 0)');
+    });
+    const state = () =>
+      runInDurableObject(history, (_, { storage }) => ({
+        schema: storage.sql
+          .exec('SELECT sql FROM sqlite_schema ORDER BY name')
+          .toArray(),
         head: storage.sql.exec('SELECT * FROM historyHead').toArray(),
         writes: storage.sql.exec('SELECT total_changes()').one(),
-      })),
-    });
+      }));
     const before = await state();
     expect((await catalog.preflightDeployment(spec)).result).toMatchObject({
       _tag: 'Failure',
@@ -326,6 +321,54 @@ testV1.each(['catalog', 'physical'] as const)(
     expect(await state()).toEqual(before);
   },
 );
+
+it('refuses a prior ServiceVersionChain registration without writing', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const active = readServingSystemSpec();
+  if (active === undefined) expect.fail('Expected the stable System Worker');
+  expect((await catalog.registerSystemSpec({ spec: active })).result._tag).toBe(
+    'Success',
+  );
+  const { key } = openService();
+  const name = Effect.runSync(
+    serviceVersionChainNameUtils.makeName({ ...key, serviceVersion: 2 }),
+  );
+  const history = env.CUTOVER_SERVICE_VERSION_CHAIN.getByName(name);
+  expect((await history.getInputCheckpoint()).result._tag).toBe('Success');
+  await runInDurableObject(catalog, async (instance, { storage }) => {
+    const registration = storage.sql
+      .exec<{ tableNames: string }>(
+        'SELECT tableNames FROM repos WHERE repoName = ?',
+        name,
+      )
+      .one();
+    const tableNames = [
+      ...JSON.parse(registration.tableNames),
+      'commands',
+      'archiveFanoutSubscribers',
+    ];
+    storage.sql.exec(
+      'UPDATE repos SET tableNames = ? WHERE repoName = ?',
+      JSON.stringify(tableNames),
+      name,
+    );
+    const state = () => ({
+      registrations: storage.sql
+        .exec('SELECT * FROM repos ORDER BY repoName')
+        .toArray(),
+      accepted: storage.sql
+        .exec('SELECT * FROM acceptedSystemSpecs ORDER BY hash')
+        .toArray(),
+      writes: storage.sql.exec('SELECT total_changes()').one(),
+    });
+    const before = state();
+    expect((await instance.preflightDeployment(active)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-worker-storage-layout-incompatible' },
+    });
+    expect(state()).toEqual(before);
+  });
+});
 
 // 1. Compact V1. 2. Omit V2. 3. Recover import. 4. Relist V2. 5. Retry the inherited checkpoint.
 it('restores the branch predecessor through enrollment and evaluates the next command on the child release', async () => {
@@ -553,11 +596,15 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       rows: [{ serviceIndex: 1 }],
       lastIndex: 2,
     });
-    expect((await history.getEvaluatedCommandPage({ afterIndex: 1, maxIndex: 2 })).result)
-      .toMatchObject({ success: { rows: [{ serviceIndex: 2 }], lastIndex: 2 } });
-    expect(await runInDurableObject(history, ({ db, schema }) =>
-      db.select().from(schema.archives).all(),
-    )).toEqual([{ firstServiceIndex: 2 }]);
+    expect(
+      (await history.getEvaluatedCommandPage({ afterIndex: 1, maxIndex: 2 }))
+        .result,
+    ).toMatchObject({ success: { rows: [{ serviceIndex: 2 }], lastIndex: 2 } });
+    expect(
+      await runInDurableObject(history, ({ db, schema }) =>
+        db.select().from(schema.archives).all(),
+      ),
+    ).toEqual([{ firstServiceIndex: 2 }]);
     for (const [boundary, maxIndex] of [
       ['past inherited prefix', 2],
       ['reversed range', 0],

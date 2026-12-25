@@ -125,10 +125,7 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
                   .get();
                 if (stored !== undefined) {
                   if (
-                    !isEqual(
-                      decodeServiceHistoryCommand(stored),
-                      command,
-                    )
+                    !isEqual(decodeServiceHistoryCommand(stored), command)
                   ) {
                     throw makeZerospinError(
                       'service-evaluated-command-mismatch',
@@ -232,18 +229,20 @@ export class ServiceVersionArchive extends makeMigratableDORepo(
         const tip = this.#readTip();
         const lastIndex = Math.min(tip, page.maxIndex ?? tip);
         const rows = yield* Effect.try({
-          try: () => readServiceCommandPage({
-            db: this.db,
-            afterIndex: Math.max(
-              page.afterIndex,
-              this.key.firstServiceIndex - 1,
-            ),
-            maxIndex: lastIndex,
-          }),
-          catch: error => ensureZerospinError({
-            code: 'service-version-archive-read-failed',
-            error,
-          }),
+          try: () =>
+            readServiceCommandPage({
+              db: this.db,
+              afterIndex: Math.max(
+                page.afterIndex,
+                this.key.firstServiceIndex - 1,
+              ),
+              maxIndex: lastIndex,
+            }),
+          catch: error =>
+            ensureZerospinError({
+              code: 'service-version-archive-read-failed',
+              error,
+            }),
         });
         return { rows, lastIndex };
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),

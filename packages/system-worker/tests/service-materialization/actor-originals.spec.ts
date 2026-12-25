@@ -285,7 +285,9 @@ describe('Service original execution', () => {
               }) => ({
                 result: {
                   _tag: 'Success',
-                  success: history.find(row => row.serviceIndex === serviceIndex) ?? null,
+                  success:
+                    history.find(row => row.serviceIndex === serviceIndex) ??
+                    null,
                 },
                 telemetry: emptyTelemetryBatch(),
               }),

@@ -397,7 +397,10 @@ it.each([
 ] as const)(
   'refuses invalid publication %s without advancing history',
   async (_, commands, code) => {
-    const archiveAppend = vi.spyOn(ServiceVersionArchive.prototype, 'appendEvaluatedCommands');
+    const archiveAppend = vi.spyOn(
+      ServiceVersionArchive.prototype,
+      'appendEvaluatedCommands',
+    );
     const { result } = await history.appendEvaluatedCommands({ commands });
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
     expect(archiveAppend).not.toHaveBeenCalled();
