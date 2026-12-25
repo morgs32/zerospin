@@ -6,7 +6,10 @@ import {
 } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
+import type { IActorGatewayRpc } from '@zerospin/core/systemApi/IActorGatewayRpc';
+import { newSyncRpcSession } from '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import { makeActorApi } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -23,6 +26,7 @@ import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
 import { ServiceActorVersionArchive } from '../../src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts';
 import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
@@ -45,11 +49,14 @@ import type {
   ActorConnectionTestSystemRepo,
   HistoricalActorConnectionTestChain,
 } from './actorConnectionTestWorkers.ts';
+import { reservationsV1 } from './reservationsV1.ts';
+import { reservationsV2 } from './reservationsV2.ts';
 import config, { system } from './system.ts';
 
 declare global {
   namespace Cloudflare {
     interface Env {
+      CONNECTIONS_SYSTEM: Fetcher;
       ACTOR_CONNECTION_TEST_SYSTEM_REPO: DurableObjectNamespace<ActorConnectionTestSystemRepo>;
       HISTORICAL_ACTOR_CONNECTION_CHAIN: DurableObjectNamespace<HistoricalActorConnectionTestChain>;
       BUCKET: R2Bucket;
@@ -214,6 +221,191 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
 });
+
+const url = 'https://system.test';
+function routeServiceHttp() {
+  return vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) =>
+      env.CONNECTIONS_SYSTEM.fetch(input, init),
+    );
+}
+
+it('exposes only credential bindings and rejects asserted facts locally', async () => {
+  const http = routeServiceHttp();
+  const service = makeActorApi({ url }).getServiceApi(reservationsV1);
+  // @ts-expect-error Only the trusted API grants System commands.
+  expect(service.actors.system).toBeUndefined();
+  // @ts-expect-error Only the trusted API grants privileged reads.
+  expect(service.queries).toBeUndefined();
+  const forged = { credentials: { token: 'reader' as const }, ...claims };
+  // @ts-expect-error Verified facts cannot be asserted even through a prebuilt value.
+  const actor = service.actors.capabilityViewer(forged);
+  expect(
+    await Effect.runPromise(Effect.flip(actor.probeCapability({}))),
+  ).toMatchObject({
+    code: 'authentication-credentials-invalid',
+  });
+  expect(http).not.toHaveBeenCalled();
+});
+
+it('skips the Session initializer on a granted Service call and rechecks access on reuse', async () => {
+  const http = routeServiceHttp();
+  const api = makeActorApi({ url });
+  const reservations = api.getServiceApi(reservationsV2);
+  const actor = reservations.actors.capabilityViewer({
+    credentials: { token: 'reader' },
+  });
+  const create = actor.createReservation({
+    reservationId: 'rsv_selected',
+    expiresAt: -1,
+  });
+  expect(http).not.toHaveBeenCalled();
+  const outcome = await Effect.runPromise(create);
+  expect(outcome.result._tag).toBe('Success');
+  const { result } = await source.getServiceCommand({ serviceIndex: 1 });
+  if (result._tag === 'Failure' || !result.success) {
+    expect.fail('Missing Service command');
+  }
+  expect(result.success).toMatchObject({
+    serviceName: 'reservations',
+    serviceVersion: 2,
+    actorName: 'capabilityViewer',
+    actorVersion: 2,
+    kind: 'actor',
+    origin: 'direct',
+    commandName: 'createReservation',
+    contractVersion: 1,
+  });
+  expect(result.success).toHaveProperty('claims', claims);
+  expect(
+    await source.getRepoTableRows({ tableName: 'nodeProducers' }),
+  ).toMatchObject({ result: { _tag: 'Success', success: { rows: [] } } });
+  for (const field of ['credentials', 'sessionName', 'nodeId', 'pushIndex']) {
+    expect(result.success).not.toHaveProperty(field);
+  }
+  expect(
+    await Effect.runPromise(Effect.flip(actor.probeCapability({}))),
+  ).toMatchObject({
+    code: 'session-access-revoked',
+  });
+  expect(http).toHaveBeenCalledTimes(2);
+  expect((await source.getServiceCommand({ serviceIndex: 2 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+});
+
+it('runs that initializer when the same Service Actor opens a fresh Session', async () => {
+  routeServiceHttp();
+  using gateway = newSyncRpcSession<GatewayApi>(url);
+  const service = gateway.service({
+    publishableKey: 'pk_dev',
+    systemName: system.name,
+    name: 'reservations',
+    version: 2,
+  });
+  const access = service.admit({
+    actorName: 'capabilityViewer',
+    actorVersion: 2,
+    credentials: { token: 'reader' },
+  });
+  const session = access.authorize({
+    sessionName: secondLock.sessionName,
+    serviceSessionLock: secondLock,
+  });
+  const ticket = await session.createWebSocketTicket({
+    args: [{ serviceVersion: 2 }],
+    traceContext: null,
+  });
+  if (ticket.result._tag === 'Failure') {
+    expect.fail(
+      ticket.result.failure.code + ' ' + ticket.result.failure.message,
+    );
+  }
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 1 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      origin: 'system',
+      actorName: 'system',
+      commandName: 'createReservation',
+      contractVersion: 1,
+    },
+  });
+});
+
+it('refuses an ungranted command without running the provisioning initializer', async () => {
+  routeServiceHttp();
+  using gateway = newSyncRpcSession<IActorGatewayRpc>(url);
+  const reply = await gateway.executeServiceActorCommand({
+    args: [
+      {
+        ...release,
+        kind: 'actor',
+        actorName: 'authenticatedViewer',
+        actorVersion: 1,
+        credentials: { token: 'provision' },
+        commandName: 'createReservation',
+        contractVersion: 1,
+        payload: JSON.stringify({
+          reservationId: 'rsv_authenticated',
+          expiresAt: 1,
+        }),
+      },
+    ],
+    traceContext: null,
+  });
+  expect(reply.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-grant-invalid' },
+  });
+  expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+});
+
+it.each([
+  ['asserted identity', { identity: claims.identity }],
+  ['asserted facts', { claims }],
+  ['System Actor', { actorName: 'system' }],
+  ['privileged query', { query: 'countReservations' }],
+  ['forged origin', { origin: 'system' }],
+  ['asserted facts beside the arguments', {}, { claims }],
+] as const)(
+  'refuses %s on the credential-only Service RPC before admission',
+  async (...[_, forged, envelope]) => {
+    routeServiceHttp();
+    using gateway = newSyncRpcSession<IActorGatewayRpc>(url);
+    const command = {
+      ...release,
+      ...actorIdentity,
+      kind: 'actor' as const,
+      commandName: 'createReservation',
+      contractVersion: 1,
+      payload: JSON.stringify({ reservationId: 'rsv_selected', expiresAt: 1 }),
+      credentials: { token: 'reader' },
+      ...forged,
+    };
+    const reply = await gateway.executeServiceActorCommand({
+      args: [command],
+      traceContext: null,
+      ...envelope,
+    });
+    expect(reply.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-actor-command-invalid' },
+    });
+    expect(
+      (await source.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+  },
+);
 
 // Invoke the System Worker API in the release's isolate with the serving spec.
 function serviceApi() {

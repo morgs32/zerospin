@@ -134,6 +134,22 @@ export const CommandSchema = Schema.Union([
 const encoded = { payload: Schema.String };
 const submitted = Struct.omit({ ...commandFields, ...encoded }, ['id']);
 
+const credentialCommand = {
+  ...Struct.omit(authenticatedActor, ['id']),
+  ...encoded,
+  credentials: Schema.Unknown,
+};
+
+export const CredentialAggregateCommandSchema = Schema.Struct({
+  ...credentialCommand,
+  ...aggregateFields,
+});
+
+export const CredentialServiceCommandSchema = Schema.Struct({
+  ...credentialCommand,
+  ...serviceFields,
+});
+
 export const UnknownAggregateCommandSchema = CommandSchema.mapMembers(
   Tuple.map(Schema.fieldsAssign(aggregateFields)),
 ) satisfies Schema.Codec<IAggregateCommand, any>;

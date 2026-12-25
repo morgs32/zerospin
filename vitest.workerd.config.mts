@@ -297,6 +297,10 @@ const aggregateAgentReleases = [
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
+  'email-worker': {
+    releases: [aggregateRelease('mailbox', 1, 'mailboxV1.ts', 'mailboxV1')],
+    runner: 'system',
+  },
   'team-chatroom-identity': {
     releases: [
       aggregateRelease('team', 2, 'teamV2.ts', 'teamV2'),
@@ -1185,6 +1189,28 @@ async function makeFixturePlacement(
           },
         ];
   if (runner === 'system') {
+    if (project === 'email-worker') {
+      const email = {
+        ...common,
+        name: 'inbound-email',
+        outboundService: systemName,
+        script: await bundleTestWorker(
+          resolve(dirname(configPath), 'EmailWorker.ts'),
+          configPath,
+        ),
+      };
+      return {
+        setup: setupServingSystem,
+        miniflare: {
+          ...rootOptions,
+          serviceBindings: {
+            ...rootOptions.serviceBindings,
+            EMAIL_WORKER: email.name,
+          },
+          workers: [...companionOwners, email],
+        },
+      };
+    }
     return {
       setup: setupServingSystem,
       miniflare: {
@@ -1322,6 +1348,7 @@ async function makeFixturePlacement(
     );
   }
   if (project === 'service-actor-connections') {
+    Object.assign(options.serviceBindings, { CONNECTIONS_SYSTEM: systemName });
     const historicalWorker =
       ownerBindings[
         getOwnerReleaseBindingName(publicationReleases[1]!.release)

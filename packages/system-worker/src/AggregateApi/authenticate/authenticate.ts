@@ -1,16 +1,10 @@
-import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { AggregateAuthenticationRequestSchema } from '@zerospin/core/identity/AggregateAuthenticationRequestSchema';
-import { mapParseError } from '@zerospin/error';
-import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
 
 import { AggregateAccessApi } from '../../AggregateAccessApi/AggregateAccessApi.js';
 import { AggregateAccessApiFailure } from '../../AggregateAccessApi/AggregateAccessApiFailure/AggregateAccessApiFailure.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
-import { callActorRelease } from '../../ownerOperations/callActorRelease.js';
+import { authenticateAggregateActor } from '../../ownerOperations/authenticateActor.js';
 import { Initialized } from '../Initialized.js';
-
-import { authenticateAggregate } from './authenticateAggregate/authenticateAggregate.js';
 
 /** Authenticate the selected Actor for the requested Aggregate. */
 export const authenticate = rpcMethod({
@@ -24,29 +18,13 @@ export const authenticate = rpcMethod({
   function* (request) {
     const { aggregateName, aggregateVersion, actorName, actorVersion } =
       yield* Initialized;
-    const props = {
+    const claims = yield* authenticateAggregateActor({
       aggregateName,
       aggregateVersion,
       actorName,
       actorVersion,
       request,
-    };
-    const claims = yield* callActorRelease({
-      release: { aggregateName, aggregateVersion },
-      local: authenticateAggregate(props),
-      remote: (worker, systemId) =>
-        worker.authenticateAggregateActor(systemId, props),
-    }).pipe(
-      Effect.flatMap(value =>
-        Schema.decodeUnknownEffect(AggregateActorFactsSchema)(value, {
-          onExcessProperty: 'error',
-        }),
-      ),
-      mapParseError({
-        code: 'identity-result-invalid',
-        prefix: 'Invalid verified Actor facts',
-      }),
-    );
+    });
     return {
       aggregateName,
       aggregateVersion,

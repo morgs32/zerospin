@@ -1,16 +1,12 @@
 import '@zerospin/server-only';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
-import {
-  CommandOutcomeSchema,
-  type ICommandOutcome,
-} from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { IReleaseApi } from '@zerospin/core/declaration/releaseApi';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { bindActors } from '@zerospin/core/systemApi/bindActors';
 import type { IReleaseApiGatewayRpc } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
 import type { IReleaseApiRpc } from '@zerospin/core/systemApi/IReleaseApiRpc';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
-import { getApi, type IApiFailure } from '@zerospin/core/utils/getApi/getApi';
+import { getApi } from '@zerospin/core/utils/getApi/getApi';
 import {
   newSyncRpcSession,
   type ISyncTargetApi,
@@ -23,36 +19,9 @@ import {
 } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import type * as Scope from 'effect/Scope';
 import { mapValues } from 'es-toolkit';
 
-const isOutcome = Schema.is(Schema.toType(CommandOutcomeSchema));
-const uncertain = () =>
-  makeZerospinError({
-    code: 'command-admission-uncertain',
-    message:
-      'No reliable command reply. The Chain may have admitted this invocation.',
-  });
-
-/** Once the batch has been sent, a broken connection cannot prove refusal. Never resubmit here. */
-function commandReply(
-  reply: Effect.Effect<ICommandOutcome, IApiFailure | IAnyError, Scope.Scope>,
-) {
-  return reply.pipe(
-    Effect.scoped,
-    Effect.catchDefect(() => Effect.fail(uncertain())),
-    Effect.mapError(error =>
-      error.code === 'rpc-invocation-failed' ||
-      error.code === 'rpc-invalid-response' ||
-      error.code === 'rpc-envelope-invalid'
-        ? uncertain()
-        : error,
-    ),
-    Effect.flatMap(outcome =>
-      isOutcome(outcome) ? Effect.succeed(outcome) : Effect.fail(uncertain()),
-    ),
-  );
-}
+import { commandReply, commandRequest } from './directCommand.js';
 
 const QueryReply = Schema.Struct({
   result: Schema.Union([
@@ -121,17 +90,8 @@ function bindQueries(
 
 export function makeSystemApi(props: { url: string; secretKey: string }) {
   const { url, secretKey } = props;
-  // Disposing a Cap'n Web batch alone cannot cancel an HTTP request already in flight.
-  // Give each invocation its own signal so interruption releases only its Chain waiter.
   const rpc = Effect.gen(function* () {
-    const controller = yield* Effect.acquireRelease(
-      Effect.sync(() => new AbortController()),
-      controller => Effect.sync(() => controller.abort()),
-    );
-    const request = yield* Effect.try({
-      try: () => new Request(url, { signal: controller.signal }),
-      catch: () => makeZerospinError('rpc-selection-failed'),
-    });
+    const request = yield* commandRequest(url);
     return yield* getApi<ISystemGatewayRpc>(request)(gateway =>
       gateway.getSystemApi({ zerospinSecretKey: secretKey }),
     );
