@@ -10,6 +10,7 @@ export default class EmailWorker extends WorkerEntrypoint {
     mailboxId: string,
     credentials: { token: string },
     references: { deliveryId: string }[],
+    afterFirst?: () => Promise<void>,
   ) {
     if ('ZEROSPIN_SECRET_KEY' in env) {
       throw new Error('Email Worker must have no Instance secret');
@@ -28,6 +29,9 @@ export default class EmailWorker extends WorkerEntrypoint {
             }),
           );
           results.push(delivered);
+          if (results.length === 1 && afterFirst) {
+            yield* Effect.promise(() => afterFirst());
+          }
         }
         return results;
       }),

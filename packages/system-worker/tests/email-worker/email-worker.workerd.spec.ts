@@ -76,19 +76,60 @@ async function readMailboxState(aggregateId: string, nextIndex: number) {
     producers,
     registrations,
     deliveries: deliveries.result.success.rows,
-    verified: (await env.BUCKET.head('verified/' + aggregateId)) !== null,
+    markers: (await env.BUCKET.list()).objects
+      .map(object => object.key)
+      .filter(key => key.endsWith('/' + aggregateId)),
   };
 }
 
+// 1. Refuse a stale grant. 2. Deliver once and revoke. 3. Inspect retained history.
 it('delivers one identity-bound reference from a Worker without an Instance secret', async () => {
+  // 1. A refused version must not consume the valid credential for the next call.
+  using http = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input, init) => SELF.fetch(input, init));
+  using gateway = newSyncRpcSession<IActorGatewayRpc>('https://system.test');
+  const stale = await gateway.executeAggregateActorCommand({
+    args: [
+      {
+        aggregateName: 'mailbox',
+        aggregateVersion: 1,
+        aggregateId: 'permitted',
+        kind: 'actor',
+        actorName: 'inboundEmail',
+        actorVersion: 1,
+        commandName: 'receiveEmail',
+        contractVersion: 2,
+        credentials: { token: 'delivery-token' },
+        payload: JSON.stringify({ deliveryId: 'forbidden' }),
+      },
+    ],
+    traceContext: null,
+  });
+  expect(http).toHaveBeenCalledTimes(1);
+  expect(stale.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-grant-invalid' },
+  });
+  expect(await readMailboxState('permitted', 1)).toEqual({
+    markers: [],
+    deliveries: [],
+    nextCommand: null,
+    producers: [],
+    registrations: [],
+  });
+  // 2. The second call on the same binding must observe revocation.
   const results = await env.EMAIL_WORKER.deliver(
     'permitted',
     { token: 'delivery-token' },
     [{ deliveryId: 'first' }, { deliveryId: 'second' }],
+    async () => {
+      await env.BUCKET.put('revoked/permitted', '');
+    },
   );
   expect(results).toEqual(['Success', 'aggregate-authentication-failed']);
   expect(await readMailboxState('permitted', 2)).toEqual({
-    verified: true,
+    markers: ['revoked/permitted'],
     deliveries: [
       expect.objectContaining({ id: 'dlv_first', workerId: 'inbound' }),
     ],
@@ -96,6 +137,7 @@ it('delivers one identity-bound reference from a Worker without an Instance secr
     producers: [],
     registrations: [],
   });
+  // 3. Only the first delivery and its verified facts belong in history.
   const history = await Effect.runPromise(
     getAggregateVersionChain({
       key: {
@@ -145,7 +187,7 @@ it.each([
       ]),
     ).toEqual([code]);
     expect(await readMailboxState(aggregateId, 1)).toEqual({
-      verified: false,
+      markers: [],
       deliveries: [],
       nextCommand: null,
       producers: [],
@@ -194,7 +236,6 @@ it.each([
     'actor-protected-payload-field',
   ],
   ['stale Actor', { actorVersion: 2 }, 'actor-version-unsupported'],
-  ['stale contract', { contractVersion: 2 }, 'command-admission-grant-invalid'],
 ] as const)(
   'refuses %s at Aggregate ingress',
   async (aggregateId, forged, code) => {
@@ -222,7 +263,7 @@ it.each([
     expect(http).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
     expect(await readMailboxState(aggregateId, 1)).toEqual({
-      verified: false,
+      markers: [],
       deliveries: [],
       nextCommand: null,
       producers: [],

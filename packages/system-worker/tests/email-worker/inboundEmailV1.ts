@@ -24,20 +24,14 @@ export const inboundEmailV1 = makeActor({
       if (credentials.token !== 'delivery-token') {
         return yield* makeZerospinError('invalid-delivery-token');
       }
-      // Only the successful delivery fixture needs a one-use credential to
-      // prove that a second invocation authenticates on the same binding.
-      const mailbox = 'permitted';
-      if (aggregateId === mailbox) {
-        const verified = yield* Effect.promise(() =>
-          env.BUCKET.put('verified/' + mailbox, '', {
-            onlyIf: { etagDoesNotMatch: '*' },
-          }),
-        );
-        if (!verified) return yield* makeZerospinError('delivery-token-used');
+      if (
+        yield* Effect.promise(() => env.BUCKET.head('revoked/' + aggregateId))
+      ) {
+        return yield* makeZerospinError('delivery-token-revoked');
       }
       return {
         identity: { workerId: 'inbound' },
-        claims: { mailbox },
+        claims: { mailbox: 'permitted' },
         expiresAt: Date.UTC(2100, 0, 1),
       };
     }),
