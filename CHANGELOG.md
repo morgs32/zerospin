@@ -1,3 +1,11 @@
+## 1.0.0-alpha.30
+
+Use the `make*` and `upgrade*` factories for declarations. Move trusted command grants into a versioned `actors.system` Actor. For authenticated Actors, declare identity with `makeIdentity`, share it with the Session, and omit identity-bound payload fields when calling commands. Replace `sessionAccess` with `authorize` and use `ActorAccessDenied` for an explicit refusal.
+
+Import `makeSystemApi` or `makeActorApi` from `@zerospin/sdk/server` for direct commands. Use `makeSystemApi({ url, secretKey })` for trusted callers and `makeActorApi({ url })` for Workers that supply their own Actor credentials. For a hosted Instance, deploy with `zerospin cloud deploy`.
+
+Before upgrading a browser Session whose lock predates explicit identity, submit pending commands, wait for their outcomes and sign out on the previous runtime. Run deployment preflight before upgrading the backend. The SystemWorker now requires `actor-projections-v2`. Preserve existing data and use empty affected storage for incompatible backend or Native layouts.
+
 ## 1.0.0-alpha.29
 
 Aggregate and Service Agents now schedule commands from committed rows. Register Agent-only contracts in the owner release’s `contracts` map. Define each Agent’s `commandSchedules` with a contract, model, fields and `dueAt({ row })`. Recheck eligibility when the owner executes the command with `{ resourceId, dueAt }`.

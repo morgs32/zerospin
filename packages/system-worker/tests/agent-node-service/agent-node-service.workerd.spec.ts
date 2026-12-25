@@ -58,6 +58,12 @@ import { system } from './system.ts';
 const it = testIn('agent-node-service');
 const testWithSeparateAgentWorker = testIn('agent-node-service-split');
 
+declare module 'vitest' {
+  interface TaskMeta {
+    manualCatalogAlarms?: boolean;
+  }
+}
+
 declare global {
   namespace Cloudflare {
     interface Env {
@@ -154,8 +160,13 @@ async function awaitOwnerCommandResult(serviceIndex: number) {
   );
   return repo.awaitEvaluatedCommand({ serviceIndex });
 }
-beforeEach(async () => {
+beforeEach(async ({ task }) => {
   await reset();
+  // Registration arms recovery immediately in a separate Worker. Keep that
+  // Worker from starting an Agent while a test changes its physical layout.
+  if (task.meta.manualCatalogAlarms) {
+    await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
+  }
   vi.spyOn(Date, 'now').mockReturnValue(now);
   const spec = makeSystemSpec({ system });
   const accepted = env.AGENT_TEST_SYSTEM_REPO
@@ -2607,6 +2618,7 @@ it.each([
 
 it.each(['replace', 'reinstall'] as const)(
   'refuses a changed catalog when a registered Agent has incompatible storage (%s)',
+  { meta: { manualCatalogAlarms: true } },
   async transition => {
     expect((await agentRepo().initialize()).result).toEqual(ready);
     const catalog = systemRepo();
@@ -2656,46 +2668,52 @@ it.each(['replace', 'reinstall'] as const)(
   },
 );
 
-it('refuses an unsupported retained Agent layout before contacting the System catalog', async () => {
-  expect((await agentRepo().initialize()).result).toEqual(ready);
-  expect(
-    (await readRootInputs<IRegistration>('registration')).some(
-      ({ registration }) => registration.repoType === 'ServiceAgentRepo',
-    ),
-  ).toBe(true);
-
-  await evictDurableObject(agentRepo());
-  await runInDurableObject(agentRepo(), async (installed, ctx) => {
-    const { db } = installed;
-    db.run(sql`ALTER TABLE producerPosition ADD COLUMN unknownCounter INTEGER`);
-    await clearRootInputs('registration');
-    let startup: Promise<unknown> | undefined;
-    vi.spyOn(ctx, 'blockConcurrencyWhile').mockImplementation(callback => {
-      const pending = callback();
-      void pending.catch(() => {});
-      startup = pending;
-      return pending;
-    });
-    const cold = Reflect.construct(
-      ServiceAgentRepo,
-      [ctx, env],
-      installed.constructor,
-    );
-    void cold.awaitStartup().catch(() => {});
-    await expect(startup).rejects.toThrow(
-      'Database table "producerPosition" differs from its declaration: column count differs',
-    );
-    expect(await readRootInputs<IRegistration>('registration')).toEqual([]);
+it(
+  'refuses an unsupported retained Agent layout before contacting the System catalog',
+  { meta: { manualCatalogAlarms: true }, timeout: 20000 },
+  async () => {
+    expect((await agentRepo().initialize()).result).toEqual(ready);
     expect(
-      db.all(
-        sql`SELECT migrationId FROM applied_migrations ORDER BY migrationId`,
+      (await readRootInputs<IRegistration>('registration')).some(
+        ({ registration }) => registration.repoType === 'ServiceAgentRepo',
       ),
-    ).toEqual([{ migrationId: 0 }]);
-    expect(db.all(sql`SELECT unknownCounter FROM producerPosition`)).toEqual(
-      [],
-    );
-  });
-}, 20000);
+    ).toBe(true);
+
+    await evictDurableObject(agentRepo());
+    await runInDurableObject(agentRepo(), async (installed, ctx) => {
+      const { db } = installed;
+      db.run(
+        sql`ALTER TABLE producerPosition ADD COLUMN unknownCounter INTEGER`,
+      );
+      await clearRootInputs('registration');
+      let startup: Promise<unknown> | undefined;
+      vi.spyOn(ctx, 'blockConcurrencyWhile').mockImplementation(callback => {
+        const pending = callback();
+        void pending.catch(() => {});
+        startup = pending;
+        return pending;
+      });
+      const cold = Reflect.construct(
+        ServiceAgentRepo,
+        [ctx, env],
+        installed.constructor,
+      );
+      void cold.awaitStartup().catch(() => {});
+      await expect(startup).rejects.toThrow(
+        'Database table "producerPosition" differs from its declaration: column count differs',
+      );
+      expect(await readRootInputs<IRegistration>('registration')).toEqual([]);
+      expect(
+        db.all(
+          sql`SELECT migrationId FROM applied_migrations ORDER BY migrationId`,
+        ),
+      ).toEqual([{ migrationId: 0 }]);
+      expect(db.all(sql`SELECT unknownCounter FROM producerPosition`)).toEqual(
+        [],
+      );
+    });
+  },
+);
 
 it('resumes the frozen delivery after redeploy without rearming its consumed wake', async () => {
   const catalog = systemRepo();

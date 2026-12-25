@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/sdk",
-  "version": "1.0.0-alpha.29",
+  "version": "1.0.0-alpha.30",
   "private": false,
   "description": "Zerospin system barrel (re-exports from core)",
   "files": [

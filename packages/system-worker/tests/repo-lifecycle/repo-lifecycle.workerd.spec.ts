@@ -3253,7 +3253,10 @@ it('inspects a cold ordinary SystemRepo without provisioning or activating it', 
 it.each(['compatible', 'incompatible'])(
   'checks %s storage registered after physical inspection before writing the catalog',
   async layout => {
+    // Keep the serving catalog's recovery alarm outside the write measurement.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     const repo = await openCatalog(emptySpec);
+    clock.mockRestore();
     const repoName = `ac_${systemId}/acc_during/account`;
     const chain = env.AGGREGATE_CHAIN.getByName(repoName);
     if (layout === 'incompatible') {
