@@ -179,15 +179,16 @@ the matching IndexedDB records in one transaction and tolerates a retry.
 makeSharedWorker({
   sqliteWasmUrl,
   sessionDefinition: mailSession,
-  async onAggregateAccessDenied({ userId, aggregateId }) {
-    await files.removeMailbox({ userId, mailboxId: aggregateId });
+  async onAggregateAccessDenied({ userId, aggregateId, sessionKey }) {
+    await files.removeMailbox({ userId, mailboxId: aggregateId, sessionKey });
   },
 });
 ```
 
 The callback receives `apiUrl`, `systemName`, `aggregateName`, `aggregateVersion`,
-`aggregateId`, `actorName`, `actorVersion`, `sessionName`, `userId` and the retired
-local `storageGeneration`. Keep the callback scoped to that selection. A
+`aggregateId`, `actorName`, `actorVersion`, `sessionName`, `userId`, `sessionKey`
+and the retired local `storageGeneration`. Use `sessionKey` to distinguish
+verified identities within a single account and mailbox. A
 settings denial must leave ordinary mail and its files available.
 
 Capture a writer from the initialized connected Aggregate session **before**
@@ -202,7 +203,7 @@ const result = await upload(file);
 await write(() => files.recordUpload(result));
 ```
 
-The writer shares a Web Lock with [local cleanup](/handbook/session-hosts#retire-a-denied-aggregate-node).
+The writer shares a Web Lock with [local cleanup](/handbook/session-hosts#retire-a-denied-node).
 Cleanup waits for writes that have already started. Production repair also
 waits for them before replacing the producer. Only writes made through this
 API have that ordering guarantee.
@@ -446,6 +447,11 @@ identity, opening reports `node-storage-upgrade-identity-required`. The host
 cannot infer the author of that producer's commands. Submit pending work with
 the previous runtime before switching accounts. Switching clears discovery
 references and leaves those originals in their previous storage.
+
+An interrupted Aggregate deletion must identify the retired storage generation.
+If an earlier cleanup record lacks that generation, opening reports
+`node-discovery-incomplete` and preserves the record. Finish that pending
+deletion with the runtime that started it before switching builds.
 
 Connected Aggregate and Service Nodes keep the original commands, producer identity,
 admission position and selected finals in SQLite. A resource table is a local

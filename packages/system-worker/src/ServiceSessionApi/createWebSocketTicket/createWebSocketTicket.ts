@@ -11,7 +11,10 @@ import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
-import { serviceSessionIdentity } from '../../sessionIdentity.js';
+import {
+  identifyDeniedSession,
+  serviceSessionIdentity,
+} from '../../sessionIdentity.js';
 import { signSessionOpen } from '../../sessionOpenProof.js';
 import { Initialized } from '../Initialized.js';
 
@@ -65,7 +68,10 @@ export const createWebSocketTicket = rpcMethod({
         key: { systemId },
       });
       // retain the full declaration lock and exact Actor Chain admission
-      yield* requireServiceAccess({ ...authResults, ...serviceSessionLock });
+      yield* requireServiceAccess({
+        ...authResults,
+        ...serviceSessionLock,
+      }).pipe(Effect.mapError(identifyDeniedSession(claims)));
       const ticket = yield* Effect.promise(() =>
         systemRepo.createSessionWebSocketTicket({
           admission: {

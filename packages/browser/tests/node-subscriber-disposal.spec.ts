@@ -741,6 +741,7 @@ describe('Node storage owner cleanup', () => {
           () => ({
             aggregateSessionDiscovery: {
               prepare: async () => ({ scope: 'test', producerGeneration: 0 }),
+              reserve: async () => 0,
               check: async () => {},
             },
           }),

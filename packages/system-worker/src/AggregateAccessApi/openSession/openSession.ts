@@ -13,6 +13,7 @@ import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js'
 import { requireDevelopmentSystemReady } from '../../developmentHistory.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateVersionRepos } from '../../repoServices/AggregateVersionRepos.js';
+import { identifyDeniedSession } from '../../sessionIdentity.js';
 import { getInstanceSystemId } from '../../workerConfiguration/getInstanceSystemId.js';
 import { Initialized } from '../Initialized.js';
 
@@ -108,7 +109,10 @@ export const openSession = rpcMethod({
         aggregateSessionLock,
         claims,
       }),
-    ).pipe(Effect.flatMap(envelope => readRpcEnvelope(envelope)));
+    ).pipe(
+      Effect.flatMap(envelope => readRpcEnvelope(envelope)),
+      Effect.mapError(identifyDeniedSession(claims)),
+    );
 
     // 3 — Bind the capability to the selected contracts and verified identity.
     const session = {

@@ -9,6 +9,8 @@ import { RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 
 import type { ICredentialsAdmission } from '../../browserSession/types.ts';
+import { rejectCredentialFailure } from '../../Node/makeNodeAuthentication.ts';
+import { restoreRpcError } from '../../Node/publicRpcError.ts';
 import type { IServiceTabJournal } from '../recoverServiceTabJournal.ts';
 import type { IServiceBrowserSessionApi } from '../ServiceBrowserSessionApi.ts';
 import type {
@@ -61,7 +63,11 @@ export const attach: (props: IAttachProps) => IAttachResult = makeFn(
       try: () =>
         host.attach(
           attachment,
-          () => Promise.resolve(provider()),
+          () =>
+            Promise.resolve()
+              .then(() => provider())
+              .catch(restoreRpcError)
+              .catch(rejectCredentialFailure),
           signal,
           notice === undefined
             ? undefined

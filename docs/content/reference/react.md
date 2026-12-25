@@ -84,7 +84,7 @@ function Editor() {
 The example's application imports and presentation modules are supplied by the host. There is no separate UI declaration module.
 Disabling `useConnectedAggregateSession` disposes its attachment, even if a
 second tab keeps the same Node open. A list change alone preserves local work.
-A definitive [Actor denial](/handbook/session-hosts#retire-a-denied-aggregate-node)
+A definitive [Actor denial](/handbook/session-hosts#retire-a-denied-node)
 ends that session. `SessionReady` reports the failure to the error boundary.
 After access returns, reopen the selection with a new session. Put application
 file cleanup in [the Aggregate SharedWorker](/reference/browser#remove-application-files-after-actor-denial).

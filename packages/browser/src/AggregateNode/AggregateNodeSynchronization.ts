@@ -23,18 +23,19 @@ import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
 import { isNodeAdmissionBackpressure } from '../Node/isNodeAdmissionBackpressure.ts';
 import { isNodeAdmissionRejected } from '../Node/isNodeAdmissionRejected.ts';
+import { isRenewalUnavailable } from '../Node/isRenewalUnavailable.ts';
 import { makeSocketAttempt } from '../Node/makeSocketAttempt.ts';
 import {
   nodeRpcErrorFor,
   snapshotFailureCodes,
 } from '../Node/nodeRpcErrorFor.ts';
 import { actorSocketAccessFailure } from '../Node/openActorSocket.ts';
+import { SessionRenewal } from '../Node/SessionRenewal.ts';
 import { shouldResetConnectedNode } from '../Node/shouldResetConnectedNode.ts';
 import { isDevelopmentSystemStarting } from '../Node/waitForDevelopmentSystem.ts';
 
 import { aggregateNodeNetwork } from './aggregateNodeNetwork.ts';
 import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
-import { isAggregateRenewalUnavailable } from './isAggregateRenewalUnavailable.ts';
 import type {
   IAggregateNodeAuthentication,
   IVerifiedAggregateAdmission,
@@ -105,7 +106,7 @@ type IPushError = IConnectionError | ReturnType<typeof pushFailure>;
 export class AggregateNodeSynchronization {
   private socket: WebSocket | null = null;
   // Only identity Sessions carry a proof. They can renew even without a deadline.
-  private renewal: { expiresAt: number | null; required: boolean } | undefined;
+  private renewal: SessionRenewal | undefined;
   private attempt: ReturnType<typeof makeSocketAttempt> | null = null;
   private stopping: Promise<void> | null = null;
   private pushController: AbortController | null = null;
@@ -205,6 +206,15 @@ export class AggregateNodeSynchronization {
             Exit.isFailure(exit) ? Effect.failCause(exit.cause) : Effect.void,
           ),
         );
+      }
+      // A closing socket may have a Session decision queued behind a delivery.
+      // Its close handler owns the retry. Focus cannot cancel that decision.
+      if (
+        this.socket &&
+        this.socket.readyState !== WebSocket.OPEN &&
+        this.attempt?.hasQueuedDeliveries()
+      ) {
+        return Effect.void;
       }
       if (
         this.socket?.readyState === WebSocket.OPEN &&
@@ -346,7 +356,7 @@ export class AggregateNodeSynchronization {
                   (isDevelopmentSystemStarting(this.request.apiUrl, error) ||
                     code === 'session-access-unavailable' ||
                     code === 'node-credentials-timeout' ||
-                    (renewable && isAggregateRenewalUnavailable(code)) ||
+                    (renewable && isRenewalUnavailable(code)) ||
                     code === 'node-authentication-unavailable' ||
                     (this.verifiedLocalHistory &&
                       (code === 'node-backend-timeout' ||
@@ -417,14 +427,7 @@ export class AggregateNodeSynchronization {
       const expiresAt = verified.renewal
         ? verified.identity.claims.expiresAt
         : undefined;
-      // A challenge is authoritative even when this device's clock is behind.
-      if (
-        this.renewal?.required &&
-        (typeof expiresAt !== 'number' ||
-          (this.renewal.expiresAt !== null &&
-            expiresAt <= this.renewal.expiresAt) ||
-          expiresAt <= (yield* Clock.currentTimeMillis))
-      ) {
+      if (this.renewal && !this.renewal.accepts(expiresAt)) {
         return yield* makeZerospinError('session-access-expired');
       }
       if (this.checkHistory) {
@@ -470,10 +473,7 @@ export class AggregateNodeSynchronization {
         return;
       }
       this.renewal = verified.renewal
-        ? {
-            expiresAt: typeof expiresAt === 'number' ? expiresAt : null,
-            required: false,
-          }
+        ? new SessionRenewal(yield* Clock.Clock, expiresAt)
         : undefined;
       const span = diagnostics
         ? yield* Effect.currentSpan.pipe(Effect.orDie)
@@ -713,6 +713,10 @@ export class AggregateNodeSynchronization {
               }
               if (message.type === 'commands') {
                 if (!attempt.active() || message.commands.length === 0) return;
+                // An earlier delivery can hold this frame past its deadline.
+                if (this.renewal?.checkDeadline()) {
+                  throw makeZerospinError('session-access-expired');
+                }
                 // Reconcile the whole message once. Only the admission reply releases the push.
                 await attempt.wait(
                   this.node.receiveCommand(...message.commands),
@@ -908,8 +912,12 @@ export class AggregateNodeSynchronization {
               reject(error);
               return;
             }
-            // A local CLI restart can close a live socket while the browser itself is online.
-            if (isBrowserOffline() || this.verifiedLocalHistory) {
+            // A dropped socket can hide a committed admission even while the browser is online.
+            if (
+              !event.wasClean ||
+              isBrowserOffline() ||
+              this.verifiedLocalHistory
+            ) {
               this.node.connectionState('offline', error);
               this.scheduleRetry();
             } else {
@@ -986,13 +994,7 @@ export class AggregateNodeSynchronization {
             if (socket?.readyState !== WebSocket.OPEN) {
               return yield* makeZerospinError('node-offline');
             }
-            if (
-              typeof this.renewal?.expiresAt === 'number' &&
-              this.renewal.expiresAt <= (yield* Clock.currentTimeMillis)
-            ) {
-              this.renewal.required = true;
-              continue;
-            }
+            if (this.renewal?.checkDeadline()) continue;
             const {
               nodeId,
               pushIndex,
@@ -1037,6 +1039,13 @@ export class AggregateNodeSynchronization {
                       signal.aborted
                     ) {
                       throw makeZerospinError('node-signed-out');
+                    }
+                    // The account check can outlast the push or its credentials.
+                    if (this.pending?.command !== command) return;
+                    if (this.renewal?.checkDeadline()) {
+                      this.pending.resolve('expired');
+                      this.pending = null;
+                      return;
                     }
                     socket.send(
                       JSON.stringify({

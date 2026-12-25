@@ -12,6 +12,7 @@ import { publicRpcError, restoreRpcError } from '../Node/publicRpcError.ts';
 import { makeStagedCommandJournal } from './makeStagedCommandJournal.ts';
 
 const ReadSchema = Schema.Struct({
+  storageGeneration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   claims: Schema.Record(Schema.String, Schema.Unknown),
   nodeId: Schema.NonEmptyString,
   offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -38,6 +39,7 @@ const decodeRead = decodeJournal(ReadSchema);
 
 export type ITabJournalSnapshot<COMMAND> = {
   sessionKey: string;
+  storageGeneration: number;
   nodeId: string;
   commands: readonly COMMAND[];
 };
@@ -63,7 +65,7 @@ export function makeTabJournal<COMMAND extends INodeStream['command']>(props: {
   localAccountId: string;
   boundClaims: Readonly<Record<string, unknown>> | undefined;
   sessionKey(claims: Readonly<Record<string, unknown>>): Promise<string>;
-  journalKey(sessionKey: string): string;
+  journalKey(sessionKey: string, generation: number): string;
   decode(input: unknown): COMMAND;
   isCurrent(): boolean;
 }): ITabJournalCapture<COMMAND> {
@@ -86,7 +88,7 @@ export function makeTabJournal<COMMAND extends INodeStream['command']>(props: {
     async read(input) {
       try {
         check();
-        const { claims, nodeId, offset } = decodeRead(input);
+        const { claims, nodeId, offset, storageGeneration } = decodeRead(input);
         if (localAccountId !== userId) {
           throw makeZerospinError('node-authentication-identity-mismatch');
         }
@@ -99,7 +101,9 @@ export function makeTabJournal<COMMAND extends INodeStream['command']>(props: {
         check();
         if (
           retiredProducers.has(nodeId) ||
-          (selected && key !== selected.sessionKey)
+          (selected &&
+            (key !== selected.sessionKey ||
+              selected.storageGeneration !== storageGeneration))
         ) {
           throw makeZerospinError('node-storage-upgrade-journal-invalid');
         }
@@ -111,11 +115,16 @@ export function makeTabJournal<COMMAND extends INodeStream['command']>(props: {
           if (selected) retiredProducers.add(selected.nodeId);
           const journal = makeStagedCommandJournal({
             prefix,
-            identityKey: journalKey(key),
+            identityKey: journalKey(key, storageGeneration),
             nodeId,
             decode,
           });
-          selected = { sessionKey: key, nodeId, commands: journal.read() };
+          selected = {
+            sessionKey: key,
+            nodeId,
+            storageGeneration,
+            commands: journal.read(),
+          };
         }
         if (offset > selected.commands.length) {
           throw makeZerospinError('node-storage-upgrade-journal-invalid');
@@ -155,6 +164,7 @@ export async function recoverTabJournal<
   COMMAND extends INodeStream['command'],
 >(props: {
   journal: ITabJournal<COMMAND>;
+  storageGeneration: number;
   claims: Readonly<Record<string, unknown>>;
   nodeId: string;
   signal: AbortSignal;
@@ -165,6 +175,7 @@ export async function recoverTabJournal<
 }) {
   const {
     journal,
+    storageGeneration,
     claims,
     nodeId,
     signal,
@@ -181,7 +192,9 @@ export async function recoverTabJournal<
     assertCurrent();
     const page = decode(
       await awaitConnectionStep(
-        journal.read({ claims, nodeId, offset }).catch(restoreRpcError),
+        journal
+          .read({ claims, nodeId, offset, storageGeneration })
+          .catch(restoreRpcError),
         signal,
       ),
     );

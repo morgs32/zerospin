@@ -254,6 +254,7 @@ export async function connectServiceHost(
     request: prepared.request,
     userId: prepared.request.localAccountId,
     revision: prepared.revision,
+    storageGeneration: 0,
     offline: true,
   },
 ) {
@@ -363,6 +364,7 @@ export function installServiceRecoveryBackend(
   finalize: boolean | 'conflict' = false,
 ) {
   const history = makeHostHistory();
+  const repaired = new Set<string>();
   class Session extends RpcTarget {
     constructor(
       readonly claims: typeof serviceHostDefinition.claimsSchema.Type,
@@ -385,6 +387,23 @@ export function installServiceRecoveryBackend(
       if (!this.renewed) {
         throw new Error('Service snapshot repeated provisioning');
       }
+      if (this.claims.identity.memberId.startsWith('deny-successor-')) {
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure',
+            failure: {
+              _tag: 'ZerospinError',
+              code: 'session-access-revoked',
+              message: 'session-access-revoked',
+              status: null,
+              cause: null,
+              extra: null,
+            },
+          },
+        };
+      }
+      repaired.add(this.claims.identity.memberId);
       this.observation.record({
         type: 'snapshot',
         nodeId: input.args[0].nodeId,
@@ -421,8 +440,35 @@ export function installServiceRecoveryBackend(
     }
 
     async createWebSocketTicket() {
+      const refusal =
+        this.renewed &&
+        repaired.has(this.claims.identity.memberId) &&
+        this.claims.identity.memberId.startsWith('deny-after-repair-')
+          ? 'session-access-revoked'
+          : await this.observation.accessFailure?.();
       this.observation.record({ type: 'ticket' });
+      if (!this.renewed) this.observation.record({ type: 'session-opened' });
       await this.observation.waitForTicket();
+      if (refusal) {
+        this.observation.record({ type: refusal });
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure',
+            failure: {
+              _tag: 'ZerospinError',
+              code: refusal,
+              message: refusal,
+              status: null,
+              cause: null,
+              extra:
+                refusal === 'session-access-revoked'
+                  ? { identity: this.claims.identity }
+                  : null,
+            },
+          },
+        };
+      }
       if (this.localReset && this.observation.systemStarting()) {
         return {
           link: null,
@@ -444,8 +490,12 @@ export function installServiceRecoveryBackend(
         result: {
           _tag: 'Success',
           success: {
-            ticket: 'fixture',
-            openProof: { signature: 'service-open', expiresAt: null },
+            ticket:
+              this.claims.expiresAt === 4102444860000 ? 'editor' : 'fixture',
+            openProof: {
+              signature: 'service-open',
+              expiresAt: this.claims.expiresAt ?? null,
+            },
             // Simulate a ticket with the right keys but a value outside the Session definition.
             claims:
               this.claims.identity.organizationId === 'malformed-ticket'
@@ -697,6 +747,7 @@ export async function connectServiceMigrationHost(
     request: prepared.request,
     userId: prepared.request.localAccountId,
     revision: prepared.revision,
+    storageGeneration: 0,
     offline: await migrationOffline(prepared.request.apiUrl),
   });
   const original: IServiceNodeCommand = {

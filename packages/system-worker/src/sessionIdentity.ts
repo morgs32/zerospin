@@ -1,4 +1,5 @@
 import type { IIdentityBindings } from '@zerospin/core/identity/IdentityBindingsSchema';
+import { makeZerospinError } from '@zerospin/error';
 import { pick } from 'es-toolkit';
 
 import type {
@@ -28,4 +29,17 @@ export function serviceSessionIdentity(
     identityBindings,
     ...(claims.expiresAt === undefined ? {} : { expiresAt: claims.expiresAt }),
   };
+}
+
+/** A fresh open has no bound Node yet. Identify the denied author without disclosing policy claims. */
+export function identifyDeniedSession(
+  claims: Readonly<Record<string, unknown>>,
+) {
+  return <E extends { code: string }>(error: E) =>
+    error.code === 'session-access-revoked' && !('scope' in error)
+      ? makeZerospinError({
+          code: 'session-access-revoked',
+          extra: { identity: claims.identity },
+        })
+      : error;
 }

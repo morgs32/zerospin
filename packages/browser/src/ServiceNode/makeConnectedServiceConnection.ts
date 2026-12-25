@@ -24,7 +24,9 @@ import { assertWorkerArtifact } from '../Node/assertWorkerArtifact.ts';
 import { AuthenticationRejectedHttpStatusSchema } from '../Node/AuthenticationRejectedHttpStatusSchema.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
+import { isRenewalUnavailable } from '../Node/isRenewalUnavailable.ts';
 import { makeWorkerConnectionDiagnostics } from '../Node/makeWorkerConnectionDiagnostics.ts';
+import { serviceJournals } from '../Node/nodeJournals.ts';
 import { makeServiceNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
 import { publicRpcError, restoreRpcError } from '../Node/publicRpcError.ts';
 import type {
@@ -44,6 +46,10 @@ import {
   makeServiceSharedWorkerRoutingKey,
   type IServiceNodeRequest,
 } from './serviceNodeRequest.ts';
+import {
+  serviceSessionDiscovery,
+  serviceStorageLock,
+} from './serviceSessionDiscovery.ts';
 import type { ServiceSharedWorkerApi } from './ServiceSharedWorkerApi.ts';
 
 export function makeConnectedServiceConnection(props: {
@@ -111,6 +117,8 @@ export function makeConnectedServiceConnection(props: {
   let opening: Promise<void> | null = null;
   let lifetime: AbortController | null = null;
   let selectedKey: string | undefined;
+  let storageGeneration: number | undefined;
+  let unsubscribeRetirement: (() => void) | undefined;
   let verifiedClaims = boundClaims;
   let lastState: IServiceNodeSnapshot['state'] | null = null;
   let removeListeners = () => {};
@@ -328,6 +336,13 @@ export function makeConnectedServiceConnection(props: {
         }
         replica.recoveryWarning({ error });
       });
+      // Only a Window can remove tab journals left by a missed retirement notice.
+      const openingGeneration =
+        storageGeneration ??
+        (await awaitConnectionStep(
+          serviceSessionDiscovery.generation(serviceStorageLock(routingKey)),
+          signal,
+        ));
       const journal = makeServiceTabJournal({
         request,
         userId,
@@ -347,6 +362,7 @@ export function makeConnectedServiceConnection(props: {
               userId,
               revision,
               offline,
+              storageGeneration: openingGeneration,
               request,
               ...(verifiedClaims === undefined
                 ? {}
@@ -380,7 +396,21 @@ export function makeConnectedServiceConnection(props: {
         !retired &&
         !signal.aborted;
       const recovered = journal.snapshot(selectedKey, nodeEpoch);
+      if (
+        storageGeneration !== undefined &&
+        storageGeneration !== recovered.storageGeneration
+      ) {
+        throw makeZerospinError('session-access-revoked');
+      }
       selectedKey = recovered.sessionKey;
+      storageGeneration = recovered.storageGeneration;
+      const publish = (deliver: () => void) =>
+        serviceSessionDiscovery.publish(
+          revision,
+          recovered.storageGeneration,
+          recovered.sessionKey,
+          deliver,
+        );
       nodeEpoch = recovered.nodeId;
       const receive = new RpcStub<IServiceBrowserSink>({
         reset: async options => {
@@ -409,7 +439,7 @@ export function makeConnectedServiceConnection(props: {
             }
             assertSessionClaims(boundClaims, delivery.identity.claims);
             const key = await sessionKey(definition.identity);
-            await withConnectedUserRevision(revision, () => {
+            await publish(() => {
               if (!currentDelivery()) return;
               if (selectedKey !== key) {
                 throw makeZerospinError(
@@ -510,7 +540,7 @@ export function makeConnectedServiceConnection(props: {
       await awaitConnectionStep(ready.promise, signal);
       if (disposed || signedOut || generation !== current || broken) return;
       clearTimeout(startupTimeout);
-      await withConnectedUserRevision(revision, () => {
+      await publish(() => {
         if (
           !awaitingReplacementReady &&
           !disposed &&
@@ -635,6 +665,7 @@ export function makeConnectedServiceConnection(props: {
       return;
     }
     if (!disposed && document.visibilityState !== 'hidden') {
+      const renewing = node !== null;
       void (
         node === null
           ? open()
@@ -656,7 +687,10 @@ export function makeConnectedServiceConnection(props: {
           disposed ||
           code === 'node-signed-out' ||
           code === 'node-tab-detached' ||
-          code === 'node-authentication-cancelled'
+          code === 'node-authentication-cancelled' ||
+          code === 'session-access-unavailable' ||
+          (renewing &&
+            (code === 'session-access-expired' || isRenewalUnavailable(code)))
         ) {
           return;
         }
@@ -670,7 +704,6 @@ export function makeConnectedServiceConnection(props: {
     disposal = completion.promise;
     disposed = true;
     generation += 1;
-    openingController?.abort();
     window.removeEventListener('online', resume);
     window.removeEventListener('pageshow', resume);
     window.removeEventListener('focus', resume);
@@ -678,6 +711,16 @@ export function makeConnectedServiceConnection(props: {
     signal.removeEventListener('abort', abort);
     void (async () => {
       let first: unknown;
+      // Keep the port and its credential callback alive until the individual check settles.
+      if (node !== null) {
+        await awaitConnectionStep(
+          node.dispose(),
+          AbortSignal.timeout(6000),
+        ).catch(() => undefined);
+      }
+      unsubscribeRetirement?.();
+      openingController?.abort();
+
       try {
         closeConnection();
       } catch (error) {
@@ -702,7 +745,10 @@ export function makeConnectedServiceConnection(props: {
     void dispose().catch(() => undefined);
   };
   const connection = {
-    journalIdentityKey: () => selectedKey,
+    journalIdentityKey: () =>
+      !disposed && selectedKey && storageGeneration !== undefined
+        ? serviceJournals.journalKey(selectedKey, storageGeneration)
+        : undefined,
     stagedCommandAttachment: (
       expectedNodeId: string,
     ): ReturnType<IServiceReplicaConnection['stagedCommandAttachment']> => {
@@ -745,6 +791,19 @@ export function makeConnectedServiceConnection(props: {
           return yield* makeZerospinError('node-tab-detached');
         }
         replica = receiving;
+        unsubscribeRetirement = serviceJournals.subscribe(notice => {
+          serviceJournals.clear(notice);
+          if (
+            !disposed &&
+            storageGeneration !== undefined &&
+            notice.generation >= storageGeneration &&
+            selectedKey &&
+            notice.keys.includes(selectedKey)
+          ) {
+            attachmentAvailable = false;
+            onProtocolFailure(makeZerospinError('session-access-revoked'));
+          }
+        });
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
         admission = new RpcStub<() => Promise<ICredentialsAdmission>>(
           async () => admissionValue(await getAdmission()),

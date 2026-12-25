@@ -11,7 +11,10 @@ import { requireSessionAccess } from '../../AggregateChain/requireSessionAccess.
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
-import { aggregateSessionIdentity } from '../../sessionIdentity.js';
+import {
+  aggregateSessionIdentity,
+  identifyDeniedSession,
+} from '../../sessionIdentity.js';
 import { signSessionOpen } from '../../sessionOpenProof.js';
 import { Initialized } from '../Initialized.js';
 
@@ -28,7 +31,9 @@ export const createWebSocketTicket = rpcMethod({
 })(
   function* (_args) {
     const authResults = yield* Initialized;
-    yield* requireSessionAccess(authResults);
+    yield* requireSessionAccess(authResults).pipe(
+      Effect.mapError(identifyDeniedSession(authResults.claims)),
+    );
     return yield* Effect.gen(function* () {
       const {
         aggregateSessionLock,

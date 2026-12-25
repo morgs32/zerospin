@@ -1,6 +1,6 @@
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import { makeZerospinError } from '@zerospin/error';
 import { isEqual } from 'es-toolkit';
 
 import {
@@ -20,6 +20,11 @@ import {
   assertNodeIdentity,
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
+import { aggregateJournals } from '../Node/nodeJournals.ts';
+import {
+  deniedSessionIdentity,
+  isSessionDenial,
+} from '../Node/nodeRetirement.ts';
 import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
 import { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
 import { sharedWorkerVersion } from '../sharedWorkerVersion.ts';
@@ -33,7 +38,7 @@ import {
   AggregateSharedWorkerApi,
   type IAggregateSharedWorkerHost,
 } from './AggregateSharedWorkerApi.ts';
-import { subscribeToAggregateRetirement } from './clearAggregateJournals.ts';
+import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import { makeAggregateWorkerRuntime } from './makeAggregateWorkerRuntime.ts';
 import { resolveAggregateNode } from './resolveAggregateNode.ts';
 
@@ -204,7 +209,7 @@ export function makeAggregateSharedWorker(props: {
       ) {
         throw makeZerospinError('node-attachment-identity-mismatch');
       }
-      const { revision, storageGeneration } = input;
+      const { revision } = input;
       const selection = await awaitConnectionStep(readConnectedUser(), signal);
       assertSelectedRevision(selection, revision);
       if (selection.userId !== input.userId) {
@@ -218,23 +223,43 @@ export function makeAggregateSharedWorker(props: {
         ),
         signal,
       );
-      const deny = (producerGeneration: number, isCurrent?: () => boolean) =>
+      const deny = (
+        key: string,
+        producerGeneration: number,
+        isCurrent?: () => boolean,
+      ) =>
         aggregateSessionDiscovery.deny(
           input,
           routingKey,
+          key,
           producerGeneration,
           onAggregateAccessDenied,
           isCurrent,
         );
-      const refuse = async (error: unknown): Promise<never> => {
+      const refuse = async (error: unknown, key?: string): Promise<never> => {
         if (
           !signal.aborted &&
           !input.offline &&
           opening.producerGeneration !== undefined &&
-          isZerospinError(error) &&
-          error.code === 'session-access-revoked'
+          isSessionDenial(error)
         ) {
-          await deny(opening.producerGeneration, () => !signal.aborted);
+          if (!key) {
+            const identity = deniedSessionIdentity(error);
+            if (!identity) throw error;
+            assertNodeIdentity(execution.sessionDefinition, identity);
+            const definition = await makeAggregateNodeDefinition(
+              input.request,
+              {
+                identity,
+                aggregateId: input.aggregateId,
+                projection: {},
+                identityBindings: input.request.lock.identityBindings,
+              },
+              input.aggregateId,
+            );
+            key = await sessionKey(definition.identity);
+          }
+          await deny(key, opening.producerGeneration, () => !signal.aborted);
         }
         throw error;
       };
@@ -253,17 +278,15 @@ export function makeAggregateSharedWorker(props: {
         signal,
       );
 
-      if (resolved.online) {
-        await awaitConnectionStep(
-          aggregateSessionDiscovery.reserve(
-            input,
-            routingKey,
-            key,
-            resolved.definition.identity.claims,
-          ),
-          signal,
-        );
-      }
+      const storageGeneration = await awaitConnectionStep(
+        aggregateSessionDiscovery.reserve(
+          input,
+          routingKey,
+          key,
+          resolved.definition.identity.claims,
+        ),
+        signal,
+      );
 
       const checkAttachment = () =>
         aggregateSessionDiscovery.check(
@@ -312,7 +335,8 @@ export function makeAggregateSharedWorker(props: {
             storageGeneration,
             opening.scope,
             projection,
-            deny,
+            (producerGeneration, isCurrent) =>
+              deny(key, producerGeneration, isCurrent),
           );
         entry.references += 1;
         break;
@@ -398,7 +422,7 @@ export function makeAggregateSharedWorker(props: {
           if (!retained) attached[Symbol.dispose]();
         }
       } catch (error) {
-        return await refuse(error);
+        return await refuse(error, key);
       } finally {
         clearTimeout(timer);
         if (!retained) {
@@ -443,11 +467,11 @@ export function makeAggregateSharedWorker(props: {
       },
     };
   });
-  const unsubscribeRetirement = subscribeToAggregateRetirement(
+  const unsubscribeRetirement = aggregateJournals.subscribe(
     ({ keys, generation }) => {
       for (const key of keys) {
         const entry = identities.get(key);
-        if (entry?.storageGeneration === generation) {
+        if (entry && entry.storageGeneration <= generation) {
           void retire(entry).catch(() => undefined);
         }
       }

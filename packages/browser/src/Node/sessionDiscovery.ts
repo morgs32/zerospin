@@ -22,10 +22,17 @@ const SessionDiscoveryEntry = Schema.Struct({
   developmentStorage: Schema.optional(RememberedDevelopmentStorage),
 });
 
-export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
+export function makeSessionDiscovery(
+  entries: 'aggregates' | 'services',
+  replaceProducer: (
+    tx: IDBTransaction,
+    scope: string,
+    key: string,
+  ) => Promise<number>,
+) {
   async function readEntry(tx: IDBTransaction, key: string, creating = false) {
     const raw = await readDiscoveryValue(tx.objectStore(entries), key);
-    if (!creating && raw === undefined && entries === 'aggregates') {
+    if (!creating && raw === undefined) {
       throw makeZerospinError('node-authentication-cancelled');
     }
     return raw === undefined
@@ -97,12 +104,10 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
           assertSelectedRevision(await readUserSelection(tx), revision);
           const entry = offline
             ? await checkReference(tx, key)
-            : entries === 'aggregates'
-              ? await readEntry(tx, key)
-              : undefined;
+            : await readEntry(tx, key);
           if (
             storageGeneration !== undefined &&
-            entry?.storageGeneration !== storageGeneration
+            (entry?.storageGeneration ?? 0) !== storageGeneration
           ) {
             throw makeZerospinError('node-authentication-cancelled');
           }
@@ -110,13 +115,15 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
       );
     },
 
-    resolveDatabase(
+    async resolveDatabase(
+      scope: string,
       key: string,
       revision: number,
       online: boolean,
       proof?: IDevelopmentHistory,
+      opening?: { producerGeneration: number | undefined },
     ) {
-      return discoveryTransaction(
+      const { selected, replacement } = await discoveryTransaction(
         ['user', 'references', entries],
         'readwrite',
         async tx => {
@@ -133,14 +140,21 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
             entry?.developmentStorage &&
             selected !== entry.developmentStorage
           ) {
+            const replacement = await replaceProducer(tx, scope, key);
             tx.objectStore(entries).put(
               { ...entry, developmentStorage: selected },
               key,
             );
+            return { selected, replacement };
           }
-          return selected;
+          return { selected, replacement: undefined };
         },
       );
+      // Only this opening verified the successor. Older checks still name its predecessor.
+      if (opening && replacement !== undefined) {
+        opening.producerGeneration = replacement;
+      }
+      return selected;
     },
 
     remember(
