@@ -1,0 +1,38 @@
+import { fileURLToPath } from 'node:url';
+
+import { servePortlessFixture } from './serveBrowserFixture.mjs';
+
+export async function serveTeamWorkerd() {
+  const route = 'api.team-chatroom.zerospin';
+  const origin = 'https://' + route + '.localhost';
+  const url = origin + '/browser/index.html';
+  const server = await servePortlessFixture({
+    url,
+    title: 'Aggregate host fixture',
+    route,
+    cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
+    command: ['node', 'packages/browser/tests/browser/teamWorkerd.mjs'],
+  });
+  async function control(action) {
+    const response = await fetch(origin + '/fixture/' + action, {
+      method: 'POST',
+      tls: { rejectUnauthorized: false },
+    });
+    if (!response.ok) {
+      throw new Error('Team fixture ' + action + ' failed: ' + response.status);
+    }
+    return response.json();
+  }
+  try {
+    await control('initialize');
+    return {
+      url,
+      expire: () => control('expire'),
+      history: () => control('history'),
+      [Symbol.asyncDispose]: server[Symbol.asyncDispose],
+    };
+  } catch (error) {
+    await server[Symbol.asyncDispose]();
+    throw error;
+  }
+}

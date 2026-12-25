@@ -6,7 +6,7 @@ import { prefixId } from '@zerospin/core/models/prefixId';
 import * as Effect from 'effect/Effect';
 
 import { authentication } from '../authenticate.ts';
-import { sendMessageV1 } from '../contracts/sendMessageV1.ts';
+import { sendMessageV2 } from '../contracts/sendMessageV2.ts';
 import { membershipV1 } from '../models/membershipV1.ts';
 import { messageAttachmentV1 } from '../models/messageAttachmentV1.ts';
 import { messageV1 } from '../models/messageV1.ts';
@@ -24,7 +24,7 @@ export const memberV1 = makeActor({
   authentication,
   db,
   session: { exposedModels: models },
-  contracts: { sendMessage: sendMessageV1 },
+  contracts: { sendMessage: sendMessageV2 },
   authorize: ({ db, identity }) =>
     Effect.gen(function* () {
       const member = yield* db.findFirst(membershipV1, {

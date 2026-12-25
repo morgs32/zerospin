@@ -1,0 +1,132 @@
+import { expect, test } from 'bun:test';
+
+import * as Bun from 'bun';
+
+import { serveTeamWorkerd } from './serveTeamWorkerd.mjs';
+
+/*
+ * 1. Disconnect Bob and retain his predicted message at pushIndex 1.
+ * 2. Let Alice take that ID while Bob is online but still has the original.
+ * 3. Expire the first push, renew, then resolve only Bob's original as a conflict.
+ */
+test('retries the offline Team original through the Gateway after a live selection change', async () => {
+  await using fixture = await serveTeamWorkerd();
+  await using view = new Bun.WebView({
+    backend: {
+      type: 'chrome',
+      url: false,
+      argv: ['--allow-insecure-localhost'],
+    },
+    console,
+  });
+  await view.navigate(fixture.url);
+  await view.evaluate(
+    'import("./team-chatroom.driver.js").then(module=>{globalThis.team=module})',
+  );
+  await view.evaluate(
+    'team.open("moderator").then(actor=>{globalThis.bob=actor})',
+  );
+  await view.evaluate(
+    'team.open("member").then(actor=>{globalThis.alice=actor})',
+  );
+  try {
+    // 1. Stop network delivery. The local SQLite producer still assigns the edit.
+    await view.evaluate('bob.network("offline")');
+    expect(
+      await view.evaluate(
+        `bob.stageAggregateSessionCommand({session:bob.session,contractName:"sendMessage",payload:{messageId:"msg_shared",body:"Bob offline",attachments:[]}})._tag`,
+      ),
+    ).toBe('Success');
+    const pending = await view.evaluate(
+      'bob.readWhen(s => s.pushIndex===1 && s.synchronization==="offline")',
+    );
+    expect(pending).toMatchObject({
+      outcomeIndex: 0,
+      message: { senderUserId: 'user_bob', body: 'Bob offline' },
+      commands: [{ pushIndex: 1, aggregateIndex: null }],
+    });
+
+    expect(JSON.parse(pending.commands[0].payload)).toEqual({
+      messageId: 'msg_shared',
+      body: 'Bob offline',
+      senderUserId: 'user_bob',
+      attachments: '[]',
+    });
+    // 2. A real live command invalidates Bob's prediction before he can push.
+    await view.evaluate('bob.network("online")');
+    expect(
+      await view.evaluate(
+        `alice.stageAggregateSessionCommand({session:alice.session,contractName:"sendMessage",payload:{messageId:"msg_shared",body:"Alice online",attachments:[]}})._tag`,
+      ),
+    ).toBe('Success');
+    const selected = { senderUserId: 'user_alice', body: 'Alice online' };
+    const live = await view.evaluate(
+      'bob.readWhen(s => s.message?.senderUserId==="user_alice")',
+    );
+    expect(live).toMatchObject({
+      nodeId: pending.nodeId,
+      message: selected,
+      pushIndex: 1,
+      outcomeIndex: 0,
+      commands: [{ pushIndex: 1, aggregateIndex: null }],
+      pushes: [],
+    });
+
+    // 3. The System clock crosses the deadline before the first socket push.
+    await fixture.expire();
+    await view.evaluate('bob.renewAndResume()');
+    const resolved = await view.evaluate(
+      'bob.readWhen(s => s.outcomeIndex===1)',
+    );
+    expect(resolved).toMatchObject({
+      nodeId: pending.nodeId,
+      message: selected,
+      commands: [{ pushIndex: 1, failure: { code: 'message-id-conflict' } }],
+      expired: 1,
+    });
+    const original = {
+      nodeId: pending.nodeId,
+      pushIndex: 1,
+      contractVersion: 2,
+      payload: pending.commands[0].payload,
+    };
+    expect(resolved.pushes).toEqual([original, original]);
+    const peer = await view.evaluate(
+      `alice.readWhen(s => s.aggregateIndex===${resolved.aggregateIndex} && s.outcomeIndex===1)`,
+    );
+    expect(peer.nodeId).not.toBe(pending.nodeId);
+    expect(peer.message).toEqual(resolved.message);
+    expect(peer.commands).toMatchObject([{ pushIndex: 1, failure: null }]);
+    expect(peer.commands).toHaveLength(1);
+    expect(resolved.commands).toHaveLength(1);
+    const { history, admission, following } = await fixture.history();
+    expect(history).toHaveLength(3);
+    expect(admission).toMatchObject({
+      ...original,
+      id: history[2].id,
+      aggregateIndex: resolved.commands[0].aggregateIndex,
+    });
+    expect(following).toBeNull();
+    expect(history).toMatchObject([
+      { actorName: 'system', operations: [{ resourceId: 'msg_welcome' }] },
+      {
+        actorName: 'member',
+        outcome: { result: { _tag: 'Success' } },
+        nodeId: peer.nodeId,
+        payload: peer.commands[0].payload,
+        aggregateIndex: peer.commands[0].aggregateIndex,
+        operations: [{ resourceId: 'msg_shared' }],
+      },
+      {
+        ...original,
+        actorName: 'moderator',
+        aggregateIndex: resolved.commands[0].aggregateIndex,
+        claims: { expiresAt: Date.UTC(2100, 0, 1, 1) },
+        operations: [],
+        outcome: { result: { failure: { code: 'message-id-conflict' } } },
+      },
+    ]);
+  } finally {
+    await view.evaluate('Promise.all([bob.dispose(),alice.dispose()])');
+  }
+}, 90_000);

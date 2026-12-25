@@ -78,7 +78,13 @@ describe('Team offline send', () => {
       contractName: 'sendMessage',
       payload: message,
     });
-    expect(first._tag).toBe('Success');
+    expect(first).toMatchObject({
+      _tag: 'Success',
+      success: {
+        contractVersion: 2,
+        payload: { ...message, senderUserId: 'alice' },
+      },
+    });
     const { messages, attachments } = read();
     expect(messages).toMatchObject([
       { id: 'msg_offline', senderUserId: 'alice', body: 'Queued' },

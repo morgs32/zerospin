@@ -294,6 +294,10 @@ const aggregateAgentReleases = [
   agentAccountV1,
   aggregateRelease('agent-account', 2, 'agentAccountV2.ts', 'agentAccountV2'),
 ];
+const teamIdentityReleases = [
+  aggregateRelease('team', 2, 'teamV2.ts', 'teamV2'),
+  aggregateRelease('user', 1, 'userV1.ts', 'userV1'),
+];
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
@@ -302,11 +306,12 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'team-chatroom-identity': {
-    releases: [
-      aggregateRelease('team', 2, 'teamV2.ts', 'teamV2'),
-      aggregateRelease('user', 1, 'userV1.ts', 'userV1'),
-    ],
+    releases: teamIdentityReleases,
     runner: 'system',
+  },
+  'team-chatroom-recovery': {
+    releases: teamIdentityReleases,
+    runner: { aggregateName: 'team', aggregateVersion: 2 },
   },
   'team-chatroom-http': {
     releases: [
@@ -639,6 +644,30 @@ export const workerdProjects = specPaths.flatMap(specPath => {
   const projects = [name, ...(projectVariants[name] ?? [])];
   return projects.map(project => workerdProject(specPath, project, projects));
 });
+
+/** Run the same Team release Workers behind a real browser-facing Gateway. */
+export async function teamBrowserWorkers() {
+  const project = 'team-chatroom-identity';
+  const configPath =
+    'packages/system-worker/tests/team-chatroom-identity/system.ts';
+  const { setup, miniflare } = await makeFixturePlacement(
+    configPath,
+    project,
+    fixturePlacements[project]!,
+  );
+  const { workers, ...root } = miniflare;
+  const script = await bundleTestWorker(
+    {
+      contents: [
+        setup,
+        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo } from './packages/system-worker/src/SystemWorker.ts';",
+        "export { TeamBrowserWorker as default } from './packages/system-worker/tests/team-chatroom-identity/TeamBrowserWorker.ts';",
+      ].join('\n'),
+    },
+    configPath,
+  );
+  return [{ ...root, name: runnerName(project), script }, ...workers];
+}
 
 function workerdProject(specPath: string, name: string, projects: string[]) {
   const configPath = join(dirname(specPath), 'system.ts');
@@ -1275,6 +1304,15 @@ async function makeFixturePlacement(
   const owner = owners.find(owner => owner.name === runnerWorker);
   if (owner === undefined) throw new Error('Missing instrumented release.');
   const options = ownerOptions(owner);
+  if (project === 'team-chatroom-recovery') {
+    // Restore the same Aggregate key in fresh SQLite storage without clearing the original.
+    Object.assign(options.durableObjects, {
+      TEAM_RESTORE_REPO: {
+        ...workerOptions.durableObjects.AGGREGATE_VERSION_REPO,
+        className: 'RestoredTeamRepo',
+      },
+    });
+  }
   if (project === 'aggregate-time-v2') {
     Object.assign(options.serviceBindings, {
       AGGREGATE_TIME_SYSTEM: systemName,
@@ -1388,6 +1426,9 @@ async function makeFixturePlacement(
       `import { ${owner.exportName} as fixtureRelease } from ${JSON.stringify(owner.sourcePath)};`,
       `const { ${family}ReleaseWorker: FixtureReleaseWorker } = make${family}ReleaseWorker(fixtureRelease, { ...${JSON.stringify(owner.host)}, systemSpecHash: ownerEnvironment.ZEROSPIN_SYSTEM_SPEC_HASH });`,
       'export default FixtureReleaseWorker;',
+      ...(project === 'team-chatroom-recovery'
+        ? ['export class RestoredTeamRepo extends AggregateVersionRepo {}']
+        : []),
       ...(project === 'service-replay'
         ? [
             'class PausedEnqueueRepo extends ServiceVersionRepo { async enqueueInvocation() { throw new Error("Pause replay fixture assignment"); } }',

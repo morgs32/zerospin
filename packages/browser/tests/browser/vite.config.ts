@@ -5,9 +5,9 @@ export default defineConfig({
   base: './',
   build: {
     lib: {
-      entry: 'aggregate-host.driver.ts',
+      entry: ['aggregate-host.driver.ts', 'team-chatroom.driver.ts'],
       formats: ['es'],
-      fileName: () => 'aggregate-host.driver.js',
+      fileName: (_, name) => name + '.js',
     },
   },
   worker: { format: 'es' },
