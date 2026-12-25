@@ -729,14 +729,6 @@ export class AggregateNode {
             ),
             { onExcessProperty: 'error' },
           )(command.payload);
-          if (
-            (await sessionKey({
-              ...this.definition.identity,
-              claims: command.claims,
-            })) !== metadata.sessionKey
-          ) {
-            throw makeZerospinError('node-command-identity-mismatch');
-          }
         }
         if (
           !Number.isSafeInteger(metadata.admittedThroughPushIndex) ||

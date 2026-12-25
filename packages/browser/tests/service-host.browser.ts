@@ -54,10 +54,14 @@ const counter = makeModel({
   indexes: [],
 });
 const models = { counter };
+const identity = makeIdentity({
+  memberId: primitives.text(),
+  organizationId: primitives.text(),
+});
 const increment = makeContract({
   definition: defineServiceContract('increment'),
   version: 1,
-  payload: {},
+  payload: { authorId: identity.memberId },
   result: Schema.Number,
   models: {
     counter: {
@@ -95,10 +99,7 @@ const createCounter = makeContract({
   }),
 });
 export const serviceHostDefinition = makeServiceSessionDefinition({
-  identity: makeIdentity({
-    userId: primitives.text(),
-    memberId: primitives.text(),
-  }),
+  identity,
   systemName: 'plan234Host',
   serviceName: 'counter',
   serviceVersion: 1,
@@ -116,8 +117,8 @@ export const serviceHostWasmUrl = new URL(
 export interface IServiceHostPrepared {
   request: IServiceNodeRequest;
   claims: {
-    identity: { userId: string; memberId: string };
-    identityBindings: {};
+    identity: { organizationId: string; memberId: string };
+    identityBindings: typeof serviceHostDefinition.identityBindings;
   };
   revision: number;
   sessionKey: string;
@@ -133,10 +134,11 @@ export async function prepareServiceHost(
   seedCounter = true,
 ): Promise<IServiceHostPrepared> {
   const claims = {
-    identity: { userId: uniqueRunId, memberId: uniqueRunId },
-    identityBindings: {},
+    identity: { organizationId: 'org', memberId: uniqueRunId },
+    identityBindings: serviceHostDefinition.identityBindings,
   };
   const request: IServiceNodeRequest = {
+    localAccountId: uniqueRunId,
     apiUrl,
     publishableKey: 'pub_plan234_host',
     systemName: serviceHostDefinition.systemName,
@@ -209,7 +211,7 @@ export async function prepareServiceHost(
       namespace,
     });
   }
-  const { revision } = await selectConnectedUser(claims.identity.userId);
+  const { revision } = await selectConnectedUser(request.localAccountId);
   await serviceSessionDiscovery.remember(request, claims, revision);
   return {
     request,
@@ -229,32 +231,20 @@ export async function prepareServiceSchemaRefusal(uniqueRunId: string) {
   return prepared;
 }
 
-export function serviceHostSubmission(
-  prepared: IServiceHostPrepared,
-  sessionIndex = 1,
-): IServiceNodeCommand {
-  return {
-    id: null,
-    nodeId: null,
-    nodeIndex: null,
-    pushIndex: null,
-    sessionId: 'sesn_browser_host',
-    sessionIndex,
-    kind: 'actor',
-    serviceName: serviceHostDefinition.serviceName,
-    commandName: 'increment',
-    contractVersion: 1,
-    payload: '{}',
-    actorName: serviceHostDefinition.actorName,
-    actorVersion: serviceHostDefinition.actorVersion,
-    sessionName: serviceHostDefinition.sessionName,
-    claims: prepared.claims,
-    stagingOutcome: {
-      result: sessionIndex,
-      completedAt: '2026-10-27T00:00:00.000Z',
-    },
-  };
-}
+const incrementInput = {
+  id: null,
+  nodeId: null,
+  nodeIndex: null,
+  pushIndex: null,
+  sessionId: 'sesn_browser_host',
+  kind: 'actor',
+  serviceName: serviceHostDefinition.serviceName,
+  commandName: 'increment',
+  contractVersion: 1,
+  actorName: serviceHostDefinition.actorName,
+  actorVersion: serviceHostDefinition.actorVersion,
+  sessionName: serviceHostDefinition.sessionName,
+} as const;
 
 /** Exercise the real worker port; unavailable networking may reopen its eligible retained identity. */
 export async function connectServiceHost(
@@ -262,7 +252,7 @@ export async function connectServiceHost(
   workerUrl: string,
   attachmentInput: unknown = {
     request: prepared.request,
-    userId: prepared.claims.identity.userId,
+    userId: prepared.request.localAccountId,
     revision: prepared.revision,
     offline: true,
   },
@@ -456,7 +446,14 @@ export function installServiceRecoveryBackend(
           success: {
             ticket: 'fixture',
             openProof: { signature: 'service-open', expiresAt: null },
-            claims: this.claims,
+            // Simulate a ticket with the right keys but a value outside the Session definition.
+            claims:
+              this.claims.identity.organizationId === 'malformed-ticket'
+                ? {
+                    ...this.claims,
+                    identity: { ...this.claims.identity, organizationId: 42 },
+                  }
+                : this.claims,
             environment: this.environment,
             ...history.metadata(this),
           },
@@ -641,14 +638,25 @@ export async function prepareServiceRecovery(
     );
     await node.initializeConnectedStorage(false);
     await node.setPushPaused(false);
-    await node.accept(serviceHostSubmission(prepared));
+    const original: IServiceNodeCommand = {
+      ...incrementInput,
+      claims: prepared.claims,
+      payload: JSON.stringify({ authorId: prepared.claims.identity.memberId }),
+      sessionIndex: 1,
+      stagingOutcome: { result: 1, completedAt: '2026-10-27T00:00:00.000Z' },
+    };
+    await node.accept(original);
     if (mode === 'reset' || mode === 'unreadable' || mode === 'fallback') {
       makeStagedCommandJournal({
         prefix: 'service',
         identityKey: prepared.sessionKey,
         nodeId: prepared.nodeId,
         decode: Schema.decodeUnknownSync(ServiceNodeCommandSchema),
-      }).write(serviceHostSubmission(prepared, 2));
+      }).write({
+        ...original,
+        sessionIndex: 2,
+        stagingOutcome: { ...original.stagingOutcome, result: 2 },
+      });
     }
     if (mode === 'fallback') {
       await storage.db.run(sql`PRAGMA user_version = 2147483646`);
@@ -687,11 +695,17 @@ export async function connectServiceMigrationHost(
 ) {
   const owner = await connectServiceHost(prepared, workerUrl, {
     request: prepared.request,
-    userId: prepared.claims.identity.userId,
+    userId: prepared.request.localAccountId,
     revision: prepared.revision,
     offline: await migrationOffline(prepared.request.apiUrl),
   });
-  const original = serviceHostSubmission(prepared);
+  const original: IServiceNodeCommand = {
+    ...incrementInput,
+    claims: prepared.claims,
+    payload: JSON.stringify({ authorId: prepared.claims.identity.memberId }),
+    sessionIndex: 1,
+    stagingOutcome: { result: 1, completedAt: '2026-10-27T00:00:00.000Z' },
+  };
   return {
     retain: () => owner.receive(original),
     snapshot: () => owner.attachment.snapshot({ pendingCommands: [original] }),

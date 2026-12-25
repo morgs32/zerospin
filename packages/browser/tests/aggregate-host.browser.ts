@@ -113,18 +113,13 @@ const createCounters = makeContract({
   }),
 });
 export const definition = makeAggregateSessionDefinition<ISystem>()({
-  identity: makeIdentity({ userId: primitives.text() }),
+  identity: makeIdentity({ memberId: primitives.text() }),
   systemName: 'hostVerification',
   aggregateName: 'account',
   aggregateVersion: 1,
   actorName: 'member',
   actorVersion: 1,
   sessionName: 'counter',
-  claimsSchema: Schema.Struct({
-    aggregateId: Schema.String,
-    userId: Schema.String,
-    memberId: Schema.String,
-  }),
   models,
   contracts: { createCounter, increment, createCounters },
 });
@@ -292,9 +287,15 @@ export async function prepare(
   pushPaused = true,
 ) {
   const aggregateId = `host-${runId}`;
-  const claims = { aggregateId, userId: runId, memberId: runId };
-  const { revision } = await selectConnectedUser(claims.userId);
+  const claims = {
+    aggregateId,
+    identity: { memberId: runId },
+    identityBindings: {},
+    projection: {},
+  };
+  const { revision } = await selectConnectedUser(runId);
   const request = {
+    localAccountId: runId,
     apiUrl,
     publishableKey: 'pub_host',
     systemName: definition.systemName,
@@ -388,7 +389,7 @@ export async function prepare(
     attachment: {
       request,
       aggregateId,
-      userId: claims.userId,
+      userId: runId,
       revision,
       offline: true,
       storageGeneration: 0,
@@ -1371,6 +1372,7 @@ export function installAggregateRecoveryBackend(
           _tag: 'Success',
           success: {
             ticket: 'fixture',
+            openProof: { signature: 'host-open', expiresAt: null },
             claims: this.claims,
             environment: this.environment,
             ...history.metadata(this),
@@ -1388,6 +1390,13 @@ export function installAggregateRecoveryBackend(
       readonly localReset: boolean,
     ) {
       super();
+    }
+
+    renewSession(input: { openProof: { signature: string } }) {
+      if (input.openProof.signature !== 'host-open') {
+        throw new Error('Invalid open proof');
+      }
+      return this.openSession();
     }
 
     openSession() {
@@ -1413,7 +1422,13 @@ export function installAggregateRecoveryBackend(
         Schema.Struct({ token: Schema.String }),
       )(request.credentials);
       const claims = Schema.decodeUnknownSync(
-        Schema.fromJsonString(definition.claimsSchema),
+        Schema.fromJsonString(
+          Schema.Struct({
+            ...definition.claimsSchema.fields,
+            // The rejected attachment simulates an extra, unverified alias in a ticket.
+            userId: Schema.optionalKey(Schema.String),
+          }),
+        ),
       )(credentials.token);
       return new AuthenticatedActor(
         claims,

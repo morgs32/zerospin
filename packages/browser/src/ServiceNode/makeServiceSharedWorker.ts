@@ -16,6 +16,7 @@ import { makeNodeNamespaceLease } from '../Node/makeNodeNamespaceLease.ts';
 import { makeWorkerConnections } from '../Node/makeWorkerConnections.ts';
 import { NodeStorageOwnerBusyError } from '../Node/NodeErrors.ts';
 import {
+  assertNodeIdentity,
   assertServiceNodeRequest,
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
@@ -206,6 +207,10 @@ export function makeServiceSharedWorker(props: {
         revision,
         signal,
       });
+      assertNodeIdentity(
+        execution.sessionDefinition,
+        resolved.definition.identity.claims.identity,
+      );
       const key = await awaitConnectionStep(
         sessionKey(resolved.definition.identity),
         signal,

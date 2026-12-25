@@ -27,6 +27,7 @@ export function makeServiceTabJournal(props: {
   const { request, userId, boundClaims, isCurrent } = props;
   return makeTabJournal({
     prefix: 'service',
+    localAccountId: request.localAccountId,
     userId,
     boundClaims,
     isCurrent,

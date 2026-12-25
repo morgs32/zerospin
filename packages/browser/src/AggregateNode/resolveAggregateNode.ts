@@ -10,10 +10,7 @@ import { localDevelopmentHistory } from '../Node/selectDevelopmentStorage.ts';
 import { waitForDevelopmentSystem } from '../Node/waitForDevelopmentSystem.ts';
 
 import { aggregateNodeNetwork } from './aggregateNodeNetwork.ts';
-import {
-  hasProtectedCommands,
-  type IAggregateNodeRequest,
-} from './aggregateNodeRequest.ts';
+import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 import { aggregateSessionDiscovery } from './aggregateSessionDiscovery.ts';
 import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 import type { IAggregateNodeResolution } from './verifiedAggregateAdmission.ts';
@@ -38,10 +35,7 @@ export async function resolveAggregateNode(props: {
     offline,
     signal,
   } = props;
-  if (
-    request.localAccountId !==
-    (hasProtectedCommands(request.lock) ? userId : undefined)
-  ) {
+  if (request.localAccountId !== userId) {
     throw makeZerospinError('node-authentication-identity-mismatch');
   }
   if (offline) {
@@ -49,10 +43,7 @@ export async function resolveAggregateNode(props: {
       aggregateSessionDiscovery.find(request, aggregateId, revision),
       signal,
     );
-    if (
-      entry.localAccountId !== request.localAccountId ||
-      (entry.localAccountId ?? entry.claims.userId) !== userId
-    ) {
+    if (entry.localAccountId !== userId) {
       throw makeZerospinError('node-authentication-identity-mismatch');
     }
     assertAggregateSessionClaims(boundClaims, entry.claims);
@@ -93,22 +84,11 @@ export async function resolveAggregateNode(props: {
   const ticket = await waitForDevelopmentSystem(
     request.apiUrl,
     signal,
-    () =>
-      BrowserRpc.run(
-        network.ticketProgram(
-          request.localAccountId === undefined ? userId : undefined,
-        ),
-      ),
+    () => BrowserRpc.run(network.ticketProgram()),
     { timeoutMs: 10_000 },
   );
   if (ticket.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
-  }
-  if (
-    request.localAccountId === undefined &&
-    (!('userId' in ticket.claims) || ticket.claims.userId !== userId)
-  ) {
-    throw makeZerospinError('node-authentication-identity-mismatch');
   }
   assertAggregateSessionClaims(boundClaims, ticket.claims);
   const definition = await makeAggregateNodeDefinition(

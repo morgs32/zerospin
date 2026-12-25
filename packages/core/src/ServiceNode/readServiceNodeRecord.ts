@@ -3,6 +3,7 @@ import * as Schema from 'effect/Schema';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
+import { assertNodePayloadBinding } from '../Node/assertNodeCommandPayload.ts';
 import type { IServiceExposedCommand } from '../serviceSession/types.ts';
 
 import type { IServiceNodeCommandRow } from './ServiceNode.ts';
@@ -42,6 +43,11 @@ export function readServiceNodeCommand(
     throw makeZerospinError('node-command-contract-mismatch');
   }
   const { identity } = definition;
+  assertNodePayloadBinding(
+    row,
+    identity.claims,
+    definition.lock.identityBindings,
+  );
   return Schema.decodeUnknownSync(ServiceNodeCommandSchema.members[1])({
     id: row.id,
     sessionId: row.sessionId,

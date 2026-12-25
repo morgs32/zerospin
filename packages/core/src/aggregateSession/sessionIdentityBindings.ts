@@ -4,8 +4,7 @@ import { isEqual } from 'es-toolkit';
 
 import { IdentityBindingsSchema } from '../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-
-import type { IAggregateSessionLock } from './AggregateSessionLockSchema.ts';
+import { isIdentitySession } from '../identity/sameSessionIdentity.ts';
 
 export const SessionIdentityClaimsSchema = Schema.Struct({
   aggregateId: Schema.String,
@@ -13,51 +12,34 @@ export const SessionIdentityClaimsSchema = Schema.Struct({
   identity: Schema.Record(Schema.String, Schema.Json),
   expiresAt: Schema.optionalKey(Schema.Finite),
   identityBindings: IdentityBindingsSchema,
-});
+}).check(
+  Schema.makeFilter(({ identity, projection }) =>
+    Object.keys(projection).every(key => projection[key] === identity[key]),
+  ),
+);
+
+// Pending work retains its original view and deadline across a fresh open.
+// Neither may substitute a different author or a different grant.
+export function matchesAggregateOriginal(
+  expected: Readonly<Record<string, unknown>>,
+  original: Readonly<Record<string, unknown>>,
+) {
+  if (!isIdentitySession(expected)) return isEqual(expected, original);
+  const verified = Schema.decodeUnknownOption(SessionIdentityClaimsSchema, {
+    onExcessProperty: 'error',
+  })(original);
+  return (
+    verified._tag === 'Some' &&
+    verified.value.aggregateId === expected.aggregateId &&
+    isEqual(verified.value.identity, expected.identity) &&
+    isEqual(verified.value.identityBindings, expected.identityBindings)
+  );
+}
 
 export const AggregateActorFactsSchema = Schema.Struct({
   ...SessionIdentityClaimsSchema.fields,
   claims: Schema.Record(Schema.String, Schema.Json),
 });
-
-/** The browser can check completeness and the exact release without importing an Actor. */
-export function sessionIdentityClaimsSchema(
-  contracts: IAggregateSessionLock['contracts'],
-) {
-  return SessionIdentityClaimsSchema.check(
-    Schema.makeFilter(({ identity, identityBindings, projection }) => {
-      for (const key of Object.keys(projection)) {
-        const value = identity[key];
-        if (projection[key] !== value) return false;
-      }
-      for (const name of Object.keys(identityBindings)) {
-        if (!Object.hasOwn(contracts, name)) return false;
-      }
-      for (const contract of Object.values(contracts)) {
-        const protectedFields = contract.protectedKeys ?? [];
-        const grant = identityBindings[contract.commandName];
-        if (!protectedFields.length) {
-          if (grant !== undefined) return false;
-          continue;
-        }
-        if (
-          grant === undefined ||
-          grant.contractVersion !== contract.version ||
-          Object.keys(grant.identityBindings).length !== protectedFields.length
-        ) {
-          return false;
-        }
-        for (const field of protectedFields) {
-          const source = grant.identityBindings[field];
-          if (source === undefined || !Object.hasOwn(identity, source)) {
-            return false;
-          }
-        }
-      }
-      return true;
-    }),
-  );
-}
 
 export function aggregateSessionClaims<I extends IIdentityShape>(
   shape: I,

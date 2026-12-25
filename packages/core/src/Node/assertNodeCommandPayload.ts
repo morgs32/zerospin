@@ -1,9 +1,11 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { makeCommandPayloadCodec } from '../contracts/makeCommandPayloadCodec.ts';
 import type { IContractRelease } from '../contracts/types.ts';
+import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
 
 import type { INodeStream } from './types.ts';
 
@@ -37,3 +39,34 @@ export function assertNodeCommandPayload(
     Effect.runSync,
   );
 }
+
+// Both fresh INSERT ... RETURNING and retained rows pass here before the Node
+// can commit an allocation, replay a prediction, disclose evidence or push.
+export function assertNodePayloadBinding(
+  row: { commandName: string; payload: string | null },
+  claims: Readonly<Record<string, unknown>>,
+  bindings: IIdentityBindings,
+) {
+  const grant = bindings[row.commandName];
+  if (!grant || !Object.hasOwn(bindings, row.commandName)) return;
+  const identity = claims.identity;
+  const payload = Schema.decodeUnknownOption(EncodedFields)(row.payload);
+  if (
+    !Schema.is(Fields)(identity) ||
+    payload._tag === 'None' ||
+    Object.keys(grant.identityBindings).some(field => {
+      const source = grant.identityBindings[field];
+      return (
+        !source ||
+        !Object.hasOwn(identity, source) ||
+        !Object.hasOwn(payload.value, field) ||
+        !isEqual(payload.value[field], identity[source])
+      );
+    })
+  ) {
+    throw makeZerospinError('node-command-identity-mismatch');
+  }
+}
+
+const Fields = Schema.Record(Schema.String, Schema.Unknown);
+const EncodedFields = Schema.fromJsonString(Fields);

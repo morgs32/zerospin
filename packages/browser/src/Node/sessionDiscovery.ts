@@ -4,7 +4,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
-import { serviceSessionUserId } from '../ServiceNode/serviceSessionUserId.ts';
 
 import {
   discoveryTransaction,
@@ -71,10 +70,12 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
             throw makeZerospinError('node-offline-identity-missing');
           }
           const entry = await checkReference(tx, key);
+          if (entry.reference !== reference) {
+            throw makeZerospinError('node-offline-identity-missing');
+          }
           if (
-            (entries === 'aggregates'
-              ? (entry.localAccountId ?? entry.claims.userId)
-              : serviceSessionUserId(entry.claims)) !== selection.userId
+            entry.localAccountId !== undefined &&
+            entry.localAccountId !== selection.userId
           ) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
@@ -146,10 +147,10 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
       reference: string,
       key: string,
       claims: Readonly<Record<string, unknown>>,
+      localAccountId: string,
       revision: number,
       proof?: IDevelopmentHistory,
       validateStorage?: (tx: IDBTransaction) => Promise<number>,
-      localAccountId?: string,
     ) {
       return discoveryTransaction(
         ['user', 'references', entries],
@@ -157,12 +158,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
         async tx => {
           const selection = await readUserSelection(tx);
           assertSelectedRevision(selection, revision);
-          if (
-            selection.userId !==
-            (entries === 'services'
-              ? serviceSessionUserId(claims)
-              : (localAccountId ?? claims.userId))
-          ) {
+          if (selection.userId !== localAccountId) {
             throw makeZerospinError('node-authentication-identity-mismatch');
           }
           const storageGeneration = await validateStorage?.(tx);
@@ -177,7 +173,7 @@ export function makeSessionDiscovery(entries: 'aggregates' | 'services') {
               reference,
               claims,
               developmentStorage,
-              ...(localAccountId === undefined ? {} : { localAccountId }),
+              localAccountId,
               ...(storageGeneration === undefined ? {} : { storageGeneration }),
             },
             key,

@@ -116,8 +116,8 @@ See [staging through execution](/handbook/sessions-and-synchronization#know-what
 A matching final position can resolve an original even when no selected rows
 changed. A null `failure` alone proves neither resolution nor execution success.
 The selected command carries `failure: PublicFailure | null`. Private refusal
-disclosure requires the originating identity, full Actor claims, Node and
-Session binding. AggregateVersionChain or ServiceVersionChain retains each
+disclosure requires the originating Actor identity, Node and Session binding.
+AggregateVersionChain or ServiceVersionChain retains each
 release's evaluated command and its `outcome: { result: Success | Failure, finalizedAt }`.
 AggregateChain or ServiceChain independently records the original execution's
 `outcome`. The Session preserves the original `stagingOutcome.result`. See [selected history](/handbook/selected-views#from-selected-history-to-a-session).
@@ -433,11 +433,19 @@ Applications acquire no connected `reset()` API. See
 
 ### Connected browser storage upgrades
 
-The current-access release changes Aggregate discovery records and tab journal
-keys, including for Actors without a session access check. Finish pending
-work with the previous runtime before switching. Start the new runtime in a
-fresh development profile. It does not convert those records or clear the
-old profile automatically.
+The `userId` passed to `selectConnectedUser` names the application's local
+account. A connected Session also needs the complete verified Actor identity
+and the versioned bindings declared by its Session definition. The identity can
+use any declared fields. Changing accounts or any identity field selects a
+separate producer and preserves the previous producer's work. After an account
+switch, open online once to restore offline discovery for that account.
+A renewed expiry or a change to backend policy claims alone keeps the Node.
+
+If the current login still points to an Aggregate producer without a verified
+identity, opening reports `node-storage-upgrade-identity-required`. The host
+cannot infer the author of that producer's commands. Submit pending work with
+the previous runtime before switching accounts. Switching clears discovery
+references and leaves those originals in their previous storage.
 
 Connected Aggregate and Service Nodes keep the original commands, producer identity,
 admission position and selected finals in SQLite. A resource table is a local
@@ -454,8 +462,13 @@ An unsupported earlier format, a newer format or an inconsistent migration
 record blocks opening the database. A changed authored binding selects its
 own storage. Each supported SQL step must preserve the original command and
 any outstanding prerequisites. It commits with its ledger entry even when
-pending work is offline or paused. Delivery resumes from saved progress when
-pushing is enabled. Framework authors edit the current Drizzle tables and append
+pending work is offline or paused. If a retained command still requires an
+upload that the new runtime cannot perform, opening reports
+`node-storage-upgrade-upload-pending`. Use a runtime that supports the stored
+format to finish the upload and submit the command. The failed upgrade leaves
+the original intact. Opening that file still requires a compatible migration.
+Delivery resumes from saved progress when pushing is enabled. Framework
+authors edit the current Drizzle tables and append
 `{ id, name, sql }` to the family’s `aggregateNodeDatabase` or
 `serviceNodeDatabase` declaration. Existing applications use the same worker entry.
 

@@ -32,8 +32,11 @@ can execute System commands directly on the device.
    the session lock and, for an Aggregate, the requested instance ID. The lock
    names the session, Actor release and selected model and contract versions.
    `resolveAggregateNode` or `resolveServiceNode` gets credentials from this tab
-   and requests a ticket. The returned claims must match the selected user and
-   any previously bound claims. A protected Aggregate Actor also checks
+   and requests a ticket. The SharedWorker checks the verified identity and
+   payload bindings against the Session definition and any existing binding.
+   The application selects a local account independently. Policy claims and
+   access decisions stay on the backend. Discovery and journals never save
+   credentials. A protected Aggregate Actor also checks
    [current access](/handbook/actors-and-authorization#check-ongoing-actor-access).
 3. **Acquire storage.** The worker uses the verified identity to join a live
    Node or open its database under an exclusive lease. An online Node opening
@@ -50,7 +53,7 @@ can execute System commands directly on the device.
    After synchronization, online attachment records an offline resume reference
    under the same login revision. `recoverAggregateTabJournal` or
    `recoverServiceTabJournal` pages a fixed list of originals from the tab.
-   The verified claims, binding and current producer must match.
+   The verified identity, binding and current producer must match.
    `AggregateNode.accept` or `ServiceNode.accept` retains each new original and
    reuses the positions of an exact retry. `receiveCommandRows` calls
    `synchronization.push()` under the same pause rules as live handoff.
@@ -70,12 +73,13 @@ can execute System commands directly on the device.
 A connected `routingKey` identifies the worker host for a backend request and
 declaration, plus the Aggregate ID when applicable. Tabs with the same
 authenticated `sessionKey` share one Node. Distinct keys need separate databases
-and synchronization, even behind the same worker. The key includes the request
-configuration, Actor identity, lock hash and applicable Aggregate ID. For
-Aggregate Actors with `authentication.identity`, the full stable identity
-owns the producer across changes to claims or expiry. Other Actors use the
-complete claims. A new worker build must reopen the same pending work when
-that binding is unchanged.
+and synchronization, even behind the same worker. The producer belongs to the
+selected local account, backend, Session lock, complete verified Actor identity
+and applicable Aggregate ID. When organization ID is an identity field, a member
+who changes organizations gets a separate producer. Switching back restores
+the original command order and admission progress. A refreshed expiry leaves this
+binding intact. A changed row selection requires a checkpoint for that view.
+The Node keeps its originals while rebuilding the selected resources.
 
 The document lock lets the host recognize a disappearing tab even if it never
 sends a close message. A frozen tab that still holds its lock remains a client.
@@ -94,10 +98,9 @@ writer. The host can accept new clients after successful cleanup.
 
 On each connected Aggregate disposal, `AggregateBrowserSessionApi.dispose`
 requests a fresh ticket through the departing tab's credential provider, even
-if another tab remains. For an identity Session, the SharedWorker
+if another tab remains. The SharedWorker
 [renews access](/handbook/actors-and-authorization#authenticate-credentials-on-the-server)
-with its proof of open. For a userId Session, `AggregateAccessApi.openSession`
-checks the verified user and any bound claims. A disappearing tab can
+with its proof of open. A disappearing tab can
 leave only its last proof available. Each offline disposal asks a live provider
 on the same Node for a fresh check. It cannot reuse an answer from a reconnect
 or an earlier disposal. Without credentials, it preserves work.
@@ -112,7 +115,7 @@ after installing the new baseline. A denial from an earlier open or disposal
 cannot delete the replacement, even if cleanup was waiting for the lock.
 
 For a current denial, that transaction selects records by routing reference and
-`claims.userId`, validates their storage keys, removes them and records pending
+`localAccountId`, validates their storage keys, removes them and records pending
 cleanup. Damaged development history metadata cannot hide a matching record.
 SharedWorkers close the affected Nodes. Windows clear those journals.
 A delayed notice has no effect on a replacement generation. If every Window
@@ -152,7 +155,7 @@ committed local state at `replay-complete` before resuming pushes.
 A schema upgrade and a damaged database require different decisions.
 
 - **Command storage.** A compatible SQL migration preserves original identity,
-  payload, claims, binding, producer order, pause state and known results. The
+  encoded payload, binding, producer order, pause state and known results. The
   change and its migration record commit together under the lease, even offline.
   Unknown layouts or a prerequisite the reader cannot honor block the upgrade.
 - **Read tables.** The Node can rebuild affected tables using a saved

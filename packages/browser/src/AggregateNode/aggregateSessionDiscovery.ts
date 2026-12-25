@@ -3,6 +3,7 @@ import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { omit } from 'es-toolkit';
 
 import { assertSelectedRevision, readUserSelection } from '../connectedUser.ts';
 import {
@@ -29,9 +30,8 @@ import { makeAggregateNodeDefinition } from './makeAggregateNodeDefinition.ts';
 const discovery = makeSessionDiscovery('aggregates');
 // Cleanup needs ownership even if the stored development history cannot be read.
 const DiscoveryOwner = Schema.Struct({
-  localAccountId: Schema.optionalKey(Schema.NonEmptyString),
+  localAccountId: Schema.NonEmptyString,
   reference: Schema.String,
-  claims: Schema.Record(Schema.String, Schema.Unknown),
 });
 const Storage = Schema.Struct({
   generation: Schema.Int,
@@ -141,7 +141,7 @@ async function unlinkAggregateNodes(
       if (
         decoded._tag === 'Some' &&
         decoded.value.reference === reference &&
-        (decoded.value.localAccountId ?? decoded.value.claims.userId) === userId
+        decoded.value.localAccountId === userId
       ) {
         if (!Schema.is(AggregateStorageKey)(row.primaryKey)) {
           reject(makeZerospinError('node-discovery-incomplete'));
@@ -351,8 +351,35 @@ export const aggregateSessionDiscovery = {
     cleanup?: IAggregateAccessCleanup,
   ): Promise<IAggregateOpening> {
     const scope = aggregateStorageLock(reference, subject.userId);
-    const state = await discoveryTransaction(['user'], 'readonly', tx =>
-      readStorage(tx, scope),
+    // A current login may still point to a producer from before unprotected
+    // Sessions recorded a verified identity. Never infer its author or replace it.
+    const unboundReference =
+      Object.keys(subject.request.lock.identityBindings).length === 0
+        ? await makeAggregateSharedWorkerRoutingKey(
+            omit(subject.request, ['localAccountId']),
+            subject.aggregateId,
+          )
+        : undefined;
+    const state = await discoveryTransaction(
+      ['user', 'references'],
+      'readonly',
+      async tx => {
+        assertSelectedRevision(await readUserSelection(tx), subject.revision);
+        if (
+          unboundReference &&
+          (await readDiscoveryValue(
+            tx.objectStore('references'),
+            unboundReference,
+          )) !== undefined
+        ) {
+          throw makeZerospinError({
+            code: 'node-storage-upgrade-identity-required',
+            message:
+              'An earlier Aggregate producer lacks a verified identity. Use its previous runtime to submit pending work before switching accounts.',
+          });
+        }
+        return readStorage(tx, scope);
+      },
     );
     if (state.generation !== subject.storageGeneration) {
       throw makeZerospinError('node-authentication-cancelled');
@@ -390,7 +417,7 @@ export const aggregateSessionDiscovery = {
         assertSelectedRevision(selected, subject.revision);
         if (
           selected.userId !== subject.userId ||
-          (subject.request.localAccountId ?? claims.userId) !== subject.userId
+          subject.request.localAccountId !== subject.userId
         ) {
           throw makeZerospinError('node-authentication-identity-mismatch');
         }
@@ -406,9 +433,7 @@ export const aggregateSessionDiscovery = {
               reference,
               claims,
               storageGeneration: subject.storageGeneration,
-              ...(subject.request.localAccountId === undefined
-                ? {}
-                : { localAccountId: subject.request.localAccountId }),
+              localAccountId: subject.userId,
             },
             key,
           );
@@ -443,7 +468,7 @@ export const aggregateSessionDiscovery = {
       request,
       aggregateId,
     );
-    const userId = request.localAccountId ?? claims.userId;
+    const userId = request.localAccountId;
     if (typeof userId !== 'string') {
       throw makeZerospinError('node-authentication-identity-mismatch');
     }
@@ -452,11 +477,11 @@ export const aggregateSessionDiscovery = {
       reference,
       await sessionKey(definition.identity),
       claims,
+      userId,
       revision,
       proof,
       async tx =>
         (await assertStorage(tx, scope, storageGeneration)).generation,
-      request.localAccountId,
     );
   },
 };

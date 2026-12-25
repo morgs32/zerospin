@@ -39,7 +39,6 @@ import { RpcStub } from 'capnweb';
 import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
-import * as Schema from 'effect/Schema';
 import { vi } from 'vitest';
 
 /** Own RPC capability disposal and deterministic callback barriers. */
@@ -824,21 +823,18 @@ describe('Node storage owner cleanup', () => {
               import('@zerospin/browser/AggregateNode/AggregateSharedWorkerApi'),
             ]);
           const definition = makeAggregateSessionDefinition<ISystem>()({
-            identity: makeIdentity({ userId: primitives.text() }),
+            identity: makeIdentity({ memberId: primitives.text() }),
             systemName: 'cleanup',
             aggregateName: 'account',
             aggregateVersion: 1,
             actorName: 'member',
             actorVersion: 1,
             sessionName: 'member',
-            claimsSchema: Schema.Struct({
-              aggregateId: Schema.String,
-              memberId: Schema.String,
-            }),
             models: {},
             contracts: {},
           });
           const request = {
+            localAccountId: 'member',
             apiUrl: 'https://cleanup.invalid',
             publishableKey: 'pub_cleanup',
             systemName: definition.systemName,
@@ -873,7 +869,12 @@ describe('Node storage owner cleanup', () => {
             revision: 1,
             storageGeneration: 0,
             offline: true,
-            boundClaims: { aggregateId: 'account', memberId: 'first' },
+            boundClaims: {
+              aggregateId: 'account',
+              identity: { memberId: 'first' },
+              projection: {},
+              identityBindings: {},
+            },
           };
           await expect(api.attach(attachment, provider)).rejects.toBe(rejected);
           await firstClosing.promise;
@@ -886,7 +887,12 @@ describe('Node storage owner cleanup', () => {
           const unrelated = api.attach(
             {
               ...attachment,
-              boundClaims: { aggregateId: 'account', memberId: 'second' },
+              boundClaims: {
+                aggregateId: 'account',
+                identity: { memberId: 'second' },
+                projection: {},
+                identityBindings: {},
+              },
             },
             provider,
           );

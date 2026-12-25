@@ -1,10 +1,12 @@
 import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
+import { matchesAggregateOriginal } from '../aggregateSession/sessionIdentityBindings.ts';
 import type { IAggregateExposedCommand } from '../aggregateSession/types.ts';
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
 import { makeNodeCommandId } from '../contracts/commandIds.ts';
 import { ActorDeltaSchema } from '../models/ActorDeltaSchema.ts';
+import { assertNodePayloadBinding } from '../Node/assertNodeCommandPayload.ts';
 
 import type { IAggregateNodeCommandRow } from './AggregateNode.ts';
 import { AggregateNodeCommandSchema } from './AggregateNodeCommandSchema.ts';
@@ -49,6 +51,12 @@ export function readAggregateNodeCommand(
     throw makeZerospinError('node-command-contract-mismatch');
   }
   const { identity } = definition;
+  if (!standalone && !matchesAggregateOriginal(identity.claims, row.claims)) {
+    throw makeZerospinError('node-command-identity-mismatch');
+  }
+  if (!standalone) {
+    assertNodePayloadBinding(row, row.claims, definition.lock.identityBindings);
+  }
   return Schema.decodeUnknownSync(AggregateNodeCommandSchema.members[1])({
     id: standalone ? makeNodeCommandId(nodeId, row.pushIndex) : row.id,
     sessionId: row.sessionId,

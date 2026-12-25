@@ -44,7 +44,6 @@ import {
   makeServiceSharedWorkerRoutingKey,
   type IServiceNodeRequest,
 } from './serviceNodeRequest.ts';
-import { serviceSessionUserId } from './serviceSessionUserId.ts';
 import type { ServiceSharedWorkerApi } from './ServiceSharedWorkerApi.ts';
 
 export function makeConnectedServiceConnection(props: {
@@ -66,7 +65,7 @@ export function makeConnectedServiceConnection(props: {
   revision: number;
   offline: boolean;
   sharedWorkerUrl: string;
-  request: IServiceNodeRequest;
+  request: Omit<IServiceNodeRequest, 'localAccountId'>;
   getAdmission(): Promise<
     IResult<ICredentialsAdmission, IAnyError | IZerospinErrorJson>
   >;
@@ -84,10 +83,11 @@ export function makeConnectedServiceConnection(props: {
     revision,
     offline,
     sharedWorkerUrl,
-    request,
+    request: selection,
     getAdmission,
     boundClaims,
   } = props;
+  const request = { ...selection, localAccountId: userId };
   let replica: IServiceReplica;
   let disposed = false;
   let signedOut = false;
@@ -408,9 +408,6 @@ export function makeConnectedServiceConnection(props: {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             assertSessionClaims(boundClaims, delivery.identity.claims);
-            if (serviceSessionUserId(delivery.identity.claims) !== userId) {
-              throw makeZerospinError('node-authentication-identity-mismatch');
-            }
             const key = await sessionKey(definition.identity);
             await withConnectedUserRevision(revision, () => {
               if (!currentDelivery()) return;

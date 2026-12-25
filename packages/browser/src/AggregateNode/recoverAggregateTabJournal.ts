@@ -20,7 +20,7 @@ const OriginalSchema = AggregateNodeCommandSchema.members[0];
 export type IAggregateTabJournal = ITabJournal<typeof OriginalSchema.Type>;
 
 export function makeAggregateTabJournal(props: {
-  request: IAggregateNodeRequest;
+  request: IAggregateNodeRequest & { localAccountId: string };
   aggregateId: string;
   storageGeneration: number;
   userId: string;

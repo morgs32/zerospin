@@ -17,6 +17,7 @@ import { makeWorkerConnections } from '../Node/makeWorkerConnections.ts';
 import { NodeStorageOwnerBusyError } from '../Node/NodeErrors.ts';
 import {
   assertAggregateNodeRequest,
+  assertNodeIdentity,
   type INodeExecution,
 } from '../Node/nodeExecution.ts';
 import { makeAggregateNodeNamespace } from '../Node/nodeStorageNamespaces.ts';
@@ -243,6 +244,10 @@ export function makeAggregateSharedWorker(props: {
         revision,
         signal,
       }).catch(refuse);
+      assertNodeIdentity(
+        execution.sessionDefinition,
+        resolved.definition.identity.claims.identity,
+      );
       const key = await awaitConnectionStep(
         sessionKey(resolved.definition.identity),
         signal,

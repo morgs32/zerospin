@@ -12,6 +12,7 @@ import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
+import { aggregateNodeDatabase } from '@zerospin/core/AggregateNode/aggregateNodeDatabase';
 import {
   aggregateNodeCommands,
   aggregateNodeMetadata,
@@ -27,6 +28,7 @@ import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregat
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
+import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { makeModel } from '@zerospin/core/models/make/makeModel';
@@ -45,6 +47,7 @@ import {
   readServiceNodeCommand,
 } from '@zerospin/core/ServiceNode/readServiceNodeRecord';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
+import { serviceNodeDatabase } from '@zerospin/core/ServiceNode/serviceNodeDatabase';
 import {
   serviceNodeCommands,
   serviceNodeMetadata,
@@ -106,9 +109,10 @@ const connection = {
   systemName: 'history',
   definitionHash: 'history',
 };
+const author = makeIdentity({ memberId: primitives.text() });
 const record = {
   version: 1,
-  payload: { label: primitives.text() },
+  payload: { label: primitives.text(), authorId: author.memberId },
   result: Schema.String,
   program: ({ payload }: { payload: { label: string } }) =>
     Effect.succeed(payload.label),
@@ -150,26 +154,21 @@ const serviceRelease = makeService({
   },
 });
 const aggregate = makeAggregateSessionDefinition<ISystem>()({
-  identity: makeIdentity({ userId: primitives.text() }),
+  identity: author,
   ...member,
   systemName: 'history',
   aggregateName: aggregateRelease.name,
   aggregateVersion: aggregateRelease.version,
   models,
-  claimsSchema: Schema.Struct({
-    aggregateId: Schema.String,
-    memberId: Schema.String,
-  }),
   contracts: aggregateRelease.contracts,
 });
 const service = makeServiceSessionDefinition({
-  identity: makeIdentity({ userId: primitives.text() }),
+  identity: author,
   ...member,
   systemName: 'history',
   serviceName: serviceRelease.name,
   serviceVersion: serviceRelease.version,
   models,
-  claimsSchema: Schema.Struct({ memberId: Schema.String }),
   contracts: serviceRelease.contracts,
 });
 const aggregateIdentity = {
@@ -177,13 +176,21 @@ const aggregateIdentity = {
   aggregateName: aggregate.aggregateName,
   aggregateVersion: aggregate.aggregateVersion,
   aggregateId: 'history',
-  claims: { aggregateId: 'history', memberId: 'member' },
+  claims: {
+    aggregateId: 'history',
+    identity: { memberId: 'member' },
+    identityBindings: aggregate.identityBindings,
+    projection: {},
+  },
 };
 const serviceIdentity = {
   ...connection,
   serviceName: service.serviceName,
   serviceVersion: service.serviceVersion,
-  claims: { memberId: 'member' },
+  claims: {
+    identity: { memberId: 'member' },
+    identityBindings: service.identityBindings,
+  },
 };
 const aggregateLock = makeAggregateSessionLock(aggregate);
 const serviceLock = makeServiceSessionLock(service);
@@ -263,7 +270,7 @@ const serviceHistory = Effect.gen(function* () {
     await node.initializeConnectedStorage();
     await node.initializeBaseline({ ...baseline, serviceIndex: 0 });
   });
-  return { db, node };
+  return { db, node, client: storage.db.$client };
 });
 
 // Raw values keep comparisons valid even while a migration renames the payload column.
@@ -302,7 +309,7 @@ const original = {
   sessionId: 'sesn_history' as const,
   commandName: 'record',
   contractVersion: 1,
-  payload: '{"label":"A"}',
+  payload: '{"authorId":"member","label":"A"}',
   stagingOutcome: {
     result: 'staged A',
     completedAt: '2026-10-26T01:00:00.000Z',
@@ -322,7 +329,7 @@ const serviceInput = {
 };
 const secondInput = {
   sessionIndex: 2,
-  payload: '{"label":"B"}',
+  payload: '{"authorId":"member","label":"B"}',
   stagingOutcome: {
     result: 'staged B',
     completedAt: '2026-10-26T01:00:01.000Z',
@@ -464,6 +471,31 @@ describe('Retained command readers', () => {
   });
 });
 
+describe('Service journal renewal', () => {
+  it.effect(
+    'recovers a Service journal across renewal before and after allocation',
+    () =>
+      Effect.gen(function* () {
+        const { node } = yield* serviceHistory;
+        const pending = {
+          ...serviceInput,
+          sessionIndex: 1,
+          claims: { ...serviceInput.claims, expiresAt: 1 },
+        };
+        yield* Effect.promise(async () => {
+          const retained = await node.accept(pending);
+          expect(await node.accept(pending)).toEqual(retained);
+          expect(
+            await node.snapshot({ pendingCommands: [pending] }),
+          ).toMatchObject({
+            pushIndex: 1,
+            commandCoverage: [{ ...retained, resolution: null }],
+          });
+        });
+      }),
+  );
+});
+
 describe('Aggregate history repair', () => {
   it.effect(
     'refuses to repair an original with different retained claims',
@@ -472,9 +504,12 @@ describe('Aggregate history repair', () => {
         const { node, db } = yield* aggregateHistory;
         yield* Effect.promise(async () => {
           await node.accept({ ...aggregateInput, sessionIndex: 1 });
-          await db
-            .update(aggregateNodeCommands)
-            .set({ claims: { ...aggregateInput.claims, memberId: 'other' } });
+          await db.update(aggregateNodeCommands).set({
+            claims: {
+              ...aggregateInput.claims,
+              identity: { memberId: 'other' },
+            },
+          });
           const before = await readStorage(db);
           await expect(
             node.repairConnectedBaseline({ ...baseline, aggregateIndex: 1 }),
@@ -517,7 +552,7 @@ const refusedOpens = [
   {
     name: 'unrecognized upload prerequisite on an original',
     sql: sql`ALTER TABLE commands ADD COLUMN requiredUpload TEXT NOT NULL DEFAULT 'upload_one'`,
-    code: 'node-storage-upgrade-schema-mismatch',
+    code: 'node-storage-upgrade-upload-pending',
   },
   {
     name: 'unexpected index',
@@ -546,6 +581,8 @@ const histories = [
   {
     name: 'AggregateNode',
     history: aggregateHistory,
+    database: aggregateNodeDatabase,
+    baselineVersion: 25,
     open: openAggregate,
     input: aggregateInput,
     commands: aggregateNodeCommands,
@@ -571,6 +608,8 @@ const histories = [
   {
     name: 'ServiceNode',
     history: serviceHistory,
+    database: serviceNodeDatabase,
+    baselineVersion: 23,
     open: openService,
     input: serviceInput,
     commands: serviceNodeCommands,
@@ -602,7 +641,11 @@ describe.each(histories)('$name immutable history', setup => {
     position3,
   } = setup;
   const initialized: Effect.Effect<
-    { node: IHistoryNode; db: ReturnType<typeof nodeDb> },
+    {
+      node: IHistoryNode;
+      db: ReturnType<typeof nodeDb>;
+      client: ISqliteClient;
+    },
     unknown,
     Scope.Scope
   > = setup.history;
@@ -610,6 +653,111 @@ describe.each(histories)('$name immutable history', setup => {
     db: ReturnType<typeof nodeDb>,
     definitionHash?: string,
   ) => Effect.Effect<IHistoryNode, unknown, Scope.Scope> = setup.open;
+
+  it.effect(
+    'reopens an interrupted upgrade with the same pending original and producer progress',
+    () =>
+      Effect.gen(function* () {
+        const { db, node, client } = yield* initialized;
+        const { baselineVersion, database } = setup;
+        const before = yield* Effect.promise(async () => {
+          await node.accept({ ...input, sessionIndex: 1 });
+          await node.accept({ ...input, ...secondInput });
+          await node.admitted({
+            pushIndex: 1,
+            admission: { _tag: 'Admitted', id: assignedA },
+          });
+          await node.setPushPaused(true);
+          const pending = await node.nextPush(true);
+          expect(pending).toMatchObject({
+            ...secondInput,
+            pushIndex: 2,
+            claims: input.claims,
+          });
+          await node.close();
+          return { pending, state: await readUpgradeState(db) };
+        });
+        const candidate = makeMigratableNodeDatabase({
+          baselineVersion,
+          publishedBaselineTables: [metadata, commands],
+          tables: [
+            metadata,
+            commands,
+            sqliteTable('migration_marker', { value: integer().notNull() }),
+          ],
+          migrations: [
+            {
+              id: 1,
+              name: 'marker',
+              sql: [
+                'CREATE TABLE "migration_marker" ("value" integer NOT NULL)',
+              ],
+            },
+          ],
+        });
+        // Substitute only the next declaration. Both opens run the real Node and SQLite transactions.
+        const installed = vi
+          .spyOn(database, 'initializeSchema')
+          .mockImplementation(candidate.initializeSchema);
+        try {
+          const interrupted = yield* reopen(
+            nodeDb(client, query => {
+              if (
+                query.includes(`PRAGMA user_version = ${baselineVersion + 1}`)
+              ) {
+                throw new Error('Interrupted before commit');
+              }
+            }),
+          );
+          yield* Effect.promise(async () => {
+            await expect(
+              interrupted.initializeConnectedStorage(false),
+            ).rejects.toMatchObject({ code: 'node-storage-upgrade-invalid' });
+            await interrupted.close();
+            expect(await readUpgradeState(db)).toEqual(before.state);
+          });
+          const resumed = yield* reopen(db);
+          yield* Effect.promise(async () => {
+            expect(await resumed.initializeConnectedStorage(false)).toEqual({
+              created: false,
+            });
+            const state = await readUpgradeState(db);
+            expect(state.version).toEqual([[baselineVersion + 1]]);
+            expect(state.ledger.map(row => row.migrationId)).toEqual([0, 1]);
+            expect(state.storage).toEqual(before.state.storage);
+            expect(await resumed.nextPush()).toBeNull();
+            expect(await resumed.nextPush(true)).toEqual(before.pending);
+            expect(await resumed.snapshot()).toMatchObject({
+              pushIndex: 2,
+              metadata: { admittedThroughPushIndex: 1 },
+            });
+          });
+        } finally {
+          installed.mockRestore();
+        }
+      }),
+  );
+
+  it.effect(
+    'refuses a journal author that differs from the verified binding',
+    () =>
+      Effect.gen(function* () {
+        const { db, node } = yield* initialized;
+        yield* Effect.promise(async () => {
+          const before = await readStorage(db);
+          await expect(
+            node.accept({
+              ...input,
+              sessionIndex: 1,
+              payload: '{"authorId":"someone-else","label":"A"}',
+            }),
+          ).rejects.toMatchObject({
+            code: 'node-command-identity-mismatch',
+          });
+          expect(await readStorage(db)).toEqual(before);
+        });
+      }),
+  );
 
   const finalB = { ...rejection, pushIndex: 2, ...position1 };
   const finalA = { ...success, pushIndex: 1, ...position2 };
@@ -782,7 +930,9 @@ describe.each(histories)('$name immutable history', setup => {
   it.effect.each([
     {
       field: 'claims',
-      change: { claims: { ...input.claims, memberId: 'another' } },
+      change: {
+        claims: { ...input.claims, identity: { memberId: 'another' } },
+      },
       code: 'node-command-input-conflict',
     },
     {
@@ -832,6 +982,53 @@ describe.each(histories)('$name immutable history', setup => {
           ]);
         });
       }),
+  );
+
+  it.effect('refuses a changed retained author on push and repair', () =>
+    Effect.gen(function* () {
+      const { node, db } = yield* initialized;
+      yield* Effect.promise(async () => {
+        await node.accept({ ...input, sessionIndex: 1 });
+        await node.close();
+        await db.run(
+          sql`UPDATE commands SET payload = '{"authorId":"someone-else","label":"A"}' WHERE pushIndex = 1`,
+        );
+      });
+      const resumed = yield* reopen(db);
+      yield* Effect.promise(async () => {
+        await resumed.initializeConnectedStorage(false);
+        const before = await readStorage(db);
+        const failure = { code: 'node-command-identity-mismatch' };
+        await expect(resumed.nextPush()).rejects.toMatchObject(failure);
+        await expect(
+          resumed.repairConnectedBaseline({ ...baseline, ...position1 }),
+        ).rejects.toMatchObject(failure);
+        expect(await readStorage(db)).toEqual(before);
+      });
+    }),
+  );
+
+  it.effect('refuses a substituted grant before allocating an original', () =>
+    Effect.gen(function* () {
+      const { node, db } = yield* initialized;
+      yield* Effect.promise(async () => {
+        const before = await readStorage(db);
+        const identityBindings = {
+          record: {
+            contractVersion: 1,
+            identityBindings: { label: 'memberId' },
+          },
+        };
+        await expect(
+          node.accept({
+            ...input,
+            sessionIndex: 1,
+            claims: { ...input.claims, identityBindings },
+          }),
+        ).rejects.toMatchObject({ code: 'node-command-identity-mismatch' });
+        expect(await readStorage(db)).toEqual(before);
+      });
+    }),
   );
 
   it.effect('refuses to attach a foreign final id to a retained original', () =>
@@ -1244,7 +1441,7 @@ describe('Connected storage upgrades', () => {
           const pending = await node.accept({
             ...aggregateInput,
             sessionIndex: 3,
-            payload: '{"label":"Friday"}',
+            payload: '{"authorId":"member","label":"Friday"}',
           });
           expect(pending.pushIndex).toBe(3);
           expect(await node.nextPush()).toBeNull();
@@ -1284,7 +1481,9 @@ describe('Connected storage upgrades', () => {
             await db.get(
               sql`SELECT encodedPayload FROM commands WHERE pushIndex = 3`,
             ),
-          ).toEqual({ encodedPayload: '{"label":"Friday"}' });
+          ).toEqual({
+            encodedPayload: '{"authorId":"member","label":"Friday"}',
+          });
           expect(
             await db.get(sql`SELECT pushPaused FROM nodeMetadata`),
           ).toEqual({ pushPaused: 1 });
@@ -2486,6 +2685,7 @@ describe('Standalone authoritative execution controls', () => {
               before[0]!,
               attachment.boundNodeId,
               attachment.node.definition,
+              true,
             ).claims,
           ).toEqual(original.claims);
           expect(await db.select().from(game.drizzleSchema)).toEqual([]);

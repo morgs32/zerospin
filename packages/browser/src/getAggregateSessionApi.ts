@@ -14,7 +14,6 @@ export function getAggregateSessionApi(props: {
   sessionName: string;
   aggregateSessionLock: IAggregateSessionLock;
   authentication: IAggregateAuthenticationRequest;
-  expectedUserId?: string | undefined;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
   openProof?: ISessionOpenProof | undefined;
 }) {
@@ -27,7 +26,6 @@ export function getAggregateSessionApi(props: {
     sessionName,
     aggregateSessionLock,
     authentication,
-    expectedUserId,
     boundClaims,
     openProof,
   } = props;
@@ -47,7 +45,7 @@ export function getAggregateSessionApi(props: {
       })
       .authenticate(authentication);
     if (openProof !== undefined) {
-      if (boundClaims === undefined || expectedUserId !== undefined) {
+      if (boundClaims === undefined) {
         throw new Error('Renewal requires the bound identity Session claims');
       }
       return access.renewSession({
@@ -60,7 +58,6 @@ export function getAggregateSessionApi(props: {
     return access.openSession({
       sessionName,
       aggregateSessionLock,
-      ...(expectedUserId === undefined ? {} : { expectedUserId }),
       ...(boundClaims === undefined ? {} : { expectedClaims: boundClaims }),
     });
   });

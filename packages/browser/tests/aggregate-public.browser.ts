@@ -13,13 +13,12 @@ import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/Aggrega
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
-import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
-import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
@@ -69,7 +68,7 @@ export function makePublicAggregate(
     diagnostics,
     sharedWorkerUrl: workerUrl,
     connectedUser: {
-      userId: prepared.claims.userId,
+      userId: prepared.request.localAccountId,
       revision: prepared.revision,
       ...(getCredentials ? { getCredentials } : {}),
     },
@@ -313,7 +312,8 @@ export async function verifyAggregatePublicBootstrap(
     );
     check(
       initial.initialized.claims.aggregateId === prepared.claims.aggregateId &&
-        initial.initialized.claims.memberId === prepared.claims.memberId,
+        initial.initialized.claims.identity.memberId ===
+          prepared.claims.identity.memberId,
       'Aggregate bootstrap claims changed',
     );
     check(
@@ -549,14 +549,13 @@ export async function verifyAggregatePublicDefinitionRefusal(
   workerUrl: string,
 ) {
   const other = makeAggregateSessionDefinition<ISystem>()({
-    identity: makeIdentity({ userId: primitives.text() }),
+    identity: definition.identity,
     systemName: definition.systemName,
     aggregateName: definition.aggregateName,
     aggregateVersion: definition.aggregateVersion,
     actorName: definition.actorName,
     actorVersion: definition.actorVersion,
     sessionName: 'differentCounter',
-    claimsSchema: definition.claimsSchema,
     models: definition.models,
     contracts: definition.contracts,
   });
@@ -887,7 +886,7 @@ export async function verifyAggregatePublicDiscovery(
 ) {
   const claims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-discovery`,
+    identity: { memberId: `${prepared.claims.identity.memberId}-discovery` },
   };
   const identity = await makeAggregateNodeDefinition(
     prepared.request,
@@ -992,11 +991,11 @@ export async function verifyAggregateHostIdentityIsolation(
   const observed = observeHostRecovery(prepared.request.apiUrl);
   const otherClaims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-other`,
+    identity: { memberId: `${prepared.claims.identity.memberId}-other` },
   };
   const detachedClaims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-detached`,
+    identity: { memberId: `${prepared.claims.identity.memberId}-detached` },
   };
   const first = makePublicAggregate(prepared, workerUrl, undefined, {
     diagnostics: true,
@@ -1039,7 +1038,8 @@ export async function verifyAggregateHostIdentityIsolation(
     const otherId = readReplica(other).state.nodeState?.nodeId;
     check(
       otherId !== firstId &&
-        readReplica(other).initialized.claims.memberId === otherClaims.memberId,
+        readReplica(other).initialized.claims.identity.memberId ===
+          otherClaims.identity.memberId,
       'Distinct Aggregate identities shared Node state',
     );
     const otherSessionId = readReplica(other).initialized.sessionId;
@@ -1068,7 +1068,7 @@ export async function verifyAggregateHostIdentityIsolation(
       mismatch &&
         rejected.store.getState().initialized === null &&
         rejected.store.getState().failure?.code ===
-          'node-authentication-identity-mismatch',
+          'session-identity-binding-invalid',
       'An existing Aggregate provider authorized an unverified mismatching attachment',
     );
     setHostTicketsHeld(prepared.request.apiUrl, true);
@@ -1145,7 +1145,7 @@ export async function verifyAggregateNamespaceCancellation(
   const restore = installAggregateRecoveryBackend();
   const claims = {
     ...prepared.claims,
-    memberId: `${prepared.claims.memberId}-lease`,
+    identity: { memberId: `${prepared.claims.identity.memberId}-lease` },
   };
   const definition = await makeAggregateNodeDefinition(
     prepared.request,
@@ -1212,7 +1212,8 @@ export async function verifyAggregateNamespaceCancellation(
     );
     await replacement.initialize();
     check(
-      readReplica(replacement).initialized.claims.memberId === claims.memberId,
+      readReplica(replacement).initialized.claims.identity.memberId ===
+        claims.identity.memberId,
       'Aggregate could not reacquire the drained identity',
     );
     return {

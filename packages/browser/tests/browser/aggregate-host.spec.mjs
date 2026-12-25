@@ -634,14 +634,18 @@ for (const mode of ['preserve', 'reset', 'live-reset']) {
     expect(await view.evaluate(`driver.checkHistory("${mode}")`)).toBe(mode);
   }, 45_000);
 }
-test('isolates proofs and rejects late and detached identities', async () => {
-  await using view = await openHostPage();
-  expect(await view.evaluate('driver.checkIdentity()')).toMatchObject({
-    independentProofs: true,
-    lateProofRejected: true,
-    detachedStorageUnopened: true,
-  });
-}, 45_000);
+for (const domain of ['Aggregate', 'Service']) {
+  test(`${domain} isolates proofs and rejects late and detached identities`, async () => {
+    await using view = await openHostPage();
+    expect(
+      await view.evaluate(`driver.check${domain}Identity()`),
+    ).toMatchObject({
+      independentProofs: true,
+      lateProofRejected: true,
+      detachedStorageUnopened: true,
+    });
+  }, 45_000);
+}
 
 test('checks both offline disposals independently', async () => {
   await using view = await openHostPage();
@@ -786,6 +790,12 @@ test('Team role and selection changes preserve pending work while another organi
     await view.evaluate('team.waitForRetention()');
     await view.evaluate('team.session.dispose()');
 
+    const next = await open(false, 'newOrg');
+    expect(next.nodeId).not.toBe(nodeId);
+    expect(next.senders).toEqual([]);
+    expect(next.pushIndex).toBe(0);
+    expect(next.outcomeIndex).toBe(0);
+    await view.evaluate('team.session.dispose()');
     await open(false, 'selected');
     await view.evaluate('team.waitForOutcome()');
     expect(await view.evaluate('team.read()')).toEqual({
@@ -795,12 +805,6 @@ test('Team role and selection changes preserve pending work while another organi
       outcomeIndex: 1,
       pending: 0,
     });
-    await view.evaluate('team.session.dispose()');
-    const next = await open(false, 'newOrg');
-    expect(next.nodeId).not.toBe(nodeId);
-    expect(next.senders).toEqual([]);
-    expect(next.pushIndex).toBe(0);
-    expect(next.outcomeIndex).toBe(0);
     await view.evaluate('team.session.dispose()');
     await view.evaluate(
       'account.waitFor(() => account.events.filter(event => event.type === "resume").length === 4)',
@@ -996,5 +1000,62 @@ for (const {
     } finally {
       await view.evaluate('account.close()');
     }
+  }, 45_000);
+}
+
+test('Service restores the original author and pending push after organization and account switches', async () => {
+  await using view = await openHostPage();
+  const url = 'https://plan283-production-' + crypto.randomUUID() + '.invalid';
+  const open = (account, organization, offline = false) =>
+    view.evaluate(
+      `driver.openServiceCounter("${url}", "${account}", "${organization}", ${offline}).then(counter => {globalThis.counter = counter; return counter.read()})`,
+    );
+  const { nodeId } = await open('a', 'red');
+  await view.evaluate('counter.session.dispose()');
+  expect((await open('a', 'red', true)).nodeId).toBe(nodeId);
+  expect(
+    await view.evaluate(
+      'JSON.parse(counter.stage({session: counter.session,contractName:"increment",payload:{}}).success.payload).authorId',
+    ),
+  ).toBe('alice');
+  await view.evaluate('counter.waitForRetention()');
+  await view.evaluate('counter.session.dispose()');
+
+  for (const [account, organization] of [
+    ['a', 'blue'],
+    ['b', 'red'],
+  ]) {
+    const other = await open(account, organization);
+    expect(other.nodeId).not.toBe(nodeId);
+    expect(other.pushIndex).toBe(0);
+    await view.evaluate('counter.session.dispose()');
+  }
+  await open('a', 'red');
+  await view.evaluate('counter.waitForOutcome()');
+  expect(await view.evaluate('counter.read()')).toEqual({
+    nodeId,
+    pushIndex: 1,
+    outcomeIndex: 1,
+  });
+  await view.evaluate('counter.session.dispose()');
+}, 45_000);
+
+test('Aggregate refuses discovery without a verified author and preserves the original', async () => {
+  await using view = await openHostPage();
+  expect(await view.evaluate('driver.unboundAggregateDiscovery()')).toEqual({
+    failure: 'node-storage-upgrade-identity-required',
+    preserved: true,
+  });
+}, 45_000);
+
+for (const damage of ['reference', 'identity']) {
+  test(`Service rejects another offline ${damage} without changing storage`, async () => {
+    await using view = await openHostPage();
+    expect(
+      await view.evaluate(`driver.invalidServiceDiscovery("${damage}")`),
+    ).toEqual({
+      failure: 'node-offline-identity-missing',
+      unchanged: true,
+    });
   }, 45_000);
 }

@@ -90,6 +90,23 @@ export function makeMigratableNodeDatabase(props: {
         });
         if (stored !== undefined) {
           await options.verifyBinding();
+          // A table rewrite must never turn a command waiting on an upload into
+          // an immediately pushable original. Check before the first SQL step.
+          const [upload] = await db.values(
+            sql`SELECT 1 FROM pragma_table_info('commands') WHERE name = 'requiredUpload'`,
+          );
+          if (upload) {
+            const [pending] = await db.values(
+              sql`SELECT 1 FROM commands WHERE pushIndex IS NOT NULL AND requiredUpload IS NOT NULL LIMIT 1`,
+            );
+            if (pending) {
+              throw makeZerospinError({
+                code: 'node-storage-upgrade-upload-pending',
+                message:
+                  'A stored command still needs an upload. Use a runtime that supports this storage format to complete the upload and submit the original.',
+              });
+            }
+          }
           if (stored.pending.length === 0) {
             await verifyCurrentTables(db);
           } else if (baseline && stored.version === props.baselineVersion) {

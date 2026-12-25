@@ -7,7 +7,6 @@ import { acquireWorkerPort } from '@zerospin/browser/Node/acquireWorkerPort';
 import { makeServiceNodeNamespace } from '@zerospin/browser/Node/nodeStorageNamespaces';
 import { makeServiceNodeDefinition } from '@zerospin/browser/ServiceNode/makeServiceNodeDefinition';
 import { serviceSessionDiscovery } from '@zerospin/browser/ServiceNode/serviceSessionDiscovery';
-import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { PublishableKey } from '@zerospin/core/services/PublishableKey';
 import { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
@@ -15,7 +14,7 @@ import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { stageServiceSessionCommand } from '@zerospin/core/serviceSession/stageServiceSessionCommand';
 import { isZerospinError } from '@zerospin/error';
-import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';
@@ -59,7 +58,7 @@ export function makePublicService(
   return makeConnectedServiceSession({
     ...configuration,
     connectedUser: {
-      userId: prepared.claims.identity.userId,
+      userId: prepared.request.localAccountId,
       revision: prepared.revision,
       ...(navigator.onLine
         ? {
@@ -79,17 +78,13 @@ export async function runServicePublicDefinitionRefusal(
   workerUrl: string,
 ) {
   const definition = makeServiceSessionDefinition({
-    identity: makeIdentity({
-      userId: primitives.text(),
-      memberId: primitives.text(),
-    }),
+    identity: serviceHostDefinition.identity,
     systemName: serviceHostDefinition.systemName,
     serviceName: serviceHostDefinition.serviceName,
     serviceVersion: serviceHostDefinition.serviceVersion,
     actorName: serviceHostDefinition.actorName,
     actorVersion: serviceHostDefinition.actorVersion,
     sessionName: 'differentPublicSession',
-    claimsSchema: serviceHostDefinition.claimsSchema,
     models: serviceHostDefinition.models,
     contracts: serviceHostDefinition.contracts,
   });
@@ -111,7 +106,7 @@ export async function runServicePublicDefinitionRefusal(
   const rejected = makeConnectedServiceSession({
     definition,
     sharedWorkerUrl: workerUrl,
-    connectedUser: { userId: prepared.claims.identity.userId, revision },
+    connectedUser: { userId: prepared.request.localAccountId, revision },
     layer: publicServiceLayer(prepared),
   });
   let failure: unknown;
@@ -840,7 +835,10 @@ export async function verifyServiceHostIdentityIsolation(
     Effect.succeed({
       token: JSON.stringify({
         ...otherClaims,
-        identity: { ...otherClaims.identity, userId: 'wrong-user' },
+        identity: {
+          ...otherClaims.identity,
+          organizationId: 'malformed-ticket',
+        },
       }),
     }),
   );
@@ -882,7 +880,7 @@ export async function verifyServiceHostIdentityIsolation(
       )) ||
       rejected.store.getState().initialized !== null ||
       rejected.store.getState().failure?.code !==
-        'node-authentication-identity-mismatch'
+        'session-identity-binding-invalid'
     ) {
       throw new Error(
         'An existing Service provider authenticated a mismatching attachment',

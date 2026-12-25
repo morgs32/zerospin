@@ -16,7 +16,10 @@ import { attach } from './attach/attach.ts';
 import { ready } from './ready/ready.ts';
 import type { IAggregateTabJournal } from './recoverAggregateTabJournal.ts';
 export const AggregateAttachmentSchema = Schema.Struct({
-  request: AggregateNodeRequestSchema,
+  request: Schema.Struct({
+    ...AggregateNodeRequestSchema.fields,
+    localAccountId: Schema.NonEmptyString,
+  }),
   userId: Schema.NonEmptyString,
   revision: Schema.Number,
   storageGeneration: Schema.Int,

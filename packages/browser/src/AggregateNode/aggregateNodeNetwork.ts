@@ -102,12 +102,9 @@ export const aggregateNodeNetwork = (
       }
       return snapshot;
     },
-    ticketProgram: (expectedUserId?: string) =>
+    ticketProgram: () =>
       nodeNetworkProgram(
-        createAggregateSessionWebSocketTicketForAuthentication({
-          ...common,
-          expectedUserId,
-        }).pipe(
+        createAggregateSessionWebSocketTicketForAuthentication(common).pipe(
           Effect.tap(ticket => {
             if (request.localAccountId === undefined) return Effect.void;
             if (!Schema.is(SessionOpenProofSchema)(ticket.openProof)) {

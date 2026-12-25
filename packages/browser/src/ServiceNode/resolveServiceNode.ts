@@ -1,4 +1,5 @@
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
+import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
@@ -12,7 +13,6 @@ import { makeServiceNodeDefinition } from './makeServiceNodeDefinition.ts';
 import { serviceNodeNetwork } from './serviceNodeNetwork.ts';
 import type { IServiceNodeRequest } from './serviceNodeRequest.ts';
 import { serviceSessionDiscovery } from './serviceSessionDiscovery.ts';
-import { serviceSessionUserId } from './serviceSessionUserId.ts';
 import type { IServiceNodeResolution } from './verifiedServiceAdmission.ts';
 
 export async function resolveServiceNode(props: {
@@ -24,18 +24,30 @@ export async function resolveServiceNode(props: {
   offline: boolean;
   signal: AbortSignal;
 }): Promise<IServiceNodeResolution> {
-  const { request, getAdmission, boundClaims, userId, revision, signal } =
-    props;
-  if (props.offline) {
+  const {
+    request,
+    getAdmission,
+    boundClaims,
+    userId,
+    revision,
+    offline,
+    signal,
+  } = props;
+  if (request.localAccountId !== userId) {
+    throw makeZerospinError('node-authentication-identity-mismatch');
+  }
+  if (offline) {
     const entry = await awaitConnectionStep(
       serviceSessionDiscovery.find(request, revision),
       signal,
     );
-    if (serviceSessionUserId(entry.claims) !== userId) {
-      throw makeZerospinError('node-authentication-identity-mismatch');
-    }
     assertSessionClaims(boundClaims, entry.claims);
     const definition = await makeServiceNodeDefinition(request, entry.claims);
+    // Earlier Service discovery rows retain only the producer key. Recompute
+    // it from the selected account and the complete verified binding.
+    if (entry.key !== (await sessionKey(definition.identity))) {
+      throw makeZerospinError('node-offline-identity-missing');
+    }
     return { request, definition, revision, online: false };
   }
   // Provider errors are not evidence that the server is unreachable.
@@ -65,9 +77,6 @@ export async function resolveServiceNode(props: {
     () => BrowserRpc.run(network.ticketProgram()),
     { timeoutMs: 10_000 },
   );
-  if (serviceSessionUserId(ticket.claims) !== userId) {
-    throw makeZerospinError('node-authentication-identity-mismatch');
-  }
   assertSessionClaims(boundClaims, ticket.claims);
   const definition = await awaitConnectionStep(
     makeServiceNodeDefinition(request, ticket.claims),

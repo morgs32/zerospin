@@ -15,11 +15,6 @@ export const AggregateNodeRequestSchema = Schema.Struct({
 });
 export type IAggregateNodeRequest = typeof AggregateNodeRequestSchema.Type;
 
-export const hasProtectedCommands = (lock: IAggregateNodeRequest['lock']) =>
-  Object.values(lock.contracts).some(
-    contract => contract.protectedKeys?.length,
-  );
-
 export const makeAggregateSharedWorkerRoutingKey = (
   request: IAggregateNodeRequest,
   aggregateId: string,

@@ -40,7 +40,7 @@ import { makeStandaloneAggregateConnection } from '@zerospin/browser/StandaloneN
 import { StandaloneSharedWorkerApi } from '@zerospin/browser/StandaloneNode/StandaloneSharedWorkerApi';
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import { assertSessionClaims } from '@zerospin/core/identity/assertSessionClaims';
-import { sessionKey } from '@zerospin/core/Node/sessionKey';
+import { hashNodeValue, sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { IServiceNodeSnapshot } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
   encodeError,
@@ -86,7 +86,7 @@ const request = {
   sessionName: 'web',
 };
 const lock = {
-  identity: {},
+  identity: { userId: { kind: 'text' } },
   identityBindings: {},
   sessionName: request.sessionName,
   models: {},
@@ -94,6 +94,7 @@ const lock = {
 };
 const actor = { actorName: 'web', actorVersion: 1 };
 const aggregateRequest = {
+  localAccountId: 'reader',
   ...request,
   aggregateName: 'mailbox',
   aggregateVersion: 1,
@@ -105,12 +106,18 @@ const aggregateRequest = {
   },
 };
 const serviceRequest = {
+  localAccountId: 'member',
   ...request,
   serviceName: 'mailbox',
   serviceVersion: 1,
   lock: { ...lock, serviceName: 'mailbox', serviceVersion: 1, ...actor },
 };
-const claims = { aggregateId: 'mailbox', userId: 'reader' };
+const claims = {
+  aggregateId: 'mailbox',
+  identity: { userId: 'reader' },
+  identityBindings: {},
+  projection: {},
+};
 const original = {
   id: null,
   nodeId: null,
@@ -336,7 +343,15 @@ describe('Node network errors', () => {
         (await makeServiceNodeDefinition(serviceRequest, claims)).identity,
       );
     assertSessionClaims(initial, renewed);
-    expect(await key(renewed)).toBe(await key(initial));
+    const { lock, localAccountId, ...configuration } = serviceRequest;
+    const retained = await sessionKey({
+      ...configuration,
+      ...actor,
+      claims: initial,
+      definitionHash: await hashNodeValue(lock),
+    });
+    expect(localAccountId).toBe(initial.identity.userId);
+    expect(await key(renewed)).toBe(retained);
     expect(await key(moved)).not.toBe(await key(initial));
     expect(() => assertSessionClaims(initial, moved)).toThrow(
       expect.objectContaining({ code: 'session-claims-mismatch' }),
@@ -1009,7 +1024,7 @@ describe('Node network errors', () => {
   const read = { claims, nodeId: 'node_original', offset: 0 };
   const tab = {
     request: aggregateRequest,
-    userId: claims.userId,
+    userId: aggregateRequest.localAccountId,
     aggregateId: claims.aggregateId,
     storageGeneration: 0,
     boundClaims: undefined,
@@ -1017,13 +1032,13 @@ describe('Node network errors', () => {
   };
   const invalidJournal = { code: 'node-storage-upgrade-journal-invalid' };
   const mismatch = { code: 'node-authentication-identity-mismatch' };
-  const otherClaims = { ...claims, role: 'other' };
+  const otherClaims = { ...claims, identity: { userId: 'other' } };
 
   it.each([
     [
-      'wrong user',
+      'unverified user alias',
       { claims: { ...claims, userId: 'other' } },
-      mismatch,
+      { code: 'session-identity-binding-invalid' },
       undefined,
     ],
     [

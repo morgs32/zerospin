@@ -15,10 +15,11 @@ import type {
 import { NanoIdFactory } from '@zerospin/core/utils/NanoIdFactory';
 import { UlidMonotonicFactory } from '@zerospin/core/utils/UlidMonotonicFactory';
 import { makeZerospinError, type IAnyError } from '@zerospin/error';
-import type { CuidFactory } from '@zerospin/shapes';
+import { makeShapeCodecs, type CuidFactory } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as ManagedRuntime from 'effect/ManagedRuntime';
+import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import type { IAggregateNodeRequest } from '../AggregateNode/aggregateNodeRequest.ts';
@@ -59,6 +60,21 @@ function openExecution(layer: Layer.Layer<unknown, IAnyError> | undefined) {
   return ManagedRuntime.make(
     Layer.mergeAll(NanoIdFactory, UlidMonotonicFactory, layer ?? Layer.empty),
   );
+}
+
+// The portable lock identifies the declaration. Only the registered Session
+// has the executable field codecs needed to check a ticket or offline record.
+export function assertNodeIdentity(
+  definition: IAggregateSessionDefinition | IServiceSessionDefinition,
+  identity: unknown,
+) {
+  const codec = makeShapeCodecs(definition.identity).portableCompleteCodec;
+  if (
+    Schema.decodeUnknownOption(codec, { onExcessProperty: 'error' })(identity)
+      ._tag === 'None'
+  ) {
+    throw makeZerospinError('session-identity-binding-invalid');
+  }
 }
 
 export function assertAggregateNodeRequest(
@@ -120,7 +136,7 @@ export async function openAggregateNodeExecution(
 
 export function assertServiceNodeRequest(
   sessionDefinition: IServiceSessionDefinition,
-  request: IServiceNodeRequest,
+  request: Omit<IServiceNodeRequest, 'localAccountId'>,
 ) {
   if (
     sessionDefinition.systemName !== request.systemName ||

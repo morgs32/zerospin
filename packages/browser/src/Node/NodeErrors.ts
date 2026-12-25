@@ -62,6 +62,7 @@ export const NodeAuthenticationUnavailableError = ZerospinError.schema({
 
 export const NodeStorageUpgradeCodeSchema = Schema.Literals([
   'node-storage-upgrade-history-invalid',
+  'node-storage-upgrade-identity-required',
   'node-storage-upgrade-predecessor-pending',
   'node-storage-upgrade-upload-pending',
   'node-storage-upgrade-invalid',

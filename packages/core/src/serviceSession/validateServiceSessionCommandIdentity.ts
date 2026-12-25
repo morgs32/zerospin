@@ -1,7 +1,7 @@
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
-import { isEqual } from 'es-toolkit';
 
+import { sameServiceSessionBinding } from '../identity/assertSessionClaims.ts';
 import type { IServiceNodeCommand } from '../ServiceNode/types.ts';
 
 import type { IServiceSessionDefinition } from './types.ts';
@@ -23,7 +23,7 @@ export const validateServiceSessionCommandIdentity = Effect.fn(
   ) {
     return yield* makeZerospinError('pending-command-actor-mismatch');
   }
-  if (!isEqual(command.claims, encodedClaims)) {
+  if (!sameServiceSessionBinding(command.claims, encodedClaims)) {
     return yield* makeZerospinError('pending-command-claims-mismatch');
   }
 });

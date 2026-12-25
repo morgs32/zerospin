@@ -44,7 +44,6 @@ import type {
   IAggregateBrowserSink,
 } from './AggregateBrowserSessionApi.ts';
 import {
-  hasProtectedCommands,
   makeAggregateSharedWorkerRoutingKey,
   type IAggregateNodeRequest,
 } from './aggregateNodeRequest.ts';
@@ -113,9 +112,7 @@ export function makeConnectedAggregateConnection(props: {
     getAdmission,
     boundClaims,
   } = props;
-  const request = hasProtectedCommands(props.request.lock)
-    ? { ...props.request, localAccountId: userId }
-    : props.request;
+  const request = { ...props.request, localAccountId: userId };
   let replica: IAggregateReplica;
   let disposed = false;
   let signedOut = false;
@@ -535,12 +532,6 @@ export function makeConnectedAggregateConnection(props: {
               throw makeZerospinError('node-authentication-identity-mismatch');
             }
             assertAggregateSessionClaims(boundClaims, delivery.identity.claims);
-            if (
-              (request.localAccountId ?? delivery.identity.claims.userId) !==
-              userId
-            ) {
-              throw makeZerospinError('node-authentication-identity-mismatch');
-            }
             const key = await sessionKey(definition.identity);
             await publish(() => {
               if (!currentDelivery()) return;
@@ -783,7 +774,7 @@ export function makeConnectedAggregateConnection(props: {
       return;
     }
     if (!disposed && document.visibilityState !== 'hidden') {
-      const renewing = node !== null && request.localAccountId !== undefined;
+      const renewing = node !== null;
       void (
         node === null
           ? open()

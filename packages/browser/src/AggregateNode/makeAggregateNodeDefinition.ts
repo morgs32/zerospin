@@ -1,13 +1,11 @@
 import type { IAggregateNodeDefinition } from '@zerospin/core/AggregateNode/types';
-import { sessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import { SessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
+import { matchesSessionLock } from '@zerospin/core/identity/assertSessionClaims';
 import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import { makeZerospinError } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
-import {
-  hasProtectedCommands,
-  type IAggregateNodeRequest,
-} from './aggregateNodeRequest.ts';
+import type { IAggregateNodeRequest } from './aggregateNodeRequest.ts';
 export async function makeAggregateNodeDefinition(
   request: IAggregateNodeRequest,
   claims: Readonly<Record<string, unknown>>,
@@ -17,22 +15,23 @@ export async function makeAggregateNodeDefinition(
   if (claims.aggregateId !== aggregateId) {
     throw makeZerospinError('session-aggregate-selection-mismatch');
   }
-  if (lock.sessionName !== request.sessionName) {
+  if (
+    lock.sessionName !== request.sessionName ||
+    lock.aggregateName !== request.aggregateName ||
+    lock.aggregateVersion !== request.aggregateVersion
+  ) {
     throw makeZerospinError({ code: 'node-definition-session-mismatch' });
   }
   if (lock.origin.kind !== 'actor') {
     throw new Error('Application node requires an actor declaration');
   }
-  if (hasProtectedCommands(lock) !== (localAccountId !== undefined)) {
-    throw makeZerospinError('node-authentication-identity-mismatch');
-  }
-  if (
-    localAccountId !== undefined &&
-    Schema.decodeUnknownOption(sessionIdentityClaimsSchema(lock.contracts), {
+  if (localAccountId !== undefined) {
+    const verified = Schema.decodeUnknownOption(SessionIdentityClaimsSchema, {
       onExcessProperty: 'error',
-    })(claims)._tag === 'None'
-  ) {
-    throw makeZerospinError('session-identity-binding-invalid');
+    })(claims);
+    if (verified._tag === 'None' || !matchesSessionLock(verified.value, lock)) {
+      throw makeZerospinError('session-identity-binding-invalid');
+    }
   }
   return {
     identity: {

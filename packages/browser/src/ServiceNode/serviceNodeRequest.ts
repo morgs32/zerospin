@@ -3,6 +3,7 @@ import { hashNodeValue } from '@zerospin/core/Node/sessionKey';
 import { ServiceSessionLockSchema } from '@zerospin/core/serviceSession/ServiceSessionLockSchema';
 import * as Schema from 'effect/Schema';
 export const ServiceNodeRequestSchema = Schema.Struct({
+  localAccountId: Schema.NonEmptyString,
   apiUrl: Schema.String,
   publishableKey: Schema.String,
   systemName: Schema.String,
