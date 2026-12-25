@@ -236,7 +236,10 @@ describe('Named Aggregate reads', () => {
           ['revoke', 'regrant'].map(commandName =>
             Effect.runSync(
               appendAggregateCommand(tx, {
-                kind: 'system',
+                kind: 'actor',
+                actorName: 'system',
+                actorVersion: 1,
+                origin: 'system',
                 aggregateId: key.aggregateId,
                 aggregateName: key.aggregateName,
                 aggregateVersion: 1,

@@ -215,6 +215,9 @@ export function makeSystemHarness(
             makeZerospinError('system-harness-command-invalid'),
           ),
         );
+        if (command.kind === 'actor' && command.origin === 'recorded') {
+          return yield* makeZerospinError('system-harness-command-forbidden');
+        }
         const execution = yield* executor.execute(command, 'push');
         if (Exit.isFailure(execution.exit)) {
           return yield* Effect.failCause(execution.exit.cause);
@@ -271,10 +274,37 @@ export function makeSystemHarness(
                   });
                 } else if (work.kind === 'command') {
                   const input = work.command.command;
+                  const actor = (
+                    'aggregateName' in input
+                      ? system.aggregates[input.aggregateName]?.releases[
+                          input.aggregateVersion
+                        ]
+                      : system.services[input.serviceName]?.releases[
+                          input.serviceVersion
+                        ]
+                  )?.actors.system;
+                  if (!actor) {
+                    return yield* makeZerospinError(
+                      'command-admission-grant-invalid',
+                    );
+                  }
                   work.destinationId ??= executor.assignCommandId(input);
                   const destination = yield* executor.execute(
                     yield* executor.decodeCommand({
                       ...input,
+                      kind: 'actor',
+                      actorName: 'system',
+                      actorVersion: actor.version,
+                      origin: 'recorded',
+                      source:
+                        work.store.kind === 'aggregate'
+                          ? JSON.stringify([
+                              work.store.release.name,
+                              work.store.aggregateId,
+                            ])
+                          : JSON.stringify([work.store.release.name]),
+                      sourceIndex: work.sourceIndex,
+                      operationIndex: work.operationIndex,
                       id: work.destinationId,
                     }),
                   );
@@ -285,7 +315,7 @@ export function makeSystemHarness(
                       outcome: destination.outcome,
                     }),
                   );
-                  if (continuation !== null) {
+                  if (continuation !== null && work.command.continuation) {
                     const store = work.store;
                     work.continuationId ??= executor.assignCommandId(
                       store.kind === 'aggregate'
@@ -297,6 +327,15 @@ export function makeSystemHarness(
                     );
                     yield* executor.executeContinuation(store, {
                       ...continuation,
+                      kind: 'continuation',
+                      origin: 'command',
+                      branch:
+                        destination.outcome.result._tag === 'Success'
+                          ? 'onSuccess'
+                          : 'onFailure',
+                      sourceIndex: work.sourceIndex,
+                      operationIndex: work.operationIndex,
+                      declaration: work.command.continuation.declaration,
                       id: work.continuationId,
                     });
                   }

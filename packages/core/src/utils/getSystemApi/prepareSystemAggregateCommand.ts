@@ -40,12 +40,11 @@ export function prepareSystemAggregateCommand<
           prefix: 'Invalid administrative command input',
         }),
       );
-      const contract = release.actors.system?.contracts[submitted.contractName];
+      const actor = release.actors.system;
+      const contract = actor?.contracts[submitted.contractName];
       if (
-        !Object.hasOwn(
-          release.actors.system?.contracts ?? {},
-          submitted.contractName,
-        ) ||
+        !actor ||
+        !Object.hasOwn(actor.contracts, submitted.contractName) ||
         contract === undefined ||
         contract.external !== undefined ||
         contract.agentResource !== undefined ||
@@ -70,7 +69,10 @@ export function prepareSystemAggregateCommand<
         commandName: contract.commandName,
         contractVersion: contract.version,
         payload,
-        kind: 'system',
+        kind: 'actor',
+        origin: 'system',
+        actorName: 'system',
+        actorVersion: actor.version,
       }).pipe(
         mapParseError({
           code: 'system-command-encode-failed',

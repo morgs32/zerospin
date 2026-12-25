@@ -34,6 +34,7 @@ const original = {
   serviceName: 'reservations',
   serviceVersion: 1,
   kind: 'actor',
+  origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
   claims: { userId: 'one', department: 'billing' },
@@ -64,12 +65,16 @@ const failure = {
   status: null,
   extra: null,
 } as const;
-let evaluated: Extract<IEvaluatedServiceCommand, { kind: 'actor' }>;
+let evaluated: Extract<
+  IEvaluatedServiceCommand,
+  { kind: 'actor'; origin: 'session' }
+>;
 let submission: IServiceExternalContinuation;
 
 // Keep the callback transaction under this test's control until both retries finish.
 const local = {
   admission: () => Effect.void,
+  readSubmission: () => Effect.succeed(submission),
   commitWithRecovery: identity,
   readPage: () => Effect.die('Expected a local assignment'),
 };
@@ -123,7 +128,9 @@ beforeEach(async () => {
     parentServiceIndex: serviceIndex,
     failure: null,
     command: {
-      kind: 'system',
+      kind: 'continuation',
+      origin: 'external',
+      branch: 'onSuccess',
       serviceName: original.serviceName,
       serviceVersion: original.serviceVersion,
       commandName: 'recordReservationObservation',
@@ -206,7 +213,14 @@ it('cannot replace a recorded payload failure with a different refusal', async (
   await runInDurableObject(source, chain => {
     const { db, key } = chain;
     recordOriginalCommandOutcomeTx(db, [1], [evaluated], key);
-    const command = { ...submission.command, payload: null };
+    const command = {
+      ...submission.command,
+      externalOrigin: {
+        parentCommandId: submission.parentCommandId,
+        operationIndex: submission.operationIndex,
+      },
+      payload: null,
+    };
     const payloadFailure = { ...failure, code: 'mapper-failed' };
     const child = db.transaction(tx =>
       Effect.runSync(appendServiceCommand(tx, command, payloadFailure)),
@@ -420,7 +434,15 @@ it('keeps acknowledged work pending under backpressure and admits it once space 
     const after = readSettlement(chain);
     expect(
       after.commands.filter(row => row.operationIndex === first.operationIndex),
-    ).toMatchObject([{ serviceIndex: 65, kind: 'system', outcome: null }]);
+    ).toMatchObject([
+      {
+        serviceIndex: 65,
+        kind: 'continuation',
+        origin: 'external',
+        branch: 'onSuccess',
+        outcome: null,
+      },
+    ]);
     expect(after.pending).toEqual(
       before.pending.filter(row => row.operationIndex !== first.operationIndex),
     );

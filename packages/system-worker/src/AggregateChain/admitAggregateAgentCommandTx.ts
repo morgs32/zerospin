@@ -3,15 +3,19 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
+import { and, eq } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
 
 import {
   acknowledgeAgentNodeCommand,
   readActiveProducerPosition,
 } from '../agentNodeProducer/agentNodeProducerPosition.js';
 
-import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
+import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
+import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
+import type { IAdmittedAggregateCommand } from './types.js';
 
 type IAggregateKey = {
   systemId: string;
@@ -44,6 +48,7 @@ export const admitAggregateAgentCommandTx = makeTx(
     source: IAggregateKey & { agentName: string };
     pushIndex: number;
     command: typeof AgentAggregateSubmissionSchema.Type;
+    published?: IAdmittedAggregateCommand;
   },
   registered: ISystemSpec | undefined,
 ) {
@@ -58,6 +63,36 @@ export const admitAggregateAgentCommandTx = makeTx(
     agentVersion,
   );
   if (pushIndex <= lastPushIndex) {
+    const { commands } = aggregateChainDbConfig.schema;
+    const row = tx
+      .select()
+      .from(commands)
+      .where(
+        and(
+          eq(commands.agentName, command.agentName),
+          eq(commands.agentVersion, agentVersion),
+          eq(commands.pushIndex, pushIndex),
+        ),
+      )
+      .get();
+    const retained = row
+      ? readAdmittedAggregateCommand(row, key)
+      : props.published;
+    if (!retained) {
+      return yield* Effect.fail({ _tag: 'ReadPublishedAgentPush' as const });
+    }
+    if (
+      retained.kind !== 'agent' ||
+      retained.agentVersion !== agentVersion ||
+      retained.agentName !== command.agentName ||
+      retained.pushIndex !== pushIndex ||
+      retained.aggregateVersion !== command.aggregateVersion ||
+      retained.commandName !== command.commandName ||
+      retained.contractVersion !== command.contractVersion ||
+      retained.payload !== command.payload
+    ) {
+      return yield* makeZerospinError('node-admission-conflict');
+    }
     return { agentVersion, acknowledgedPushIndex: lastPushIndex };
   }
   if (pushIndex !== lastPushIndex + 1) {

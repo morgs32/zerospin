@@ -1,6 +1,7 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { ILogRecord } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -128,7 +129,13 @@ const binding = {
   sessionName: 'reader',
   actorName: 'viewer',
   actorVersion: 1,
-  claims: { aggregateId: 'acc_reader', userId: 'one' },
+  claims: {
+    aggregateId: 'acc_reader',
+    identity: { userId: 'one' },
+    claims: {},
+    identityBindings: {},
+    projection: {},
+  },
 };
 const receive = {
   commandName: 'receiveCommand',
@@ -139,6 +146,75 @@ const receive = {
   aggregateVersion: 1,
 };
 const push = { ...receive, ...binding, kind: 'actor', pushIndex: 1 } as const;
+
+it('rejects a registered operation without the exact destination System grant', () => {
+  const spec = structuredClone(registered);
+  const grants =
+    spec.services.reservations!.actorVersions.system![2]!.contracts;
+  expect(Reflect.deleteProperty(grants, 'confirmReservation')).toBe(true);
+  expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+    'destination System grant',
+  );
+});
+
+it('retains direct Actor facts with a fresh ID for each invocation and no producer', async () => {
+  const chain = account(receive.aggregateId);
+  const command = {
+    ...receive,
+    kind: 'actor',
+    origin: 'direct',
+    actorName: 'viewer',
+    actorVersion: 1,
+    claims: { identity: { userId: 'one' }, claims: {} },
+  } as const;
+  const ids = new Set<string>();
+  for (const aggregateIndex of [1, 2]) {
+    const { result } = await chain.admitDirectCommand({ command });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    const { id } = result.success;
+    ids.add(id);
+    expect(
+      (await chain.getAggregateCommand({ aggregateIndex })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { ...command, id, aggregateIndex },
+    });
+  }
+  expect(ids.size).toBe(2);
+  expect((await runInDurableObject(chain, readAdmission)).nodes).toEqual([]);
+});
+
+it('refuses origin supplied by a recorded destination caller before advancing the source', async () => {
+  const chain = account(receive.aggregateId);
+  const before = await runInDurableObject(chain, readAdmission);
+  const command = { ...receive, origin: 'system' };
+  const response = await chain.admitFromServiceChain({
+    source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command,
+  });
+  expect(response.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-producer-binding-invalid' },
+  });
+  expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+});
+
+it('rejects credentials before writing a Node registration', async () => {
+  const chain = account(receive.aggregateId);
+  const before = await runInDurableObject(chain, readAdmission);
+  const claims = { ...binding.claims, credentials: 'forbidden' };
+  const reply = await chain.registerNode({
+    ...binding,
+    claims,
+    create: true,
+  });
+  expect(reply.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-node-registration-invalid' },
+  });
+  expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+});
 
 it('requires a registered Node before the first local push', async () => {
   const chain = account(receive.aggregateId);
@@ -163,14 +239,9 @@ it('requires a registered Node before the first local push', async () => {
   await runInDurableObject(chain, async instance => {
     const { db, key } = instance;
     const before = readAdmission(instance);
-    expect(before.nodes).toEqual([
-      {
-        ...binding,
-        claims: JSON.stringify(binding.claims),
-        lastPushIndex: 0,
-        lastCommandId: null,
-      },
-    ]);
+    expect(
+      before.nodes.map(row => ({ ...row, claims: JSON.parse(row.claims) })),
+    ).toEqual([{ ...binding, lastPushIndex: 0, lastCommandId: null }]);
     const previous = env.ZEROSPIN_LOCAL_DEVELOPMENT;
     env.ZEROSPIN_LOCAL_DEVELOPMENT = 'true';
     try {
@@ -209,7 +280,7 @@ it.each([
   { field: 'sessionName', changed: { sessionName: 'other' } },
   {
     field: 'claims',
-    changed: { claims: { ...binding.claims, userId: 'two' } },
+    changed: { claims: { ...binding.claims, identity: { userId: 'two' } } },
   },
 ])(
   'rejects a changed $field on registration and the first push',
@@ -240,7 +311,7 @@ it.each([
 
 it('delivers a recorded command to another release of the same Aggregate', async () => {
   const chain = account('acc_self');
-  const submission = await chain.admitDirectSystemCommand({
+  const submission = await chain.admitDirectCommand({
     command: {
       commandName: 'dispatchWork',
       contractVersion: 1,
@@ -249,7 +320,10 @@ it('delivers a recorded command to another release of the same Aggregate', async
         expiresAt: 60000,
         aggregateId: 'acc_self',
       }),
-      kind: 'system',
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
       ...accountV1Address,
       aggregateId: 'acc_self',
     },
@@ -301,12 +375,15 @@ it.each([
     const destination = serviceChain('reservations');
     await env.BUCKET.put('chain-delivery/destination-outcome', 'blocked');
     const reservationId = 'rsv_continuation';
-    const submission = await source.admitDirectSystemCommand({
+    const submission = await source.admitDirectCommand({
       command: {
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
         payload: JSON.stringify({ reservationId, expiresAt }),
-        kind: 'system',
+        kind: 'actor',
+        origin: 'system',
+        actorName: 'system',
+        actorVersion: 1,
         ...dispatcherV1Address,
       },
     });
@@ -361,7 +438,17 @@ it.each([
           (await destinationHistory.getEvaluatedCommand({ serviceIndex: 1 }))
             .result,
       )
-      .toMatchObject({ _tag: 'Success', success: { outcome: recorded } });
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          outcome: recorded,
+          kind: 'actor',
+          actorName: 'system',
+          origin: 'recorded',
+          actorVersion: 2,
+          serviceIndex: 1,
+        },
+      });
     expect(await runInDurableObject(source, serviceIndex)).toBe(1);
     const frozen = Schema.decodeUnknownSync(
       Schema.fromJsonString(RecordedCommandSchema),
@@ -397,6 +484,12 @@ it.each([
       _tag: 'Success',
       success: {
         id: expect.stringMatching(/^cmd_dispatcher_/u),
+        kind: 'continuation',
+        origin: 'command',
+        branch: expected === 'Success' ? 'onSuccess' : 'onFailure',
+        sourceIndex: 1,
+        serviceIndex: 2,
+        declaration: { commandName: 'dispatchWithContinuation' },
         commandName,
         contractVersion: 1,
         serviceVersion: 1,
@@ -484,11 +577,14 @@ it.each([
   'forbids direct invocation of $commandName with valid input',
   async ({ commandName, fields }) => {
     const source = serviceChain('dispatcher');
-    const forbidden = await source.admitDirectSystemCommand({
+    const forbidden = await source.admitDirectCommand({
       command: {
         commandName,
         contractVersion: 1,
-        kind: 'system',
+        kind: 'actor',
+        origin: 'system',
+        actorName: 'system',
+        actorVersion: 1,
         ...dispatcherV1Address,
         payload: JSON.stringify({
           reservationId: 'rsv_forbidden',
@@ -537,12 +633,15 @@ it.each([
   async ({ reservationId, failureCode }) => {
     const source = account('acc_failure');
     const destination = serviceChain('reservations');
-    const submission = await source.admitDirectSystemCommand({
+    const submission = await source.admitDirectCommand({
       command: {
         commandName: 'dispatchWithContinuation',
         contractVersion: 1,
         payload: JSON.stringify({ reservationId }),
-        kind: 'system',
+        kind: 'actor',
+        origin: 'system',
+        actorName: 'system',
+        actorVersion: 1,
         ...accountV1Address,
         aggregateId: 'acc_failure',
       },
@@ -654,7 +753,7 @@ it('resolves concurrent retries across compaction and leaves an execution defect
     kind: 'actor' as const,
     actorName: 'failure',
     actorVersion: 1,
-    claims: { aggregateId: 'acc_actor_failure', userId: 'one' },
+    claims: { ...binding.claims, aggregateId: 'acc_actor_failure' },
     nodeId: 'node_failure',
     sessionName: 'viewer',
     pushIndex: 1,
@@ -811,12 +910,15 @@ it('logs and consumes a final Aggregate admission refusal without admitting a co
       command: { ...props.command, serviceName: 'wrong-service' },
     });
   });
-  const submission = await source.admitDirectSystemCommand({
+  const submission = await source.admitDirectCommand({
     command: {
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
       payload: JSON.stringify({ reservationId: 'rsv_admission_handler' }),
-      kind: 'system',
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
       ...accountV1Address,
       aggregateId: 'acc_admission_handler',
     },
@@ -870,7 +972,7 @@ it('logs and consumes a final Service admission refusal without running the cont
       });
     },
   );
-  const submission = await source.admitDirectSystemCommand({
+  const submission = await source.admitDirectCommand({
     command: {
       commandName: 'dispatchWithContinuation',
       contractVersion: 1,
@@ -878,7 +980,10 @@ it('logs and consumes a final Service admission refusal without running the cont
         reservationId: 'rsv_refused',
         expiresAt: 60000,
       }),
-      kind: 'system',
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
       ...dispatcherV1Address,
     },
   });
@@ -939,7 +1044,7 @@ it('logs independent admission refusals from an Aggregate source', async () => {
       command: { ...props.command, aggregateId: 'wrong-owner' },
     });
   });
-  const submission = await source.admitDirectSystemCommand({
+  const submission = await source.admitDirectCommand({
     command: {
       commandName: 'dispatchWork',
       contractVersion: 1,
@@ -948,7 +1053,10 @@ it('logs independent admission refusals from an Aggregate source', async () => {
         expiresAt: 60000,
         aggregateId: 'acc_destination',
       }),
-      kind: 'system',
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
       ...accountV1Address,
       aggregateId: 'acc_source',
     },
@@ -1021,9 +1129,12 @@ it('orders Service admissions through outcome retention while other destinations
       },
     ],
   ] as const) {
-    const result = await source.admitDirectSystemCommand({
+    const result = await source.admitDirectCommand({
       command: {
-        kind: 'system',
+        kind: 'actor',
+        origin: 'system',
+        actorName: 'system',
+        actorVersion: 1,
         ...dispatcherV1Address,
         contractVersion: 1,
         commandName,
@@ -1182,16 +1293,19 @@ it.each(dispatchers)(
         expiresAt: -2,
         aggregateId: 'acc_destination',
       }),
-      kind: 'system' as const,
+      kind: 'actor' as const,
+      origin: 'system' as const,
+      actorName: 'system' as const,
+      actorVersion: 1,
     };
 
     const { dispatcher, origin, read, producer } = open();
     const source = dispatcher ?? origin;
     const admission = dispatcher
-      ? await dispatcher.admitDirectSystemCommand({
+      ? await dispatcher.admitDirectCommand({
           command: { ...parent, ...dispatcherV1Address },
         })
-      : await origin.admitDirectSystemCommand({
+      : await origin.admitDirectCommand({
           command: {
             ...parent,
             ...accountV1Address,
@@ -1337,7 +1451,10 @@ it.each(dispatchers)(
     const parent = {
       commandName: 'dispatchWork',
       contractVersion: 1,
-      kind: 'system',
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
       payload: JSON.stringify({
         reservationId: 'rsv_refusal',
         expiresAt: -1,
@@ -1347,10 +1464,10 @@ it.each(dispatchers)(
     const { dispatcher, origin, read } = open();
     const source = dispatcher ?? origin;
     const admission = dispatcher
-      ? await dispatcher.admitDirectSystemCommand({
+      ? await dispatcher.admitDirectCommand({
           command: { ...parent, ...dispatcherV1Address },
         })
-      : await origin.admitDirectSystemCommand({
+      : await origin.admitDirectCommand({
           command: {
             ...parent,
             ...accountV1Address,
@@ -1399,7 +1516,7 @@ it.each([
   { field: 'null Node', changed: { nodeId: null } },
   { field: 'null Session', changed: { sessionName: null } },
   { field: 'Agent fields', changed: { agentName: 'background' } },
-  { field: 'System kind', changed: { kind: 'system' } },
+  { field: 'forged origin', changed: { origin: 'system' } },
   {
     field: 'external origin',
     changed: {
@@ -1411,10 +1528,26 @@ it.each([
   { field: 'external outcome', changed: { externalOutcome: observation } },
   { field: 'aggregateId', changed: { aggregateId: 'acc_other' } },
   { field: 'aggregateName', changed: { aggregateName: 'other' } },
-  { field: 'unknown Actor', changed: { actorName: 'reader' } },
-  { field: 'unknown Actor version', changed: { actorVersion: 2 } },
-  { field: 'unknown contract', changed: { commandName: 'unregistered' } },
-  { field: 'contract version', changed: { contractVersion: 2 } },
+  {
+    field: 'unknown Actor',
+    code: 'command-admission-grant-invalid',
+    changed: { actorName: 'reader' },
+  },
+  {
+    field: 'unknown Actor version',
+    code: 'command-admission-grant-invalid',
+    changed: { actorVersion: 2 },
+  },
+  {
+    field: 'unknown contract',
+    code: 'command-admission-contract-unavailable',
+    changed: { commandName: 'unregistered' },
+  },
+  {
+    field: 'contract version',
+    code: 'command-admission-grant-invalid',
+    changed: { contractVersion: 2 },
+  },
   { field: 'malformed JSON', changed: { payload: '{' } },
   {
     field: 'excess payload',
@@ -1552,7 +1685,7 @@ it.each([
         ...source,
       },
       position: { sourceIndex: 8, operationIndex: 3 },
-      command: { ...receive, kind: 'system', ...command },
+      command: { ...receive, ...command },
     });
     expect(rejected.result).toMatchObject({
       _tag: 'Failure',
@@ -1574,7 +1707,10 @@ it.each([
   ],
   [
     'claims',
-    { pushIndex: 2, claims: { ...binding.claims, userId: 'two' } },
+    {
+      pushIndex: 2,
+      claims: { ...binding.claims, identity: { userId: 'two' } },
+    },
     'node-admission-identity-mismatch',
   ],
   [
@@ -1709,7 +1845,7 @@ it('keeps the last recorded assignment reusable at Aggregate capacity', async ()
     account(receive.aggregateId),
     async (instance, { storage }) => {
       const { db, key, repoAlarms } = instance;
-      const command = { ...receive, kind: 'system' } as const;
+      const command = receive;
       const source = serviceCommandProducer.address({
         systemId: key.systemId,
         serviceName: 'dispatcher',
@@ -1786,7 +1922,7 @@ it.each([
   { field: 'payload', changed: { payload: '{"changed":true}' } },
 ])('refuses a recorded retry with different $field', async ({ changed }) => {
   const chain = account(receive.aggregateId);
-  const command = { ...receive, kind: 'system' } as const;
+  const command = receive;
   const delivery = {
     source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },
     position: { sourceIndex: 8, operationIndex: 3 },

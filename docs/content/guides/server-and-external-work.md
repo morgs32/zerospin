@@ -26,7 +26,7 @@ const outcome =
   });
 ```
 
-Only names in `marketplaceServiceReleaseV1.system` are eligible. The facade
+Only names in `marketplaceServiceReleaseV1.actors.system.contracts` are eligible. The facade
 validates and freezes ID-less input before transport. AggregateChain or ServiceChain
 allocates each invocation's position and canonical ID inside its admission transaction.
 Re-executing the Effect creates another command, including after an ambiguous timeout.
@@ -101,7 +101,7 @@ When an ordinary program needs another release in the same System to do work,
 declare a `makeCommandOperation` in its `operations` map. In Shopping, the
 `user` Aggregate needs the `promotion` Service's decision before starting
 payment. The `promotion@1` release grants its claims-free `commitPromotion`
-contract in `system`. The sending User release registers
+contract in `actors.system.contracts`. The sending User release registers
 `applyPromotionCommitmentV1` in `contracts` so either outcome can continue checkout.
 
 ```ts

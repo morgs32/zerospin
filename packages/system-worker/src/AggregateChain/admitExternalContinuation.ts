@@ -63,6 +63,10 @@ export const admitExternalContinuation = Effect.fn(
   props: IAggregateContinuationHistory<E, R> & {
     submission: IAggregateExternalContinuation;
     admission: (version: number) => Effect.Effect<unknown, E, R>;
+    readSubmission: (
+      version: number,
+      position: IExternalOperationPosition,
+    ) => Effect.Effect<IAggregateExternalContinuation | null, E, R>;
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
   },
 ) {
@@ -127,12 +131,28 @@ export const admitExternalContinuation = Effect.fn(
     contract === undefined ||
     owner.contractVersions[command.commandName]?.[command.contractVersion]
       ?.agentResource !== undefined ||
-    ![contract.onSuccess, contract.onFailure].some(
-      branch =>
-        branch.commandName === command.commandName &&
-        branch.version === command.contractVersion,
-    )
+    owner.releases[pending.aggregateVersion]?.contracts[command.commandName] !==
+      command.contractVersion ||
+    contract[command.branch].commandName !== command.commandName ||
+    contract[command.branch].version !== command.contractVersion
   ) {
+    return yield* makeZerospinError(
+      'external-continuation-assignment-mismatch',
+    );
+  }
+  if ((command.payload === null) !== (submission.failure !== null)) {
+    return yield* makeZerospinError(
+      'aggregate-command-payload-failure-invalid',
+    );
+  }
+  // Both branches may invoke the same contract. Only the pinned release knows
+  // which branch and payload it froze after observing the provider outcome.
+  const frozen = yield* props.readSubmission(pending.aggregateVersion, {
+    parentCommandId: submission.parentCommandId,
+    operationIndex: submission.operationIndex,
+  });
+  if (!isEqual(frozen, submission)) {
+    if (readPending() === undefined) return yield* readPriorAdmission;
     return yield* makeZerospinError(
       'external-continuation-assignment-mismatch',
     );

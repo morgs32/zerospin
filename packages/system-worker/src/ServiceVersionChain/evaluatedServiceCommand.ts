@@ -1,10 +1,6 @@
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
-import {
-  RetainedServiceCommandSchema,
-  type IExternalOperationPosition,
-} from '@zerospin/core/contracts/CommandSchema';
+import { RetainedServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { EncodedOperationSchema } from '@zerospin/core/contracts/encodeAppliedOperation';
-import type { IServiceCommand } from '@zerospin/core/contracts/types';
 import { PublicFailureSchema } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
@@ -13,6 +9,11 @@ import * as Struct from 'effect/Struct';
 import * as Tuple from 'effect/Tuple';
 
 import { CommandOperationSchema } from '../commandOperations/commandOperation.js';
+import {
+  commandInput,
+  commandProvenanceShape,
+  encodeCommandProvenance,
+} from '../commandProvenance.js';
 import { PreparedExternalOperationSchema } from '../externalOperations/externalOperation.js';
 
 /** One authored order for model mutations, frozen commands and external descriptions. */
@@ -64,25 +65,12 @@ export type IEvaluatedServiceCommand =
 export const evaluatedServiceCommandShape = {
   serviceIndex: primitives.integer({ primaryKey: true }),
   id: primitives.text(),
-  parentCommandId: primitives.text({ nullable: true }),
-  operationIndex: primitives.integer({ nullable: true }),
+  ...commandProvenanceShape,
   commandName: primitives.text(),
   payload: primitives.text({ nullable: true }),
   contractVersion: primitives.integer(),
   serviceName: primitives.text(),
   serviceVersion: primitives.integer(),
-  kind: primitives.enum({ values: ['actor', 'agent', 'system'] }),
-  actorName: primitives.text({ nullable: true }),
-  actorVersion: primitives.integer({ nullable: true }),
-  claims: primitives.json({
-    schema: Schema.Record(Schema.String, Schema.Unknown),
-    nullable: true,
-  }),
-  agentName: primitives.text({ nullable: true }),
-  agentVersion: primitives.integer({ nullable: true }),
-  nodeId: primitives.text({ nullable: true }),
-  sessionName: primitives.text({ nullable: true }),
-  pushIndex: primitives.integer({ nullable: true }),
   payloadFailure: primitives.json({
     schema: PublicFailureSchema,
     nullable: true,
@@ -100,32 +88,13 @@ export type IServiceCommandCheckpoint = {
   dispositionChainHash: string;
 };
 
-/** Store each variant's provenance in scalar columns; non-applicable columns are SQL null. */
-export function encodeServiceCommandProvenance(
-  command: IServiceCommand & { externalOrigin?: IExternalOperationPosition },
-) {
-  return {
-    kind: command.kind,
-    parentCommandId: command.externalOrigin?.parentCommandId ?? null,
-    operationIndex: command.externalOrigin?.operationIndex ?? null,
-    actorName: command.kind === 'actor' ? command.actorName : null,
-    actorVersion: command.kind === 'actor' ? command.actorVersion : null,
-    claims: command.kind === 'actor' ? command.claims : null,
-    agentName: command.kind === 'agent' ? command.agentName : null,
-    agentVersion: command.kind === 'agent' ? command.agentVersion : null,
-    nodeId: command.kind === 'actor' ? command.nodeId : null,
-    sessionName: command.kind === 'actor' ? command.sessionName : null,
-    pushIndex: command.kind === 'system' ? null : command.pushIndex,
-  };
-}
-
 /** Encode the complete admitted input with its release-local evaluation. */
 export function encodeServiceEvaluatedCommandRow(
   command: IEvaluatedServiceCommand,
 ) {
   return {
     ...command,
-    ...encodeServiceCommandProvenance(command),
+    ...encodeCommandProvenance(command),
     payloadFailure: command.payloadFailure ?? null,
   };
 }
@@ -134,67 +103,9 @@ export function encodeServiceEvaluatedCommandRow(
 export function decodeServiceCommandRow(
   row: Readonly<Record<string, unknown>>,
 ) {
-  const {
-    actorName,
-    actorVersion,
-    claims,
-    agentName,
-    agentVersion,
-    nodeId,
-    sessionName,
-    pushIndex,
-    parentCommandId,
-    operationIndex,
-    ...common
-  } = row;
-  const inactive =
-    row.kind === 'actor'
-      ? { agentName, agentVersion, parentCommandId, operationIndex }
-      : row.kind === 'agent'
-        ? {
-            parentCommandId,
-            operationIndex,
-            actorName,
-            actorVersion,
-            claims,
-            nodeId,
-            sessionName,
-          }
-        : {
-            actorName,
-            actorVersion,
-            claims,
-            agentName,
-            agentVersion,
-            nodeId,
-            sessionName,
-            pushIndex,
-          };
-  const provenance =
-    row.kind === 'actor'
-      ? {
-          actorName,
-          actorVersion,
-          claims,
-          nodeId,
-          sessionName,
-          pushIndex,
-        }
-      : row.kind === 'agent'
-        ? { agentName, agentVersion, pushIndex }
-        : parentCommandId === null && operationIndex === null
-          ? {}
-          : { externalOrigin: { parentCommandId, operationIndex } };
-  return Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Null))(
-    inactive,
-  ).pipe(
-    Effect.flatMap(() =>
-      Schema.decodeUnknownEffect(Schema.toType(RetainedServiceCommandSchema))({
-        ...common,
-        ...provenance,
-      }),
-    ),
-  );
+  return Schema.decodeUnknownEffect(
+    Schema.toType(RetainedServiceCommandSchema),
+  )(commandInput(row), { onExcessProperty: 'error' });
 }
 
 /** Decode relational provenance before restoring the complete immutable evaluation. */

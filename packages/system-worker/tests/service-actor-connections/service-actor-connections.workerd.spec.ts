@@ -386,10 +386,13 @@ it('replays a Service command published between ready and resume before the firs
     result.success;
   expect(serviceIndex).toBe(0);
 
-  const admitted = await source.admitDirectSystemCommand({
+  const admitted = await source.admitDirectCommand({
     command: {
       ...release,
-      kind: 'system',
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
       commandName: 'createReservation',
       contractVersion: 1,
       payload: JSON.stringify({
@@ -435,6 +438,7 @@ it('replays a Service command published between ready and resume before the firs
       type: 'pushServiceCommand',
       command: {
         ...viewer,
+        claims: { ...claims, claims: { role: 'stale' } },
         kind: 'actor',
         pushIndex: 1,
         commandName: 'probeCapability',
@@ -453,6 +457,12 @@ it('replays a Service command published between ready and resume before the firs
       },
       pushIndex: 1,
     });
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { origin: 'session', claims },
+  });
 });
 
 const authenticatedActor = {
@@ -904,7 +914,7 @@ it.each([
   ['actorName', { actorName: 'authenticatedViewer' }],
   ['actorVersion', { actorVersion: 2 }],
   ['sessionName', { sessionName: 'other' }],
-  ['claims', { claims: { ...claims, claims: { role: 'editor' } } }],
+  ['identity', { claims: { ...claims, identity: { userId: 'two' } } }],
   ['commandName', { commandName: 'createReservation' }],
   ['contractVersion', { contractVersion: 2 }],
 ] as const)(

@@ -192,7 +192,7 @@ export const openHarnessAggregateSession = Effect.fn(
     const execution = yield* executor.execute({
       ...requested.command,
       ...owner,
-      kind: 'system',
+
       id: executor.assignCommandId(owner),
     });
     return execution.outcome;
@@ -292,6 +292,7 @@ export function executeAggregateSessionCommand<
       ...binding.actorCommandFields,
       id: binding.executor.assignCommandId(binding.actorCommandFields),
       kind: 'actor',
+      origin: 'session',
       commandName: contractName,
       contractVersion: contract.version,
       pushIndex: ++binding.pushIndex,

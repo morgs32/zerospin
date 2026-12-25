@@ -73,7 +73,8 @@ export function makeActorContractReadDb(props: {
   identity: Readonly<Record<string, unknown>>;
 }) {
   const { db, actor, identity } = props;
-  const exposedModels = actor.session?.exposedModels ?? {};
+  // Direct-only Actors bind their selected models without allocating a Session.
+  const exposedModels = actor.session?.exposedModels ?? actor.db.models;
   const dialect = new SQLiteDialect({ codecs: durableSQLiteCodecs });
   const physicalNames = new Set(
     Object.values(actor.db.config.definition.tables).map(table =>

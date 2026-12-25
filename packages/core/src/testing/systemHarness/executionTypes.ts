@@ -37,6 +37,7 @@ export type IHarnessOwnerStore = IHarnessStore &
 export type IHarnessWork =
   | {
       readonly kind: 'command';
+      readonly operationIndex: number;
       destinationId?: ICommand['id'];
       continuationId?: ICommand['id'];
       readonly command: IRecordedCommand;
@@ -53,7 +54,7 @@ export type IHarnessWork =
     }>;
 
 export type IQueuedHarnessWork =
-  | IHarnessWork
+  | (IHarnessWork & { sourceIndex: number })
   | {
       readonly kind: 'agent';
       readonly command: ICommandAdmissionInput<

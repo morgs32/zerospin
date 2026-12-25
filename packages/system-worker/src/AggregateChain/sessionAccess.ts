@@ -1,9 +1,11 @@
+import { SessionIdentityClaimsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
 import { isIdentitySession } from '@zerospin/core/identity/sameSessionIdentity';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
@@ -157,6 +159,9 @@ export const registerSessionNode = Effect.fn('registerSessionNode')(
       claims,
       sessionName,
     } = session;
+    if (!Schema.is(SessionIdentityClaimsSchema)(claims)) {
+      return yield* makeZerospinError('aggregate-node-registration-invalid');
+    }
     const chain = yield* (yield* AggregateChains).getRepo({
       key: { systemId, aggregateName, aggregateId },
     });

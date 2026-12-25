@@ -145,10 +145,13 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     payload: JSON.stringify(payload),
     serviceName: key.serviceName,
     serviceVersion: 1,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 1,
+    origin: 'system' as const,
   };
   const admitted = await Effect.runPromise(
-    readRpcEnvelope(await source.admitDirectSystemCommand({ command })),
+    readRpcEnvelope(await source.admitDirectCommand({ command })),
   );
   expect(
     (await source.executeCommandsThrough(admitted.serviceIndex)).result._tag,
@@ -183,7 +186,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     throw new Error('Pause original execution beyond the replay prefix');
   });
   const pendingPayload = { ...payload, reservationId: 'rsv_two', mode: 'noop' };
-  const pendingAdmission = await source.admitDirectSystemCommand({
+  const pendingAdmission = await source.admitDirectCommand({
     command: { ...command, payload: JSON.stringify(pendingPayload) },
   });
   const pending = await Effect.runPromise(readRpcEnvelope(pendingAdmission));
@@ -253,7 +256,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   ).toEqual([
     {
       commandId: admitted.id,
-      kind: 'system',
+      kind: 'actor',
       hasNestedCommand: false,
       payload,
     },
@@ -292,7 +295,7 @@ const actor = {
   kind: 'actor',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { userId: 'one', department: 'billing' },
+  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
   nodeId: 'node_original',
   sessionName: 'operator',
   pushIndex: 1,
@@ -307,7 +310,7 @@ const operatorKey = {
   ...serviceV2,
   actorName: actor.actorName,
   actorVersion: actor.actorVersion,
-  userId: actor.claims.userId,
+  userId: actor.claims.identity.userId,
 };
 
 async function openServiceReservations() {
@@ -349,10 +352,7 @@ async function observeOperator(nodeId: string, serviceVersion = 2) {
           serviceName: key.serviceName,
           serviceVersion,
           nodeId: null,
-          claims: {
-            identity: { userId: actor.claims.userId },
-            claims: { department: actor.claims.department },
-          },
+          claims: actor.claims,
           serviceSessionLock: lock,
         },
       }),
@@ -433,7 +433,12 @@ historical(
       readRpcEnvelope(await repo.awaitEvaluatedCommand({ serviceIndex: 2 })),
     );
     expect(winner.outcome.result._tag).toBe('Success');
-    assert(winner.kind === 'actor' && loser.kind === 'actor');
+    assert(
+      winner.kind === 'actor' &&
+        winner.origin === 'session' &&
+        loser.kind === 'actor' &&
+        loser.origin === 'session',
+    );
     const loserSlot = loser.nodeId === actor.nodeId ? 'slt_rsv_a' : 'slt_rsv_b';
     const conflict = {
       code: 'operation-unique-conflict',
@@ -636,13 +641,25 @@ const retained = {
   serviceName: 'reservations',
   serviceVersion: 1,
   serviceIndex: 1,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   payload: JSON.stringify({ reservationId: 'rsv_historical', expiresAt: 7 }),
   outcome: {
     result: { _tag: 'Success', success: null },
     finalizedAt: new Date(1_000),
   },
 } as const;
+
+const historicalInput = prepareServiceReplaySource(historicalReservationsV1, {
+  command: retained,
+  receivingContractVersion: 3,
+  finalizedAt: retained.outcome.finalizedAt,
+});
+if (historicalInput._tag === 'Failure') {
+  throw new Error(Cause.pretty(historicalInput.cause));
+}
 
 const historicalRepo = () =>
   env.SERVICE_VERSION_REPO.getByName(
@@ -660,6 +677,7 @@ historical(
         materializeCommandTx(db, {
           commitWithRecovery: repoAlarms.commitWithRecovery,
           row: retained,
+          preparedReplayInput: historicalInput.value,
           serviceRelease: historicalReservationsV2,
           key,
           mode: 'replay',
@@ -709,6 +727,7 @@ historical(
         materializeCommandTx(db, {
           ...replay,
           row: retained,
+          preparedReplayInput: historicalInput.value,
           retainedCommand: null,
         }).pipe(Effect.provideService(System, replaySystem)),
       );
@@ -765,7 +784,7 @@ historical.each([
     expected: [
       {
         commandId: retained.id,
-        kind: 'system',
+        kind: 'actor',
         hasNestedCommand: false,
         payload: { reservationId: 'rsv_historical', expiresAt: 12 },
       },
@@ -809,6 +828,7 @@ historical(
   async () => {
     const command = {
       ...retained,
+      actorVersion: 2,
       contractVersion: 3,
       serviceVersion: 2,
       outcome: null,
@@ -828,7 +848,7 @@ historical(
       expect(extensionInputs).toEqual([
         {
           commandId: command.id,
-          kind: 'system',
+          kind: 'actor',
           hasNestedCommand: false,
           payload: { reservationId: 'rsv_historical', expiresAt: 7 },
         },
@@ -903,7 +923,10 @@ historical.each([
   ['payload', { payload: '{' }, 'decode-command-payload-failed'],
 ] as const)('refuses an invalid replay source: %s', (_, change, code) => {
   const prepared = prepareServiceReplaySource(historicalReservationsV1, {
-    command: { ...retained, ...change },
+    command:
+      'nodeId' in change
+        ? { ...retained, ...change, origin: 'session' }
+        : { ...retained, ...change },
     receivingContractVersion: 3,
     finalizedAt: retained.outcome.finalizedAt,
   });

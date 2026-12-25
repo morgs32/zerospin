@@ -117,6 +117,7 @@ it.effect(
           Effect.runSync(
             appendAggregateCommand(tx, {
               kind: 'actor',
+              origin: 'session',
               aggregateId: key.aggregateId,
               aggregateName: key.aggregateName,
               aggregateVersion: key.aggregateVersion,

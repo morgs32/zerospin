@@ -54,7 +54,10 @@ const reservationCommand = {
   serviceName: 'reservations',
   serviceVersion: 1,
   contractVersion: 1,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
 } as const;
 
 function openService() {
@@ -145,7 +148,10 @@ testV1(
 
     const position = { serviceIndex: 1 };
     const command = {
-      ...reservationCommand,
+      commandName: reservationCommand.commandName,
+      contractVersion: reservationCommand.contractVersion,
+      serviceName: reservationCommand.serviceName,
+      serviceVersion: reservationCommand.serviceVersion,
       payload: JSON.stringify({ reservationId: 'rsv_one', expiresAt: 60_000 }),
     };
     const delivery = {
@@ -303,7 +309,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     ).toBe('Success');
     clock.mockRestore();
     expect((await catalog.initialize()).result._tag).toBe('Success');
-    const initial = await source.executeDirectSystemCommand({
+    const initial = await source.executeDirectCommand({
       command: { ...reservationCommand, payload: JSON.stringify(first) },
     });
     const originalResult = { _tag: 'Success', success: null };
@@ -443,7 +449,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       acknowledgedServiceIndex: 1,
     });
     // 4. Only relisting permits V2 to evaluate the suffix.
-    const second = await source.executeDirectSystemCommand({
+    const second = await source.executeDirectCommand({
       command: {
         ...reservationCommand,
         payload: JSON.stringify({ ...first, reservationId: 'rsv_branch_2' }),
@@ -561,10 +567,11 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       (await history.initializeBranchHistory(checkpoint)).result._tag,
     ).toBe('Success');
     expect((await history.getInputCheckpoint()).result).toEqual(tip);
-    const fresh = await source.executeDirectSystemCommand({
+    const fresh = await source.executeDirectCommand({
       command: {
         ...reservationCommand,
         serviceVersion: 2,
+        actorVersion: 2,
         contractVersion: 2,
         payload: JSON.stringify({ ...first, reservationId: 'rsv_branch_3' }),
       },
@@ -621,8 +628,9 @@ it('activates after the new branch imports its fixed startup prefix while later 
       serving === null ||
       !('servingDeploymentId' in serving) ||
       typeof serving.servingDeploymentId !== 'string'
-    )
+    ) {
       throw new Error('Missing serving deployment');
+    }
     const command = {
       ...reservationCommand,
       payload: JSON.stringify({
@@ -631,7 +639,7 @@ it('activates after the new branch imports its fixed startup prefix while later 
       }),
     };
     expect(
-      (await source.executeDirectSystemCommand({ command })).result,
+      (await source.executeDirectCommand({ command })).result,
     ).toMatchObject({ _tag: 'Success' });
     // 2. V1 stays live across both retry windows.
     await deploy({
@@ -687,7 +695,7 @@ it('activates after the new branch imports its fixed startup prefix while later 
           reservationId: 'rsv_later',
           expiresAt: 60_000,
         });
-        const later = await chain.executeDirectSystemCommand({
+        const later = await chain.executeDirectCommand({
           command: { ...command, payload },
         });
         expect(later.result._tag).toBe('Success');

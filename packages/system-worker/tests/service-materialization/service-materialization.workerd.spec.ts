@@ -51,7 +51,10 @@ const work = {
   contractVersion: 1,
   serviceName: 'reservations',
   serviceVersion: 1,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
 } as const;
 
 beforeEach(async () => {
@@ -106,7 +109,7 @@ it('rolls back a failed output insert and recovers the same command before and a
     expiresAt: 60_000,
     mode: 'success',
   };
-  const { result: admission } = await source.admitDirectSystemCommand({
+  const { result: admission } = await source.admitDirectCommand({
     command: { ...work, payload: JSON.stringify(payload) },
   });
   assert(admission._tag === 'Success');
@@ -213,7 +216,7 @@ it('retains noop and extension refusal without effects and restores both positio
   for (const mode of ['noop', 'rejectExtension']) {
     const payload = { reservationId: `rsv_${mode}`, expiresAt: 60_000, mode };
     const command = { ...work, payload: JSON.stringify(payload) };
-    const { result } = await source.admitDirectSystemCommand({ command });
+    const { result } = await source.admitDirectCommand({ command });
     assert(result._tag === 'Success');
     commands.push({ ...result.success, outcome: null });
   }

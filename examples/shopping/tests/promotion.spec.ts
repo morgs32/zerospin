@@ -27,7 +27,14 @@ import {
   userDb,
 } from './shopping.ts';
 
-const service = { ...promotion, kind: 'system', contractVersion: 1 } as const;
+const service = {
+  ...promotion,
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
+  contractVersion: 1,
+} as const;
 const hold = {
   id: 'prv_one',
   aggregateId: 'user_one',

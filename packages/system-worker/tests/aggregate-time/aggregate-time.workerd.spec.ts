@@ -177,7 +177,10 @@ const unsupported = {
   failure: { code: 'aggregate-contract-unsupported' },
 };
 const accountInput = {
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   aggregateName: 'account',
   aggregateVersion: 1,
   contractVersion: 1,
@@ -194,7 +197,7 @@ testSystem(
       aggregateId: 'acc_branch',
       commandName: 'reserveBatch',
     };
-    const first = await source.admitDirectSystemCommand({ command });
+    const first = await source.admitDirectCommand({ command });
     expect(first.result).toMatchObject({ success: { aggregateIndex: 1 } });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
@@ -241,7 +244,7 @@ testSystem(
       success: { aggregateVersion: 2, aggregateIndex: 1 },
     });
 
-    const second = await source.admitDirectSystemCommand({
+    const second = await source.admitDirectCommand({
       command: { ...command, commandName: 'observeTime' },
     });
     expect(second.result).toMatchObject({ success: { aggregateIndex: 2 } });
@@ -324,11 +327,12 @@ testSystem(
         (await nestedHistory.getEvaluatedCommandPage(request)).result,
       ).toEqual((await history.getEvaluatedCommandPage(request)).result);
     }
-    const fresh = await source.executeDirectSystemCommand({
+    const fresh = await source.executeDirectCommand({
       command: {
         ...command,
         commandName: 'observeTime',
         aggregateVersion: 2,
+        actorVersion: 2,
         contractVersion: 2,
       },
     });
@@ -484,6 +488,7 @@ testSystem(
               ...command,
               aggregateVersion: 2,
               contractVersion: 2,
+              actorVersion: 2,
             }),
           ),
         );
@@ -555,7 +560,10 @@ testV3(
           aggregateName: 'account',
           aggregateVersion: 3,
           aggregateIndex: 1,
-          kind: 'system',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 3,
+          origin: 'system',
           outcome: null,
         };
         const applied = await config.managedRuntime.runPromise(
@@ -613,9 +621,10 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
         aggregateId,
         aggregateVersion: from,
         commandName: 'createCounter',
+        actorVersion: accountReleases[from].actors.system.version,
         payload: JSON.stringify({ id: 'ctr_good', fail }),
       };
-      const { result: admission } = await source.admitDirectSystemCommand({
+      const { result: admission } = await source.admitDirectCommand({
         command,
       });
       if (admission._tag === 'Failure') expect.fail(JSON.stringify(admission));
@@ -670,7 +679,10 @@ testV6('decodes source JSON once during server materialization', async () => {
           aggregateName: 'account',
           aggregateVersion: 6,
           aggregateIndex: 1,
-          kind: 'system',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 6,
+          origin: 'system',
           outcome: null,
         },
         aggregateRelease: accountReleases[6],
@@ -700,7 +712,17 @@ testV2.each([
   [{ aggregateIndex: 1.5 }, 'aggregate-execution-gap', fresh],
   [{ aggregateIndex: 2 }, 'aggregate-execution-gap', fresh],
   [{ contractVersion: 0 }, 'aggregate-admitted-input-invalid', fresh],
-  [{ payload: null }, 'aggregate-command-payload-failure-missing', fresh],
+  [
+    {
+      kind: 'continuation',
+      origin: 'external',
+      branch: 'onSuccess',
+      externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
+      payload: null,
+    },
+    'aggregate-command-payload-failure-missing',
+    fresh,
+  ],
 ] as const)(
   'rejects Aggregate materialization with %j (%s)',
   async (changed, code, input) => {
@@ -1016,7 +1038,7 @@ testV2(
         acknowledged: false,
       });
     });
-    const second = await source.admitDirectSystemCommand({
+    const second = await source.admitDirectCommand({
       command: { ...command, commandName: 'observeTime' },
     });
     expect(second.result).toMatchObject({ success: { aggregateIndex: 2 } });

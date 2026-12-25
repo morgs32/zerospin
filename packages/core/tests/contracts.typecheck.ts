@@ -969,12 +969,12 @@ export function flatCommandVariantExamples(
   command: IAggregateCommand,
   serviceCommand: IServiceCommand,
 ) {
-  if (command.kind === 'actor') {
+  if (command.kind === 'actor' && command.origin === 'session') {
     assert<Equals<typeof command.nodeId, string>>();
     assert<Equals<typeof command.sessionName, string>>();
     assert<Equals<typeof command.pushIndex, number>>();
   }
-  if (serviceCommand.kind === 'system') {
+  if (serviceCommand.kind === 'actor' && serviceCommand.origin === 'system') {
     // @ts-expect-error A System command does not carry Actor claims.
     void serviceCommand.claims;
     // @ts-expect-error A System command does not have an originating Node submission.
@@ -989,16 +989,17 @@ export function flatCommandVariantExamples(
     aggregateName: 'account',
     aggregateVersion: 1,
     kind: 'actor' as const,
+    origin: 'session' as const,
     actorName: 'web',
     actorVersion: 1,
     claims: {},
   };
   // @ts-expect-error External requests produce ordinary continuations.
   'external' satisfies IAggregateCommand['kind'];
-  // @ts-expect-error Actor commands require the complete Node tuple.
+  // @ts-expect-error Session commands require the complete Node tuple.
   actorInput satisfies IAggregateCommand;
   const partial = { ...actorInput, nodeId: 'node_partial' };
-  // @ts-expect-error Actor commands cannot omit part of the Node tuple.
+  // @ts-expect-error Session commands cannot omit part of the Node tuple.
   partial satisfies typeof ActorCommandSchema.Type;
 }
 

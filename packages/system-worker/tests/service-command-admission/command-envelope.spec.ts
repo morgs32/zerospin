@@ -16,10 +16,15 @@ const principal = {
   kind: 'actor',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { userId: 'one' },
+  claims: {
+    identity: { userId: 'one' },
+    claims: { level: 3 },
+    expiresAt: 5000,
+  },
 };
 const actor = {
   ...principal,
+  origin: 'session',
   nodeId: 'node_shape',
   sessionName: 'operator',
   pushIndex: 1,
@@ -29,6 +34,33 @@ const agent = {
   agentName: 'expiry',
   agentVersion: 1,
   pushIndex: 1,
+};
+const system = {
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 2,
+  origin: 'system',
+};
+const recorded = {
+  ...system,
+  origin: 'recorded',
+  source: 'dispatcher',
+  sourceIndex: 3,
+  operationIndex: 0,
+};
+const continuation = {
+  kind: 'continuation',
+  origin: 'command',
+  branch: 'onSuccess',
+  sourceIndex: 1,
+  operationIndex: 0,
+  declaration: { commandName: 'reserve', operationKey: 'post' },
+};
+const external = {
+  kind: 'continuation',
+  origin: 'external',
+  branch: 'onFailure',
+  externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
 };
 const observation = {
   _tag: 'Success',
@@ -55,7 +87,15 @@ describe.each([
   const decode = Schema.decodeUnknownSync(Schema.toType(schema), {
     onExcessProperty: 'error',
   });
-  it.each([actor, agent, { kind: 'system' }])('round-trips $kind', variant => {
+  it.each([
+    actor,
+    agent,
+    system,
+    recorded,
+    continuation,
+    external,
+    { ...principal, origin: 'direct' },
+  ])('round-trips $kind $origin', variant => {
     const command = decode({ ...common, ...owner, ...variant });
     expect(
       Schema.decodeUnknownSync(schema)(Schema.encodeSync(schema)(command)),
@@ -64,6 +104,12 @@ describe.each([
 
   it.each([
     ['absent position', principal],
+    ['credentials', { ...actor, credentials: 'secret' }],
+    ['forged origin', { ...actor, origin: 'direct' }],
+    ['impersonated System', { ...actor, actorName: 'system' }],
+    ['asserted System facts', { ...system, claims: {} }],
+    ['missing Actor version', { ...system, actorVersion: undefined }],
+    ['invalid continuation branch', { ...external, branch: 'onRetry' }],
     [
       'null position',
       { ...principal, nodeId: null, sessionName: null, pushIndex: null },

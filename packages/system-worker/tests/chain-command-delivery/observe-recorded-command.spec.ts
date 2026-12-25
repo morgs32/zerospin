@@ -38,7 +38,7 @@ const delivery = {
       command: {
         serviceName: 'reservations',
         serviceVersion: 1,
-        kind: 'system',
+
         commandName: 'reserve',
         contractVersion: 1,
         payload: '{}',

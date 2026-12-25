@@ -1,7 +1,9 @@
 import { buildCommandContinuation } from '@zerospin/core/contracts/buildCommandContinuation';
 import {
+  ActorFactsSchema,
   AgentServiceSubmissionSchema,
-  DirectSystemServiceCommandSchema,
+  DirectServiceCommandSchema,
+  type RecordedServiceInputSchema,
   type ServiceNodePushSchema,
 } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
@@ -50,8 +52,8 @@ import {
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { isLocalRelease } from '../ownerOperations/bindReleaseRepoNamespace.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import type { IOriginalDeliveryWorker } from '../ownerOperations/ownerReleaseWorkerBindings.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
@@ -59,6 +61,7 @@ import {
   validateReleaseAdmission,
   type ServiceAdmissionInputSchema,
 } from '../ownerOperations/validateReleaseAdmission.js';
+import { readPublishedPush } from '../readPublishedPush.js';
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import type {
   IResourceBranchCursor,
@@ -93,7 +96,7 @@ import {
 
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
-import { admitDirectSystemServiceCommandTx } from './admitDirectSystemServiceCommandTx.js';
+import { admitDirectServiceCommandTx } from './admitDirectServiceCommandTx.js';
 import {
   admitExternalContinuation,
   type IServiceExternalContinuation,
@@ -113,7 +116,7 @@ import {
   type IServiceEnrollment,
 } from './enrollServiceReleases/enrollServiceReleases.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
-import { executeDirectSystemCommand } from './executeDirectSystemCommand/executeDirectSystemCommand.js';
+import { executeDirectCommand } from './executeDirectCommand/executeDirectCommand.js';
 import { inspectWork } from './inspectWork.js';
 import { onRepoStartup } from './onRepoStartup/onRepoStartup.js';
 import { prepareRecordedServiceDelivery } from './prepareRecordedServiceDelivery.js';
@@ -122,7 +125,10 @@ import { readReplayCommandsPage } from './readReplayCommandsPage.js';
 import { readServiceCommand } from './readServiceCommand.js';
 import { readServiceCommandOccurrence } from './readServiceCommandOccurrence.js';
 import { recordOriginalCommandOutcomeTx } from './recordOriginalCommandOutcomeTx.js';
-import { registerServiceNodeTx } from './registerServiceNodeTx.js';
+import {
+  registerServiceNodeTx,
+  type IServiceNodeRegistration,
+} from './registerServiceNodeTx.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 import { serviceChainMigratableDORepoConfig } from './serviceChainMigratableDORepoConfig.js';
 import type { IServiceCommandOccurrence } from './types.js';
@@ -719,7 +725,7 @@ export class ServiceChain
           Schema.Struct({
             commands: Schema.Array(Schema.Unknown),
           }),
-        )(props).pipe(
+        )(props, { onExcessProperty: 'error' }).pipe(
           mapParseError({
             code: 'service-admission-encode-failed',
             prefix: 'Invalid service admission',
@@ -735,20 +741,18 @@ export class ServiceChain
           admission: this.#releaseWork.admission,
           commitWithRecovery: this.repoAlarms.commitWithRecovery,
         });
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: getServiceVersionChain,
+        }),
+        Effect.scoped,
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
     );
   }
 
   /** Establish or verify the authenticated Node's producer binding. */
-  async registerNode(props: {
-    nodeId: string;
-    serviceVersion: number;
-    sessionName: string;
-    actorName: string;
-    actorVersion: number;
-    claims: Readonly<Record<string, unknown>>;
-    create: boolean;
-  }) {
+  async registerNode(props: IServiceNodeRegistration) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* Schema.decodeUnknownEffect(
@@ -758,16 +762,30 @@ export class ServiceChain
             sessionName: Schema.NonEmptyString,
             actorName: Schema.NonEmptyString,
             actorVersion: VersionSchema,
-            claims: Schema.Record(Schema.String, Schema.Unknown),
+            claims: ActorFactsSchema,
             create: Schema.Boolean,
+          }) satisfies Schema.Schema<IServiceNodeRegistration>,
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'service-node-registration-invalid',
+            prefix: 'Invalid Service Node registration',
           }),
-        )(props, { onExcessProperty: 'error' });
+        );
         return yield* registerServiceNodeTx(this.db, registration);
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 
-  #validateFreshCommand(command: typeof ServiceAdmissionInputSchema.Type) {
+  #validateFreshCommand(
+    command:
+      | typeof ServiceAdmissionInputSchema.Type
+      | (typeof RecordedServiceInputSchema.Type & {
+          origin: 'recorded';
+          source: string;
+          sourceIndex: number;
+          operationIndex: number;
+        }),
+  ) {
     if (command.serviceName !== this.key.serviceName) {
       return Effect.fail(makeZerospinError('service-command-scope-mismatch'));
     }
@@ -779,7 +797,7 @@ export class ServiceChain
   async admitFromAggregateChain(props: {
     source: typeof aggregateCommandProducer.schema.Type;
     position: IRecordedPosition;
-    command: typeof DirectSystemServiceCommandSchema.Type;
+    command: typeof RecordedServiceInputSchema.Type;
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -788,7 +806,13 @@ export class ServiceChain
           this.key,
           aggregateCommandProducer,
           props,
-          command => this.#validateFreshCommand(command),
+          (command, source, position) =>
+            this.#validateFreshCommand({
+              ...command,
+              origin: 'recorded',
+              source,
+              ...position,
+            }),
         );
         return yield* admitRecordedServiceCommand(
           this.db,
@@ -810,7 +834,7 @@ export class ServiceChain
   async admitFromServiceChain(props: {
     source: typeof serviceCommandProducer.schema.Type;
     position: IRecordedPosition;
-    command: typeof DirectSystemServiceCommandSchema.Type;
+    command: typeof RecordedServiceInputSchema.Type;
   }) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -819,7 +843,13 @@ export class ServiceChain
           this.key,
           serviceCommandProducer,
           props,
-          command => this.#validateFreshCommand(command),
+          (command, source, position) =>
+            this.#validateFreshCommand({
+              ...command,
+              origin: 'recorded',
+              source,
+              ...position,
+            }),
         );
         return yield* admitRecordedServiceCommand(
           this.db,
@@ -881,7 +911,10 @@ export class ServiceChain
   }
 
   async admitFromServiceAgentNode(
-    input: Omit<Parameters<typeof admitServiceAgentCommandTx>[1], 'key'>,
+    input: Omit<
+      Parameters<typeof admitServiceAgentCommandTx>[1],
+      'key' | 'published'
+    >,
   ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
@@ -934,11 +967,42 @@ export class ServiceChain
                 ),
               )
             : undefined;
+        const submission = { ...props, key: this.key };
+        const result = yield* admitServiceAgentCommandTx(
+          this.db,
+          submission,
+          registered,
+        ).pipe(
+          this.repoAlarms.commitWithRecovery,
+          Effect.catchTag('ReadPublishedAgentPush', () =>
+            Effect.succeed(undefined),
+          ),
+        );
+        if (result) return result;
+        // Compaction raced admission. Recheck the active installation under
+        // the transaction after retrieving the immutable published input.
+        const published = yield* readPublishedPush({
+          pushIndex: submission.pushIndex,
+          compactedThroughIndex:
+            this.db.select().from(this.schema.finalizedPosition).get()
+              ?.compactedThroughIndex ?? 0,
+          readPage: page => this.#readReplayPage(page),
+          matches: row =>
+            row.kind === 'agent' &&
+            row.agentName === command.agentName &&
+            row.agentVersion === command.agentVersion &&
+            row.pushIndex === submission.pushIndex,
+        });
         return yield* admitServiceAgentCommandTx(
           this.db,
-          { ...props, key: this.key },
+          { ...submission, published },
           registered,
-        ).pipe(this.repoAlarms.commitWithRecovery);
+        ).pipe(
+          this.repoAlarms.commitWithRecovery,
+          Effect.catchTag('ReadPublishedAgentPush', () =>
+            Effect.fail(makeZerospinError('node-admission-checkpoint-invalid')),
+          ),
+        );
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
     );
   }
@@ -1028,12 +1092,12 @@ export class ServiceChain
     );
   }
 
-  /** Arm recovery before appending the direct System command. */
-  async admitDirectSystemCommand(props: {
-    command: typeof DirectSystemServiceCommandSchema.Type;
+  /** Arm recovery before appending the direct Actor command. */
+  async admitDirectCommand(props: {
+    command: typeof DirectServiceCommandSchema.Type;
   }) {
     return runWorkerPromise(
-      this.#admitDirectSystemCommand(props.command).pipe(effect =>
+      this.#admitDirectCommand(props.command).pipe(effect =>
         makeWorkerRpcEnvelope(effect),
       ),
     );
@@ -1048,6 +1112,14 @@ export class ServiceChain
         key: this.key,
         submission,
         admission: this.#releaseWork.admission,
+        readSubmission: (serviceVersion, position) =>
+          getServiceVersionRepo({ key: { ...this.key, serviceVersion } }).pipe(
+            Effect.flatMap(repo =>
+              Effect.promise(() => repo.inspectInvocation(position)),
+            ),
+            Effect.flatMap(readRpcEnvelope),
+            Effect.map(({ invocation }) => invocation?.submission ?? null),
+          ),
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
         readPage: page => this.#readReplayPage(page),
       }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
@@ -1063,13 +1135,13 @@ export class ServiceChain
   }
 
   /** The administrative caller drives the admitted command and its external continuations. */
-  async executeDirectSystemCommand(props: {
-    command: typeof DirectSystemServiceCommandSchema.Type;
+  async executeDirectCommand(props: {
+    command: typeof DirectServiceCommandSchema.Type;
     callerLifetime?: ReadableStream<Uint8Array>;
   }) {
     return runWorkerPromise(
-      executeDirectSystemCommand({
-        admission: this.#admitDirectSystemCommand(props.command),
+      executeDirectCommand({
+        admission: this.#admitDirectCommand(props.command),
         callerLifetime: props.callerLifetime,
         db: this.db,
         key: this.key,
@@ -1079,20 +1151,18 @@ export class ServiceChain
     );
   }
 
-  #admitDirectSystemCommand(
-    input: typeof DirectSystemServiceCommandSchema.Type,
-  ) {
+  #admitDirectCommand(input: typeof DirectServiceCommandSchema.Type) {
     return Effect.gen({ self: this }, function* () {
       const command = yield* Schema.decodeUnknownEffect(
-        DirectSystemServiceCommandSchema,
+        DirectServiceCommandSchema,
       )(input, { onExcessProperty: 'error' }).pipe(
         mapParseError({
           code: 'system-command-input-invalid',
-          prefix: 'Invalid direct System input',
+          prefix: 'Invalid direct Actor input',
         }),
       );
       const registered = yield* this.#validateFreshCommand(command);
-      return yield* admitDirectSystemServiceCommandTx(
+      return yield* admitDirectServiceCommandTx(
         this.db,
         {
           command,

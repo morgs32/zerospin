@@ -43,16 +43,52 @@ export const ExternalOperationPositionSchema = Schema.Struct({
 export type IExternalOperationPosition =
   typeof ExternalOperationPositionSchema.Type;
 
-/** Actor submissions retain their authenticated identity and complete Node position. */
-export const ActorCommandSchema = Schema.Struct({
+const authenticatedName = Schema.NonEmptyString.check(
+  Schema.makeFilter(name => name !== 'system'),
+);
+const authenticatedActor = {
   ...commandFields,
   kind: Schema.Literal('actor'),
-  actorName: Schema.NonEmptyString,
+  actorName: authenticatedName,
   actorVersion: VersionSchema,
+};
+export const ActorCommandSchema = Schema.Struct({
+  ...authenticatedActor,
+  origin: Schema.Literal('session'),
   claims: Schema.Record(Schema.String, Schema.Unknown),
   nodeId: Schema.NonEmptyString,
   sessionName: Schema.NonEmptyString,
   pushIndex: positiveIndexSchema,
+});
+export const ActorFactsSchema = Schema.Struct({
+  identity: Schema.Record(Schema.String, Schema.Unknown),
+  claims: Schema.Record(Schema.String, Schema.Unknown),
+  expiresAt: Schema.optionalKey(Schema.Finite),
+});
+const DirectActorCommandSchema = Schema.Struct({
+  ...authenticatedActor,
+  origin: Schema.Literal('direct'),
+  claims: ActorFactsSchema,
+});
+const systemActor = {
+  ...commandFields,
+  kind: Schema.Literal('actor'),
+  actorName: Schema.Literal('system'),
+  actorVersion: VersionSchema,
+};
+const TrustedCommandSchema = Schema.Struct({
+  ...systemActor,
+  origin: Schema.Literal('system'),
+});
+const operationPosition = {
+  sourceIndex: positiveIndexSchema,
+  operationIndex: ExternalOperationPositionSchema.fields.operationIndex,
+};
+const RecordedDestinationSchema = Schema.Struct({
+  ...systemActor,
+  origin: Schema.Literal('recorded'),
+  source: Schema.NonEmptyString,
+  ...operationPosition,
 });
 export const AgentCommandSchema = Schema.Struct({
   ...commandFields,
@@ -61,140 +97,157 @@ export const AgentCommandSchema = Schema.Struct({
   agentVersion: VersionSchema,
   pushIndex: positiveIndexSchema,
 });
-export const SystemCommandSchema = Schema.Struct({
+export const continuationFields = {
+  kind: Schema.Literal('continuation'),
+  branch: Schema.Literals(['onSuccess', 'onFailure']),
+};
+export const OperationDeclarationSchema = Schema.Struct({
+  commandName: Schema.NonEmptyString,
+  extension: Schema.optionalKey(Schema.Literal(true)),
+  operationKey: Schema.NonEmptyString,
+});
+const CommandContinuationSchema = Schema.Struct({
   ...commandFields,
-  kind: Schema.Literal('system'),
+  ...continuationFields,
+  origin: Schema.Literal('command'),
+  declaration: OperationDeclarationSchema,
+  ...operationPosition,
 });
-export const ActorAggregateCommandSchema = Schema.Struct({
-  ...ActorCommandSchema.fields,
-  ...aggregateFields,
+const ExternalContinuationSchema = Schema.Struct({
+  ...commandFields,
+  ...continuationFields,
+  origin: Schema.Literal('external'),
+  externalOrigin: ExternalOperationPositionSchema,
 });
-export const AgentAggregateCommandSchema = Schema.Struct({
-  ...AgentCommandSchema.fields,
-  ...aggregateFields,
-});
-export const SystemAggregateCommandSchema = Schema.Struct({
-  ...SystemCommandSchema.fields,
-  ...aggregateFields,
-});
-export const UnknownAggregateCommandSchema = Schema.Union([
-  ActorAggregateCommandSchema,
-  AgentAggregateCommandSchema,
-  SystemAggregateCommandSchema,
-]) satisfies Schema.Codec<IAggregateCommand, any>;
 
-export const ActorServiceCommandSchema = Schema.Struct({
-  ...ActorCommandSchema.fields,
-  ...serviceFields,
-});
-export const AgentServiceCommandSchema = Schema.Struct({
-  ...AgentCommandSchema.fields,
-  ...serviceFields,
-});
-export const SystemServiceCommandSchema = Schema.Struct({
-  ...SystemCommandSchema.fields,
-  ...serviceFields,
-});
-export const UnknownServiceCommandSchema = Schema.Union([
-  ActorServiceCommandSchema,
-  AgentServiceCommandSchema,
-  SystemServiceCommandSchema,
-]) satisfies Schema.Codec<IServiceCommand, any>;
+/** The Chain assigns canonical IDs and stamps the origin from the admitting path. */
+export const CommandSchema = Schema.Union([
+  ActorCommandSchema,
+  DirectActorCommandSchema,
+  TrustedCommandSchema,
+  RecordedDestinationSchema,
+  AgentCommandSchema,
+  CommandContinuationSchema,
+  ExternalContinuationSchema,
+]);
+const encoded = { payload: Schema.String };
+const submitted = Struct.omit({ ...commandFields, ...encoded }, ['id']);
 
-/** Command payloads are decoded under their ordinary contract before evaluation. */
+export const UnknownAggregateCommandSchema = CommandSchema.mapMembers(
+  Tuple.map(Schema.fieldsAssign(aggregateFields)),
+) satisfies Schema.Codec<IAggregateCommand, any>;
 export const DecodedAggregateCommandSchema = UnknownAggregateCommandSchema;
-export const DecodedServiceCommandSchema = UnknownServiceCommandSchema;
-
+export const EncodedAggregateCommandSchema =
+  UnknownAggregateCommandSchema.mapMembers(
+    Tuple.map(Schema.fieldsAssign(encoded)),
+  ) satisfies Schema.Codec<IEncodedCommand<IAggregateCommand>, any>;
 export const EncodedActorAggregateCommandSchema = Schema.Struct({
-  ...ActorAggregateCommandSchema.fields,
-  payload: Schema.String,
+  ...Struct.omit(ActorCommandSchema.fields, ['origin']),
+  ...aggregateFields,
+  ...encoded,
 });
 export const EncodedAgentAggregateCommandSchema = Schema.Struct({
-  ...AgentAggregateCommandSchema.fields,
-  payload: Schema.String,
+  ...AgentCommandSchema.fields,
+  ...aggregateFields,
+  ...encoded,
 });
 export const AgentAggregateSubmissionSchema = Schema.Struct(
   Struct.omit(EncodedAgentAggregateCommandSchema.fields, ['id', 'pushIndex']),
 );
-export const EncodedSystemAggregateCommandSchema = Schema.Struct({
-  ...SystemAggregateCommandSchema.fields,
-  payload: Schema.String,
+export const DirectSystemAggregateCommandSchema = Schema.Struct({
+  ...Struct.omit(TrustedCommandSchema.fields, ['id']),
+  ...aggregateFields,
+  ...encoded,
 });
-export const EncodedAggregateCommandSchema = Schema.Union([
-  EncodedActorAggregateCommandSchema,
-  EncodedAgentAggregateCommandSchema,
-  EncodedSystemAggregateCommandSchema,
-]) satisfies Schema.Codec<IEncodedCommand<IAggregateCommand>, any>;
-
-/** Retained System children can lack a payload when their mapper failed. */
-export const RetainedSystemAggregateCommandSchema = Schema.Union([
+export const DirectAggregateCommandSchema = Schema.Union([
+  DirectSystemAggregateCommandSchema,
   Schema.Struct({
-    ...EncodedSystemAggregateCommandSchema.fields,
-    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
+    ...Struct.omit(DirectActorCommandSchema.fields, ['id']),
+    ...aggregateFields,
+    ...encoded,
+  }),
+]);
+export const RecordedAggregateInputSchema = Schema.Struct({
+  ...submitted,
+  ...aggregateFields,
+});
+export const RecordedAggregateAdmissionSchema = Schema.Struct({
+  ...Struct.omit(RecordedDestinationSchema.fields, ['id']),
+  ...aggregateFields,
+  ...encoded,
+});
+/** Only a failed continuation mapper may leave the retained payload absent. */
+export const RetainedAggregateCommandSchema = Schema.Union([
+  ...EncodedAggregateCommandSchema.members,
+  Schema.Struct({
+    ...CommandContinuationSchema.fields,
+    ...aggregateFields,
+    payload: Schema.Null,
   }),
   Schema.Struct({
-    ...EncodedSystemAggregateCommandSchema.fields,
-    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
+    ...ExternalContinuationSchema.fields,
+    ...aggregateFields,
     payload: Schema.Null,
   }),
 ]);
-/** Source replay adaptation requires an admitted command with an encoded payload. */
-export const AdmittedEncodedAggregateCommandSchema = Schema.Union([
-  EncodedActorAggregateCommandSchema,
-  EncodedAgentAggregateCommandSchema,
-  RetainedSystemAggregateCommandSchema.members[0],
-]);
-export const RetainedAggregateCommandSchema = Schema.Union([
-  EncodedActorAggregateCommandSchema,
-  EncodedAgentAggregateCommandSchema,
-  ...RetainedSystemAggregateCommandSchema.members,
-]);
 
+export const UnknownServiceCommandSchema = CommandSchema.mapMembers(
+  Tuple.map(Schema.fieldsAssign(serviceFields)),
+) satisfies Schema.Codec<IServiceCommand, any>;
+export const DecodedServiceCommandSchema = UnknownServiceCommandSchema;
+export const EncodedServiceCommandSchema =
+  UnknownServiceCommandSchema.mapMembers(
+    Tuple.map(Schema.fieldsAssign(encoded)),
+  ) satisfies Schema.Codec<IEncodedCommand<IServiceCommand>, any>;
 export const EncodedActorServiceCommandSchema = Schema.Struct({
-  ...ActorServiceCommandSchema.fields,
-  payload: Schema.String,
+  ...Struct.omit(ActorCommandSchema.fields, ['origin']),
+  ...serviceFields,
+  ...encoded,
 });
 export const EncodedAgentServiceCommandSchema = Schema.Struct({
-  ...AgentServiceCommandSchema.fields,
-  payload: Schema.String,
+  ...AgentCommandSchema.fields,
+  ...serviceFields,
+  ...encoded,
 });
 export const AgentServiceSubmissionSchema = Schema.Struct(
   Struct.omit(EncodedAgentServiceCommandSchema.fields, ['id', 'pushIndex']),
 );
-export const EncodedSystemServiceCommandSchema = Schema.Struct({
-  ...SystemServiceCommandSchema.fields,
-  payload: Schema.String,
+export const DirectSystemServiceCommandSchema = Schema.Struct({
+  ...Struct.omit(TrustedCommandSchema.fields, ['id']),
+  ...serviceFields,
+  ...encoded,
 });
-export const EncodedServiceCommandSchema = Schema.Union([
-  EncodedActorServiceCommandSchema,
-  EncodedAgentServiceCommandSchema,
-  EncodedSystemServiceCommandSchema,
-]) satisfies Schema.Codec<IEncodedCommand<IServiceCommand>, any>;
-
-/** Retained System children can lack a payload when their mapper failed. */
-export const RetainedSystemServiceCommandSchema = Schema.Union([
+export const DirectServiceCommandSchema = Schema.Union([
+  DirectSystemServiceCommandSchema,
   Schema.Struct({
-    ...EncodedSystemServiceCommandSchema.fields,
-    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
+    ...Struct.omit(DirectActorCommandSchema.fields, ['id']),
+    ...serviceFields,
+    ...encoded,
+  }),
+]);
+export const RecordedServiceInputSchema = Schema.Struct({
+  ...submitted,
+  ...serviceFields,
+});
+export const RecordedServiceAdmissionSchema = Schema.Struct({
+  ...Struct.omit(RecordedDestinationSchema.fields, ['id']),
+  ...serviceFields,
+  ...encoded,
+});
+/** Only a failed continuation mapper may leave the retained payload absent. */
+export const RetainedServiceCommandSchema = Schema.Union([
+  ...EncodedServiceCommandSchema.members,
+  Schema.Struct({
+    ...CommandContinuationSchema.fields,
+    ...serviceFields,
+    payload: Schema.Null,
   }),
   Schema.Struct({
-    ...EncodedSystemServiceCommandSchema.fields,
-    externalOrigin: Schema.optionalKey(ExternalOperationPositionSchema),
+    ...ExternalContinuationSchema.fields,
+    ...serviceFields,
     payload: Schema.Null,
   }),
 ]);
-/** Source replay adaptation requires an admitted command with an encoded payload. */
-export const AdmittedEncodedServiceCommandSchema = Schema.Union([
-  EncodedActorServiceCommandSchema,
-  EncodedAgentServiceCommandSchema,
-  RetainedSystemServiceCommandSchema.members[0],
-]);
-export const RetainedServiceCommandSchema = Schema.Union([
-  EncodedActorServiceCommandSchema,
-  EncodedAgentServiceCommandSchema,
-  ...RetainedSystemServiceCommandSchema.members,
-]);
-
 /** Session drafts precede Node allocation and are not submitted Actor commands. */
 export const EncodedAggregateSessionSubmissionSchema = Schema.Struct({
   ...Struct.omit(EncodedActorAggregateCommandSchema.fields, [
@@ -210,7 +263,8 @@ export const EncodedAggregateSessionSubmissionSchema = Schema.Struct({
 
 /** Service session commands before the Node assigns identity and position. */
 export const ServiceSessionSubmissionSchema = Schema.Struct(
-  Struct.omit(ActorServiceCommandSchema.fields, [
+  Struct.omit({ ...ActorCommandSchema.fields, ...serviceFields }, [
+    'origin',
     'id',
     'nodeId',
     'pushIndex',
@@ -245,17 +299,10 @@ export const AggregateChainedCommandSchema =
     ),
   );
 
-/** Fresh direct System invocations are allocated only inside the admitting Chain. */
+/** Nodes supply producer coordinates. Only the Chain can label the admitted origin. */
 export const AggregateNodePushSchema = Schema.Struct(
   Struct.omit(EncodedActorAggregateCommandSchema.fields, ['id']),
 );
 export const ServiceNodePushSchema = Schema.Struct(
   Struct.omit(EncodedActorServiceCommandSchema.fields, ['id']),
-);
-
-export const DirectSystemAggregateCommandSchema = Schema.Struct(
-  Struct.omit(EncodedSystemAggregateCommandSchema.fields, ['id']),
-);
-export const DirectSystemServiceCommandSchema = Schema.Struct(
-  Struct.omit(EncodedSystemServiceCommandSchema.fields, ['id']),
 );

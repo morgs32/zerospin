@@ -1,0 +1,84 @@
+import {
+  OperationDeclarationSchema,
+  type CommandSchema,
+} from '@zerospin/core/contracts/CommandSchema';
+import { primitives } from '@zerospin/shapes';
+import * as Schema from 'effect/Schema';
+import { pickBy } from 'es-toolkit';
+
+/** Root Chains and VersionChains retain the same authority and source evidence. */
+export const commandProvenanceShape = {
+  kind: primitives.enum({ values: ['actor', 'agent', 'continuation'] }),
+  origin: primitives.text({ nullable: true }),
+  actorName: primitives.text({ nullable: true }),
+  actorVersion: primitives.integer({ nullable: true }),
+  claims: primitives.json({
+    schema: Schema.Record(Schema.String, Schema.Unknown),
+    nullable: true,
+  }),
+  agentName: primitives.text({ nullable: true }),
+  agentVersion: primitives.integer({ nullable: true }),
+  nodeId: primitives.text({ nullable: true }),
+  sessionName: primitives.text({ nullable: true }),
+  pushIndex: primitives.integer({ nullable: true }),
+  source: primitives.text({ nullable: true }),
+  sourceIndex: primitives.integer({ nullable: true }),
+  operationIndex: primitives.integer({ nullable: true }),
+  parentCommandId: primitives.text({ nullable: true }),
+  branch: primitives.text({ nullable: true }),
+  declaration: primitives.json({
+    schema: OperationDeclarationSchema,
+    nullable: true,
+  }),
+};
+
+export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
+  const external =
+    'externalOrigin' in command ? command.externalOrigin : undefined;
+  return {
+    kind: command.kind,
+    origin: 'origin' in command ? command.origin : null,
+    actorName: command.kind === 'actor' ? command.actorName : null,
+    actorVersion: command.kind === 'actor' ? command.actorVersion : null,
+    claims: 'claims' in command ? command.claims : null,
+    agentName: command.kind === 'agent' ? command.agentName : null,
+    agentVersion: command.kind === 'agent' ? command.agentVersion : null,
+    nodeId: 'nodeId' in command ? command.nodeId : null,
+    sessionName: 'sessionName' in command ? command.sessionName : null,
+    pushIndex: 'pushIndex' in command ? command.pushIndex : null,
+    source: 'source' in command ? command.source : null,
+    sourceIndex: 'sourceIndex' in command ? command.sourceIndex : null,
+    operationIndex:
+      'operationIndex' in command
+        ? command.operationIndex
+        : (external?.operationIndex ?? null),
+    parentCommandId: external?.parentCommandId ?? null,
+    branch: command.kind === 'continuation' ? command.branch : null,
+    declaration: 'declaration' in command ? command.declaration : null,
+  };
+}
+
+/** Keep every populated column so strict decoding rejects contradictory provenance. */
+export function commandInput(row: Readonly<Record<string, unknown>>) {
+  const {
+    parentCommandId,
+    operationIndex,
+    payload,
+    outcome: _outcome,
+    operations: _operations,
+    dispositionChainHash: _hash,
+    payloadFailure: _failure,
+    aggregateIndex: _aggregateIndex,
+    serviceIndex: _serviceIndex,
+    ...fields
+  } = row;
+  return {
+    ...pickBy(fields, value => value !== null),
+    payload,
+    ...(parentCommandId !== null
+      ? { externalOrigin: { parentCommandId, operationIndex } }
+      : operationIndex !== null
+        ? { operationIndex }
+        : {}),
+  };
+}

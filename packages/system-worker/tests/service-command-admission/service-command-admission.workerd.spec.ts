@@ -23,7 +23,6 @@ import {
   validateNativeServiceAdmission,
 } from '../../src/ownerOperations/validateReleaseAdmission.ts';
 import { admitRecordedServiceCommand } from '../../src/ServiceChain/admitRecordedServiceCommand.ts';
-import { compactServiceHistory } from '../../src/ServiceChain/compactServiceHistory.ts';
 import type { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 
 import { accountV2 } from './accountV2.ts';
@@ -43,7 +42,7 @@ const binding = {
   sessionName: 'operator',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { userId: 'one', department: 'billing' },
+  claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
 };
 const operator = { ...binding, kind: 'actor' as const };
 const payload = {
@@ -85,6 +84,145 @@ describe('ServiceChain admission', () => {
       'Success',
     );
     expect((await catalog.initialize()).result._tag).toBe('Success');
+  });
+
+  it.each([
+    ['stale grant', { actorVersion: 9 }, 'command-admission-grant-invalid'],
+    [
+      'expired facts',
+      { claims: { ...binding.claims, expiresAt: 1 } },
+      'session-access-expired',
+    ],
+    [
+      'credentials',
+      { claims: { ...binding.claims, credentials: 'forbidden' } },
+      'system-command-input-invalid',
+    ],
+    [
+      'Node coordinates',
+      { nodeId: binding.nodeId },
+      'system-command-input-invalid',
+    ],
+  ] as const)(
+    'declines direct Service commands with %s without appending',
+    async (_, change, code) => {
+      const chain = reservations();
+      const before = await runInDurableObject(chain, readAdmission);
+      const refused = await chain.admitDirectCommand({
+        command: {
+          ...work,
+          kind: 'actor',
+          origin: 'direct',
+          actorName: 'operator',
+          actorVersion: 1,
+          claims: binding.claims,
+          ...change,
+        },
+      });
+      expect(refused.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
+      expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+    },
+  );
+
+  it('retains direct Service Actor facts without allocating a producer', async () => {
+    const chain = reservations();
+    const command = {
+      ...work,
+      kind: 'actor',
+      origin: 'direct',
+      actorName: 'operator',
+      actorVersion: 1,
+      claims: binding.claims,
+    } as const;
+    const { result } = await chain.admitDirectCommand({ command });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    expect(
+      (await chain.getServiceCommand({ serviceIndex: 1 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { ...command, id: result.success.id, serviceIndex: 1 },
+    });
+    expect((await runInDurableObject(chain, readAdmission)).producers).toEqual(
+      [],
+    );
+  });
+
+  it.each(['session', 'direct'] as const)(
+    'checks the protected Service author before %s admission',
+    async origin => {
+      const chain = env.SERVICE_CHAIN.getByName(
+        `sc_${getInstanceSystemId()}/audit`,
+      );
+      const actor = {
+        actorName: 'author',
+        actorVersion: 1,
+        serviceVersion: 1,
+        claims: { identity: { userId: 'one' }, claims: {} },
+      };
+      const node = { nodeId: 'node_author', sessionName: 'author' };
+      if (origin === 'session') {
+        expect(
+          (await chain.registerNode({ ...actor, ...node, create: true })).result
+            ._tag,
+        ).toBe('Success');
+      }
+      const before = await runInDurableObject(chain, readAdmission);
+      for (const [payload, code] of [
+        ['{}', 'decode-command-payload-failed'],
+        ['{"authorId":"other"}', 'command-payload-identity-mismatch'],
+        ['{"authorId":"one"}', null],
+      ] as const) {
+        const command = {
+          ...actor,
+          kind: 'actor',
+          serviceName: 'audit',
+          commandName: 'recordAuthor',
+          contractVersion: 1,
+          payload,
+        } as const;
+        const reply =
+          origin === 'session'
+            ? await chain.admitFromServiceNode({
+                commands: [{ ...command, ...node, pushIndex: 1 }],
+              })
+            : await chain.admitDirectCommand({
+                command: { ...command, origin },
+              });
+        if (code !== null) {
+          expect(reply.result).toMatchObject({
+            _tag: 'Failure',
+            failure: { code },
+          });
+          expect(await runInDurableObject(chain, readAdmission)).toEqual(
+            before,
+          );
+        } else {
+          expect(reply.result._tag).toBe('Success');
+          expect(
+            (await chain.getServiceCommand({ serviceIndex: 1 })).result,
+          ).toMatchObject({ success: { ...command, origin, serviceIndex: 1 } });
+        }
+      }
+    },
+  );
+
+  it('rejects credentials before writing a Node registration', async () => {
+    const chain = reservations();
+    const before = await runInDurableObject(chain, readAdmission);
+    const claims = { ...binding.claims, credentials: 'forbidden' };
+    const reply = await chain.registerNode({
+      ...binding,
+      claims,
+      create: true,
+    });
+    expect(reply.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-node-registration-invalid' },
+    });
+    expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
   });
 
   it('requires local Node registration before the first push', async () => {
@@ -140,8 +278,7 @@ describe('ServiceChain admission', () => {
     ['session', { sessionName: 'other' }],
     ['Actor name', { actorName: 'other' }],
     ['Actor version', { actorVersion: 2 }],
-    ['user', { claims: { ...binding.claims, userId: 'two' } }],
-    ['department', { claims: { ...binding.claims, department: 'other' } }],
+    ['user', { claims: { ...binding.claims, identity: { userId: 'two' } } }],
   ] as const)(
     'requires the registered %s on lookup, retry and fresh push',
     async (_, changed) => {
@@ -173,7 +310,7 @@ describe('ServiceChain admission', () => {
   const invalid = 'service-admission-encode-failed';
   const invalidClaims = 'service-command-claims-invalid';
   const invalidPayload = 'decode-command-payload-failed';
-  const unknown = 'admission-contract-not-found';
+  const invalidGrant = 'command-admission-grant-invalid';
   const observation = {
     commandName: 'recordReservationObservation',
     payload: JSON.stringify({
@@ -187,7 +324,11 @@ describe('ServiceChain admission', () => {
     ['missing Node', { nodeId: null }, invalid],
     ['missing session', { sessionName: null }, invalid],
     ['missing position', { pushIndex: null }, invalid],
-    ['System with Actor fields', { kind: 'system' }, invalid],
+    [
+      'System with Actor fields',
+      { kind: 'actor', actorName: 'system', actorVersion: 1, origin: 'system' },
+      invalid,
+    ],
     [
       'forged external outcome',
       {
@@ -201,10 +342,14 @@ describe('ServiceChain admission', () => {
       },
       invalid,
     ],
-    ['unknown Actor', { actorName: 'other' }, unknown],
-    ['wrong Actor version', { actorVersion: 2 }, unknown],
-    ['wrong contract version', { contractVersion: 2 }, unknown],
-    ['unknown contract', { commandName: 'other' }, unknown],
+    ['unknown Actor', { actorName: 'other' }, invalidGrant],
+    ['wrong Actor version', { actorVersion: 2 }, invalidGrant],
+    ['wrong contract version', { contractVersion: 2 }, invalidGrant],
+    [
+      'unknown contract',
+      { commandName: 'other' },
+      'command-admission-contract-unavailable',
+    ],
     ['missing claim', { claims: { userId: 'one' } }, invalidClaims],
     [
       'extra claim',
@@ -215,7 +360,7 @@ describe('ServiceChain admission', () => {
     [
       'external contract',
       { commandName: 'recordReservationWork' },
-      'public-async-command-forbidden',
+      invalidGrant,
     ],
     ['invalid JSON', { payload: '{' }, invalidPayload],
     ['incomplete payload', { payload: '{}' }, invalidPayload],
@@ -305,52 +450,87 @@ describe('ServiceChain admission', () => {
     expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
   });
 
-  it('preserves independent producer positions and retry ids after pruning', async () => {
-    await runInDurableObject(reservations(), async chain => {
-      const { db, schema } = chain;
-      const first = { ...work, ...operator, pushIndex: 1 };
-      const second = { ...first, pushIndex: 2 };
-      const other = { ...first, nodeId: 'node_two' };
-      const commands = [first, second, other];
-      const { result } = await chain.admitFromServiceNode({ commands });
-      if (result._tag === 'Failure') expect.fail(result.failure.message);
-      const admitted = result.success;
-      const before = readAdmission(chain);
-      expect(before.commands).toMatchObject(
-        commands.map(({ kind, actorName, nodeId, pushIndex }, index) => ({
-          kind,
-          actorName,
-          nodeId,
-          pushIndex,
-          serviceIndex: index + 1,
-        })),
-      );
-      const ids = before.commands.map(row => row.id);
-      expect(new Set(ids).size).toBe(3);
-      expect(admitted).toEqual(ids.map(id => ({ _tag: 'Admitted', id })));
+  it('rejects changed input at a covered position without advancing the producer', async () => {
+    const chain = reservations();
+    const submitted = { ...work, ...operator, pushIndex: 1 };
+    const first = await chain.admitFromServiceNode({ commands: [submitted] });
+    expect(first.result._tag).toBe('Success');
+    const before = await runInDurableObject(chain, readAdmission);
+    const retry = await chain.admitFromServiceNode({
+      commands: [{ ...submitted, payload: work.payload + ' ' }],
+    });
+    expect(retry.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'node-admission-conflict' },
+    });
+    expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+  });
 
-      db.transaction(tx => {
-        tx.update(schema.finalizedPosition).set({ lastIndex: 3 }).run();
-        tx.update(schema.replaySubscribers)
-          .set({ acknowledgedServiceIndex: 3 })
-          .run();
-        compactServiceHistory(tx);
-      });
-      expect(
-        db.select().from(schema.finalizedPosition).get()?.compactedThroughIndex,
-      ).toBe(3);
-      const retry = [
-        { ...first, payload: 'invalid fresh payload' },
-        second,
-        other,
-      ];
-      expect(
-        (await chain.admitFromServiceNode({ commands: retry })).result,
-      ).toEqual({
-        _tag: 'Success',
-        success: [{ _tag: 'AlreadyAdmitted' }, admitted[1], admitted[2]],
-      });
-      expect(readAdmission(chain)).toEqual({ ...before, commands: [] });
+  it('preserves independent producer positions and retry ids after pruning', async () => {
+    const chain = reservations();
+    const first = { ...work, ...operator, pushIndex: 1 };
+    const second = { ...first, pushIndex: 2 };
+    const other = { ...first, nodeId: 'node_two' };
+    const commands = [first, second, other];
+    const { result } = await chain.admitFromServiceNode({ commands });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    const admitted = result.success;
+    const before = await runInDurableObject(chain, readAdmission);
+    expect(before.commands).toMatchObject(
+      commands.map(({ kind, actorName, nodeId, pushIndex }, index) => ({
+        kind,
+        actorName,
+        nodeId,
+        pushIndex,
+        serviceIndex: index + 1,
+      })),
+    );
+    const ids = before.commands.map(row => row.id);
+    expect(new Set(ids).size).toBe(3);
+    expect(admitted).toEqual(ids.map(id => ({ _tag: 'Admitted', id })));
+
+    expect((await chain.executeCommandsThrough(3)).result._tag).toBe('Success');
+    await expect
+      .poll(async () => {
+        await chain.onAlarm();
+        return runInDurableObject(
+          chain,
+          ({ db, schema }) =>
+            db.select().from(schema.finalizedPosition).get()
+              ?.compactedThroughIndex,
+        );
+      })
+      .toBe(3);
+    const renewed = {
+      ...second,
+      claims: { ...binding.claims, claims: { department: 'other' } },
+    };
+    expect(
+      (await chain.admitFromServiceNode({ commands: [first, renewed, other] }))
+        .result,
+    ).toEqual({
+      _tag: 'Success',
+      success: [{ _tag: 'AlreadyAdmitted' }, admitted[1], admitted[2]],
+    });
+    expect(
+      (await chain.getServiceCommand({ serviceIndex: 2 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { ...second, origin: 'session', id: ids[1], serviceIndex: 2 },
+    });
+    expect(
+      (
+        await chain.admitFromServiceNode({
+          commands: [{ ...first, payload: 'invalid fresh payload' }],
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'node-admission-conflict' },
+    });
+    expect(await runInDurableObject(chain, readAdmission)).toEqual({
+      ...before,
+      commands: [],
     });
   });
 
@@ -460,7 +640,7 @@ describe('ServiceChain admission', () => {
     'rejects a changed recorded %s before reassigning a position',
     async (_, changed) => {
       const chain = reservations();
-      const command = { ...work, kind: 'system' as const };
+      const command = work;
       const delivery = {
         source: { systemId: getInstanceSystemId(), serviceName: 'origin' },
         position: { sourceIndex: 1, operationIndex: 0 },
@@ -507,7 +687,7 @@ describe('ServiceChain admission', () => {
           ...change.source,
         },
         position: { sourceIndex: 1, operationIndex: 0 },
-        command: { ...work, kind: 'system' as const, ...change.command },
+        command: { ...work, ...change.command },
       };
       expect(
         (await chain.admitFromServiceChain(delivery)).result,
@@ -526,7 +706,7 @@ describe('ServiceChain admission', () => {
       const delivery = {
         key,
         source,
-        command: { ...work, kind: 'system' as const },
+        command: work,
         commitWithRecovery: repoAlarms.commitWithRecovery,
       };
       const { managedRuntime } = config;
@@ -591,7 +771,10 @@ describe('admission against a release with omitted contract versions', () => {
     services: { history: { releases: { 2: historyV2 } } },
   });
   const original = {
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    origin: 'system' as const,
+    actorVersion: 2,
     commandName: 'recordValue',
     contractVersion: 1,
     payload: '{"value":7}',

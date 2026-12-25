@@ -6,7 +6,7 @@ import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { eq } from 'drizzle-orm';
 
-import { encodeAggregateCommandProvenance } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import { encodeCommandProvenance } from '../commandProvenance.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 
@@ -52,7 +52,7 @@ export const appendAggregateCommand = makeFn('appendAggregateCommand')(
     } = admittedCommand;
     const row = yield* aggregateChainDbConfig.tables.commands.encodeRow({
       ...stored,
-      ...encodeAggregateCommandProvenance(admittedCommand),
+      ...encodeCommandProvenance(admittedCommand),
       outcome: null,
       payloadFailure,
     });

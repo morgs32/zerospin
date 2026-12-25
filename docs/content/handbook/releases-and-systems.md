@@ -20,7 +20,7 @@ continue to validate values because portable schemas cannot capture arbitrary
 executable predicates.
 
 An Aggregate or Service release assembles its `contracts` inventory from
-Actor grants and its `contracts`, `system` and `external` maps. Repeated uses
+Actor grants and its `contracts` and `external` maps. Repeated uses
 of the same canonical declaration coalesce. Conflicting objects or versions
 under one name fail validation. Each fresh command requires a grant for its
 exact version on the addressed release. Replay can decode and adapt historical
@@ -49,7 +49,7 @@ Cloudflare deployment identities remain separate.
 A frontend session selects the same canonical ordinary contract exposed by its
 backend Actor. The owner derives that contract's inventory entry from the Actor
 grant. To allow an administrative or recorded command to invoke the same
-contract, grant its claims-free version in `system`. Register external
+contract, grant its claims-free version in `actors.system.contracts`. Register external
 implementations under `external`. For a [scheduled command](#register-agents),
 register an Agent-only contract in `contracts` and grant it through a schedule.
 Emitting an operation grants no authority to invoke its destination.
@@ -193,8 +193,10 @@ in a release does not grant its System or Actor entry point.
 `modelVersions`, `contractVersions`, `actorVersions` and `agentVersions`, keyed
 by declaration name and exact version. Both owner families retain every registered
 release in `releases`. Release `models`, `contracts` and `actors` bind numeric
-versions from those registries. The `system` and `external` maps grant exact
-command versions. The compiler derives each Agent installation's owner and
+versions from those registries. For a System command, the Chain reads
+`release.actors.system` and looks up the exact contract version in
+`owner.actorVersions.system[version].contracts`. The `release.external` map
+pins external contracts. The compiler derives each Agent installation's owner and
 Agent versions from the single release in the owner's `agents` map.
 Each entry in `agentVersions` includes `ownerReleaseVersion` and the
 `commandSchedules` that grant specific contract versions. Each schedule

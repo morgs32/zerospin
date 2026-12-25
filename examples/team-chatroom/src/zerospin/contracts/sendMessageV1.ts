@@ -50,14 +50,13 @@ export const sendMessageV1 = makeContract({
     payload,
     claims,
     aggregateId,
-    kind,
     db,
     failures,
     operations,
   }) {
     const { messageId, body, attachments } = payload;
     const senderUserId =
-      kind === 'system'
+      claims === null
         ? payload.senderUserId
         : Schema.is(Schema.Struct({ userId: Schema.String }))(claims?.identity)
           ? claims.identity.userId

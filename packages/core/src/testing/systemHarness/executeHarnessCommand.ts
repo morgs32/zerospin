@@ -63,7 +63,7 @@ export const resolveHarnessPrincipal = Effect.fn(
       code: 'system-harness-command-forbidden',
       message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
     });
-  if (command.kind === 'actor') {
+  if (command.kind === 'actor' && command.origin === 'session') {
     const actor = store.release.actors[command.actorName];
     if (
       actor === undefined ||
@@ -90,15 +90,18 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* makeZerospinError('aggregate-command-scope-mismatch');
     }
-    if (actor.kind === 'aggregate') {
-      yield* validateIdentityPayload({
-        actor,
-        contract,
-        claims,
-        payload: command.payload,
-      });
+    yield* validateIdentityPayload({
+      actor,
+      contract,
+      claims,
+      payload: command.payload,
+      requireBindings: actor.kind === 'aggregate',
+    });
+    const { identity } = claims;
+    if (!Schema.is(Schema.Record(Schema.String, Schema.Unknown))(identity)) {
+      return yield* makeZerospinError('command-claims-unsupported');
     }
-    return { actor, claims, contract };
+    return { actor, claims, contract, identity };
   }
   if (command.kind === 'agent') {
     const agent =
@@ -119,19 +122,21 @@ export const resolveHarnessPrincipal = Effect.fn(
     ) {
       return yield* forbidden();
     }
-  } else if (command.kind === 'system') {
+  } else if (command.kind === 'actor') {
+    const actor = store.release.actors.system;
     if (
-      (store.release.actors.system?.contracts[command.commandName] !==
-        contract &&
-        !framework) ||
+      command.actorName !== 'system' ||
+      actor?.version !== command.actorVersion ||
+      actor.contracts[command.commandName] !== contract ||
       !isClaimsFreeOrdinaryContract(contract)
     ) {
       return yield* forbidden();
     }
-  } else {
+    return { actor, claims: undefined, contract, identity: {} };
+  } else if (!framework || !isClaimsFreeOrdinaryContract(contract)) {
     return yield* forbidden();
   }
-  return { actor: undefined, claims: undefined, contract };
+  return { actor: undefined, claims: undefined, contract, identity: {} };
 });
 
 type IHarnessPrincipal = Effect.Success<
@@ -168,24 +173,12 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
       claims,
     });
     const db =
-      actor === undefined ||
-      !actor.claimsSchema ||
-      !actor.session ||
-      claims === undefined
+      actor === undefined
         ? makeContractReadDb({ db: tx, models: store.release.models })
         : makeActorContractReadDb({
             db: tx,
             actor,
-            identity: {
-              ...(actor.kind === 'aggregate' &&
-              actor.authentication?.identity &&
-              Schema.is(Schema.Record(Schema.String, Schema.String))(
-                claims.projection,
-              )
-                ? claims.projection
-                : { userId: claims.userId }),
-              aggregateId: store.aggregateId,
-            },
+            identity: { ...principal.identity, aggregateId: store.aggregateId },
           });
     const evaluated = yield* evaluatePreparedContract(invocation, db);
     return {
@@ -227,15 +220,12 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
       claims,
     });
     const db =
-      actor === undefined ||
-      !actor.claimsSchema ||
-      !actor.session ||
-      claims === undefined
+      actor === undefined
         ? makeContractReadDb({ db: tx, models: store.release.models })
         : makeActorContractReadDb({
             db: tx,
             actor,
-            identity: { userId: claims.userId },
+            identity: principal.identity,
           });
     const evaluated = yield* evaluatePreparedContract(invocation, db);
     return {
@@ -316,7 +306,7 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
       store,
       command,
       operations,
-      extension: true,
+      extensionOffset: evaluated.operations.length,
     });
     for (const { operation } of extensionOutput.modelOperations) {
       yield* applyOperationTx({ tx, operation, appliedAt });

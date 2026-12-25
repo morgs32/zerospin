@@ -24,10 +24,8 @@ import type { IAggregateExternalOperation } from './aggregateExternalOperation.t
 import type { ICommandOperation } from './commandOperation.ts';
 import type { ICommandOutcome } from './CommandOutcomeSchema.ts';
 import type {
-  ActorCommandSchema,
-  AgentCommandSchema,
+  CommandSchema,
   ServiceSessionSubmissionSchema,
-  SystemCommandSchema,
 } from './CommandSchema.ts';
 import type { ContractSpecSchema } from './ContractSpecSchema.ts';
 import type { ICreateOperation } from './createOperation.ts';
@@ -182,7 +180,7 @@ export type IEncodedAppliedOperation = Readonly<{
   previousUpdatedAt: Date | null;
   inverseOperation: string;
 }>;
-export type IContractKind = 'actor' | 'agent' | 'system';
+export type IContractKind = (typeof CommandSchema.Type)['kind'];
 type IContractOwnerScope<OWNER_SCOPE> = OWNER_SCOPE extends {
   aggregateId?: never;
 }
@@ -497,7 +495,7 @@ export type IEncodedCommand<
     ? string
     : COMMAND[KEY];
 };
-/** Preserve Actor, Agent and System provenance before the receiving Chain assigns an ID. */
+/** Preserve command authority and provenance before the receiving Chain assigns an ID. */
 export type ICommandAdmissionInput<COMMAND> = {
   [FIELD in keyof COMMAND as Exclude<FIELD, 'id'>]: COMMAND[FIELD];
 };
@@ -521,11 +519,7 @@ export type IAggregateCommand<
     aggregateName: AGGREGATE_NAME;
     aggregateVersion: number;
   }> &
-  (
-    | typeof ActorCommandSchema.Type
-    | typeof AgentCommandSchema.Type
-    | typeof SystemCommandSchema.Type
-  );
+  typeof CommandSchema.Type;
 export type IServiceCommand<
   COMMAND extends ICommand = ICommand,
   SERVICE_NAME extends string = string,
@@ -534,11 +528,7 @@ export type IServiceCommand<
     serviceName: SERVICE_NAME;
     serviceVersion: number;
   }> &
-  (
-    | typeof ActorCommandSchema.Type
-    | typeof AgentCommandSchema.Type
-    | typeof SystemCommandSchema.Type
-  );
+  typeof CommandSchema.Type;
 export type IDecodedAggregateCommand = IAggregateCommand;
 export type IAggregateEvaluationCommand =
   | IDecodedAggregateCommand

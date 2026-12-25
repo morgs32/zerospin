@@ -26,7 +26,7 @@ export const observeCodec = makeContract({
     if (
       codecCounts.encodes !== 0 ||
       codecCounts.decodes !== 1 ||
-      kind !== 'system' ||
+      kind !== 'actor' ||
       payload.content !== 'value!'
     ) {
       return yield* Effect.die(

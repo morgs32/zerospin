@@ -14,10 +14,10 @@ import type { IAnyContracts } from '../contracts/types.ts';
 import { compileIdentityBindings } from '../declaration/validateActorContracts.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import {
+  actorIdentityClaims,
   aggregateIdentityClaims,
   assertInheritedActorClaims,
   selectionFields,
-  serviceIdentityClaims,
 } from '../identity/actorClaimsSchema.ts';
 import { AuthenticationPolicySchema } from '../identity/AuthenticationPolicySchema.ts';
 import { isModel } from '../models/make/makeModel.ts';
@@ -157,7 +157,7 @@ export function constructServiceActor(
     decoded,
     previous,
     address: {},
-    makeClaims: serviceIdentityClaims,
+    makeClaims: actorIdentityClaims,
   });
 }
 
@@ -167,7 +167,7 @@ function captureActor(props: {
   decoded: typeof AggregateProps.Type | typeof ServiceProps.Type;
   previous: IAnyAggregateActorRelease | IAnyServiceActorRelease | undefined;
   address: Readonly<Record<string, typeof Schema.String>>;
-  makeClaims: typeof aggregateIdentityClaims | typeof serviceIdentityClaims;
+  makeClaims: typeof aggregateIdentityClaims | typeof actorIdentityClaims;
 }) {
   const { actor, decoded, previous, address, makeClaims } = props;
   const { name, contracts, deprecated } = actor;

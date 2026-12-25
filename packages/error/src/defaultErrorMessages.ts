@@ -273,6 +273,10 @@ export const defaultErrorMessages = new Map<string, string>([
     'The command outbox position cannot advance beyond the safe integer range.',
   ],
   [
+    'command-payload-identity-mismatch',
+    'The command payload does not match the verified Actor identity.',
+  ],
+  [
     'contract-aggregate-id-required',
     'Aggregate contract evaluation requires a nonempty aggregate ID.',
   ],

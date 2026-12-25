@@ -22,7 +22,7 @@ import {
   primitives,
 } from '@zerospin/shapes';
 import {
-  admitDirectSystemAggregateCommandTx,
+  admitDirectAggregateCommandTx,
   aggregateChainDbConfig,
   aggregateVersionArchiveDbConfig,
   aggregateVersionRepoDbConfig,
@@ -634,8 +634,9 @@ export function createNativeSystem(system: ISystem) {
       payload: unknown;
     }) {
       // 1 — An unresolved predecessor must block admission of another command.
-      const contract = release!.actors.system?.contracts[props.commandName];
-      if (contract === undefined) {
+      const actor = release!.actors.system;
+      const contract = actor?.contracts[props.commandName];
+      if (!actor || contract === undefined) {
         throw new Error('Command is not granted to the System');
       }
       const value = openAggregate(props.aggregateId);
@@ -648,11 +649,14 @@ export function createNativeSystem(system: ISystem) {
 
       // 2 — Once admission commits a later initialization can finish execution.
       const admittedCommand = run(
-        admitDirectSystemAggregateCommandTx(value.chain.db, {
+        admitDirectAggregateCommandTx(value.chain.db, {
           key,
           systemSpec,
           command: {
-            kind: 'system',
+            kind: 'actor',
+            origin: 'system',
+            actorName: 'system',
+            actorVersion: actor.version,
             aggregateName,
             aggregateId: props.aggregateId,
             aggregateVersion,

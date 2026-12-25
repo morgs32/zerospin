@@ -52,6 +52,8 @@ const captureAdmission = Effect.fn('captureRecordedAdmission')(function* (
         Schema.is(ZerospinErrorJsonSchema)(error) &&
         [
           'recorded-command-position-stale',
+          'command-admission-grant-invalid',
+          'command-admission-contract-unavailable',
           'aggregate-chain-command-invalid',
           'aggregate-command-owner-mismatch',
           'aggregate-recorded-command-conflict',

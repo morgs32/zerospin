@@ -48,7 +48,7 @@ export const resolveServiceExecution = makeFn(
       return yield* makeZerospinError('service-contract-unsupported');
     }
     const actorClaims = preparedReplayInput.actorClaims ?? undefined;
-    if ((command.kind === 'actor') !== (actorClaims !== undefined)) {
+    if ('claims' in command !== (actorClaims !== undefined)) {
       return yield* makeZerospinError('service-replay-prepared-input-invalid');
     }
     if (executionContract === undefined) {

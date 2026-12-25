@@ -88,7 +88,7 @@ const createProduct = Effect.fn('createProduct')(function* () {
 });
 ```
 
-Names and payloads infer only from `release.system`. The method validates and
+Names and payloads come from `release.actors.system.contracts`. The method validates and
 encodes immutable ID-less input when the operation is constructed. Each Effect execution, including an authored retry after an ambiguous timeout, admits a new command and awaits that invocation's outcome. An Actor grant does not confer System execution. A seed module exports one named `seeds`
 program of type `ISeedProgram`; it owns sequential execution and must fail on a
 business Failure before submitting the next command.

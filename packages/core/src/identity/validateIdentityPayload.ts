@@ -3,7 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
+import type { IAnyActorRelease } from '../actor/types.ts';
 import type { IContractRelease } from '../contracts/types.ts';
 
 import { IdentityBindingsSchema } from './IdentityBindingsSchema.ts';
@@ -14,7 +14,8 @@ const RecordSchema = Schema.Record(Schema.String, Schema.Unknown);
 /** Verify the submitted values against the release's grant without rewriting the input. */
 export const validateIdentityPayload = Effect.fn('validateIdentityPayload')(
   function* (props: {
-    actor: IAnyAggregateActorRelease;
+    actor: Pick<IAnyActorRelease<'aggregate' | 'service'>, 'identityBindings'>;
+    requireBindings?: boolean;
     contract: IContractRelease;
     claims: Readonly<Record<string, unknown>>;
     payload: unknown;
@@ -27,8 +28,9 @@ export const validateIdentityPayload = Effect.fn('validateIdentityPayload')(
     if (
       !grant ||
       grant.contractVersion !== contract.version ||
-      !Schema.is(IdentityBindingsSchema)(identityBindings) ||
-      !isEqual(identityBindings[contract.commandName], grant)
+      ((props.requireBindings ?? true) &&
+        (!Schema.is(IdentityBindingsSchema)(identityBindings) ||
+          !isEqual(identityBindings[contract.commandName], grant)))
     ) {
       return yield* makeZerospinError('command-admission-grant-invalid');
     }
@@ -46,7 +48,9 @@ export const validateIdentityPayload = Effect.fn('validateIdentityPayload')(
       })
     ) {
       return yield* makeZerospinError(
-        'aggregate-session-command-identity-mismatch',
+        props.requireBindings === false
+          ? 'command-payload-identity-mismatch'
+          : 'aggregate-session-command-identity-mismatch',
       );
     }
   },

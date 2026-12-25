@@ -227,10 +227,10 @@ In synchronous tab/server evaluation, suspension is refused and the owning savep
 Acquire a typed `ISystemApi` and call
 `api.executeServiceCommand(serviceRelease, { contractName, payload })` or
 `api.executeSystemAggregateCommand(aggregateRelease, { aggregateId, contractName, payload })`.
-Names and payloads infer from the selected release’s readonly `system` map.
+Names and payloads infer from the selected release’s `actors.system.contracts`.
 Actor grants alone confer no administrative authority. Agent-only contracts
 are ineligible. The facade derives
-owner/contract coordinates and `kind: 'system'`, validates the payload and freezes
+owner and contract coordinates, `kind: 'actor'`, `actorName: 'system'`, the granted Actor version and `origin: 'system'`. It validates the payload and freezes
 ID-less input when the call constructs its Effect. Each execution allocates a new
 command inside AggregateChain or ServiceChain, including a retry after an ambiguous
 timeout. Canonical IDs are opaque and must not be parsed.

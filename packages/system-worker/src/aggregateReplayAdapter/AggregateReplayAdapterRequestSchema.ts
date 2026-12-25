@@ -1,4 +1,4 @@
-import { SystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import * as Schema from 'effect/Schema';
 
@@ -10,7 +10,7 @@ export const AggregateReplayAdapterRequestSchema = Schema.Struct({
     Schema.isInt(),
     Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
   ),
-  commandId: SystemAggregateCommandSchema.fields.id,
+  commandId: ActorCommandSchema.fields.id,
   receivingAggregateVersion: VersionSchema,
 });
 

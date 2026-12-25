@@ -16,8 +16,8 @@ import type {
   IServiceContracts,
 } from '../contracts/types.ts';
 import type {
+  actorIdentityClaims,
   aggregateIdentityClaims,
-  serviceIdentityClaims,
 } from '../identity/actorClaimsSchema.ts';
 import type { IIdentityBindings } from '../identity/IdentityBindingsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
@@ -110,7 +110,7 @@ export type IActorRelease<
       >;
       readonly claimsSchema: K extends 'aggregate'
         ? ReturnType<typeof aggregateIdentityClaims<IDENTITY, EXTRA>>
-        : ReturnType<typeof serviceIdentityClaims<IDENTITY, EXTRA>>;
+        : ReturnType<typeof actorIdentityClaims<IDENTITY, EXTRA>>;
       readonly identityBindings: IIdentityBindings;
       readonly authorize: IAuthorization<
         K,

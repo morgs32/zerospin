@@ -160,24 +160,34 @@ const viewerRequest = {
   sessionName: 'reader',
   aggregateSessionLock: viewerLock,
 };
-const viewerClaims = { aggregateId: 'acc_admitted', userId: 'reader/../space' };
+const viewerClaims = {
+  aggregateId: 'acc_admitted',
+  identity: { userId: 'reader/../space' },
+  claims: {},
+  projection: {},
+  identityBindings: {},
+};
 const viewerApi = () =>
   new AggregateApi({ systemName: system.name, ...viewerAddress });
 const viewerIdentity = {
   aggregateId: viewerClaims.aggregateId,
-  credentials: { userId: viewerClaims.userId },
+  credentials: { userId: viewerClaims.identity.userId },
 };
 const viewerKey = () => ({
   systemId: getInstanceSystemId(),
   ...viewerAddress,
-  ...viewerClaims,
+  aggregateId: viewerClaims.aggregateId,
+  userId: 'shared',
 });
 const operator = system.services.reservations.releases[1].actors.operator;
 const operatorAddress = {
   actorName: operator.name,
   actorVersion: operator.version,
 };
-const operatorClaims = { userId: 'service reader', department: 'finance' };
+const operatorClaims = {
+  identity: { userId: 'service reader' },
+  claims: { department: 'finance' },
+};
 const operatorLock = makeServiceSessionLock({
   identity: operator.authentication.identity,
   kind: 'service',
@@ -273,7 +283,10 @@ describeSystem?.('Organization access to Mailbox', () => {
   const member = { mailboxId: 'mailbox', userId: 'carol' };
   const access = {
     ...organizationKey,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 1,
+    origin: 'system' as const,
     commandName: 'setAccess',
     contractVersion: 1,
   };
@@ -313,6 +326,13 @@ describeSystem?.('Organization access to Mailbox', () => {
       contracts: web.contracts,
     }),
   };
+  const requestV2 = {
+    ...request,
+    aggregateSessionLock: {
+      ...request.aggregateSessionLock,
+      aggregateVersion: 2,
+    },
+  };
   const subject = {
     userId: member.userId,
     aggregateId: mailboxKey.aggregateId,
@@ -330,7 +350,10 @@ describeSystem?.('Organization access to Mailbox', () => {
     });
   const append = {
     ...mailboxKey,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 1,
+    origin: 'system' as const,
     commandName: 'append',
     contractVersion: 1,
   };
@@ -349,7 +372,10 @@ describeSystem?.('Organization access to Mailbox', () => {
   const initialize = {
     command: {
       ...mailboxKey,
-      kind: 'system' as const,
+      kind: 'actor' as const,
+      actorName: 'system' as const,
+      actorVersion: 1,
+      origin: 'system' as const,
       commandName: 'initialize',
       contractVersion: 1,
       payload: JSON.stringify({ organizationId: organizationKey.aggregateId }),
@@ -376,9 +402,9 @@ describeSystem?.('Organization access to Mailbox', () => {
     }
   }
   it('denies an outsider without disclosing a snapshot or issuing a ticket', async () => {
-    const grantReply = await organization.executeDirectSystemCommand(grant);
+    const grantReply = await organization.executeDirectCommand(grant);
     expect(grantReply.result).toMatchObject(allowed);
-    const initialized = await mailbox.executeDirectSystemCommand(initialize);
+    const initialized = await mailbox.executeDirectCommand(initialize);
     expect(initialized.result).toMatchObject(allowed);
     const api = mailboxApi(1);
     const outsider = await api.authenticate({
@@ -395,9 +421,9 @@ describeSystem?.('Organization access to Mailbox', () => {
   });
 
   it('binds the Node before its first push and refuses replay before enrollment', async () => {
-    const grantReply = await organization.executeDirectSystemCommand(grant);
+    const grantReply = await organization.executeDirectCommand(grant);
     expect(grantReply.result).toMatchObject(allowed);
-    const initialized = await mailbox.executeDirectSystemCommand(initialize);
+    const initialized = await mailbox.executeDirectCommand(initialize);
     expect(initialized.result).toMatchObject(allowed);
 
     await pauseDelivery();
@@ -405,7 +431,7 @@ describeSystem?.('Organization access to Mailbox', () => {
     const identity = await mailboxApi(1).authenticate(authentication);
     const session = await identity.openSession(request);
     const next = await mailboxApi(2).authenticate(authentication);
-    const other = await next.openSession(request);
+    const other = await next.openSession(requestV2);
     expect((await other.createWebSocketTicket(ticketRequest)).result._tag).toBe(
       'Success',
     );
@@ -457,9 +483,9 @@ describeSystem?.('Organization access to Mailbox', () => {
   });
 
   it('withholds a waiting Mailbox batch from live and lagging sockets, then replays after regrant', async () => {
-    const grantReply = await organization.executeDirectSystemCommand(grant);
+    const grantReply = await organization.executeDirectCommand(grant);
     expect(grantReply.result).toMatchObject(allowed);
-    const initialized = await mailbox.executeDirectSystemCommand(initialize);
+    const initialized = await mailbox.executeDirectCommand(initialize);
     expect(initialized.result).toMatchObject(allowed);
 
     await pauseDelivery();
@@ -515,14 +541,13 @@ describeSystem?.('Organization access to Mailbox', () => {
       });
     });
 
-    const backlog = await mailbox.executeDirectSystemCommand(earlier);
+    const backlog = await mailbox.executeDirectCommand(earlier);
     expect(backlog.result).toMatchObject(allowed);
     // Wait inside the owning Durable Object so workerd keeps each I/O context local.
     await runInDurableObject(organization, () => batchFixed.promise);
     // The protected replay must catch up through the revocation.
     expect(
-      (await organization.executeDirectSystemCommand({ command: removal }))
-        .result,
+      (await organization.executeDirectCommand({ command: removal })).result,
     ).toMatchObject(allowed);
     expect(
       (await provider.readReleaseApi('canAccessMailbox', member)).result,
@@ -560,8 +585,7 @@ describeSystem?.('Organization access to Mailbox', () => {
       payload: JSON.stringify({ ...member, allowed: true }),
     };
     expect(
-      (await organization.executeDirectSystemCommand({ command: restored }))
-        .result,
+      (await organization.executeDirectCommand({ command: restored })).result,
     ).toMatchObject(allowed);
 
     expect(
@@ -604,9 +628,9 @@ describeSystem?.('Organization access to Mailbox', () => {
   ])(
     'retries admitted work in order after an Organization outage with access $access',
     async ({ revoked, result, messages }) => {
-      const grantReply = await organization.executeDirectSystemCommand(grant);
+      const grantReply = await organization.executeDirectCommand(grant);
       expect(grantReply.result).toMatchObject(allowed);
-      const initialized = await mailbox.executeDirectSystemCommand(initialize);
+      const initialized = await mailbox.executeDirectCommand(initialize);
       expect(initialized.result).toMatchObject(allowed);
 
       await pauseDelivery();
@@ -619,14 +643,22 @@ describeSystem?.('Organization access to Mailbox', () => {
         )
         .toMatchObject({ success: { aggregateIndex: 1 } });
       const consumer = await mailboxRepo();
-      const previous = await mailbox.executeDirectSystemCommand(earlier);
+      const previous = await mailbox.executeDirectCommand(earlier);
       expect(previous.result).toMatchObject(allowed);
 
       const command = {
-        ...append,
+        commandName: append.commandName,
+        contractVersion: append.contractVersion,
+        aggregateId: subject.aggregateId,
         ...webAddress,
         kind: 'actor' as const,
-        claims: subject,
+        claims: {
+          aggregateId: subject.aggregateId,
+          identity: { userId: subject.userId },
+          identityBindings: request.aggregateSessionLock.identityBindings,
+          claims: {},
+          projection: {},
+        },
         sessionName: 'reader',
         nodeId: firstNode,
         pushIndex: 1,
@@ -655,7 +687,7 @@ describeSystem?.('Organization access to Mailbox', () => {
       ).toMatchObject({ failure: { code: 'node-admission-conflict' } });
       expect(
         (
-          await mailbox.admitDirectSystemCommand({
+          await mailbox.admitDirectCommand({
             command: { ...append, payload: JSON.stringify({ value: 'next' }) },
           })
         ).result._tag,
@@ -677,7 +709,7 @@ describeSystem?.('Organization access to Mailbox', () => {
         (await session.getSnapshot(snapshot(firstNode))).result,
       ).toMatchObject(unavailable);
       const next = await mailboxApi(2).authenticate(authentication);
-      const blocked = await next.openSession(request);
+      const blocked = await next.openSession(requestV2);
       expect(
         (await blocked.createWebSocketTicket(ticketRequest)).result,
       ).toMatchObject(unavailable);
@@ -707,7 +739,7 @@ describeSystem?.('Organization access to Mailbox', () => {
       outage.mockRestore();
       if (revoked) {
         expect(
-          (await organization.executeDirectSystemCommand({ command: removal }))
+          (await organization.executeDirectCommand({ command: removal }))
             .result,
         ).toMatchObject(allowed);
       }
@@ -922,7 +954,10 @@ describeSystem?.('Native typed SystemApi', () => {
       type: 'service',
       command: {
         ...release,
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
         commandName: 'reserve',
         contractVersion: 1,
         payload: '{}',
@@ -1171,9 +1206,12 @@ describeSystem?.('Native typed SystemApi', () => {
     const aggregateId = 'acc_schedule';
     const chain = aggregateChain(aggregateId, agentAccount.name);
     const before = await aggregateProgress(chain);
-    const denied = await chain.admitDirectSystemCommand({
+    const denied = await chain.admitDirectCommand({
       command: {
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
         aggregateId,
         aggregateName: agentAccount.name,
         aggregateVersion: 1,
@@ -1345,13 +1383,16 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = serviceChain();
     const before = await serviceProgress(chain);
-    const { result } = await chain.admitDirectSystemCommand({
+    const { result } = await chain.admitDirectCommand({
       command: {
         ...reservations,
         commandName: 'createReservation',
         contractVersion: 1,
         payload: '{}',
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
       },
     });
     expect(result).toMatchObject({
@@ -1376,7 +1417,10 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = aggregateChain('acc_restart');
     const command = {
-      kind: 'system' as const,
+      kind: 'actor' as const,
+      actorName: 'system' as const,
+      actorVersion: 1,
+      origin: 'system' as const,
       contractVersion: 1,
       ...account,
       aggregateId: 'acc_restart',
@@ -1384,7 +1428,7 @@ describeSystem?.('Native typed SystemApi', () => {
       payload: JSON.stringify({ reservationId: 'arv_expired' }),
     };
     const first = await Effect.runPromise(
-      readRpcEnvelope(await chain.admitDirectSystemCommand({ command })),
+      readRpcEnvelope(await chain.admitDirectCommand({ command })),
     );
     expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
     await expect
@@ -1411,7 +1455,7 @@ describeSystem?.('Native typed SystemApi', () => {
     });
     expect(await aggregateProgress(chain)).toEqual(before);
     const second = await Effect.runPromise(
-      readRpcEnvelope(await chain.admitDirectSystemCommand({ command })),
+      readRpcEnvelope(await chain.admitDirectCommand({ command })),
     );
     expect(second.id > first.id).toBe(true);
     expect(await aggregateProgress(chain)).toMatchObject({
@@ -1422,7 +1466,10 @@ describeSystem?.('Native typed SystemApi', () => {
     await initializeApi();
     const chain = serviceChain();
     const command = {
-      kind: 'system' as const,
+      kind: 'actor' as const,
+      actorName: 'system' as const,
+      actorVersion: 1,
+      origin: 'system' as const,
       contractVersion: 1,
       ...reservations,
       commandName: 'performReservationWork',
@@ -1433,7 +1480,7 @@ describeSystem?.('Native typed SystemApi', () => {
       }),
     };
     const first = await Effect.runPromise(
-      readRpcEnvelope(await chain.admitDirectSystemCommand({ command })),
+      readRpcEnvelope(await chain.admitDirectCommand({ command })),
     );
     expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
     await expect
@@ -1460,7 +1507,7 @@ describeSystem?.('Native typed SystemApi', () => {
     });
     expect(await serviceProgress(chain)).toEqual(before);
     const second = await Effect.runPromise(
-      readRpcEnvelope(await chain.admitDirectSystemCommand({ command })),
+      readRpcEnvelope(await chain.admitDirectCommand({ command })),
     );
     expect(second.id > first.id).toBe(true);
     expect(await serviceProgress(chain)).toMatchObject({
@@ -1469,12 +1516,21 @@ describeSystem?.('Native typed SystemApi', () => {
   });
 
   const invalidProvenance = [
-    { kind: 'system', id: 'cmd_admin_rejection' },
+    {
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
+      id: 'cmd_admin_rejection',
+    },
     { kind: 'actor' },
     { kind: 'agent' },
     { kind: 'external' },
     {
-      kind: 'system',
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
       externalOrigin: { parentCommandId: 'cmd_parent', operationIndex: 0 },
     },
   ];
@@ -1639,13 +1695,17 @@ describeHolder?.('Account holder access', () => {
   const change = {
     ...account,
     aggregateId,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 1,
+    origin: 'system' as const,
     commandName: 'changeAggregateReservation',
     contractVersion: 1,
   };
   const grant = {
     ...change,
     aggregateVersion: 2,
+    actorVersion: 2,
     payload: JSON.stringify({
       reservationId: userId,
       action: 'create',
@@ -1654,7 +1714,7 @@ describeHolder?.('Account holder access', () => {
   };
   const holder = () => {
     const systemId = getInstanceSystemId();
-    const key = { systemId, ...definition, aggregateId, userId };
+    const key = { systemId, ...definition, aggregateId, userId: 'shared' };
 
     const projection = Effect.runSync(
       AggregateActorVersionRepo.getRepo({ key }),
@@ -1697,7 +1757,7 @@ describeHolder?.('Account holder access', () => {
       denied,
     );
     expect(enrollment).not.toHaveBeenCalled();
-    await source.admitDirectSystemCommand({ command: grant });
+    await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -1728,7 +1788,7 @@ describeHolder?.('Account holder access', () => {
   it('ignores a stale refusal after the user changes during resume', async () => {
     const { systemRepo, owner, history, projection, source } = holder();
     const identity = await api().authenticate(credentials);
-    await source.admitDirectSystemCommand({ command: grant });
+    await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -1770,7 +1830,7 @@ describeHolder?.('Account holder access', () => {
       }
       connection.setState({
         ...state,
-        claims: { ...state.claims, userId: 'arv_other' },
+        claims: { ...state.claims, identity: { userId: 'arv_other' } },
       });
     });
     await runInDurableObject(owner, () => check.release());
@@ -1782,7 +1842,7 @@ describeHolder?.('Account holder access', () => {
   it('allows retry after failed replay during open and resume', async () => {
     const { systemRepo, projection, source } = holder();
     const identity = await api().authenticate(credentials);
-    await source.admitDirectSystemCommand({ command: grant });
+    await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -1840,7 +1900,7 @@ describeHolder?.('Account holder access', () => {
     const { systemRepo, source, history, owner, projection } = holder();
 
     const identity = await api().authenticate(credentials);
-    await source.admitDirectSystemCommand({ command: grant });
+    await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -1899,7 +1959,7 @@ describeHolder?.('Account holder access', () => {
       });
 
       check = pauseAccessCheck();
-      await source.admitDirectSystemCommand({
+      await source.admitDirectCommand({
         command: {
           ...change,
           payload: JSON.stringify({
@@ -1948,10 +2008,11 @@ describeHolder?.('Account holder access', () => {
 
       const checkedSnapshot = first.getSnapshot(snapshot('node_holder'));
       await runInDurableObject(projection, () => snapshotCaptured.promise);
-      await source.admitDirectSystemCommand({
+      await source.admitDirectCommand({
         command: {
           ...change,
           aggregateVersion: 2,
+          actorVersion: 2,
           payload: JSON.stringify({
             reservationId: 'arv_carol',
             action: 'delete',
@@ -1981,10 +2042,11 @@ describeHolder?.('Account holder access', () => {
       expect(
         (await revoked.createWebSocketTicket(ticketRequest)).result,
       ).toMatchObject(denied);
-      await source.admitDirectSystemCommand({
+      await source.admitDirectCommand({
         command: {
           ...change,
           aggregateVersion: 2,
+          actorVersion: 2,
           payload: JSON.stringify({
             reservationId: 'arv_during',
             action: 'create',
@@ -1994,7 +2056,7 @@ describeHolder?.('Account holder access', () => {
       });
 
       expect(
-        (await source.admitDirectSystemCommand({ command: grant })).result._tag,
+        (await source.admitDirectCommand({ command: grant })).result._tag,
       ).toBe('Success');
       expect((await source.executeCommandsThrough(5)).result._tag).toBe(
         'Success',
@@ -2049,7 +2111,10 @@ aggregateTest(
     const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
     const actorClaims = {
       aggregateId: 'acc_forwarded',
-      userId: '雪/../viewer',
+      identity: { userId: '雪/../viewer' },
+      claims: {},
+      projection: {},
+      identityBindings: {},
     };
     const path = '/ws-aggregate-session-commands';
     const forwarded: { key: object; request: Request }[] = [];
@@ -2062,7 +2127,7 @@ aggregateTest(
 
     const actor = await viewerApi().authenticate({
       aggregateId: actorClaims.aggregateId,
-      credentials: { userId: actorClaims.userId },
+      credentials: { userId: actorClaims.identity.userId },
     });
     const session = await actor.openSession(viewerRequest);
     const issued = await session.createWebSocketTicket(ticketRequest);
@@ -2091,7 +2156,8 @@ aggregateTest(
     expect(received.key).toEqual({
       systemId: getInstanceSystemId(),
       ...viewerAddress,
-      ...actorClaims,
+      aggregateId: actorClaims.aggregateId,
+      userId: 'shared',
     });
     const forwardedUrl = new URL(received.request.url);
     expect(forwardedUrl.pathname).toBe(path);
@@ -2130,7 +2196,10 @@ aggregateTest(
     const change = {
       ...account,
       aggregateId: key.aggregateId,
-      kind: 'system' as const,
+      kind: 'actor' as const,
+      actorName: 'system' as const,
+      actorVersion: 1,
+      origin: 'system' as const,
       commandName: 'changeAggregateReservation',
       contractVersion: 1,
     };
@@ -2140,7 +2209,7 @@ aggregateTest(
         action: 'create',
         expiresAt: 100,
       });
-      const { result } = await source.admitDirectSystemCommand({
+      const { result } = await source.admitDirectCommand({
         command: { ...change, payload },
       });
       expect(result._tag).toBe('Success');
@@ -2192,7 +2261,7 @@ aggregateTest(
       { reservationId: 'arv_page1', action: 'update', expiresAt: 200 },
       { reservationId: 'arv_page2', action: 'delete', expiresAt: 0 },
     ]) {
-      const { result } = await source.admitDirectSystemCommand({
+      const { result } = await source.admitDirectCommand({
         command: { ...change, payload: JSON.stringify(payload) },
       });
       expect(result._tag).toBe('Success');
@@ -2268,7 +2337,7 @@ aggregateTest.each([
 
 aggregateTest.each([
   [{ userId: 'refused' }, 'aggregate-authentication-failed'],
-  [{ userId: 'mismatched' }, 'identity-aggregate-id-mismatch'],
+  [{ userId: 'mismatched' }, 'aggregate-authentication-failed'],
   [{ userId: 'reader', extra: true }, 'authentication-credentials-invalid'],
 ] as const)(
   'withholds the Aggregate projection for credentials %j even when telemetry fails',
@@ -2296,7 +2365,10 @@ aggregateTest.each([
       );
     expect(span).toBeDefined();
     if (code === 'aggregate-authentication-failed') {
-      const cause = 'fixture-aggregate-authentication-refused';
+      const cause =
+        credentials.userId === 'mismatched'
+          ? 'identity-aggregate-id-mismatch'
+          : 'fixture-aggregate-authentication-refused';
       expect(span?.attributes?.['error.cause']).toContain(cause);
       const exit = span?.attributes?.['function.exit'];
       if (process.env['ZEROSPIN_PROFILE'] === '1') {
@@ -2316,11 +2388,7 @@ const viewerActor = (actorName: string, actorVersion: number) => ({
 });
 const claimsMismatch = 'session-claims-mismatch';
 const actorMismatch = 'actor-capability-mismatch';
-const otherViewer = { ...viewerClaims, userId: 'other' };
-const refusedViewer = {
-  sessionName: 'refused',
-  aggregateSessionLock: { ...viewerLock, sessionName: 'refused' },
-};
+const otherViewer = { ...viewerClaims, identity: { userId: 'other' } };
 aggregateTest.each([
   [
     'Aggregate claim',
@@ -2329,7 +2397,10 @@ aggregateTest.each([
   ],
   [
     'matching user but changed claims',
-    { expectedUserId: viewerClaims.userId, expectedClaims: otherViewer },
+    {
+      expectedUserId: viewerClaims.identity.userId,
+      expectedClaims: otherViewer,
+    },
     claimsMismatch,
   ],
   [
@@ -2349,13 +2420,17 @@ aggregateTest.each([
     { sessionName: 'writer' },
     'aggregate-session-lock-unsupported',
   ],
-  ['policy', refusedViewer, 'aggregate-authorization-failed'],
+  ['policy', {}, 'session-access-revoked'],
 ] as const)(
   'denies a verified viewer for %s before reading a snapshot',
-  async (_, change, code) => {
+  async (reason, change, code) => {
     failDiagnosticDelivery();
     const reads = vi.spyOn(AggregateActorVersionRepo.prototype, 'getSnapshot');
-    const access = await viewerApi().authenticate(viewerIdentity);
+    const access = await viewerApi().authenticate(
+      reason === 'policy'
+        ? { ...viewerIdentity, credentials: { userId: 'denied' } }
+        : viewerIdentity,
+    );
     const session = await access.openSession({ ...viewerRequest, ...change });
     const { result } = await session.getSnapshot(snapshot());
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
@@ -2373,7 +2448,6 @@ aggregateTest(
     const session = await access.openSession({
       ...viewerRequest,
       expectedClaims: viewerClaims,
-      expectedUserId: viewerClaims.userId,
     });
     const key = viewerKey();
     const projection = Effect.runSync(
@@ -2457,14 +2531,12 @@ const operatorActor = (actorName: string, actorVersion: number) => ({
   serviceSessionLock: { ...operatorLock, actorName, actorVersion },
 });
 const serviceMismatch = 'service-actor-target-mismatch';
-const refusedOperator = {
-  sessionName: 'refused',
-  serviceSessionLock: { ...operatorLock, sessionName: 'refused' },
-};
 serviceTest.each([
   [
     'department',
-    { expectedClaims: { ...operatorClaims, department: 'support' } },
+    {
+      expectedClaims: { ...operatorClaims, claims: { department: 'support' } },
+    },
     claimsMismatch,
   ],
   [
@@ -2479,14 +2551,18 @@ serviceTest.each([
     { sessionName: 'writer' },
     'service-session-lock-unsupported',
   ],
-  ['policy', refusedOperator, 'service-authorization-failed'],
+  ['policy', {}, 'service-authorization-failed'],
 ] as const)(
   'denies a verified operator for %s before reading a snapshot',
-  async (_, change, code) => {
+  async (reason, change, code) => {
     failDiagnosticDelivery();
     const reads = vi.spyOn(ServiceActorVersionRepo.prototype, 'getSnapshot');
     const api = new ServiceApi({ systemName: system.name, ...reservations });
-    const access = await api.admit(operatorIdentity);
+    const access = await api.admit(
+      reason === 'policy'
+        ? { ...operatorIdentity, credentials: { passcode: '2469' } }
+        : operatorIdentity,
+    );
     const session = await access.authorize({ ...operatorRequest, ...change });
     const { result } = await session.getSnapshot(snapshot());
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
@@ -2510,7 +2586,7 @@ serviceTest(
       systemId: getInstanceSystemId(),
       ...reservations,
       ...operatorAddress,
-      userId: operatorClaims.userId,
+      userId: operatorClaims.identity.userId,
     };
     const projection = Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
     await projection.awaitStartup();
@@ -2560,13 +2636,13 @@ aggregateTest(
     });
     expect(initial.result._tag).toBe('Success');
     const nodeId = 'node_private';
-    const claims = { ...viewerClaims, department: 'finance' };
+    const claims = { ...viewerClaims, claims: { department: 'finance' } };
     const sessionName = 'reader';
     const commandResolution = {
       nodeId,
       pushIndex: 1,
       sessionName,
-      claims,
+      claims: { aggregateId: claims.aggregateId, identity: claims.identity },
       failure: {
         _tag: 'ZerospinError' as const,
         code: 'fixture-private-completion',
@@ -2604,7 +2680,7 @@ aggregateTest(
       _tag: 'Success',
       success: 1,
     });
-    const wrongClaims = { ...claims, department: 'support' };
+    const wrongClaims = { ...claims, identity: { userId: 'other' } };
     expect(
       (await history.getResolvedThrough({ ...recovery, claims: wrongClaims }))
         .result,
@@ -2661,7 +2737,7 @@ aggregateTest.each([
   ['session name', { sessionName: 'writer' }, socketMismatch],
   [
     'claims',
-    { claims: { ...viewerClaims, department: 'forged' } },
+    { claims: { ...viewerClaims, identity: { userId: 'forged' } } },
     socketMismatch,
   ],
   ['ungranted contract', {}, 'aggregate-session-command-contract-unavailable'],
@@ -2677,6 +2753,11 @@ aggregateTest.each([
       .poll(async () => (await projection.getInitializationStatus()).result)
       .toMatchObject({ success: { status: 'ready' } });
     const nodeId = 'node_socket';
+    const verified = await viewerApi().authenticate(viewerIdentity);
+    const session = await verified.openSession(viewerRequest);
+    expect((await session.getSnapshot(snapshot(nodeId))).result._tag).toBe(
+      'Success',
+    );
     const history = viewerHistory();
     const { socket, frames } = await observeSocket(
       await history.fetch(
@@ -2740,9 +2821,12 @@ aggregateTest(
       );
     });
     try {
-      const result = await chain.executeDirectSystemCommand({
+      const result = await chain.executeDirectCommand({
         command: {
-          kind: 'system',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 1,
+          origin: 'system',
           aggregateName: 'account',
           aggregateId: 'acc_count',
           aggregateVersion: 1,
@@ -2759,7 +2843,8 @@ aggregateTest(
         .result;
       if (
         child._tag !== 'Success' ||
-        child.success?.kind !== 'system' ||
+        child.success?.kind !== 'continuation' ||
+        child.success.origin !== 'external' ||
         !child.success.externalOrigin
       ) {
         throw new Error(
@@ -2880,7 +2965,7 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
       db: original.actors.viewer.db,
 
       authentication: original.actors.viewer.authentication,
-      selections: {},
+      selections: original.actors.viewer.selections,
       contracts: {},
       session: {
         exposedModels: original.actors.viewer.session.exposedModels,
@@ -2940,7 +3025,13 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
           ...key,
           db,
           ...viewerRequest,
-          claims: { aggregateId: key.aggregateId, userId: 'one' },
+          claims: {
+            aggregateId: key.aggregateId,
+            identity: { userId: 'one' },
+            claims: {},
+            identityBindings: {},
+            projection: {},
+          },
           executeSystemAggregateCommand: ({ command }) => {
             commands.push(command);
             return Effect.fail(backpressure);

@@ -40,14 +40,26 @@ const admitCommandContinuationTx = makeTx(
   if (continuation !== null) {
     const { failure, ...input } = continuation;
     const serviceVersion = delivery.command.continuation?.ownerVersion;
-    if (serviceVersion === undefined) {
+    if (
+      serviceVersion === undefined ||
+      !delivery.command.continuation ||
+      !delivery.destinationOutcome
+    ) {
       return yield* makeZerospinError('command-continuation-unregistered');
     }
     const command = {
       ...input,
       serviceName: key.serviceName,
       serviceVersion,
-      kind: 'system' as const,
+      kind: 'continuation' as const,
+      origin: 'command' as const,
+      branch:
+        delivery.destinationOutcome.result._tag === 'Success'
+          ? ('onSuccess' as const)
+          : ('onFailure' as const),
+      declaration: delivery.command.continuation.declaration,
+      sourceIndex: delivery.sourceIndex,
+      operationIndex: delivery.operationIndex,
     };
     yield* appendServiceCommand(tx, command, failure);
   }

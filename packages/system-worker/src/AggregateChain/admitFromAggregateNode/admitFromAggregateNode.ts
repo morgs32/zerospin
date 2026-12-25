@@ -61,7 +61,9 @@ export const admitFromAggregateNode = makeFn(
     const fresh = yield* isNextNodePushIndex(lastPushIndex, command.pushIndex);
     const registered = fresh
       ? yield* admission(command.aggregateVersion).pipe(
-          Effect.andThen(() => validateReleaseAdmission(command)),
+          Effect.andThen(() =>
+            validateReleaseAdmission({ ...command, origin: 'session' }),
+          ),
           Effect.catch(error =>
             readAggregateNodeProducer({ db, command }).pipe(
               Effect.flatMap(position =>

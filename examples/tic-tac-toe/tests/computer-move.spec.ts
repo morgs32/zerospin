@@ -207,6 +207,7 @@ const claims = {
 const human = {
   ...owner,
   kind: 'actor',
+  origin: 'session',
   actorName: 'human',
   actorVersion: 1,
   sessionName: 'gameSession',
@@ -463,7 +464,10 @@ describe('Tic-Tac-Toe board and computer move', () => {
   const continuation = {
     ...owner,
     id: 'cmd_o',
-    kind: 'system',
+    kind: 'continuation',
+    origin: 'external',
+    branch: 'onSuccess',
+    externalOrigin: { parentCommandId: 'cmd_x', operationIndex: 0 },
     commandName: 'applyComputerMove',
     contractVersion: 1,
   } as const;
@@ -623,7 +627,16 @@ describe('Game ownership', () => {
     pushIndex: 1,
   } as const;
   it.effect.each([
-    { name: 'System', principal: { kind: 'system' as const }, code: denied },
+    {
+      name: 'System',
+      principal: {
+        kind: 'actor' as const,
+        actorName: 'system' as const,
+        actorVersion: 1,
+        origin: 'system' as const,
+      },
+      code: denied,
+    },
     { name: 'Agent', principal: agent, code: denied },
     {
       name: 'wrong Aggregate',

@@ -94,14 +94,15 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
   const command = {
     ...release,
     aggregateId,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 1,
+    origin: 'system' as const,
     commandName: 'observeTime',
     contractVersion: 1,
     payload: '{}',
   };
-  expect(
-    (await chain.executeDirectSystemCommand({ command })).result,
-  ).toMatchObject({
+  expect((await chain.executeDirectCommand({ command })).result).toMatchObject({
     _tag: 'Success',
     success: succeeded,
   });
@@ -109,7 +110,13 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
   const delivery = {
     source: { systemId, serviceName: 'reservations' },
     position: { sourceIndex: 1, operationIndex: 0 },
-    command,
+    command: {
+      ...release,
+      aggregateId,
+      commandName: command.commandName,
+      contractVersion: 1,
+      payload: '{}',
+    },
   };
   const { result: admission } = await chain.admitFromServiceChain(delivery);
   if (admission._tag === 'Failure') expect.fail(admission.failure.message);
@@ -128,7 +135,14 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
       _tag: 'Success',
       success: {
         id,
-        aggregateVersion: 1,
+        ...delivery.command,
+        aggregateIndex: 2,
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'recorded',
+        sourceIndex: 1,
+        operationIndex: 0,
         outcome: succeeded,
       },
     });
@@ -140,9 +154,9 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
       _tag: 'Success',
       success: { release, status: 'retired' },
     });
-  expect(
-    (await chain.admitDirectSystemCommand({ command })).result,
-  ).toMatchObject(retired);
+  expect((await chain.admitDirectCommand({ command })).result).toMatchObject(
+    retired,
+  );
   const fresh = {
     ...delivery,
     position: { sourceIndex: 2, operationIndex: 0 },
@@ -164,7 +178,10 @@ it('executes fresh Service work and its external continuation on the omitted rel
   const chain = env.SERVICE_CHAIN.getByName(`sc_${systemId}/reservations`);
   const command = {
     ...release,
-    kind: 'system' as const,
+    kind: 'actor' as const,
+    actorName: 'system' as const,
+    actorVersion: 1,
+    origin: 'system' as const,
     commandName: 'performReservationWork',
     contractVersion: 1,
     payload: JSON.stringify({
@@ -173,9 +190,7 @@ it('executes fresh Service work and its external continuation on the omitted rel
       mode: 'success',
     }),
   };
-  expect(
-    (await chain.executeDirectSystemCommand({ command })).result,
-  ).toMatchObject({
+  expect((await chain.executeDirectCommand({ command })).result).toMatchObject({
     _tag: 'Success',
     success: succeeded,
   });
@@ -191,6 +206,14 @@ it('executes fresh Service work and its external continuation on the omitted rel
       _tag: 'Success',
       success: {
         commandName: 'recordReservationObservation',
+        kind: 'continuation',
+        origin: 'external',
+        branch: 'onSuccess',
+        serviceIndex: 2,
+        externalOrigin: {
+          parentCommandId: expect.stringMatching(/^cmd_/),
+          operationIndex: expect.any(Number),
+        },
         serviceVersion: 1,
         outcome: { result: { _tag: 'Success', success: 'Success' } },
       },
@@ -203,9 +226,9 @@ it('executes fresh Service work and its external continuation on the omitted rel
       _tag: 'Success',
       success: { release, status: 'retired' },
     });
-  expect(
-    (await chain.admitDirectSystemCommand({ command })).result,
-  ).toMatchObject(retired);
+  expect((await chain.admitDirectCommand({ command })).result).toMatchObject(
+    retired,
+  );
   expect((await chain.getServiceCommand({ serviceIndex: 3 })).result).toEqual({
     _tag: 'Success',
     success: null,

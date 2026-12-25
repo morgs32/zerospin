@@ -128,11 +128,8 @@ it('refuses an open under backpressure and creates one welcome across concurrent
   });
 
   // 1 — Backpressure prevents the open from issuing a ticket.
-  const execute = AggregateChain.prototype.executeDirectSystemCommand;
-  using admission = vi.spyOn(
-    AggregateChain.prototype,
-    'executeDirectSystemCommand',
-  );
+  const execute = AggregateChain.prototype.executeDirectCommand;
+  using admission = vi.spyOn(AggregateChain.prototype, 'executeDirectCommand');
   admission.mockResolvedValueOnce(
     await Effect.runPromise(
       makeWorkerRpcEnvelope(
@@ -198,7 +195,10 @@ it('refuses an open under backpressure and creates one welcome across concurrent
   const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
   if (result._tag === 'Failure') expect.fail(result.failure.message);
   const welcome = {
-    kind: 'system',
+    kind: 'actor',
+    origin: 'system',
+    actorName: 'system',
+    actorVersion: 2,
     commandName: 'sendMessage',
     outcome: { result: { _tag: 'Success' } },
   };
@@ -255,7 +255,10 @@ it('refuses to open when the welcome conflicts with an existing message', async 
     _tag: 'Success',
     success: {
       commandName: 'sendMessage',
-      kind: 'system',
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 2,
       operations: [],
       outcome: {
         result: { _tag: 'Failure', failure: { code: 'message-id-conflict' } },
@@ -379,6 +382,26 @@ it('binds the two Team senders, refuses substituted originals, and copies from t
       const original = JSON.parse(command.payload);
       const { senderUserId, ...missing } = original;
       const other = senderUserId === 'user_alice' ? 'user_bob' : 'user_alice';
+      const forged = await chain.admitDirectCommand({
+        command: {
+          ...owner,
+          aggregateId,
+          kind: 'actor',
+          origin: 'direct',
+          commandName: 'sendMessage',
+          contractVersion: 2,
+          claims: {
+            identity,
+            claims: actorName === 'member' ? {} : { role: 'moderator' },
+          },
+          payload: JSON.stringify({ ...original, senderUserId: other }),
+        },
+      });
+      expect(forged.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'command-payload-identity-mismatch' },
+      });
+
       for (const [change, code] of [
         [
           { contractVersion: 1 },
@@ -606,7 +629,13 @@ it('renews moderator access without provisioning again or moving the expired pus
   });
   const welcome = await sends();
   expect(welcome).toMatchObject([
-    { kind: 'system', outcome: { result: { _tag: 'Success' } } },
+    {
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 2,
+      outcome: { result: { _tag: 'Success' } },
+    },
   ]);
 
   // 2 — Prepare the push before advancing the System Worker's clock to expiry.
@@ -781,7 +810,9 @@ it('renews moderator access without provisioning again or moving the expired pus
     },
   ]);
   // Duplicate welcomes leave one message row. Count the System commands themselves.
-  const provisioning = afterRenewal.filter(row => row.kind === 'system');
+  const provisioning = afterRenewal.filter(
+    row => row.kind === 'actor' && row.origin === 'system',
+  );
   expect(
     provisioning,
     'System welcome commands after ticket renewal',

@@ -1,34 +1,25 @@
-import { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import type { DirectAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
-import { makeZerospinError, mapParseError } from '@zerospin/error';
-import * as Schema from 'effect/Schema';
+import { makeZerospinError } from '@zerospin/error';
 
 import { type aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
 import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
 
 /** A fresh invocation has no retained-ID recovery path, even after an ambiguous timeout. */
-export const admitDirectSystemAggregateCommandTx = makeTx(
-  'AggregateChain.admitDirectSystemAggregateCommandTx',
+export const admitDirectAggregateCommandTx = makeTx(
+  'AggregateChain.admitDirectAggregateCommandTx',
 )(function* (
   tx: ITx<typeof aggregateChainDbConfig>,
   props: {
-    command: typeof DirectSystemAggregateCommandSchema.Type;
+    command: typeof DirectAggregateCommandSchema.Type;
     key: { systemId: string; aggregateName: string; aggregateId: string };
     systemSpec: ISystemSpec;
   },
 ) {
-  const { key } = props;
-  const command = yield* Schema.decodeUnknownEffect(
-    DirectSystemAggregateCommandSchema,
-  )(props.command, { onExcessProperty: 'error' }).pipe(
-    mapParseError({
-      code: 'system-command-input-invalid',
-      prefix: 'Invalid direct System input',
-    }),
-  );
+  const { key, command } = props;
   if (
     command.aggregateName !== key.aggregateName ||
     command.aggregateId !== key.aggregateId

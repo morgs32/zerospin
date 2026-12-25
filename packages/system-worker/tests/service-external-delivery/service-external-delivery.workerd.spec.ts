@@ -24,6 +24,7 @@ import {
   getServiceVersionArchive,
   getServiceVersionChain,
 } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { admitExternalContinuation } from '../../src/ServiceChain/admitExternalContinuation.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
@@ -63,7 +64,10 @@ const window = { timeout: 5_000 };
 const release = { serviceName: 'reservations', serviceVersion: 1 } as const;
 const reservationWork = {
   ...release,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   commandName: 'performReservationWork',
   contractVersion: 1,
 } as const;
@@ -183,9 +187,12 @@ it('keeps an interrupted grant until ServiceChain confirms admission never commi
       return reply;
     });
   const caller = runInDurableObject(source(), chain =>
-    chain.admitDirectSystemCommand({
+    chain.admitDirectCommand({
       command: {
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
         ...release,
         commandName: 'createReservation',
         contractVersion: 1,
@@ -234,9 +241,12 @@ it('keeps an interrupted grant until ServiceChain confirms admission never commi
 
 it('preserves a fresh ServiceChain grant when an older idle inspection replies', async () => {
   const chain = source();
-  const completed = await chain.executeDirectSystemCommand({
+  const completed = await chain.executeDirectCommand({
     command: {
-      kind: 'system',
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
       ...release,
       commandName: 'createReservation',
       contractVersion: 1,
@@ -273,7 +283,7 @@ it('preserves a fresh ServiceChain grant when an older idle inspection replies',
       .poll(() => idleRegistrationId, window)
       .toEqual(expect.any(String));
     using registrations = vi.spyOn(SystemRepo.prototype, 'registerReleaseUse');
-    const admitted = await chain.admitDirectSystemCommand({
+    const admitted = await chain.admitDirectCommand({
       command: {
         ...reservationWork,
         payload: JSON.stringify({
@@ -331,7 +341,7 @@ it('covers the admitted continuation and the next v1 assignment with the same re
     db.run(holdChildOutcome);
   });
   try {
-    const admitted = await source().admitDirectSystemCommand({
+    const admitted = await source().admitDirectCommand({
       command: {
         ...reservationWork,
         payload: JSON.stringify({
@@ -458,7 +468,10 @@ testDisconnect(
     const second = { reservationId: 'rsv_43', userId: 'usr_43' };
     const lookup = {
       ...release,
-      kind: 'system',
+      kind: 'actor',
+      actorName: 'system',
+      actorVersion: 1,
+      origin: 'system',
       commandName: 'requestReservationUsername',
       contractVersion: 1,
     } as const;
@@ -477,9 +490,12 @@ testDisconnect(
       { userId: 'usr_42', aggregateId: 'rsv_42', username: 'juniper' },
       { userId: 'usr_43', aggregateId: 'rsv_43', username: 'rowan' },
     ]) {
-      const created = await users.executeDirectSystemCommand({
+      const created = await users.executeDirectCommand({
         command: {
-          kind: 'system',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 1,
+          origin: 'system',
           serviceName: 'users',
           serviceVersion: 1,
           commandName: 'createUser',
@@ -504,10 +520,7 @@ testDisconnect(
       using api = await gateway.getSystemApi({ zerospinSecretKey: 'sk_dev' });
       // 1. Keep the first reply and enqueue acknowledgement outstanding.
       await control.setLostEnqueueReplyIndex(1);
-      const waiter = vi.spyOn(
-        ServiceChain.prototype,
-        'executeDirectSystemCommand',
-      );
+      const waiter = vi.spyOn(ServiceChain.prototype, 'executeDirectCommand');
       const command = { ...lookup, payload: JSON.stringify(first) };
       const call = Promise.allSettled([
         api.executeServiceCommand({ traceContext: null, args: [{ command }] }),
@@ -590,7 +603,7 @@ testDisconnect(
       const attemptsBeforeRecovery = (await control.getEnqueueDeliveries())
         .length;
       await control.setLostEnqueueReplyIndex(null);
-      const completed = await source().executeDirectSystemCommand({
+      const completed = await source().executeDirectCommand({
         command: { ...lookup, payload: JSON.stringify(second) },
       });
       expect(completed.result).toMatchObject({
@@ -693,7 +706,7 @@ it('admits the callback before its enqueue reply and cools down only the failed 
   const now = Date.now();
   const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
   try {
-    const first = await source().admitDirectSystemCommand({
+    const first = await source().admitDirectCommand({
       command: {
         ...reservationWork,
         payload: JSON.stringify({
@@ -721,7 +734,7 @@ it('admits the callback before its enqueue reply and cools down only the failed 
           observation: 'external-request-failed',
         }),
       });
-    const next = await source().admitDirectSystemCommand({
+    const next = await source().admitDirectCommand({
       command: {
         ...reservationWork,
         payload: JSON.stringify({
@@ -732,9 +745,12 @@ it('admits the callback before its enqueue reply and cools down only the failed 
       },
     });
     expect(next.result).toMatchObject({ success: { serviceIndex: 3 } });
-    const { result } = await source().executeDirectSystemCommand({
+    const { result } = await source().executeDirectCommand({
       command: {
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 2,
+        origin: 'system',
         serviceName: 'reservations',
         serviceVersion: 2,
         commandName: 'performReservationWork',
@@ -795,7 +811,7 @@ it('recovers the durable phase and resends the exact continuation after a lost a
   // 1. Wait for each trigger before inspecting the rolled-back state.
   const activationId = await control.getActivationId();
   await control.setInvocationFault('claim');
-  const original = await source().admitDirectSystemCommand({
+  const original = await source().admitDirectCommand({
     command: {
       ...reservationWork,
       payload: JSON.stringify({ reservationId, mode: 'noop', expiresAt: 1 }),
@@ -910,6 +926,19 @@ it('recovers the durable phase and resends the exact continuation after a lost a
     failure: null,
   });
   expect(await readCommand(2)).toBeNull();
+  const frozen = admissions.mock.calls[0]![0];
+  expect(frozen.command.branch).toBe('onSuccess');
+  const forged = await runInDurableObject(source(), instance =>
+    admit.call(instance, {
+      ...frozen,
+      command: { ...frozen.command, branch: 'onFailure' },
+    }),
+  );
+  expect(forged.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'external-continuation-assignment-mismatch' },
+  });
+  expect(await readCommand(2)).toBeNull();
   const builds = await provider.getProbePayloadBuilds();
   expect(builds).toContain('success/' + reservationId);
   // 3. Lose one reply and reject a stale index before accepting a valid acknowledgement.
@@ -970,7 +999,7 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
   const repo = await getRepo();
   const rows = () => getRepoRows(repo, 'externalInvocations');
   const reservationId = 'rsv_conflict';
-  const waiting = source().executeDirectSystemCommand({
+  const waiting = source().executeDirectCommand({
     command: {
       ...reservationWork,
       payload: JSON.stringify({ reservationId, mode: 'noop', expiresAt: 1 }),
@@ -993,7 +1022,9 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
     });
     // 1. Admit different content before the provider can submit.
     const competingCommand = {
-      kind: 'system',
+      kind: 'continuation',
+      origin: 'external',
+      branch: 'onSuccess',
       ...release,
       commandName: 'completeReservationProbe',
       contractVersion: 1,
@@ -1002,16 +1033,34 @@ it('returns a verified conflict with an unfinished sibling and preserves the par
         observation: 'different content',
       }),
     } as const;
-    const admitted = await source().admitExternalContinuation({
+    const competing = {
       ...position,
       parentServiceIndex: 1,
       failure: null,
       command: competingCommand,
+    };
+    const refused = await source().admitExternalContinuation(competing);
+    expect(refused.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'external-continuation-assignment-mismatch' },
     });
-    expect(admitted.result).toEqual({
-      _tag: 'Success',
-      success: { serviceIndex: 2 },
-    });
+    expect(await readCommand(2)).toBeNull();
+    // Exercise recovery from a conflicting durable admission even though the
+    // current provider has not submitted a result yet.
+    const admitted = await runInDurableObject(source(), ({ db, key }) =>
+      Effect.runPromise(
+        admitExternalContinuation({
+          db,
+          key,
+          submission: competing,
+          admission: () => Effect.void,
+          readSubmission: () => Effect.succeed(competing),
+          commitWithRecovery: effect => effect,
+          readPage: () => Effect.die('Expected pending assignment'),
+        }),
+      ),
+    );
+    expect(admitted).toEqual({ serviceIndex: 2 });
     await env.PINNED_PROVIDER.put('release/rsv_conflict', 'ready');
     const conflict = {
       code: 'external-continuation-content-conflict',
@@ -1095,7 +1144,7 @@ it('redelivers the original mapper failure from published history after reservat
   await runInDurableObject(chain, ({ db }) => {
     db.run(holdChildOutcome);
   });
-  const parent = await chain.admitDirectSystemCommand({
+  const parent = await chain.admitDirectCommand({
     command: parentCommand,
   });
   expect(parent.result).toMatchObject({ success: { serviceIndex: 1 } });
@@ -1110,7 +1159,8 @@ it('redelivers the original mapper failure from published history after reservat
     });
   const child = await readCommand(2);
   if (
-    child?.kind !== 'system' ||
+    child?.kind !== 'continuation' ||
+    child.origin !== 'external' ||
     !child.payloadFailure ||
     !child.externalOrigin
   ) {
@@ -1167,8 +1217,7 @@ it('redelivers the original mapper failure from published history after reservat
           result: { _tag: 'Success', success: { status: 'retired', release } },
         });
       expect(
-        (await chain.admitDirectSystemCommand({ command: parentCommand }))
-          .result,
+        (await chain.admitDirectCommand({ command: parentCommand })).result,
       ).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'owner-release-retired' },
@@ -1215,7 +1264,7 @@ it('redelivers the original mapper failure from published history after reservat
 it('waits through published descendants and returns the parent outcome when the grandchild refuses', async () => {
   const control = getRepoControl();
   await control.holdParentEvaluation(true);
-  const foreground = source().executeDirectSystemCommand({
+  const foreground = source().executeDirectCommand({
     command: {
       ...reservationWork,
       payload: JSON.stringify({
@@ -1268,7 +1317,7 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
     kind: 'actor',
     actorName: 'operator',
     actorVersion: 1,
-    claims: { userId: 'one', department: 'billing' },
+    claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
     nodeId: 'node_authored_failure',
     sessionName: 'operator',
     pushIndex: 1,
@@ -1290,7 +1339,9 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
   const child = await readCommand(2);
   expect(child).toMatchObject({
     ...release,
-    kind: 'system',
+    kind: 'continuation',
+    origin: 'external',
+    branch: 'onFailure',
     commandName: 'recordReservationObservation',
     contractVersion: 1,
     externalOrigin: {
@@ -1345,10 +1396,13 @@ testPinnedReleases(
     // 1. Hold the source adapter until the older release refuses replay.
     const before = await getMaterialization(older);
     await env.PINNED_PROVIDER.put('replay-source-unavailable', '');
-    const admitted = await chain.admitDirectSystemCommand({
+    const admitted = await chain.admitDirectCommand({
       command: {
         ...v2,
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 2,
+        origin: 'system',
         commandName: 'createReservation',
         contractVersion: 1,
         payload: JSON.stringify({
@@ -1495,12 +1549,15 @@ testPinnedReleases(
     ] as const) {
       const command = {
         ...v2,
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 2,
+        origin: 'system',
         commandName,
         contractVersion: 2,
         payload: '{}',
       } as const;
-      const admission = await chain.admitDirectSystemCommand({ command });
+      const admission = await chain.admitDirectCommand({ command });
       expect(admission.result).toMatchObject({ success: { serviceIndex } });
       expect(
         (await newer.awaitEvaluatedCommand({ serviceIndex })).result,
@@ -1520,10 +1577,13 @@ testPinnedReleases(
         });
     }
     // 3. Both releases must advance through the next supported command.
-    const next = await chain.admitDirectSystemCommand({
+    const next = await chain.admitDirectCommand({
       command: {
         ...v2,
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 2,
+        origin: 'system',
         commandName: 'createReservation',
         contractVersion: 1,
         payload: JSON.stringify({

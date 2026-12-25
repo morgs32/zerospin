@@ -3,8 +3,9 @@ import * as Schema from 'effect/Schema';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 import {
-  DirectSystemAggregateCommandSchema,
-  DirectSystemServiceCommandSchema,
+  OperationDeclarationSchema,
+  RecordedAggregateInputSchema,
+  RecordedServiceInputSchema,
 } from './CommandSchema.ts';
 
 export const CommandOperationDeclarationSchema = Schema.Struct({
@@ -15,10 +16,7 @@ export const CommandOperationDeclarationSchema = Schema.Struct({
 const continuation = Schema.optionalKey(
   Schema.Struct({
     ownerVersion: VersionSchema,
-    declaration: CommandOperationDeclarationSchema.mapFields(fields => ({
-      ...fields,
-      operationKey: Schema.String,
-    })),
+    declaration: OperationDeclarationSchema,
   }),
 );
 
@@ -26,12 +24,12 @@ const continuation = Schema.optionalKey(
 export const RecordedCommandSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal('aggregate'),
-    command: DirectSystemAggregateCommandSchema,
+    command: RecordedAggregateInputSchema,
     continuation,
   }),
   Schema.Struct({
     type: Schema.Literal('service'),
-    command: DirectSystemServiceCommandSchema,
+    command: RecordedServiceInputSchema,
     continuation,
   }),
 ]);

@@ -1,4 +1,4 @@
-import { DirectSystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { RecordedServiceInputSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -23,7 +23,9 @@ export const prepareRecordedServiceDelivery = Effect.fn(
   },
   input: unknown,
   validateFresh: (
-    command: typeof DirectSystemServiceCommandSchema.Type,
+    command: typeof RecordedServiceInputSchema.Type,
+    source: string,
+    position: typeof deliveryPositionSchema.Type,
   ) => Effect.Effect<ISystemSpec, E, R>,
 ) {
   const {
@@ -45,9 +47,10 @@ export const prepareRecordedServiceDelivery = Effect.fn(
   if (source.systemId !== key.systemId) {
     return yield* makeZerospinError('service-command-producer-mismatch');
   }
-  const command = yield* Schema.decodeUnknownEffect(
-    DirectSystemServiceCommandSchema,
-  )(encoded, { onExcessProperty: 'error' }).pipe(
+  const command = yield* Schema.decodeUnknownEffect(RecordedServiceInputSchema)(
+    encoded,
+    { onExcessProperty: 'error' },
+  ).pipe(
     mapParseError({
       code: 'service-produced-command-invalid',
       prefix: 'Invalid recorded Service command',
@@ -58,7 +61,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
     readRecordedPosition(db, address, position) !== undefined;
   const registered = hasPriorPosition()
     ? undefined
-    : yield* validateFresh(command).pipe(
+    : yield* validateFresh(command, address, position).pipe(
         Effect.catch(error =>
           hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),
         ),

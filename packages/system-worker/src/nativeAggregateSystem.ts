@@ -1,6 +1,6 @@
 /** Platform-neutral Aggregate transactions shared with the native System host. */
 export { aggregateChainDbConfig } from './AggregateChain/aggregateChainDbConfig.js';
-export { admitDirectSystemAggregateCommandTx } from './AggregateChain/admitDirectSystemAggregateCommandTx.js';
+export { admitDirectAggregateCommandTx } from './AggregateChain/admitDirectAggregateCommandTx.js';
 export { compactAggregateHistory } from './AggregateChain/compactAggregateHistory.js';
 export { readAdmittedAggregateCommand } from './AggregateChain/readAdmittedAggregateCommand.js';
 export { recordOriginalCommandOutcomeTx } from './AggregateChain/recordOriginalCommandOutcomeTx.js';

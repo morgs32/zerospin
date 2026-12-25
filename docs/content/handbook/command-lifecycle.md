@@ -22,13 +22,24 @@ Publication and original acknowledgement can happen in either order after the ex
 
 ## Admit a page once
 
-1. The Chain checks the Node’s owner release, session, Actor version and claims against its producer binding. `AggregateChain` also checks current access for protected Actors. The Node must keep the same input bound to each `pushIndex` across retries.
+1. The Chain checks the Node’s owner release, Session, Actor version and stable identity against its producer binding. `AggregateChain` also checks current access for protected Actors. The Node must keep the same input bound to each `pushIndex` across retries.
 2. Fresh positions require a valid release and contract grant. A synchronous transaction rechecks progress after remote validation. A gap or a later invalid entry prevents the page from partially advancing producers.
 3. For the next consecutive push, `appendAggregateCommand` or `appendServiceCommand` assigns an `aggregateIndex` or `serviceIndex` and a canonical `cmd_<authoredName>_<uuidv7>` ID. The append, last UUID, producer position and latest ID commit together. The UUID increases within that Chain even if the clock moves backwards. Different Chains generate IDs independently. It exposes approximate time but omits the instance ID and Chain position.
 
-A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. An older covered push returns `{ _tag: 'AlreadyAdmitted' }`. Only the latest ID survives in that Node’s checkpoint. For each retry, `AggregateChain` compares the command name, contract version and encoded payload with the admitted command. A conflict rejects the page. After compaction, `AggregateChain` uses the checkpoint ID to locate the latest input in published `AggregateVersionChain` history. For an older push it reads history pages by `nodeId` and `pushIndex`. A full backlog delays fresh admission while covered pushes remain recoverable. A rejected attempt creates no admitted command or durable admission audit record.
+A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. An older covered push returns `{ _tag: 'AlreadyAdmitted' }`. Only the latest ID survives in that Node’s checkpoint. Both Chains compare the command name, contract version and encoded payload with the admitted command. A conflict rejects the page. A renewal can change claims and expiry. A retry preserves the facts recorded at admission. After compaction the Chain reads published history to recover the original input for that Node and push position. A full backlog delays fresh admission while covered pushes remain recoverable. A rejected attempt creates no admitted command or durable admission audit record.
 
-The `kind` field identifies the invocation. Actor commands carry the submitting identity and claims. A direct System invocation, recorded command or external continuation uses a claims-free System command. A continuation’s authority comes from its recorded operation and declared branch. For external continuations, `externalOrigin` preserves the parent ID and operation index.
+## Read the authority of an admitted command
+
+Each Actor command records `kind: 'actor'`, `actorName` and `actorVersion`. The Chain stamps `origin` from the admission path. Only a Session supplies `sessionName` and `nodeId`.
+
+| Origin     | Evidence in the admitted command                                                                    |
+| ---------- | --------------------------------------------------------------------------------------------------- |
+| `session`  | Verified identity and claims, Session, Node and `pushIndex`                                         |
+| `direct`   | Verified identity, claims and optional `expiresAt`. Each invocation receives a fresh ID.            |
+| `system`   | The trusted release’s `actors.system` grant and complete payload, without user facts                |
+| `recorded` | The destination release’s `actors.system` grant, source address, `sourceIndex` and `operationIndex` |
+
+A continuation records `kind: 'continuation'` and the selected `onSuccess` or `onFailure` branch. For `origin: 'command'`, the declaration and source operation position identify the ordinary operation. For `origin: 'external'`, `externalOrigin` preserves the parent command ID and operation index. Only the declared branch can invoke that contract. Neither path carries an Actor grant or credentials.
 
 ## Admit an Agent command
 
@@ -43,8 +54,8 @@ commands and producer position unchanged.
 
 The Chain commits the admitted command and producer position together.
 Its reply contains `agentVersion` and `acknowledgedPushIndex`. A covered
-retry from that active installation can recover the acknowledgement
-without another admission. Each release replays admitted commands through
+retry from that active installation must match the original command and payload
+to recover the acknowledgement without another admission. Each release replays admitted commands through
 its own contract lineage, independently of current schedules.
 
 ## Execute the oldest pending original

@@ -385,6 +385,33 @@ function validateOwner(
         );
       }
     };
+    const validateCommandOperation = (
+      operation: Extract<
+        IContract['operations'][number],
+        { operationName: 'command' }
+      >,
+    ) => {
+      const destination = (
+        operation.family === 'aggregate' ? spec.aggregates : spec.services
+      )[operation.destinationName];
+      const binding = destination?.releases[operation.destinationVersion];
+      const systemVersion = binding?.actors.system;
+      const { contractName, contractVersion } = operation;
+      if (
+        systemVersion === undefined ||
+        binding?.contracts[contractName] !== contractVersion ||
+        destination?.actorVersions.system?.[systemVersion]?.contracts[
+          contractName
+        ] !== contractVersion
+      ) {
+        reject(
+          `Command operation requires the exact destination System grant for ${operation.destinationName}@${operation.destinationVersion}.${contractName}@${contractVersion}`,
+        );
+      }
+      for (const branch of [operation.onSuccess, operation.onFailure]) {
+        if (branch !== undefined) validateContinuation(branch);
+      }
+    };
     if ('extensions' in release && release.extensions !== undefined) {
       const valid = checkExtensionSources(release, owner.contractVersions);
       if (valid !== true) reject(valid);
@@ -413,9 +440,7 @@ function validateOwner(
             reject('Extension external operation must match its owner grant');
           }
           if (operation.operationName === 'command') {
-            for (const branch of [operation.onSuccess, operation.onFailure]) {
-              if (branch !== undefined) validateContinuation(branch);
-            }
+            validateCommandOperation(operation);
           }
         }
       });
@@ -531,9 +556,7 @@ function validateOwner(
           reject('External operation must match the owner external grant');
         }
         if (operation.operationName === 'command') {
-          for (const branch of [operation.onSuccess, operation.onFailure]) {
-            if (branch !== undefined) validateContinuation(branch);
-          }
+          validateCommandOperation(operation);
         }
       }
     });

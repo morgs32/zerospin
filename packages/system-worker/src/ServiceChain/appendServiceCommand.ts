@@ -5,7 +5,7 @@ import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, type PublicFailureSchema } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
-import { encodeServiceCommandProvenance } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import { encodeCommandProvenance } from '../commandProvenance.js';
 
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 
@@ -45,7 +45,7 @@ export const appendServiceCommand = Effect.fn(function* (
   const { serviceName: _serviceName, ...input } = admittedCommand;
   const row = yield* serviceChainDbConfig.tables.commands.encodeRow({
     ...input,
-    ...encodeServiceCommandProvenance(admittedCommand),
+    ...encodeCommandProvenance(admittedCommand),
     outcome: null,
     payloadFailure,
   });

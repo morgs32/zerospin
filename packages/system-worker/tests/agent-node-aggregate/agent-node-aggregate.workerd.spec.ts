@@ -85,7 +85,10 @@ const reservation = {
 const change = {
   ...address,
   aggregateVersion: 1,
-  kind: 'system',
+  kind: 'actor',
+  actorName: 'system',
+  actorVersion: 1,
+  origin: 'system',
   commandName: 'changeAggregateReservation',
   contractVersion: 1,
 } as const;
@@ -215,7 +218,13 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   const recorded = {
     source: { ...address, systemId: ownerKey.systemId },
     position: { sourceIndex: 1, operationIndex: 0 },
-    command: { ...change, payload: createPayload },
+    command: {
+      ...address,
+      aggregateVersion: 1,
+      commandName: change.commandName,
+      contractVersion: 1,
+      payload: createPayload,
+    },
   };
   const first = (await chain.admitFromAggregateChain(recorded)).result;
   if (first._tag === 'Failure') throw new Error(first.failure.message);
@@ -230,7 +239,13 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
     nodeId: 'node_ordering',
     actorName: 'viewer',
     actorVersion: 1,
-    claims: { userId: 'one', aggregateId: ownerKey.aggregateId },
+    claims: {
+      identity: { userId: 'one' },
+      claims: {},
+      identityBindings: {},
+      projection: {},
+      aggregateId: ownerKey.aggregateId,
+    },
   };
   expect(
     (await chain.registerNode({ ...binding, create: true })).result,
@@ -252,10 +267,11 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   vi.mocked(Date.now).mockReturnValue(now + 1_000);
   await agentRepo().onAlarm();
   await expect.poll(() => commandAt(3)).toMatchObject({ kind: 'agent' });
-  const direct = await chain.executeDirectSystemCommand({
+  const direct = await chain.executeDirectCommand({
     command: {
       ...change,
       aggregateVersion: 2,
+      actorVersion: 2,
       commandName: 'requestProbe',
       payload: JSON.stringify({ reservationId: 'rsv_provider' }),
     },
@@ -271,11 +287,11 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   expect(
     rows.map(row => [row?.aggregateVersion, row?.kind, row?.commandName]),
   ).toEqual([
-    [1, 'system', 'changeAggregateReservation'],
+    [1, 'actor', 'changeAggregateReservation'],
     [2, 'actor', 'receiveCommand'],
     [1, 'agent', 'expireScheduledReservation'],
-    [2, 'system', 'requestProbe'],
-    [2, 'system', 'recordAggregateProbe'],
+    [2, 'actor', 'requestProbe'],
+    [2, 'continuation', 'recordAggregateProbe'],
   ]);
   const ids = rows.map(row => row?.id);
   for (const id of ids) expect(id).toMatch(commandId);
@@ -343,7 +359,7 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
       ...reservation,
       reservationId: 'arv_' + i,
     });
-    const result = await source().executeDirectSystemCommand({
+    const result = await source().executeDirectCommand({
       command: { ...change, payload },
     });
     expect(result.result).toMatchObject({ success: { result: success } });
@@ -381,7 +397,7 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
       action,
       expiresAt: now + 3000,
     });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
   }
@@ -426,7 +442,7 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
     action: 'update',
     expiresAt: now + 2000,
   });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(121);
@@ -454,7 +470,7 @@ it('resumes a paged import through 120 and first receives 121 after enrollment',
 }, 30000);
 
 it('initializes existing rows, replaces keyed deadlines, and delivers under its own Agent identity', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -475,7 +491,7 @@ it('initializes existing rows, replaces keyed deadlines, and delivers under its 
       action: 'update',
       expiresAt: now + 2000,
     });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(2);
@@ -549,7 +565,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
   // 1. Give both reservations the same deadline.
   for (const reservationId of ['arv_1', 'arv_2']) {
     const payload = JSON.stringify({ ...reservation, reservationId });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
   }
@@ -602,7 +618,7 @@ it('delivers both expiries in one alarm while Agent publication is pending', asy
 }, 20000);
 
 it('preserves an Aggregate deadline and frozen command across eviction', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   const payload = JSON.stringify({
@@ -610,7 +626,7 @@ it('preserves an Aggregate deadline and frozen command across eviction', async (
     reservationId: 'arv_2',
     expiresAt: now + 2000,
   });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(2);
@@ -667,7 +683,7 @@ it('preserves an Aggregate deadline and frozen command across eviction', async (
 
 // 1. Reject delivery. 2. Reopen the halt. 3. Lose cleanup acknowledgement. 4. Recover from SystemRepo.
 it('halts a live Aggregate installation even when the rejected command name is empty', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -768,7 +784,7 @@ it('halts a live Aggregate installation even when the rejected command name is e
 }, 20000);
 
 it('rearms an identical deadline behind a frozen delivery in producer order', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -797,7 +813,7 @@ it('rearms an identical deadline behind a frozen delivery in producer order', as
   expect(frozen).toMatchObject([{ pushIndex: 1, payload: expiry.payload }]);
   for (const [offset, action] of ['delete', 'create'].entries()) {
     const payload = JSON.stringify({ ...reservation, action });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(offset + 2);
@@ -841,7 +857,7 @@ it('keeps an in-flight acknowledgement from crossing an Aggregate Agent replacem
   const repo = agentRepo();
   const fault = chainControl + 'admission-fault';
   await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -886,7 +902,7 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
     getAggregateVersionRepo({ key: { ...ownerKey, aggregateVersion: 2 } }),
   );
   expect((await secondOwner.awaitStartup()).result._tag).toBe('Success');
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -992,6 +1008,16 @@ it('keeps frozen delivery for invalid acknowledgements and acknowledges compacte
   expect(
     (await source().admitFromAggregateAgentNode(submitted)).result,
   ).toEqual({ _tag: 'Success', success: expected });
+  const producers = await aggregateChainRows('agentNodeProducers');
+  const changed = await source().admitFromAggregateAgentNode({
+    ...submitted,
+    command: { ...submitted.command, payload: submitted.command.payload + ' ' },
+  });
+  expect(changed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'node-admission-conflict' },
+  });
+  expect(await aggregateChainRows('agentNodeProducers')).toEqual(producers);
   expect(
     (await source().admitFromAggregateAgentNode({ ...submitted, pushIndex: 3 }))
       .result,
@@ -1075,7 +1101,7 @@ const decodeEvaluated = Schema.decodeUnknownSync(
 );
 // 1. Lose V1 retirement. 2. Freeze V2 delivery. 3. Retry stale calls. 4. Replay V1 output.
 it('keeps the replacement delivery frozen when the predecessor’s evaluation arrives twice', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1204,7 +1230,7 @@ it('keeps the replacement delivery frozen when the predecessor’s evaluation ar
 }, 20000);
 
 it('rejects a repeated evaluation with a conflicting head hash', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1252,7 +1278,7 @@ describe('Agent delivery through 43', () => {
         action: index === 1 ? 'create' : 'update',
         expiresAt: index <= 40 ? now + index : now + (index - 40) * 1000,
       });
-      await source().executeDirectSystemCommand({
+      await source().executeDirectCommand({
         command: { ...change, payload },
       });
     }
@@ -1518,7 +1544,7 @@ describe('Agent delivery through 43', () => {
       action: 'update',
       expiresAt: now + 9000,
     });
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload },
     });
     await expect.poll(ownerTip).toBe(46);
@@ -1630,7 +1656,7 @@ it('resumes a bounded owner delivery after eviction and applies unrelated comman
 
 // 1. Lose the subscription reply. 2. Push before readiness. 3. Resume and evict.
 it('resumes subscription at the committed import and applies an overdue cancellation before the first alarm', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1661,7 +1687,7 @@ it('resumes subscription at the committed import and applies an overdue cancella
 
   // 2. Early delivery leaves both cursors at the import.
   const payload = JSON.stringify({ ...reservation, action: 'delete' });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(2);
@@ -1699,7 +1725,7 @@ it('resumes subscription at the committed import and applies an overdue cancella
 
 // 1. Hold cancellation. 2. Run expiry. 3. Check execution and resume delivery.
 it('admits the local expiry during publication lag and refuses it after cancellation', async () => {
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -1709,7 +1735,7 @@ it('admits the local expiry during publication lag and refuses it after cancella
     .spyOn(AggregateAgentRepo.prototype, 'receiveAgentProjection')
     .mockRejectedValue(new Error('hold publication'));
   const payload = JSON.stringify({ ...reservation, action: 'delete' });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(2);
@@ -1770,7 +1796,7 @@ it.each([
   async retry => {
     const catalog = systemRepo();
     expect((await catalog.initialize()).result).toEqual(initialized);
-    await source().executeDirectSystemCommand({
+    await source().executeDirectCommand({
       command: { ...change, payload: createPayload },
     });
     await expect.poll(ownerTip).toBe(1);
@@ -1879,7 +1905,7 @@ it.each(['returned', 'lost'])(
       const chain = source(aggregateId);
       expect(
         (
-          await chain.executeDirectSystemCommand({
+          await chain.executeDirectCommand({
             command: { ...change, aggregateId, payload: createPayload },
           })
         ).result,
@@ -1917,7 +1943,7 @@ it.each(['returned', 'lost'])(
     });
     expect(
       (
-        await source(second).executeDirectSystemCommand({
+        await source(second).executeDirectCommand({
           command: { ...change, aggregateId: second, payload },
         })
       ).result,
@@ -1950,7 +1976,7 @@ it.each(['returned', 'lost'])(
     // Correct the first owner before alarm recovery. Only a new explicit retry may import it.
     expect(
       (
-        await source().executeDirectSystemCommand({
+        await source().executeDirectCommand({
           command: { ...change, payload },
         })
       ).result,
@@ -2085,7 +2111,7 @@ it('retries only the missing acknowledgement after 999 of 1,000 simulated instal
 it('retires the original Aggregate owner subscription before the new owner import succeeds', async () => {
   // 1 — Establish a cursor on the original AggregateVersionChain.
   await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -2133,7 +2159,7 @@ it('retires the original Aggregate owner subscription before the new owner impor
 // 1. Admit V1. 2. Pause removal. 3. Lose the reply. 4. Recover after eviction.
 it('retries Aggregate retirement after the Chain commits and the reply is lost', async () => {
   await env.BUCKET.put('agent-test/manual-catalog-alarms', '');
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: createPayload },
   });
   await expect.poll(ownerTip).toBe(1);
@@ -2408,7 +2434,7 @@ it('waits for each covered Aggregate activation and recovers a committed import 
     )?.acknowledgedAggregateIndex;
   };
   const addedRow = { ...reservation, reservationId: 'arv_added' };
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload: JSON.stringify(addedRow) },
   });
   await expect.poll(ownerTip).toBe(4);
@@ -2429,7 +2455,7 @@ it('waits for each covered Aggregate activation and recovers a committed import 
     action: 'update',
     expiresAt: now + 2000,
   });
-  await source().executeDirectSystemCommand({
+  await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(5);

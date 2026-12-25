@@ -1875,7 +1875,10 @@ describe('Fresh harness commands', () => {
       });
       expect(acquisitions).toBe(0);
       const input = {
-        kind: 'system',
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
         serviceName: 'greeting',
         commandName: 'greet',
         contractVersion: 1,
@@ -1886,9 +1889,14 @@ describe('Fresh harness commands', () => {
         ['cmd_greeting_second', 2, 'second'],
         ['cmd_greeting_first_again', 1, 'first'],
       ] as const) {
-        expect(yield* harness.push({ ...input, id, serviceVersion })).toBe(
-          expected,
-        );
+        expect(
+          yield* harness.push({
+            ...input,
+            id,
+            serviceVersion,
+            actorVersion: serviceVersion,
+          }),
+        ).toBe(expected);
       }
       expect(acquisitions).toBe(1);
     }).pipe(withCuidFactory),
@@ -1980,7 +1988,10 @@ describe('Fresh harness commands', () => {
   const base = {
     commandName: 'create',
     contractVersion: 1,
-    kind: 'system',
+    kind: 'actor',
+    actorName: 'system',
+    actorVersion: 1,
+    origin: 'system',
     payload,
   } as const;
   const origin = { ...base, ...aggregate };
@@ -1998,9 +2009,9 @@ describe('Fresh harness commands', () => {
         const harness = yield* makeSystemHarness({ system });
         yield* harness.push({ ...origin, id: 'cmd_default_aggregate' });
         expect(observed).toEqual([
-          ['system', decoded, { encodes: 1, decodes: 1 }],
-          ['system', decoded],
-          ['cmd_default_aggregate', 'system', decoded],
+          ['actor', decoded, { encodes: 1, decodes: 1 }],
+          ['actor', decoded],
+          ['cmd_default_aggregate', 'actor', decoded],
         ]);
       }).pipe(withCuidFactory),
   );
@@ -2010,8 +2021,8 @@ describe('Fresh harness commands', () => {
       const harness = yield* makeSystemHarness({ system });
       yield* harness.push({ ...destination, id: 'cmd_default_service' });
       expect(observed).toEqual([
-        ['system', decoded],
-        ['system', decoded],
+        ['actor', decoded],
+        ['actor', decoded],
       ]);
     }).pipe(withCuidFactory),
   );

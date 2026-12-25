@@ -8,8 +8,6 @@ import { makeFn } from '@zerospin/logger';
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { ProjectionValues } from '../../aggregateProjection/aggregateProjectionIdentity.js';
-
 import type { readAggregateCommandTx } from './readAggregateCommandTx.js';
 import type { resolveAggregateExecution } from './resolveAggregateExecution.js';
 
@@ -52,16 +50,16 @@ export const evaluateAggregateCommand = makeFn(
           db: tx,
           actor: visibleActor,
           identity: {
-            ...(visibleActor.authentication?.identity
-              ? yield* Schema.decodeUnknownEffect(ProjectionValues)(
-                  command.claims.projection,
-                ).pipe(
+            ...(visibleActor.name === 'system'
+              ? {}
+              : yield* Schema.decodeUnknownEffect(
+                  Schema.Record(Schema.String, Schema.Unknown),
+                )(actorClaims?.identity).pipe(
                   mapParseError({
                     code: 'command-claims-unsupported',
-                    prefix: 'Invalid retained Actor projection',
+                    prefix: 'Invalid retained Actor identity',
                   }),
-                )
-              : { userId: command.claims.userId }),
+                )),
             aggregateId: command.aggregateId,
           },
         });

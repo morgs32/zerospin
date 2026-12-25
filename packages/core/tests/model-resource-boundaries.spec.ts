@@ -379,7 +379,10 @@ describe('Persisted model references', () => {
         const harness = yield* makeSystemHarness({ system });
         const command = {
           ...address,
-          kind: 'system',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 1,
+          origin: 'system',
           commandName: 'editCart',
           contractVersion: 1,
         } as const;
@@ -1603,7 +1606,10 @@ describe('Scheduled Agent commands', () => {
         });
         yield* harness.push({
           ...service,
-          kind: 'system',
+          kind: 'actor',
+          actorName: 'system',
+          actorVersion: 1,
+          origin: 'system',
           commandName: 'create',
           contractVersion: 1,
           id: 'cmd_create',
@@ -1637,7 +1643,10 @@ describe('Scheduled Agent commands', () => {
         for (const label of ['cancelled', 'due'] as const) {
           yield* harness.push({
             ...service,
-            kind: 'system',
+            kind: 'actor',
+            actorName: 'system',
+            actorVersion: 1,
+            origin: 'system',
             commandName: 'setReminder',
             contractVersion: 1,
             id: `cmd_${label}`,
@@ -1774,7 +1783,10 @@ describe('Scheduled Agent commands', () => {
 
   const writeFolderCommand = {
     ...service,
-    kind: 'system',
+    kind: 'actor',
+    actorName: 'system',
+    actorVersion: 1,
+    origin: 'system',
     commandName: 'writeFolder',
     contractVersion: 1,
   } as const;

@@ -69,7 +69,7 @@ export const createNote = makeContract({
 
 This example teaches the program shape. A production owner adds its actor and authorization rules; the [first-feature guide](/guides/build-first-feature) does that for the game.
 
-Grant ordinary contracts through Actor or owner `system` maps. Actor grants
+Grant ordinary contracts through `actors[name].contracts`. Authenticated Actors
 validate claims against the Actor's identity. System grants require claims-free
 contracts. External implementations belong only in the owner's `external` map.
 
@@ -174,8 +174,7 @@ never produce fresh outbound work. The receiving Chain assigns an ordinary comma
 records an exact claims-free ordinary command in the same System. Aggregate
 references use `{ aggregate: ownerDefinition, version: 1 }` and require an
 `aggregateId` when recording. Use the exact browser-safe owner definition retained
-by the release and exact completed contract object in that release's `system`
-map; composition and original preparation verify that binding. Durable destination admission is separate from
+by the release and exact completed contract object in that release's `actors.system.contracts`. Composition and original preparation verify that binding. Durable destination admission is separate from
 its execution and retained `outcome`.
 
 Declare provider work with browser-safe `defineAggregateExternalContract` or
@@ -186,8 +185,8 @@ models outside browser modules. Each emitted definition must resolve to its exac
 same-family implementation in the originating release's `external` map; Actor
 claims checks inspect that resolved implementation.
 
-Ordinary actor programs retain actor-selected reads. When private canonical
-derivation is required, record a command to an explicit claims-free internal
-ordinary contract granted in the owner's `system` map and invoked with
-`kind: 'system'`. Read [external work](/handbook/external-work)
+A recorded command runs with the destination System Actor’s selections and guards.
+The destination Chain records `kind: 'actor'`, `actorName: 'system'`, the granted
+Actor version and `origin: 'recorded'`. A follow-up declared on a branch records
+`kind: 'continuation'` and requires its own entry in the owner’s contract inventory. Read [external work](/handbook/external-work)
 for request, continuation and recovery boundaries.

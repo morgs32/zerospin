@@ -20,7 +20,8 @@ apply its model-data invariant throughout this task.
 
 Before choosing a mechanism, distinguish an ordinary command in another owner,
 a provider request, and observation of existing domain facts. Use
-`makeCommandOperation` for an ordinary command explicitly granted in the destination release's `system` map; inspect session selections and
+`makeCommandOperation` for an ordinary command granted by the destination
+release's `actors.system.contracts`. Inspect Session selections and
 queries for the facts consumers need. Browser reads stay within authenticated
 service sessions and their selected local rows. Private backend observations use
 SystemApi typed service selections, not named service queries or read-only
@@ -33,7 +34,7 @@ behaviors only when their separate lifetime and coordination fit the requirement
 Separate provider effects, private material and observable domain results.
 External implementations are registered only in the originating release's `external` map. Actor and System grants may reuse the same ordinary contract release.
 Agent schedules reference Agent-only contracts. Command operations require an
-explicit destination `system` grant.
+explicit destination `actors.system` grant.
 
 External responses become retained continuation input; keep private credentials
 out of responses that must not retain them, returning an opaque private reference
@@ -65,9 +66,10 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    construction and original preparation resolve and check both objects.
    Matching portable names confer no execution authority. Application code never
    supplies destination command IDs, kind or transport. The source Chain
-   delivers the frozen ID-less input with scalar `kind: 'system'` until
-   durable admission acknowledgement. An ordinary recorded command remains a
-   System command even when a continuation emitted it. The source Chain delivers
+   retries the frozen input at the same source position until the destination
+   acknowledges admission. The destination Chain assigns `kind: 'actor'`,
+   `origin: 'recorded'` and the exact System Actor version from its release,
+   even when a continuation emitted the command. The source Chain delivers
    operations independently and retains each final destination `outcome`, even
    without a continuation. A terminal admission refusal is retained separately
    and does not invoke a continuation. Destination execution refusal does not

@@ -134,7 +134,13 @@ describe('Agent-only contracts', () => {
   it.effect.each([
     {
       reason: 'System command',
-      command: { ...serviceCommand, kind: 'system' },
+      command: {
+        ...serviceCommand,
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
+      },
       claims: null,
     },
     {
@@ -207,7 +213,15 @@ describe('Agent-only contracts', () => {
     const release = makeContract({ definition: releaseService, ...initial });
     const known = Schema.is(release.knownCommandSchema);
     expect(known(serviceCommand)).toBe(true);
-    expect(known({ ...serviceCommand, kind: 'system' })).toBe(false);
+    expect(
+      known({
+        ...serviceCommand,
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
+      }),
+    ).toBe(false);
     expect(known({ ...serviceCommand, claims: {} })).toBe(false);
   });
 

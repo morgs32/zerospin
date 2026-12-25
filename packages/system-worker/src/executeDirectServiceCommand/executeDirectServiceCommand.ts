@@ -21,7 +21,7 @@ export const executeDirectServiceCommand = Effect.fn(
   });
   using lifetime = callerSignal && makeCallerLifetime(callerSignal);
   const outcome = yield* Effect.promise(() =>
-    chain.executeDirectSystemCommand({
+    chain.executeDirectCommand({
       command,
       ...(lifetime && { callerLifetime: lifetime.stream }),
     }),

@@ -9,10 +9,10 @@ import { describe, expect } from 'vitest';
 import { openTestDb } from '../../../../tests/support/openTestDb.ts';
 import { transitionAgentNodeProducerTx } from '../../src/agentNodeProducer/transitionAgentNodeProducerTx.ts';
 import { admitAggregateAgentCommandTx } from '../../src/AggregateChain/admitAggregateAgentCommandTx.ts';
-import { admitDirectSystemAggregateCommandTx } from '../../src/AggregateChain/admitDirectSystemAggregateCommandTx.ts';
+import { admitDirectAggregateCommandTx } from '../../src/AggregateChain/admitDirectAggregateCommandTx.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { readAdmittedAggregateCommand } from '../../src/AggregateChain/readAdmittedAggregateCommand.ts';
-import { admitDirectSystemServiceCommandTx } from '../../src/ServiceChain/admitDirectSystemServiceCommandTx.ts';
+import { admitDirectServiceCommandTx } from '../../src/ServiceChain/admitDirectServiceCommandTx.ts';
 import { admitServiceAgentCommandTx } from '../../src/ServiceChain/admitServiceAgentCommandTx.ts';
 import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
 import { aggregateExpiryV1 } from '../declarations/agents/aggregateExpiryV1.ts';
@@ -78,9 +78,15 @@ describe('AggregateChain scheduled command admission', () => {
     Effect.gen(function* () {
       const db = yield* openChain;
       const rejected = yield* Effect.exit(
-        admitDirectSystemAggregateCommandTx(db, {
+        admitDirectAggregateCommandTx(db, {
           key,
-          command: { ...input, kind: 'system' },
+          command: {
+            ...input,
+            kind: 'actor',
+            origin: 'system',
+            actorName: 'system',
+            actorVersion: 1,
+          },
           systemSpec: spec,
         }),
       );
@@ -135,6 +141,22 @@ describe('AggregateChain scheduled command admission', () => {
             spec,
           ),
         ).toEqual({ agentVersion: 1, acknowledgedPushIndex: 1 });
+        const conflict = yield* Effect.flip(
+          admitAggregateAgentCommandTx(
+            db,
+            {
+              key,
+              source,
+              command: { ...command, payload: command.payload + ' ' },
+              pushIndex: 1,
+            },
+            undefined,
+          ),
+        );
+        expect(conflict).toMatchObject({ code: 'node-admission-conflict' });
+        expect(db.select().from(agentNodeProducers).get()?.lastPushIndex).toBe(
+          1,
+        );
         yield* transitionAgentNodeProducerTx(db, producer, 'retire');
         const retired = yield* Effect.exit(
           admitAggregateAgentCommandTx(
@@ -203,9 +225,18 @@ describe('ServiceChain scheduled command admission', () => {
       const db = yield* openHarnessDb(serviceChainDbConfig);
       yield* transitionAgentNodeProducerTx(db, producer, 'activate');
       const rejected = yield* Effect.exit(
-        admitDirectSystemServiceCommandTx(
+        admitDirectServiceCommandTx(
           db,
-          { key, command: { ...input, kind: 'system' } },
+          {
+            key,
+            command: {
+              ...input,
+              kind: 'actor',
+              origin: 'system',
+              actorName: 'system',
+              actorVersion: 1,
+            },
+          },
           spec,
         ),
       );
@@ -324,6 +355,25 @@ describe('ServiceChain scheduled command admission', () => {
         expect(
           yield* admitServiceAgentCommandTx(db, submission, undefined),
         ).toEqual({ agentVersion: 1, acknowledgedPushIndex: 1 });
+        const conflict = yield* Effect.exit(
+          admitServiceAgentCommandTx(
+            db,
+            {
+              ...submission,
+              command: {
+                ...command,
+                payload: JSON.stringify({ resourceId: 'arv_one', dueAt: 121 }),
+              },
+            },
+            undefined,
+          ),
+        );
+        expect(Exit.findErrorOption(conflict)).toMatchObject({
+          value: { code: 'node-admission-conflict' },
+        });
+        expect(db.select().from(agentNodeProducers).get()?.lastPushIndex).toBe(
+          1,
+        );
         expect(db.select().from(commands).all()).toMatchObject([
           { ...producer, payload, pushIndex: 1 },
         ]);

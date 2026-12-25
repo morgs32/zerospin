@@ -39,7 +39,10 @@ export const systemHarnessExamples = Effect.gen(function* () {
     ...promotion,
     id: 'cmd_reserve',
     contractVersion: 1,
-    kind: 'system',
+    kind: 'actor',
+    actorName: 'system',
+    actorVersion: 1,
+    origin: 'system',
     commandName: 'reservePromotion',
     payload: { id: 'prv_one', aggregateId: 'user_one', cartId: 'crt_one' },
   } as const);

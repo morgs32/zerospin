@@ -1,4 +1,4 @@
-import { SystemServiceCommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { ActorCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { PREPARE_SERVICE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
 import {
@@ -26,7 +26,7 @@ const ServiceReplayRequestSchema = Schema.Struct({
     Schema.isInt(),
     Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
   ),
-  commandId: SystemServiceCommandSchema.fields.id,
+  commandId: ActorCommandSchema.fields.id,
   receivingServiceVersion: VersionSchema,
 });
 export type IServiceReplayRequest = typeof ServiceReplayRequestSchema.Type;
