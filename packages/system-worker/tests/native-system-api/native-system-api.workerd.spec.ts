@@ -19,7 +19,10 @@ import {
   type ISpanLinkRecord,
   type ITelemetryBatch,
 } from '@zerospin/logger';
-import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
+import {
+  authorizeAggregateSession,
+  decodeAggregateSession,
+} from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import {
@@ -3381,22 +3384,31 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
       });
       const commands: unknown[] = [];
       const failure = await config.managedRuntime.runPromise(
-        authorizeAggregateSession({
+        decodeAggregateSession({
           ...key,
-          db,
-          ...viewerRequest,
-          claims: {
-            aggregateId: key.aggregateId,
-            identity: { userId: 'one' },
-            claims: {},
-            identityBindings: {},
-            projection: {},
+          request: {
+            ...viewerRequest,
+            claims: {
+              ...viewerClaims,
+              aggregateId: key.aggregateId,
+              identity: { userId: 'one' },
+            },
           },
-          executeSystemAggregateCommand: ({ command }) => {
-            commands.push(command);
-            return Effect.fail(backpressure);
-          },
-        }).pipe(Effect.provideService(System, localSystem), Effect.flip),
+        }).pipe(
+          Effect.flatMap(session =>
+            authorizeAggregateSession({
+              session,
+              db,
+              systemId: key.systemId,
+              executeSystemAggregateCommand: ({ command }) => {
+                commands.push(command);
+                return Effect.fail(backpressure);
+              },
+            }),
+          ),
+          Effect.provideService(System, localSystem),
+          Effect.flip,
+        ),
       );
       expect(commands).toHaveLength(mode === 'forged' ? 0 : 1);
       for (const command of commands) expect(command).not.toHaveProperty('id');

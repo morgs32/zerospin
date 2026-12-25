@@ -3,7 +3,7 @@ import {
   requireUnexpired,
 } from '@zerospin/core/actor/authorizeActor';
 import { resolveInitializationCommand } from '@zerospin/core/actor/resolveInitializationCommand';
-import type { IAggregateSessionLock } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
+import { AggregateSessionLockSchema } from '@zerospin/core/aggregateSession/AggregateSessionLockSchema';
 import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import type { DirectSystemAggregateCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
@@ -24,50 +24,38 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { pick } from 'es-toolkit';
 
-/*
- * Admit an application session against this aggregate instance and release.
- *
- * 1. Select the Repo-owned aggregate release and validate the session lock.
- * 2. Decode actor claims and check aggregate instance membership.
- * 3. Invoke the actor authorizer and return the checked session spec.
- */
-export const authorizeAggregateSession = Effect.fn(
-  'AggregateVersionRepo.authorizeAggregateSession',
+export const decodeAggregateSession = Effect.fn(
+  'AggregateVersionRepo.decodeAggregateSession',
 )(function* (props: {
-  systemId: string;
   aggregateId: string;
   aggregateName: string;
   aggregateVersion: number;
-  sessionName: string;
-  claims: Readonly<Record<string, unknown>>;
-  aggregateSessionLock: IAggregateSessionLock;
-  db: IDb;
-  // Only actual admission backpressure from this framework callback escapes
-  // authored-refusal normalization; an authored error code grants no exemption.
-  executeSystemAggregateCommand(props: {
-    systemId: string;
-    command: typeof DirectSystemAggregateCommandSchema.Type;
-  }): Effect.Effect<
-    ICommandOutcome,
-    unknown,
-    AggregateChains | AggregateVersionRepos
-  >;
+  request: unknown;
 }) {
-  const {
-    aggregateId,
-    aggregateName,
-    aggregateVersion,
-    sessionName,
-    aggregateSessionLock,
-    db,
-    claims: suppliedClaims,
-    executeSystemAggregateCommand,
-    systemId,
-  } = props;
-
+  const { aggregateId, aggregateName, aggregateVersion, request } = props;
+  const input = yield* Schema.decodeUnknownEffect(
+    Schema.Struct({
+      sessionName: Schema.String,
+      aggregateSessionLock: Schema.Unknown,
+      claims: Schema.Unknown,
+    }),
+  )(request, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'aggregate-authorization-arguments-invalid',
+      prefix: 'Invalid Aggregate authorization arguments',
+    }),
+  );
+  const aggregateSessionLock = yield* Schema.decodeUnknownEffect(
+    AggregateSessionLockSchema,
+  )(input.aggregateSessionLock, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'aggregate-session-lock-invalid',
+      prefix: 'Invalid Aggregate Session lock',
+    }),
+  );
+  const { sessionName, claims: suppliedClaims } = input;
   const system = yield* System;
 
-  // 1 — resolve the release and validate the exact actor and declaration lock
   const aggregateRegistry = yield* getByKeyOrThrow({
     record: system.aggregates,
     key: aggregateName,
@@ -84,7 +72,6 @@ export const authorizeAggregateSession = Effect.fn(
     aggregateSessionLock,
   });
 
-  // 2 — claims validation applies even to the default authorizer
   if (!actor.claimsSchema || !actor.session) {
     return yield* makeZerospinError('admission-policy-invalid');
   }
@@ -101,10 +88,41 @@ export const authorizeAggregateSession = Effect.fn(
     return yield* makeZerospinError('actor-capability-mismatch');
   }
 
-  // 3 — Check the deadline on both sides of potentially remote reads.
   if (!actor.identityBindings) {
     return yield* makeZerospinError('admission-policy-invalid');
   }
+  yield* requireUnexpired(claims);
+  const checked = {
+    ...sessionSpec,
+    identityBindings: pick(
+      actor.identityBindings,
+      Object.keys(aggregateSessionLock.contracts),
+    ),
+  };
+  return { aggregateId, aggregateRelease, actor, claims, checked };
+});
+
+/** Check the deadline again after catchup and after potentially remote policy reads. */
+export const authorizeAggregateSession = Effect.fn(
+  'AggregateVersionRepo.authorizeAggregateSession',
+)(function* (props: {
+  session: Effect.Success<ReturnType<typeof decodeAggregateSession>>;
+  systemId: string;
+  db: IDb;
+  // Only actual admission backpressure from this framework callback escapes
+  // authored-refusal normalization; an authored error code grants no exemption.
+  executeSystemAggregateCommand(props: {
+    systemId: string;
+    command: typeof DirectSystemAggregateCommandSchema.Type;
+  }): Effect.Effect<
+    ICommandOutcome,
+    unknown,
+    AggregateChains | AggregateVersionRepos
+  >;
+}) {
+  const { session, systemId, db, executeSystemAggregateCommand } = props;
+  const { aggregateId, aggregateRelease, actor, claims, checked } = session;
+  const { name: aggregateName, version: aggregateVersion } = aggregateRelease;
   yield* requireUnexpired(claims);
   const decision = yield* authorizeActor({
     release: aggregateRelease,
@@ -122,14 +140,7 @@ export const authorizeAggregateSession = Effect.fn(
     return yield* makeZerospinError('session-access-revoked');
   }
   yield* requireUnexpired(claims);
-  const checked = {
-    ...sessionSpec,
-    identityBindings: pick(
-      actor.identityBindings,
-      Object.keys(aggregateSessionLock.contracts),
-    ),
-  };
-  const { initialize } = actor.session;
+  const initialize = actor.session?.initialize;
   if (!initialize) return checked;
   // Initialization can reenter the same Chain. Never hold an execution permit here.
   const admissionBackpressure = new Set<unknown>();

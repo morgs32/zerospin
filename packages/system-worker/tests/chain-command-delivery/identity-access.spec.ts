@@ -12,8 +12,14 @@ import {
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeZerospinError } from '@zerospin/error';
-import { authorizeAggregateSession } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
-import { makeSessionAccessCheck } from '@zerospin/owner-release-worker/AggregateVersionRepo/makeSessionAccessCheck';
+import {
+  authorizeAggregateSession,
+  decodeAggregateSession,
+} from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
+import {
+  decodeSessionAccess,
+  evaluateSessionAccess,
+} from '@zerospin/owner-release-worker/AggregateVersionRepo/checkSessionAccess/checkSessionAccess';
 import { encodeShape, primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -104,11 +110,6 @@ it.effect(
       const db = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: aggregateVersionRepoDbConfig,
       });
-      const check = makeSessionAccessCheck({
-        db,
-        aggregateRelease: account,
-        aggregateId,
-      });
       const [active, removed, outage, moved] = yield* Effect.all([
         authenticateAggregate({
           ...selection,
@@ -129,24 +130,22 @@ it.effect(
       ]);
       expect(sameSessionIdentity(active, removed)).toBe(true);
       expect(sameSessionIdentity(active, moved)).toBe(false);
-      const subject = {
-        actorName: moderator.name,
-        origin: 'session' as const,
-        sessionName: 'web',
-      };
+      const check = (claims: typeof active) =>
+        decodeSessionAccess({
+          aggregateRelease: account,
+          aggregateId,
+          subject: { actorName: moderator.name, origin: 'session', claims },
+        }).pipe(
+          Effect.flatMap(subject => evaluateSessionAccess({ db, subject })),
+        );
       const open = {
-        systemId: 'sys_test',
-        aggregateId,
-        aggregateName: account.name,
-        aggregateVersion: 1,
-        db,
-        sessionName: subject.sessionName,
+        sessionName: 'web',
         aggregateSessionLock: {
           aggregateName: account.name,
           aggregateVersion: 1,
           identity: encodeShape(moderator.authentication.identity),
           identityBindings: {},
-          sessionName: subject.sessionName,
+          sessionName: 'web',
           origin: {
             kind: 'actor' as const,
             actorName: moderator.name,
@@ -155,48 +154,50 @@ it.effect(
           models: {},
           contracts: {},
         },
-        executeSystemAggregateCommand: () =>
-          Effect.die('Unexpected provisioning command'),
       };
-      expect(
-        yield* Effect.exit(
-          authorizeAggregateSession({ ...open, claims: removed }),
-        ),
-      ).toMatchObject({
+      const authorize = (claims: typeof active) =>
+        decodeAggregateSession({
+          aggregateId,
+          aggregateName: account.name,
+          aggregateVersion: 1,
+          request: { ...open, claims },
+        }).pipe(
+          Effect.flatMap(session =>
+            authorizeAggregateSession({
+              session,
+              db,
+              systemId: 'sys_test',
+              executeSystemAggregateCommand: () =>
+                Effect.die('Unexpected provisioning command'),
+            }),
+          ),
+        );
+      expect(yield* Effect.exit(authorize(removed))).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-revoked' } }] },
       });
       // Unstorable facts must fail before admission, even when a guard never reads them.
       expect(
         yield* Effect.exit(
-          authorizeAggregateSession({
-            ...open,
-            claims: { ...active, claims: { role: 'invalid' } },
-          }),
+          authorize({ ...active, claims: { role: 'invalid' } }),
         ),
       ).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-unavailable' } }] },
       });
       expect(initialize).not.toHaveBeenCalled();
-      yield* authorizeAggregateSession({ ...open, claims: active });
+      yield* authorize(active);
       expect(initialize).toHaveBeenCalledTimes(1);
-      expect(yield* check({ ...subject, claims: active })).toBe(true);
-      expect(yield* check({ ...subject, claims: removed })).toBe(false);
-      expect(
-        yield* Effect.exit(check({ ...subject, claims: outage })),
-      ).toMatchObject({
+      expect(yield* check(active)).toBe(true);
+      expect(yield* check(removed)).toBe(false);
+      expect(yield* Effect.exit(check(outage))).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-unavailable' } }] },
       });
 
       // A policy read can cross the deadline before provisioning starts.
       completeAuthorizationRead.mockReturnValueOnce(TestClock.adjust(5000));
-      expect(
-        yield* Effect.exit(
-          authorizeAggregateSession({ ...open, claims: active }),
-        ),
-      ).toMatchObject({
+      expect(yield* Effect.exit(authorize(active))).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-expired' } }] },
       });
@@ -204,11 +205,7 @@ it.effect(
 
       // An already expired open cannot even start the policy read.
       completeAuthorizationRead.mockClear();
-      expect(
-        yield* Effect.exit(
-          authorizeAggregateSession({ ...open, claims: active }),
-        ),
-      ).toMatchObject({
+      expect(yield* Effect.exit(authorize(active))).toMatchObject({
         _tag: 'Failure',
         cause: { reasons: [{ error: { code: 'session-access-expired' } }] },
       });
@@ -225,7 +222,7 @@ it.effect(
         cause: { reasons: [{ error: { code: 'session-access-expired' } }] },
       });
       // An original admitted before expiry keeps the claims it was admitted with.
-      expect(yield* check({ ...subject, claims: active })).toBe(true);
+      expect(yield* check(active)).toBe(true);
       expect(initialize).toHaveBeenCalledTimes(1);
     }).pipe(Effect.provide(Layer.effectContext(managedRuntime.contextEffect))),
 );
