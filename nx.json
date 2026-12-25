@@ -104,5 +104,8 @@
       "workspaceChangelog": false,
       "projectChangelogs": false
     }
+  },
+  "affected": {
+    "legacy": false
   }
 }
