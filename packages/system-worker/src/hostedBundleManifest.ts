@@ -30,16 +30,24 @@ export function getHostedReleases(spec: ISystemSpec) {
   return releases;
 }
 
-export function validateHostedBundleManifest(
-  spec: ISystemSpec,
-  releases: readonly IHostedReleaseScope['release'][],
-) {
+export function validateHostedBundleManifest({
+  spec,
+  modules,
+}: {
+  spec: ISystemSpec;
+  modules: readonly Pick<IHostedReleaseScope, 'release'>[];
+}) {
   if (hashSystemSpec(spec) !== spec.hash) {
     throw new Error(
       'Submitted SystemSpec hash does not match the declaration.',
     );
   }
-  if (!matchesHostedReleases(spec, releases)) {
+  if (
+    !matchesHostedReleases(
+      spec,
+      modules.map(module => module.release),
+    )
+  ) {
     throw new Error(
       'Submitted Workers do not match the releases declared by the SystemSpec.',
     );

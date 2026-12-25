@@ -3108,6 +3108,51 @@ it('rejects mutation when a deployment request reaches an unexpected Worker vers
   expect((await repo.getAcceptedSystemSpec()).result).toEqual(unbound);
 });
 
+it.each([
+  {
+    name: 'mismatched SystemSpec hash',
+    spec: { ...emptySpec, hash: hostedSpec.hash },
+    reason: 'Submitted SystemSpec hash does not match the declaration.',
+  },
+  {
+    name: 'missing release',
+    spec: withoutAgent,
+    reason:
+      'Submitted Workers do not match the releases declared by the SystemSpec.',
+  },
+])(
+  'rejects a hosted begin with a $name before cold startup',
+  async ({ spec, reason }) => {
+    const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
+    const startup = vi.spyOn(SystemRepo.prototype, 'onRepoStartup');
+    await runInDurableObject(
+      exports.SystemRepo.getByName('system'),
+      async (_, state) => {
+        const { sql, kv } = state.storage;
+        const schema = () =>
+          sql.exec('SELECT sql FROM sqlite_schema ORDER BY name').toArray();
+        const before = schema();
+        const hosted = new SystemRepo(state, routing);
+        await expect(
+          withEnv(routing, () =>
+            hosted.hostedDeployment(credential, {
+              action: 'begin',
+              spec,
+              modules: [],
+              ...newAttempt(1),
+              expectedServingOrder: 0,
+              expectedCatalogOrder: 0,
+            }),
+          ),
+        ).rejects.toThrow(reason);
+        expect(schema()).toEqual(before);
+        expect(Array.from(kv.list())).toEqual([]);
+        expect(startup).not.toHaveBeenCalled();
+      },
+    );
+  },
+);
+
 /**
  * 1. Inspect empty storage and verify no catalog or ledger exists.
  * 2. Begin the deployment and verify provisioning has now occurred.

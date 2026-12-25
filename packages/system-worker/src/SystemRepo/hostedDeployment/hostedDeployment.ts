@@ -160,10 +160,6 @@ function checkHostedCandidate(
   command: typeof inspect.Type | IBegin,
 ) {
   const { spec, modules } = command;
-  validateHostedBundleManifest(
-    spec,
-    modules.map(m => m.release),
-  );
   const builds = new Map(modules.map(m => [hostedPlacement(m.release), m]));
   const retainedOwners = readRetainedHostedOwners(kv);
   for (const { release, buildSha256 } of retainedOwners) {
@@ -222,10 +218,16 @@ function checkHostedCandidate(
   return undefined;
 }
 
-export const decodeHostedDeployment = (input: unknown): ICommand =>
-  Schema.decodeUnknownSync(deploymentCommand)(input, {
+export function decodeHostedDeployment(input: unknown): ICommand {
+  const command = Schema.decodeUnknownSync(deploymentCommand)(input, {
     onExcessProperty: 'error',
   });
+  // A first begin can provision the catalog without a separate inspect.
+  if (command.action === 'inspect' || command.action === 'begin') {
+    validateHostedBundleManifest(command);
+  }
+  return command;
+}
 
 /** Open the verified catalog for installation before publishing a successful deployment result. */
 export async function hostedDeployment(props: {
@@ -358,6 +360,7 @@ export async function hostedDeployment(props: {
     reused || resuming ? serving.catalogOrder : serving.catalogOrder + 1;
   if (!resuming) {
     // A failed activation may have installed new immutable pins since begin.
+    validateHostedBundleManifest(pending);
     const reason = checkHostedCandidate(db, kv, pending);
     if (reason) return fail(reason);
     const prepared = reused
