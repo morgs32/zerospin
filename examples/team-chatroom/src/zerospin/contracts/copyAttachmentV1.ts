@@ -14,31 +14,36 @@ import { finishAttachmentV1 } from './finishAttachmentV1.ts';
 export const copyAttachmentV1 = makeExternalContract({
   definition: copyAttachmentDefinitionV1,
   request: Effect.fn('copyAttachment')(function* (props: {
+    aggregateId: string;
     payload: IInferCommandPayload<typeof copyAttachmentDefinitionV1.payload>;
   }) {
-    const { payload } = props;
+    const { aggregateId, payload } = props;
     const { env } = yield* Effect.promise(() => import('cloudflare:workers'));
     return yield* attachments
-      .copyToTeam(payload, payload, async () => {
-        const { result } = await env.INSTANCE_ROUTER.readAggregateApi(
-          {
-            aggregateName: userV1.name,
-            aggregateVersion: userV1.version,
-            aggregateId: payload.userId,
-          },
-          'ownsOriginal',
-          {
-            assetId: payload.assetId,
-          },
-        );
-        if (result._tag === 'Failure') {
-          throw new Error('Could not read User original ownership');
-        }
-        if (typeof result.success !== 'boolean') {
-          throw new Error('Invalid User ownership result');
-        }
-        return result.success;
-      })
+      .copyToTeam(
+        { userId: payload.userId, assetId: payload.assetId },
+        { teamId: aggregateId, attachmentId: payload.attachmentId },
+        async () => {
+          const { result } = await env.INSTANCE_ROUTER.readAggregateApi(
+            {
+              aggregateName: userV1.name,
+              aggregateVersion: userV1.version,
+              aggregateId: payload.userId,
+            },
+            'ownsOriginal',
+            {
+              assetId: payload.assetId,
+            },
+          );
+          if (result._tag === 'Failure') {
+            throw new Error('Could not read User original ownership');
+          }
+          if (typeof result.success !== 'boolean') {
+            throw new Error('Invalid User ownership result');
+          }
+          return result.success;
+        },
+      )
       .pipe(
         Effect.provide(mediaLibraryStorage(env)),
         Effect.mapError(() => makeZerospinError('team-copy-unobserved')),
