@@ -53,17 +53,22 @@ const authenticatedActor = {
   actorName: authenticatedName,
   actorVersion: VersionSchema,
 };
+// A Chain persists the encoded facts as JSON. Reject a lossy encoding before
+// it can occupy a producer position that the addressed release cannot execute.
+const encodedFacts = Schema.Record(Schema.String, Schema.Unknown).check(
+  Schema.makeFilter(Schema.is(Schema.JsonObject)),
+);
 export const ActorCommandSchema = Schema.Struct({
   ...authenticatedActor,
   origin: Schema.Literal('session'),
-  claims: Schema.Record(Schema.String, Schema.Unknown),
+  claims: encodedFacts,
   nodeId: Schema.NonEmptyString,
   sessionName: Schema.NonEmptyString,
   pushIndex: positiveIndexSchema,
 });
 export const ActorFactsSchema = Schema.Struct({
-  identity: Schema.Record(Schema.String, Schema.Unknown),
-  claims: Schema.Record(Schema.String, Schema.Unknown),
+  identity: encodedFacts,
+  claims: encodedFacts,
   expiresAt: Schema.optionalKey(Schema.Finite),
 });
 const DirectActorCommandSchema = Schema.Struct({

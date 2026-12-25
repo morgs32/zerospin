@@ -9,9 +9,10 @@ import { mapValues, omit } from 'es-toolkit';
 
 import type { IAnyActorRelease } from '../actor/types.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
-import type {
-  CredentialAggregateCommandSchema,
-  DirectServiceCommandSchema,
+import {
+  ActorFactsSchema,
+  type CredentialAggregateCommandSchema,
+  type DirectServiceCommandSchema,
 } from '../contracts/CommandSchema.ts';
 import { makeCommandPayloadCodec } from '../contracts/makeCommandPayloadCodec.ts';
 import { validateCurrentPayload } from '../contracts/validatePayload.ts';
@@ -91,6 +92,9 @@ function authority(actor: IActor, args: unknown[]) {
         prefix: 'Invalid asserted Actor facts',
       }),
     );
+    if (!Schema.is(ActorFactsSchema)(claims)) {
+      return yield* makeZerospinError('actor-facts-invalid');
+    }
     return { origin: 'direct' as const, actorName: actor.name, claims };
   });
 }

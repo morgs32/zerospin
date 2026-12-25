@@ -9,7 +9,7 @@ import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IActorGatewayRpc } from '@zerospin/core/systemApi/IActorGatewayRpc';
 import { newSyncRpcSession } from '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession';
 import type { IRpcEnvelope } from '@zerospin/logger';
-import { makeActorApi } from '@zerospin/sdk/server';
+import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -2151,21 +2151,90 @@ describe('on an admitted socket', () => {
   });
 });
 
+const employeeActor = system.services.reservations.releases[1].actors.employee;
+const employeeSelection = {
+  actorName: employeeActor.name,
+  actorVersion: employeeActor.version,
+};
+const employeeLock = makeServiceSessionLock({
+  ...release,
+  ...employeeSelection,
+  kind: 'service',
+  sessionName: 'employees',
+  identity: employeeActor.authentication.identity,
+  claimsSchema: employeeActor.claimsSchema,
+  models: employeeActor.session.exposedModels,
+  modelNames: ['reservation'],
+  contracts: employeeActor.contracts,
+});
+
+it('rejects nonportable asserted facts before sending a direct command', async () => {
+  const http = routeServiceHttp();
+  const reservations = makeSystemApi({
+    url,
+    secretKey: 'sk_dev',
+  }).getServiceApi(reservationsV1);
+  const employee = reservations.actors.employee({
+    identity: { employee: 'alice', organization: 'rsv_red' },
+    claims: { role: 'private-role', quota: Infinity },
+  });
+  const error = await Effect.runPromise(
+    Effect.flip(employee.rejectProbeObservation({ reservationId: 'rsv_red' })),
+  );
+  expect(error).toMatchObject({ code: 'actor-facts-invalid' });
+  expect(http).not.toHaveBeenCalled();
+});
+
+it('rejects nonportable authenticated facts before a ticket or Service position is allocated', async () => {
+  const access = await serviceApi().admit({
+    ...employeeSelection,
+    credentials: 'unbounded',
+  });
+  const session = await access.authorize({
+    sessionName: 'employees',
+    serviceSessionLock: employeeLock,
+  });
+  const ticket = await session.createWebSocketTicket({
+    args: [{ serviceVersion: 1 }],
+    traceContext: null,
+  });
+  expect(ticket.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'identity-result-invalid' },
+  });
+  expect(await readTickets()).toEqual([]);
+
+  routeServiceHttp();
+  const reservations = makeActorApi({ url }).getServiceApi(reservationsV1);
+  const unbounded = reservations.actors.employee({ credentials: 'unbounded' });
+  const error = await Effect.runPromise(
+    Effect.flip(unbounded.rejectProbeObservation({ reservationId: 'rsv_red' })),
+  );
+  expect(error).toMatchObject({ code: 'identity-result-invalid' });
+  expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  const alice = reservations.actors.employee({ credentials: 'alice' });
+  const outcome = await Effect.runPromise(
+    alice.rejectProbeObservation({ reservationId: 'rsv_red' }),
+  );
+  expect(outcome.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'fixture-continuation-failed' },
+  });
+  expect(
+    (await source.getServiceCommand({ serviceIndex: 1 })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: {
+      claims: { identity: { employee: 'alice' }, claims: { quota: 1 } },
+    },
+  });
+});
+
 it('shares a Service projection by organization while checking every employee before release', async () => {
   const api = serviceApi();
-  const actor = system.services.reservations.releases[1].actors.employee;
-  const selection = { actorName: actor.name, actorVersion: actor.version };
-  const serviceSessionLock = makeServiceSessionLock({
-    ...release,
-    ...selection,
-    kind: 'service',
-    sessionName: 'employees',
-    identity: actor.authentication.identity,
-    claimsSchema: actor.claimsSchema,
-    models: actor.session.exposedModels,
-    modelNames: ['reservation'],
-    contracts: actor.contracts,
-  });
   const openEmployeeSocket = async (ticket: string) =>
     observe(
       await systemRepo.fetch(
@@ -2178,10 +2247,13 @@ it('shares a Service projection by organization while checking every employee be
   const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
   const readers = [];
   for (const employee of ['alice', 'bob', 'carol']) {
-    const access = await api.admit({ ...selection, credentials: employee });
+    const access = await api.admit({
+      ...employeeSelection,
+      credentials: employee,
+    });
     const session = await access.authorize({
       sessionName: 'employees',
-      serviceSessionLock,
+      serviceSessionLock: employeeLock,
     });
     const { result } = await session.createWebSocketTicket({
       args: [{ serviceVersion: 1 }],
@@ -2196,7 +2268,7 @@ it('shares a Service projection by organization while checking every employee be
     const socket = await openEmployeeSocket(result.success.ticket);
     const address = {
       ...release,
-      ...selection,
+      ...employeeSelection,
       systemId: key.systemId,
       projection: { organization },
     };
@@ -2226,7 +2298,7 @@ it('shares a Service projection by organization while checking every employee be
       type: 'pushServiceCommand',
       command: {
         ...release,
-        ...selection,
+        ...employeeSelection,
         claims: alice.claims,
         kind: 'actor',
         sessionName: 'employees',
