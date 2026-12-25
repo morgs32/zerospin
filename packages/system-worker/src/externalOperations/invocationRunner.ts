@@ -136,6 +136,7 @@ export function makeInvocationRunner<
   SUBMISSION extends ISubmission,
   ACKNOWLEDGEMENT,
 >(props: {
+  activate: () => Promise<void>;
   db: IDb;
   recoveryRegistry: IRecoveryRegistry;
   background(promise: Promise<void>): void;
@@ -157,6 +158,7 @@ export function makeInvocationRunner<
   const acknowledgementSchema = props.acknowledgementSchema.bind(props);
   const admit = props.admit.bind(props);
   const {
+    activate,
     db,
     recoveryRegistry,
     assignment,
@@ -318,6 +320,7 @@ export function makeInvocationRunner<
           prefix: 'Invalid external invocation',
         }),
       );
+      yield* Effect.promise(activate);
       return yield* enqueueInvocationTx(db, work).pipe(
         recoveryRegistry.commitWithRecovery,
       );
@@ -333,6 +336,7 @@ export function makeInvocationRunner<
           prefix: 'Invalid external operation position',
         }),
       );
+      yield* Effect.promise(activate);
       const acknowledgedEnqueueIndex =
         db
           .select()

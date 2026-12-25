@@ -1,59 +1,25 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
-import {
-  ReadQueryResultSchema,
-  type IReadQuery,
-} from '@zerospin/core/models/reads/ReadQuerySchema';
-import { System } from '@zerospin/core/system/System';
-import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
+import type { compileReadQuery } from '@zerospin/core/models/reads/compileReadQuery';
+import { ReadQueryResultSchema } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { ensureZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Semaphore from 'effect/Semaphore';
 
-import type { ServiceVersionRepo } from '../ServiceVersionRepo.js';
-
-/**
- * ServiceVersionRepo answers SystemApi reads from its current committed view.
- * Reading does not advance replay.
- *
- * 1. Resolve the executable release.
- * 2. Compile and read under the execution permit.
- */
+// Only the committed materialization read needs the execution permit.
 export const executeServiceQuery = makeFn(
   'ServiceVersionRepo.executeServiceQuery',
 )(function* (props: {
   db: IDb;
-  key: ServiceVersionRepo['key'];
-  query: IReadQuery;
+  query: ReturnType<typeof compileReadQuery>;
   execution: Semaphore.Semaphore;
 }) {
-  const { db, key, query, execution } = props;
-
-  // 1 — The retained Repo key selects the Service release. The caller's model
-  // descriptions cannot choose a different registry.
-  const system = yield* System;
-  const registry = yield* getByKeyOrThrow({
-    record: system.services,
-    key: key.serviceName,
-    recordKind: 'services',
-  });
-  const serviceRelease = yield* getByKeyOrThrow({
-    record: registry.releases,
-    key: key.serviceVersion,
-    recordKind: 'listed versions',
-  });
-
-  // 2 — Compile against the owner tables and return positional rows with their
-  // layout so the SDK can verify it before decoding.
+  const { db, query, execution } = props;
   return yield* execution.withPermits(1)(
     Effect.try({
       try: () => {
-        const { builtQuery, compilerVersion, layout } = compileReadQuery({
-          models: serviceRelease.models,
-          query,
-        });
+        const { builtQuery, compilerVersion, layout } = query;
         const rows = Schema.decodeUnknownSync(
           ReadQueryResultSchema.fields.rows,
         )(

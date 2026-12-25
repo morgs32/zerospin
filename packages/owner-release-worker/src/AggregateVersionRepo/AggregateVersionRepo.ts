@@ -77,6 +77,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import { prepareReleaseQuery } from '../prepareReleaseQuery.js';
 import { readReleaseApi } from '../readReleaseApi.js';
 
 import { authorizeAggregateSession } from './authorizeAggregateSession/authorizeAggregateSession.js';
@@ -160,6 +161,7 @@ export class AggregateVersionRepo
   readonly recoveryRegistry = makeRecoveryRegistry(this.repoAlarms);
 
   readonly #invocations = makeInvocationRunner({
+    activate: this.activate,
     db: this.db,
     recoveryRegistry: this.recoveryRegistry,
     background: promise => this.ctx.waitUntil(promise),
@@ -188,14 +190,12 @@ export class AggregateVersionRepo
   }
 
   async inspectInvocation(position: IExternalOperationPosition) {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.inspectInvocation(position).pipe(makeWorkerRpcEnvelope),
     );
   }
 
   async enqueueInvocation(input: typeof AggregateInvocation.Type) {
-    await this.activate();
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       this.#invocations.enqueueInvocation(input).pipe(makeWorkerRpcEnvelope),
     );
@@ -563,34 +563,44 @@ export class AggregateVersionRepo
         ),
       );
     }
-    await this.activate();
-    return readReleaseApi(
-      {
-        pinnedReads: this.#pinnedReads,
-        catchup:
-          freshness === 'finalized'
-            ? catchupMaterialization({ repo: this, key: this.key })
-            : undefined,
-        release: this.#getRelease(),
-        db: this.db,
-        storage: this.ctx.storage,
-      },
-      method,
+    return readReleaseApi({
+      name: method,
       input,
-    );
+      activate: this.activate,
+      pinnedReads: this.#pinnedReads,
+      catchup:
+        freshness === 'finalized'
+          ? catchupMaterialization({ repo: this, key: this.key })
+          : undefined,
+      release: this.#getRelease(),
+      db: this.db,
+      storage: this.ctx.storage,
+    });
   }
 
   /** Read the declared models from this version's current committed materialization. */
   async executeAggregateQuery(
     query: IReadQuery,
   ): ReturnType<IAggregateVersionRepo['executeAggregateQuery']> {
+    const prepared = prepareReleaseQuery({
+      input: query,
+      models: this.#getRelease().models,
+      code: 'aggregate-query-execution-failed',
+    });
+    if (prepared._tag === 'Failure') {
+      return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+        Effect.fail(prepared.failure).pipe(
+          Effect.withSpan('AggregateVersionRepo.executeAggregateQuery'),
+          makeWorkerRpcEnvelope,
+        ),
+      );
+    }
     await this.activate();
     return this.#pinnedReads.run('executeAggregateQuery', () =>
       authoredReleaseRepoRuntime.managedRuntime.runPromise(
         executeAggregateQuery({
-          query,
+          query: prepared.success,
           db: this.db,
-          key: this.key,
           execution: this.#execution,
         }).pipe(effect => makeWorkerRpcEnvelope(effect)),
       ),
