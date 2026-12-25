@@ -244,6 +244,13 @@ testSystem(
       success: { aggregateVersion: 2, aggregateIndex: 1 },
     });
 
+    const refused = await source.admitDirectCommand({
+      command: { ...command, aggregateVersion: 2, actorVersion: 2 },
+    });
+    expect(refused.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'command-admission-grant-invalid' },
+    });
     const second = await source.admitDirectCommand({
       command: { ...command, commandName: 'observeTime' },
     });
@@ -296,6 +303,7 @@ testSystem(
       success: {
         commandName: 'reserveBatch',
         outcome: { result: unsupported },
+        operations: [],
       },
     });
     alarm.mockRestore();
@@ -337,6 +345,10 @@ testSystem(
       },
     });
     expect(fresh.result).toMatchObject({ success: { result: success } });
+
+    // The same grant is still active on V1 after V2 withdraws it.
+    const later = await source.admitDirectCommand({ command });
+    expect(later.result).toMatchObject({ success: { aggregateIndex: 4 } });
   },
 );
 
@@ -438,7 +450,13 @@ testV2(
     ).toMatchObject({
       success: {
         id: admittedId,
-        outcome: { result: unsupported },
+        outcome: {
+          result: {
+            _tag: 'Failure',
+            failure: { code: 'aggregate-guard-failed' },
+          },
+        },
+        operations: [],
       },
     });
     expect((await source.acknowledgeAggregateBranch(ack)).result._tag).toBe(

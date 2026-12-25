@@ -1,9 +1,5 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
-import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
-import {
-  makeAggregate,
-  upgradeAggregate,
-} from '@zerospin/core/aggregate/make/makeAggregate';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
@@ -85,6 +81,9 @@ import { readAggregateExternalAttempts } from './aggregateExternalProbeControls.
 import { bookerV1 } from './bookerV1.ts';
 import type { GameReplayWriter } from './gameReplayWriter.ts';
 import { payment } from './paymentV1.ts';
+import { accountV1 as replaySource } from './replay/accountV1.ts';
+import { accountV2 as aggregateRelease } from './replay/accountV2.ts';
+import { program as replayProgram } from './replay/program.ts';
 import config, {
   pinnedOlderConfig,
   pinnedStableConfig,
@@ -128,6 +127,7 @@ declare global {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  replayProgram.mockClear();
   await reset();
 });
 
@@ -1554,108 +1554,12 @@ testAccountV2(
   },
 );
 
-function replayReleases() {
-  const repo = accountRepoV2();
-  const program = vi.fn(() => Effect.void);
-  const ordinary = { version: 1, payload: {}, program } as const;
-  const afterRefusal = makeContract({
-    definition: defineAggregateContract('afterRefusal'),
-    ...ordinary,
-  });
-  const missingHere = makeContract({
-    definition: defineAggregateContract('missingHere'),
-    ...ordinary,
-  });
-  const lineage = defineAggregateContract('lineage');
-  const local = makeContract({ definition: lineage, ...ordinary });
-  const original = makeContract({
-    definition: lineage,
-    ...ordinary,
-    version: 2,
-  });
-  const { db, authentication } =
-    system.aggregates.account.releases[1].actors.viewer;
-  const actor = {
-    db,
-    authentication,
-    session: { exposedModels: {} },
-    selections: {},
-  };
-  const sourceViewer = makeActor({
-    definition: defineAggregateActor({ name: 'viewer' }),
-    ...actor,
-    version: 1,
-    contracts: { afterRefusal },
-  });
-  const localViewer = makeActor({
-    definition: defineAggregateActor({ name: 'viewer' }),
-    ...actor,
-    version: 2,
-    contracts: {},
-  });
-  const account = { name: 'account' } as const;
-  const refuseReplay = makeContract({
-    definition: defineAggregateContract('refuseReplay'),
-    version: 1,
-    payload: { phase: primitives.text() },
-    failures: { refused: ContractError.schema({ code: 'replay-refused' }) },
-    program: () => Effect.void,
-  });
-  const replayV2 = upgradeContract({
-    from: refuseReplay,
-    version: 2,
-    guard: ({ payload, failures }) =>
-      payload.phase === 'guard'
-        ? failures.refused.make({ message: 'Guard refused replay' })
-        : Effect.void,
-    program: ({ failures }) =>
-      failures.refused.make({ message: 'Program refused replay' }),
-  });
-  const source = makeAggregate({
-    definition: account,
-    version: 1,
-    models: {},
-    actors: {
-      system: makeActor({
-        definition: defineAggregateActor({ name: 'system' }),
-        version: 1,
-        db: makeQueryDbVersion({ models: {} }),
-        selections: {},
-        contracts: {
-          afterRefusal,
-          missingHere,
-          lineage: original,
-          refuseReplay,
-        },
-      }),
-      viewer: sourceViewer,
-    },
-  });
-  const aggregateRelease = upgradeAggregate({
-    version: 2,
-    rebuildFrom: source,
-    models: {},
-    actors: {
-      system: upgradeActor({
-        from: source.actors.system,
-        version: 2,
-        contracts: {
-          lineage: local,
-          refuseReplay: replayV2,
-          missingHere: null,
-        },
-      }),
-      viewer: localViewer,
-    },
-
-    contracts: { missingHere: null },
-  });
-  const localSystem = makeSystem({
-    name: 'replay-resolution',
-    aggregates: { account: { releases: { 1: source, 2: aggregateRelease } } },
-  });
-  return { repo, program, aggregateRelease, localSystem };
-}
+const localSystem = makeSystem({
+  name: 'replay-resolution',
+  aggregates: {
+    account: { releases: { 1: replaySource, 2: aggregateRelease } },
+  },
+});
 
 function readMaterialization({ db, schema }: AggregateVersionRepo) {
   return {
@@ -1692,7 +1596,7 @@ testAccountV2.each([
 ] as const)(
   'retains a replay refusal for $name and advances',
   async ({ source }) => {
-    const { repo, program, aggregateRelease, localSystem } = replayReleases();
+    const repo = accountRepoV2();
     await runInDurableObject(repo, async instance => {
       const {
         db,
@@ -1712,7 +1616,7 @@ testAccountV2.each([
           Effect.provideService(System, localSystem),
         ),
       );
-      expect(program).not.toHaveBeenCalled();
+      expect(replayProgram).not.toHaveBeenCalled();
       assert(refused);
       expect(refused.operations).toEqual([]);
       expect(refused.outcome).toMatchObject({
@@ -1747,7 +1651,7 @@ testAccountV2.each([
         }).pipe(Effect.provideService(System, localSystem)),
       );
       expect(next?.outcome.result._tag).toBe('Success');
-      expect(program).toHaveBeenCalledOnce();
+      expect(replayProgram).toHaveBeenCalledOnce();
       expect(readMaterialization(instance).head).toMatchObject([
         { aggregateIndex: 2 },
       ]);
@@ -1796,7 +1700,7 @@ testAccountV2.each([
 ] as const)(
   'stops replay before publication on invalid %s',
   async (_, change, code) => {
-    const { repo, program, aggregateRelease, localSystem } = replayReleases();
+    const repo = accountRepoV2();
     await runInDurableObject(repo, async instance => {
       const row = { ...replayInput, ...change };
       const before = readMaterialization(instance);
@@ -1814,7 +1718,7 @@ testAccountV2.each([
       expect(exit.cause.reasons).toMatchObject([
         { _tag: 'Fail', error: { code } },
       ]);
-      expect(program).not.toHaveBeenCalled();
+      expect(replayProgram).not.toHaveBeenCalled();
       expect(readMaterialization(instance)).toEqual(before);
     });
   },
@@ -2130,7 +2034,7 @@ testAccountV1.each(['accept', 'refuse'] as const)(
 testAccountV2.each(['guard', 'program'] as const)(
   'retains an evaluated Aggregate %s refusal and advances replay',
   async phase => {
-    const { repo, localSystem, aggregateRelease } = replayReleases();
+    const repo = accountRepoV2();
     const command = {
       ...replayInput,
       kind: 'actor',

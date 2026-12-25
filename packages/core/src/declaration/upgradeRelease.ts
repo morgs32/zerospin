@@ -1,7 +1,10 @@
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { applyActorChanges } from '../actor/upgradeActor.ts';
+import {
+  applyActorChanges,
+  assertActorGrantTransition,
+} from '../actor/upgradeActor.ts';
 import type { IAnyAggregateRelease } from '../aggregate/types.ts';
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IGrantedContracts } from '../contracts/types.ts';
@@ -149,6 +152,9 @@ export function upgradeRelease<A extends IActor>(
     return decodeActor(value);
   });
   const nextActors = patchRecord<IActor>(from.actors, replacements);
+  mapValues(from.actors, (actor, name) => {
+    assertActorGrantTransition(actor, nextActors[name]);
+  });
   const nextExternal = patchRecord<unknown>(from.external, external);
   const inventory = patchRecord<unknown>(from.contracts, contracts);
   const actorModels: Record<string, unknown> = Object.create(null);

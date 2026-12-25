@@ -229,7 +229,7 @@ it.each([
     },
     'service-command-payload-failure-missing',
   ],
-  ['Actor name', { ...actor, actorName: 'auditor' }, invalidActor],
+  ['Actor name', { ...actor, actorName: 'unknown' }, invalidActor],
   ['Actor version', { ...actor, actorVersion: 99 }, invalidActor],
   [
     'missing Actor grant',

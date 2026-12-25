@@ -485,15 +485,18 @@ describe('Aggregate operation inventory', () => {
       ...sender,
       contracts: { followUp },
     });
+    const deprecated = upgradeActor({
+      from: origin.actors.system,
+      deprecated: { contracts: { send } },
+    });
     const successor = upgradeAggregate({
       version: 2,
       branchFrom: origin,
       contracts: { followUp: followUpV2, send: null },
       actors: {
         system: upgradeActor({
-          from: origin.actors.system,
-          version: 2,
-          contracts: { send: null },
+          from: deprecated,
+          deprecated: { contracts: { send: null } },
         }),
       },
     });

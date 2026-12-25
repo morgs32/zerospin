@@ -41,6 +41,6 @@ export const accountV3 = upgradeAggregate({
   actors: {
     system: accountSystemActorV3,
   },
-  contracts: { observeTime: null },
+  contracts: { reserveBatch: null },
   extensions: { createCounter: extendCounter },
 });

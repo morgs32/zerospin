@@ -85,7 +85,7 @@ export function upgradeActor<
   const MODELS extends IPatch<IAnyModels> = {},
   const DB extends IAnyQueryDbVersion = IUpdatedDb<ACTOR, MODELS>,
   const SELECTIONS extends IPatch<IQuerySelections> = {},
-  const CONTRACTS extends IPatch<IActorContracts<ACTOR['kind']>> = {},
+  const CONTRACTS extends IActorContracts<ACTOR['kind']> = {},
   const DEPRECATED extends IPatch<IActorContracts<ACTOR['kind']>> = {},
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
@@ -108,8 +108,7 @@ export function upgradeActor<
     selections?: SELECTIONS &
       IExistingRemovals<ACTOR['selections'], SELECTIONS>;
     contracts?: CONTRACTS &
-      IExistingRemovals<ACTOR['contracts'], CONTRACTS> &
-      IValidActorContracts<NoInfer<IPatched<{}, CONTRACTS>>, DB['models']>;
+      IValidActorContracts<NoInfer<CONTRACTS>, DB['models']>;
     deprecated?: {
       contracts: DEPRECATED &
         IExistingRemovals<ACTOR['deprecated']['contracts'], DEPRECATED> &
@@ -231,6 +230,39 @@ const ActorChangesSchema = Schema.Struct({
   guards: Schema.optionalKey(PatchSchema),
 });
 
+// A release can adopt multiple Actor upgrades at once. Only the upgrades
+// from its own predecessor prove that a missing grant passed through deprecation.
+const previousActor = new WeakMap<object, IActor>();
+
+export function assertActorGrantTransition(
+  from: IActor,
+  next: IActor | undefined,
+) {
+  for (let actor = next; actor; actor = previousActor.get(actor)) {
+    if (actor === from) return;
+  }
+  const retained = (name: string) =>
+    next &&
+    (Object.hasOwn(next.contracts, name) ||
+      Object.hasOwn(next.deprecated.contracts, name));
+  mapValues(from.contracts, (_, name) => {
+    if (!retained(name)) {
+      throw new Error(
+        `Deprecate ${from.name}.${name} before removing its grant`,
+      );
+    }
+  });
+  // Removing the Actor explicitly also removes all of its replay-only grants.
+  if (!next) return;
+  mapValues(from.deprecated.contracts, (_, name) => {
+    if (!retained(name)) {
+      throw new Error(
+        `Explicitly remove deprecated grant ${from.name}.${name}`,
+      );
+    }
+  });
+}
+
 export function applyActorChanges(from: IActor, changes: unknown): unknown {
   const actor = Schema.decodeUnknownSync(
     Schema.Union([AggregateActorReleaseSchema, ServiceActorReleaseSchema]),
@@ -275,6 +307,13 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
               models,
             ),
           };
+  mapValues(contracts ?? {}, (contract, name) => {
+    if (contract === null) {
+      throw new Error(
+        `Deprecate ${actor.name}.${name} before removing its grant`,
+      );
+    }
+  });
   const active = patchRecord<unknown>(actor.contracts, contracts);
   const withdrawn = patchRecord<unknown>(
     actor.deprecated.contracts,
@@ -303,5 +342,6 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     ? constructAggregateActor(actor.name, updated, actor)
     : constructServiceActor(actor.name, updated, actor);
   assertInheritedGuardInputs(actor, next, actor.guards, next.guards);
+  previousActor.set(next, actor);
   return next;
 }

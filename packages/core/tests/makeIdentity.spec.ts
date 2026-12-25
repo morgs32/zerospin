@@ -1,7 +1,10 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
-import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
@@ -91,6 +94,98 @@ describe('makeIdentity', () => {
         organization: 'wrong_id',
       }),
     ).toBe(false);
+  });
+
+  it('requires a deprecation step before removing an active grant', () => {
+    expect(() =>
+      // @ts-expect-error Only a previously deprecated grant may be removed.
+      upgradeActor({ from: member, contracts: { send: null } }),
+    ).toThrow('Deprecate member.send before removing its grant');
+  });
+
+  const otherMember = makeActor({
+    definition: defineAggregateActor({ name: 'member' }),
+    version: 3,
+    db: member.db,
+    authentication: member.authentication,
+    selections: {},
+    contracts: {},
+  });
+  const otherWithdrawal = upgradeActor({
+    from: otherMember,
+    deprecated: { contracts: { send } },
+  });
+  it.each([
+    { change: 'dropping', replacement: null },
+    { change: 'replacing', replacement: otherMember },
+    {
+      change: 'using another lineage to replace',
+      replacement: upgradeActor({
+        from: otherWithdrawal,
+        deprecated: { contracts: { send: null } },
+      }),
+    },
+  ])('rejects $change an Actor with an active grant', ({ replacement }) => {
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 1,
+      actors: { member },
+    });
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: team,
+        version: 2,
+        actors: { member: replacement },
+      }),
+    ).toThrow('Deprecate member.send before removing its grant');
+  });
+
+  it('requires explicit removal when replacing a replay-only Actor', () => {
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 1,
+      actors: { member: otherWithdrawal },
+    });
+    const replacement = upgradeActor({ from: otherMember, version: 5 });
+    expect(() =>
+      upgradeAggregate({
+        branchFrom: team,
+        version: 2,
+        actors: { member: replacement },
+      }),
+    ).toThrow('Explicitly remove deprecated grant member.send');
+    const retired = upgradeAggregate({
+      branchFrom: team,
+      version: 2,
+      actors: { member: null },
+    });
+    expect(retired.actors).not.toHaveProperty('member');
+    expect(retired.contracts.send).toBe(send);
+  });
+
+  it('requires a new deprecation after reactivating a grant on a different branch', () => {
+    const deprecated = upgradeActor({
+      from: member,
+      deprecated: { contracts: { send } },
+    });
+    const removed = upgradeActor({
+      from: deprecated,
+      deprecated: { contracts: { send: null } },
+    });
+    const reactivated = upgradeActor({ from: removed, contracts: { send } });
+    const fork = upgradeActor({ from: removed, version: 6 });
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 1,
+      actors: { member: reactivated },
+    });
+    expect(() =>
+      upgradeAggregate({
+        rebuildFrom: team,
+        version: 2,
+        actors: { member: fork },
+      }),
+    ).toThrow('Deprecate member.send before removing its grant');
   });
 
   it('withdraws only the inherited grant and keeps protected bindings until explicit removal', () => {

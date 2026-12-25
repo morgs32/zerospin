@@ -9,5 +9,4 @@ export const accountV2 = upgradeAggregate({
   actors: {
     system: accountSystemActorV2,
   },
-  contracts: { reserveBatch: null },
 });

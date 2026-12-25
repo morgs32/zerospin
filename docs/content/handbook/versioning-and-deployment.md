@@ -98,12 +98,12 @@ accepted SystemSpec does not provide executable support.
 
 Each upgrade creates a new declaration. Import the preceding declaration and name only the changes. The predecessor keeps its own grants, model bindings and selections.
 
-| Factory | Effect |
-| --- | --- |
-| `upgradeModel({ from, version, attributes, indexes? })` | Patch descriptors by name and recheck retained indexes. |
-| `upgradeContract({ from, version, ... })` | Record the executable edge. Ordinary contracts can supply `up` and `down`. Agent-only contracts keep the same resource and get identity adapters. |
-| `upgradeActor({ from, ... })` | Patch exposed models, contracts and selections by key. Omit `version` to advance by one. |
-| `upgradeAggregate` and `upgradeService` | Choose exactly one predecessor. `branchFrom` requires matching model names and versions. Use `rebuildFrom` when changing that set. |
+| Factory                                                 | Effect                                                                                                                                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `upgradeModel({ from, version, attributes, indexes? })` | Patch descriptors by name and recheck retained indexes.                                                                                           |
+| `upgradeContract({ from, version, ... })`               | Record the executable edge. Ordinary contracts can supply `up` and `down`. Agent-only contracts keep the same resource and get identity adapters. |
+| `upgradeActor({ from, ... })`                           | Patch exposed models, contracts and selections by key. Omit `version` to advance by one.                                                          |
+| `upgradeAggregate` and `upgradeService`                 | Choose exactly one predecessor. `branchFrom` requires matching model names and versions. Use `rebuildFrom` when changing that set.                |
 
 For example, a Shopping author can grant Wishlist to a new user Actor and choose the release that adopts it. The selection callback receives that Actor's query database.
 
@@ -130,9 +130,7 @@ export const userV4 = upgradeAggregate({
 
 The release gains the new canonical model and contract. Existing bindings must agree with the Actor's canonical database. Supply a replacement in the owner's `models` when changing an existing model version. Replace selections whose captured dependencies changed.
 
-Omitted keys and empty maps preserve entries. To withdraw a grant, use `upgradeActor({ from: userV4.actors.user, contracts: { addToWishlist: null } })` and adopt that Actor in another release. The owner retains its canonical contract and model. Remove them separately with `null` only after removing every dependency. An unknown removal is an error.
-
-Contract upgrades patch named operations and failures the same way. For example, `failures: { busy: null }` removes only `busy`. When removing an operation, supply a replacement for any authored program. When removing a failure, replace any authored guard and program. Update callbacks that read a removed payload field. When withdrawing a guarded grant, remove its guard in the same upgrade. Set the command key to `null` under the Actor's `guards` to preserve its siblings. To retain a historical grant while withdrawing fresh access, add the command to `deprecated.contracts`. This automatically withdraws the inherited active grant.
+Omitted keys and empty maps preserve entries. An unknown removal is an error. Contract upgrades patch named operations and failures by key. For example, `failures: { busy: null }` removes only `busy`. When removing an operation, supply a replacement for any authored program. When removing a failure, replace any authored guard and program. Update callbacks that read a removed payload field.
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 
@@ -140,6 +138,28 @@ A new external request version declares its pure payload and response codec. Its
 branches. The emitting release interprets its retained observation before
 admitting an ordinary command. Evolve the admitted payload with ordinary
 contract upgrades and adapters. [External work](/handbook/external-work)
+
+### Withdraw an Actor grant
+
+First move the command to `deprecated.contracts`. This withdraws the inherited active grant. Adopt the new Actor in the release that should refuse fresh calls. Keep the selections and guard needed for [replay](/handbook/version-history#replay-a-finalized-command), even if the Session no longer exposes the model.
+
+```ts
+const reader = upgradeActor({
+  from: userV4.actors.user,
+  deprecated: { contracts: { addToWishlist: addToWishlistV1 } },
+});
+```
+
+A later Actor upgrade can explicitly remove that grant. If the Actor has a guard for this command, also pass `guards: { addToWishlist: null }` in that upgrade.
+
+```ts
+const withoutWishlist = upgradeActor({
+  from: reader,
+  deprecated: { contracts: { addToWishlist: null } },
+});
+```
+
+The owner retains its executable contract and model until you separately remove them and their dependencies. Other Actors and earlier releases keep their own grants. You can remove the deprecated grant while an earlier release still admits commands. Release retirement has its own checks.
 
 ## Adopt and retire a release
 

@@ -9,10 +9,17 @@ const counterQueries = makeQueryDbVersion({ models: { counter } });
 export const accountSystemActorV3 = upgradeActor({
   from: accountV2.actors.system,
   version: 3,
+  deprecated: {
+    contracts: {
+      reserveBatch: null,
+      observeTime: accountV2.contracts.observeTime,
+    },
+  },
+  guards: { reserveBatch: null },
   db: counterQueries,
   selections: {
     reservation: null,
     counter: counterQueries.findMany(counter),
   },
-  contracts: { observeTime: null, createCounter },
+  contracts: { createCounter },
 });

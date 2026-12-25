@@ -162,21 +162,32 @@ describe('Aggregate API pins', () => {
   );
 
   it('keeps the provider pin on the original release when its Actor is removed', () => {
-    const next = upgradeAggregate({
+    const withdrawn = upgradeAggregate({
       version: 2,
       branchFrom: mailboxV1,
+      actors: {
+        web: upgradeActor({
+          from: mailboxV1.actors.web,
+          deprecated: { contracts: mailboxV1.actors.web.contracts },
+          session: null,
+        }),
+      },
+    });
+    const next = upgradeAggregate({
+      version: 3,
+      branchFrom: withdrawn,
       actors: { web: null },
     });
     const upgraded = makeSystem({
       name: 'inbox',
       aggregates: {
         organization,
-        mailbox: { releases: { 1: mailboxV1, 2: next } },
+        mailbox: { releases: { 1: mailboxV1, 2: withdrawn, 3: next } },
       },
     });
     const definition = decode(makeSystemSpec({ system: upgraded })).aggregates
       .mailbox!;
-    expect(definition.releases[2]?.actors).not.toHaveProperty('web');
+    expect(definition.releases[3]?.actors).not.toHaveProperty('web');
     expect(definition.actorVersions.web![1]?.authorize).toEqual(
       spec.aggregates.mailbox!.actorVersions.web![1]?.authorize,
     );

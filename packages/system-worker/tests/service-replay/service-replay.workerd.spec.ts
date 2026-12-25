@@ -150,6 +150,13 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     actorVersion: 1,
     origin: 'system' as const,
   };
+  const refused = await source.admitDirectCommand({
+    command: { ...command, serviceVersion: 2, actorVersion: 2 },
+  });
+  expect(refused.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-grant-invalid' },
+  });
   const admitted = await Effect.runPromise(
     readRpcEnvelope(await source.admitDirectCommand({ command })),
   );

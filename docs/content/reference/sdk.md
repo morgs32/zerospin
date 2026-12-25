@@ -54,7 +54,7 @@ Call each factory directly with one named object. Pass the stable definition to 
 | `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                  | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
 | `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                                  | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                                 |
 
-For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. Adding a command to `deprecated.contracts` withdraws its inherited active grant. An explicit grant in both maps is invalid. The release retains its command inventory for replay.
+For keyed upgrades, omit an entry to keep it, supply its value to add or replace it, or use `null` to remove it. For Actor grants, first move the command to `deprecated.contracts` to withdraw its inherited active grant. An explicit grant in both maps is invalid. Only `deprecated.contracts` accepts `null` for [grant removal](/handbook/versioning-and-deployment#withdraw-an-actor-grant). The release retains its command inventory for replay.
 
 Register trusted commands on a separately versioned `actors.system` with its own `db`, `selections` and `contracts`. It takes the complete payload and has no authentication, identity, claims, authorization hook or Session.
 
