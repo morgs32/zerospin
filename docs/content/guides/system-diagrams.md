@@ -4,6 +4,8 @@ description: Project authored system metadata with the SDK and render a standalo
 order: 13
 ---
 
+Both `@zerospin/storybook` and `@zerospin/system-diagrams` support stable React 19 releases. Install matching versions of React and React DOM (`^19.0.0`).
+
 ## Explore models in Storybook
 
 In an app that uses `@storybook/react-vite`, install the addon at the same Zerospin release as your SDK.
@@ -31,7 +33,7 @@ The addon reads the authored System in Node. A static Storybook includes the mod
 
 ## Install the component
 
-Add `@zerospin/system-diagrams` alongside the matching `@zerospin/sdk` release in your React application. React and React DOM `>=19 <19.3` are peer dependencies.
+Add `@zerospin/system-diagrams` alongside the matching `@zerospin/sdk` release in your React application.
 
 ```sh
 pnpm add @zerospin/sdk @zerospin/system-diagrams
