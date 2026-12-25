@@ -225,6 +225,29 @@ In synchronous tab/server evaluation, suspension is refused and the owning savep
 | `PublishableKey`                                                    | Layer-provided `Redacted<string>`             | Public client key dependency, redacted in ordinary logs                                        |
 | `ZEROSPIN_SDK_VERSION`                                              | Constant from package metadata                | SDK manifest version; does not attest backend/system declaration compatibility                 |
 
+## Direct commands with credentials
+
+Use `makeActorApi({ url })` from `@zerospin/sdk/server` in a backend or Worker
+that has its own Actor credentials. It requires no Instance secret.
+
+```ts
+import { makeActorApi } from '@zerospin/sdk/server';
+
+const api = makeActorApi({ url });
+const mailbox = api.getAggregateApi(mailboxV1, mailboxId);
+const delivered = yield* mailbox.actors.inboundEmail({ credentials }).receiveEmail(reference);
+```
+
+For a Service, call `api.getServiceApi(release)` without an Aggregate ID.
+Both bindings expose only authenticated Actors and their active commands.
+Supply `{ credentials }` matching the Actor’s `credentialsSchema` and omit
+protected payload fields. The release supplies identity, claims and optional
+expiry. Only the trusted API exposes `actors.system` and `queries`.
+
+Binding is local. Running each command Effect authenticates again, even
+when reusing the same binding. See [how the Gateway verifies the caller](/handbook/actors-and-authorization#authenticate-credentials-on-the-server)
+and the [direct command outcome and retry rules](#trusted-direct-commands).
+
 ## Trusted direct commands
 
 Import `makeSystemApi` from `@zerospin/sdk/server` in a trusted backend.

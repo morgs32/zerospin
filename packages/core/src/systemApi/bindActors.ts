@@ -9,7 +9,10 @@ import { mapValues, omit } from 'es-toolkit';
 
 import type { IAnyActorRelease } from '../actor/types.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
-import type { DirectServiceCommandSchema } from '../contracts/CommandSchema.ts';
+import type {
+  CredentialAggregateCommandSchema,
+  DirectServiceCommandSchema,
+} from '../contracts/CommandSchema.ts';
 import { makeCommandPayloadCodec } from '../contracts/makeCommandPayloadCodec.ts';
 import { validateCurrentPayload } from '../contracts/validatePayload.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
@@ -46,6 +49,24 @@ export type ITrustedActors<ACTORS extends IActors> = {
 type IWithoutAddress<C> = C extends unknown
   ? Omit<C, 'serviceName' | 'serviceVersion'>
   : never;
+export type ICredentialActors<ACTORS extends IActors> = {
+  readonly [K in Exclude<keyof ACTORS, 'system'>]: (props: {
+    credentials: NonNullable<
+      ACTORS[K]['authentication']
+    >['credentialsSchema']['Type'];
+    identity?: never;
+    claims?: never;
+    expiresAt?: never;
+  }) => ICommands<ACTORS[K]>;
+};
+
+type ICredentialCommand = Omit<
+  typeof CredentialAggregateCommandSchema.Encoded,
+  'aggregateName' | 'aggregateVersion' | 'aggregateId'
+>;
+type ISubmitCredentials = (
+  command: ICredentialCommand,
+) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>;
 type ISubmit = (
   command: IWithoutAddress<typeof DirectServiceCommandSchema.Encoded>,
 ) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>;
@@ -74,70 +95,106 @@ function authority(actor: IActor, args: unknown[]) {
   });
 }
 
-/** Bind active grants locally. Capture each call's input once, even if its Effect runs twice. */
 export function bindActors<ACTORS extends IActors>(
   actors: ACTORS,
   submit: ISubmit,
 ): ITrustedActors<ACTORS>;
 export function bindActors(actors: IActors, submit: ISubmit): unknown {
-  return mapValues(actors, actor => (...args: unknown[]) => {
-    const asserted = Effect.runSyncExit(authority(actor, args));
-    return mapValues(actor.contracts, contract => (input: unknown) => {
-      const prepared = Effect.runSyncExit(
-        Effect.gen(function* () {
-          const principal = yield* asserted;
-          const fields =
-            principal.origin === 'direct'
-              ? protectedKeys(contract.payload)
-              : [];
-          if (
-            input === null ||
-            typeof input !== 'object' ||
-            Array.isArray(input)
-          ) {
-            return yield* makeZerospinError('validate-command-payload-failed');
-          }
-          if (fields.some(field => field in input)) {
-            return yield* makeZerospinError('actor-protected-payload-field');
-          }
-          const shape = omit(contract.payload, fields);
-          if (
-            Object.keys(shape).length === 0 &&
-            Object.keys(input).length > 0
-          ) {
-            return yield* makeZerospinError('validate-command-payload-failed');
-          }
-          const decoded = yield* validateCurrentPayload(
-            {
-              commandName: contract.commandName,
-              version: contract.version,
-              payload: shape,
-            },
-            input,
-          );
-          const payload = yield* Schema.encodeEffect(
-            makeCommandPayloadCodec(shape),
-          )(decoded, {
-            onExcessProperty: 'error',
-          }).pipe(
-            mapParseError({
-              code: 'encode-command-payload-failed',
-              prefix: 'Invalid direct command payload',
-            }),
-          );
-          return {
-            ...principal,
-            kind: 'actor' as const,
-            actorVersion: actor.version,
-            commandName: contract.commandName,
-            contractVersion: contract.version,
-            payload,
-          };
-        }),
-      );
-      return Effect.flatMap(prepared, submit).pipe(
-        Effect.withSpan('SystemApi.' + actor.name + '.' + contract.commandName),
-      );
+  return mapValues(
+    actors,
+    actor =>
+      (...args: unknown[]) =>
+        bindCommands(actor, authority(actor, args), submit, 'SystemApi'),
+  );
+}
+
+export function bindCredentialActors<ACTORS extends IActors>(
+  actors: ACTORS,
+  submit: ISubmitCredentials,
+): ICredentialActors<ACTORS>;
+export function bindCredentialActors(
+  actors: IActors,
+  submit: ISubmitCredentials,
+): unknown {
+  return mapValues(omit(actors, ['system']), actor => (...args: unknown[]) => {
+    const binding = Effect.gen(function* () {
+      const { authentication } = actor;
+      if (!authentication || args.length !== 1) {
+        return yield* makeZerospinError('authentication-credentials-invalid');
+      }
+      // Parse diagnostics can contain the submitted secret. Retain only the encoded value.
+      const encoded = Schema.encodeUnknownOption(
+        Schema.Struct({ credentials: authentication.credentialsSchema }),
+      )(args[0], { onExcessProperty: 'error' });
+      if (encoded._tag === 'None') {
+        return yield* makeZerospinError('authentication-credentials-invalid');
+      }
+      return { actorName: actor.name, credentials: encoded.value.credentials };
     });
+    return bindCommands(actor, binding, submit, 'ActorApi');
+  });
+}
+
+/** Bind active grants locally. Capture each call's input once, even if its Effect runs twice. */
+function bindCommands<A>(
+  actor: IActor,
+  binding: Effect.Effect<A, IAnyError>,
+  submit: (
+    command: A & Omit<ICredentialCommand, 'actorName' | 'credentials'>,
+  ) => Effect.Effect<ICommandOutcome, IApiFailure | IAnyError>,
+  apiName: 'SystemApi' | 'ActorApi',
+) {
+  const bindingExit = Effect.runSyncExit(binding);
+  return mapValues(actor.contracts, contract => (input: unknown) => {
+    const prepared = Effect.runSyncExit(
+      Effect.gen(function* () {
+        const actorInput = yield* bindingExit;
+        const fields =
+          actor.name !== 'system' ? protectedKeys(contract.payload) : [];
+        if (
+          input === null ||
+          typeof input !== 'object' ||
+          Array.isArray(input)
+        ) {
+          return yield* makeZerospinError('validate-command-payload-failed');
+        }
+        if (fields.some(field => field in input)) {
+          return yield* makeZerospinError('actor-protected-payload-field');
+        }
+        const shape = omit(contract.payload, fields);
+        if (Object.keys(shape).length === 0 && Object.keys(input).length > 0) {
+          return yield* makeZerospinError('validate-command-payload-failed');
+        }
+        const decoded = yield* validateCurrentPayload(
+          {
+            commandName: contract.commandName,
+            version: contract.version,
+            payload: shape,
+          },
+          input,
+        );
+        const payload = yield* Schema.encodeEffect(
+          makeCommandPayloadCodec(shape),
+        )(decoded, {
+          onExcessProperty: 'error',
+        }).pipe(
+          mapParseError({
+            code: 'encode-command-payload-failed',
+            prefix: 'Invalid direct command payload',
+          }),
+        );
+        return {
+          ...actorInput,
+          kind: 'actor' as const,
+          actorVersion: actor.version,
+          commandName: contract.commandName,
+          contractVersion: contract.version,
+          payload,
+        };
+      }),
+    );
+    return Effect.flatMap(prepared, submit).pipe(
+      Effect.withSpan(apiName + '.' + actor.name + '.' + contract.commandName),
+    );
   });
 }

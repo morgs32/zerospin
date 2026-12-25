@@ -26,6 +26,16 @@ Keep canonical models in `db`. Omit `session` for a direct-only Actor. Otherwise
 
 Shopping verifies Clerk credentials on the server before deriving `userId`. Each authenticated Actor declares its own `authentication.identity` and returns `{ identity, claims, expiresAt? }`. An Aggregate also receives the requested `aggregateId` independently of those facts.
 
+For [direct calls with credentials](/reference/sdk#direct-commands-with-credentials),
+`GatewayApi.executeAggregateActorCommand` and `GatewayApi.executeServiceActorCommand`
+ask the addressed release to run `authentication.authenticate` on every invocation.
+The Gateway uses only the verified identity to fill protected fields. It
+discards credentials before sending the command to `AggregateChain` or
+`ServiceChain`. Each Chain checks the active grant and current access before
+admission. The addressed release checks access again before fresh execution.
+Both credential and trusted authenticated calls retain [direct origin](/handbook/command-lifecycle#read-the-authority-of-an-admitted-command).
+Neither opens a Session, runs its initializer or registers a Node.
+
 At the Gateway, the browser calls the selected Aggregate Actor in two steps:
 
 ```ts
