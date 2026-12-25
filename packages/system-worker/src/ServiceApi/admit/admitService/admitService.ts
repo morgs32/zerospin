@@ -48,7 +48,7 @@ export const admitService = makeFn('ServiceApi.admitService', { root: true })(
     );
     return {
       claims,
-      projection: yield* bindProjection(actor, claims.identity),
+      projection: yield* bindProjection({ actor, identity: claims.identity }),
     };
   },
 );

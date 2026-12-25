@@ -26,7 +26,8 @@ export type IHarnessOwner =
       release: IAnyServiceRelease;
     }>;
 
-export type IHarnessStore = IHarnessOwner & Readonly<{ db: IDb }>;
+export type IHarnessStore = IHarnessOwner &
+  Readonly<{ db: IDb; chainAddress: string }>;
 
 export type IHarnessOwnerStore = IHarnessStore &
   Readonly<{

@@ -45,7 +45,7 @@ export const resolveAggregateProjectionView = Effect.fn(
     return yield* makeZerospinError('actor-capability-mismatch');
   }
   const { exposedModels } = actor.session;
-  yield* validateProjection(actor, key.projection);
+  yield* validateProjection({ actor, projection: key.projection });
   return (db: IDb) =>
     readSelectedResources({
       db,

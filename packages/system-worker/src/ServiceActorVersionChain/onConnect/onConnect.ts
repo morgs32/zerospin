@@ -62,7 +62,10 @@ export const onConnect = Effect.fn('ServiceActorVersionChain.onConnect')(
       onExcessProperty: 'error',
     });
     if (
-      !isEqual(key.projection, yield* bindProjection(actor, claims.identity))
+      !isEqual(
+        key.projection,
+        yield* bindProjection({ actor, identity: claims.identity }),
+      )
     ) {
       return yield* makeZerospinError('service-session-identity-invalid');
     }

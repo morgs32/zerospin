@@ -142,7 +142,10 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.aggregateName}@${this.key.aggregateVersion}`,
           });
         }
-        const projectionKey = yield* encodeProjection(actor, projection).pipe(
+        const projectionKey = yield* encodeProjection({
+          actor,
+          projection,
+        }).pipe(
           Effect.mapError(() => makeZerospinError('repo-key-encode-failed')),
         );
         return { actorName, projectionKey };

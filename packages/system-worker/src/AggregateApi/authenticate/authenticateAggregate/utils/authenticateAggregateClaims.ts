@@ -85,7 +85,10 @@ export const authenticateAggregateClaims = Effect.fn(
   ) {
     return yield* makeZerospinError('session-access-expired');
   }
-  const projection = yield* bindProjection(actor, encoded.identity);
+  const projection = yield* bindProjection({
+    actor,
+    identity: encoded.identity,
+  });
   return {
     ...encoded,
     aggregateId: request.aggregateId,

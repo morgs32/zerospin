@@ -11,6 +11,7 @@ import { readServiceMaterializationHead } from '@zerospin/owner-release-worker/S
 import { replayCommand } from '@zerospin/owner-release-worker/ServiceVersionRepo/replayCommands/replayCommand';
 import { serviceVersionRepoDbConfig } from '@zerospin/system-worker/ServiceVersionRepo/serviceVersionRepoDbConfig';
 import { env } from 'cloudflare:workers';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
@@ -145,15 +146,20 @@ describe('Service original execution', () => {
         const next = { ...second, outcome: null };
         const head = () => readServiceMaterializationHead(db);
         // Interrupt at the handoff to SQL. Revocation during an outage must wait for a definitive read.
+        const interrupted = yield* Effect.exit(
+          executeCommand({
+            ...props,
+            command,
+            commitWithRecovery: () => Effect.interrupt,
+          }),
+        );
+        if (interrupted._tag === 'Success') {
+          expect.fail('Expected an interrupted commit');
+        }
         expect(
-          (yield* Effect.exit(
-            executeCommand({
-              ...props,
-              command,
-              commitWithRecovery: () => Effect.interrupt,
-            }),
-          ))._tag,
-        ).toBe('Failure');
+          Cause.hasInterruptsOnly(interrupted.cause),
+          Cause.pretty(interrupted.cause),
+        ).toBe(true);
         expect(readNamedAggregateApi).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ aggregateId: 'red', aggregateVersion: 1 }),
           'role',

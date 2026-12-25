@@ -69,7 +69,10 @@ export const readAggregateConnectionCapabilities = Effect.fn(
     });
     if (
       !isEqual(claims.projection, key.projection) ||
-      !isEqual(yield* bindProjection(actor, claims.identity), key.projection) ||
+      !isEqual(
+        yield* bindProjection({ actor, identity: claims.identity }),
+        key.projection,
+      ) ||
       claims.aggregateId !== key.aggregateId
     ) {
       return null;

@@ -63,7 +63,7 @@ export const validateNativeAggregateActorSession = Effect.fn(
     claims.aggregateId !== admission.aggregateId ||
     !isEqual(
       admission.claims.projection,
-      yield* bindProjection(actor, admission.claims.identity),
+      yield* bindProjection({ actor, identity: admission.claims.identity }),
     )
   ) {
     return yield* makeZerospinError('session-websocket-admission-invalid');
@@ -87,7 +87,7 @@ export const validateNativeServiceActorSession = Effect.fn(
   if (
     !isEqual(
       admission.projection,
-      yield* bindProjection(actor, admission.claims.identity),
+      yield* bindProjection({ actor, identity: admission.claims.identity }),
     )
   ) {
     return yield* makeZerospinError('session-websocket-admission-invalid');

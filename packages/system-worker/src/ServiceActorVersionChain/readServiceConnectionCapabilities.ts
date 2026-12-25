@@ -81,7 +81,9 @@ export function readServiceConnectionCapabilities(props: {
     if (
       !isEqual(
         key.projection,
-        Effect.runSync(bindProjection(actor, state.claims.identity)),
+        Effect.runSync(
+          bindProjection({ actor, identity: state.claims.identity }),
+        ),
       )
     ) {
       return null;
