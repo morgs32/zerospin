@@ -408,7 +408,10 @@ describe('Actor selections during command execution', () => {
           serviceName: 'hosting',
           commandName: 'transfer',
           contractVersion: 1,
-          claims: { identity: { userId: 'alice' }, claims: {} },
+          claims: {
+            identity: { userId: 'alice' },
+            identityBindings: repositorySession.identityBindings,
+          },
           payload: JSON.stringify(allowed),
           sessionName: 'repositories',
           sessionId: 'sesn_member',
