@@ -18,7 +18,7 @@ const config = `
   import * as sdk from '@zerospin/sdk';
   import { model } from '@authored/model';
   const release = sdk.makeAggregate({definition:sdk.defineAggregate({ name: 'list' }),
-    version: 1, models: { item: model }, system: {}, actors: {}
+    version: 1, models: { item: model }, actors: {}
   });
   const system = sdk.makeSystem({ name: 'demo', aggregates: { list: { releases: { 1: release } } } });
   export default sdk.makeConfig({ system });
