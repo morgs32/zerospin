@@ -43,14 +43,12 @@ export type IExternalReleaseImplementation<
   DEPENDENCIES extends IServiceApiDependencies = {},
 > = Readonly<{
   serviceApis?: DEPENDENCIES & ICheckedServiceApiMethods<NoInfer<DEPENDENCIES>>;
-  request: {
-    bivarianceHack(
-      input: {
-        payload: IInferCommandPayload<P>;
-        serviceApis: ISelectedServiceApis<DEPENDENCIES>;
-      } & CONTEXT,
-    ): Effect.Effect<X['Type'], IAnyError, SERVICES>;
-  }['bivarianceHack'];
+  request: (
+    input: {
+      payload: IInferCommandPayload<P>;
+      serviceApis: ISelectedServiceApis<DEPENDENCIES>;
+    } & CONTEXT,
+  ) => Effect.Effect<X['Type'], IAnyError, SERVICES>;
   onSuccess: IExternalContinuation<
     SUCCESS,
     { payload: IInferCommandPayload<P>; response: X['Type'] }

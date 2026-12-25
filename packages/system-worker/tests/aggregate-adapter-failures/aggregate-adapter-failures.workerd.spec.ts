@@ -2218,14 +2218,24 @@ describeOutbox?.('Aggregate external operation outbox', () => {
     await runInDurableObject(source, (_, { storage }) => storage.deleteAlarm());
   });
 
-  it('delivers a version repo invocation with an independent cursor for each addressed Aggregate instance', async () => {
+  it.each([
+    {
+      name: 'keeps independent invocation cursors across success and refusal',
+      secondReservation: 'rsv_refused',
+      secondResult: {
+        _tag: 'Failure',
+        failure: { code: 'aggregate-probe-refused' },
+      },
+    },
+    {
+      name: 'supplies each owning Aggregate ID for identical external operation payloads',
+      secondReservation: 'rsv_probe',
+      secondResult: { _tag: 'Success' },
+    },
+  ])('$name', async ({ secondReservation, secondResult }) => {
     for (const [aggregateId, reservationId, childResult] of [
       ['acc_first', 'rsv_probe', { _tag: 'Success' }],
-      [
-        'acc_second',
-        'rsv_refused',
-        { _tag: 'Failure', failure: { code: 'aggregate-probe-refused' } },
-      ],
+      ['acc_second', secondReservation, secondResult],
     ] as const) {
       const key = {
         systemId: getInstanceSystemId(),
@@ -2293,7 +2303,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
         { aggregateId: 'acc_first', payload: { reservationId: 'rsv_probe' } },
         {
           aggregateId: 'acc_second',
-          payload: { reservationId: 'rsv_refused' },
+          payload: { reservationId: secondReservation },
         },
       ]),
     );
