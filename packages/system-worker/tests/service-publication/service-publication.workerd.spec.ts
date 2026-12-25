@@ -606,8 +606,9 @@ it('restores the branch predecessor through enrollment and evaluates the next co
     expect(suffix.result).toMatchObject({
       success: { rows: [{ serviceIndex: 2 }], lastIndex: 2 },
     });
-    const archives = await history.getRepoTableRows({ tableName: 'archives' });
-    expect(archives.result).toMatchObject({
+    const { result: archives }: IRpcEnvelope<IRepoTableData> =
+      await history.getRepoTableRows({ tableName: 'archives' });
+    expect(archives).toMatchObject({
       _tag: 'Success',
       success: { rows: [{ firstServiceIndex: 2 }] },
     });

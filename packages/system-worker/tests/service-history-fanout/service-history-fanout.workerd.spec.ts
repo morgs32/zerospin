@@ -273,9 +273,8 @@ it('enrolls an imported actor ahead of publication without advancing the publish
     expect(
       instance.db.select().from(actorVersionRepoFanoutSubscribers).all(),
     ).toMatchObject([{ projectionKey: '{}', acknowledgedServiceIndex: 246 }]);
-    expect(
-      instance.db.select().from(historyHead).get()?.serviceIndex,
-    ).toBe(0);
+    const head = instance.db.select().from(historyHead).get();
+    expect(head?.serviceIndex).toBe(0);
   });
 });
 
@@ -554,18 +553,15 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     rows: readonly IEvaluatedServiceCommand[],
     code: string,
   ) => {
-    expect(
-      (await history.appendEvaluatedCommands({ commands: rows })).result,
-    ).toMatchObject({ _tag: 'Failure', failure: { code } });
+    const reply = await history.appendEvaluatedCommands({ commands: rows });
+    expect(reply.result).toMatchObject({ _tag: 'Failure', failure: { code } });
   };
   await checkAppend(
     commands.slice(0, 65),
     'service-evaluated-command-batch-too-large',
   );
-  await checkAppend(
-    [commands[0]!, commands[2]!],
-    'service-execution-history-gap',
-  );
+  const gap = [commands[0]!, commands[2]!];
+  await checkAppend(gap, 'service-execution-history-gap');
   await checkAppend(
     [commands[0]!, { ...commands[1]!, dispositionChainHash: '0'.repeat(64) }],
     'service-evaluated-command-invalid',
@@ -588,16 +584,16 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   }
   expect((await firstPage).result._tag).toBe('Success');
   const secondPage = { commands: commands.slice(64, 128) };
-  expect((await history.appendEvaluatedCommands(secondPage)).result._tag).toBe(
-    'Failure',
-  );
+  const interrupted = await history.appendEvaluatedCommands(secondPage);
+  expect(interrupted.result._tag).toBe('Failure');
   expect(lostArchiveReply).toBe(true);
   expect(await routes()).toEqual([{ firstServiceIndex: 1 }]);
   await evictDurableObject(history);
   await evictDurableObject(archiveFor(1));
-  expect(
-    (await history.getEvaluatedCommandPage({ afterIndex: 63 })).result,
-  ).toMatchObject({ success: { rows: [commands[63]], lastIndex: 64 } });
+  const prior = await history.getEvaluatedCommandPage({ afterIndex: 63 });
+  expect(prior.result).toMatchObject({
+    success: { rows: [commands[63]], lastIndex: 64 },
+  });
   const unpublished = await history.getInputCheckpoint({ serviceIndex: 65 });
   expect(unpublished.result).toEqual({ _tag: 'Success', success: null });
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -615,9 +611,11 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     [65, 67, commands.slice(65, 67)],
     [65, 129, commands.slice(65, 128)],
   ] as const) {
-    expect(
-      (await history.getEvaluatedCommandPage({ afterIndex, maxIndex })).result,
-    ).toEqual({ _tag: 'Success', success: { rows, lastIndex: 128 } });
+    const page = await history.getEvaluatedCommandPage({ afterIndex, maxIndex });
+    expect(page.result).toEqual({
+      _tag: 'Success',
+      success: { rows, lastIndex: 128 },
+    });
   }
   await runDurableObjectAlarm(history);
   await expect.poll(agents).toMatchObject([{ acknowledgedServiceIndex: 128 }]);
@@ -649,10 +647,9 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   ).mockImplementation(async function (this: ServiceVersionChain, props) {
     if (props.actorName === 'auditor' && !appendedDuringEnrollment) {
       appendedDuringEnrollment = true;
-      expect(
-        (await this.appendEvaluatedCommands({ commands: commands.slice(128) }))
-          .result._tag,
-      ).toBe('Success');
+      const suffix = commands.slice(128);
+      const reply = await this.appendEvaluatedCommands({ commands: suffix });
+      expect(reply.result._tag).toBe('Success');
     }
     return enroll.call(this, props);
   });
@@ -713,9 +710,8 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   await runInDurableObject(archiveFor(66), (_, { storage }) => {
     storage.sql.exec('DELETE FROM commands WHERE serviceIndex = 66');
   });
-  expect(
-    (await history.getEvaluatedCommand({ serviceIndex: 66 })).result,
-  ).toMatchObject({
+  const missing = await history.getEvaluatedCommand({ serviceIndex: 66 });
+  expect(missing.result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'service-version-archive-history-missing' },
   });
