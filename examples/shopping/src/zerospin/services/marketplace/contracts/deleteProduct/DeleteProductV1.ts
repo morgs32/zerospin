@@ -5,7 +5,8 @@ import { productV1 } from '../../models/product/ProductV1';
 
 import { deleteProduct } from './deleteProduct';
 
-export const deleteProductV1 = sdk.makeServiceContractRelease(deleteProduct, {
+export const deleteProductV1 = sdk.makeContract({
+  definition: deleteProduct,
   payload: {
     id: sdk.modelId({ model: product }),
   },

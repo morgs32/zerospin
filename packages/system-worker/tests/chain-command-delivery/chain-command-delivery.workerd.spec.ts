@@ -31,7 +31,8 @@ import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 
-import { dispatcherV1, offsetPayloadBuildPrefix } from './dispatcherV1.ts';
+import { dispatcherV1 } from './dispatcherV1.ts';
+import { offsetPayloadBuildPrefix } from './dispatchServiceWithContinuationV1.ts';
 import config, { system } from './system.ts';
 
 type ISourceChain = ServiceChain | AggregateChain;

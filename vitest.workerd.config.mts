@@ -184,7 +184,12 @@ const aggregateAdapterReleases = [
   gameV3,
 ];
 const aggregateTimeRelease = (version: number) =>
-  aggregateRelease('account', version, 'system.ts', 'accountV' + version);
+  aggregateRelease(
+    'account',
+    version,
+    `accountV${version}.ts`,
+    'accountV' + version,
+  );
 const aggregateTimeReleases = [1, 2, 3, 4, 5, 6, 7].map(aggregateTimeRelease);
 const retirementAccountV1 = aggregateRelease(
   'account',
@@ -1583,14 +1588,14 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
     await Promise.all([
       bundlePinnedOwner({
         configPath,
-        sourcePath: configPath,
+        sourcePath: join(dirname(configPath), 'checkoutV1.ts'),
         exportName: 'pinnedOlderRelease',
         release: olderRelease,
         host: olderHost,
       }),
       bundlePinnedOwner({
         configPath,
-        sourcePath: configPath,
+        sourcePath: join(dirname(configPath), 'checkoutV2.ts'),
         exportName: 'pinnedNewerRelease',
         release: newerRelease,
         host: newerHost,

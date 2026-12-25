@@ -1,6 +1,6 @@
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import type { IContractExtensionIdentity } from '@zerospin/core/contracts/types';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { upgradeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
 import {
@@ -8,15 +8,9 @@ import {
   reservationWorkEvaluations,
 } from '../declarations/contracts/performReservationWorkV1.ts';
 import { recordReservationWorkDefinitionV1 } from '../declarations/contracts/recordReservationWorkDefinitionV1.ts';
-import {
-  recordReservationObservation,
-  recordReservationWorkV1,
-} from '../declarations/contracts/recordReservationWorkV1.ts';
 import { reservationSlotV1 } from '../declarations/models/reservationSlotV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
-import { reservationService } from '../declarations/services/reservationService.ts';
 
-import { operatorV1 } from './operatorV1.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 
 export const extensionInputs: unknown[] = [];
@@ -32,11 +26,11 @@ export function observeExtensionInput(
   });
 }
 
-export const reservationsV2 = makeServiceRelease(reservationService, {
+export const reservationsV2 = upgradeService({
   version: 2,
   rebuildFrom: reservationsV1,
-  models: { reservation: reservationV1, reservationSlot: reservationSlotV1 },
-  actors: { operator: operatorV1 },
+  models: { reservationSlot: reservationSlotV1 },
+
   extensions: {
     performReservationWork: makeServiceContractExtension(
       performReservationWorkV1,
@@ -67,9 +61,6 @@ export const reservationsV2 = makeServiceRelease(reservationService, {
       },
     ),
   },
-  system: { performReservationWork: performReservationWorkV1 },
-  contracts: { recordReservationObservation },
-  external: { recordReservationWork: recordReservationWorkV1 },
 });
 
 export const replayEvaluationsPath = '/__workerd/service-replay-evaluations';

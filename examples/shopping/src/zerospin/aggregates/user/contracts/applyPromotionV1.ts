@@ -10,127 +10,125 @@ import { cartV1 } from '../models/cart/CartV1';
 import { cartItemV1 } from '../models/cartItem/CartItemV1';
 import { purchaseV1 } from '../models/purchase/PurchaseV1';
 
-export const applyPromotionV1 = sdk.makeAggregateContractRelease(
-  sdk.defineAggregateContract('applyPromotion'),
-  {
-    version: 1,
-    payload: {
-      cartId: sdk.modelId({ model: cart }),
-      reservationId: sdk.modelId({ model: promotionReservation }),
+export const applyPromotionV1 = sdk.makeContract({
+  definition: sdk.defineAggregateContract('applyPromotion'),
+  version: 1,
+  payload: {
+    cartId: sdk.modelId({ model: cart }),
+    reservationId: sdk.modelId({ model: promotionReservation }),
+  },
+  models: {
+    cart: {
+      model: cartV1,
+      fields: ['createdAt', 'updatedAt', 'promotion', 'checkoutPurchaseId'],
     },
-    models: {
-      cart: {
-        model: cartV1,
-        fields: ['createdAt', 'updatedAt', 'promotion', 'checkoutPurchaseId'],
-      },
-      cartItem: {
-        model: cartItemV1,
-        fields: [
-          'name',
-          'createdAt',
-          'updatedAt',
-          'cartId',
-          'productId',
-          'price',
-          'quantity',
-        ],
-      },
-      purchase: {
-        model: purchaseV1,
-        fields: [
-          'createdAt',
-          'updatedAt',
-          'cartId',
-          'reservationId',
-          'subtotal',
-          'discount',
-          'total',
-          'paymentState',
-          'paymentReference',
-          'paymentEvidence',
-          'labelState',
-          'labelReference',
-          'trackingNumber',
-          'trackingStatus',
-          'trackingRefreshSequence',
-          'trackingRefreshPending',
-        ],
-      },
+    cartItem: {
+      model: cartItemV1,
+      fields: [
+        'name',
+        'createdAt',
+        'updatedAt',
+        'cartId',
+        'productId',
+        'price',
+        'quantity',
+      ],
     },
-    operations: {
-      updateCart: cartV1.operations.update,
-      reservePromotion: sdk.makeCommandOperation({
-        destination: { service: promotionService, version: 1 },
-        contract: reservePromotion,
-      }),
+    purchase: {
+      model: purchaseV1,
+      fields: [
+        'createdAt',
+        'updatedAt',
+        'cartId',
+        'reservationId',
+        'subtotal',
+        'discount',
+        'total',
+        'paymentState',
+        'paymentReference',
+        'paymentEvidence',
+        'labelState',
+        'labelReference',
+        'trackingNumber',
+        'trackingStatus',
+        'trackingRefreshSequence',
+        'trackingRefreshPending',
+      ],
     },
-    failures: {
-      unavailable: sdk.ContractError.schema({
-        code: 'promotion-cart-unavailable',
-      }),
-      locked: sdk.ContractError.schema({ code: 'cart-checkout-in-progress' }),
-      claimed: sdk.ContractError.schema({
-        code: 'promotion-reservation-claimed',
-      }),
-    },
-    result: Schema.Null,
-    program: Effect.fn('applyPromotionV1.program')(function* ({
-      payload,
-      aggregateId,
-      db,
-      failures,
-      operations,
-    }) {
-      const cart = yield* db.findFirst(cartV1, {
-        where: { id: { eq: payload.cartId } },
-        with: { items: true, checkoutPurchase: true },
-      });
-      if (!cart || cart.items.length === 0) {
-        return yield* failures.unavailable.make({
-          message: 'Apply a promotion to a nonempty cart.',
-        });
-      }
-      const state = cart.checkoutPurchase?.paymentState;
-      if (
-        state === 'preparing' ||
-        state === 'pending' ||
-        state === 'needs_reconciliation'
-      ) {
-        return yield* failures.locked.make({
-          message: 'The cart is locked until checkout settles.',
-        });
-      }
-      const purchases = yield* db.findMany(purchaseV1, {
-        where: { reservationId: { eq: payload.reservationId } },
-      });
-      if (
-        purchases.some(
-          purchase =>
-            purchase.reservationId !== null && purchase.subtotal !== null,
-        )
-      ) {
-        return yield* failures.claimed.make({
-          message:
-            'Apply a fresh reservation after a purchase has claimed this one.',
-        });
-      }
-      yield* operations.updateCart({
-        resourceId: cart.id,
-        attributes: {
-          promotion: {
-            reservationId: payload.reservationId,
-            action: 'apply',
-          },
-        },
-      });
-      yield* operations.reservePromotion({
-        payload: {
-          id: payload.reservationId,
-          cartId: payload.cartId,
-          aggregateId,
-        },
-      });
-      return null;
+  },
+  operations: {
+    updateCart: cartV1.operations.update,
+    reservePromotion: sdk.makeCommandOperation({
+      destination: { service: promotionService, version: 1 },
+      contract: reservePromotion,
     }),
   },
-);
+  failures: {
+    unavailable: sdk.ContractError.schema({
+      code: 'promotion-cart-unavailable',
+    }),
+    locked: sdk.ContractError.schema({ code: 'cart-checkout-in-progress' }),
+    claimed: sdk.ContractError.schema({
+      code: 'promotion-reservation-claimed',
+    }),
+  },
+  result: Schema.Null,
+  program: Effect.fn('applyPromotionV1.program')(function* ({
+    payload,
+    aggregateId,
+    db,
+    failures,
+    operations,
+  }) {
+    const cart = yield* db.findFirst(cartV1, {
+      where: { id: { eq: payload.cartId } },
+      with: { items: true, checkoutPurchase: true },
+    });
+    if (!cart || cart.items.length === 0) {
+      return yield* failures.unavailable.make({
+        message: 'Apply a promotion to a nonempty cart.',
+      });
+    }
+    const state = cart.checkoutPurchase?.paymentState;
+    if (
+      state === 'preparing' ||
+      state === 'pending' ||
+      state === 'needs_reconciliation'
+    ) {
+      return yield* failures.locked.make({
+        message: 'The cart is locked until checkout settles.',
+      });
+    }
+    const purchases = yield* db.findMany(purchaseV1, {
+      where: { reservationId: { eq: payload.reservationId } },
+    });
+    if (
+      purchases.some(
+        purchase =>
+          purchase.reservationId !== null && purchase.subtotal !== null,
+      )
+    ) {
+      return yield* failures.claimed.make({
+        message:
+          'Apply a fresh reservation after a purchase has claimed this one.',
+      });
+    }
+    yield* operations.updateCart({
+      resourceId: cart.id,
+      attributes: {
+        promotion: {
+          reservationId: payload.reservationId,
+          action: 'apply',
+        },
+      },
+    });
+    yield* operations.reservePromotion({
+      payload: {
+        id: payload.reservationId,
+        cartId: payload.cartId,
+        aggregateId,
+      },
+    });
+    return null;
+  }),
+});

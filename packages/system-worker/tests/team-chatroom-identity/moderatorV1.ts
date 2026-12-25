@@ -1,5 +1,5 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { prefixId } from '@zerospin/core/models/prefixId';
@@ -20,92 +20,80 @@ const models = {
 };
 const db = makeQueryDbVersion({ models });
 
-export const moderatorV1 = makeAggregateActorRelease(
-  defineAggregateActor({ name: 'moderator' }),
-  {
-    version: 1,
-    authentication: {
-      identity: moderatorIdentity,
-      credentialsSchema: Schema.Struct({ assertion: Schema.String }),
-      claimsSchema: Schema.Struct({ role: Schema.String }),
-      authenticate: Effect.fn('moderator.authenticate')(function* (props) {
-        const { aggregateId, credentials } = props;
-        const { assertion } = credentials;
-        const timed =
-          aggregateId === 'renewal' || aggregateId === 'idle-reader';
-        if (
-          assertion !== 'bob-moderator' &&
-          assertion !== 'bob-reader' &&
-          !(
-            timed &&
-            ['bob-renewed', 'bob-no-expiry', 'bob-moved'].includes(assertion)
-          )
-        ) {
-          return yield* makeZerospinError('moderator-assertion-invalid');
-        }
-        const facts = {
-          identity: {
-            userId: 'user_bob',
-            organizationId:
-              assertion === 'bob-moved' ? 'org_other' : 'org_acme',
-          },
-          claims: { role: assertion === 'bob-reader' ? 'reader' : 'moderator' },
-        };
-        if (!timed || assertion === 'bob-no-expiry') {
-          return facts;
-        }
-        // Repeating a timed assertion never moves its deadline.
-        return {
-          ...facts,
-          expiresAt: Date.UTC(
-            2100,
-            0,
-            1,
-            assertion === 'bob-moderator' ? 0 : 1,
-          ),
-        };
-      }),
-    },
-    authorize: Effect.fn('moderator.authorize')(function* (props) {
-      const { db, identity, claims } = props;
+export const moderatorV1 = makeActor({
+  definition: defineAggregateActor({ name: 'moderator' }),
+  version: 1,
+  authentication: {
+    identity: moderatorIdentity,
+    credentialsSchema: Schema.Struct({ assertion: Schema.String }),
+    claimsSchema: Schema.Struct({ role: Schema.String }),
+    authenticate: Effect.fn('moderator.authenticate')(function* (props) {
+      const { aggregateId, credentials } = props;
+      const { assertion } = credentials;
+      const timed = aggregateId === 'renewal' || aggregateId === 'idle-reader';
       if (
-        identity.organizationId !== 'org_acme' ||
-        claims.role !== 'moderator'
+        assertion !== 'bob-moderator' &&
+        assertion !== 'bob-reader' &&
+        !(
+          timed &&
+          ['bob-renewed', 'bob-no-expiry', 'bob-moved'].includes(assertion)
+        )
       ) {
-        return yield* new SessionAccessDenied();
+        return yield* makeZerospinError('moderator-assertion-invalid');
       }
-      const member = yield* db.findFirst(membershipV1, {
-        where: { id: { eq: prefixId(membershipV1, identity.userId) } },
-      });
-      if (!member) return yield* new SessionAccessDenied();
-    }),
-    initialize: Effect.fn('moderator.initialize')(function* (props) {
-      const { aggregateId, identity, executeCommand } = props;
-      if (!['renewal', 'opening', 'opening-conflict'].includes(aggregateId)) {
-        return;
-      }
-      // Every invocation issues a command, even when the welcome message already exists.
-      const outcome = yield* executeCommand({
-        commandName: 'sendMessage',
-        contractVersion: 2,
-        payload: {
-          messageId: 'msg_welcome',
-          senderUserId: identity.userId,
-          body: 'Welcome!',
-          attachments: [],
+      const facts = {
+        identity: {
+          userId: 'user_bob',
+          organizationId: assertion === 'bob-moved' ? 'org_other' : 'org_acme',
         },
-      });
-      if (outcome.result._tag === 'Failure') {
-        return yield* makeZerospinError('welcome-message-failed');
+        claims: { role: assertion === 'bob-reader' ? 'reader' : 'moderator' },
+      };
+      if (!timed || assertion === 'bob-no-expiry') {
+        return facts;
       }
+      // Repeating a timed assertion never moves its deadline.
+      return {
+        ...facts,
+        expiresAt: Date.UTC(2100, 0, 1, assertion === 'bob-moderator' ? 0 : 1),
+      };
     }),
-    db,
-    exposedModels: models,
-    selections: {
-      membership: db.findMany(membershipV1),
-      message: db.findMany(messageV1),
-      messageAttachment: db.findMany(messageAttachmentV1),
-    },
-    contracts: { sendMessage: sendMessageV2 },
   },
-);
+  authorize: Effect.fn('moderator.authorize')(function* (props) {
+    const { db, identity, claims } = props;
+    if (identity.organizationId !== 'org_acme' || claims.role !== 'moderator') {
+      return yield* new SessionAccessDenied();
+    }
+    const member = yield* db.findFirst(membershipV1, {
+      where: { id: { eq: prefixId(membershipV1, identity.userId) } },
+    });
+    if (!member) return yield* new SessionAccessDenied();
+  }),
+  initialize: Effect.fn('moderator.initialize')(function* (props) {
+    const { aggregateId, identity, executeCommand } = props;
+    if (!['renewal', 'opening', 'opening-conflict'].includes(aggregateId)) {
+      return;
+    }
+    // Every invocation issues a command, even when the welcome message already exists.
+    const outcome = yield* executeCommand({
+      commandName: 'sendMessage',
+      contractVersion: 2,
+      payload: {
+        messageId: 'msg_welcome',
+        senderUserId: identity.userId,
+        body: 'Welcome!',
+        attachments: [],
+      },
+    });
+    if (outcome.result._tag === 'Failure') {
+      return yield* makeZerospinError('welcome-message-failed');
+    }
+  }),
+  db,
+  models,
+  selections: {
+    membership: db.findMany(membershipV1),
+    message: db.findMany(messageV1),
+    messageAttachment: db.findMany(messageAttachmentV1),
+  },
+  contracts: { sendMessage: sendMessageV2 },
+});

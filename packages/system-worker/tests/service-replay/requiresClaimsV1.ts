@@ -1,12 +1,10 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import * as Schema from 'effect/Schema';
 
-export const requiresClaimsV1 = makeServiceContractRelease(
-  defineServiceContract('requiresClaims'),
-  {
-    version: 1,
-    payload: {},
-    claims: Schema.Struct({ userId: Schema.String }),
-  },
-);
+export const requiresClaimsV1 = makeContract({
+  definition: defineServiceContract('requiresClaims'),
+  version: 1,
+  payload: {},
+  claims: Schema.Struct({ userId: Schema.String }),
+});

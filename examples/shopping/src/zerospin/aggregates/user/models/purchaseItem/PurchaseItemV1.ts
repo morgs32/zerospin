@@ -4,7 +4,8 @@ import { product } from '../../../../services/marketplace/models/product/product
 import { purchase } from '../purchase/purchase';
 
 import { purchaseItem } from './purchaseItem';
-export const purchaseItemV1 = sdk.makeModelVersion(purchaseItem, {
+export const purchaseItemV1 = sdk.makeModel({
+  definition: purchaseItem,
   version: 1,
   indexes: [],
   attributes: {

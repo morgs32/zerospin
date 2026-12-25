@@ -24,11 +24,11 @@ import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { nextCommandUuidV7 } from '@zerospin/core/contracts/nextCommandUuidV7';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import type { INodeStream, INodeSubscriber } from '@zerospin/core/Node/types';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
@@ -45,78 +45,72 @@ import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-export const counter = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  { version: 1, attributes: { amount: primitives.integer() }, indexes: [] },
-);
+export const counter = makeModel({
+  definition: defineModel({ name: 'counter', abbreviation: 'cnt' }),
+  version: 1,
+  attributes: { amount: primitives.integer() },
+  indexes: [],
+});
 export const models = { counter };
-export const increment = makeAggregateContractRelease(
-  defineAggregateContract('increment'),
-  {
-    version: 1,
-    payload: {},
-    result: Schema.Number,
-    models: {
-      counter: {
-        model: models.counter,
-        fields: ['createdAt', 'updatedAt', 'amount'],
-      },
+export const increment = makeContract({
+  definition: defineAggregateContract('increment'),
+  version: 1,
+  payload: {},
+  result: Schema.Number,
+  models: {
+    counter: {
+      model: models.counter,
+      fields: ['createdAt', 'updatedAt', 'amount'],
     },
-    operations: { update: counter.operations.update },
-    program: Effect.fn('aggregateHostIncrement.program')(function* ({
-      db,
-      operations,
-    }) {
-      const row = yield* db.findFirst(counter, {
-        where: { id: { eq: 'cnt_host' } },
-      });
-      if (row === undefined) throw new Error('Missing seeded host counter');
-      yield* operations.update({
-        resourceId: row.id,
-        attributes: { amount: row.amount + 1 },
-      });
-      return row.amount + 1;
-    }),
   },
-);
-const createCounter = makeAggregateContractRelease(
-  defineAggregateContract('createCounter'),
-  {
-    version: 1,
-    payload: {},
-    result: Schema.Number,
-    operations: { create: counter.operations.create },
-    program: Effect.fn('aggregateHost.createCounter')(function* (props) {
-      const { operations } = props;
+  operations: { update: counter.operations.update },
+  program: Effect.fn('aggregateHostIncrement.program')(function* ({
+    db,
+    operations,
+  }) {
+    const row = yield* db.findFirst(counter, {
+      where: { id: { eq: 'cnt_host' } },
+    });
+    if (row === undefined) throw new Error('Missing seeded host counter');
+    yield* operations.update({
+      resourceId: row.id,
+      attributes: { amount: row.amount + 1 },
+    });
+    return row.amount + 1;
+  }),
+});
+const createCounter = makeContract({
+  definition: defineAggregateContract('createCounter'),
+  version: 1,
+  payload: {},
+  result: Schema.Number,
+  operations: { create: counter.operations.create },
+  program: Effect.fn('aggregateHost.createCounter')(function* (props) {
+    const { operations } = props;
+    yield* operations.create({
+      resourceId: 'cnt_host',
+      attributes: { amount: 1 },
+    });
+    return 1;
+  }),
+});
+const createCounters = makeContract({
+  definition: defineAggregateContract('createCounters'),
+  version: 1,
+  payload: { offset: primitives.integer() },
+  result: Schema.Number,
+  operations: { create: counter.operations.create },
+  program: Effect.fn('aggregateHostCreateCounters.program')(function* (props) {
+    const { payload, operations } = props;
+    for (let i = payload.offset; i < payload.offset + 128; i++) {
       yield* operations.create({
-        resourceId: 'cnt_host',
+        resourceId: `cnt_extra${i}`,
         attributes: { amount: 1 },
       });
-      return 1;
-    }),
-  },
-);
-const createCounters = makeAggregateContractRelease(
-  defineAggregateContract('createCounters'),
-  {
-    version: 1,
-    payload: { offset: primitives.integer() },
-    result: Schema.Number,
-    operations: { create: counter.operations.create },
-    program: Effect.fn('aggregateHostCreateCounters.program')(
-      function* (props) {
-        const { payload, operations } = props;
-        for (let i = payload.offset; i < payload.offset + 128; i++) {
-          yield* operations.create({
-            resourceId: `cnt_extra${i}`,
-            attributes: { amount: 1 },
-          });
-        }
-        return 128;
-      },
-    ),
-  },
-);
+    }
+    return 128;
+  }),
+});
 export const definition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'hostVerification',
   aggregateName: 'account',

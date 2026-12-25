@@ -1,7 +1,6 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import type {
@@ -21,28 +20,26 @@ type IAggregateId = IAggregateCommand['aggregateId'];
 
 export function contractInputTypes() {
   const payload = { value: primitives.text() };
-  const aggregate = makeAggregateContractRelease(
-    defineAggregateContract('aggregateInput'),
-    {
-      version: 1,
-      payload,
-      guard: input => {
-        assert<Equals<keyof typeof input, IGuardKeys | 'aggregateId'>>();
-        assert<Equals<typeof input.aggregateId, IAggregateId>>();
-        assert<Equals<typeof input.kind, IKind>>();
-        assert<Equals<typeof input.payload, { value: string }>>();
-        return Effect.void;
-      },
-      program: input => {
-        assert<Equals<keyof typeof input, IProgramKeys | 'aggregateId'>>();
-        assert<Equals<typeof input.aggregateId, IAggregateId>>();
-        assert<Equals<typeof input.kind, IKind>>();
-        assert<Equals<typeof input.payload, { value: string }>>();
-        assert<Equals<typeof input.operations, {}>>();
-        return Effect.void;
-      },
+  const aggregate = makeContract({
+    definition: defineAggregateContract('aggregateInput'),
+    version: 1,
+    payload,
+    guard: input => {
+      assert<Equals<keyof typeof input, IGuardKeys | 'aggregateId'>>();
+      assert<Equals<typeof input.aggregateId, IAggregateId>>();
+      assert<Equals<typeof input.kind, IKind>>();
+      assert<Equals<typeof input.payload, { value: string }>>();
+      return Effect.void;
     },
-  );
+    program: input => {
+      assert<Equals<keyof typeof input, IProgramKeys | 'aggregateId'>>();
+      assert<Equals<typeof input.aggregateId, IAggregateId>>();
+      assert<Equals<typeof input.kind, IKind>>();
+      assert<Equals<typeof input.payload, { value: string }>>();
+      assert<Equals<typeof input.operations, {}>>();
+      return Effect.void;
+    },
+  });
   makeAggregateContractExtension(aggregate, {
     models: {},
     operations: {},
@@ -57,26 +54,24 @@ export function contractInputTypes() {
     },
   });
 
-  const service = makeServiceContractRelease(
-    defineServiceContract('serviceInput'),
-    {
-      version: 1,
-      payload,
-      guard: input => {
-        assert<Equals<keyof typeof input, IGuardKeys>>();
-        assert<Equals<typeof input.kind, IKind>>();
-        assert<Equals<typeof input.payload, { value: string }>>();
-        return Effect.void;
-      },
-      program: input => {
-        assert<Equals<keyof typeof input, IProgramKeys>>();
-        assert<Equals<typeof input.kind, IKind>>();
-        assert<Equals<typeof input.payload, { value: string }>>();
-        assert<Equals<typeof input.operations, {}>>();
-        return Effect.void;
-      },
+  const service = makeContract({
+    definition: defineServiceContract('serviceInput'),
+    version: 1,
+    payload,
+    guard: input => {
+      assert<Equals<keyof typeof input, IGuardKeys>>();
+      assert<Equals<typeof input.kind, IKind>>();
+      assert<Equals<typeof input.payload, { value: string }>>();
+      return Effect.void;
     },
-  );
+    program: input => {
+      assert<Equals<keyof typeof input, IProgramKeys>>();
+      assert<Equals<typeof input.kind, IKind>>();
+      assert<Equals<typeof input.payload, { value: string }>>();
+      assert<Equals<typeof input.operations, {}>>();
+      return Effect.void;
+    },
+  });
   makeServiceContractExtension(service, {
     models: {},
     operations: {},

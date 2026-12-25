@@ -1,13 +1,17 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { ExternalOperationPositionSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
 import { encodeOperation } from '@zerospin/core/contracts/encodeAppliedOperation';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -77,8 +81,8 @@ import { accountV2 } from './accountV2.ts';
 import { readAggregateExternalAttempts } from './aggregateExternalProbeControls.ts';
 import { bookerV1 } from './bookerV1.ts';
 import type { GameReplayWriter } from './gameReplayWriter.ts';
+import { payment } from './paymentV1.ts';
 import config, {
-  payment,
   pinnedOlderConfig,
   pinnedStableConfig,
   system,
@@ -1477,50 +1481,46 @@ function replayReleases() {
   const repo = accountRepoV2();
   const program = vi.fn(() => Effect.void);
   const ordinary = { version: 1, payload: {}, program } as const;
-  const afterRefusal = makeAggregateContractRelease(
-    defineAggregateContract('afterRefusal'),
-    ordinary,
-  );
-  const missingHere = makeAggregateContractRelease(
-    defineAggregateContract('missingHere'),
-    ordinary,
-  );
+  const afterRefusal = makeContract({
+    definition: defineAggregateContract('afterRefusal'),
+    ...ordinary,
+  });
+  const missingHere = makeContract({
+    definition: defineAggregateContract('missingHere'),
+    ...ordinary,
+  });
   const lineage = defineAggregateContract('lineage');
-  const local = makeAggregateContractRelease(lineage, ordinary);
-  const original = makeAggregateContractRelease(lineage, {
+  const local = makeContract({ definition: lineage, ...ordinary });
+  const original = makeContract({
+    definition: lineage,
     ...ordinary,
     version: 2,
   });
   const { db, authentication } =
     system.aggregates.account.releases[1].actors.viewer;
-  const actor = { db, authentication, exposedModels: {}, selections: {} };
-  const sourceViewer = makeAggregateActorRelease(
-    { name: 'viewer' },
-    {
-      ...actor,
-      version: 1,
-      contracts: { afterRefusal },
-    },
-  );
-  const localViewer = makeAggregateActorRelease(
-    { name: 'viewer' },
-    {
-      ...actor,
-      version: 2,
-      contracts: {},
-    },
-  );
+  const actor = { db, authentication, models: {}, selections: {} };
+  const sourceViewer = makeActor({
+    definition: defineAggregateActor({ name: 'viewer' }),
+    ...actor,
+    version: 1,
+    contracts: { afterRefusal },
+  });
+  const localViewer = makeActor({
+    definition: defineAggregateActor({ name: 'viewer' }),
+    ...actor,
+    version: 2,
+    contracts: {},
+  });
   const account = { name: 'account' } as const;
-  const refuseReplay = makeAggregateContractRelease(
-    defineAggregateContract('refuseReplay'),
-    {
-      version: 1,
-      payload: { phase: primitives.text() },
-      failures: { refused: ContractError.schema({ code: 'replay-refused' }) },
-      program: () => Effect.void,
-    },
-  );
-  const replayV2 = upgradeAggregateContractRelease(refuseReplay, {
+  const refuseReplay = makeContract({
+    definition: defineAggregateContract('refuseReplay'),
+    version: 1,
+    payload: { phase: primitives.text() },
+    failures: { refused: ContractError.schema({ code: 'replay-refused' }) },
+    program: () => Effect.void,
+  });
+  const replayV2 = upgradeContract({
+    from: refuseReplay,
     version: 2,
     guard: ({ payload, failures }) =>
       payload.phase === 'guard'
@@ -1529,18 +1529,20 @@ function replayReleases() {
     program: ({ failures }) =>
       failures.refused.make({ message: 'Program refused replay' }),
   });
-  const source = makeAggregateRelease(account, {
+  const source = makeAggregate({
+    definition: account,
     version: 1,
     models: {},
     actors: { viewer: sourceViewer },
     system: { afterRefusal, missingHere, lineage: original, refuseReplay },
   });
-  const aggregateRelease = makeAggregateRelease(account, {
+  const aggregateRelease = upgradeAggregate({
     version: 2,
     rebuildFrom: source,
     models: {},
     actors: { viewer: localViewer },
-    system: { afterRefusal, lineage: local, refuseReplay: replayV2 },
+    system: { lineage: local, refuseReplay: replayV2, missingHere: null },
+    contracts: { missingHere: null },
   });
   const localSystem = makeSystem({
     name: 'replay-resolution',
@@ -1911,41 +1913,37 @@ testAccountV1.each(['accept', 'refuse'] as const)(
       `avr_${getInstanceSystemId()}/acc_external/account/1`,
     );
     const executions: string[] = [];
-    const contract = makeAggregateContractRelease(
-      defineAggregateContract('continueWithoutActor'),
-      {
-        version: 1,
-        payload: {},
-        failures: {
-          refused: ContractError.schema({ code: 'external-refused' }),
-        },
-        guard: ({ claims, failures }) =>
-          Effect.gen(function* () {
-            expect(claims).toBeNull();
-            executions.push('guard');
-            if (admission === 'refuse') {
-              return yield* failures.refused.make({
-                message: 'External guard refused',
-              });
-            }
-          }),
-        program: ({ claims }) =>
-          Effect.sync(() => {
-            expect(claims).toBeNull();
-            executions.push('program');
-          }),
+    const contract = makeContract({
+      definition: defineAggregateContract('continueWithoutActor'),
+      version: 1,
+      payload: {},
+      failures: {
+        refused: ContractError.schema({ code: 'external-refused' }),
       },
-    );
-    const aggregateRelease = makeAggregateRelease(
-      { name: 'account' },
-      {
-        version: 1,
-        models: {},
-        actors: {},
-        system: {},
-        contracts: { continueWithoutActor: contract },
-      },
-    );
+      guard: ({ claims, failures }) =>
+        Effect.gen(function* () {
+          expect(claims).toBeNull();
+          executions.push('guard');
+          if (admission === 'refuse') {
+            return yield* failures.refused.make({
+              message: 'External guard refused',
+            });
+          }
+        }),
+      program: ({ claims }) =>
+        Effect.sync(() => {
+          expect(claims).toBeNull();
+          executions.push('program');
+        }),
+    });
+    const aggregateRelease = makeAggregate({
+      definition: { name: 'account' },
+      version: 1,
+      models: {},
+      actors: {},
+      system: {},
+      contracts: { continueWithoutActor: contract },
+    });
     const localSystem = makeSystem({
       name: 'claims-free-external-commands',
       aggregates: {
@@ -2065,19 +2063,20 @@ for (const [name, adapter, code] of [
         `avr_${getInstanceSystemId()}/acc_adapter/account/1`,
       );
       const program = vi.fn(() => Effect.void);
-      const adaptPayload = makeAggregateContractRelease(
-        defineAggregateContract('adaptPayload'),
-        {
-          version: 1,
-          payload: { value: primitives.integer() },
-          program,
-        },
-      );
-      upgradeAggregateContractRelease(adaptPayload, { version: 2, ...adapter });
-      const aggregateRelease = makeAggregateRelease(
-        { name: 'account' },
-        { version: 1, models: {}, actors: {}, system: { adaptPayload } },
-      );
+      const adaptPayload = makeContract({
+        definition: defineAggregateContract('adaptPayload'),
+        version: 1,
+        payload: { value: primitives.integer() },
+        program,
+      });
+      upgradeContract({ from: adaptPayload, version: 2, ...adapter });
+      const aggregateRelease = makeAggregate({
+        definition: { name: 'account' },
+        version: 1,
+        models: {},
+        actors: {},
+        system: { adaptPayload },
+      });
       const localSystem = makeSystem({
         name: 'adapter-failures',
         aggregates: { account: { releases: { 1: aggregateRelease } } },

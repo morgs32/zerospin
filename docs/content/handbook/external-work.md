@@ -29,8 +29,7 @@ Pure external declarations and their backend implementations preserve that bound
 Import `defineAggregateExternalContract` and `defineServiceExternalContract` from
 `@zerospin/sdk/browser` for pure name, version, payload and response
 declarations. Supply the backend implementation using
-`makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })`
-or its Service equivalent. Each branch supplies `{ contract, payload }`.
+`makeExternalContract({ definition, request, onSuccess, onFailure })`. Each branch supplies `{ contract, payload }`.
 Its synchronous mapper receives `{ payload, response }` on success or
 `{ payload, failure }` on request failure, using the decoded frozen request
 payload. Rebuilding from the same frozen payload and recorded outcome must produce the same continuation payload. A usable declined payment response selects `onSuccess`.

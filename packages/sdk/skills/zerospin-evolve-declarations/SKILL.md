@@ -31,15 +31,14 @@ changing `system.ts`.
    Storage resets require explicit authorization.
 2. Import model and ordinary contract upgrades from `@zerospin/sdk/browser`;
    import actor updates and owner releases from `@zerospin/sdk`. Use
-   `upgradeModelVersion` for attribute patches; `null` removes an existing
+   `upgradeModel` for attribute patches; `null` removes an existing
    attribute. Declare model relationships with `modelRef({ model: identity, relation, inverse })`,
    importing the stable `defineModel` identity rather than another version's `.table`.
    The owner release selects the referenced version and validates its key. Unchanged
    referencing models/contracts do not need new versions for an unrelated field
    added to the referenced model. Recheck retained indexes and references. This creates a declaration;
    it does not transform persisted rows.
-3. For an existing ordinary contract, use `upgradeAggregateContractRelease` or
-   `upgradeServiceContractRelease` with the exact previous declaration, a unique
+3. For an existing ordinary contract, use `upgradeContract` with the exact previous declaration, a unique
    next version and only the changes. This is mandatory even when only operation
    descriptors change and the payload stays identical. Omitted
    payload, claims, failures, result, guard and program inherit. Model and payload
@@ -67,8 +66,10 @@ changing `system.ts`.
    A command descriptor pins an owner definition, release version and ordinary
    contract object; update all three registrations together when that binding
    changes.
-4. Actor updates inherit omitted fields and merge selections/contracts by key;
-   empty maps preserve access. Reconstruct an actor when removing entries.
+4. Use `upgradeActor({ from, ... })` to patch models, contracts and selections.
+   Empty maps preserve access. Use `null` to remove a key. Adopt the Actor with
+   `upgradeAggregate` or `upgradeService` and exactly one predecessor, named
+   by `branchFrom` or `rebuildFrom`. Grant removal preserves owner inventory.
    Rebuild selections against the chosen query database and preserve exact
    canonical objects and valid exposed schemas. Register a **new owner release**
    for changed bindings; evaluate existing releases separately before retiring

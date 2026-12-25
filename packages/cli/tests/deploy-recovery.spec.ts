@@ -5,14 +5,14 @@ import path from 'node:path';
 
 import { it, layer } from '@effect/vitest';
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -113,8 +113,9 @@ function servingVersion(version_id: string) {
 }
 
 const definition = defineService({ name: 'orders' });
-const orders = makeServiceRelease(definition, { version: 1, models: {} });
-const audit = makeServiceRelease(defineService({ name: 'audit' }), {
+const orders = makeService({ definition, version: 1, models: {} });
+const audit = makeService({
+  definition: defineService({ name: 'audit' }),
   version: 1,
   models: {},
 });
@@ -322,24 +323,24 @@ it('plans only the reservations Worker for Shopping', () => {
 });
 
 const task = defineModel({ name: 'task', abbreviation: 'tsk' });
-const taskV1 = makeModelVersion(task, {
+const taskV1 = makeModel({
+  definition: task,
   version: 1,
   attributes: { dueAt: primitives.integer() },
   indexes: [],
 });
-const remind = makeAggregateAgentContractRelease(
-  defineAggregateContract('remind'),
-  { version: 1, resource: task },
-);
-const inbox = makeAggregateRelease(
-  { name: 'inbox' },
-  {
-    version: 1,
-    models: { task: taskV1 },
-    actors: {},
-    contracts: { remind },
-  },
-);
+const remind = makeContract({
+  definition: defineAggregateContract('remind'),
+  version: 1,
+  resource: task,
+});
+const inbox = makeAggregate({
+  definition: { name: 'inbox' },
+  version: 1,
+  models: { task: taskV1 },
+  actors: {},
+  contracts: { remind },
+});
 const agent = { aggregateName: 'inbox', agentName: 'reminders' } as const;
 const scriptName = 'test--recovery-test--aggregate--inbox--reminders';
 
@@ -1158,18 +1159,13 @@ layer(noProcesses)('interrupted promotion', it => {
 });
 
 layer(noProcesses)('owner release recovery', it => {
-  const customer = makeModelVersion(
-    defineModel({ name: 'customer', abbreviation: 'cst' }),
-    {
-      version: 1,
-      attributes: { label: primitives.text() },
-      indexes: [],
-    },
-  );
-  const updated = makeServiceRelease(definition, {
+  const customer = makeModel({
+    definition: defineModel({ name: 'customer', abbreviation: 'cst' }),
     version: 1,
-    models: { customer },
+    attributes: { label: primitives.text() },
+    indexes: [],
   });
+  const updated = makeService({ definition, version: 1, models: { customer } });
   const releaseSpec = makeReleaseSpec(updated);
   const updatedSpec = makeSystemSpec({
     system: makeSystem({

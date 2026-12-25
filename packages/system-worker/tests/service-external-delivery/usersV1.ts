@@ -1,6 +1,6 @@
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -13,7 +13,8 @@ const findUsernameInput = Schema.Struct({
   aggregateId: Schema.NonEmptyString,
 });
 
-export const usersV1 = makeServiceRelease(defineService({ name: 'users' }), {
+export const usersV1 = makeService({
+  definition: defineService({ name: 'users' }),
   version: 1,
   models,
   system: { createUser: createUserV1 },

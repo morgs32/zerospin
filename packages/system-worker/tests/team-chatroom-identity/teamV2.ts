@@ -1,5 +1,5 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
 import { addTeamMemberV1 } from './contracts/addTeamMemberV1.ts';
 import { copyAttachmentV1 } from './contracts/copyAttachmentV1.ts';
@@ -12,7 +12,8 @@ import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
 import { messageV1 } from './models/messageV1.ts';
 import { moderatorV1 } from './moderatorV1.ts';
 
-export const teamV2 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
+export const teamV2 = makeAggregate({
+  definition: defineAggregate({ name: 'team' }),
   version: 2,
   aggregateApiGrants: [
     { aggregateName: 'user', aggregateVersion: 1, methods: ['ownsOriginal'] },

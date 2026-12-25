@@ -33,12 +33,15 @@ export type IServiceRelease<
   HISTORY extends IServiceReleaseHistory<IServiceReleaseIdentity<NAME>> =
     IServiceReleaseHistory<IServiceReleaseIdentity<NAME>>,
   API extends IReleaseApi = IReleaseApi,
+  LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
+  EXTENSIONS extends Readonly<Record<string, IServiceContractExtension>> =
+    Readonly<Record<string, IServiceContractExtension>>,
 > = {
   readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: API;
-  readonly extensions: Readonly<Record<string, IServiceContractExtension>>;
+  readonly extensions: Readonly<EXTENSIONS>;
   readonly actors: Readonly<ACTORS>;
-  readonly layer?: IOwnerReleaseLayer;
+  readonly layer?: LAYER;
   readonly definition: Readonly<{ name: NAME }>;
   readonly name: NAME;
   readonly version: VERSION;

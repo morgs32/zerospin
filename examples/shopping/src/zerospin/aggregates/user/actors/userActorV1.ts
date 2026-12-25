@@ -22,50 +22,43 @@ const db = sdk.makeQueryDbVersion({
     purchaseItem: purchaseItemV1,
   },
 });
-export const userActorV1 = sdk.makeAggregateActorRelease(
-  sdk.defineAggregateActor({ name: 'user' }),
-  {
-    version: 1,
-    db,
-    exposedModels: {
-      cart: cartV1,
-      cartItem: cartItemV1,
-      purchase: purchaseV1,
-      purchaseItem: purchaseItemV1,
-    },
-    authentication: {
-      credentialsSchema: clerkCredentialsSchema,
-      authenticate: ({ credentials }) =>
-        verifyClerkIdentity(credentials).pipe(
-          Effect.map(userId => ({
-            userId,
-            aggregateId: userId,
-          })),
-        ),
-    },
-    authorize: ({ claims, aggregateId }) =>
-      claims.aggregateId === claims.userId && aggregateId === claims.aggregateId
-        ? Effect.void
-        : Effect.fail(
-            sdk.makeZerospinError({
-              code: 'user-aggregate-identity-mismatch',
-              message:
-                'The user aggregate must belong to the verified Clerk subject.',
-            }),
-          ),
-    contracts: {
-      addToCart: addToCartV1,
-      applyPromotion: applyPromotionV1,
-      removePromotion: removePromotionV1,
-      removeFromCart: removeFromCartV1,
-      updateCartItemQuantity: updateCartItemQuantityV1,
-      checkout: checkoutV1,
-    },
-    selections: {
-      cart: db.findMany(cartV1),
-      cartItem: db.findMany(cartItemV1),
-      purchase: db.findMany(purchaseV1),
-      purchaseItem: db.findMany(purchaseItemV1),
-    },
+export const userActorV1 = sdk.makeActor({
+  definition: sdk.defineAggregateActor({ name: 'user' }),
+  version: 1,
+  db,
+  models: db.models,
+  authentication: {
+    credentialsSchema: clerkCredentialsSchema,
+    authenticate: ({ credentials }) =>
+      verifyClerkIdentity(credentials).pipe(
+        Effect.map(userId => ({
+          userId,
+          aggregateId: userId,
+        })),
+      ),
   },
-);
+  authorize: ({ claims, aggregateId }) =>
+    claims.aggregateId === claims.userId && aggregateId === claims.aggregateId
+      ? Effect.void
+      : Effect.fail(
+          sdk.makeZerospinError({
+            code: 'user-aggregate-identity-mismatch',
+            message:
+              'The user aggregate must belong to the verified Clerk subject.',
+          }),
+        ),
+  contracts: {
+    addToCart: addToCartV1,
+    applyPromotion: applyPromotionV1,
+    removePromotion: removePromotionV1,
+    removeFromCart: removeFromCartV1,
+    updateCartItemQuantity: updateCartItemQuantityV1,
+    checkout: checkoutV1,
+  },
+  selections: {
+    cart: db.findMany(cartV1),
+    cartItem: db.findMany(cartItemV1),
+    purchase: db.findMany(purchaseV1),
+    purchaseItem: db.findMany(purchaseItemV1),
+  },
+});

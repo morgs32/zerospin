@@ -6,7 +6,8 @@ export const messageAttachment = sdk.defineModel({
   name: 'messageAttachment',
   abbreviation: 'mat',
 });
-export const messageAttachmentV1 = sdk.makeModelVersion(messageAttachment, {
+export const messageAttachmentV1 = sdk.makeModel({
+  definition: messageAttachment,
   version: 1,
   attributes: {
     messageId: sdk.modelRef({

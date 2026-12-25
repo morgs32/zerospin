@@ -75,13 +75,11 @@ export const recordReleaseCartItem = Effect.fn('recordReleaseCartItem')(
   },
 );
 
-export const addReleaseCartItemV1 = sdk.makeAggregateContractRelease(
-  sdk.defineAggregateContract('addReleaseCartItem'),
-  {
-    version: 1,
-    payload,
-    models,
-    operations,
-    program: input => recordReleaseCartItem(input, 1),
-  },
-);
+export const addReleaseCartItemV1 = sdk.makeContract({
+  definition: sdk.defineAggregateContract('addReleaseCartItem'),
+  version: 1,
+  payload,
+  models,
+  operations,
+  program: input => recordReleaseCartItem(input, 1),
+});

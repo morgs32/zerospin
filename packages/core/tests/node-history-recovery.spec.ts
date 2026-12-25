@@ -8,7 +8,7 @@ import {
 import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
 import { StandaloneSharedWorkerApi } from '@zerospin/browser/StandaloneNode/StandaloneSharedWorkerApi';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import {
   aggregateNodeCommands,
@@ -23,18 +23,17 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makeMigratableNodeDatabase } from '@zerospin/core/Node/makeMigratableNodeDatabase';
 import { makeNodeSqlGate } from '@zerospin/core/Node/makeNodeSqlGate';
 import { nodeMigrationLedger } from '@zerospin/core/Node/nodeMigrationLedger';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import {
   readServiceFinalCommand,
@@ -109,19 +108,23 @@ const record = {
   program: ({ payload }: { payload: { label: string } }) =>
     Effect.succeed(payload.label),
 };
-const aggregateRecord = makeAggregateContractRelease(
-  defineAggregateContract('record'),
-  record,
-);
-const serviceRecord = makeServiceContractRelease(
-  defineServiceContract('record'),
-  record,
-);
-const aggregateRelease = makeAggregateRelease(
-  defineAggregate({ name: 'history' }),
-  { version: 1, models, actors: {}, system: { record: aggregateRecord } },
-);
-const serviceRelease = makeServiceRelease(defineService({ name: 'history' }), {
+const aggregateRecord = makeContract({
+  definition: defineAggregateContract('record'),
+  ...record,
+});
+const serviceRecord = makeContract({
+  definition: defineServiceContract('record'),
+  ...record,
+});
+const aggregateRelease = makeAggregate({
+  definition: defineAggregate({ name: 'history' }),
+  version: 1,
+  models,
+  actors: {},
+  system: { record: aggregateRecord },
+});
+const serviceRelease = makeService({
+  definition: defineService({ name: 'history' }),
   version: 1,
   models,
   system: { record: serviceRecord },
@@ -1457,38 +1460,35 @@ function standaloneStorage(
   });
 }
 const gameStorage = standaloneStorage(gameSessionDefinition, gameRequest.path);
-const note = makeModelVersion(
-  defineModel({ name: 'note', abbreviation: 'nte' }),
-  {
-    version: 1,
-    attributes: {
-      counterId: modelRef({
-        model: {
-          name: counterV1.modelName,
-          abbreviation: counterV1.abbreviation,
-        },
-        relation: 'counter',
-        inverse: 'notes',
-      }),
-    },
-    indexes: [],
+const note = makeModel({
+  definition: defineModel({ name: 'note', abbreviation: 'nte' }),
+  version: 1,
+  attributes: {
+    counterId: modelRef({
+      model: {
+        name: counterV1.modelName,
+        abbreviation: counterV1.abbreviation,
+      },
+      relation: 'counter',
+      inverse: 'notes',
+    }),
   },
-);
+  indexes: [],
+});
 const draftStorage = Effect.gen(function* () {
   const fault = { execution: false };
-  const contract = makeAggregateContractRelease(
-    defineAggregateContract('record'),
-    {
-      version: 1,
-      payload: {},
-      result: Schema.Null,
-      program: () =>
-        fault.execution
-          ? Effect.die(makeZerospinError('node-command-input-missing'))
-          : Effect.succeed(null),
-    },
-  );
-  const release = makeAggregateRelease(defineAggregate({ name: 'draft' }), {
+  const contract = makeContract({
+    definition: defineAggregateContract('record'),
+    version: 1,
+    payload: {},
+    result: Schema.Null,
+    program: () =>
+      fault.execution
+        ? Effect.die(makeZerospinError('node-command-input-missing'))
+        : Effect.succeed(null),
+  });
+  const release = makeAggregate({
+    definition: defineAggregate({ name: 'draft' }),
     version: 1,
     models: { note, counter: counterV1 },
     actors: {},

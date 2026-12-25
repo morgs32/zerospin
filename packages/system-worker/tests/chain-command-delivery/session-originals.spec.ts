@@ -1,10 +1,14 @@
 import { expect, it } from '@effect/vitest';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import type { IAggregateActorSessionAccess } from '@zerospin/core/aggregateActor/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -35,26 +39,29 @@ vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const check = vi.fn<IAggregateActorSessionAccess['check']>(() => Effect.void);
 const program = vi.fn(() => Effect.void);
-const update = makeAggregateContractRelease(defineAggregateContract('update'), {
+const update = makeContract({
+  definition: defineAggregateContract('update'),
   version: 1,
   payload: {},
   program,
 });
-const member = makeAggregateActorRelease(
-  { name: 'member' },
-  {
-    version: 1,
-    db: viewerV1.db,
-    authentication: viewerV1.authentication,
-    selections: {},
-    exposedModels: {},
-    contracts: { update },
-    sessionAccess: { check },
-  },
-);
+const member = makeActor({
+  definition: defineAggregateActor({ name: 'member' }),
+  version: 1,
+  db: viewerV1.db,
+  authentication: viewerV1.authentication,
+  selections: {},
+  models: {},
+  contracts: { update },
+  sessionAccess: { check },
+});
 const actors = { member };
-const first = makeAggregateRelease(accountAggregate, { version: 1, actors });
-const second = makeAggregateRelease(accountAggregate, {
+const first = makeAggregate({
+  definition: accountAggregate,
+  version: 1,
+  actors,
+});
+const second = upgradeAggregate({
   version: 2,
   actors,
   rebuildFrom: first,

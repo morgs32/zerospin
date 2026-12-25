@@ -12,16 +12,15 @@ import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import type { IContractProgramInput } from '@zerospin/core/contracts/types';
 import type {
   ISqliteClient,
   ISqliteDrizzleDb,
 } from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import type {
   IAggregateNodeDelivery,
@@ -50,26 +49,25 @@ import { nodeDb, openReplica } from './nodeDb.ts';
 
 const draft = defineModel({ name: 'draft', abbreviation: 'dft' });
 const models = {
-  draft: makeModelVersion(draft, {
+  draft: makeModel({
+    definition: draft,
     version: 1,
     attributes: { subject: primitives.text() },
     indexes: [],
   }),
-  attachment: makeModelVersion(
-    defineModel({ name: 'attachment', abbreviation: 'att' }),
-    {
-      version: 1,
-      attributes: {
-        draftId: modelRef({
-          model: draft,
-          nullable: false,
-          relation: 'draft',
-          inverse: 'attachments',
-        }),
-      },
-      indexes: [],
+  attachment: makeModel({
+    definition: defineModel({ name: 'attachment', abbreviation: 'att' }),
+    version: 1,
+    attributes: {
+      draftId: modelRef({
+        model: draft,
+        nullable: false,
+        relation: 'draft',
+        inverse: 'attachments',
+      }),
     },
-  ),
+    indexes: [],
+  }),
 };
 const dates = { version: 1, createdAt: new Date(0), updatedAt: new Date(0) };
 const edited = {
@@ -282,14 +280,12 @@ describe('Subscription cost', () => {
   it.effect('Standalone drain skips the completed push prefix', () =>
     Effect.gen(function* () {
       // 1 — An empty contract isolates the cost of finding and retaining each final.
-      const record = makeAggregateContractRelease(
-        defineAggregateContract('record'),
-        {
-          version: 1,
-          payload: {},
-          program: () => Effect.void,
-        },
-      );
+      const record = makeContract({
+        definition: defineAggregateContract('record'),
+        version: 1,
+        payload: {},
+        program: () => Effect.void,
+      });
       const definition = makeAggregateSessionDefinition<ISystem>()({
         systemName: 'standalone',
         ...aggregate,
@@ -419,14 +415,14 @@ describe('Subscription cost', () => {
         const costs = [];
         for (const count of [1, 512]) {
           const evaluations: string[] = [];
-          const create = makeAggregateContractRelease(
-            defineAggregateContract('create'),
-            writeSubject(evaluations, 'create'),
-          );
-          const edit = makeAggregateContractRelease(
-            defineAggregateContract('edit'),
-            writeSubject(evaluations, 'update'),
-          );
+          const create = makeContract({
+            definition: defineAggregateContract('create'),
+            ...writeSubject(evaluations, 'create'),
+          });
+          const edit = makeContract({
+            definition: defineAggregateContract('edit'),
+            ...writeSubject(evaluations, 'update'),
+          });
           const definition = makeAggregateSessionDefinition<ISystem>()({
             ...binding,
             ...aggregate,
@@ -546,14 +542,14 @@ describe('Subscription cost', () => {
         const costs = [];
         for (const count of [1, 512]) {
           const evaluations: string[] = [];
-          const create = makeServiceContractRelease(
-            defineServiceContract('create'),
-            writeSubject(evaluations, 'create'),
-          );
-          const edit = makeServiceContractRelease(
-            defineServiceContract('edit'),
-            writeSubject(evaluations, 'update'),
-          );
+          const create = makeContract({
+            definition: defineServiceContract('create'),
+            ...writeSubject(evaluations, 'create'),
+          });
+          const edit = makeContract({
+            definition: defineServiceContract('edit'),
+            ...writeSubject(evaluations, 'update'),
+          });
           const definition = makeServiceSessionDefinition({
             ...binding,
             ...service,

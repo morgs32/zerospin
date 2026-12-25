@@ -1,5 +1,5 @@
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -8,7 +8,8 @@ export const findUsername = {
   input: Schema.String,
   execute: (_db: unknown, id: string) => Effect.succeed(id.toLowerCase()),
 };
-export const usersV1 = makeServiceRelease(users, {
+export const usersV1 = makeService({
+  definition: users,
   version: 1,
   models: {},
   api: { findUsername },

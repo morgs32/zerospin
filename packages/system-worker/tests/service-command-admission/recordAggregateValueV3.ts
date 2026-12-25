@@ -1,10 +1,8 @@
-import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 
 import { recordAggregateValueV2 } from './recordAggregateValueV2.ts';
 
-export const recordAggregateValueV3 = upgradeAggregateContractRelease(
-  recordAggregateValueV2,
-  {
-    version: 3,
-  },
-);
+export const recordAggregateValueV3 = upgradeContract({
+  from: recordAggregateValueV2,
+  version: 3,
+});

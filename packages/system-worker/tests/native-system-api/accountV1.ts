@@ -1,4 +1,4 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -13,7 +13,8 @@ import { holderV1 } from './holderV1.ts';
 import { requestCountV1 } from './requestCountV1.ts';
 import { viewerV1 } from './viewerV1.ts';
 
-export const accountV1 = makeAggregateRelease(accountAggregate, {
+export const accountV1 = makeAggregate({
+  definition: accountAggregate,
   version: 1,
   models: { agentReservation: agentReservationV1 },
   api: {

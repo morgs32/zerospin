@@ -5,8 +5,7 @@ import { installAggregateNodeView } from '@zerospin/core/aggregateSession/instal
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
@@ -165,25 +164,23 @@ describe('Expected replay refusal preserves pending originals', () => {
       Effect.gen(function* () {
         const { replica, installed, initial, readReplica } =
           yield* openServiceOrigin;
-        const requireSecond = makeServiceContractRelease(
-          defineServiceContract('requireSecond'),
-          {
-            version: 1,
-            payload: {},
-            models: { counter: { model: counterV1, fields: [] } },
-            failures: { rowNotFound: RowNotFound },
-            operations: { update: counterV1.operations.update },
-            program: Effect.fn(function* ({ db, operations }) {
-              yield* db.findFirstOrThrow(counterV1, {
-                where: { id: second.id },
-              });
-              yield* operations.update({
-                resourceId: first.id,
-                attributes: { amount: 1 },
-              });
-            }),
-          },
-        );
+        const requireSecond = makeContract({
+          definition: defineServiceContract('requireSecond'),
+          version: 1,
+          payload: {},
+          models: { counter: { model: counterV1, fields: [] } },
+          failures: { rowNotFound: RowNotFound },
+          operations: { update: counterV1.operations.update },
+          program: Effect.fn(function* ({ db, operations }) {
+            yield* db.findFirstOrThrow(counterV1, {
+              where: { id: second.id },
+            });
+            yield* operations.update({
+              resourceId: first.id,
+              attributes: { amount: 1 },
+            });
+          }),
+        });
         const definition = {
           ...replica.definition,
           contracts: { requireSecond },
@@ -678,10 +675,11 @@ describe('Replay integrity', () => {
     );
   }
 
-  const otherAggregate = makeAggregateContractRelease(
-    defineAggregateContract('other'),
-    { version: 1, payload: {} },
-  );
+  const otherAggregate = makeContract({
+    definition: defineAggregateContract('other'),
+    version: 1,
+    payload: {},
+  });
   it.effect.each([
     { name: 'absent', key: 'other' },
     { name: 'misnamed', key: 'incrementPair' },
@@ -712,10 +710,11 @@ describe('Replay integrity', () => {
       }).pipe(withIds),
   );
 
-  const otherService = makeServiceContractRelease(
-    defineServiceContract('other'),
-    { version: 1, payload: {} },
-  );
+  const otherService = makeContract({
+    definition: defineServiceContract('other'),
+    version: 1,
+    payload: {},
+  });
   it.effect.each([
     { name: 'absent', key: 'other' },
     { name: 'misnamed', key: 'incrementPair' },

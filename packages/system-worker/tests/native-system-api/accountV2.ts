@@ -1,16 +1,19 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-
-import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
-import { changeAggregateReservationV1 } from '../declarations/contracts/aggregate/changeAggregateReservationV1.ts';
-import { agentReservationV1 } from '../declarations/models/agentReservationV1.ts';
+import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
 import { accountV1 } from './accountV1.ts';
 import { holderV2 } from './holderV2.ts';
 
-export const accountV2 = makeAggregateRelease(accountAggregate, {
+export const accountV2 = upgradeAggregate({
   version: 2,
   rebuildFrom: accountV1,
-  models: { agentReservation: agentReservationV1 },
-  actors: { holder: holderV2 },
-  system: { changeAggregateReservation: changeAggregateReservationV1 },
+  actors: { holder: holderV2, viewer: null },
+  system: { requestCount: null, expireAggregateReservation: null },
+  external: { countReservations: null },
+  contracts: {
+    expireAggregateReservation: null,
+    countReservations: null,
+    requestCount: null,
+    completeCount: null,
+  },
+  api: { accountSummary: null, countReservations: null },
 });

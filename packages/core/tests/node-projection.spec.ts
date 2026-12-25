@@ -7,9 +7,8 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
 import type { IContractProgramInput } from '@zerospin/core/contracts/types';
 import type {
@@ -17,7 +16,7 @@ import type {
   ISqliteDrizzleDb,
 } from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import type { INodeOptimisticView } from '@zerospin/core/Node/makeNodeOptimisticView';
 import type { INodeRetention } from '@zerospin/core/Node/NodeCommandCoverage';
@@ -255,10 +254,11 @@ const aggregateCounter = Effect.gen(function* () {
     ...aggregateSession,
     models,
     contracts: {
-      increment: makeAggregateContractRelease(
-        defineAggregateContract('increment'),
-        { ...increment(replay), payload: { step: primitives.integer() } },
-      ),
+      increment: makeContract({
+        definition: defineAggregateContract('increment'),
+        ...increment(replay),
+        payload: { step: primitives.integer() },
+      }),
     },
   });
   const opened = yield* openAggregate(definition);
@@ -270,10 +270,11 @@ const aggregateCounter = Effect.gen(function* () {
 });
 const serviceCounter = Effect.gen(function* () {
   const replay = { evaluations: 0, interrupt: false };
-  const serviceIncrement = makeServiceContractRelease(
-    defineServiceContract('increment'),
-    { ...increment(replay), payload: {} },
-  );
+  const serviceIncrement = makeContract({
+    definition: defineServiceContract('increment'),
+    ...increment(replay),
+    payload: {},
+  });
   const definition = makeServiceSessionDefinition({
     ...serviceSession,
     models,
@@ -962,24 +963,22 @@ describe('Service projection recovery', () => {
 });
 
 describe('Connected Node replay with partial Actor views', () => {
-  const selectionV1 = makeModelVersion(
-    defineModel({ name: 'selection', abbreviation: 'sel' }),
-    {
-      version: 1,
-      attributes: {
-        counterId: modelRef({
-          model: {
-            name: counterV1.modelName,
-            abbreviation: counterV1.abbreviation,
-          },
-          nullable: false,
-          relation: 'counter',
-          inverse: 'selections',
-        }),
-      },
-      indexes: [],
+  const selectionV1 = makeModel({
+    definition: defineModel({ name: 'selection', abbreviation: 'sel' }),
+    version: 1,
+    attributes: {
+      counterId: modelRef({
+        model: {
+          name: counterV1.modelName,
+          abbreviation: counterV1.abbreviation,
+        },
+        nullable: false,
+        relation: 'counter',
+        inverse: 'selections',
+      }),
     },
-  );
+    indexes: [],
+  });
   const selection = {
     modelName: 'selection',
     version: 1,
@@ -1015,20 +1014,20 @@ describe('Connected Node replay with partial Actor views', () => {
     systemName: 'standalone',
     models: moveModels,
     contracts: {
-      selectCounter: makeAggregateContractRelease(
-        defineAggregateContract('selectCounter'),
-        selectCounter,
-      ),
+      selectCounter: makeContract({
+        definition: defineAggregateContract('selectCounter'),
+        ...selectCounter,
+      }),
     },
   });
   const serviceDefinition = makeServiceSessionDefinition({
     ...serviceSession,
     models: moveModels,
     contracts: {
-      selectCounter: makeServiceContractRelease(
-        defineServiceContract('selectCounter'),
-        selectCounter,
-      ),
+      selectCounter: makeContract({
+        definition: defineServiceContract('selectCounter'),
+        ...selectCounter,
+      }),
     },
   });
   type IOptions = Omit<
@@ -1117,7 +1116,8 @@ describe('Connected Node replay with partial Actor views', () => {
 });
 describe('Node unique label transfers', () => {
   const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
-  const folderV1 = makeModelVersion(folder, {
+  const folderV1 = makeModel({
+    definition: folder,
     version: 1,
     attributes: { label: primitives.text() },
     indexes: [{ name: 'unique_label', columns: ['label'], unique: true }],

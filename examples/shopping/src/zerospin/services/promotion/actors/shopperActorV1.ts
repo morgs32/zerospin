@@ -8,18 +8,16 @@ const db = sdk.makeQueryDbVersion({
   models: { promotionReservation: promotionReservationV1 },
 });
 
-export const shopperActorV1 = sdk.makeServiceActorRelease(
-  sdk.defineServiceActor({ name: 'shopper' }),
-  {
-    version: 1,
-    db,
-    exposedModels: db.models,
-    authentication: shoppingLogin,
-    contracts: {},
-    selections: {
-      promotionReservation: db.findMany(promotionReservationV1, {
-        where: { aggregateId: { eq: sql.placeholder('userId') } },
-      }),
-    },
+export const shopperActorV1 = sdk.makeActor({
+  definition: sdk.defineServiceActor({ name: 'shopper' }),
+  version: 1,
+  db,
+  models: db.models,
+  authentication: shoppingLogin,
+  contracts: {},
+  selections: {
+    promotionReservation: db.findMany(promotionReservationV1, {
+      where: { aggregateId: { eq: sql.placeholder('userId') } },
+    }),
   },
-);
+});

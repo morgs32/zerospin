@@ -1,4 +1,5 @@
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeIdSchema } from '@zerospin/core/models/make/makeIdSchema';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -12,30 +13,28 @@ const accountQueries = makeQueryDbVersion({
   models: { agentReservation: agentReservationV1 },
 });
 
-export const holderV1 = makeAggregateActorRelease(
-  { name: 'holder' },
-  {
-    version: 1,
-    db: accountQueries,
-    exposedModels: { agentReservation: agentReservationV1 },
-    authentication: {
-      credentialsSchema: Schema.Struct({ userId: Schema.String }),
-      authenticate: ({ aggregateId, credentials }) =>
-        Effect.succeed({ aggregateId, ...credentials }),
-    },
-    sessionAccess: {
-      check: Effect.fn(function* (props) {
-        const { db, userId } = props;
-        if (!isReservationId(userId)) return yield* new SessionAccessDenied();
-        const reservation = yield* db.findFirst(agentReservationV1, {
-          where: { id: { eq: userId } },
-        });
-        if (!reservation) return yield* new SessionAccessDenied();
-      }),
-    },
-    selections: {
-      agentReservation: accountQueries.findMany(agentReservationV1),
-    },
-    contracts: {},
+export const holderV1 = makeActor({
+  definition: defineAggregateActor({ name: 'holder' }),
+  version: 1,
+  db: accountQueries,
+  models: { agentReservation: agentReservationV1 },
+  authentication: {
+    credentialsSchema: Schema.Struct({ userId: Schema.String }),
+    authenticate: ({ aggregateId, credentials }) =>
+      Effect.succeed({ aggregateId, ...credentials }),
   },
-);
+  sessionAccess: {
+    check: Effect.fn(function* (props) {
+      const { db, userId } = props;
+      if (!isReservationId(userId)) return yield* new SessionAccessDenied();
+      const reservation = yield* db.findFirst(agentReservationV1, {
+        where: { id: { eq: userId } },
+      });
+      if (!reservation) return yield* new SessionAccessDenied();
+    }),
+  },
+  selections: {
+    agentReservation: accountQueries.findMany(agentReservationV1),
+  },
+  contracts: {},
+});

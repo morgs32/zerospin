@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
 import { resolveContractResult } from '@zerospin/core/contracts/resultCodec';
 import { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
@@ -27,14 +27,12 @@ describe('Service contract outputs', () => {
   it.effect('validates the complete operation batch', () =>
     Effect.gen(function* () {
       const { readDb: db } = yield* openTestDb({});
-      const contract = makeServiceContractRelease(
-        defineServiceContract('invalidBatch'),
-        {
-          version: 1,
-          payload: {},
-          program: () => Effect.void,
-        },
-      );
+      const contract = makeContract({
+        definition: defineServiceContract('invalidBatch'),
+        version: 1,
+        payload: {},
+        program: () => Effect.void,
+      });
       Object.defineProperty(contract, 'operationsSchema', {
         value: Schema.Tuple([Schema.Never]),
       });
@@ -53,7 +51,8 @@ describe('Service contract outputs', () => {
   const invalid = { value: 'ok', unexpected: true };
   function readContract() {
     const program = vi.fn(() => Effect.succeed(invalid));
-    const contract = makeServiceContractRelease(defineServiceContract('read'), {
+    const contract = makeContract({
+      definition: defineServiceContract('read'),
       version: 1,
       payload: {},
       result: Schema.Struct({ value: Schema.String }),
@@ -131,17 +130,14 @@ describe('Service contract outputs', () => {
       const { db, readDb, config } = yield* openTestDb({
         receipt: receiptV1,
       });
-      const requireReceipt = makeServiceContractRelease(
-        defineServiceContract('requireReceipt'),
-        {
-          version: 1,
-          payload: {},
-          models: { receipt: { model: receiptV1, fields: [] } },
-          failures: { rowNotFound: RowNotFound },
-          program: ({ db }) =>
-            db.findFirstOrThrow(receiptV1).pipe(Effect.asVoid),
-        },
-      );
+      const requireReceipt = makeContract({
+        definition: defineServiceContract('requireReceipt'),
+        version: 1,
+        payload: {},
+        models: { receipt: { model: receiptV1, fields: [] } },
+        failures: { rowNotFound: RowNotFound },
+        program: ({ db }) => db.findFirstOrThrow(receiptV1).pipe(Effect.asVoid),
+      });
       const command = { ...submission, commandName: 'requireReceipt' };
       const input = { command, claims: null, db: readDb };
       expect(yield* Effect.flip(requireReceipt.evaluate(input))).toMatchObject({

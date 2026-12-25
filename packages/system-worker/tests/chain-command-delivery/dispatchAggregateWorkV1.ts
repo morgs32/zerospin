@@ -1,9 +1,10 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 
 import { dispatchWork } from './dispatchWork.ts';
 
-export const dispatchAggregateWorkV1 = makeAggregateContractRelease(
-  defineAggregateContract('dispatchWork'),
-  { version: 1, ...dispatchWork },
-);
+export const dispatchAggregateWorkV1 = makeContract({
+  definition: defineAggregateContract('dispatchWork'),
+  version: 1,
+  ...dispatchWork,
+});

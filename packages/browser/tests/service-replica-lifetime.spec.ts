@@ -8,11 +8,11 @@ import {
   type IStagedCommandRecovery,
 } from '@zerospin/browser/stagedCommandJournal/recoverStagedCommands';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { IServiceNodeDelivery } from '@zerospin/core/Node/types';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
 import { makeServiceSession } from '@zerospin/core/serviceSession/make/makeServiceSession';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
@@ -46,11 +46,12 @@ import {
   snapshot,
 } from './replicaFixture.ts';
 
-const increment = makeServiceContractRelease(
-  defineServiceContract('increment'),
-  incrementContract,
-);
-const release = makeServiceRelease(defineService({ name: 'replica' }), {
+const increment = makeContract({
+  definition: defineServiceContract('increment'),
+  ...incrementContract,
+});
+const release = makeService({
+  definition: defineService({ name: 'replica' }),
   version: 1,
   models,
   system: { increment },

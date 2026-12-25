@@ -1,6 +1,6 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
 import { ContractError, makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
@@ -9,47 +9,42 @@ import { requestAggregateExternalProbe } from './aggregateExternalProbeControls.
 import { probeAggregateReservationWorkDefinitionV1 } from './probeAggregateReservationWorkDefinitionV1.ts';
 import { retryAggregateProbeV1 } from './retryAggregateProbeV1.ts';
 
-export const recordAggregateProbe = makeAggregateContractRelease(
-  defineAggregateContract('recordAggregateProbe'),
-  {
-    version: 1,
-    payload: {
-      reservationId: primitives.id({ abbreviation: 'rsv' }),
-      observation: primitives.text(),
-    },
-    failures: {
-      refused: ContractError.schema({ code: 'aggregate-probe-refused' }),
-    },
-    guard: ({ payload, failures }) =>
-      payload.reservationId === 'rsv_refused'
-        ? Effect.fail(failures.refused.make({ message: 'Probe refused' }))
-        : Effect.void,
+export const recordAggregateProbe = makeContract({
+  definition: defineAggregateContract('recordAggregateProbe'),
+  version: 1,
+  payload: {
+    reservationId: primitives.id({ abbreviation: 'rsv' }),
+    observation: primitives.text(),
   },
-);
+  failures: {
+    refused: ContractError.schema({ code: 'aggregate-probe-refused' }),
+  },
+  guard: ({ payload, failures }) =>
+    payload.reservationId === 'rsv_refused'
+      ? Effect.fail(failures.refused.make({ message: 'Probe refused' }))
+      : Effect.void,
+});
 
-export const probeAggregateReservationWorkV1 =
-  makeAggregateExternalContractRelease(
-    probeAggregateReservationWorkDefinitionV1,
-    {
-      request: ({ payload }) =>
-        payload.reservationId === 'rsv_unavailable'
-          ? Effect.fail(makeZerospinError('aggregate-probe-unavailable'))
-          : requestAggregateExternalProbe(1, payload),
-      onSuccess: {
-        contract: recordAggregateProbe,
-        payload: ({ payload }) => {
-          if (payload.reservationId === 'rsv_mapper_failure') {
-            throw new Error('Aggregate probe continuation mapper failed');
-          }
-          return {
-            reservationId: payload.reservationId,
-            observation: 'completed',
-          };
-        },
-      },
-      onFailure: {
-        contract: retryAggregateProbeV1,
-        payload: () => ({ reservationId: 'rsv_alternate' as const }),
-      },
+export const probeAggregateReservationWorkV1 = makeExternalContract({
+  definition: probeAggregateReservationWorkDefinitionV1,
+  request: ({ payload }) =>
+    payload.reservationId === 'rsv_unavailable'
+      ? Effect.fail(makeZerospinError('aggregate-probe-unavailable'))
+      : requestAggregateExternalProbe(1, payload),
+  onSuccess: {
+    contract: recordAggregateProbe,
+    payload: ({ payload }) => {
+      if (payload.reservationId === 'rsv_mapper_failure') {
+        throw new Error('Aggregate probe continuation mapper failed');
+      }
+      return {
+        reservationId: payload.reservationId,
+        observation: 'completed',
+      };
     },
-  );
+  },
+  onFailure: {
+    contract: retryAggregateProbeV1,
+    payload: () => ({ reservationId: 'rsv_alternate' as const }),
+  },
+});

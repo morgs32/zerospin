@@ -1,7 +1,7 @@
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { assertClaimsRequirements } from '../../aggregateActor/make/makeAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
+import { assertClaimsRequirements } from '../../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { assertOrdinaryContracts } from '../../contracts/externalContract.ts';
 import { isServiceContract } from '../../contracts/make/constructContractRelease.ts';
@@ -16,7 +16,7 @@ import { serviceActorClaimsSchema } from '../../identity/actorClaimsSchema.ts';
 import type { IClaimsSchema } from '../../identity/types.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
-import { isModel } from '../../models/make/makeModelVersion.ts';
+import { isModel } from '../../models/make/makeModel.ts';
 import type {
   IAnyModels,
   IAssertValidModels,

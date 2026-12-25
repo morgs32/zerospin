@@ -11,7 +11,7 @@ import * as SchemaTransformation from 'effect/SchemaTransformation';
 import { mapValues } from 'es-toolkit';
 
 import { makeIdSchema } from '../models/make/makeIdSchema.ts';
-import { isModel } from '../models/make/makeModelVersion.ts';
+import { isModel } from '../models/make/makeModel.ts';
 import type { IModel, IPortableModelOperation } from '../models/types.ts';
 
 import type { ICreateOperation } from './createOperation.ts';

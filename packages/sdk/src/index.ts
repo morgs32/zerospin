@@ -1,5 +1,20 @@
+export {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
+export {
+  makeService,
+  upgradeService,
+} from '@zerospin/core/service/make/makeService';
+export { makeActor } from '@zerospin/core/actor/makeActor';
+export { upgradeActor } from '@zerospin/core/actor/upgradeActor';
+export { makeContract } from '@zerospin/core/contracts/make/makeContract';
+export { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+export { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
+export { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
+export { makeModel, upgradeModel } from '@zerospin/core/models/make/makeModel';
 export type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';
-export { makeLimitedModelVersion } from '@zerospin/core/models/make/makeLimitedModelVersion';
+
 export { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 export { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 export type {
@@ -7,20 +22,20 @@ export type {
   IServiceAgentRelease,
 } from '@zerospin/core/agent/types';
 export { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-export { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+
 export { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 export { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 export { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 export { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-export { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-export type { IAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+
+export type { IAggregateActorRelease } from '@zerospin/core/aggregateActor/make/constructAggregateActorRelease/constructAggregateActorRelease';
 export type {
   IAggregateActorAuthorization,
   IAggregateActorSessionAccess,
   IAggregateQuerySelections,
   IAnyAggregateActorRelease,
 } from '@zerospin/core/aggregateActor/types';
-export { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
+
 export { validateAggregateSessionCommand } from '@zerospin/core/aggregateSession/validateAggregateSessionCommand';
 export { validateServiceSessionCommand } from '@zerospin/core/serviceSession/validateServiceSessionCommand';
 export { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
@@ -54,10 +69,7 @@ export { modelId } from '@zerospin/core/models/modelId';
 export { modelRef } from '@zerospin/core/models/modelRef';
 export { makeId } from '@zerospin/core/models/make/makeId';
 export { makeIdSchema } from '@zerospin/core/models/make/makeIdSchema';
-export {
-  makeModelVersion,
-  upgradeModelVersion,
-} from '@zerospin/core/models/make/makeModelVersion';
+
 export { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 export { prefixId } from '@zerospin/core/models/prefixId';
 export type {
@@ -67,16 +79,16 @@ export type {
   IInferResource,
 } from '@zerospin/core/models/types';
 export { defineService } from '@zerospin/core/service/defineService';
-export { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+
 export { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
-export { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
-export type { IServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
+
+export type { IServiceActorRelease } from '@zerospin/core/serviceActor/make/constructServiceActorRelease';
 export type {
   IAnyServiceActorRelease,
   IServiceActorAuthorization,
   IServiceQuerySelections,
 } from '@zerospin/core/serviceActor/types';
-export { updateServiceActorRelease } from '@zerospin/core/serviceActor/updateServiceActorRelease';
+
 export { PublishableKey } from '@zerospin/core/services/PublishableKey';
 export { ZerospinApiUrl } from '@zerospin/core/services/ZerospinApiUrl';
 export { ZerospinSuccess } from '@zerospin/core/success/ZerospinSuccess';
@@ -120,17 +132,6 @@ export type {
 } from '@zerospin/core/contracts/types';
 
 export type { IBrowserCommand } from '@zerospin/core/contracts/BrowserCommandSchema';
-
-export { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
-export { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-export { makeAggregateExternalContractRelease } from '@zerospin/core/contracts/make/makeAggregateExternalContractRelease';
-export { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
-export { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-export { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
-export { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateAgentContractRelease';
-export { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
-export { upgradeServiceAgentContractRelease } from '@zerospin/core/contracts/make/upgradeServiceAgentContractRelease';
-export { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
 
 export { RowNotFound } from '@zerospin/core/contracts/RowNotFound';
 export { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';

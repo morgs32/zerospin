@@ -1,11 +1,15 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import {
   captureProjectionSource,
   makeQueryDbVersion,
 } from '@zerospin/core/models/make/makeQueryDbVersion';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
-import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
+import {
+  makeService,
+  upgradeService,
+} from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -3029,35 +3033,31 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
   const largeText = Schema.String.annotate({
     description: 'metadata'.repeat(16_384),
   });
-  const note = makeModelVersion(
-    defineModel({ name: 'largeNote', abbreviation: 'lnote' }),
-    {
-      version: 1,
-      attributes: { body: primitives.json({ schema: largeText }) },
-      indexes: [],
-    },
-  );
+  const note = makeModel({
+    definition: defineModel({ name: 'largeNote', abbreviation: 'lnote' }),
+    version: 1,
+    attributes: { body: primitives.json({ schema: largeText }) },
+    indexes: [],
+  });
   const queries = makeQueryDbVersion({ models: { largeNote: note } });
-  const viewer = makeServiceActorRelease(
-    { name: 'viewer' },
-    {
-      version: 1,
-      db: queries,
-      exposedModels: { largeNote: note },
-      authentication: {
-        credentialsSchema: Schema.Literal('viewer'),
-        claimsSchema: Schema.Struct({ note: largeText }),
-        authenticate: () => Effect.succeed({ userId: 'viewer', note: 'large' }),
-      },
-      selections: { largeNote: queries.findMany(note) },
+  const viewer = makeActor({
+    definition: defineServiceActor({ name: 'viewer' }),
+    version: 1,
+    db: queries,
+    models: { largeNote: note },
+    authentication: {
+      credentialsSchema: Schema.Literal('viewer'),
+      claimsSchema: Schema.Struct({ note: largeText }),
+      authenticate: () => Effect.succeed({ userId: 'viewer', note: 'large' }),
     },
-  );
+    selections: { largeNote: queries.findMany(note) },
+  });
   const definition = { name: 'large-declarations' } as const;
   const models = { largeNote: note };
   const actors = { viewer };
-  const first = makeServiceRelease(definition, { version: 1, models, actors });
+  const first = makeService({ definition, version: 1, models, actors });
   const child = (version: number) =>
-    makeServiceRelease(definition, {
+    upgradeService({
       version,
       models,
       actors,

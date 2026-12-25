@@ -9,18 +9,16 @@ import { redeemPromotion } from './RedeemPromotionV1';
 import { releasePromotion } from './ReleasePromotionV1';
 import { reservePromotion } from './ReservePromotionV1';
 
-export const promotionServiceReleaseV1 = sdk.makeServiceRelease(
-  promotionService,
-  {
-    version: 1,
-    contracts: { expireReservation: expireReservationV1 },
-    models: { promotionReservation: promotionReservationV1 },
-    actors: { shopper: shopperActorV1 },
-    system: {
-      reservePromotion,
-      commitPromotion,
-      releasePromotion,
-      redeemPromotion,
-    },
+export const promotionServiceReleaseV1 = sdk.makeService({
+  definition: promotionService,
+  version: 1,
+  contracts: { expireReservation: expireReservationV1 },
+  models: { promotionReservation: promotionReservationV1 },
+  actors: { shopper: shopperActorV1 },
+  system: {
+    reservePromotion,
+    commitPromotion,
+    releasePromotion,
+    redeemPromotion,
   },
-);
+});

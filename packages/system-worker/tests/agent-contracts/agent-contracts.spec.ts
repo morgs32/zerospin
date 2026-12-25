@@ -1,11 +1,10 @@
 import { it } from '@effect/vitest';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { modelId } from '@zerospin/core/models/modelId';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { primitives } from '@zerospin/shapes';
@@ -25,11 +24,13 @@ describe('Retained Agent contract compatibility', () => {
           name: 'reservation',
           abbreviation: 'rsv',
         });
-        const previous = makeServiceRelease(promotion, {
+        const previous = makeService({
+          definition: promotion,
           version: 1,
           models: {},
           contracts: {
-            release: makeServiceContractRelease(release, {
+            release: makeContract({
+              definition: release,
               version: 1,
               payload: {
                 resourceId: modelId({ model: resource }),
@@ -38,11 +39,13 @@ describe('Retained Agent contract compatibility', () => {
             }),
           },
         });
-        const candidate = makeServiceRelease(promotion, {
+        const candidate = makeService({
+          definition: promotion,
           version: 2,
           models: {},
           contracts: {
-            release: makeServiceAgentContractRelease(release, {
+            release: makeContract({
+              definition: release,
               version: 2,
               resource,
             }),

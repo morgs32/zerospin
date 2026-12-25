@@ -1,4 +1,4 @@
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -13,7 +13,8 @@ import { reservationService } from '../declarations/services/reservationService.
 
 import { operatorV1 } from './operatorV1.ts';
 
-export const reservationsV1 = makeServiceRelease(reservationService, {
+export const reservationsV1 = makeService({
+  definition: reservationService,
   aggregateApiGrants: [
     {
       aggregateName: 'account',

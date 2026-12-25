@@ -6,7 +6,8 @@ import { savedPositionModel } from './savedPositionModel';
 
 export const SavedPositionContentV1 = Schema.Struct({ board: Schema.String });
 
-export const savedPositionV1 = sdk.makeModelVersion(savedPositionModel, {
+export const savedPositionV1 = sdk.makeModel({
+  definition: savedPositionModel,
   version: 1,
   attributes: {
     gameId: sdk.modelRef({

@@ -1,5 +1,5 @@
 import { expect, it } from '@effect/vitest';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { bindAggregateApiReads } from '@zerospin/core/contracts/aggregateApiDependencies';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeZerospinError } from '@zerospin/error';
@@ -178,19 +178,17 @@ const membership = Effect.gen(function* () {
       ? Effect.fail(refusal)
       : Effect.succeed(userId === 'bob' && replay.cursor === 0),
   );
-  const organization = makeAggregateRelease(
-    { name: 'organization' },
-    {
-      version: 1,
-      actors: {},
-      api: {
-        isMember: {
-          input: Schema.Struct({ userId: Schema.String }),
-          execute: (_db, { userId }) => isMember(userId),
-        },
+  const organization = makeAggregate({
+    definition: { name: 'organization' },
+    version: 1,
+    actors: {},
+    api: {
+      isMember: {
+        input: Schema.Struct({ userId: Schema.String }),
+        execute: (_db, { userId }) => isMember(userId),
       },
     },
-  );
+  });
   const props = {
     pinnedReads,
     db,

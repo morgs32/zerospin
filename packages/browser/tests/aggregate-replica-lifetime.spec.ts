@@ -2,14 +2,14 @@ import { describe, expect, it } from '@effect/vitest';
 import { makeAggregatePendingReader } from '@zerospin/browser/sessionReplica/makeAggregatePendingReader';
 import { makeAggregateReplicaReceiver } from '@zerospin/browser/sessionReplica/makeAggregateReplicaReceiver';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSession } from '@zerospin/core/aggregateSession/make/makeAggregateSession';
 import { makeAggregateSessionSpec } from '@zerospin/core/aggregateSession/make/makeAggregateSessionSpec';
 import { stageAggregateSessionCommandTx } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommandTx/stageAggregateSessionCommandTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { resolveSessionFailure } from '@zerospin/core/contracts/failureCodec';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { sessionSubmissionKey } from '@zerospin/core/Node/sessionSubmissionKey';
 import type { IAggregateNodeDelivery } from '@zerospin/core/Node/types';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
@@ -40,11 +40,12 @@ import {
   snapshot,
 } from './replicaFixture.ts';
 
-const increment = makeAggregateContractRelease(
-  defineAggregateContract('increment'),
-  incrementContract,
-);
-const release = makeAggregateRelease(defineAggregate({ name: 'account' }), {
+const increment = makeContract({
+  definition: defineAggregateContract('increment'),
+  ...incrementContract,
+});
+const release = makeAggregate({
+  definition: defineAggregate({ name: 'account' }),
   version: 1,
   models,
   system: { increment },

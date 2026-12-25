@@ -6,7 +6,8 @@ import { productV1 } from '../../models/product/ProductV1';
 
 import { createProduct } from './createProduct';
 
-export const createProductV1 = sdk.makeServiceContractRelease(createProduct, {
+export const createProductV1 = sdk.makeContract({
+  definition: createProduct,
   payload: {
     id: sdk.modelId({ model: product }),
     description: sdk.primitives.text(),

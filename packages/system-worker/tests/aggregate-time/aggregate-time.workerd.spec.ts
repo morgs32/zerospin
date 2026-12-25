@@ -37,8 +37,10 @@ import {
 import { evaluationClock } from '../command-evaluation-clock/evaluationClock.ts';
 import { testIn } from '../workerdProject.ts';
 
+import { accountV2 } from './accountV2.ts';
+import { codecCounts } from './observeCodecV1.ts';
 import { evaluation } from './observeTimeV2.ts';
-import config, { accountV2, codecCounts, system } from './system.ts';
+import config, { system } from './system.ts';
 
 const testSystem = testIn('aggregate-time');
 const testV2 = testIn('aggregate-time-v2');

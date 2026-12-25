@@ -1,7 +1,7 @@
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import { assertClaimsRequirements } from '../aggregateActor/make/makeAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
+import { assertClaimsRequirements } from '../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import { getOperationLeaves } from '../contracts/operationSchema.ts';
 import { assertReadProjection } from '../contracts/readProjection.ts';
 import type { IAnyContracts, IContractRelease } from '../contracts/types.ts';

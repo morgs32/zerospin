@@ -17,13 +17,19 @@ const fieldsV10 = {
   }),
 };
 const cartV1 = projectModelSpec(
-  sdk.makeModelVersion(cart, { version: 1, attributes: {}, indexes: [] }),
+  sdk.makeModel({ definition: cart, version: 1, attributes: {}, indexes: [] }),
 );
 const itemV2 = projectModelSpec(
-  sdk.makeModelVersion(item, { version: 2, attributes: fieldsV2, indexes: [] }),
+  sdk.makeModel({
+    definition: item,
+    version: 2,
+    attributes: fieldsV2,
+    indexes: [],
+  }),
 );
 const itemV10 = projectModelSpec(
-  sdk.makeModelVersion(item, {
+  sdk.makeModel({
+    definition: item,
     version: 10,
     attributes: fieldsV10,
     indexes: [],

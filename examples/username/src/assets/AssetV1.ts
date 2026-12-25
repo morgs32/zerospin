@@ -1,8 +1,9 @@
-import { makeModelVersion, primitives } from '@zerospin/sdk/browser';
+import { makeModel, primitives } from '@zerospin/sdk/browser';
 
 import { asset } from './asset';
 
-export const assetV1 = makeModelVersion(asset, {
+export const assetV1 = makeModel({
+  definition: asset,
   version: 1,
   attributes: {
     ownerAggregateId: primitives.text(),

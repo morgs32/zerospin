@@ -3,7 +3,7 @@ import * as Schema from 'effect/Schema';
 import * as SchemaAST from 'effect/SchemaAST';
 import { mapValues } from 'es-toolkit';
 
-import { assertClaimsRequirements } from '../aggregateActor/make/makeAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
+import { assertClaimsRequirements } from '../aggregateActor/make/constructAggregateActorRelease/assertClaimsRequirements/assertClaimsRequirements.ts';
 import {
   sessionIdentityClaimsSchema,
   type IDefaultSessionClaimsSchema,
@@ -25,7 +25,7 @@ import { protectedKeys } from '../identity/makeIdentity.ts';
 import type { IClaimsSchema } from '../identity/types.ts';
 import { assertValidModels } from '../models/assertValidModels.ts';
 import { Model } from '../models/defineModel.ts';
-import { isModel } from '../models/make/makeModelVersion.ts';
+import { isModel } from '../models/make/makeModel.ts';
 import type {
   IAnyModels,
   IAssertValidModels,

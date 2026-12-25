@@ -22,34 +22,32 @@ A resource ID identifies a row, not its aggregate. Tic Tac Toe retains an unpref
 
 ## Declare the owner explicitly
 
-Call the Zerospin `make*` constructor directly in the file that defines each release. Write its configuration as an inline object literal so readers can see which models, actors, and grants that version selects. Never introduce an application factory such as `makeUserAggregateRelease(version, contracts)` to wrap `makeAggregateRelease`.
+Call the Zerospin `make*` constructor directly in the file that defines each release. Write its configuration as an inline object literal so readers can see which models, actors, and grants that version selects. Never introduce an application factory such as `makeUserAggregateRelease(version, contracts)` to wrap `makeAggregate`.
 
 Reuse imported declarations as field values. Never pass a prebuilt configuration object, spread it into the literal, or generate it with a helper. The Tic Tac Toe release shows how to name each binding at the call site.
 
 ```ts title="src/gameAggregateReleaseV1.ts"
-import { defineAggregate, makeAggregateRelease } from '@zerospin/sdk';
+import { defineAggregate, makeAggregate } from '@zerospin/sdk';
 
 import { deterministicComputerMove } from './chooseComputerMove';
 import { applyComputerMove, playExternalOMove } from './contracts/playExternalOMoveV1';
 import { game } from './gameV1';
 import { human } from './humanActorV1';
 
-export const aggregateRelease = makeAggregateRelease(
-  defineAggregate({ name: 'game' }),
-  {
-    version: 1,
-    layer: deterministicComputerMove,
-    models: { game },
-    external: { playExternalOMove },
-    contracts: { applyComputerMove },
-    actors: { human },
-  },
-);
+export const aggregateRelease = makeAggregate({
+  definition: defineAggregate({ name: 'game' }),
+  version: 1,
+  layer: deterministicComputerMove,
+  models: { game },
+  external: { playExternalOMove },
+  contracts: { applyComputerMove },
+  actors: { human },
+});
 ```
 
 For the full example, retain the release's `guards` from [the source declaration](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/gameAggregateReleaseV1.ts). They independently check the move against authoritative state. The short example above demonstrates registry wiring, not a substitute for the game's business rules.
 
-A service uses `defineService({ name })` and `makeServiceRelease(definition, { version, models, contracts, actors, system, external })`. Actor contract maps grant ordinary actions. The `system` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor, System and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
+A service uses `defineService({ name })` and `makeService({ definition, version, models, contracts, actors, system, external })`. Actor contract maps grant ordinary actions. The `system` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor, System and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
 
 ## Keep commands inside their owner
 

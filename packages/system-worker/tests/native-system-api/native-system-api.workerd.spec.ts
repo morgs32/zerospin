@@ -1,6 +1,7 @@
 import { it } from '@effect/vitest';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
@@ -889,8 +890,9 @@ describeSystem?.('Native typed SystemApi', () => {
           }),
         ),
     );
-    if (!(response instanceof Response))
+    if (!(response instanceof Response)) {
       throw new Error('Missing socket response');
+    }
     expect(await response.text()).toBe('forwarded');
     const forwarded = fetch.mock.calls[0]![0];
     expect(new URL(forwarded.url).search).toBe('');
@@ -2858,45 +2860,44 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
     const repo = accountRepo('acc_authorization_pressure');
     const original = system.aggregates.account.releases[1];
 
-    const viewer = makeAggregateActorRelease(
-      { name: 'viewer' },
-      {
-        version: 1,
-        db: original.actors.viewer.db,
-        exposedModels: original.actors.viewer.exposedModels,
-        authentication: original.actors.viewer.authentication,
-        selections: {},
-        contracts: {},
-        authorize: ({ executeCommand }) => {
-          if (mode === 'forged') {
-            return Effect.fail(
-              makeZerospinError('aggregate-admission-backlog-full'),
-            );
-          }
-          const execution = executeCommand({
-            commandName: 'changeAggregateReservation',
-            contractVersion: 1,
-            payload: {
-              reservationId: 'arv_authorization',
-              expiresAt: 1_000,
-              action: 'create',
-            },
-          });
-          return (
-            mode === 'copied'
-              ? execution.pipe(
-                  Effect.catch(() =>
-                    Effect.fail(
-                      makeZerospinError('aggregate-admission-backlog-full'),
-                    ),
+    const viewer = makeActor({
+      definition: defineAggregateActor({ name: 'viewer' }),
+      version: 1,
+      db: original.actors.viewer.db,
+      models: original.actors.viewer.exposedModels,
+      authentication: original.actors.viewer.authentication,
+      selections: {},
+      contracts: {},
+      authorize: ({ executeCommand }) => {
+        if (mode === 'forged') {
+          return Effect.fail(
+            makeZerospinError('aggregate-admission-backlog-full'),
+          );
+        }
+        const execution = executeCommand({
+          commandName: 'changeAggregateReservation',
+          contractVersion: 1,
+          payload: {
+            reservationId: 'arv_authorization',
+            expiresAt: 1_000,
+            action: 'create',
+          },
+        });
+        return (
+          mode === 'copied'
+            ? execution.pipe(
+                Effect.catch(() =>
+                  Effect.fail(
+                    makeZerospinError('aggregate-admission-backlog-full'),
                   ),
-                )
-              : execution
-          ).pipe(Effect.asVoid);
-        },
+                ),
+              )
+            : execution
+        ).pipe(Effect.asVoid);
       },
-    );
-    const release = makeAggregateRelease(original.definition, {
+    });
+    const release = makeAggregate({
+      definition: original.definition,
       version: 1,
       models: original.models,
       api: original.api,

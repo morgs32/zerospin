@@ -1,18 +1,17 @@
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 
 import { viewerV1 as viewer } from './viewerV1.ts';
 
 const accountQueries = makeQueryDbVersion({ models: {} });
 
-export const accountAuditorV1 = makeAggregateActorRelease(
-  { name: 'auditor' },
-  {
-    version: 1,
-    db: accountQueries,
-    exposedModels: {},
-    authentication: viewer.authentication,
-    selections: {},
-    contracts: {},
-  },
-);
+export const accountAuditorV1 = makeActor({
+  definition: defineAggregateActor({ name: 'auditor' }),
+  version: 1,
+  db: accountQueries,
+  models: {},
+  authentication: viewer.authentication,
+  selections: {},
+  contracts: {},
+});

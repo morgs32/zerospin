@@ -26,7 +26,8 @@ import { Schema } from 'effect';
 
 import { gameModel } from './gameModel';
 
-export const game = sdk.makeModelVersion(gameModel, {
+export const game = sdk.makeModel({
+  definition: gameModel,
   version: 1,
   attributes: {
     board: sdk.primitives.text(),
@@ -58,41 +59,39 @@ import { Effect } from 'effect';
 import { gameModel } from '../gameModel';
 import { claimsSchema, game } from '../gameV1';
 
-export const createGame = sdk.makeAggregateContractRelease(
-  sdk.defineAggregateContract('createGame'),
-  {
-    version: 1,
-    models: { game: { model: game, fields: [] } },
-    claims: claimsSchema,
-    failures: {
-      invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
-    },
-    payload: { id: sdk.modelId({ model: gameModel }) },
-    guard: Effect.fn('createGame.guard')(function* ({
-      failures,
-      payload,
-      claims,
-      db,
-    }) {
-      if (
-        claims === null ||
-        payload.id !== claims.instanceId ||
-        (yield* db.findFirst(game)) !== undefined
-      ) {
-        return yield* failures.invalidMove.make({ extra: null });
-      }
-    }),
-    operations: { createGame: game.operations.create },
-    program: ({ payload, operations }) =>
-      operations.createGame({
-        resourceId: payload.id,
-        attributes: {
-          board: '.........',
-          computerMoveFailure: null,
-        },
-      }),
+export const createGame = sdk.makeContract({
+  definition: sdk.defineAggregateContract('createGame'),
+  version: 1,
+  models: { game: { model: game, fields: [] } },
+  claims: claimsSchema,
+  failures: {
+    invalidMove: sdk.ContractError.schema({ code: 'invalid-move' }),
   },
-);
+  payload: { id: sdk.modelId({ model: gameModel }) },
+  guard: Effect.fn('createGame.guard')(function* ({
+    failures,
+    payload,
+    claims,
+    db,
+  }) {
+    if (
+      claims === null ||
+      payload.id !== claims.instanceId ||
+      (yield* db.findFirst(game)) !== undefined
+    ) {
+      return yield* failures.invalidMove.make({ extra: null });
+    }
+  }),
+  operations: { createGame: game.operations.create },
+  program: ({ payload, operations }) =>
+    operations.createGame({
+      resourceId: payload.id,
+      attributes: {
+        board: '.........',
+        computerMoveFailure: null,
+      },
+    }),
+});
 ```
 
 An **Effect** describes a computation. `Effect.fn` names it for diagnostics, and `yield*` runs an Effect inside its generator. The guard reads the invocation database and refuses an invalid command through a declared failure. Its empty field list grants an ID-only read, which is enough to check whether a game exists. It does not perform a network request.

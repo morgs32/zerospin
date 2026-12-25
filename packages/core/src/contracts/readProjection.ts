@@ -11,7 +11,7 @@ import {
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
-import { isModel } from '../models/make/makeModelVersion.ts';
+import { isModel } from '../models/make/makeModel.ts';
 import type { IModel } from '../models/types.ts';
 
 /** A contract's explicit, read-only requirement for one model. */

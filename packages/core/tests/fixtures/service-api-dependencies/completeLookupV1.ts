@@ -1,7 +1,8 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 
-export const completeLookupV1 = makeServiceContractRelease(
-  defineServiceContract('completeLookup'),
-  { version: 1, payload: {} },
-);
+export const completeLookupV1 = makeContract({
+  definition: defineServiceContract('completeLookup'),
+  version: 1,
+  payload: {},
+});

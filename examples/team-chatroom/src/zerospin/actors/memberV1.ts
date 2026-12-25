@@ -1,5 +1,5 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { prefixId } from '@zerospin/core/models/prefixId';
 import { makeZerospinError } from '@zerospin/error';
@@ -18,24 +18,22 @@ const models = {
 };
 
 const db = makeQueryDbVersion({ models });
-export const memberV1 = makeAggregateActorRelease(
-  defineAggregateActor({ name: 'member' }),
-  {
-    version: 1,
-    authentication,
-    db,
-    exposedModels: models,
-    contracts: { sendMessage: sendMessageV1 },
-    authorize: Effect.fn('member.authorize')(function* ({ db, claims }) {
-      const member = yield* db.findFirst(membershipV1, {
-        where: { id: { eq: prefixId(membershipV1, claims.userId) } },
-      });
-      if (!member) return yield* makeZerospinError('team-member-not-found');
-    }),
-    selections: {
-      membership: db.findMany(membershipV1),
-      message: db.findMany(messageV1),
-      messageAttachment: db.findMany(messageAttachmentV1),
-    },
+export const memberV1 = makeActor({
+  definition: defineAggregateActor({ name: 'member' }),
+  version: 1,
+  authentication,
+  db,
+  models,
+  contracts: { sendMessage: sendMessageV1 },
+  authorize: Effect.fn('member.authorize')(function* ({ db, claims }) {
+    const member = yield* db.findFirst(membershipV1, {
+      where: { id: { eq: prefixId(membershipV1, claims.userId) } },
+    });
+    if (!member) return yield* makeZerospinError('team-member-not-found');
+  }),
+  selections: {
+    membership: db.findMany(membershipV1),
+    message: db.findMany(messageV1),
+    messageAttachment: db.findMany(messageAttachmentV1),
   },
-);
+});

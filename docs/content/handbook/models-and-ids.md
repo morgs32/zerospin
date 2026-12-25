@@ -6,27 +6,25 @@ order: 3
 
 ## A model describes a resource
 
-Use `defineModel` for the stable model name and abbreviation, and `makeModelVersion` for its versioned attributes. A model is an executable declaration shared by contracts, the server, and browser sessions.
+Use `defineModel` for the stable model name and abbreviation, and `makeModel` for its versioned attributes. A model is an executable declaration shared by contracts, the server, and browser sessions.
 
 ```ts title="src/gameV1.ts"
 import {
   defineModel,
-  makeModelVersion,
+  makeModel,
   primitives,
 } from '@zerospin/sdk/browser';
 
-export const game = makeModelVersion(
-  defineModel({ name: 'game', abbreviation: 'gam' }),
-  {
-    version: 1,
-    attributes: {
-      board: primitives.text(),
-      turn: primitives.enum({ values: ['X', 'O'] }),
-      outcome: primitives.enum({ values: ['playing', 'X', 'O', 'draw'] }),
-    },
-    indexes: [],
+export const game = makeModel({
+  definition: defineModel({ name: 'game', abbreviation: 'gam' }),
+  version: 1,
+  attributes: {
+    board: primitives.text(),
+    turn: primitives.enum({ values: ['X', 'O'] }),
+    outcome: primitives.enum({ values: ['playing', 'X', 'O', 'draw'] }),
   },
-);
+  indexes: [],
+});
 ```
 
 The framework reserves `id`, `modelName`, `version`, `createdAt` and `updatedAt`;
@@ -102,7 +100,7 @@ React reads the initialized session's projection using [`useLiveQuery`](/referen
 
 ## Evolve a shape deliberately
 
-`upgradeModelVersion(previous, props)` declares a new version with an attribute patch and optional index changes. A `null` patch entry removes an existing attribute; it is not a nullable column declaration. Keep one authored version per file and import the exact declaration at use sites.
+`upgradeModel({ from: previous, version, attributes })` declares a new version with an attribute patch and optional index changes. A `null` patch entry removes an existing attribute; it is not a nullable column declaration. Keep one authored version per file and import the exact declaration at use sites.
 
 Model upgrades are domain version declarations. They do not give application permission to preserve deprecated framework tables or bypass storage resets during this pre-release period. See [versioning and deployment](/handbook/versioning-and-deployment) before changing persisted schemas.
 

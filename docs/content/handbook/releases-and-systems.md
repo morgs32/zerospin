@@ -220,7 +220,7 @@ See [how the catalog commits](/handbook/system-runtime#what-the-catalog-commits)
 
 ## Supply backend dependencies
 
-Supply Effect services required by a release's guards, authorization, or external requests through `layer` on `makeAggregateRelease` or `makeServiceRelease`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's User releases reuse [`ShoppingProvidersLive`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/ShoppingProvidersLive.ts) for payment and shipping.
+Supply Effect services required by a release's guards, authorization, or external requests through `layer` on `makeAggregate` or `makeService`. Releases with no application requirements can omit it. Tic Tac Toe's Game releases set `layer: deterministicComputerMove`. Shopping's User releases reuse [`ShoppingProvidersLive`](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/ShoppingProvidersLive.ts) for payment and shipping.
 
 The server acquires the Layer lazily for each release. Releases can bind different implementations of the same service. The Layer is executable configuration and is excluded from the portable SystemSpec.
 

@@ -5,7 +5,8 @@ import { gameModel } from './gameModel';
 
 const GameMarkSchema = Schema.Literals(['X', 'O']);
 
-export const game = sdk.makeModelVersion(gameModel, {
+export const game = sdk.makeModel({
+  definition: gameModel,
   version: 1,
   attributes: {
     board: sdk.primitives.text(),

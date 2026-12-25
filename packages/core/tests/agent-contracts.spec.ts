@@ -1,18 +1,17 @@
 import { it } from '@effect/vitest';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
 import type { AgentCommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { evaluatePreparedContract } from '@zerospin/core/contracts/make/constructContractRelease';
-import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { upgradeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateAgentContractRelease';
-import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
-import { upgradeServiceAgentContractRelease } from '@zerospin/core/contracts/make/upgradeServiceAgentContractRelease';
-import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { prepareServiceInvocation } from '@zerospin/core/contracts/prepare/prepareServiceInvocation';
@@ -20,8 +19,13 @@ import { encodeContractResult } from '@zerospin/core/contracts/resultCodec';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { defineModel } from '@zerospin/core/models/defineModel';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import {
+  makeService,
+  upgradeService,
+} from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -66,7 +70,8 @@ describe('Agent-only contracts', () => {
     'records independent Service operations and encodes void as null',
     () =>
       Effect.gen(function* () {
-        const release = makeServiceAgentContractRelease(releaseService, {
+        const release = makeContract({
+          definition: releaseService,
           ...initial,
           models: { receipt: { model: receiptV1, fields: ['recipient'] } },
           operations: { create: receiptV1.operations.create },
@@ -109,7 +114,7 @@ describe('Agent-only contracts', () => {
     { reason: 'extra fields', payload: { ...admitted.payload, extra: 1 } },
   ])('rejects $reason', ({ payload }) =>
     Effect.gen(function* () {
-      const release = makeServiceAgentContractRelease(releaseService, initial);
+      const release = makeContract({ definition: releaseService, ...initial });
       const { readDb: db } = yield* openTestDb({});
       const exit = yield* Effect.exit(
         release.evaluate({
@@ -145,7 +150,8 @@ describe('Agent-only contracts', () => {
     ({ command, claims }) =>
       Effect.gen(function* () {
         let calls = 0;
-        const release = makeServiceAgentContractRelease(releaseService, {
+        const release = makeContract({
+          definition: releaseService,
           ...initial,
           program: () =>
             Effect.sync(() => {
@@ -170,7 +176,8 @@ describe('Agent-only contracts', () => {
   it.effect('rejects claims before running a prepared Agent invocation', () =>
     Effect.gen(function* () {
       let calls = 0;
-      const contract = makeServiceAgentContractRelease(releaseService, {
+      const contract = makeContract({
+        definition: releaseService,
         ...initial,
         program: () =>
           Effect.sync(() => {
@@ -195,14 +202,15 @@ describe('Agent-only contracts', () => {
   );
 
   it('recognizes only claims-free Agent commands as known inputs', () => {
-    const release = makeServiceAgentContractRelease(releaseService, initial);
+    const release = makeContract({ definition: releaseService, ...initial });
     const known = Schema.is(release.knownCommandSchema);
     expect(known(serviceCommand)).toBe(true);
     expect(known({ ...serviceCommand, kind: 'system' })).toBe(false);
     expect(known({ ...serviceCommand, claims: {} })).toBe(false);
   });
 
-  const expire = makeAggregateAgentContractRelease(releaseAggregate, {
+  const expire = makeContract({
+    definition: releaseAggregate,
     ...initial,
     result: Schema.Struct({ released: Schema.Boolean }),
     failures: { stale: ContractError.schema({ code: 'reservation-stale' }) },
@@ -243,19 +251,21 @@ describe('Agent-only contracts', () => {
     }),
   );
 
-  const ordinaryService = makeServiceContractRelease(releaseService, {
+  const ordinaryService = makeContract({
+    definition: releaseService,
     version: 1,
     payload: {},
   });
-  const ordinaryAggregate = makeAggregateContractRelease(releaseAggregate, {
+  const ordinaryAggregate = makeContract({
+    definition: releaseAggregate,
     version: 1,
     payload: {},
   });
-  const agentService = makeServiceAgentContractRelease(releaseService, initial);
-  const agentAggregate = makeAggregateAgentContractRelease(
-    releaseAggregate,
-    initial,
-  );
+  const agentService = makeContract({ definition: releaseService, ...initial });
+  const agentAggregate = makeContract({
+    definition: releaseAggregate,
+    ...initial,
+  });
   it.each([
     {
       family: 'Aggregate',
@@ -284,47 +294,56 @@ describe('Agent-only contracts', () => {
   it.each([
     {
       name: 'ordinary Service to Agent',
-      upgrade: upgradeServiceAgentContractRelease,
+      changes: { resource },
+      key: 'resource',
       previous: ordinaryService,
     },
     {
       name: 'ordinary Aggregate to Agent',
-      upgrade: upgradeAggregateAgentContractRelease,
+      changes: { resource },
+      key: 'resource',
       previous: ordinaryAggregate,
     },
     {
       name: 'Agent to ordinary Service',
-      upgrade: upgradeServiceContractRelease,
+      changes: { payload: {} },
+      key: 'payload',
       previous: agentService,
     },
     {
       name: 'Agent to ordinary Aggregate',
-      upgrade: upgradeAggregateContractRelease,
+      changes: { payload: {} },
+      key: 'payload',
       previous: agentAggregate,
     },
-  ])('rejects $name without attaching a successor', ({ upgrade, previous }) => {
-    expect(() =>
-      Reflect.apply(upgrade, undefined, [previous, { version: 2 }]),
-    ).toThrow(/new contract name/);
-    expect(previous.next).toBeUndefined();
-  });
+  ])(
+    'rejects $name without attaching a successor',
+    ({ changes, key, previous }) => {
+      expect(() =>
+        Reflect.apply(upgradeContract, undefined, [
+          { from: previous, version: 2, ...changes },
+        ]),
+      ).toThrow(key);
+      expect(previous.next).toBeUndefined();
+    },
+  );
 
   it('rejects a decreasing version before attaching the successor', () => {
-    const second = makeAggregateAgentContractRelease(releaseAggregate, {
+    const second = makeContract({
+      definition: releaseAggregate,
       version: 2,
       resource,
     });
-    expect(() =>
-      upgradeAggregateAgentContractRelease(second, { version: 1 }),
-    ).toThrow(/higher version/);
+    expect(() => upgradeContract({ from: second, version: 1 })).toThrow(
+      /higher version/,
+    );
     expect(second.next).toBeUndefined();
   });
 
   it('refuses an authored payload even when it is supplied indirectly', () => {
     expect(() =>
-      Reflect.apply(makeAggregateAgentContractRelease, undefined, [
-        releaseAggregate,
-        { ...initial, payload: {} },
+      Reflect.apply(makeContract, undefined, [
+        { definition: releaseAggregate, ...initial, payload: {} },
       ]),
     ).toThrow('payload');
   });
@@ -336,9 +355,9 @@ describe('Agent-only contracts', () => {
     { key: 'down', value: () => Effect.void },
     { key: 'claims', value: Schema.Struct({}) },
   ])('refuses authored $key on an Agent-only upgrade', ({ key, value }) => {
-    const release = makeServiceAgentContractRelease(releaseService, initial);
+    const release = makeContract({ definition: releaseService, ...initial });
     expect(() =>
-      upgradeServiceAgentContractRelease(release, { version: 2, [key]: value }),
+      upgradeContract({ from: release, version: 2, [key]: value }),
     ).toThrow(key);
     expect(release.next).toBeUndefined();
   });
@@ -351,22 +370,26 @@ describe('Admitted Agent command replay', () => {
     evaluatedBy: Schema.String,
   });
   const props = { ...initial, result: ResultSchema };
-  const aggregateV1 = makeAggregateAgentContractRelease(releaseAggregate, {
+  const aggregateV1 = makeContract({
+    definition: releaseAggregate,
     ...props,
     program: ({ payload }) =>
       Effect.succeed({ ...payload, evaluatedBy: 'aggregateV1' }),
   });
-  const aggregateV2 = upgradeAggregateAgentContractRelease(aggregateV1, {
+  const aggregateV2 = upgradeContract({
+    from: aggregateV1,
     version: 2,
     program: ({ payload }) =>
       Effect.succeed({ ...payload, evaluatedBy: 'aggregateV2' }),
   });
-  const serviceV1 = makeServiceAgentContractRelease(releaseService, {
+  const serviceV1 = makeContract({
+    definition: releaseService,
     ...props,
     program: ({ payload }) =>
       Effect.succeed({ ...payload, evaluatedBy: 'serviceV1' }),
   });
-  const serviceV2 = upgradeServiceAgentContractRelease(serviceV1, {
+  const serviceV2 = upgradeContract({
+    from: serviceV1,
     version: 2,
     program: ({ payload }) =>
       Effect.succeed({ ...payload, evaluatedBy: 'serviceV2' }),
@@ -420,12 +443,14 @@ describe('Admitted Agent command replay', () => {
 });
 
 describe('Portable extension sources', () => {
-  const release = makeServiceContractRelease(releaseService, {
+  const release = makeContract({
+    definition: releaseService,
     version: 1,
     payload: {},
     claims: Schema.Struct({ userId: Schema.String }),
   });
-  const owner = makeServiceRelease(defineService({ name: 'promotion' }), {
+  const owner = makeService({
+    definition: defineService({ name: 'promotion' }),
     version: 1,
     models: {},
     contracts: { release },
@@ -477,9 +502,10 @@ describe('Portable extension sources', () => {
 
 describe('Agent-only owner declarations', () => {
   const promotion = defineService({ name: 'promotion' });
-  const previous = makeServiceAgentContractRelease(releaseService, initial);
-  const release = upgradeServiceAgentContractRelease(previous, { version: 2 });
-  const owner = makeServiceRelease(promotion, {
+  const previous = makeContract({ definition: releaseService, ...initial });
+  const release = upgradeContract({ from: previous, version: 2 });
+  const owner = makeService({
+    definition: promotion,
     version: 1,
     models: {},
     contracts: { release },
@@ -572,7 +598,8 @@ describe('Agent-only owner declarations', () => {
   it.each([
     {
       name: 'switching an ordinary command to Agent-only',
-      firstContract: makeServiceContractRelease(releaseService, {
+      firstContract: makeContract({
+        definition: releaseService,
         version: 1,
         payload: {},
       }),
@@ -580,21 +607,23 @@ describe('Agent-only owner declarations', () => {
     },
     {
       name: 'restarting the Agent-only lineage',
-      firstContract: makeServiceAgentContractRelease(releaseService, initial),
+      firstContract: makeContract({ definition: releaseService, ...initial }),
       error: /disconnected/i,
     },
   ])('rejects $name across Service releases', ({ firstContract, error }) => {
-    const first = makeServiceRelease(promotion, {
+    const first = makeService({
+      definition: promotion,
       version: 1,
       models: {},
       contracts: { release: firstContract },
     });
-    const second = makeServiceRelease(promotion, {
+    const second = upgradeService({
       version: 2,
       models: {},
       branchFrom: first,
       contracts: {
-        release: makeServiceAgentContractRelease(releaseService, {
+        release: makeContract({
+          definition: releaseService,
           version: 2,
           resource,
         }),
@@ -613,22 +642,21 @@ describe('Agent-only owner declarations', () => {
   it('requires a new name when an Aggregate switches resources with the same ID prefix', () => {
     const definition = defineAggregateContract('release');
     const bookings = defineAggregate({ name: 'bookings' });
-    const first = makeAggregateRelease(bookings, {
+    const first = makeAggregate({
+      definition: bookings,
       version: 1,
       actors: {},
       contracts: {
-        release: makeAggregateAgentContractRelease(definition, {
-          version: 1,
-          resource,
-        }),
+        release: makeContract({ definition, version: 1, resource }),
       },
     });
-    const second = makeAggregateRelease(bookings, {
+    const second = upgradeAggregate({
       version: 2,
       actors: {},
       branchFrom: first,
       contracts: {
-        release: makeAggregateAgentContractRelease(definition, {
+        release: makeContract({
+          definition,
           version: 2,
           resource: { ...resource, name: 'other' },
         }),
@@ -641,4 +669,170 @@ describe('Agent-only owner declarations', () => {
       }),
     ).toThrow(/new contract name/);
   });
+});
+
+it('patches operations and failures by key without mutating the earlier contract', () => {
+  const stale = ContractError.schema({ code: 'stale' });
+  const busy = ContractError.schema({ code: 'busy' });
+  const send = makeContract({
+    definition: defineServiceContract('deliver'),
+    version: 1,
+    payload: {},
+    failures: { stale },
+    operations: { create: receiptV1.operations.create },
+  });
+  const retry = upgradeContract({ from: send, version: 2, failures: { busy } });
+  expect(retry.failures.stale).toBe(stale);
+  expect(retry.failures.busy).toBe(busy);
+  const cancel = upgradeContract({
+    from: retry,
+    version: 3,
+    failures: { busy: null },
+    operations: { create: null },
+  });
+  expect(cancel.failures).toEqual({ stale });
+  expect(cancel.operations).toEqual({});
+  expect(retry.operations.create).toBe(receiptV1.operations.create);
+  expect(send.failures).toEqual({ stale });
+});
+
+it('refuses unknown removals and removal of an active grant from inventory', () => {
+  const deliver = makeContract({
+    definition: defineServiceContract('deliver'),
+    version: 1,
+    payload: {},
+  });
+  const owner = makeService({
+    definition: defineService({ name: 'mail' }),
+    version: 1,
+    models: {},
+    system: { deliver },
+  });
+  expect(() =>
+    Reflect.apply(upgradeService, undefined, [
+      { branchFrom: owner, version: 2, system: { missing: null } },
+    ]),
+  ).toThrow('Cannot remove unknown declaration "missing"');
+  expect(() =>
+    upgradeService({
+      branchFrom: owner,
+      version: 2,
+      contracts: { deliver: null },
+    }),
+  ).toThrow('Cannot remove granted contract "deliver"');
+  expect(owner.system.deliver).toBe(deliver);
+  expect(owner.contracts.deliver).toBe(deliver);
+});
+
+it('requires a replacement program when a recorded operation is withdrawn', () => {
+  const send = makeContract({
+    definition: defineServiceContract('deliver'),
+    version: 1,
+    payload: {},
+    operations: { create: receiptV1.operations.create },
+    program: ({ operations }) =>
+      operations.create({
+        resourceId: 'rcp_1',
+        attributes: {
+          recipient: 'guest@example.com',
+          deliveryState: 'pending',
+          providerReference: null,
+          failureMessage: null,
+        },
+      }),
+  });
+  expect(() =>
+    upgradeContract({ from: send, version: 2, operations: { create: null } }),
+  ).toThrow('Inherited program on deliver requires operation create');
+  expect(send.next).toBeUndefined();
+  expect(send.operations.create).toBe(receiptV1.operations.create);
+  const next = upgradeContract({
+    from: send,
+    version: 2,
+    operations: { create: null },
+    program: () => Effect.void,
+  });
+  expect(next.operations).toEqual({});
+  expect(next.previous).toBe(send);
+});
+
+it('requires replacement callbacks before withdrawing a failure', () => {
+  const stale = ContractError.schema({ code: 'stale' });
+  const reserve = makeContract({
+    definition: defineServiceContract('reserve'),
+    version: 1,
+    resource,
+    failures: { stale },
+    guard: ({ failures }) => Effect.fail(failures.stale.make()),
+    program: ({ failures }) => Effect.fail(failures.stale.make()),
+  });
+  expect(() =>
+    upgradeContract({ from: reserve, version: 2, failures: { stale: null } }),
+  ).toThrow('Inherited guard on reserve requires failure stale');
+  expect(reserve.next).toBeUndefined();
+  expect(() =>
+    upgradeContract({
+      from: reserve,
+      version: 2,
+      failures: { stale: null },
+      guard: () => Effect.void,
+    }),
+  ).toThrow('Inherited program on reserve requires failure stale');
+  expect(reserve.next).toBeUndefined();
+  expect(reserve.failures.stale).toBe(stale);
+  const next = upgradeContract({
+    from: reserve,
+    version: 2,
+    failures: { stale: null },
+    guard: () => Effect.void,
+    program: () => Effect.void,
+  });
+  expect(next.failures).toEqual({});
+});
+
+it('rejects an inherited Service guard after removing its grant or a required failure', () => {
+  const stale = ContractError.schema({ code: 'stale' });
+  const reserve = makeContract({
+    definition: defineServiceContract('reserve'),
+    version: 1,
+    payload: {},
+    failures: { stale },
+  });
+  const guard = () => Effect.void;
+  const reader = makeActor({
+    definition: defineServiceActor({ name: 'reader' }),
+    version: 1,
+    authentication: {
+      credentialsSchema: Schema.String,
+      authenticate: ({ credentials }) =>
+        Effect.succeed({ userId: credentials }),
+    },
+    models: {},
+    db: makeQueryDbVersion({ models: {} }),
+    selections: {},
+    contracts: { reserve },
+    guards: { reserve: guard },
+  });
+  const next = upgradeContract({
+    from: reserve,
+    version: 2,
+    failures: { stale: null },
+  });
+  expect(() =>
+    upgradeActor({ from: reader, contracts: { reserve: next } }),
+  ).toThrow(
+    'Inherited guard reader.reserve requires its original failure stale',
+  );
+  expect(() =>
+    upgradeActor({ from: reader, contracts: { reserve: null } }),
+  ).toThrow('Inherited guard reader.reserve requires its original grant');
+  const withdrawn = upgradeActor({
+    from: reader,
+    contracts: { reserve: null },
+    guards: { reserve: null },
+  });
+  expect(withdrawn.guards).toEqual({});
+  expect(withdrawn.contracts).toEqual({});
+  expect(reader.guards.reserve).toBe(guard);
+  expect(reader.contracts.reserve).toBe(reserve);
 });

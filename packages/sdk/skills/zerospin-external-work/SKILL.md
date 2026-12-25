@@ -77,8 +77,8 @@ requirement; external contracts do not guarantee exactly-once provider effects.
    codec. Declare its exact `.externalOperation` in the
    initiating program and record payload alone. Keep the pure definition in a
    provider-free module. The backend consumes it with
-   `makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })` or the
-   Service equivalent. Give each branch `{ contract, payload }` and register
+   `makeExternalContract({ definition, request, onSuccess, onFailure })` for
+   either owner. Give each branch `{ contract, payload }` and register
    the exact claims-free ordinary contract in the emitting release's
    `contracts` inventory. Keep the provider implementation in backend files.
 5. Return the continuation payload synchronously. Identical frozen input and

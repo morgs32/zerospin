@@ -1,15 +1,13 @@
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { primitives } from '@zerospin/shapes';
 
-export const counterV1 = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  {
-    version: 1,
-    attributes: { amount: primitives.integer() },
-    indexes: [],
-  },
-);
+export const counterV1 = makeModel({
+  definition: defineModel({ name: 'counter', abbreviation: 'cnt' }),
+  version: 1,
+  attributes: { amount: primitives.integer() },
+  indexes: [],
+});
 export const models = { counter: counterV1 };
 
 export const baselineResource = {

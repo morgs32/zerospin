@@ -1,5 +1,6 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
-import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -9,24 +10,22 @@ import { reservationV1 as reservation } from '../models/reservationV1.ts';
 
 const reservationQueries = makeQueryDbVersion({ models: { reservation } });
 
-export const operatorV1 = makeServiceActorRelease(
-  { name: 'operator' },
-  {
-    version: 1,
-    db: reservationQueries,
-    exposedModels: { reservation },
-    authentication: {
-      credentialsSchema: Schema.Struct({ token: Schema.Literal('operator') }),
-      claimsSchema: Schema.Struct({ department: Schema.String }),
-      authenticate: () =>
-        Effect.succeed({ userId: 'one', department: 'billing' }),
-    },
-    contracts: {
-      performReservationWork,
-      createReservation,
-    },
-    selections: {
-      reservation: reservationQueries.findMany(reservation),
-    },
+export const operatorV1 = makeActor({
+  definition: defineServiceActor({ name: 'operator' }),
+  version: 1,
+  db: reservationQueries,
+  models: { reservation },
+  authentication: {
+    credentialsSchema: Schema.Struct({ token: Schema.Literal('operator') }),
+    claimsSchema: Schema.Struct({ department: Schema.String }),
+    authenticate: () =>
+      Effect.succeed({ userId: 'one', department: 'billing' }),
   },
-);
+  contracts: {
+    performReservationWork,
+    createReservation,
+  },
+  selections: {
+    reservation: reservationQueries.findMany(reservation),
+  },
+});

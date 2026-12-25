@@ -1,8 +1,7 @@
-// @vitest-environment jsdom
-
 import { act, Component, StrictMode, useState, type ReactNode } from 'react';
 
 import { it } from '@effect/vitest';
+// @vitest-environment jsdom
 import type {
   IConnectedUserAuth,
   IConnectedUserBinding,
@@ -15,7 +14,7 @@ import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
 import { applyOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IAnyOperation } from '@zerospin/core/contracts/types';
 import { makeTx, rehearse } from '@zerospin/core/drizzle/make/makeTx';
 import { MonotonicFactory } from '@zerospin/core/services/MonotonicFactory';
@@ -42,7 +41,7 @@ import {
 } from '@zerospin/react';
 import {
   defineModel,
-  makeModelVersion,
+  makeModel,
   primitives,
   RowNotFound,
 } from '@zerospin/sdk/browser';
@@ -280,26 +279,22 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const room = makeModelVersion(
-  defineModel({ name: 'room', abbreviation: 'rm' }),
-  {
-    version: 1,
-    attributes: { state: primitives.text() },
-    indexes: [],
-  },
-);
+const room = makeModel({
+  definition: defineModel({ name: 'room', abbreviation: 'rm' }),
+  version: 1,
+  attributes: { state: primitives.text() },
+  indexes: [],
+});
 
-const member = makeModelVersion(
-  defineModel({ name: 'member', abbreviation: 'mem' }),
-  {
-    version: 1,
-    attributes: {
-      userId: primitives.text(),
-      role: primitives.text({ nullable: true }),
-    },
-    indexes: [],
+const member = makeModel({
+  definition: defineModel({ name: 'member', abbreviation: 'mem' }),
+  version: 1,
+  attributes: {
+    userId: primitives.text(),
+    role: primitives.text({ nullable: true }),
   },
-);
+  indexes: [],
+});
 
 function openMembers() {
   return Effect.gen(function* () {
@@ -454,21 +449,19 @@ describe('React live queries', () => {
     () =>
       Effect.gen(function* () {
         const models = { room };
-        const close = makeAggregateContractRelease(
-          defineAggregateContract('close'),
-          {
-            version: 1,
-            payload: {},
-            operations: { update: room.operations.update },
-            program: Effect.fn('close.program')(function* (props) {
-              const { operations } = props;
-              yield* operations.update({
-                resourceId: 'rm_one',
-                attributes: { state: 'closed' },
-              });
-            }),
-          },
-        );
+        const close = makeContract({
+          definition: defineAggregateContract('close'),
+          version: 1,
+          payload: {},
+          operations: { update: room.operations.update },
+          program: Effect.fn('close.program')(function* (props) {
+            const { operations } = props;
+            yield* operations.update({
+              resourceId: 'rm_one',
+              attributes: { state: 'closed' },
+            });
+          }),
+        });
 
         const definition = makeAggregateSessionDefinition<ISystem>()({
           ...accountDefinition,

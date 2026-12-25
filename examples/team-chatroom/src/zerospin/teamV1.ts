@@ -1,5 +1,5 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { prefixId } from '@zerospin/core/models/prefixId';
 import * as Effect from 'effect/Effect';
@@ -29,7 +29,8 @@ const models = {
   messageAttachment: messageAttachmentV1,
 };
 
-export const teamV1 = makeAggregateRelease(defineAggregate({ name: 'team' }), {
+export const teamV1 = makeAggregate({
+  definition: defineAggregate({ name: 'team' }),
   aggregateApiGrants: [
     { aggregateName: 'user', aggregateVersion: 1, methods: ['ownsOriginal'] },
   ],

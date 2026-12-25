@@ -1,14 +1,10 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import * as Effect from 'effect/Effect';
 
-import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
 import { reservationSlotV1 } from '../declarations/models/reservationSlotV1.ts';
-import { reservationV1 } from '../declarations/models/reservationV1.ts';
 
 import { accountV1 } from './accountV1.ts';
-import { bookerV1 } from './bookerV1.ts';
-import { recordAggregateProbe } from './probeAggregateReservationWorkV1.ts';
 import {
   probeAggregateReservationWorkDefinitionV2,
   probeAggregateReservationWorkV2,
@@ -16,11 +12,11 @@ import {
 } from './probeAggregateReservationWorkV2.ts';
 import { reserveV1 } from './reserveV1.ts';
 
-export const accountV2 = makeAggregateRelease(accountAggregate, {
+export const accountV2 = upgradeAggregate({
   version: 2,
   rebuildFrom: accountV1,
-  models: { reservation: reservationV1, reservationSlot: reservationSlotV1 },
-  actors: { booker: bookerV1 },
+  models: { reservationSlot: reservationSlotV1 },
+  actors: { viewer: null },
   extensions: {
     reserve: makeAggregateContractExtension(reserveV1, {
       models: {},
@@ -40,7 +36,12 @@ export const accountV2 = makeAggregateRelease(accountAggregate, {
       }),
     }),
   },
-  system: {},
+  system: { requestProbe: null },
   external: { probeAggregateReservationWork: probeAggregateReservationWorkV2 },
-  contracts: { recordAggregateProbe, recordVersionedAggregateProbe },
+  contracts: {
+    recordVersionedAggregateProbe,
+    receiveCommand: null,
+    requestProbe: null,
+    retryAggregateProbe: null,
+  },
 });

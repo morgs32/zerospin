@@ -17,7 +17,7 @@ const { viteFinal }: typeof StorybookPreset = createRequire(import.meta.url)(
 const config = `
   import * as sdk from '@zerospin/sdk';
   import { model } from '@authored/model';
-  const release = sdk.makeAggregateRelease(sdk.defineAggregate({ name: 'list' }), {
+  const release = sdk.makeAggregate({definition:sdk.defineAggregate({ name: 'list' }),
     version: 1, models: { item: model }, system: {}, actors: {}
   });
   const system = sdk.makeSystem({ name: 'demo', aggregates: { list: { releases: { 1: release } } } });
@@ -27,7 +27,7 @@ const source = (attribute: string) => `
   import * as sdk from '@zerospin/sdk';
   import { fieldName } from 'shared-models';
   const item = sdk.defineModel({ name: 'item', abbreviation: 'itm' });
-  export const model = sdk.makeModelVersion(item, {
+  export const model = sdk.makeModel({definition:item,
     version: 1, indexes: [],
     attributes: { ${attribute}: sdk.primitives.text(), [fieldName]: sdk.primitives.boolean() }
   });

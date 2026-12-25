@@ -1,10 +1,8 @@
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { upgradeService } from '@zerospin/core/service/make/makeService';
 
-import { findUsername, users, usersV1 } from './usersV1.ts';
+import { usersV1 } from './usersV1.ts';
 
-export const usersV2 = makeServiceRelease(users, {
+export const usersV2 = upgradeService({
   version: 2,
-  models: {},
   rebuildFrom: usersV1,
-  api: { findUsername },
 });

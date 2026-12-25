@@ -8,7 +8,7 @@ order: 5
 
 An actor release describes authentication, identity, selected resources, and exposed contracts. A shopper and a catalog reader can connect to the same marketplace service with different capabilities. A human player connects to one game aggregate. Names such as `shopper@1` identify authored actor releases, not individual users.
 
-An actor declaration supplies `exposedModels` separately from its canonical `db` and row `selections`. Use `makeLimitedModelVersion` for only public top-level attributes, sharing descriptors with the complete server model and retaining model identity/version. Public references bind visible destination schemas; indexes use visible columns. A model without a selection exposes no existing rows. Actor releases govern visibility changes.
+An actor declaration supplies `models` separately from its canonical `db` and row `selections`. Use `makeLimitedModel` for only public top-level attributes, sharing descriptors with the complete server model and retaining model identity/version. Public references bind visible destination schemas; indexes use visible columns. A model without a selection exposes no existing rows. Actor releases govern visibility changes.
 
 Each connected Actor release using `userId` claims has one projection per verified `userId` within its owning Aggregate instance or Service release. Declare a second Actor when the same user needs a differently restricted view. Write selections against `makeQueryDbVersion({ models })` and bind the projection's `userId` with Drizzle's `sql.placeholder('userId')`. An Aggregate Actor can also bind its owning `aggregateId`.
 
@@ -85,10 +85,10 @@ Use `sessionAccess` on an Aggregate Actor when a user can lose access while
 a session is open. Declare it for that Actor in every registered release of
 the Aggregate. The required `check` Effect receives the verified `userId`,
 the addressed `aggregateId` and a read-only `db`. Keep membership private by
-reading the owner's model directly and leaving it out of `exposedModels`.
+reading the owner's model directly and leaving it out of the exposed `models`.
 
 For a Mailbox that owns one membership row per user, add this field to
-`makeAggregateActorRelease`. Here `mailboxMemberV1` is the owner's model
+`makeActor`. Here `mailboxMemberV1` is the owner's model
 and `Effect` comes from `effect`. Import `SessionAccessDenied` from
 `@zerospin/sdk`.
 
@@ -239,24 +239,9 @@ and commands without partitioning the projection. For Aggregate Actors with
 `authentication.identity`, stable identity binds private work. Only fields
 referenced by selections partition the projection.
 
-Constructors validate declarations and capture selections eagerly. Callbacks and
-caller-owned codecs retain their identity. `makeSystem` validates declaration
-relationships; `makeSystemSpec` projects portable metadata. Constructors do not
-freeze declarations or attach `.spec` fields. `updateAggregateActorRelease` and
-`updateServiceActorRelease` inherit omitted fields and merge selections and
-contracts by key; supplied capability fields replace their predecessors.
-Service updates also merge guards by key. Each update constructs a distinct
-release. These are declaration operations and open no runtime or transaction.
+Actor constructors capture selections eagerly. `upgradeActor` creates a new Actor and inherits omitted fields. Patch `models`, `contracts`, `selections` and Service `guards` by key. A `null` entry removes that key. Use the Actor's `models` input for exposed fields and its `db` for canonical queries. An added model extends the query database unless you supply a replacement database.
 
-Aggregate Actor updates inherit fixed captured selections. An entry reuses its
-predecessor's capture when its key, query object and query database are unchanged, including when the same query object is supplied
-explicitly. Contract-only updates therefore do not compile selection SQL again.
-Mutating the original query options or a callback's closed-over values does not
-redefine an inherited selection: supply a new `db.findMany(model, options)`
-query to change it. Replacing the query database recaptures all
-entries and rejects queries incompatible with that context. Standalone Actor
-construction captures the supplied queries afresh; Service Actor updates still
-capture their completed selections afresh.
+Both families reuse an inherited capture as long as its original database models remain bound to the same declarations. An added model preserves compatible captures. Replacing a dependency requires a new selection from the chosen database. Changing closed-over values or query options after capture leaves the previous selection unchanged. `makeSystem` checks the complete composition before `makeSystemSpec` projects its portable metadata.
 
 ## Provision through an owner command during authorization
 

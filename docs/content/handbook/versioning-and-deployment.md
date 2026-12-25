@@ -83,7 +83,7 @@ and the [adoption and retirement sequence](#adopt-and-retire-a-release).
 
 Upgrading an existing model or contract is mandatory when evolving that
 identity. Use its supported upgrade constructor and the actual previous
-declaration object. For a contract, calling `make*ContractRelease` again under
+declaration object. For a contract, calling `makeContract` again under
 the same name with a higher version number creates a disconnected declaration,
 even when its payload is identical. A contract upgrade records the executable
 history edge. A model upgrade instead inherits and patches attribute/index
@@ -96,15 +96,43 @@ remain supported by at least one registered aggregate/service release, directly
 or through its actual contract lineage. Keeping a source file or an earlier
 accepted SystemSpec does not provide executable support.
 
-Use the supported authoring functions for each declaration:
+Each upgrade creates a new declaration. Import the preceding declaration and name only the changes. The predecessor keeps its own grants, model bindings and selections.
 
-| Function                                                                      | Change                                                                                                              |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `upgradeModelVersion`                                                         | New model version with attribute/index patch; `null` removes an existing attribute                                  |
-| `upgradeAggregateContractRelease` / `upgradeServiceContractRelease`           | New canonical contract release with payload/model patch, explicit program, and payload `up`/optional `down` Effects |
-| `upgradeAggregateAgentContractRelease` / `upgradeServiceAgentContractRelease` | Higher contract version with the same resource and automatic identity adapters in both directions                   |
-| `updateAggregateActorRelease`                                                 | New aggregate actor release with explicitly changed fields and merged named contracts/selections                    |
-| `updateServiceActorRelease`                                                   | New service actor release; selections merge, while overridden capability fields use the supplied declarations       |
+| Factory | Effect |
+| --- | --- |
+| `upgradeModel({ from, version, attributes, indexes? })` | Patch descriptors by name and recheck retained indexes. |
+| `upgradeContract({ from, version, ... })` | Record the executable edge. Ordinary contracts can supply `up` and `down`. Agent-only contracts keep the same resource and get identity adapters. |
+| `upgradeActor({ from, ... })` | Patch exposed models, contracts and selections by key. Omit `version` to advance by one. |
+| `upgradeAggregate` and `upgradeService` | Choose exactly one predecessor. `branchFrom` requires matching model names and versions. Use `rebuildFrom` when changing that set. |
+
+For example, a Shopping author can grant Wishlist to a new user Actor and choose the release that adopts it. The selection callback receives that Actor's query database.
+
+```ts
+export const userWithWishlist = upgradeActor({
+  from: userActorV1,
+  models: { wishlist: wishlistV1 },
+  contracts: { addToWishlist: addToWishlistV1 },
+});
+```
+
+```ts
+export const userV4 = upgradeAggregate({
+  rebuildFrom: userAggregateReleaseV3,
+  version: 4,
+  actors: {
+    user: {
+      actor: userWithWishlist,
+      selections: db => ({ wishlist: db.findMany(wishlistV1) }),
+    },
+  },
+});
+```
+
+The release gains the new canonical model and contract. Existing bindings must agree with the Actor's canonical database. Supply a replacement in the owner's `models` when changing an existing model version. Replace selections whose captured dependencies changed.
+
+Omitted keys and empty maps preserve entries. To withdraw a grant, use `upgradeActor({ from: userV4.actors.user, contracts: { addToWishlist: null } })` and adopt that Actor in another release. The owner retains its canonical contract and model. Remove them separately with `null` only after removing every dependency. An unknown removal is an error.
+
+Contract upgrades patch named operations and failures the same way. For example, `failures: { busy: null }` removes only `busy`. When removing an operation, supply a replacement for any authored program. When removing a failure, replace any authored guard and program. Update callbacks that read a removed payload field. When withdrawing a guarded grant, remove its guard in the same upgrade. Set the command key to `null` under the Aggregate's `guards[actorName]` or the Service Actor's `guards` to preserve its siblings.
 
 An ordinary contract upgrade inherits an omitted result codec. Declare a new result codec when the domain result changes; a new contract without a result codec returns void completion. Payload conversion callbacks describe a declared version edge, not a catch-all fallback decoder. Keep each authored version in its own file and update all in-scope callers, owner releases, and session bindings together.
 

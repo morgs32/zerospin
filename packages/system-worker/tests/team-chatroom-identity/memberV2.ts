@@ -1,5 +1,5 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { prefixId } from '@zerospin/core/models/prefixId';
@@ -20,35 +20,33 @@ const models = {
 };
 const db = makeQueryDbVersion({ models });
 
-export const memberV2 = makeAggregateActorRelease(
-  defineAggregateActor({ name: 'member' }),
-  {
-    version: 2,
-    authentication: {
-      identity: chatIdentity,
-      credentialsSchema: Schema.Struct({ token: Schema.String }),
-      authenticate: Effect.fn('member.authenticate')(function* (props) {
-        const { credentials } = props;
-        if (credentials.token !== 'alice-member') {
-          return yield* makeZerospinError('member-token-invalid');
-        }
-        return { identity: { userId: 'user_alice' }, claims: {} };
-      }),
-    },
-    authorize: Effect.fn('member.authorize')(function* (props) {
-      const { db, identity } = props;
-      const member = yield* db.findFirst(membershipV1, {
-        where: { id: { eq: prefixId(membershipV1, identity.userId) } },
-      });
-      if (!member) return yield* new SessionAccessDenied();
+export const memberV2 = makeActor({
+  definition: defineAggregateActor({ name: 'member' }),
+  version: 2,
+  authentication: {
+    identity: chatIdentity,
+    credentialsSchema: Schema.Struct({ token: Schema.String }),
+    authenticate: Effect.fn('member.authenticate')(function* (props) {
+      const { credentials } = props;
+      if (credentials.token !== 'alice-member') {
+        return yield* makeZerospinError('member-token-invalid');
+      }
+      return { identity: { userId: 'user_alice' }, claims: {} };
     }),
-    db,
-    exposedModels: models,
-    selections: {
-      membership: db.findMany(membershipV1),
-      message: db.findMany(messageV1),
-      messageAttachment: db.findMany(messageAttachmentV1),
-    },
-    contracts: { sendMessage: sendMessageV2 },
   },
-);
+  authorize: Effect.fn('member.authorize')(function* (props) {
+    const { db, identity } = props;
+    const member = yield* db.findFirst(membershipV1, {
+      where: { id: { eq: prefixId(membershipV1, identity.userId) } },
+    });
+    if (!member) return yield* new SessionAccessDenied();
+  }),
+  db,
+  models,
+  selections: {
+    membership: db.findMany(membershipV1),
+    message: db.findMany(messageV1),
+    messageAttachment: db.findMany(messageAttachmentV1),
+  },
+  contracts: { sendMessage: sendMessageV2 },
+});

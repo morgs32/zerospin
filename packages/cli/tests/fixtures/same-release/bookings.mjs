@@ -1,10 +1,10 @@
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { ContractError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import { env } from 'cloudflare:workers';
@@ -17,24 +17,25 @@ const reservationId = primitives.id({ abbreviation: 'rsv' });
 const handler = globalThis.PATCHED ? 'corrected' : 'original';
 const night = globalThis.PATCHED ? 86_400_000 : 3_600_000;
 
-export const reservation = makeModelVersion(
-  defineModel({ name: 'reservation', abbreviation: 'rsv' }),
-  {
-    version: 1,
-    attributes: {
-      expiresAt: primitives.integer(),
-      bookedBy: primitives.text(),
-      mappedBy: primitives.text(),
-    },
-    indexes: [],
+export const reservation = makeModel({
+  definition: defineModel({ name: 'reservation', abbreviation: 'rsv' }),
+  version: 1,
+  attributes: {
+    expiresAt: primitives.integer(),
+    bookedBy: primitives.text(),
+    mappedBy: primitives.text(),
   },
-);
-export const hold = makeModelVersion(
-  defineModel({ name: 'hold', abbreviation: 'hld' }),
-  { version: 1, attributes: { reservationId }, indexes: [] },
-);
+  indexes: [],
+});
+export const hold = makeModel({
+  definition: defineModel({ name: 'hold', abbreviation: 'hld' }),
+  version: 1,
+  attributes: { reservationId },
+  indexes: [],
+});
 
-const Hold = makeServiceContractRelease(defineServiceContract('Hold'), {
+const Hold = makeContract({
+  definition: defineServiceContract('Hold'),
   version: 1,
   payload: { reservationId },
   result: Schema.String,
@@ -48,22 +49,21 @@ const Hold = makeServiceContractRelease(defineServiceContract('Hold'), {
   }),
 });
 
-const completeBooking = makeServiceContractRelease(
-  defineServiceContract('completeBooking'),
-  {
-    version: 1,
-    payload: { reservationId, mappedBy: primitives.text() },
-    operations: { update: reservation.operations.update },
-    program: Effect.fn(function* ({ payload, operations }) {
-      yield* operations.update({
-        resourceId: payload.reservationId,
-        attributes: { mappedBy: payload.mappedBy },
-      });
-    }),
-  },
-);
+const completeBooking = makeContract({
+  definition: defineServiceContract('completeBooking'),
+  version: 1,
+  payload: { reservationId, mappedBy: primitives.text() },
+  operations: { update: reservation.operations.update },
+  program: Effect.fn(function* ({ payload, operations }) {
+    yield* operations.update({
+      resourceId: payload.reservationId,
+      attributes: { mappedBy: payload.mappedBy },
+    });
+  }),
+});
 
-const Book = makeServiceContractRelease(defineServiceContract('Book'), {
+const Book = makeContract({
+  definition: defineServiceContract('Book'),
   version: 1,
   payload: {
     reservationId,
@@ -122,14 +122,16 @@ const Book = makeServiceContractRelease(defineServiceContract('Book'), {
   }),
 });
 
-export const reservations = makeServiceRelease(reservationsService, {
+export const reservations = makeService({
+  definition: reservationsService,
   version: 1,
   models: { reservation },
   actors: {},
   system: { Book },
   contracts: { completeBooking },
 });
-export const inventory = makeServiceRelease(inventoryService, {
+export const inventory = makeService({
+  definition: inventoryService,
   version: 1,
   models: { hold },
   actors: {},

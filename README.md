@@ -237,7 +237,7 @@ its version-specific `execution` tag, and explicitly record their entire canonic
 batch. Public operations are never appended automatically.
 
 Actors declare exposed `models` separately from canonical query databases and
-row selections. `makeLimitedModelVersion` keeps only public top-level attributes
+row selections. `makeLimitedModel` keeps only public top-level attributes
 and framework fields. Public server programs read current actor-visible rows and
 columns in the canonical transaction; adapters and authoritative policies retain
 canonical reads. Browser history carries nullable private `failure`; confirmed

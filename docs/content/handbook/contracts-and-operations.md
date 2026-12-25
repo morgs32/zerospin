@@ -23,10 +23,11 @@ export const noteModel = defineModel({ name: 'note', abbreviation: 'nte' });
 ```
 
 ```ts title="src/noteV1.ts"
-import { makeModelVersion, primitives } from '@zerospin/sdk/browser';
+import { makeModel, primitives } from '@zerospin/sdk/browser';
 import { noteModel } from './noteModel';
 
-export const note = makeModelVersion(noteModel, {
+export const note = makeModel({
+  definition: noteModel,
   version: 1,
   attributes: { text: primitives.text() },
   indexes: [],
@@ -36,7 +37,7 @@ export const note = makeModelVersion(noteModel, {
 ```ts title="src/createNoteV1.ts"
 import {
   defineAggregateContract,
-  makeAggregateContractRelease,
+  makeContract,
   modelId,
   primitives,
 } from '@zerospin/sdk/browser';
@@ -44,28 +45,26 @@ import { Effect, Schema } from 'effect';
 import { noteModel } from './noteModel';
 import { note } from './noteV1';
 
-export const createNote = makeAggregateContractRelease(
-  defineAggregateContract('createNote'),
-  {
-    version: 1,
-    operations: { createNote: note.operations.create },
-    payload: {
-      id: modelId({ model: noteModel }),
-      text: primitives.text(),
-    },
-    result: Schema.Struct({ noteId: Schema.String }),
-    program: Effect.fn('createNote.program')(function* ({
-      payload,
-      operations,
-    }) {
-      yield* operations.createNote({
-        resourceId: payload.id,
-        attributes: { text: payload.text },
-      });
-      return { noteId: payload.id };
-    }),
+export const createNote = makeContract({
+  definition: defineAggregateContract('createNote'),
+  version: 1,
+  operations: { createNote: note.operations.create },
+  payload: {
+    id: modelId({ model: noteModel }),
+    text: primitives.text(),
   },
-);
+  result: Schema.Struct({ noteId: Schema.String }),
+  program: Effect.fn('createNote.program')(function* ({
+    payload,
+    operations,
+  }) {
+    yield* operations.createNote({
+      resourceId: payload.id,
+      attributes: { text: payload.text },
+    });
+    return { noteId: payload.id };
+  }),
+});
 ```
 
 This example teaches the program shape. A production owner adds its actor and authorization rules; the [first-feature guide](/guides/build-first-feature) does that for the game.
@@ -182,8 +181,7 @@ its execution and retained `outcome`.
 Declare provider work with browser-safe `defineAggregateExternalContract` or
 `defineServiceExternalContract`. The pure definition owns the payload and response codecs
 and `.externalOperation`. The backend consumes the same object with
-`makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })` or the service
-equivalent. Keep provider callbacks, credentials, Layers and recorded continuation
+`makeExternalContract({ definition, request, onSuccess, onFailure })`. Keep provider callbacks, credentials, Layers and recorded continuation
 models outside browser modules. Each emitted definition must resolve to its exact
 same-family implementation in the originating release's `external` map; Actor
 claims checks inspect that resolved implementation.

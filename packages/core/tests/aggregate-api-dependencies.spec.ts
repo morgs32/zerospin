@@ -1,6 +1,9 @@
 import { describe, expect, it } from '@effect/vitest';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
@@ -19,11 +22,12 @@ const organizationV1 = organization.releases[1];
 describe('Aggregate Actor access', () => {
   it('inherits callback bindings only when the Actor keeps its check', () => {
     const webV1 = mailboxV1.actors.web;
-    const inherited = updateAggregateActorRelease(webV1, { version: 2 });
+    const inherited = upgradeActor({ from: webV1, version: 2 });
     expect(inherited.sessionAccess?.aggregateApis?.directory).toBe(
       organizationV1,
     );
-    const local = updateAggregateActorRelease(inherited, {
+    const local = upgradeActor({
+      from: inherited,
       version: 3,
       sessionAccess: {
         check: ({ aggregateApis }) => {
@@ -134,10 +138,12 @@ describe('Aggregate API pins', () => {
     ).toThrow(required);
   });
   it('rejects a lookalike provider', () => {
-    const other = makeAggregateRelease(
-      { name: 'organization' },
-      { version: 1, actors: {}, api: organizationV1.api },
-    );
+    const other = makeAggregate({
+      definition: { name: 'organization' },
+      version: 1,
+      actors: {},
+      api: organizationV1.api,
+    });
     const organization = { releases: { 1: other } };
     expect(() =>
       makeSystem({
@@ -163,10 +169,11 @@ describe('Aggregate API pins', () => {
   const protection =
     'Aggregate mailbox must declare sessionAccess for web in every registered release';
   it('rejects an unprotected successor', () => {
-    const next = makeAggregateRelease(
-      { name: 'mailbox' },
-      { version: 2, branchFrom: mailboxV1, actors: {} },
-    );
+    const next = upgradeAggregate({
+      version: 2,
+      branchFrom: mailboxV1,
+      actors: { web: null },
+    });
     expect(() =>
       makeSystem({
         name: 'inbox',

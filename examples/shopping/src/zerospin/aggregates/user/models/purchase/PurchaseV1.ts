@@ -4,7 +4,8 @@ import { promotionReservation } from '../../../../services/promotion/models/prom
 import { cart } from '../cart/cart';
 
 import { purchase } from './purchase';
-export const purchaseV1 = sdk.makeModelVersion(purchase, {
+export const purchaseV1 = sdk.makeModel({
+  definition: purchase,
   version: 1,
   attributes: {
     cartId: sdk.modelId({ model: cart }),

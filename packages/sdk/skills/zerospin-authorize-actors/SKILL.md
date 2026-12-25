@@ -24,11 +24,11 @@ apply its model-data invariant throughout this task.
    selection maps, or assemble them through selection builders. Keep actor-specific
    identity and SQL predicate constants in the same actor file; each actor owns its
    read policy even when another actor currently selects the same rows.
-   Keep the actor query database canonical. Declare `exposedModels` separately for
+   Keep the actor query database canonical. Declare `models` separately for
    exposed fields, using valid limited models when hiding attributes. Selections
    use canonical `findMany` queries returning complete rows; no `columns`, `with`
    or `extras`. Bind rows with Drizzle's `sql.placeholder('userId')` and, for Aggregate Actors,
-   `sql.placeholder('aggregateId')`. Each Actor release has one projection per user within its owner. Omitted selections expose no rows. Public contracts require their
+   `sql.placeholder('aggregateId')`. Each Actor release has one projection per user within its owner. An empty initial selection map exposes no rows. Public contracts require their
    projected read fields to be exposed; a model they mutate must still be fully
    exposed. Expose only intended commands in the actor's contract map.
 4. Use `authorize` for session admission after authentication and exact-lock
@@ -50,13 +50,12 @@ apply its model-data invariant throughout this task.
    own guard/program receives `claims: null` and canonical reads, without an
    Actor-specific guard. Freeze any business identity needed later in payload
    and recheck current domain state there.
-6. Treat each constructed Actor release's readonly `.spec` as its captured
-   portable metadata. Actor factories build it after validation and selection
-   capture; update helpers construct a fresh snapshot. Owner Releases embed that
-   value, while compiled SystemSpec Actors use numeric Contract version bindings.
-   Authentication/authorization callbacks, guards and executable codecs remain
-   outside the spec immutability guarantee. Do not modify the snapshot or use it
-   in place of runtime declarations or selected-version session locks.
+6. Use `upgradeActor({ from, contracts, models, selections })` to patch a
+   previous Actor. Omitted keys survive. Set an existing entry to `null` to
+   remove it. The owner adopts that Actor with `upgradeAggregate` or
+   `upgradeService`. Removing a grant leaves the owner's canonical contract
+   available for other grants and replay. Use the runtime declarations for
+   executable callbacks and the compiled SystemSpec for portable metadata.
 7. Register exact actors/contracts/releases and run existing type/build checks
    plus relevant accepted/denied behavior. Report missing runtime evidence.
 

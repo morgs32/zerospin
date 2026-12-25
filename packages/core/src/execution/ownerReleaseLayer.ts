@@ -72,6 +72,10 @@ type IActorGuardRequirements<ACTOR> = ACTOR extends {
     }[keyof GUARDS]
   : never;
 
+export type IAggregateGuardRequirements<GUARDS> = {
+  [N in keyof GUARDS]-?: IActorGuardRequirements<{ guards: GUARDS[N] }>;
+}[keyof GUARDS];
+
 export type IOwnerActorRequirements<
   ACTORS extends Readonly<
     Record<
@@ -94,3 +98,16 @@ export type IOwnerReleaseLayerProps<REQUIREMENTS> = [REQUIREMENTS] extends [
 ]
   ? { layer?: IOwnerReleaseLayer }
   : { layer: Layer.Layer<REQUIREMENTS, IAnyError, IOwnerHostServices> };
+
+/** A release inherits the layer only if it can still run every callback. */
+export type IUpgradeLayerProps<
+  FROM extends { readonly layer?: IOwnerReleaseLayer },
+  REQUIREMENTS,
+> =
+  NonNullable<FROM['layer']> extends Layer.Layer<
+    REQUIREMENTS,
+    IAnyError,
+    IOwnerHostServices
+  >
+    ? { layer?: Layer.Layer<REQUIREMENTS, IAnyError, IOwnerHostServices> }
+    : IOwnerReleaseLayerProps<REQUIREMENTS>;

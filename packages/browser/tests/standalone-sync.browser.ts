@@ -5,7 +5,7 @@ import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standalon
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import type { ISystem } from '@zerospin/core/system/types';
 import { zerospinDevtoolsStore } from '@zerospin/devtools/zerospinDevtoolsStore';
@@ -23,38 +23,36 @@ import { folderV1 } from './standalone-sync/folderV1.ts';
 
 export const contractReads: number[] = [];
 export const counterTable = makeDrizzleSchemaFromTable(counter.table);
-const increment = makeAggregateContractRelease(
-  defineAggregateContract('increment'),
-  {
-    version: 1,
-    payload: {},
-    result: Schema.Number,
-    models: { counter: { model: counter, fields: ['amount'] } },
-    operations: { update: counter.operations.update },
-    program: Effect.fn('standaloneSyncFixture.increment')(function* ({
-      db,
-      operations,
-    }) {
-      let suspended = false;
-      queueMicrotask(() => {
-        suspended = true;
-      });
-      const row = yield* db.findFirst(counter, {
-        where: { id: { eq: 'cnt_host' } },
-      });
-      if (suspended) {
-        throw new Error('Standalone contract suspended during findFirst');
-      }
-      if (!row) throw new Error('Missing fixture counter');
-      contractReads.push(row.amount);
-      yield* operations.update({
-        resourceId: row.id,
-        attributes: { amount: row.amount + 1 },
-      });
-      return row.amount + 1;
-    }),
-  },
-);
+const increment = makeContract({
+  definition: defineAggregateContract('increment'),
+  version: 1,
+  payload: {},
+  result: Schema.Number,
+  models: { counter: { model: counter, fields: ['amount'] } },
+  operations: { update: counter.operations.update },
+  program: Effect.fn('standaloneSyncFixture.increment')(function* ({
+    db,
+    operations,
+  }) {
+    let suspended = false;
+    queueMicrotask(() => {
+      suspended = true;
+    });
+    const row = yield* db.findFirst(counter, {
+      where: { id: { eq: 'cnt_host' } },
+    });
+    if (suspended) {
+      throw new Error('Standalone contract suspended during findFirst');
+    }
+    if (!row) throw new Error('Missing fixture counter');
+    contractReads.push(row.amount);
+    yield* operations.update({
+      resourceId: row.id,
+      attributes: { amount: row.amount + 1 },
+    });
+    return row.amount + 1;
+  }),
+});
 
 export const folderTable = folderV1.drizzleSchema;
 export const fileTable = fileV1.drizzleSchema;

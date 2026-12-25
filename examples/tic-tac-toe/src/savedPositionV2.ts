@@ -8,7 +8,8 @@ export const SavedPositionContentV2 = Schema.Struct({
   turn: Schema.NullOr(Schema.Literals(['X', 'O'])),
 });
 
-export const savedPositionV2 = sdk.upgradeModelVersion(savedPositionV1, {
+export const savedPositionV2 = sdk.upgradeModel({
+  from: savedPositionV1,
   version: 2,
   attributes: {
     content: sdk.primitives.json({ schema: SavedPositionContentV2 }),

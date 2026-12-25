@@ -1,8 +1,9 @@
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 
 export const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
-export const folderV1 = makeModelVersion(folder, {
+export const folderV1 = makeModel({
+  definition: folder,
   version: 1,
   attributes: {},
   indexes: [],

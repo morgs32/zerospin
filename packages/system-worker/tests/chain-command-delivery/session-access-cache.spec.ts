@@ -1,6 +1,10 @@
 import { expect, it } from '@effect/vitest';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
@@ -32,56 +36,53 @@ vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const isReservationId = Schema.is(makeIdSchema(agentReservation));
 const checked = vi.fn((_userId: string): Effect.Effect<void> => Effect.void);
-const organization = makeAggregateRelease(
-  { name: 'organization' },
-  {
-    version: 1,
-    actors: {},
-    api: {
-      isMember: {
-        input: Schema.Struct({ userId: Schema.String }),
-        execute: () => Effect.succeed(true),
-      },
+const organization = makeAggregate({
+  definition: { name: 'organization' },
+  version: 1,
+  actors: {},
+  api: {
+    isMember: {
+      input: Schema.Struct({ userId: Schema.String }),
+      execute: () => Effect.succeed(true),
     },
   },
-);
-const holder = makeAggregateActorRelease(
-  { name: 'holder' },
-  {
-    version: 1,
-    db: makeQueryDbVersion({ models: { agentReservation } }),
-    authentication: viewerV1.authentication,
-    exposedModels: {},
-    selections: {},
-    contracts: {},
-    sessionAccess: {
-      aggregateApis: { directory: organization },
-      check: Effect.fn(function* (props) {
-        const {
-          db,
-          userId,
-          aggregateApis: { directory },
-        } = props;
-        const remote = directory('team').isMember({ userId });
-        if (!isReservationId(userId)) return yield* new SessionAccessDenied();
-        const row = yield* db.findFirst(agentReservation, {
-          where: { id: { eq: userId } },
-        });
-        yield* checked(userId);
-        if (!row || (row.expiresAt === 0 && !(yield* remote))) {
-          return yield* new SessionAccessDenied();
-        }
-      }),
-    },
+});
+const holder = makeActor({
+  definition: defineAggregateActor({ name: 'holder' }),
+  version: 1,
+  db: makeQueryDbVersion({ models: { agentReservation } }),
+  authentication: viewerV1.authentication,
+  models: {},
+  selections: {},
+  contracts: {},
+  sessionAccess: {
+    aggregateApis: { directory: organization },
+    check: Effect.fn(function* (props) {
+      const {
+        db,
+        userId,
+        aggregateApis: { directory },
+      } = props;
+      const remote = directory('team').isMember({ userId });
+      if (!isReservationId(userId)) return yield* new SessionAccessDenied();
+      const row = yield* db.findFirst(agentReservation, {
+        where: { id: { eq: userId } },
+      });
+      yield* checked(userId);
+      if (!row || (row.expiresAt === 0 && !(yield* remote))) {
+        return yield* new SessionAccessDenied();
+      }
+    }),
   },
-);
-const first = makeAggregateRelease(accountAggregate, {
+});
+const first = makeAggregate({
+  definition: accountAggregate,
   version: 1,
   actors: { holder },
   models: { agentReservation },
   system: { changeAggregateReservation: changeAggregateReservationV1 },
 });
-const second = makeAggregateRelease(accountAggregate, {
+const second = upgradeAggregate({
   version: 2,
   rebuildFrom: first,
   actors: { holder },

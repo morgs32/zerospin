@@ -31,7 +31,8 @@ export const payment = browser.defineModel({
   name: 'payment',
   abbreviation: 'pay',
 });
-export const paymentV1 = browser.makeModelVersion(payment, {
+export const paymentV1 = browser.makeModel({
+  definition: payment,
   version: 1,
   attributes: {
     requestKey: browser.primitives.text(),
@@ -56,32 +57,30 @@ export const processExternalPaymentDefinitionV1 =
   });
 // requestPaymentV1.ts (browser-safe)
 
-export const requestPaymentV1 = browser.makeServiceContractRelease(
-  browser.defineServiceContract('requestPayment'),
-  {
-    version: 1,
-    payload: processExternalPaymentDefinitionV1.payload,
-    operations: {
-      createPayment: paymentV1.operations.create,
-      pay: processExternalPaymentDefinitionV1.externalOperation,
-    },
-    program: Effect.fn('requestPaymentV1.program')(function* ({
-      payload,
-      operations,
-    }) {
-      yield* operations.createPayment({
-        resourceId: payload.id,
-        attributes: {
-          requestKey: payload.key,
-          total: payload.total,
-          state: 'pending',
-          reference: null,
-        },
-      });
-      yield* operations.pay({ payload });
-    }),
+export const requestPaymentV1 = browser.makeContract({
+  definition: browser.defineServiceContract('requestPayment'),
+  version: 1,
+  payload: processExternalPaymentDefinitionV1.payload,
+  operations: {
+    createPayment: paymentV1.operations.create,
+    pay: processExternalPaymentDefinitionV1.externalOperation,
   },
-);
+  program: Effect.fn('requestPaymentV1.program')(function* ({
+    payload,
+    operations,
+  }) {
+    yield* operations.createPayment({
+      resourceId: payload.id,
+      attributes: {
+        requestKey: payload.key,
+        total: payload.total,
+        state: 'pending',
+        reference: null,
+      },
+    });
+    yield* operations.pay({ payload });
+  }),
+});
 // processExternalPaymentV1.ts (backend only)
 
 export class PaymentProvider extends Context.Service<
@@ -97,32 +96,30 @@ export class PaymentProvider extends Context.Service<
   }
 >()('PaymentProvider') {}
 
-export const processExternalPaymentV1 = sdk.makeServiceExternalContractRelease(
-  processExternalPaymentDefinitionV1,
-  {
-    request: Effect.fn('processExternalPayment.request')(function* ({
-      payload,
-    }) {
-      const provider = yield* PaymentProvider;
-      return yield* provider.pay({ key: payload.key, total: payload.total });
+export const processExternalPaymentV1 = sdk.makeExternalContract({
+  definition: processExternalPaymentDefinitionV1,
+  request: Effect.fn('processExternalPayment.request')(function* ({
+    payload,
+  }) {
+    const provider = yield* PaymentProvider;
+    return yield* provider.pay({ key: payload.key, total: payload.total });
+  }),
+  onSuccess: {
+    contract: applyPaymentObservationV1,
+    payload: input => ({
+      paymentId: input.payload.id,
+      requestKey: input.payload.key,
+      reference: input.response.reference,
     }),
-    onSuccess: {
-      contract: applyPaymentObservationV1,
-      payload: input => ({
-        paymentId: input.payload.id,
-        requestKey: input.payload.key,
-        reference: input.response.reference,
-      }),
-    },
-    onFailure: {
-      contract: markPaymentForReconciliationV1,
-      payload: ({ payload }) => ({
-        paymentId: payload.id,
-        requestKey: payload.key,
-      }),
-    },
   },
-);
+  onFailure: {
+    contract: markPaymentForReconciliationV1,
+    payload: ({ payload }) => ({
+      paymentId: payload.id,
+      requestKey: payload.key,
+    }),
+  },
+});
 ```
 
 The ordinary contracts own their payload schemas, guards, programs and any

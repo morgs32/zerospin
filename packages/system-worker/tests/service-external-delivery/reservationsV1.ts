@@ -1,5 +1,5 @@
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 
 import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
@@ -13,19 +13,18 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
 import { reservationService } from '../declarations/services/reservationService.ts';
 
+import { completeReservationProbe } from './completeReservationProbeV1.ts';
 import { externalProbeLayer } from './externalProbeControls.ts';
+import { failingProbeDefinition } from './failingProbeDefinitionV1.ts';
+import { failingProbeV1 } from './failingProbeV1.ts';
 import { probeReservationWorkDefinitionV1 } from './probeReservationWorkDefinitionV1.ts';
-import {
-  completeReservationProbe,
-  failingProbeDefinition,
-  failingProbeV1,
-  probeReservationWorkV1,
-  recordFailedProbeV1,
-  rejectProbeObservation,
-} from './probeReservationWorkV1.ts';
+import { probeReservationWorkV1 } from './probeReservationWorkV1.ts';
+import { recordFailedProbeV1 } from './recordFailedProbeV1.ts';
+import { rejectProbeObservation } from './rejectProbeObservationV1.ts';
 import { requestReservationUsernameV1 } from './requestReservationUsernameV1.ts';
 
-export const reservationsV1 = makeServiceRelease(reservationService, {
+export const reservationsV1 = makeService({
+  definition: reservationService,
   version: 1,
   layer: externalProbeLayer(1),
   models: { reservation: reservationV1 },

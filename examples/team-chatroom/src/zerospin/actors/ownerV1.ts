@@ -1,5 +1,5 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -9,18 +9,16 @@ import { assetV1 } from '../models/assetV1.ts';
 
 const models = { asset: assetV1 };
 const db = makeQueryDbVersion({ models });
-export const ownerV1 = makeAggregateActorRelease(
-  defineAggregateActor({ name: 'owner' }),
-  {
-    version: 1,
-    authentication,
-    db,
-    exposedModels: models,
-    contracts: {},
-    authorize: ({ aggregateId, claims }) =>
-      aggregateId === claims.userId
-        ? Effect.void
-        : Effect.fail(makeZerospinError('user-aggregate-identity-mismatch')),
-    selections: { asset: db.findMany(assetV1) },
-  },
-);
+export const ownerV1 = makeActor({
+  definition: defineAggregateActor({ name: 'owner' }),
+  version: 1,
+  authentication,
+  db,
+  models,
+  contracts: {},
+  authorize: ({ aggregateId, claims }) =>
+    aggregateId === claims.userId
+      ? Effect.void
+      : Effect.fail(makeZerospinError('user-aggregate-identity-mismatch')),
+  selections: { asset: db.findMany(assetV1) },
+});

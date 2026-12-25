@@ -1,27 +1,18 @@
-import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 
-import { avatarV1, avatarId } from './avatarV1';
-import { updateUsernameV1 } from './updateUsernameV1';
+import { avatarId, avatarV1 } from './avatarV1';
 import { userActorV1 } from './userActorV1';
-import { userId } from './userId';
 import { userV1 } from './userV1';
 
 const db = makeQueryDbVersion({ models: { user: userV1, avatar: avatarV1 } });
 
-export const userActorV2 = makeAggregateActorRelease(
-  defineAggregateActor({ name: 'user' }),
-  {
-    version: 2,
-    db,
-    exposedModels: { user: userV1, avatar: avatarV1 },
-    authentication: userActorV1.authentication,
-    authorize: userActorV1.authorize,
-    contracts: { updateUsername: updateUsernameV1 },
-    selections: {
-      avatar: db.findMany(avatarV1, { where: { id: { eq: avatarId } } }),
-      user: db.findMany(userV1, { where: { id: { eq: userId } } }),
-    },
+export const userActorV2 = upgradeActor({
+  from: userActorV1,
+  version: 2,
+  db,
+  models: { avatar: avatarV1 },
+  selections: {
+    avatar: db.findMany(avatarV1, { where: { id: { eq: avatarId } } }),
   },
-);
+});

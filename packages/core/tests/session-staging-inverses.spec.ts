@@ -5,7 +5,10 @@ import { makeSessionLifecycle } from '@zerospin/browser/makeSessionLifecycle';
 import { makeSessionLifetime } from '@zerospin/browser/sessionLifecycle/SessionLifetime';
 import { makeCommittedContractReads } from '@zerospin/browser/StandaloneNode/makeCommittedContractReads';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
@@ -17,10 +20,9 @@ import {
 } from '@zerospin/core/contracts/applyOperationTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { upgradeAggregateContractRelease } from '@zerospin/core/contracts/make/upgradeAggregateContractRelease';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
@@ -34,11 +36,14 @@ import {
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
 import { withSavepoint } from '@zerospin/core/drizzle/withSavepoint';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { modelRef } from '@zerospin/core/models/modelRef';
 import { makePredicateDependencies } from '@zerospin/core/models/reads/predicateDependencies';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import {
+  makeService,
+  upgradeService,
+} from '@zerospin/core/service/make/makeService';
 import { installServiceNodeView } from '@zerospin/core/serviceSession/installServiceNodeView';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { serviceSessionRepoDbConfig } from '@zerospin/core/serviceSession/serviceSessionRepoTables';
@@ -74,33 +79,32 @@ import { openMemory, openTestDb } from '../../../tests/support/openTestDb.ts';
 import { nodeDb, openReplica } from './nodeDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
-const folderV1 = makeModelVersion(folder, {
+const folderV1 = makeModel({
+  definition: folder,
   version: 1,
   attributes: { label: primitives.text() },
   indexes: [{ name: 'unique_folder_label', columns: ['label'], unique: true }],
 });
-const entryV1 = makeModelVersion(
-  defineModel({ name: 'entry', abbreviation: 'ent' }),
-  {
-    version: 1,
-    attributes: {
-      folderId: modelRef({
-        model: folder,
-        nullable: false,
-        relation: 'folder',
-        inverse: 'entries',
+const entryV1 = makeModel({
+  definition: defineModel({ name: 'entry', abbreviation: 'ent' }),
+  version: 1,
+  attributes: {
+    folderId: modelRef({
+      model: folder,
+      nullable: false,
+      relation: 'folder',
+      inverse: 'entries',
+    }),
+    note: primitives.text({ nullable: true }),
+    details: primitives.json({
+      schema: Schema.Struct({
+        labels: Schema.Array(Schema.String),
+        enabled: Schema.Boolean,
       }),
-      note: primitives.text({ nullable: true }),
-      details: primitives.json({
-        schema: Schema.Struct({
-          labels: Schema.Array(Schema.String),
-          enabled: Schema.Boolean,
-        }),
-      }),
-    },
-    indexes: [],
+    }),
   },
-);
+  indexes: [],
+});
 const models = { folder: folderV1, entry: entryV1 };
 const createdAt = new Date('2020-01-02T03:04:05.000Z');
 const updatedAt = new Date('2020-02-03T04:05:06.000Z');
@@ -425,16 +429,19 @@ describe('Standalone committed contract reads', () => {
 describe('Aggregate operation inventory', () => {
   const aggregate = defineAggregate({ name: 'sender' });
   const service = defineService({ name: 'destination' });
-  const receive = makeServiceContractRelease(defineServiceContract('receive'), {
+  const receive = makeContract({
+    definition: defineServiceContract('receive'),
     version: 1,
     payload: {},
   });
-  const followUp = makeAggregateContractRelease(
-    defineAggregateContract('followUp'),
-    { version: 1, payload: {} },
-  );
-  const followUpV2 = upgradeAggregateContractRelease(followUp, { version: 2 });
-  const send = makeAggregateContractRelease(defineAggregateContract('send'), {
+  const followUp = makeContract({
+    definition: defineAggregateContract('followUp'),
+    version: 1,
+    payload: {},
+  });
+  const followUpV2 = upgradeContract({ from: followUp, version: 2 });
+  const send = makeContract({
+    definition: defineAggregateContract('send'),
     version: 1,
     payload: {},
     operations: {
@@ -447,23 +454,25 @@ describe('Aggregate operation inventory', () => {
   });
   const sender = { version: 1, system: { send }, actors: {} } as const;
   it('requires an explicitly registered continuation', () => {
-    expect(() => makeAggregateRelease(aggregate, sender)).toThrow(
+    expect(() => makeAggregate({ definition: aggregate, ...sender })).toThrow(
       /explicitly registered/,
     );
   });
 
   it('accepts a replay-only successor but rejects a rewritten continuation', () => {
-    const origin = makeAggregateRelease(aggregate, {
+    const origin = makeAggregate({
+      definition: aggregate,
       ...sender,
       contracts: { followUp },
     });
-    const successor = makeAggregateRelease(aggregate, {
+    const successor = upgradeAggregate({
       version: 2,
       branchFrom: origin,
-      contracts: { followUp: followUpV2 },
-      actors: {},
+      contracts: { followUp: followUpV2, send: null },
+      system: { send: null },
     });
-    const destination = makeServiceRelease(service, {
+    const destination = makeService({
+      definition: service,
       version: 1,
       models: {},
       system: { receive },
@@ -490,19 +499,16 @@ describe('Aggregate operation inventory', () => {
 describe('Aggregate predecessor validation', () => {
   const definition = defineAggregate({ name: 'lineage' });
   const props = { models: { folder: folderV1 }, actors: {} };
-  const first = makeAggregateRelease(definition, { ...props, version: 2 });
+  const first = makeAggregate({ definition, ...props, version: 2 });
   const successor = { ...props, version: 3, branchFrom: first } as const;
   const name = 'lineage';
 
   const missing = 'Aggregate lineage@3 must name a predecessor';
   const incompatible = 'must bind the same model names and versions';
-  const disconnected = makeAggregateRelease(definition, {
-    ...props,
-    version: 3,
-  });
-  const mismatched = makeAggregateRelease(definition, {
+  const disconnected = makeAggregate({ definition, ...props, version: 3 });
+  const mismatched = upgradeAggregate({
     ...successor,
-    models: {},
+    models: { folder: null },
   });
   for (const [reason, third, field] of [
     [missing, disconnected, 'branchFrom'],
@@ -517,7 +523,7 @@ describe('Aggregate predecessor validation', () => {
     it(`serialized successor ${reason}`, () => {
       const releases = {
         2: first,
-        3: makeAggregateRelease(definition, successor),
+        3: upgradeAggregate({ ...successor }),
       };
       const spec = makeSystemSpec({
         system: makeSystem({ name, aggregates: { lineage: { releases } } }),
@@ -706,28 +712,26 @@ describe('Aggregate Session staging', () => {
     const db = yield* openReplica(models, aggregateSessionRepoDbConfig.tables);
     const { codec, calls } = observeCodec();
     const observations: unknown[] = [];
-    const contract = makeAggregateContractRelease(
-      defineAggregateContract('moveThenDelete'),
-      {
-        ...moveThenDelete,
-        payload: { label, token: primitives.json({ schema: codec }) },
-        guard: Effect.fn(function* ({ db, kind, payload }) {
-          observations.push({
-            kind,
-            payload,
-            ...calls,
-            entry: yield* db.findFirst(entryV1),
-            folder: yield* db.findFirst(folderV1, {
-              where: { id: oldFolder.id },
-            }),
-          });
-        }),
-        program: Effect.fn(function* ({ operations }) {
-          yield* operations.move(move);
-          yield* operations.remove({ resourceId: originalEntry.id });
-        }),
-      },
-    );
+    const contract = makeContract({
+      definition: defineAggregateContract('moveThenDelete'),
+      ...moveThenDelete,
+      payload: { label, token: primitives.json({ schema: codec }) },
+      guard: Effect.fn(function* ({ db, kind, payload }) {
+        observations.push({
+          kind,
+          payload,
+          ...calls,
+          entry: yield* db.findFirst(entryV1),
+          folder: yield* db.findFirst(folderV1, {
+            where: { id: oldFolder.id },
+          }),
+        });
+      }),
+      program: Effect.fn(function* ({ operations }) {
+        yield* operations.move(move);
+        yield* operations.remove({ resourceId: originalEntry.id });
+      }),
+    });
     const sessionDefinition = makeAggregateSessionDefinition<ISystem>()({
       ...entriesSession,
       contracts: { moveThenDelete: contract },
@@ -793,10 +797,11 @@ describe('Aggregate Session staging', () => {
     { reason: 'absent', contract: undefined },
     {
       reason: 'substituted',
-      contract: makeAggregateContractRelease(
-        defineAggregateContract('moveThenDelete'),
-        { version: 1, payload: {} },
-      ),
+      contract: makeContract({
+        definition: defineAggregateContract('moveThenDelete'),
+        version: 1,
+        payload: {},
+      }),
     },
   ])('refuses the $reason contract before evaluation', ({ contract }) =>
     Effect.gen(function* () {
@@ -1008,31 +1013,29 @@ describe('Service Session staging', () => {
   const open = Effect.gen(function* () {
     const db = yield* openReplica(models, serviceSessionRepoDbConfig.tables);
     const observations: unknown[] = [];
-    const contract = makeServiceContractRelease(
-      defineServiceContract('moveThenDelete'),
-      {
-        ...moveThenDelete,
-        payload: { label },
-        guard: Effect.fn(function* ({ db, kind, payload }) {
-          observations.push({
-            kind,
-            payload,
-            entry: yield* db.findFirst(entryV1),
-            folder: yield* db.findFirst(folderV1, {
-              where: { id: oldFolder.id },
-            }),
-          });
-        }),
-        program: Effect.fn(function* ({ db, operations }) {
-          const destination = yield* db.findFirst(folderV1, {
-            where: { id: newFolder.id },
-          });
-          if (!destination) return;
-          yield* operations.move(move);
-          yield* operations.remove({ resourceId: originalEntry.id });
-        }),
-      },
-    );
+    const contract = makeContract({
+      definition: defineServiceContract('moveThenDelete'),
+      ...moveThenDelete,
+      payload: { label },
+      guard: Effect.fn(function* ({ db, kind, payload }) {
+        observations.push({
+          kind,
+          payload,
+          entry: yield* db.findFirst(entryV1),
+          folder: yield* db.findFirst(folderV1, {
+            where: { id: oldFolder.id },
+          }),
+        });
+      }),
+      program: Effect.fn(function* ({ db, operations }) {
+        const destination = yield* db.findFirst(folderV1, {
+          where: { id: newFolder.id },
+        });
+        if (!destination) return;
+        yield* operations.move(move);
+        yield* operations.remove({ resourceId: originalEntry.id });
+      }),
+    });
     const definition = makeServiceSessionDefinition({
       ...service,
       models,
@@ -1083,19 +1086,17 @@ describe('Service Session staging', () => {
     'installs the winning label and keeps a conflicting rename pending',
     () =>
       Effect.gen(function* () {
-        const rename = makeServiceContractRelease(
-          defineServiceContract('rename'),
-          {
-            version: 1,
-            payload: { label: primitives.text() },
-            operations: { rename: folderV1.operations.update },
-            program: ({ payload, operations }) =>
-              operations.rename({
-                resourceId: oldFolder.id,
-                attributes: payload,
-              }),
-          },
-        );
+        const rename = makeContract({
+          definition: defineServiceContract('rename'),
+          version: 1,
+          payload: { label: primitives.text() },
+          operations: { rename: folderV1.operations.update },
+          program: ({ payload, operations }) =>
+            operations.rename({
+              resourceId: oldFolder.id,
+              attributes: payload,
+            }),
+        });
         const definition = makeServiceSessionDefinition({
           ...service,
           models,
@@ -1146,27 +1147,25 @@ describe('Service Session staging', () => {
     () =>
       Effect.gen(function* () {
         // 1 — The command uses the original destination even when it later disappears.
-        const relocate = makeServiceContractRelease(
-          defineServiceContract('relocate'),
-          {
-            version: 1,
-            payload: {},
-            models: { folder: { model: folderV1, fields: ['label'] } },
-            operations: {
-              move: entryV1.operations.move,
-              remove: folderV1.operations.delete,
-            },
-            program: Effect.fn(function* ({ db, operations }) {
-              const destination = yield* db.findFirst(folderV1, {
-                where: { id: 'fld_new' },
-              });
-              if (destination?.label === 'Consolidated') {
-                yield* operations.remove({ resourceId: 'fld_old' });
-              }
-              yield* operations.move(move);
-            }),
+        const relocate = makeContract({
+          definition: defineServiceContract('relocate'),
+          version: 1,
+          payload: {},
+          models: { folder: { model: folderV1, fields: ['label'] } },
+          operations: {
+            move: entryV1.operations.move,
+            remove: folderV1.operations.delete,
           },
-        );
+          program: Effect.fn(function* ({ db, operations }) {
+            const destination = yield* db.findFirst(folderV1, {
+              where: { id: 'fld_new' },
+            });
+            if (destination?.label === 'Consolidated') {
+              yield* operations.remove({ resourceId: 'fld_old' });
+            }
+            yield* operations.move(move);
+          }),
+        });
         const definition = makeServiceSessionDefinition({
           ...service,
           models,
@@ -1707,15 +1706,13 @@ class StagingGreeting extends Context.Service<StagingGreeting, string>()(
   'StagingGreeting',
 ) {}
 
-const readGreeting = makeAggregateContractRelease(
-  defineAggregateContract('readGreeting'),
-  {
-    version: 1,
-    payload: {},
-    result: Schema.String,
-    program: () => StagingGreeting,
-  },
-);
+const readGreeting = makeContract({
+  definition: defineAggregateContract('readGreeting'),
+  version: 1,
+  payload: {},
+  result: Schema.String,
+  program: () => StagingGreeting,
+});
 const greetingSessionDefinition = makeAggregateSessionDefinition<ISystem>()({
   systemName: 'test',
   aggregateName: 'user',
@@ -1783,13 +1780,15 @@ describe('Fresh harness commands', () => {
     Effect.gen(function* () {
       let acquisitions = 0;
       const service = defineService({ name: 'greeting' });
-      const greet = makeServiceContractRelease(defineServiceContract('greet'), {
+      const greet = makeContract({
+        definition: defineServiceContract('greet'),
         version: 1,
         payload: {},
         result: Schema.String,
         program: () => StagingGreeting,
       });
-      const first = makeServiceRelease(service, {
+      const first = makeService({
+        definition: service,
         version: 1,
         models: {},
         system: { greet },
@@ -1801,7 +1800,7 @@ describe('Fresh harness commands', () => {
           }),
         ),
       });
-      const second = makeServiceRelease(service, {
+      const second = upgradeService({
         version: 2,
         rebuildFrom: first,
         models: {},
@@ -1851,19 +1850,17 @@ describe('Fresh harness commands', () => {
       }),
       token: primitives.json({ schema: codec }),
     };
-    const aggregateCommand = makeAggregateContractRelease(
-      defineAggregateContract('create'),
-      {
-        version: 1,
-        payload,
-        guard: Effect.fn(function* ({ kind, payload }) {
-          observed.push([kind, payload, { ...calls }]);
-        }),
-        program: Effect.fn(function* ({ kind, payload }) {
-          observed.push([kind, payload]);
-        }),
-      },
-    );
+    const aggregateCommand = makeContract({
+      definition: defineAggregateContract('create'),
+      version: 1,
+      payload,
+      guard: Effect.fn(function* ({ kind, payload }) {
+        observed.push([kind, payload, { ...calls }]);
+      }),
+      program: Effect.fn(function* ({ kind, payload }) {
+        observed.push([kind, payload]);
+      }),
+    });
     const extension = makeAggregateContractExtension(aggregateCommand, {
       models: {},
       operations: {},
@@ -1871,37 +1868,31 @@ describe('Fresh harness commands', () => {
         observed.push([commandId, kind, payload]);
       }),
     });
-    const aggregate = makeAggregateRelease(
-      defineAggregate({ name: 'staging' }),
-      {
-        version: 1,
-        models: {},
-        actors: {},
-        system: { create: aggregateCommand },
-        extensions: { create: extension },
-      },
-    );
-    const serviceCommand = makeServiceContractRelease(
-      defineServiceContract('create'),
-      {
-        version: 1,
-        payload,
-        guard: Effect.fn(function* ({ kind, payload }) {
-          observed.push([kind, payload]);
-        }),
-        program: Effect.fn(function* ({ kind, payload }) {
-          observed.push([kind, payload]);
-        }),
-      },
-    );
-    const service = makeServiceRelease(
-      defineService({ name: 'staging-service' }),
-      {
-        version: 1,
-        models: {},
-        system: { create: serviceCommand },
-      },
-    );
+    const aggregate = makeAggregate({
+      definition: defineAggregate({ name: 'staging' }),
+      version: 1,
+      models: {},
+      actors: {},
+      system: { create: aggregateCommand },
+      extensions: { create: extension },
+    });
+    const serviceCommand = makeContract({
+      definition: defineServiceContract('create'),
+      version: 1,
+      payload,
+      guard: Effect.fn(function* ({ kind, payload }) {
+        observed.push([kind, payload]);
+      }),
+      program: Effect.fn(function* ({ kind, payload }) {
+        observed.push([kind, payload]);
+      }),
+    });
+    const service = makeService({
+      definition: defineService({ name: 'staging-service' }),
+      version: 1,
+      models: {},
+      system: { create: serviceCommand },
+    });
     const system = makeSystem({
       name: 'staging',
       aggregates: { staging: { releases: { 1: aggregate } } },

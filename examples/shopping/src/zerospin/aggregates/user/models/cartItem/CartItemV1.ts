@@ -5,7 +5,8 @@ import { cart } from '../cart/cart';
 
 import { cartItem } from './cartItem';
 
-export const cartItemV1 = sdk.makeModelVersion(cartItem, {
+export const cartItemV1 = sdk.makeModel({
+  definition: cartItem,
   version: 1,
   attributes: {
     cartId: sdk.modelRef({

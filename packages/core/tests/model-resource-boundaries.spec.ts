@@ -5,6 +5,8 @@ import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSes
 import { makeMockServiceSession } from '@zerospin/browser/makeMockServiceSession';
 import { makeStandaloneAggregateSession } from '@zerospin/browser/makeStandaloneAggregateSession';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import {
   aggregateAgentScheduleDbConfig,
   serviceAgentScheduleDbConfig,
@@ -13,18 +15,15 @@ import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAge
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
 import { makeAgentViewMaterialization } from '@zerospin/core/agent/materializeAgentView';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { stageAggregateSessionCommand } from '@zerospin/core/aggregateSession/stageCommand/stageAggregateSessionCommand';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
 import { makeActorContractReadDb } from '@zerospin/core/contracts/make/makeActorContractReadDb';
-import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { scopeContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
@@ -46,11 +45,8 @@ import { makeGuard } from '@zerospin/core/guards/make/makeGuard';
 import { defineModel } from '@zerospin/core/models/defineModel';
 import { encodeRowAsResource } from '@zerospin/core/models/encodeRowAsResource';
 import { getGraph } from '@zerospin/core/models/getGraph';
-import { makeLimitedModelVersion } from '@zerospin/core/models/make/makeLimitedModelVersion';
-import {
-  makeModelVersion,
-  upgradeModelVersion,
-} from '@zerospin/core/models/make/makeModelVersion';
+import { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
+import { makeModel, upgradeModel } from '@zerospin/core/models/make/makeModel';
 import {
   captureProjectionSource,
   captureSelections,
@@ -66,9 +62,11 @@ import { readSelectedResources } from '@zerospin/core/models/reads/readSelectedR
 import { applySelectedResourcesTx } from '@zerospin/core/Node/applySelectedResourcesTx';
 import { makeResourceFromEncodedRow } from '@zerospin/core/Node/resourceEnvelope';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
-import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
-import { updateServiceActorRelease } from '@zerospin/core/serviceActor/updateServiceActorRelease';
+import {
+  makeService,
+  upgradeService,
+} from '@zerospin/core/service/make/makeService';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeAggregateSessionDefinition } from '@zerospin/core/sessionDefinition/makeAggregateSessionDefinition';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
@@ -91,7 +89,8 @@ import { allowOnlyLocalSqliteWasm } from '../../../tests/support/allowOnlyLocalS
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
 const folder = defineModel({ name: 'folder', abbreviation: 'fld' });
-const folderV1 = makeModelVersion(folder, {
+const folderV1 = makeModel({
+  definition: folder,
   version: 1,
   attributes: { label: primitives.text() },
   indexes: [],
@@ -108,7 +107,8 @@ const detailsSchema = () =>
     labels: Schema.Array(Schema.String),
     enabled: Schema.Boolean,
   });
-const entryV1 = makeModelVersion(entryModel, {
+const entryV1 = makeModel({
+  definition: entryModel,
   version: 1,
   attributes: {
     folderId: modelRef(referencesFolder),
@@ -141,22 +141,21 @@ describe('Persisted model references', () => {
   // Shopping owns Cart locally and stores a Product ID from Marketplace.
   const cart = defineModel({ name: 'cart', abbreviation: 'crt' });
   const product = defineModel({ name: 'product', abbreviation: 'prd' });
-  const cartV1 = makeModelVersion(cart, {
+  const cartV1 = makeModel({
+    definition: cart,
     version: 1,
     attributes: {},
     indexes: [],
   });
-  const cartItemV1 = makeModelVersion(
-    defineModel({ name: 'cartItem', abbreviation: 'cit' }),
-    {
-      version: 1,
-      attributes: {
-        cartId: modelRef({ model: cart, relation: 'cart', inverse: 'items' }),
-        productId: modelId({ model: product }),
-      },
-      indexes: [],
+  const cartItemV1 = makeModel({
+    definition: defineModel({ name: 'cartItem', abbreviation: 'cit' }),
+    version: 1,
+    attributes: {
+      cartId: modelRef({ model: cart, relation: 'cart', inverse: 'items' }),
+      productId: modelId({ model: product }),
     },
-  );
+    indexes: [],
+  });
   const shoppingModels = { cart: cartV1, cartItem: cartItemV1 };
   const standalone = {
     systemName: 'standalone',
@@ -174,7 +173,8 @@ describe('Persisted model references', () => {
     {
       family: 'Aggregate',
       declare: () =>
-        makeAggregateRelease(user, {
+        makeAggregate({
+          definition: user,
           version: 1,
           actors: {},
           // @ts-expect-error An Aggregate must declare Cart.
@@ -184,7 +184,8 @@ describe('Persisted model references', () => {
     {
       family: 'Service',
       declare: () =>
-        makeServiceRelease(store, {
+        makeService({
+          definition: store,
           version: 1,
           // @ts-expect-error A Service must declare Cart.
           models: incomplete,
@@ -230,7 +231,8 @@ describe('Persisted model references', () => {
   });
 
   it('checks references against the portable release even when the registry has Cart', () => {
-    const release = makeServiceRelease(store, {
+    const release = makeService({
+      definition: store,
       version: 1,
       models: shoppingModels,
     });
@@ -291,10 +293,10 @@ describe('Persisted model references', () => {
       });
     }),
   } as const;
-  const editCart = makeAggregateContractRelease(
-    defineAggregateContract('editCart'),
-    edit,
-  );
+  const editCart = makeContract({
+    definition: defineAggregateContract('editCart'),
+    ...edit,
+  });
   const shop = makeQueryDbVersion({ models: shoppingModels });
   const aggregate = {
     aggregateName: 'user',
@@ -328,18 +330,20 @@ describe('Persisted model references', () => {
     ({ address, action }) =>
       Effect.gen(function* () {
         const release = { version: 1, models: shoppingModels } as const;
-        const userV1 = makeAggregateRelease(user, {
+        const userV1 = makeAggregate({
+          definition: user,
           ...release,
           actors: {},
           system: { editCart },
         });
-        const storeV1 = makeServiceRelease(store, {
+        const storeV1 = makeService({
+          definition: store,
           ...release,
           system: {
-            editCart: makeServiceContractRelease(
-              defineServiceContract('editCart'),
-              edit,
-            ),
+            editCart: makeContract({
+              definition: defineServiceContract('editCart'),
+              ...edit,
+            }),
           },
         });
         const system = makeSystem({
@@ -530,7 +534,7 @@ describe('Persisted model references', () => {
 
 describe('Service release declarations', () => {
   const contract = defineServiceContract('changeFolder');
-  const source = makeServiceContractRelease(contract, emptyContract);
+  const source = makeContract({ definition: contract, ...emptyContract });
   const changeFolder = makeServiceContractExtension(source, {
     models: {},
     operations: { create: folderV1.operations.create },
@@ -539,13 +543,14 @@ describe('Service release declarations', () => {
   it.each([
     {
       models: folderModels,
-      grant: makeServiceContractRelease(contract, emptyContract),
+      grant: makeContract({ definition: contract, ...emptyContract }),
       reason: 'exact source contract',
     },
     { models: {}, grant: source, reason: 'must belong to its owner release' },
   ])('checks the extension binding: $reason', ({ models, grant, reason }) => {
     expect(() =>
-      makeServiceRelease(files, {
+      makeService({
+        definition: files,
         version: 1,
         extensions: { changeFolder },
         models,
@@ -558,21 +563,20 @@ describe('Service release declarations', () => {
   const inventory = defineService({ name: 'inventory' });
   const book = defineServiceContract('Book');
   const destination = defineServiceContract('Hold');
-  const hold = makeServiceContractRelease(destination, emptyContract);
+  const hold = makeContract({ definition: destination, ...emptyContract });
   const branch = { contract: hold, payload: () => Effect.succeed({}) };
   const release = { version: 1, models: {} } as const;
   it('keeps the original release spec stable after composition', () => {
-    const originalBook = makeServiceContractRelease(book, emptyContract);
-    const original = makeServiceRelease(reservations, {
+    const originalBook = makeContract({ definition: book, ...emptyContract });
+    const original = makeService({
+      definition: reservations,
       version: 1,
       models: folderModels,
       system: { Book: originalBook },
     });
     const expected = makeReleaseSpec(original);
-    const successor = upgradeServiceContractRelease(originalBook, {
-      version: 2,
-    });
-    const upgraded = makeServiceRelease(reservations, {
+    const successor = upgradeContract({ from: originalBook, version: 2 });
+    const upgraded = upgradeService({
       version: 2,
       rebuildFrom: original,
       models: folderModels,
@@ -606,21 +610,25 @@ describe('Service release declarations', () => {
     destination: { service: files, version: 1 },
     contract: hold,
   });
-  const Book = makeServiceContractRelease(book, {
+  const Book = makeContract({
+    definition: book,
     ...emptyContract,
     operations: { reserve, other },
   });
-  const sourceRelease = makeServiceRelease(reservations, {
+  const sourceRelease = makeService({
+    definition: reservations,
     ...release,
     system: { Book },
   });
 
   it('preserves operation keys even when portable destinations are identical', () => {
-    const swapped = makeServiceContractRelease(book, {
+    const swapped = makeContract({
+      definition: book,
       ...emptyContract,
       operations: { reserve: other, other: reserve },
     });
-    const second = makeServiceRelease(reservations, {
+    const second = makeService({
+      definition: reservations,
       ...release,
       system: { Book: swapped },
     });
@@ -642,7 +650,7 @@ describe('Service release declarations', () => {
     {
       field: 'contract',
       changed: {
-        contract: makeServiceContractRelease(destination, emptyContract),
+        contract: makeContract({ definition: destination, ...emptyContract }),
       },
     },
     { field: 'onSuccess', changed: { onSuccess: branch } },
@@ -661,11 +669,13 @@ describe('Service release declarations', () => {
     }),
   );
   it('requires the destination System grant at composition', () => {
-    const ungranted = makeServiceRelease(inventory, {
+    const ungranted = makeService({
+      definition: inventory,
       ...release,
       contracts: { Hold: hold },
     });
-    const granted = makeServiceRelease(files, {
+    const granted = makeService({
+      definition: files,
       ...release,
       system: { Hold: hold },
     });
@@ -753,24 +763,21 @@ const swap = [
 ];
 
 describe('Scheduled Agent commands', () => {
-  const expire = makeServiceAgentContractRelease(
-    defineServiceContract('expire'),
-    {
-      version: 1,
-      resource: entryModel,
-      program: () => Effect.void,
-    },
-  );
-  const notify = makeServiceAgentContractRelease(
-    defineServiceContract('notify'),
-    {
-      version: 1,
-      resource: entryModel,
-      program: () => Effect.void,
-    },
-  );
+  const expire = makeContract({
+    definition: defineServiceContract('expire'),
+    version: 1,
+    resource: entryModel,
+    program: () => Effect.void,
+  });
+  const notify = makeContract({
+    definition: defineServiceContract('notify'),
+    version: 1,
+    resource: entryModel,
+    program: () => Effect.void,
+  });
   const reservation = defineModel({ name: 'reservation', abbreviation: 'res' });
-  const reservationV1 = makeModelVersion(reservation, {
+  const reservationV1 = makeModel({
+    definition: reservation,
     version: 1,
     attributes: {
       status: primitives.text(),
@@ -786,22 +793,18 @@ describe('Scheduled Agent commands', () => {
     },
     indexes: [],
   });
-  const release = makeServiceAgentContractRelease(
-    defineServiceContract('release'),
-    {
-      version: 1,
-      resource: reservation,
-      program: () => Effect.void,
-    },
-  );
-  const remind = makeServiceAgentContractRelease(
-    defineServiceContract('remind'),
-    {
-      version: 1,
-      resource: reservation,
-      program: () => Effect.void,
-    },
-  );
+  const release = makeContract({
+    definition: defineServiceContract('release'),
+    version: 1,
+    resource: reservation,
+    program: () => Effect.void,
+  });
+  const remind = makeContract({
+    definition: defineServiceContract('remind'),
+    version: 1,
+    resource: reservation,
+    program: () => Effect.void,
+  });
   const reserved = {
     id: 'res_one',
     modelName: 'reservation',
@@ -1287,13 +1290,11 @@ describe('Scheduled Agent commands', () => {
           agentVersion: 3,
           commandSchedules: {
             expire: {
-              contract: makeAggregateAgentContractRelease(
-                defineAggregateContract('expire'),
-                {
-                  version: 1,
-                  resource: entryModel,
-                },
-              ),
+              contract: makeContract({
+                definition: defineAggregateContract('expire'),
+                version: 1,
+                resource: entryModel,
+              }),
               model: entryV1,
               fields: ['folderId', 'details', 'updatedAt'],
               dueAt: ({ row }) => {
@@ -1432,51 +1433,46 @@ describe('Scheduled Agent commands', () => {
       Effect.gen(function* () {
         const evaluated: unknown[] = [];
         let available = true;
-        const remind = makeServiceAgentContractRelease(
-          defineServiceContract('remind'),
-          {
-            version: 1,
-            resource: folder,
-            models: { folder: { model: folderV1, fields: ['label'] } },
-            operations: { update: folderV1.operations.update },
-            program: Effect.fn(function* ({ payload, db, operations }) {
-              if (!available) throw new Error('temporarily unavailable');
-              evaluated.push(payload);
-              const row = yield* db.findFirst(folderV1, {
-                where: { id: { eq: payload.resourceId } },
+        const remind = makeContract({
+          definition: defineServiceContract('remind'),
+          version: 1,
+          resource: folder,
+          models: { folder: { model: folderV1, fields: ['label'] } },
+          operations: { update: folderV1.operations.update },
+          program: Effect.fn(function* ({ payload, db, operations }) {
+            if (!available) throw new Error('temporarily unavailable');
+            evaluated.push(payload);
+            const row = yield* db.findFirst(folderV1, {
+              where: { id: { eq: payload.resourceId } },
+            });
+            if (row?.label === 'due' && payload.dueAt === 20) {
+              yield* operations.update({
+                resourceId: row.id,
+                attributes: { label: 'sent' },
               });
-              if (row?.label === 'due' && payload.dueAt === 20) {
-                yield* operations.update({
-                  resourceId: row.id,
-                  attributes: { label: 'sent' },
-                });
-              }
+            }
+          }),
+        });
+        const create = makeContract({
+          definition: defineServiceContract('create'),
+          ...emptyContract,
+          operations: { create: folderV1.operations.create },
+          program: ({ operations }) =>
+            operations.create({
+              resourceId: 'fld_one',
+              attributes: { label: 'due' },
             }),
-          },
-        );
-        const create = makeServiceContractRelease(
-          defineServiceContract('create'),
-          {
-            ...emptyContract,
-            operations: { create: folderV1.operations.create },
-            program: ({ operations }) =>
-              operations.create({
-                resourceId: 'fld_one',
-                attributes: { label: 'due' },
-              }),
-          },
-        );
-        const setReminder = makeServiceContractRelease(
-          defineServiceContract('setReminder'),
-          {
-            version: 1,
-            payload: { label: primitives.text() },
-            operations: { update: folderV1.operations.update },
-            program: ({ payload, operations }) =>
-              operations.update({ resourceId: 'fld_one', attributes: payload }),
-          },
-        );
-        const owner = makeServiceRelease(files, {
+        });
+        const setReminder = makeContract({
+          definition: defineServiceContract('setReminder'),
+          version: 1,
+          payload: { label: primitives.text() },
+          operations: { update: folderV1.operations.update },
+          program: ({ payload, operations }) =>
+            operations.update({ resourceId: 'fld_one', attributes: payload }),
+        });
+        const owner = makeService({
+          definition: files,
           version: 1,
           models: folderModels,
           system: { create, setReminder },
@@ -1586,41 +1582,37 @@ describe('Scheduled Agent commands', () => {
 
   function confirmationScenario(onSecond?: () => void) {
     const ownerExecutions: string[] = [];
-    const writeFolder = makeServiceContractRelease(
-      defineServiceContract('writeFolder'),
-      {
-        version: 1,
-        payload: { label: primitives.text() },
-        result: Schema.String,
-        operations: {
-          create: folderV1.operations.create,
-          update: folderV1.operations.update,
-        },
-        program: ({ payload, operations }) =>
-          Effect.gen(function* () {
-            ownerExecutions.push(payload.label);
-            const values = {
-              resourceId: folderRow.id,
-              attributes: { label: payload.label },
-            };
-            if (payload.label === 'first') yield* operations.create(values);
-            else yield* operations.update(values);
-            return payload.label;
-          }),
+    const writeFolder = makeContract({
+      definition: defineServiceContract('writeFolder'),
+      version: 1,
+      payload: { label: primitives.text() },
+      result: Schema.String,
+      operations: {
+        create: folderV1.operations.create,
+        update: folderV1.operations.update,
       },
-    );
+      program: ({ payload, operations }) =>
+        Effect.gen(function* () {
+          ownerExecutions.push(payload.label);
+          const values = {
+            resourceId: folderRow.id,
+            attributes: { label: payload.label },
+          };
+          if (payload.label === 'first') yield* operations.create(values);
+          else yield* operations.update(values);
+          return payload.label;
+        }),
+    });
     const evaluated: unknown[] = [];
-    const record = makeServiceAgentContractRelease(
-      defineServiceContract('record'),
-      {
-        version: 1,
-        resource: folder,
-        program: ({ payload }) =>
-          Effect.sync(() => {
-            evaluated.push(payload);
-          }),
-      },
-    );
+    const record = makeContract({
+      definition: defineServiceContract('record'),
+      version: 1,
+      resource: folder,
+      program: ({ payload }) =>
+        Effect.sync(() => {
+          evaluated.push(payload);
+        }),
+    });
     const firstAttempts: string[] = [];
     const secondAttempts: string[] = [];
     const watch = <NAME extends string>(name: NAME, observed: string[]) =>
@@ -1647,7 +1639,8 @@ describe('Scheduled Agent commands', () => {
           },
         },
       });
-    const owner = makeServiceRelease(files, {
+    const owner = makeService({
+      definition: files,
       version: 1,
       models: folderModels,
       contracts: { record },
@@ -1804,10 +1797,12 @@ describe('Scheduled Agent commands', () => {
     'keeps a visible child ID when its folder is filtered out or unexposed',
     () =>
       Effect.gen(function* () {
-        const child = makeModelVersion(
-          defineModel({ name: 'child', abbreviation: 'fld' }),
-          { version: 1, attributes: { folderId }, indexes: [] },
-        );
+        const child = makeModel({
+          definition: defineModel({ name: 'child', abbreviation: 'fld' }),
+          version: 1,
+          attributes: { folderId },
+          indexes: [],
+        });
         const models = { ...folderModels, child };
         const { db } = yield* openTestDb(models);
         db.insert(folderV1.drizzleSchema)
@@ -1865,10 +1860,12 @@ describe('Scheduled Agent commands', () => {
 describe('Actor selections', () => {
   const db = graphDb;
   it('requires the exact registered model even with matching name and version', () => {
-    const copy = makeModelVersion(
-      { name: 'folder', abbreviation: 'fld' },
-      { version: 1, attributes: folderV1.attributes, indexes: [] },
-    );
+    const copy = makeModel({
+      definition: { name: 'folder', abbreviation: 'fld' },
+      version: 1,
+      attributes: folderV1.attributes,
+      indexes: [],
+    });
     expect(() => folderDb.findMany(copy)).toThrow(
       'exact declared model for folder',
     );
@@ -1907,23 +1904,19 @@ describe('Actor selections', () => {
 });
 
 describe('Agent command schedules', () => {
-  const archive = makeServiceAgentContractRelease(
-    defineServiceContract('archive'),
-    {
-      version: 1,
-      resource: entryModel,
-      models: { folder: { model: folderV1, fields: ['label'] } },
-      operations: { rename: folderV1.operations.update },
-      program: () => Effect.void,
-    },
-  );
-  const remove = makeAggregateAgentContractRelease(
-    defineAggregateContract('remove'),
-    {
-      version: 1,
-      resource: folder,
-    },
-  );
+  const archive = makeContract({
+    definition: defineServiceContract('archive'),
+    version: 1,
+    resource: entryModel,
+    models: { folder: { model: folderV1, fields: ['label'] } },
+    operations: { rename: folderV1.operations.update },
+    program: () => Effect.void,
+  });
+  const remove = makeContract({
+    definition: defineAggregateContract('remove'),
+    version: 1,
+    resource: folder,
+  });
   const aggregate = {
     aggregateName: 'account',
     aggregateVersion: 1,
@@ -1936,10 +1929,10 @@ describe('Agent command schedules', () => {
     fields: ['label'],
     dueAt: () => null,
   } as const;
-  const ordinary = makeAggregateContractRelease(
-    defineAggregateContract('remove'),
-    emptyContract,
-  );
+  const ordinary = makeContract({
+    definition: defineAggregateContract('remove'),
+    ...emptyContract,
+  });
   it.each([
     {
       reason: 'empty schedules',
@@ -1992,7 +1985,8 @@ describe('Agent command schedules', () => {
         contract: remove,
       }),
     ).toThrow('Command operations require a claims-free ordinary contract');
-    const release = makeAggregateRelease(account, {
+    const release = makeAggregate({
+      definition: account,
       version: 1,
       actors: {},
       models: folderModels,
@@ -2007,19 +2001,24 @@ describe('Agent command schedules', () => {
     ).toThrow('System grant contract remove must be claims-free ordinary');
   });
   it('requires the actual registered declarations even at matching versions', () => {
-    const copy = makeModelVersion(folder, {
+    const copy = makeModel({
+      definition: folder,
       version: 1,
       attributes: folderV1.attributes,
       indexes: [],
     });
-    const other = makeAggregateAgentContractRelease(
-      defineAggregateContract('remove'),
-      { version: 1, resource: folder },
-    );
-    const owner = makeAggregateRelease(
-      { name: 'account' },
-      { version: 1, actors: {}, models: folderModels, contracts: { remove } },
-    );
+    const other = makeContract({
+      definition: defineAggregateContract('remove'),
+      version: 1,
+      resource: folder,
+    });
+    const owner = makeAggregate({
+      definition: { name: 'account' },
+      version: 1,
+      actors: {},
+      models: folderModels,
+      contracts: { remove },
+    });
     for (const [change, reason] of [
       [{ model: copy }, 'model'],
       [{ contract: other }, 'contract'],
@@ -2084,7 +2083,8 @@ describe('Agent command schedules', () => {
     ).toThrow('must return an integer timestamp or null');
   });
   it('derives portable grants independently of owner reads and writes', () => {
-    const owner = makeServiceRelease(files, {
+    const owner = makeService({
+      definition: files,
       version: 1,
       models,
       contracts: { archive },
@@ -2151,7 +2151,7 @@ describe('Actor SQL selections', () => {
     }),
   );
   it('rejects a noncanonical model in RAW SQL', () => {
-    const other = upgradeModelVersion(folderV1, { version: 2, attributes: {} });
+    const other = upgradeModel({ from: folderV1, version: 2, attributes: {} });
     const folder = db.findMany(folderV1, {
       where: { RAW: () => sql`exists (select 1 from ${other.drizzleSchema})` },
     });
@@ -2184,7 +2184,8 @@ describe('Actor SQL selections', () => {
   });
 
   it('keeps outer and nested aliases distinct', () => {
-    const tree = upgradeModelVersion(folderV1, {
+    const tree = upgradeModel({
+      from: folderV1,
       version: 2,
       attributes: {
         parentId: modelRef({
@@ -2330,21 +2331,19 @@ describe('Actor SQL selections', () => {
       authenticate: () => Effect.succeed(claims),
     };
     const release = (name: string) =>
-      makeServiceActorRelease(
-        { name: 'reader' },
-        {
-          version: 1,
-          db,
-          exposedModels: db.models,
-          authentication,
-          authorize: () => Effect.void,
-          selections: {
-            folder: db.findMany(folderV1, {
-              where: { id: { eq: sql.placeholder(name) } },
-            }),
-          },
+      makeActor({
+        definition: defineServiceActor({ name: 'reader' }),
+        version: 1,
+        db,
+        models: db.models,
+        authentication,
+        authorize: () => Effect.void,
+        selections: {
+          folder: db.findMany(folderV1, {
+            where: { id: { eq: sql.placeholder(name) } },
+          }),
         },
-      );
+      });
     const actor = release('userId');
     expect(Schema.is(actor.claimsSchema)(claims)).toBe(true);
     expect(Schema.is(actor.claimsSchema)({ department: 'books' })).toBe(false);
@@ -2356,12 +2355,14 @@ describe('Actor SQL selections', () => {
       authenticate: () => Effect.succeed({ userId: 'reader' }),
     };
     expect(() =>
-      updateServiceActorRelease(actor, {
+      upgradeActor({
+        from: actor,
         version: 2,
         authentication: authenticationWithoutDepartment,
       }),
     ).toThrow('Inherited Actor policy requires its original claim department');
-    const extended = updateServiceActorRelease(actor, {
+    const extended = upgradeActor({
+      from: actor,
       version: 2,
       authentication: {
         ...authentication,
@@ -2394,14 +2395,16 @@ describe('Contract read projections', () => {
     projectedModels: new Set(['entry', 'folder']),
     projection: fields.entry,
   };
-  const compatible = upgradeModelVersion(entryV1, {
+  const compatible = upgradeModel({
+    from: entryV1,
     version: 2,
     attributes: {
       slug: primitives.text({ defaultValue: 'new' }),
       extra: primitives.text(),
     },
   });
-  const unique = upgradeModelVersion(entryV1, {
+  const unique = upgradeModel({
+    from: entryV1,
     version: 3,
     attributes: {
       folderId: modelRef({ ...referencesFolder, unique: true }),
@@ -2431,28 +2434,27 @@ describe('Contract read projections', () => {
     Effect.gen(function* () {
       const { db } = yield* openGraph();
 
-      const limited = makeLimitedModelVersion(entryModel, {
+      const limited = makeLimitedModel({
+        definition: entryModel,
         version: 1,
         attributes: { folderId, slug },
         indexes: [],
       });
       const eq = sql.placeholder('userId');
-      const actor = makeServiceActorRelease(
-        { name: 'reader' },
-        {
-          version: 1,
-          db: graphDb,
-          exposedModels: { ...folderModels, entry: limited },
-          authentication: {
-            credentialsSchema: Schema.String,
-            authenticate: () => Effect.succeed({ userId: folderRow.id }),
-          },
-          selections: {
-            folder: graphDb.findMany(folderV1, { where: { id: { eq } } }),
-            entry: graphDb.findMany(entryV1, { where: { folderId: { eq } } }),
-          },
+      const actor = makeActor({
+        definition: defineServiceActor({ name: 'reader' }),
+        version: 1,
+        db: graphDb,
+        models: { ...folderModels, entry: limited },
+        authentication: {
+          credentialsSchema: Schema.String,
+          authenticate: () => Effect.succeed({ userId: folderRow.id }),
         },
-      );
+        selections: {
+          folder: graphDb.findMany(folderV1, { where: { id: { eq } } }),
+          entry: graphDb.findMany(entryV1, { where: { folderId: { eq } } }),
+        },
+      });
       expect(
         Reflect.set(entry.table.shape, 'note', entryV1.table.shape.note),
       ).toBe(false);
@@ -2551,11 +2553,13 @@ describe('Contract read projections', () => {
       });
     }),
   );
-  const nullable = upgradeModelVersion(entryV1, {
+  const nullable = upgradeModel({
+    from: entryV1,
     version: 4,
     attributes: { slug: primitives.text({ nullable: true }) },
   });
-  const otherCodec = upgradeModelVersion(entryV1, {
+  const otherCodec = upgradeModel({
+    from: entryV1,
     version: 5,
     attributes: {
       details: primitives.json({ schema: detailsSchema() }),
@@ -2590,11 +2594,13 @@ describe('Contract read projections', () => {
   it.effect('preserves inverse cardinality in specs and rows', () =>
     Effect.gen(function* () {
       const contract = defineServiceContract('readEntries');
-      const many = makeServiceContractRelease(contract, {
+      const many = makeContract({
+        definition: contract,
         ...emptyContract,
         models: fields,
       });
-      const one = makeServiceContractRelease(contract, {
+      const one = makeContract({
+        definition: contract,
         ...emptyContract,
         models: { ...fields, entry: single },
       });
@@ -2627,15 +2633,17 @@ describe('Contract read projections', () => {
     }),
   );
   it('keeps captured requirements across source mutation and upgrade', () => {
-    const model = makeModelVersion(folder, {
+    const model = makeModel({
+      definition: folder,
       version: 1,
       attributes: { label: primitives.text() },
       indexes: [],
     });
-    const original = makeServiceContractRelease(
-      defineServiceContract('readFolder'),
-      { ...emptyContract, models: { folder: { model, fields: ['label'] } } },
-    );
+    const original = makeContract({
+      definition: defineServiceContract('readFolder'),
+      ...emptyContract,
+      models: { folder: { model, fields: ['label'] } },
+    });
     const expected = makeContractSpec(original).models;
     Reflect.set(model.table.shape.label, 'nullable', true);
     expect(() =>
@@ -2645,7 +2653,7 @@ describe('Contract read projections', () => {
         model,
       }),
     ).toThrow('Contract read field folder.label is incompatible');
-    const upgraded = upgradeServiceContractRelease(original, { version: 2 });
+    const upgraded = upgradeContract({ from: original, version: 2 });
     expect(makeContractSpec(original).models).toEqual(expected);
     expect(makeContractSpec(upgraded).models).toEqual(expected);
   });
@@ -2922,7 +2930,8 @@ describe('Contract and portable queries', () => {
     Effect.gen(function* () {
       const { db } = yield* openGraph();
       const { details, note } = entryV1.attributes;
-      const entry = makeModelVersion(entryModel, {
+      const entry = makeModel({
+        definition: entryModel,
         version: 1,
         attributes: { details, note, slug, folderId },
         indexes: entryV1.indexes,
@@ -2979,7 +2988,8 @@ describe('Contract and portable queries', () => {
   it.effect('returns only the declared columns on the limited owner', () =>
     Effect.gen(function* () {
       const { db } = yield* openGraph();
-      const limited = makeLimitedModelVersion(entryModel, {
+      const limited = makeLimitedModel({
+        definition: entryModel,
         version: 1,
         attributes: { slug },
         indexes: [],

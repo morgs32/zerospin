@@ -1,15 +1,10 @@
-import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 
 import { operatorV1 } from '../declarations/serviceActors/operatorV1.ts';
-
-export const operatorV2 = makeServiceActorRelease(
-  { name: 'operator' },
-  {
-    version: 2,
-    db: operatorV1.db,
-    authentication: operatorV1.authentication,
-    exposedModels: {},
-    selections: {},
-    contracts: {},
-  },
-);
+export const operatorV2 = upgradeActor({
+  from: operatorV1,
+  version: 2,
+  models: { reservation: null },
+  selections: { reservation: null },
+  contracts: { performReservationWork: null, createReservation: null },
+});

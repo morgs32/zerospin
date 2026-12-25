@@ -22,6 +22,7 @@ import * as Struct from 'effect/Struct';
 import { mapValues } from 'es-toolkit';
 
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
+import { patchRecord } from '../../declaration/patchRecord.ts';
 import { VersionSchema } from '../../declaration/VersionSchema.ts';
 import { isIdentityField } from '../../identity/makeIdentity.ts';
 import { Model, ModelIdentitySchema } from '../../models/defineModel.ts';
@@ -201,6 +202,7 @@ const OperationsSchema = Schema.Record(
   Schema.String,
   Schema.declare(isOperationDefinition),
 );
+const emptyCallback = () => Effect.void;
 const contractCallbacks = new WeakMap<
   object,
   {
@@ -433,8 +435,8 @@ function finishContractDefinition(
     ...(external === undefined ? {} : { external: { ...external } }),
   };
   const callbacks = {
-    guard: guard ?? (() => Effect.void),
-    program: program ?? (() => Effect.void),
+    guard: guard ?? emptyCallback,
+    program: program ?? emptyCallback,
   };
   const instance = aggregate
     ? new AggregateContractRelease()
@@ -492,6 +494,13 @@ export type IPatchedPayload<
 
 const UpgradeReleasePropsSchema = Schema.Struct({
   ...MakeReleasePropsSchema.fields,
+  operations: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.NullOr(Schema.declare(isOperationDefinition)),
+    ),
+  ),
+  failures: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   models: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.NullOr(ReadProjectionSchema)),
   ),
@@ -619,6 +628,35 @@ function upgradeContract(
   if (previousCallbacks === undefined) {
     throw new Error('Missing canonical contract callbacks');
   }
+  const operations = patchRecord(contract.operations, operationPatch);
+  const nextFailures = Schema.decodeUnknownSync(FailuresSchema)(
+    patchRecord<unknown>(contract.failures, failures),
+  );
+  // An authored callback may still read every input it was originally given.
+  // Refuse before recording the edge so the author can correct the upgrade.
+  const inheritedGuard =
+    guard === undefined && previousCallbacks.guard !== emptyCallback;
+  const inheritedProgram =
+    program === undefined && previousCallbacks.program !== emptyCallback;
+  if (inheritedProgram) {
+    for (const key of Object.keys(contract.operations)) {
+      if (!Object.hasOwn(operations, key)) {
+        throw new Error(
+          `Inherited program on ${contract.commandName} requires operation ${key}`,
+        );
+      }
+    }
+  }
+  if (inheritedGuard || inheritedProgram) {
+    const callback = inheritedGuard ? 'guard' : 'program';
+    for (const key of Object.keys(contract.failures)) {
+      if (!Object.hasOwn(nextFailures, key)) {
+        throw new Error(
+          `Inherited ${callback} on ${contract.commandName} requires failure ${key}`,
+        );
+      }
+    }
+  }
   const next = finishContractDefinition(
     isAggregateContract(contract)
       ? defineAggregateContract(contract.commandName)
@@ -632,8 +670,8 @@ function upgradeContract(
       payload: Schema.decodeUnknownSync(MakeReleasePropsSchema.fields.payload)(
         payload,
       ),
-      operations: { ...contract.operations, ...operationPatch },
-      failures: failures ?? contract.failures,
+      operations,
+      failures: nextFailures,
       guard: guard ?? previousCallbacks.guard,
       program: program ?? previousCallbacks.program,
     },
@@ -648,7 +686,7 @@ function upgradeContract(
 }
 
 /** Preserve inferred callbacks and lineage after strict canonical construction. */
-export function readConstructedContract<C>(value: unknown): C {
+function readConstructedContract<C>(value: unknown): C {
   return Schema.decodeUnknownSync(
     Schema.declare<C>((input): input is C => isContract(input)),
   )(value);

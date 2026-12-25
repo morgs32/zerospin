@@ -7,7 +7,7 @@ import {
   AuthoredNameSchema,
   makeAuthoredNameRegistry,
 } from '../../../../declaration/AuthoredNameSchema.ts';
-import { ServiceReleaseSchema } from '../../../../service/make/makeServiceRelease.ts';
+import { ServiceReleaseSchema } from '../../../../service/make/makeService.ts';
 import type { ISystem } from '../../../types.ts';
 
 export const SystemSchema = Schema.Struct({

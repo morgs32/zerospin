@@ -1,11 +1,11 @@
 import { describe, expect, it } from '@effect/vitest';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
-import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
@@ -31,35 +31,34 @@ import { receiptV1 } from './fixtures/receipts/receiptV1.ts';
 describe('makeIdentity', () => {
   const chat = makeIdentity({ userId: primitives.text() });
   const renamed = { chatUserId: chat.userId };
-  const send = makeAggregateContractRelease(defineAggregateContract('send'), {
+  const send = makeContract({
+    definition: defineAggregateContract('send'),
     version: 2,
     payload: { sender: chat.userId, body: primitives.text() },
     result: Schema.String,
     program: ({ payload }) => Effect.succeed(payload.sender),
   });
-  const member = makeAggregateActorRelease(
-    { name: 'member' },
-    {
-      version: 2,
-      authentication: {
-        identity: renamed,
-        credentialsSchema: Schema.String,
-        authenticate: ({ credentials }) =>
-          Effect.succeed({
-            identity: { chatUserId: credentials },
-            claims: {},
-          }),
-      },
-      authorize: ({ identity }) => {
-        assert<Equals<typeof identity.chatUserId, string>>();
-        return Effect.void;
-      },
-      db: makeQueryDbVersion({ models: {} }),
-      exposedModels: {},
-      selections: {},
-      contracts: { send },
+  const member = makeActor({
+    definition: defineAggregateActor({ name: 'member' }),
+    version: 2,
+    authentication: {
+      identity: renamed,
+      credentialsSchema: Schema.String,
+      authenticate: ({ credentials }) =>
+        Effect.succeed({
+          identity: { chatUserId: credentials },
+          claims: {},
+        }),
     },
-  );
+    authorize: ({ identity }) => {
+      assert<Equals<typeof identity.chatUserId, string>>();
+      return Effect.void;
+    },
+    db: makeQueryDbVersion({ models: {} }),
+    models: {},
+    selections: {},
+    contracts: { send },
+  });
 
   it('keeps references through spread and preserves model ID validation', () => {
     const model = { name: 'organization', abbreviation: 'org' } as const;
@@ -75,7 +74,7 @@ describe('makeIdentity', () => {
     >();
     expect(moderator.userId).toBe(chat.userId);
     expect(send.payload.sender).toBe(chat.userId);
-    const inherited = updateAggregateActorRelease(member, { version: 3 });
+    const inherited = upgradeActor({ from: member, version: 3 });
     expect(inherited.identityBindings?.send?.identityBindings).toEqual({
       sender: 'chatUserId',
     });
@@ -92,14 +91,12 @@ describe('makeIdentity', () => {
   });
 
   it('compiles a renamed source into both portable inventories and checks the grant version', () => {
-    const team = makeAggregateRelease(
-      { name: 'team' },
-      {
-        version: 2,
-        actors: { member },
-        system: { send },
-      },
-    );
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 2,
+      actors: { member },
+      system: { send },
+    });
     const system = makeSystem({
       name: 'chat',
       aggregates: { team: { releases: { 2: team } } },
@@ -140,7 +137,8 @@ describe('makeIdentity', () => {
   ])(
     'rejects an inherited grant with a $reason identity reference',
     ({ identity }) => {
-      const replaced = updateAggregateActorRelease(member, {
+      const replaced = upgradeActor({
+        from: member,
         version: 3,
         authentication: {
           identity,
@@ -149,10 +147,11 @@ describe('makeIdentity', () => {
         },
         authorize: () => Effect.void,
       });
-      const team = makeAggregateRelease(
-        { name: 'team' },
-        { version: 3, actors: { member: replaced } },
-      );
+      const team = makeAggregate({
+        definition: { name: 'team' },
+        version: 3,
+        actors: { member: replaced },
+      });
       expect(() =>
         makeSystem({
           name: 'chat',
@@ -163,24 +162,23 @@ describe('makeIdentity', () => {
   );
 
   it('keeps protected input off Actors without identities and Service contracts', () => {
-    const guest = makeAggregateActorRelease(
-      { name: 'guest' },
-      {
-        version: 1,
-        db: member.db,
-        selections: {},
-        exposedModels: {},
-        contracts: { send },
-        authentication: {
-          credentialsSchema: Schema.String,
-          authenticate: () => Effect.die('unused'),
-        },
+    const guest = makeActor({
+      definition: defineAggregateActor({ name: 'guest' }),
+      version: 1,
+      db: member.db,
+      selections: {},
+      models: {},
+      contracts: { send },
+      authentication: {
+        credentialsSchema: Schema.String,
+        authenticate: () => Effect.die('unused'),
       },
-    );
-    const team = makeAggregateRelease(
-      { name: 'team' },
-      { version: 2, actors: { guest } },
-    );
+    });
+    const team = makeAggregate({
+      definition: { name: 'team' },
+      version: 2,
+      actors: { guest },
+    });
     expect(() =>
       makeSystem({
         name: 'chat',
@@ -188,7 +186,8 @@ describe('makeIdentity', () => {
       }),
     ).toThrow('requires an authenticated identity');
     expect(() =>
-      makeServiceContractRelease(defineServiceContract('send'), {
+      makeContract({
+        definition: defineServiceContract('send'),
         version: 2,
         payload: { sender: chat.userId },
       }),
@@ -200,7 +199,7 @@ describe('makeIdentity', () => {
     const policy = {
       version: 1,
       db,
-      exposedModels: db.models,
+      models: db.models,
       contracts: {},
       selections: {
         receipt: db.findMany(receiptV1, {
@@ -214,27 +213,23 @@ describe('makeIdentity', () => {
       claimsSchema: Schema.Struct({ role: Schema.String }),
       authenticate: () => Effect.die('unused'),
     };
-    const actor = makeAggregateActorRelease(
-      { name: 'viewer' },
-      {
-        ...policy,
-        authentication,
-      },
-    );
+    const actor = makeActor({
+      definition: defineAggregateActor({ name: 'viewer' }),
+      ...policy,
+      authentication,
+    });
     expect(
       actor.capturedSelections.receipt.bind({ role: 'reviewer' }).params,
     ).toContain('reviewer');
     expect(() =>
-      makeAggregateActorRelease(
-        { name: 'other' },
-        {
-          ...policy,
-          authentication: {
-            ...authentication,
-            identity: makeIdentity({ ...chat, role: primitives.text() }),
-          },
+      makeActor({
+        definition: defineAggregateActor({ name: 'other' }),
+        ...policy,
+        authentication: {
+          ...authentication,
+          identity: makeIdentity({ ...chat, role: primitives.text() }),
         },
-      ),
+      }),
     ).toThrow('selection identity field role');
   });
 
@@ -242,10 +237,11 @@ describe('makeIdentity', () => {
     'passes the renamed sender into the harness without allowing overrides',
     () =>
       Effect.gen(function* () {
-        const team = makeAggregateRelease(
-          { name: 'team' },
-          { version: 2, actors: { member } },
-        );
+        const team = makeAggregate({
+          definition: { name: 'team' },
+          version: 2,
+          actors: { member },
+        });
         const system = makeSystem({
           name: 'chat',
           aggregates: { team: { releases: { 2: team } } },
@@ -299,43 +295,40 @@ describe('makeIdentity', () => {
     Effect.gen(function* () {
       const roles: string[] = [];
       const claimsSchema = Schema.Struct({ role: Schema.String });
-      const post = makeAggregateContractRelease(
-        defineAggregateContract('post'),
-        {
-          version: 1,
-          payload: { author: chat.userId },
-          claims: claimsSchema,
-          guard: ({ claims }) =>
-            Effect.sync(() => {
-              roles.push(claims.role);
+      const post = makeContract({
+        definition: defineAggregateContract('post'),
+        version: 1,
+        payload: { author: chat.userId },
+        claims: claimsSchema,
+        guard: ({ claims }) =>
+          Effect.sync(() => {
+            roles.push(claims.role);
+          }),
+        program: () => Effect.void,
+      });
+      const moderator = makeActor({
+        definition: defineAggregateActor({ name: 'moderator' }),
+        version: 1,
+        authentication: {
+          identity: chat,
+          credentialsSchema: Schema.String,
+          claimsSchema,
+          authenticate: ({ credentials }) =>
+            Effect.succeed({
+              identity: { userId: credentials },
+              claims: { role: 'editor' },
             }),
-          program: () => Effect.void,
         },
-      );
-      const moderator = makeAggregateActorRelease(
-        { name: 'moderator' },
-        {
-          version: 1,
-          authentication: {
-            identity: chat,
-            credentialsSchema: Schema.String,
-            claimsSchema,
-            authenticate: ({ credentials }) =>
-              Effect.succeed({
-                identity: { userId: credentials },
-                claims: { role: 'editor' },
-              }),
-          },
-          db: makeQueryDbVersion({ models: {} }),
-          exposedModels: {},
-          selections: {},
-          contracts: { post },
-        },
-      );
-      const board = makeAggregateRelease(
-        { name: 'board' },
-        { version: 1, actors: { moderator } },
-      );
+        db: makeQueryDbVersion({ models: {} }),
+        models: {},
+        selections: {},
+        contracts: { post },
+      });
+      const board = makeAggregate({
+        definition: { name: 'board' },
+        version: 1,
+        actors: { moderator },
+      });
       const system = makeSystem({
         name: 'discussion',
         aggregates: { board: { releases: { 1: board } } },
@@ -378,7 +371,9 @@ describe('makeIdentity', () => {
 
   it('rejects raw Actor fields even when the type checker is bypassed', () => {
     expect(() =>
-      updateAggregateActorRelease(member, {
+      upgradeActor({
+        // @ts-expect-error The Actor references an invalid raw identity below.
+        from: member,
         version: 3,
         authentication: {
           // @ts-expect-error Actor identities are references created with makeIdentity.

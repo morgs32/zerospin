@@ -12,11 +12,10 @@ selection and release retirement independently.
 
 For an existing contract, **using its matching upgrade constructor is mandatory**.
 Import the exact previous declaration and upgrade it; do not copy its fields into
-an independent `make*ContractRelease` with the same name and a larger number.
+an independent `makeContract` with the same name and a larger number.
 That produces disconnected declarations. The requirement applies when only an
 operation definition, model binding or callback changes, even with an unchanged
-payload. Models use `upgradeModelVersion`; actor evolution uses the appropriate
-update API where its merge semantics express the intended change. Use initial
+payload. Models use `upgradeModel`; Actors use `upgradeActor({ from, ... })`. Use initial
 constructors for genuinely new declarations. Any independent-history cutover
 requires explicit authorization covering the affected stored history; a
 pre-release label is not that authorization.
@@ -86,22 +85,20 @@ performs a mutation.
 ```ts
 import {
   defineAggregateContract,
-  makeAggregateContractRelease,
+  makeContract,
   primitives,
 } from '@zerospin/sdk/browser';
 import { Effect, Schema } from 'effect';
 
-export const describeNoteV1 = makeAggregateContractRelease(
-  defineAggregateContract('describeNote'),
-  {
-    version: 1,
-    payload: { title: primitives.text() },
-    result: Schema.String,
-    program: Effect.fn('describeNoteV1')(function* ({ payload }) {
-      return payload.title;
-    }),
-  },
-);
+export const describeNoteV1 = makeContract({
+  definition: defineAggregateContract('describeNote'),
+  version: 1,
+  payload: { title: primitives.text() },
+  result: Schema.String,
+  program: Effect.fn('describeNoteV1')(function* ({ payload }) {
+    return payload.title;
+  }),
+});
 ```
 
 `describeNoteV2.ts`:
@@ -109,13 +106,14 @@ export const describeNoteV1 = makeAggregateContractRelease(
 ```ts
 import {
   primitives,
-  upgradeAggregateContractRelease,
+  upgradeContract,
 } from '@zerospin/sdk/browser';
 import { Effect } from 'effect';
 
 import { describeNoteV1 } from './describeNoteV1';
 
-export const describeNoteV2 = upgradeAggregateContractRelease(describeNoteV1, {
+export const describeNoteV2 = upgradeContract({
+  from: describeNoteV1,
   version: 2,
   payload: { subtitle: primitives.text({ nullable: true }) },
   up: Effect.fn('describeNoteV2.up')(function* ({ payload }) {
@@ -156,20 +154,19 @@ relation settings remains an explicit schema change. Contract read projections
 require the selected owner's model to retain each projected read shape; model
 operations remain bound to exact owner versions.
 
-`upgradeModelVersion` retains model name/abbreviation, patches attributes, and
+`upgradeModel` retains model name/abbreviation, patches attributes, and
 rechecks inherited or replaced indexes. Removing an indexed attribute requires
 fixing that index. Rebind operation definitions to the new model and upgrade
 contracts when their mutation or projected read requirements change. Then update
-actor query databases, `exposedModels` declarations and selections. Actor
+actor query databases, `models` declarations and selections. Actor
 `db.models` and selections use the exact canonical owner objects;
 limited `exposedModels` retain canonical identity, version and field codecs.
-Aggregate and Service actors both declare `exposedModels`; session `models`
+Aggregate and Service Actors both declare `models`; session `models`
 must agree with the selected actor's exposed declarations, and
 session contracts with its supported public versions.
 
 An actor update cannot delete a selection or contract by passing `{}`. It merges
-those maps; service actors also merge guards. When revoking a capability,
-construct a complete new actor declaration and register its exact version.
+those maps; service actors also merge guards. To revoke a capability, pass `null` at its key in `upgradeActor` and adopt the resulting Actor through `upgradeAggregate` or `upgradeService`. Each owner upgrade names either `branchFrom` or `rebuildFrom`. The canonical contract remains until explicitly removed from the owner.
 Owner and actor versions used by a live session are fixed; initialize a new
 instance for changed bindings using the application's session-lifetime owner.
 

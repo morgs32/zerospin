@@ -18,10 +18,10 @@ import { makeServiceSharedWorkerName } from '@zerospin/browser/sharedWorkerNames
 import { sharedWorkerVersion } from '@zerospin/browser/sharedWorkerVersion';
 import { makeStagedCommandJournal } from '@zerospin/browser/stagedCommandJournal/makeStagedCommandJournal';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IAdmissionRequest } from '@zerospin/core/identity/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { sessionKey } from '@zerospin/core/Node/sessionKey';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import { ServiceNodeCommandSchema } from '@zerospin/core/ServiceNode/ServiceNodeCommandSchema';
@@ -46,55 +46,53 @@ import {
   type IHostRegistration,
 } from './aggregate-host.browser.ts';
 
-const counter = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  { version: 1, attributes: { amount: primitives.integer() }, indexes: [] },
-);
+const counter = makeModel({
+  definition: defineModel({ name: 'counter', abbreviation: 'cnt' }),
+  version: 1,
+  attributes: { amount: primitives.integer() },
+  indexes: [],
+});
 const models = { counter };
-const increment = makeServiceContractRelease(
-  defineServiceContract('increment'),
-  {
-    version: 1,
-    payload: {},
-    result: Schema.Number,
-    models: {
-      counter: {
-        model: models.counter,
-        fields: ['createdAt', 'updatedAt', 'amount'],
-      },
+const increment = makeContract({
+  definition: defineServiceContract('increment'),
+  version: 1,
+  payload: {},
+  result: Schema.Number,
+  models: {
+    counter: {
+      model: models.counter,
+      fields: ['createdAt', 'updatedAt', 'amount'],
     },
-    operations: { update: counter.operations.update },
-    program: Effect.fn('serviceHost.increment')(function* ({ db, operations }) {
-      const row = yield* db.findFirst(counter, {
-        where: { id: { eq: 'cnt_shared' } },
-      });
-      if (row === undefined) throw new Error('Missing seeded host counter');
-      yield* operations.update({
-        resourceId: row.id,
-        attributes: { amount: row.amount + 1 },
-      });
-      return row.amount + 1;
-    }),
   },
-);
+  operations: { update: counter.operations.update },
+  program: Effect.fn('serviceHost.increment')(function* ({ db, operations }) {
+    const row = yield* db.findFirst(counter, {
+      where: { id: { eq: 'cnt_shared' } },
+    });
+    if (row === undefined) throw new Error('Missing seeded host counter');
+    yield* operations.update({
+      resourceId: row.id,
+      attributes: { amount: row.amount + 1 },
+    });
+    return row.amount + 1;
+  }),
+});
 
-const createCounter = makeServiceContractRelease(
-  defineServiceContract('createCounter'),
-  {
-    version: 1,
-    payload: {},
-    result: Schema.Number,
-    operations: { create: counter.operations.create },
-    program: Effect.fn('serviceHost.createCounter')(function* (props) {
-      const { operations } = props;
-      yield* operations.create({
-        resourceId: 'cnt_shared',
-        attributes: { amount: 1 },
-      });
-      return 1;
-    }),
-  },
-);
+const createCounter = makeContract({
+  definition: defineServiceContract('createCounter'),
+  version: 1,
+  payload: {},
+  result: Schema.Number,
+  operations: { create: counter.operations.create },
+  program: Effect.fn('serviceHost.createCounter')(function* (props) {
+    const { operations } = props;
+    yield* operations.create({
+      resourceId: 'cnt_shared',
+      attributes: { amount: 1 },
+    });
+    return 1;
+  }),
+});
 export const serviceHostDefinition = makeServiceSessionDefinition({
   systemName: 'plan234Host',
   serviceName: 'counter',

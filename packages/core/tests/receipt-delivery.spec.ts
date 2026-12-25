@@ -6,10 +6,9 @@ import { defineServiceContract } from '@zerospin/core/contracts/defineServiceCon
 import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { buildExternalContinuation } from '@zerospin/core/contracts/externalExecution/buildExternalContinuation';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { makeServiceExternalContractRelease } from '@zerospin/core/contracts/make/makeServiceExternalContractRelease';
-import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
+import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import { makeCommandOperation } from '@zerospin/core/contracts/makeCommandOperation';
 import { assembleOwnerContracts } from '@zerospin/core/declaration/assembleOwnerContracts';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
@@ -17,7 +16,7 @@ import { makeOwnerReleaseLayerProvider } from '@zerospin/core/execution/provideR
 import { applyInverseOperationTx } from '@zerospin/core/models/applyInverseOperationTx';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { evaluateServiceSessionCommandTx } from '@zerospin/core/serviceSession/evaluateServiceSessionCommandTx';
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
@@ -245,16 +244,15 @@ describe('Service contract evaluation', () => {
         ),
       });
       const result = { value: 'native', kind: 'native' };
-      const contract = makeServiceContractRelease(
-        defineServiceContract('readNative'),
-        {
-          version: 1,
-          payload: {},
-          result: nativeResult,
-          program: () => Effect.succeed(result),
-        },
-      );
-      const release = makeServiceRelease(receiptsService, {
+      const contract = makeContract({
+        definition: defineServiceContract('readNative'),
+        version: 1,
+        payload: {},
+        result: nativeResult,
+        program: () => Effect.succeed(result),
+      });
+      const release = makeService({
+        definition: receiptsService,
         version: 1,
         models: {},
         system: { readNative: contract },
@@ -289,18 +287,17 @@ describe('Service contract evaluation', () => {
   );
 
   function prepareUpgrade() {
-    const original = makeServiceContractRelease(
-      defineServiceContract('versionedCommand'),
-      {
-        version: 1,
-        payload: { name: primitives.text() },
-      },
-    );
+    const original = makeContract({
+      definition: defineServiceContract('versionedCommand'),
+      version: 1,
+      payload: { name: primitives.text() },
+    });
     const adapt = vi.fn((name: string) =>
       Effect.succeed({ name, suffix: 'new' }),
     );
     const guard = vi.fn(() => Effect.void);
-    const upgraded = upgradeServiceContractRelease(original, {
+    const upgraded = upgradeContract({
+      from: original,
       version: 2,
       payload: { suffix: primitives.text() },
       up: ({ payload }) => adapt(payload.name),
@@ -392,38 +389,36 @@ describe('Optimistic receipt operations', () => {
         contract: requestReceiptV1,
       });
       let evaluations = 0;
-      const mixedReceipt = makeAggregateContractRelease(
-        defineAggregateContract('mixedReceipt'),
-        {
-          version: 1,
-          payload: requestReceiptV1.payload,
-          result: Schema.String,
-          operations: {
-            create,
-            child,
-            send: external.externalOperation,
-            update: receiptV1.operations.update,
-          },
-          program: Effect.fn('mixedReceipt.program')(function* ({
-            payload,
-            operations,
-          }) {
-            evaluations++;
-            const resourceId = payload.receiptId;
-            yield* operations.create({
-              resourceId,
-              attributes: { ...pending, recipient: payload.recipient },
-            });
-            yield* operations.child({ payload });
-            yield* operations.send({ payload });
-            yield* operations.update({
-              resourceId,
-              attributes: { recipient: 'changed@example.com' },
-            });
-            return resourceId;
-          }),
+      const mixedReceipt = makeContract({
+        definition: defineAggregateContract('mixedReceipt'),
+        version: 1,
+        payload: requestReceiptV1.payload,
+        result: Schema.String,
+        operations: {
+          create,
+          child,
+          send: external.externalOperation,
+          update: receiptV1.operations.update,
         },
-      );
+        program: Effect.fn('mixedReceipt.program')(function* ({
+          payload,
+          operations,
+        }) {
+          evaluations++;
+          const resourceId = payload.receiptId;
+          yield* operations.create({
+            resourceId,
+            attributes: { ...pending, recipient: payload.recipient },
+          });
+          yield* operations.child({ payload });
+          yield* operations.send({ payload });
+          yield* operations.update({
+            resourceId,
+            attributes: { recipient: 'changed@example.com' },
+          });
+          return resourceId;
+        }),
+      });
       const aggregate = {
         aggregateName: 'receipt',
         aggregateVersion: 1,
@@ -560,31 +555,27 @@ describe('Optimistic receipt operations', () => {
       }),
   );
 
-  const invalid = makeServiceContractRelease(
-    defineServiceContract('invalidReceipt'),
-    {
-      version: 1,
-      payload: {},
-      operations: { create, send },
-      program: Effect.fn('invalidReceipt.program')(function* ({ operations }) {
-        yield* operations.create({
-          resourceId: payload.receiptId,
-          attributes: pending,
-        });
-        yield* operations.send({
-          payload: JSON.parse('{"receiptId":"rcp_one","recipient":7}'),
-        });
-      }),
-    },
-  );
-  const suspended = makeServiceContractRelease(
-    defineServiceContract('suspendedReceipt'),
-    {
-      version: 1,
-      payload: {},
-      program: () => Effect.promise(() => Promise.resolve()),
-    },
-  );
+  const invalid = makeContract({
+    definition: defineServiceContract('invalidReceipt'),
+    version: 1,
+    payload: {},
+    operations: { create, send },
+    program: Effect.fn('invalidReceipt.program')(function* ({ operations }) {
+      yield* operations.create({
+        resourceId: payload.receiptId,
+        attributes: pending,
+      });
+      yield* operations.send({
+        payload: JSON.parse('{"receiptId":"rcp_one","recipient":7}'),
+      });
+    }),
+  });
+  const suspended = makeContract({
+    definition: defineServiceContract('suspendedReceipt'),
+    version: 1,
+    payload: {},
+    program: () => Effect.promise(() => Promise.resolve()),
+  });
   it.effect.each([
     { contract: invalid, code: 'contract-program-failed' },
     { contract: suspended, code: 'program-must-be-synchronous' },
@@ -613,7 +604,8 @@ describe('Optimistic receipt operations', () => {
 
 describe('Exact command destination registration', () => {
   const owner = defineService({ name: 'receipts' });
-  const child = makeServiceContractRelease(defineServiceContract('child'), {
+  const child = makeContract({
+    definition: defineServiceContract('child'),
     version: 1,
     payload: {},
   });
@@ -621,14 +613,16 @@ describe('Exact command destination registration', () => {
     destination: { service: owner, version: 1 },
     contract: child,
   });
-  const source = makeServiceContractRelease(defineServiceContract('source'), {
+  const source = makeContract({
+    definition: defineServiceContract('source'),
     version: 1,
     payload: {},
     operations: { child: operation },
   });
   const contracts = { child, source };
   const props = { version: 1, models: {}, system: contracts } as const;
-  const other = makeServiceContractRelease(defineServiceContract('child'), {
+  const other = makeContract({
+    definition: defineServiceContract('child'),
     version: 1,
     payload: {},
   });
@@ -636,7 +630,7 @@ describe('Exact command destination registration', () => {
     'Command operation receipts@1.child@1 must reference its exact claims-free ordinary contract System grant in this System';
 
   it('coalesces identical grants on the same command owner', () => {
-    const release = makeServiceRelease(owner, { ...props, contracts });
+    const release = makeService({ definition: owner, ...props, contracts });
     const coalesced = assembleOwnerContracts({
       ...release,
       actors: { selected: { contracts } },
@@ -652,16 +646,24 @@ describe('Exact command destination registration', () => {
   const lookalike = { ...props, system: { source, child: other } };
   const conflict = { ...props, contracts: { child: other } };
   it.each([
-    ['lookalike owner', makeServiceRelease(receiptsService, props), mismatch],
-    ['lookalike contract', makeServiceRelease(owner, lookalike), mismatch],
+    [
+      'lookalike owner',
+      makeService({ definition: receiptsService, ...props }),
+      mismatch,
+    ],
+    [
+      'lookalike contract',
+      makeService({ definition: owner, ...lookalike }),
+      mismatch,
+    ],
     [
       'missing version',
-      makeServiceRelease(owner, { ...props, version: 2 }),
+      makeService({ definition: owner, ...props, version: 2 }),
       mismatch,
     ],
     [
       'conflicting grant',
-      makeServiceRelease(owner, conflict),
+      makeService({ definition: owner, ...conflict }),
       'Conflicting canonical contract child',
     ],
   ] as const)('refuses a %s', (_issue, declaration, message) => {
@@ -682,38 +684,34 @@ const failedRequest = {
 } as const;
 
 describe('Ordinary continuation payloads', () => {
-  const continuation = makeServiceContractRelease(
-    defineServiceContract('recordExternalResponse'),
-    {
-      version: 1,
-      payload: { observedAt: primitives.text(), count: primitives.integer() },
-    },
-  );
-  const source = makeServiceExternalContractRelease(
-    defineServiceExternalContract({
+  const continuation = makeContract({
+    definition: defineServiceContract('recordExternalResponse'),
+    version: 1,
+    payload: { observedAt: primitives.text(), count: primitives.integer() },
+  });
+  const source = makeExternalContract({
+    definition: defineServiceExternalContract({
       name: 'loadExternalCount',
       version: 1,
       payload: { requestedAt: primitives.date() },
       response: Schema.NumberFromString,
     }),
-    {
-      request: () => Effect.succeed(12),
-      onSuccess: {
-        contract: continuation,
-        payload: ({ payload, response }) => ({
-          observedAt: payload.requestedAt.toISOString(),
-          count: response,
-        }),
-      },
-      onFailure: {
-        contract: continuation,
-        payload: ({ payload }) => ({
-          observedAt: payload.requestedAt.toISOString(),
-          count: 0,
-        }),
-      },
+    request: () => Effect.succeed(12),
+    onSuccess: {
+      contract: continuation,
+      payload: ({ payload, response }) => ({
+        observedAt: payload.requestedAt.toISOString(),
+        count: response,
+      }),
     },
-  );
+    onFailure: {
+      contract: continuation,
+      payload: ({ payload }) => ({
+        observedAt: payload.requestedAt.toISOString(),
+        count: 0,
+      }),
+    },
+  });
   const declarations = {
     external: { loadExternalCount: source },
     contracts: { recordExternalResponse: continuation },
@@ -853,10 +851,11 @@ describe('Receipt continuations', () => {
 
   it.effect('requires the exact registered continuation', () =>
     Effect.gen(function* () {
-      const lookalike = makeServiceContractRelease(
-        defineServiceContract('recordReceiptDelivery'),
-        { version: 1, payload: recordReceiptDelivery.payload },
-      );
+      const lookalike = makeContract({
+        definition: defineServiceContract('recordReceiptDelivery'),
+        version: 1,
+        payload: recordReceiptDelivery.payload,
+      });
       const failure = yield* Effect.flip(
         buildExternalContinuation(
           {
@@ -893,15 +892,14 @@ describe('Receipt continuations', () => {
             throw new Error('mapper-refused');
           },
         };
-        const request = makeServiceExternalContractRelease(
-          sendExternalReceiptDefinitionV1,
-          {
-            request: () => Effect.succeed({ reference: 'delivered' }),
-            onSuccess: unmappable,
-            onFailure: unmappable,
-          },
-        );
-        const owner = makeServiceRelease(receiptsService, {
+        const request = makeExternalContract({
+          definition: sendExternalReceiptDefinitionV1,
+          request: () => Effect.succeed({ reference: 'delivered' }),
+          onSuccess: unmappable,
+          onFailure: unmappable,
+        });
+        const owner = makeService({
+          definition: receiptsService,
           version: 1,
           models,
           system: release.system,

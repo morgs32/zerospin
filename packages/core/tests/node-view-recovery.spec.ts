@@ -7,7 +7,7 @@ import { makeConnectedServiceConnection } from '@zerospin/browser/ServiceNode/ma
 import type { IAggregateReplica } from '@zerospin/browser/sessionReplica/replicaConnection';
 import { makeStandaloneAggregateConnection } from '@zerospin/browser/StandaloneNode/makeStandaloneAggregateConnection';
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import {
   AggregateNode,
   type IAggregateNodeSnapshot,
@@ -28,12 +28,11 @@ import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSessio
 import * as operationApplication from '@zerospin/core/contracts/applyOperationTx';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import {
   makeContractReadDb,
   type IContractReadDb,
 } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
 import type { IContractProgramInput } from '@zerospin/core/contracts/types';
 import { compileSqliteTableDefinition } from '@zerospin/core/drizzle/definition/compileSqliteTableDefinition';
@@ -42,10 +41,10 @@ import type {
   ISqliteDrizzleDb,
 } from '@zerospin/core/drizzle/types';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { rebuildConnectedReadTablesTx } from '@zerospin/core/Node/rebuildConnectedReadTables';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import {
   ServiceNode,
@@ -174,24 +173,23 @@ const connectionIdentity = {
   definitionHash: 'recovery',
 };
 
-const aggregateIncrement = makeAggregateContractRelease(
-  defineAggregateContract('increment'),
-  incrementContract,
-);
-const serviceIncrement = makeServiceContractRelease(
-  defineServiceContract('increment'),
-  incrementContract,
-);
-const aggregateRelease = makeAggregateRelease(
-  defineAggregate({ name: 'recovery' }),
-  {
-    version: 1,
-    models,
-    actors: {},
-    system: { increment: aggregateIncrement },
-  },
-);
-const serviceRelease = makeServiceRelease(defineService({ name: 'recovery' }), {
+const aggregateIncrement = makeContract({
+  definition: defineAggregateContract('increment'),
+  ...incrementContract,
+});
+const serviceIncrement = makeContract({
+  definition: defineServiceContract('increment'),
+  ...incrementContract,
+});
+const aggregateRelease = makeAggregate({
+  definition: defineAggregate({ name: 'recovery' }),
+  version: 1,
+  models,
+  actors: {},
+  system: { increment: aggregateIncrement },
+});
+const serviceRelease = makeService({
+  definition: defineService({ name: 'recovery' }),
   version: 1,
   models,
   system: { increment: serviceIncrement },
@@ -935,7 +933,8 @@ describe('Connected Node read tables', () => {
             name: 'counter' | 'archive',
             abbreviation: 'cnt' | 'arc',
           ) =>
-            makeModelVersion(defineModel({ name, abbreviation }), {
+            makeModel({
+              definition: defineModel({ name, abbreviation }),
               version: 1,
               attributes: { amount: primitives.integer() },
               indexes: name === indexOwner ? [index] : [],
@@ -1881,20 +1880,18 @@ describe('AggregateNode read tables', () => {
         const retained = yield* Effect.promise(() => node.accept(command));
         const before = yield* Effect.promise(read);
         yield* Effect.promise(() => node.close());
-        const counter = makeModelVersion(
-          defineModel({ name: 'counter', abbreviation: 'cnt' }),
-          {
-            version: 1,
-            attributes: { amount: primitives.integer() },
-            indexes: [
-              {
-                name: 'unique_counter_amount',
-                columns: ['amount'],
-                unique: true,
-              },
-            ],
-          },
-        );
+        const counter = makeModel({
+          definition: defineModel({ name: 'counter', abbreviation: 'cnt' }),
+          version: 1,
+          attributes: { amount: primitives.integer() },
+          indexes: [
+            {
+              name: 'unique_counter_amount',
+              columns: ['amount'],
+              unique: true,
+            },
+          ],
+        });
         const { node: reopened } = yield* create({
           ...definition,
           models: { counter },

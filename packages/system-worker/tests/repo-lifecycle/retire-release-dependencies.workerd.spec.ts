@@ -1,6 +1,9 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
-import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
 import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -343,7 +346,8 @@ it('identifies both the external contract and the exact Service API method it re
 
 it('keeps an idle sessionAccess provider pinned until the older caller retires', async () => {
   const catalog = exports.SystemRepo.getByName('system');
-  const reader = updateAggregateActorRelease(viewerV1, {
+  const reader = upgradeActor({
+    from: viewerV1,
     version: 2,
     sessionAccess: {
       aggregateApis: { membership: accountV1 },
@@ -357,25 +361,21 @@ it('keeps an idle sessionAccess provider pinned until the older caller retires',
       }),
     },
   });
-  const inboxV1 = makeAggregateRelease(
-    { name: 'inbox' },
-    {
-      version: 1,
-      actors: { viewer: reader },
-    },
-  );
-  const local = updateAggregateActorRelease(reader, {
+  const inboxV1 = makeAggregate({
+    definition: { name: 'inbox' },
+    version: 1,
+    actors: { viewer: reader },
+  });
+  const local = upgradeActor({
+    from: reader,
     version: 3,
     sessionAccess: { check: () => Effect.void },
   });
-  const inboxV2 = makeAggregateRelease(
-    { name: 'inbox' },
-    {
-      version: 2,
-      branchFrom: inboxV1,
-      actors: { viewer: local },
-    },
-  );
+  const inboxV2 = upgradeAggregate({
+    version: 2,
+    branchFrom: inboxV1,
+    actors: { viewer: local },
+  });
   const account = { releases: { 1: accountV1 } };
   const source = { aggregateName: 'inbox', aggregateVersion: 1 };
   const provider = { aggregateName: 'account', aggregateVersion: 1 };

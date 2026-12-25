@@ -1,10 +1,11 @@
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 
 import { completeLookupV1 } from './completeLookupV1.ts';
 import { domains } from './domainsV1.ts';
 import { lookupUsernameWithMissingMethodV1 } from './lookupUsernameWithMissingMethodV1.ts';
 
-export const domainsWithMissingMethodV1 = makeServiceRelease(domains, {
+export const domainsWithMissingMethodV1 = makeService({
+  definition: domains,
   version: 1,
   models: {},
   contracts: { completeLookup: completeLookupV1 },

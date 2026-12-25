@@ -1,4 +1,4 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { makeAggregateContractExtension } from '@zerospin/core/contracts/makeAggregateContractExtension';
 import * as Effect from 'effect/Effect';
 
@@ -15,7 +15,8 @@ import { requestProbeV1 } from './requestProbeV1.ts';
 import { reserveV1 } from './reserveV1.ts';
 import { retryAggregateProbeV1 } from './retryAggregateProbeV1.ts';
 
-export const accountV1 = makeAggregateRelease(accountAggregate, {
+export const accountV1 = makeAggregate({
+  definition: accountAggregate,
   version: 1,
   models: { reservation: reservationV1 },
   actors: { viewer: viewerV1, booker: bookerV1 },

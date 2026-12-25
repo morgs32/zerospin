@@ -1,4 +1,4 @@
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 
@@ -10,7 +10,8 @@ import {
   sendExternalReceiptV1,
 } from './sendExternalReceiptV1.ts';
 
-export const receiptsServiceReleaseV1 = makeServiceRelease(receiptsService, {
+export const receiptsServiceReleaseV1 = makeService({
+  definition: receiptsService,
   version: 1,
   layer: Layer.succeed(ReceiptDelivery, ({ receiptId }) =>
     Effect.succeed({ reference: `mail:${receiptId}` }),

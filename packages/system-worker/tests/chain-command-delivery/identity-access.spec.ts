@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-import { makeAggregateActorRelease } from '@zerospin/core/aggregateActor/make/makeAggregateActorRelease/makeAggregateActorRelease';
+import { makeActor } from '@zerospin/core/actor/makeActor';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
+import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { SessionAccessDenied } from '@zerospin/core/aggregateActor/SessionAccessDenied';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
@@ -38,48 +39,47 @@ vi.mock('cloudflare:workers', () => ({ env: {} }));
 
 const completeAuthorizationRead = vi.fn(() => Effect.void);
 const initialize = vi.fn(() => Effect.void);
-const moderator = makeAggregateActorRelease(
-  { name: 'moderator' },
-  {
-    version: 1,
-    db: viewerV1.db,
-    exposedModels: {},
-    selections: {},
-    contracts: {},
-    authentication: {
-      identity: makeIdentity({
-        subject: primitives.text(),
-        organization: primitives.text(),
-      }),
-      credentialsSchema: Schema.Literals([
-        'active',
-        'removed',
-        'offline',
-        'moved',
-      ]),
-      claimsSchema: Schema.Struct({ role: Schema.String }),
-      authenticate: ({ credentials }) =>
-        Effect.succeed({
-          identity: {
-            subject: 'alice',
-            organization: credentials === 'moved' ? 'blue' : 'red',
-          },
-          claims: { role: credentials },
-          expiresAt: 5000,
-        }),
-    },
-    initialize,
-    authorize: Effect.fn('moderator.authorize')(function* (props) {
-      const { identity, claims } = props;
-      yield* completeAuthorizationRead();
-      if (claims.role === 'offline') return yield* makeZerospinError('outage');
-      if (identity.organization !== 'red' || claims.role !== 'active') {
-        return yield* new SessionAccessDenied();
-      }
+const moderator = makeActor({
+  definition: defineAggregateActor({ name: 'moderator' }),
+  version: 1,
+  db: viewerV1.db,
+  models: {},
+  selections: {},
+  contracts: {},
+  authentication: {
+    identity: makeIdentity({
+      subject: primitives.text(),
+      organization: primitives.text(),
     }),
+    credentialsSchema: Schema.Literals([
+      'active',
+      'removed',
+      'offline',
+      'moved',
+    ]),
+    claimsSchema: Schema.Struct({ role: Schema.String }),
+    authenticate: ({ credentials }) =>
+      Effect.succeed({
+        identity: {
+          subject: 'alice',
+          organization: credentials === 'moved' ? 'blue' : 'red',
+        },
+        claims: { role: credentials },
+        expiresAt: 5000,
+      }),
   },
-);
-const account = makeAggregateRelease(accountAggregate, {
+  initialize,
+  authorize: Effect.fn('moderator.authorize')(function* (props) {
+    const { identity, claims } = props;
+    yield* completeAuthorizationRead();
+    if (claims.role === 'offline') return yield* makeZerospinError('outage');
+    if (identity.organization !== 'red' || claims.role !== 'active') {
+      return yield* new SessionAccessDenied();
+    }
+  }),
+});
+const account = makeAggregate({
+  definition: accountAggregate,
   version: 1,
   actors: { moderator },
 });

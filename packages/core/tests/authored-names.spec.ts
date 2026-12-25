@@ -5,33 +5,33 @@ import { describe, expect, it } from 'vitest';
 import { makeAggregateAgentRelease } from '../src/agent/makeAggregateAgentRelease.ts';
 import { makeServiceAgentRelease } from '../src/agent/makeServiceAgentRelease.ts';
 import { defineAggregate } from '../src/aggregate/defineAggregate.ts';
-import { makeAggregateRelease } from '../src/aggregate/make/makeAggregateRelease.ts';
+import { makeAggregate } from '../src/aggregate/make/makeAggregate.ts';
 import { defineAggregateContract } from '../src/contracts/defineAggregateContract.ts';
 import { defineServiceContract } from '../src/contracts/defineServiceContract.ts';
-import { makeAggregateAgentContractRelease } from '../src/contracts/make/makeAggregateAgentContractRelease.ts';
-import { makeServiceAgentContractRelease } from '../src/contracts/make/makeServiceAgentContractRelease.ts';
+import { makeContract } from '../src/contracts/make/makeContract.ts';
 import { defineModel } from '../src/models/defineModel.ts';
-import { makeModelVersion } from '../src/models/make/makeModelVersion.ts';
+import { makeModel } from '../src/models/make/makeModel.ts';
 import { defineService } from '../src/service/defineService.ts';
-import { makeServiceRelease } from '../src/service/make/makeServiceRelease.ts';
+import { makeService } from '../src/service/make/makeService.ts';
 import { makeSystem } from '../src/system/make/makeSystem/makeSystem.ts';
 import { SystemSpecBodySchema } from '../src/system/SystemSpecSchema.ts';
 
 const resource = defineModel({ name: 'order', abbreviation: 'ord' });
-const order = makeModelVersion(resource, {
+const order = makeModel({
+  definition: resource,
   version: 1,
   attributes: {},
   indexes: [],
 });
 const props = { resource, version: 1, program: () => Effect.void } as const;
-const expire = makeAggregateAgentContractRelease(
-  defineAggregateContract('expire'),
-  props,
-);
-const discard = makeServiceAgentContractRelease(
-  defineServiceContract('discard'),
-  props,
-);
+const expire = makeContract({
+  definition: defineAggregateContract('expire'),
+  ...props,
+});
+const discard = makeContract({
+  definition: defineServiceContract('discard'),
+  ...props,
+});
 const schedule = { model: order, fields: [], dueAt: () => null } as const;
 const agent = {
   agentName: 'purchases',
@@ -39,7 +39,8 @@ const agent = {
   commandSchedules: { expire: { ...schedule, contract: expire } },
 } as const;
 const owner = { aggregateName: 'user', aggregateVersion: 1 } as const;
-const user = makeAggregateRelease(defineAggregate({ name: 'user' }), {
+const user = makeAggregate({
+  definition: defineAggregate({ name: 'user' }),
   version: 1,
   actors: {},
   models: { order },
@@ -148,10 +149,12 @@ describe('Agent registration', () => {
     },
   );
 
-  const stock = makeServiceRelease(
-    { name: 'stock' },
-    { version: 1, models: { order }, contracts: { discard } },
-  );
+  const stock = makeService({
+    definition: { name: 'stock' },
+    version: 1,
+    models: { order },
+    contracts: { discard },
+  });
   it.each([
     { agentName: 'other' },
     { serviceName: 'other' },

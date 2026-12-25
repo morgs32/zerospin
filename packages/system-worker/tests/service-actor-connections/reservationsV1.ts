@@ -1,4 +1,4 @@
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 
 import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
 import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
@@ -13,7 +13,8 @@ import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 
 import { authenticatedViewerV1 } from './authenticatedViewerV1.ts';
 
-export const reservationsV1 = makeServiceRelease(reservationService, {
+export const reservationsV1 = makeService({
+  definition: reservationService,
   version: 1,
   models: { reservation: reservationV1, reservationNote: reservationNoteV1 },
   actors: {

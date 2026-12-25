@@ -1,23 +1,21 @@
 import { defineServiceExternalContract } from '@zerospin/core/contracts/defineServiceExternalContract';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { defineService } from '@zerospin/core/service/defineService';
 import { primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
-export const receiptV1 = makeModelVersion(
-  defineModel({ name: 'receipt', abbreviation: 'rcp' }),
-  {
-    version: 1,
-    attributes: {
-      recipient: primitives.text(),
-      deliveryState: primitives.enum({ values: ['pending', 'sent', 'failed'] }),
-      providerReference: primitives.text({ nullable: true }),
-      failureMessage: primitives.text({ nullable: true }),
-    },
-    indexes: [],
+export const receiptV1 = makeModel({
+  definition: defineModel({ name: 'receipt', abbreviation: 'rcp' }),
+  version: 1,
+  attributes: {
+    recipient: primitives.text(),
+    deliveryState: primitives.enum({ values: ['pending', 'sent', 'failed'] }),
+    providerReference: primitives.text({ nullable: true }),
+    failureMessage: primitives.text({ nullable: true }),
   },
-);
+  indexes: [],
+});
 
 export const receiptsService = defineService({ name: 'receipts' });
 

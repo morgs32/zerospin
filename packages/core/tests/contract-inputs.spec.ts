@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { prepareAggregateInvocation } from '@zerospin/core/contracts/prepare/prepareAggregateInvocation';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { primitives } from '@zerospin/shapes';
@@ -26,24 +26,22 @@ const submission = {
 
 function localMessage() {
   const events: string[] = [];
-  const contract = makeAggregateContractRelease(
-    defineAggregateContract('message'),
-    {
-      version: 1,
-      payload: { text: primitives.text() },
-      claims: Schema.Struct({ userId: Schema.String }),
-      result: Schema.String,
-      guard: ({ kind, aggregateId, db }) =>
-        Effect.sync(() => {
-          events.push('guard', kind, aggregateId, ...Object.keys(db.models));
-        }),
-      program: ({ payload, db }) =>
-        Effect.sync(() => {
-          events.push('program', ...Object.keys(db.models));
-          return payload.text;
-        }),
-    },
-  );
+  const contract = makeContract({
+    definition: defineAggregateContract('message'),
+    version: 1,
+    payload: { text: primitives.text() },
+    claims: Schema.Struct({ userId: Schema.String }),
+    result: Schema.String,
+    guard: ({ kind, aggregateId, db }) =>
+      Effect.sync(() => {
+        events.push('guard', kind, aggregateId, ...Object.keys(db.models));
+      }),
+    program: ({ payload, db }) =>
+      Effect.sync(() => {
+        events.push('program', ...Object.keys(db.models));
+        return payload.text;
+      }),
+  });
   return { contract, events };
 }
 
@@ -58,33 +56,31 @@ describe('direct Aggregate evaluation', () => {
     () =>
       Effect.gen(function* () {
         const identity = makeIdentity({ account: primitives.text() });
-        const contract = makeAggregateContractRelease(
-          defineAggregateContract('post'),
-          {
-            version: 2,
-            payload: { sender: identity.account },
-            result: Schema.String,
-            program: input => {
-              assert<
-                Equals<
-                  Extract<
-                    keyof typeof input,
-                    'claims' | 'identity' | 'command' | 'kind'
-                  >,
-                  never
-                >
-              >();
-              expect(Object.keys(input).sort()).toEqual([
-                'aggregateId',
-                'db',
-                'failures',
-                'operations',
-                'payload',
-              ]);
-              return Effect.succeed(input.payload.sender);
-            },
+        const contract = makeContract({
+          definition: defineAggregateContract('post'),
+          version: 2,
+          payload: { sender: identity.account },
+          result: Schema.String,
+          program: input => {
+            assert<
+              Equals<
+                Extract<
+                  keyof typeof input,
+                  'claims' | 'identity' | 'command' | 'kind'
+                >,
+                never
+              >
+            >();
+            expect(Object.keys(input).sort()).toEqual([
+              'aggregateId',
+              'db',
+              'failures',
+              'operations',
+              'payload',
+            ]);
+            return Effect.succeed(input.payload.sender);
           },
-        );
+        });
         const { readDb: db } = yield* openTestDb({});
         const { result } = yield* contract.evaluate({
           db,
@@ -162,14 +158,12 @@ describe('direct Aggregate evaluation', () => {
 
   it.effect('rejects a suspending program', () =>
     Effect.gen(function* () {
-      const contract = makeAggregateContractRelease(
-        defineAggregateContract('wait'),
-        {
-          version: 1,
-          payload: {},
-          program: () => Effect.promise(() => Promise.resolve()),
-        },
-      );
+      const contract = makeContract({
+        definition: defineAggregateContract('wait'),
+        version: 1,
+        payload: {},
+        program: () => Effect.promise(() => Promise.resolve()),
+      });
       const { readDb: db } = yield* openTestDb({});
       const command = { ...submission, commandName: 'wait', payload: {} };
       const input = { command, claims: null, db };

@@ -6,7 +6,7 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import type {
   IAggregateNodeDelivery,
   IServiceNodeDelivery,
@@ -18,10 +18,12 @@ import * as Schema from 'effect/Schema';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
 
-const counter = makeModelVersion(
-  defineModel({ name: 'counter', abbreviation: 'cnt' }),
-  { version: 1, attributes: { amount: primitives.integer() }, indexes: [] },
-);
+const counter = makeModel({
+  definition: defineModel({ name: 'counter', abbreviation: 'cnt' }),
+  version: 1,
+  attributes: { amount: primitives.integer() },
+  indexes: [],
+});
 export const models = { counter };
 const projections = {
   counter: { model: counter, fields: ['createdAt', 'updatedAt', 'amount'] },

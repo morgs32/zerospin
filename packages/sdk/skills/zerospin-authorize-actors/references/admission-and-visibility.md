@@ -10,8 +10,8 @@ before returning complete claims. Declare additional claims for policy and comma
 predicates as well. An unfiltered `db.findMany(model)` selects every row of that model.
 
 Read privacy has two independent parts. `selections` choose rows from the
-canonical query database; actor `exposedModels` choose exposed fields. To hide a secret
-attribute, construct a limited model with `makeLimitedModelVersion`, retaining
+canonical query database; actor `models` choose exposed fields. To hide a secret
+attribute, construct a limited model with `makeLimitedModel`, retaining
 the canonical name, abbreviation, version, framework fields and exact visible
 descriptors/codecs. Keep public reference relationships within the exposed model
 graph. Do not use selection `columns` to hide fields: actor selections require

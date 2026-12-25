@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeSessionResult } from '@zerospin/core/aggregateSession/makeSessionResult';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { ZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { vi } from 'vitest';
@@ -16,16 +16,14 @@ describe('Session results', () => {
         const { ContractError } = yield* Effect.promise(
           () => import('@zerospin/error'),
         );
-        const contract = makeAggregateContractRelease(
-          defineAggregateContract('retryMessage'),
-          {
-            version: 1,
-            payload: {},
-            failures: {
-              invalid: ContractError.schema({ code: 'message-send-invalid' }),
-            },
+        const contract = makeContract({
+          definition: defineAggregateContract('retryMessage'),
+          version: 1,
+          payload: {},
+          failures: {
+            invalid: ContractError.schema({ code: 'message-send-invalid' }),
           },
-        );
+        });
         const refusal = contract.failures.invalid.make();
         expect(refusal).not.toBeInstanceOf(ZerospinError);
 

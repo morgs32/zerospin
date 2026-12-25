@@ -171,8 +171,7 @@ prepares the outgoing intents and commits them with local changes and `outcome`.
 
 Import ordinary constructors, `makeCommandOperation`, owner definitions and pure
 external definitions from `@zerospin/sdk/browser`. Backend implementations use
-`makeAggregateExternalContractRelease(definition, { request, onSuccess, onFailure })` or the service
-equivalent from `@zerospin/sdk`. Keep provider Layers, bindings, secrets, owner
+`makeExternalContract({ definition, request, onSuccess, onFailure })` from `@zerospin/sdk`. Keep provider Layers, bindings, secrets, owner
 authentication and continuation implementations in the backend graph.
 
 ## Schedule work in the ordinary move program
@@ -228,7 +227,7 @@ export const deterministicComputerMove = Layer.succeed(
 );
 ```
 
-The external request resolves that service; `makeAggregateRelease` supplies its Layer. A real provider replaces that dependency, and its external response codec must describe the actual response. The success builder puts the square and frozen board in the `recordComputerMove` command. Its program checks the current board before applying the move. Replay consumes the admitted `recordComputerMove` payload through the receiving release's ordinary contract.
+The external request resolves that service; `makeAggregate` supplies its Layer. A real provider replaces that dependency, and its external response codec must describe the actual response. The success builder puts the square and frozen board in the `recordComputerMove` command. Its program checks the current board before applying the move. Replay consumes the admitted `recordComputerMove` payload through the receiving release's ordinary contract.
 
 Use this same separation for payment and shipping. Network I/O must happen outside the synchronous model transaction. The continuation checks evidence and emits owner-local operations; a stale response cannot blindly overwrite newer state.
 

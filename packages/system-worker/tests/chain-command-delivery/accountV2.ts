@@ -1,20 +1,15 @@
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
-
-import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
-import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
-import { receiveCommandV1 } from '../declarations/contracts/receiveCommandV1.ts';
+import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 
 import { accountV1 } from './accountV1.ts';
-import { dispatchAggregateWorkV1 } from './dispatchAggregateWorkV1.ts';
 
-export const accountV2 = makeAggregateRelease(accountAggregate, {
+export const accountV2 = upgradeAggregate({
   version: 2,
   branchFrom: accountV1,
-  models: {},
-  actors: { viewer: viewerV1 },
-  system: {
-    receiveCommand: receiveCommandV1,
-    dispatchWork: dispatchAggregateWorkV1,
+  actors: { failure: null },
+  system: { dispatchWithContinuation: null },
+  contracts: {
+    failActorCommand: null,
+    dispatchWithContinuation: null,
+    completeAggregateReservation: null,
   },
-  external: {},
 });

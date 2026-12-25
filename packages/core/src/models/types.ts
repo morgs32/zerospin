@@ -4,10 +4,10 @@ import type {
   IDrizzleIndexConfig,
   IDrizzleSchema,
   IEncodedShape,
+  IHasDefault,
   IInferDecodedRow,
   IInferEncodedRow,
   IInferIdFromAbbreviation,
-  IHasDefault,
   IPrimitive,
   IPrimitiveDescriptor,
   IPrimitiveDescriptorDecoded,
@@ -158,7 +158,7 @@ export type IDrizzleResourceTable = IDrizzleSchema<
   Omit<IResourceShape, 'modelName' | 'version'>
 >;
 
-/** Keys merged by {@link makeVersion}; not part of payload / {@link IModel.attributesSchema}. */
+/** Keys merged by {@link makeModel}; not part of payload / {@link IModel.attributesSchema}. */
 export type IModelReservedAttributeKeys =
   | 'createdAt'
   | 'id'

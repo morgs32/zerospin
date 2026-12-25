@@ -1,5 +1,6 @@
+import { makeActor } from '@zerospin/core/actor/makeActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
-import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
+import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -11,29 +12,27 @@ import { reservationV1 as reservation } from '../models/reservationV1.ts';
 
 const reservationQueries = makeQueryDbVersion({ models: { reservation } });
 
-export const capabilityViewerV1 = makeServiceActorRelease(
-  { name: 'capabilityViewer' },
-  {
-    version: 1,
-    db: reservationQueries,
-    exposedModels: { reservation },
-    authentication: {
-      credentialsSchema: Schema.Struct({ token: Schema.Literal('reader') }),
-      claimsSchema: Schema.Struct({ role: Schema.String }),
-      authenticate: () =>
-        Effect.succeed({ userId: 'rsv_selected', role: 'reader' }),
-    },
-    contracts: {
-      createReservation,
-      performReservationWork,
-      probeCapability,
-    },
-    selections: {
-      reservation: reservationQueries.findMany(reservation, {
-        where: {
-          id: { eq: sql.placeholder('userId') },
-        },
-      }),
-    },
+export const capabilityViewerV1 = makeActor({
+  definition: defineServiceActor({ name: 'capabilityViewer' }),
+  version: 1,
+  db: reservationQueries,
+  models: { reservation },
+  authentication: {
+    credentialsSchema: Schema.Struct({ token: Schema.Literal('reader') }),
+    claimsSchema: Schema.Struct({ role: Schema.String }),
+    authenticate: () =>
+      Effect.succeed({ userId: 'rsv_selected', role: 'reader' }),
   },
-);
+  contracts: {
+    createReservation,
+    performReservationWork,
+    probeCapability,
+  },
+  selections: {
+    reservation: reservationQueries.findMany(reservation, {
+      where: {
+        id: { eq: sql.placeholder('userId') },
+      },
+    }),
+  },
+});

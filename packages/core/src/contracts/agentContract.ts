@@ -60,6 +60,7 @@ export type IAgentContractBehavior<
   PROGRAM extends Effect.Effect<unknown, IContractFailure, unknown>,
   SCOPE,
   DEFAULT_SUCCESS = void,
+  FAILURE_CHANGES = FAILURE,
   INPUT = IContractInput<
     IAgentPayload<RESOURCE>,
     IProjectedReadModels<MODELS>,
@@ -72,7 +73,7 @@ export type IAgentContractBehavior<
   claims?: never;
   up?: never;
   down?: never;
-  failures?: FAILURE;
+  failures?: FAILURE_CHANGES;
   result?: RESULT_SCHEMA;
   guard?: (
     input: NoInfer<INPUT>,

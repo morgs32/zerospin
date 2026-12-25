@@ -87,11 +87,11 @@ Verify sessions and guards through their public boundaries.
 5. Test authoritative rejection after local success, direct and pushed commands, independent Service execution, preservation of local failures and removal of optimism after a final empty delta.
 6. Verify version adaptation where supported. Preserve retained command bytes and provenance.
 
-Investigate enforcement of deterministic `makeAggregateContractRelease()` programs.
+Investigate enforcement of deterministic `makeContract()` programs.
 
 1. Prohibit direct ambient nondeterminism such as `Date`, `Date.now()`, `Math.random()`, `crypto.randomUUID()`, and equivalent wall-clock or random global reads inside contract programs.
 2. Require every durable identity and business timestamp to be carried in the validated command payload or deterministically derived from it. The executor supplies framework time.
-3. Investigate enforcement at the contract authoring/build boundary, such as static analysis or a focused lint rule around programs passed to `makeAggregateContractRelease()`. An Effect service type alone cannot prevent direct JavaScript global access.
+3. Investigate enforcement at the contract authoring/build boundary, such as static analysis or a focused lint rule around programs passed to `makeContract()`. An Effect service type alone cannot prevent direct JavaScript global access.
 4. Add negative fixtures proving prohibited programs fail the chosen enforcement gate and semantic re-execution fixtures proving the same retained payload reproduces durable identities.
 
 ## Actor, command and storage verification

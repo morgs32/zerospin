@@ -1,55 +1,39 @@
-import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { upgradeService } from '@zerospin/core/service/make/makeService';
 
-import { createReservationV1 } from '../declarations/contracts/createReservationV1.ts';
-import { performReservationWorkV1 } from '../declarations/contracts/performReservationWorkV1.ts';
-import {
-  recordReservationObservation,
-  recordReservationWorkV1,
-} from '../declarations/contracts/recordReservationWorkV1.ts';
-import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { operatorV2 } from '../declarations/serviceActors/operatorV2.ts';
-import { reservationService } from '../declarations/services/reservationService.ts';
 
+import { completeReservationProbeV2 } from './completeReservationProbeV2.ts';
 import { externalProbeLayer } from './externalProbeControls.ts';
-import {
-  completeReservationProbeV2,
-  probeReservationWorkV2,
-  recordPinnedProbe,
-} from './probeReservationWorkV2.ts';
+import { failingProbeV2 } from './failingProbeV2.ts';
+import { probeReservationWorkV2 } from './probeReservationWorkV2.ts';
+import { recordFailedProbeV2 } from './recordFailedProbeV2.ts';
+import { recordPinnedProbe } from './recordPinnedProbeV1.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 
-const recordFailedProbeV2 = makeServiceContractRelease(
-  defineServiceContract('recordFailedProbe'),
-  { version: 2, payload: {} },
-);
-const failingProbeV2 = makeServiceContractRelease(
-  defineServiceContract('failingProbe'),
-  { version: 2, payload: {} },
-);
-
-export const reservationsV2 = makeServiceRelease(reservationService, {
+export const reservationsV2 = upgradeService({
   version: 2,
   rebuildFrom: reservationsV1,
   layer: externalProbeLayer(2),
-  models: { reservation: reservationV1 },
+  extensions: {
+    recordReservationObservation: null,
+    performReservationWork: null,
+  },
   actors: {
     operator: operatorV2,
   },
   system: {
-    createReservation: createReservationV1,
-    performReservationWork: performReservationWorkV1,
+    requestReservationUsername: null,
     recordFailedProbe: recordFailedProbeV2,
     failingProbe: failingProbeV2,
   },
   contracts: {
-    recordReservationObservation,
+    requestReservationUsername: null,
+    rejectProbeObservation: null,
     completeReservationProbe: completeReservationProbeV2,
     recordPinnedProbe,
   },
   external: {
-    recordReservationWork: recordReservationWorkV1,
+    failingProbe: null,
     probeReservationWork: probeReservationWorkV2,
   },
 });

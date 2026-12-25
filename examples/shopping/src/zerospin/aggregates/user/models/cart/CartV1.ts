@@ -5,7 +5,8 @@ import { purchase } from '../purchase/purchase';
 
 import { cart } from './cart';
 
-export const cartV1 = sdk.makeModelVersion(cart, {
+export const cartV1 = sdk.makeModel({
+  definition: cart,
   version: 1,
   attributes: {
     promotion: sdk.primitives.json({

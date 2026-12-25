@@ -1,4 +1,4 @@
-import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import * as Effect from 'effect/Effect';
 
 import { makeTimeProbe } from '../command-evaluation-clock/evaluationClock.ts';
@@ -7,7 +7,8 @@ import { observeTimeV1 } from './observeTimeV1.ts';
 
 export const evaluation = makeTimeProbe();
 
-export const observeTimeV2 = upgradeServiceContractRelease(observeTimeV1, {
+export const observeTimeV2 = upgradeContract({
+  from: observeTimeV1,
   version: 2,
   up: () => evaluation.sample('adapter').pipe(Effect.as({})),
   guard: () => evaluation.sample('guard').pipe(Effect.asVoid),

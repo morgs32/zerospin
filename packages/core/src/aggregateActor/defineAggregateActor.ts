@@ -1,5 +1,11 @@
 import * as Schema from 'effect/Schema';
 
+export class AggregateActorDefinition<NAME extends string = string> {
+  declare private readonly definitionBrand: void;
+
+  constructor(readonly name: NAME) {}
+}
+
 /** Stable name shared by the versions of an admitted aggregate view. */
 export function defineAggregateActor<const NAME extends string>(props: {
   name: NAME;
@@ -9,5 +15,5 @@ export function defineAggregateActor<const NAME extends string>(props: {
   })(props);
   const { name } = props;
 
-  return { name };
+  return new AggregateActorDefinition(name);
 }

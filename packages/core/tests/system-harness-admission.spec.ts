@@ -1,18 +1,19 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeAggregateAgentRelease } from '@zerospin/core/agent/makeAggregateAgentRelease';
 import { makeServiceAgentRelease } from '@zerospin/core/agent/makeServiceAgentRelease';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import {
+  makeAggregate,
+  upgradeAggregate,
+} from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateAgentContractRelease } from '@zerospin/core/contracts/make/makeAggregateAgentContractRelease';
-import { makeServiceAgentContractRelease } from '@zerospin/core/contracts/make/makeServiceAgentContractRelease';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServiceContractExtension';
 import { defineModel } from '@zerospin/core/models/defineModel';
-import { makeModelVersion } from '@zerospin/core/models/make/makeModelVersion';
+import { makeModel } from '@zerospin/core/models/make/makeModel';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { executeAggregateSessionCommand } from '@zerospin/core/testing/systemHarness/harnessAggregateSession';
 import { makeSystemHarness } from '@zerospin/core/testing/systemHarness/makeSystemHarness';
@@ -27,15 +28,13 @@ describe('Service harness admission', () => {
   const setup = Effect.gen(function* () {
     const commandIds: string[] = [];
     const commandKinds: string[] = [];
-    const readCommandId = makeServiceContractRelease(
-      defineServiceContract('readCommandId'),
-      {
-        version: 1,
-        payload: {},
-        result: Schema.String,
-        program: () => Effect.succeed('executed'),
-      },
-    );
+    const readCommandId = makeContract({
+      definition: defineServiceContract('readCommandId'),
+      version: 1,
+      payload: {},
+      result: Schema.String,
+      program: () => Effect.succeed('executed'),
+    });
     const extension = makeServiceContractExtension(readCommandId, {
       models: {},
       operations: {},
@@ -51,7 +50,7 @@ describe('Service harness admission', () => {
       system: { readCommandId },
       extensions: { readCommandId: extension },
     } as const;
-    const release = makeServiceRelease(orders, props);
+    const release = makeService({ definition: orders, ...props });
     const boundApi = yield* Deferred.make<ISystemHarnessApplicationApi>();
     yield* makeSystemHarness({
       system: makeSystem({
@@ -68,7 +67,7 @@ describe('Service harness admission', () => {
   it.effect('refuses a lookalike release before the extension runs', () =>
     Effect.gen(function* () {
       const { api, props, commandIds } = yield* setup;
-      const other = makeServiceRelease(orders, props);
+      const other = makeService({ definition: orders, ...props });
       const error = yield* Effect.flip(api.executeServiceCommand(other, input));
       expect(error.code).toBe('system-harness-owner-unregistered');
       expect(commandIds).toEqual([]);
@@ -237,7 +236,8 @@ describe('Aggregate harness admission', () => {
 
 describe('Scheduled Agent harness admission', () => {
   const resource = defineModel({ name: 'letter', abbreviation: 'ltr' });
-  const letter = makeModelVersion(resource, {
+  const letter = makeModel({
+    definition: resource,
     version: 1,
     attributes: {},
     indexes: [],
@@ -272,14 +272,14 @@ describe('Scheduled Agent harness admission', () => {
       program: ({ payload }: { payload: { dueAt: number } }) =>
         Effect.sync(() => calls.push(payload.dueAt)),
     } as const;
-    const expire = makeAggregateAgentContractRelease(
-      defineAggregateContract('expire'),
-      behavior,
-    );
-    const unscheduled = makeAggregateAgentContractRelease(
-      defineAggregateContract('unscheduled'),
-      behavior,
-    );
+    const expire = makeContract({
+      definition: defineAggregateContract('expire'),
+      ...behavior,
+    });
+    const unscheduled = makeContract({
+      definition: defineAggregateContract('unscheduled'),
+      ...behavior,
+    });
     const { mailbox: inbox, organization } = makeInbox().system.aggregates;
     const { actors, system: grants } = inbox.releases[1];
     const props = {
@@ -288,28 +288,27 @@ describe('Scheduled Agent harness admission', () => {
       contracts: { expire, unscheduled },
       system: grants,
     };
-    const first = makeAggregateRelease(
-      { name: 'mailbox' },
-      { ...props, version: 1 },
-    );
-    const second = makeAggregateRelease(
-      { name: 'mailbox' },
-      {
-        ...props,
-        version: 2,
-        branchFrom: first,
-      },
-    );
+    const first = makeAggregate({
+      definition: { name: 'mailbox' },
+      ...props,
+      version: 1,
+    });
+    const second = upgradeAggregate({
+      ...props,
+      version: 2,
+      branchFrom: first,
+    });
     const expiry = makeAggregateAgentRelease({
       ...producer,
       ...mailbox,
       commandSchedules: { expire: { ...schedule, contract: expire } },
     });
-    const expireDelivery = makeServiceAgentContractRelease(
-      defineServiceContract('expire'),
-      behavior,
-    );
-    const service = makeServiceRelease(defineService({ name: 'delivery' }), {
+    const expireDelivery = makeContract({
+      definition: defineServiceContract('expire'),
+      ...behavior,
+    });
+    const service = makeService({
+      definition: defineService({ name: 'delivery' }),
       version: 1,
       models: { letter },
       contracts: { expire: expireDelivery },
@@ -381,33 +380,30 @@ describe('Scheduled Agent harness admission', () => {
     'finalizes an Agent model conflict and accepts the next position',
     () =>
       Effect.gen(function* () {
-        const issue = makeServiceAgentContractRelease(
-          defineServiceContract('issue'),
-          {
-            version: 1,
-            resource,
-            operations: { create: letter.operations.create },
-            program: ({ payload, operations }) =>
-              operations.create({
-                resourceId: payload.resourceId,
-                attributes: {},
-              }),
-          },
-        );
-        const copy = makeServiceAgentContractRelease(
-          defineServiceContract('copy'),
-          {
-            version: 1,
-            resource,
-            operations: { create: letter.operations.create },
-            program: ({ payload, operations }) =>
-              operations.create({
-                resourceId: `${payload.resourceId}_copy`,
-                attributes: {},
-              }),
-          },
-        );
-        const owner = makeServiceRelease(defineService({ name: 'delivery' }), {
+        const issue = makeContract({
+          definition: defineServiceContract('issue'),
+          version: 1,
+          resource,
+          operations: { create: letter.operations.create },
+          program: ({ payload, operations }) =>
+            operations.create({
+              resourceId: payload.resourceId,
+              attributes: {},
+            }),
+        });
+        const copy = makeContract({
+          definition: defineServiceContract('copy'),
+          version: 1,
+          resource,
+          operations: { create: letter.operations.create },
+          program: ({ payload, operations }) =>
+            operations.create({
+              resourceId: `${payload.resourceId}_copy`,
+              attributes: {},
+            }),
+        });
+        const owner = makeService({
+          definition: defineService({ name: 'delivery' }),
           version: 1,
           models: { letter },
           contracts: { issue, copy },

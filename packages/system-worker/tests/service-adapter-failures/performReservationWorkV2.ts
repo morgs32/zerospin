@@ -1,5 +1,5 @@
 import type { DownAdapterRefused } from '@zerospin/core/contracts/DownAdapterRefused';
-import { upgradeServiceContractRelease } from '@zerospin/core/contracts/make/upgradeServiceContractRelease';
+import { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
 import type { IContractInput } from '@zerospin/core/contracts/types';
 import type { IAnyError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -16,10 +16,8 @@ export const workAdapter = {
     Effect.succeed(payload),
 };
 
-export const performReservationWorkV2 = upgradeServiceContractRelease(
-  performReservationWorkV1,
-  {
-    version: 2,
-    down: ({ payload }) => workAdapter.down(payload),
-  },
-);
+export const performReservationWorkV2 = upgradeContract({
+  from: performReservationWorkV1,
+  version: 2,
+  down: ({ payload }) => workAdapter.down(payload),
+});

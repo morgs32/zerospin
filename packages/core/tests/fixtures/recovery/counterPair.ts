@@ -1,5 +1,5 @@
 import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
-import { makeAggregateRelease } from '@zerospin/core/aggregate/make/makeAggregateRelease';
+import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import {
   aggregateNodeCommands,
@@ -12,16 +12,15 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { makeInitializedAggregateSession } from '@zerospin/core/aggregateSession/makeInitializedAggregateSession';
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { defineServiceContract } from '@zerospin/core/contracts/defineServiceContract';
-import { makeAggregateContractRelease } from '@zerospin/core/contracts/make/makeAggregateContractRelease';
+import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
-import { makeServiceContractRelease } from '@zerospin/core/contracts/make/makeServiceContractRelease';
 import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
 import type { IContractProgramInput } from '@zerospin/core/contracts/types';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import type { ISqliteDrizzleDb } from '@zerospin/core/drizzle/types';
 import { defineService } from '@zerospin/core/service/defineService';
-import { makeServiceRelease } from '@zerospin/core/service/make/makeServiceRelease';
+import { makeService } from '@zerospin/core/service/make/makeService';
 import { makeServiceNodeOptimisticView } from '@zerospin/core/ServiceNode/makeServiceNodeOptimisticView';
 import { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
 import {
@@ -103,21 +102,23 @@ const baseline = {
   resolvedThrough: 0,
   resources: [first, second],
 };
-const aggregateIncrement = makeAggregateContractRelease(
-  defineAggregateContract('incrementPair'),
-  incrementPair,
-);
-const serviceIncrement = makeServiceContractRelease(
-  defineServiceContract('incrementPair'),
-  incrementPair,
-);
-const aggregate = makeAggregateRelease(defineAggregate({ name: 'pair' }), {
+const aggregateIncrement = makeContract({
+  definition: defineAggregateContract('incrementPair'),
+  ...incrementPair,
+});
+const serviceIncrement = makeContract({
+  definition: defineServiceContract('incrementPair'),
+  ...incrementPair,
+});
+const aggregate = makeAggregate({
+  definition: defineAggregate({ name: 'pair' }),
   version: 1,
   models,
   actors: {},
   system: { incrementPair: aggregateIncrement },
 });
-const service = makeServiceRelease(defineService({ name: 'pair' }), {
+const service = makeService({
+  definition: defineService({ name: 'pair' }),
   version: 1,
   models,
   system: { incrementPair: serviceIncrement },

@@ -1,27 +1,4 @@
-import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
-import { makeServiceActorRelease } from '@zerospin/core/serviceActor/make/makeServiceActorRelease';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 
-import { createReservationV1 as createReservation } from '../contracts/createReservationV1.ts';
-import { performReservationWorkV1 as performReservationWork } from '../contracts/performReservationWorkV1.ts';
-import { reservationV1 as reservation } from '../models/reservationV1.ts';
-
-import { operatorV1 as operator } from './operatorV1.ts';
-
-const reservationQueries = makeQueryDbVersion({ models: { reservation } });
-
-export const operatorV2 = makeServiceActorRelease(
-  { name: 'operator' },
-  {
-    version: 2,
-    db: reservationQueries,
-    exposedModels: { reservation },
-    authentication: operator.authentication,
-    contracts: {
-      performReservationWork,
-      createReservation,
-    },
-    selections: {
-      reservation: reservationQueries.findMany(reservation),
-    },
-  },
-);
+import { operatorV1 } from './operatorV1.ts';
+export const operatorV2 = upgradeActor({ from: operatorV1, version: 2 });

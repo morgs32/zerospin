@@ -1,4 +1,4 @@
-import { updateAggregateActorRelease } from '@zerospin/core/aggregateActor/updateAggregateActorRelease';
+import { upgradeActor } from '@zerospin/core/actor/upgradeActor';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 
 import { savePositionV2 } from './contracts/savePositionV2';
@@ -11,10 +11,11 @@ const db = makeQueryDbVersion({
   models: { game, savedPosition: savedPositionV2 },
 });
 
-export const humanV3 = updateAggregateActorRelease(humanV2, {
+export const humanV3 = upgradeActor({
+  from: humanV2,
   version: 3,
   db,
-  exposedModels: db.models,
+  models: db.models,
   selections: {
     game: db.findMany(game, {
       where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },

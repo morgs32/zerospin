@@ -1,6 +1,6 @@
 import type { IAnyAggregateActorRelease } from '../aggregateActor/types.ts';
 import type { IAggregateContractExtension } from '../contracts/makeAggregateContractExtension.ts';
-import type { IAnyOwnerGuard, IOwnerGuards } from '../contracts/ownerGuards.ts';
+import type { IAnyOwnerGuard } from '../contracts/ownerGuards.ts';
 import type { IAggregateContracts } from '../contracts/types.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
@@ -28,15 +28,20 @@ export type IAggregateRelease<
     IAnyAggregateActorRelease
   >,
   VERSION extends number = number,
-  GUARD_REQUIREMENTS = never,
+  GUARDS extends Readonly<
+    Record<string, Readonly<Record<string, unknown>> | undefined>
+  > = IAnyAggregateRelease['guards'],
   CONTRACTS extends IAggregateContracts = IAggregateContracts,
   SYSTEM extends IAggregateContracts = IAggregateContracts,
   EXTERNAL extends IAggregateContracts = IAggregateContracts,
   HISTORY extends IAggregateReleaseHistory<IAggregateReleaseIdentity<NAME>> =
     IAggregateReleaseHistory<IAggregateReleaseIdentity<NAME>>,
   API extends IReleaseApi = IReleaseApi,
+  LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
+  EXTENSIONS extends Readonly<Record<string, IAggregateContractExtension>> =
+    Readonly<Record<string, IAggregateContractExtension>>,
 > = {
-  readonly layer?: IOwnerReleaseLayer;
+  readonly layer?: LAYER;
   readonly definition: Readonly<{ name: NAME }>;
   readonly name: NAME;
   readonly version: VERSION;
@@ -46,16 +51,12 @@ export type IAggregateRelease<
   readonly contracts: Readonly<CONTRACTS>;
   readonly system: Readonly<SYSTEM>;
   readonly external: Readonly<EXTERNAL>;
-  readonly extensions: Readonly<Record<string, IAggregateContractExtension>>;
+  readonly extensions: Readonly<EXTENSIONS>;
   readonly actors: Readonly<ACTORS>;
   readonly guards: {
-    readonly [K in keyof ACTORS]?: IOwnerGuards<
-      ACTORS[K]['contracts'],
-      MODELS,
-      ACTORS[K]['claimsSchema']['Type'],
-      'aggregate',
-      GUARD_REQUIREMENTS
-    >;
+    readonly [N in keyof GUARDS]: {
+      readonly [K in keyof GUARDS[N]]: Extract<GUARDS[N][K], IAnyOwnerGuard>;
+    };
   };
 } & HISTORY;
 

@@ -23,7 +23,8 @@ import { purchaseV1 } from './models/purchase/PurchaseV1';
 import { purchaseItemV1 } from './models/purchaseItem/PurchaseItemV1';
 import { userAggregate } from './userAggregate';
 
-export const userAggregateReleaseV1 = sdk.makeAggregateRelease(userAggregate, {
+export const userAggregateReleaseV1 = sdk.makeAggregate({
+  definition: userAggregate,
   version: 1,
   layer: ShoppingProvidersLive,
   system: {
