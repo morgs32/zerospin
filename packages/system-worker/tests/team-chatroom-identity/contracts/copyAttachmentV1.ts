@@ -1,4 +1,5 @@
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+import type { IInferCommandPayload } from '@zerospin/core/models/types';
 import { makeZerospinError } from '@zerospin/error';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import * as Effect from 'effect/Effect';
@@ -12,7 +13,10 @@ import { finishAttachmentV1 } from './finishAttachmentV1.ts';
 
 export const copyAttachmentV1 = makeExternalContract({
   definition: copyAttachmentDefinitionV1,
-  request: Effect.fn('copyAttachment')(function* ({ payload }) {
+  request: Effect.fn('copyAttachment')(function* (props: {
+    payload: IInferCommandPayload<typeof copyAttachmentDefinitionV1.payload>;
+  }) {
+    const { payload } = props;
     const { env } = yield* Effect.promise(() => import('cloudflare:workers'));
     return yield* attachments
       .copyToTeam(payload, payload, async () => {

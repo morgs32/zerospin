@@ -1,4 +1,5 @@
 import { makeExternalContract } from '@zerospin/core/contracts/make/makeExternalContract';
+import type { IInferCommandPayload } from '@zerospin/core/models/types';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -12,7 +13,12 @@ import { recordPinnedProbe } from './recordPinnedProbeV1.ts';
 
 export const probeReservationWorkV2 = makeExternalContract({
   definition: probeReservationWorkDefinitionV2,
-  request: Effect.fn(function* ({ payload }) {
+  request: Effect.fn(function* (props: {
+    payload: IInferCommandPayload<
+      typeof probeReservationWorkDefinitionV2.payload
+    >;
+  }) {
+    const { payload } = props;
     const { version } = yield* ExternalProbe;
     return yield* requestExternalProbe(version, payload);
   }),
