@@ -17,7 +17,7 @@ The List System example defines a complete [standalone Session](https://github.c
 ```ts title="src/listStorySessionDefinition.ts"
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import type { ISystem } from '@zerospin/core/system/types';
-import { makeIdentity, primitives } from '@zerospin/sdk/browser';
+import { makeIdentity, primitives } from '@zerospin/sdk';
 import { addListItemV1 } from './addListItemV1';
 import { listItemV1 } from './listItemV1';
 

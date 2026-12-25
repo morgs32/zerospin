@@ -22,7 +22,8 @@ retries and business idempotency remain application responsibilities.
 
 ```ts
 import * as sdk from '@zerospin/sdk';
-import * as browser from '@zerospin/sdk/browser';
+import * as server from '@zerospin/sdk/server';
+import * as browser from '@zerospin/sdk';
 import { Context, Effect, Schema } from 'effect';
 
 // paymentV1.ts (browser-safe)
@@ -95,7 +96,7 @@ export class PaymentProvider extends Context.Service<
   }
 >()('PaymentProvider') {}
 
-export const processExternalPaymentV1 = sdk.makeExternalContract({
+export const processExternalPaymentV1 = server.makeExternalContract({
   definition: processExternalPaymentDefinitionV1,
   request: Effect.fn('processExternalPayment.request')(function* ({ payload }) {
     const provider = yield* PaymentProvider;

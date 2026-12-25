@@ -1,5 +1,6 @@
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import * as Schema from 'effect/Schema';
 
 import { catalogActorV1 } from './actors/catalogActorV1';
@@ -11,7 +12,7 @@ const FindQuoteProductsInput = Schema.Struct({
   productIds: Schema.mutable(Schema.Array(productV1.table.codec.fields.id)),
 });
 
-export const marketplaceServiceReleaseV1 = sdk.makeService({
+export const marketplaceServiceReleaseV1 = server.makeService({
   definition: sdk.defineService({ name: 'marketplace' }),
   version: 1,
   models,

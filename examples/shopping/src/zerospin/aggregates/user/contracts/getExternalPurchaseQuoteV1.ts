@@ -1,4 +1,5 @@
 import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
@@ -10,7 +11,7 @@ import { applyPurchaseQuoteV1 } from './applyPurchaseQuoteV1';
 import { getExternalPurchaseQuoteDefinitionV1 } from './getExternalPurchaseQuoteDefinitionV1';
 import { quotePurchase } from './utils/quotePurchase';
 
-export const getExternalPurchaseQuoteV1 = sdk.makeExternalContract({
+export const getExternalPurchaseQuoteV1 = server.makeExternalContract({
   definition: getExternalPurchaseQuoteDefinitionV1,
   serviceApis: {
     marketplace: {

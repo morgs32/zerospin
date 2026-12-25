@@ -12,7 +12,7 @@ import {
   useLiveQuery,
   useSession,
 } from '@zerospin/react';
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';

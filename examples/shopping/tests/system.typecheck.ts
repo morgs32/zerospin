@@ -1,7 +1,8 @@
 /** Compile-only checks for Agent grants, command results and selected rows. */
 import { expectTypeOf } from '@effect/vitest';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
-import type { IInferCommandPayload, ISystemApi } from '@zerospin/sdk';
+import type { IInferCommandPayload } from '@zerospin/sdk';
+import type { ISystemApi } from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 

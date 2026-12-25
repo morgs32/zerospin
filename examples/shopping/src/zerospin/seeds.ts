@@ -1,4 +1,5 @@
 import * as sdk from '@zerospin/sdk';
+import type { ISeedProgram } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 
 import { marketplaceServiceReleaseV1 } from './services/marketplace/marketplaceServiceReleaseV1';
@@ -80,7 +81,7 @@ const products = [
 ] as const;
 
 /** Sequential create-only seeds stop at the first failure; prior successes stay committed. */
-export const seeds: sdk.ISeedProgram = api =>
+export const seeds: ISeedProgram = api =>
   Effect.gen(function* () {
     const marketplace = api.getServiceApi(marketplaceServiceReleaseV1);
     const system = marketplace.actors.system();

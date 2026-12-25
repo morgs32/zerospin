@@ -49,13 +49,13 @@ Model fields and contract payloads appear as always-visible compact tables, flus
 
 ## Project metadata outside the browser
 
-Use your existing `sdk.makeSystem(...)` declaration in server or build code:
+Use your existing `server.makeSystem(...)` declaration in server or build code:
 
 ```ts title="Server or build code"
-import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import { system } from './zerospin/system';
 
-const systemSpec = sdk.makeSystemSpec({ system });
+const systemSpec = server.makeSystemSpec({ system });
 ```
 
 `makeSystemSpec` synchronously returns `ISystemSpec`, a type also exported from
@@ -69,7 +69,7 @@ numeric version bindings; `SystemDiagrams` resolves these through the same owner
 Actor exposed-model projections remain inline so limited views retain their exact
 fields. Native declaration APIs and browser session locks keep their own shapes.
 
-Pass `systemSpec` as JSON through your application's existing server loader, API response, or build-time data injection. Keep the authored `system` and root SDK runtime import outside the browser bundle, since they can import backend dependencies. The component receives metadata only and performs no fetching or authentication.
+Pass `systemSpec` as JSON through your application's existing server loader, API response, or build-time data injection. Keep the authored `system` and SDK server runtime import outside the browser bundle, since they can import backend dependencies. The component receives metadata only and performs no fetching or authentication.
 
 For build-time injection, the metadata is a snapshot: restart the development server or rebuild after changing the authored system. If you return it through an API, apply the application's existing access policy to that endpoint.
 

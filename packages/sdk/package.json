@@ -2,7 +2,7 @@
   "name": "@zerospin/sdk",
   "version": "1.0.0-alpha.30",
   "private": false,
-  "description": "Zerospin system barrel (re-exports from core)",
+  "description": "Zerospin shared declarations and server authoring",
   "files": [
     "dist",
     "src",
@@ -26,11 +26,6 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./browser": {
-      "types": "./dist/browser/index.d.ts",
-      "import": "./dist/browser/index.js",
-      "default": "./dist/browser/index.js"
-    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",
@@ -39,8 +34,8 @@
     "./agent-rules": "./skills/zerospin-parallel-models/SKILL.md",
     "./server": {
       "types": "./dist/server/index.d.ts",
-      "import": "./dist/server/index.js",
-      "default": "./dist/server/index.js"
+      "workerd": "./dist/server/index.js",
+      "node": "./dist/server/index.js"
     }
   },
   "scripts": {

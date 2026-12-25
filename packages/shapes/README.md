@@ -33,7 +33,7 @@ then creates immediate SQLite foreign keys with default NO ACTION behavior and
 typed query relations. Declaration order does not matter. Self relationships
 name their own table. Tables and their codecs need no resolution stage.
 
-Use `modelId({ model })` from `@zerospin/sdk/browser` for a stable model's
+Use `modelId({ model })` from `@zerospin/sdk` for a stable model's
 prefixed ID value, including command payloads and cross-database identities.
 Use `modelRef({ model, relation, inverse })` for a local model relationship.
 The owning release selects the concrete model version. Both helpers discard

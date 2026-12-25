@@ -1,3 +1,3 @@
-import { makeIdentity, primitives } from '@zerospin/sdk/browser';
+import { makeIdentity, primitives } from '@zerospin/sdk';
 
 export const playerIdentity = makeIdentity({ userId: primitives.text() });

@@ -69,7 +69,7 @@ if (typeof window !== 'undefined' || 'WorkerNavigator' in globalThis) {
     realm[key] = { errorClass: ZerospinError, moduleUrl: import.meta.url };
   } else if (first.errorClass !== ZerospinError) {
     console.error(
-      'This browser realm loaded two different ZerospinError constructors. Inspect how @zerospin/sdk/browser and @zerospin/core resolve @zerospin/error.',
+      'This browser realm loaded two different ZerospinError constructors. Inspect how @zerospin/sdk and @zerospin/core resolve @zerospin/error.',
       { firstModuleUrl: first.moduleUrl, currentModuleUrl: import.meta.url },
     );
   }

@@ -84,15 +84,35 @@ async function packageOwners() {
   const configPath = join(directory, 'zerospin.config.ts');
   const require = createRequire(import.meta.url);
   await writeModules(directory, {
+    'cart.mjs': `
+      import * as sdk from '@zerospin/sdk';
+      export const cart = sdk.defineModel({ name: 'cart', abbreviation: 'crt' });
+      export const cartV1 = sdk.makeModel({ definition: cart, version: 1, attributes: {}, indexes: [] });
+      export const addToCartV1 = sdk.makeContract({ definition: sdk.defineAggregateContract('addToCart'), version: 1, payload: {} });
+    `,
     'checkout.mjs': `
       import * as sdk from '@zerospin/sdk';
-      const cart = sdk.defineModel({name:'cart',abbreviation:'crt'});
-      export const cartV1 = sdk.makeModel({definition:cart,version:1,attributes:{},indexes:[]});
+      import * as server from '@zerospin/sdk/server';
+      import assert from 'node:assert/strict';
+      import { cart, cartV1, addToCartV1 } from './cart.mjs';
+      export { cartV1 } from './cart.mjs';
       export const remind = sdk.makeContract({definition:sdk.defineAggregateContract('remind'),version:1,resource:cart});
-      export const checkout = sdk.makeAggregate({definition:sdk.defineAggregate({ name: 'checkout' }), version: 1, actors: {}, models: {cart:cartV1}, contracts:{remind} });
+      const db = sdk.makeQueryDbVersion({ models: { cart: cartV1 } });
+      const systemActor = server.makeActor({
+        definition: server.defineAggregateActor({ name: 'system' }),
+        version: 1,
+        db,
+        selections: { cart: db.findMany(cartV1) },
+        contracts: { addToCart: addToCartV1 },
+      });
+      export const checkout = server.makeAggregate({definition:sdk.defineAggregate({ name: 'checkout' }), version: 1, actors: { system: systemActor }, models: {cart:cartV1}, contracts:{remind} });
+      assert.equal(checkout.actors.system, systemActor);
+      assert.equal(checkout.actors.system.contracts.addToCart, addToCartV1);
+      assert.equal(checkout.models.cart, cartV1);
     `,
     'reservations.mjs': `
       import * as sdk from '@zerospin/sdk';
+      import * as server from '@zerospin/sdk/server';
       const resource = sdk.defineModel({ name: 'reservation', abbreviation: 'rsv' });
       export const expire = sdk.makeContract({definition:sdk.defineServiceContract('expire'),version:1,resource});
       export const reservation = sdk.makeModel({definition:resource,
@@ -101,12 +121,12 @@ async function packageOwners() {
           ...(typeof WebSocketPair === 'function' ? { venue: sdk.primitives.text() } : {}),
         }, indexes: [],
       });
-      export const reservations = sdk.makeService({definition:sdk.defineService({ name: 'reservations' }),
+      export const reservations = server.makeService({definition:sdk.defineService({ name: 'reservations' }),
         version: 1, models: { reservation }, contracts:{expire},
       });
     `,
     'agents.mjs': `
-      import * as sdk from '@zerospin/sdk';
+      import * as sdk from '@zerospin/sdk/server';
       import { cartV1, remind } from './checkout.mjs';
       import { reservation, expire } from './reservations.mjs';
       export const remindersV2 = sdk.makeAggregateAgentRelease({
@@ -119,7 +139,7 @@ async function packageOwners() {
       });
     `,
     'system.ts': `
-      import * as sdk from '@zerospin/sdk';
+      import * as sdk from '@zerospin/sdk/server';
       import { remindersV2, expiryV3 } from './agents.mjs';
       import { checkout } from './checkout.mjs';
       import { reservations } from './reservations.mjs';
@@ -130,7 +150,7 @@ async function packageOwners() {
       });
     `,
     'zerospin.config.ts': `
-      import * as sdk from '@zerospin/sdk';
+      import * as sdk from '@zerospin/sdk/server';
       import { system } from './system';
       export default sdk.makeConfig({ system });
     `,
@@ -218,7 +238,11 @@ async function packageOwners() {
   }
   const owners = [];
   for (const { worker } of loaded.workers) {
-    const script = await bundle(worker.main);
+    const script = await compileWorker({
+      entrypoint: worker.main,
+      projectDirectory: directory,
+      workerName: worker.name,
+    });
     owners.push({
       name: worker.name,
       script,
@@ -429,7 +453,7 @@ it('retains a live Service build for in-flight work while queued work starts on 
   await writeFile(
     specModule,
     `
-    import * as sdk from '@zerospin/sdk';
+    import * as sdk from '@zerospin/sdk/server';
     import { makeQueryDbVersion, prepareReadQuery } from '@zerospin/core/models/make/makeQueryDbVersion';
     import { inventory, reservations, reservation, hold } from './original.mjs';
     const spec = sdk.makeSystemSpec({ system: sdk.makeSystem({

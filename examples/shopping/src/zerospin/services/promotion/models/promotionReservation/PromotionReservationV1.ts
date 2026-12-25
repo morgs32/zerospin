@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 import { cart } from '../../../../aggregates/user/models/cart/cart';
 import { purchase } from '../../../../aggregates/user/models/purchase/purchase';

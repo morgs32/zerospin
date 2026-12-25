@@ -86,7 +86,7 @@ import {
   defineAggregateContract,
   makeContract,
   primitives,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 import { Effect, Schema } from 'effect';
 
 export const describeNoteV1 = makeContract({
@@ -103,7 +103,7 @@ export const describeNoteV1 = makeContract({
 `describeNoteV2.ts`:
 
 ```ts
-import { primitives, upgradeContract } from '@zerospin/sdk/browser';
+import { primitives, upgradeContract } from '@zerospin/sdk';
 import { Effect } from 'effect';
 
 import { describeNoteV1 } from './describeNoteV1';

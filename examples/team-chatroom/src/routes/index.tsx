@@ -21,7 +21,7 @@ import {
   useLiveQuery,
   useSession,
 } from '@zerospin/react';
-import { PublishableKey, ZerospinApiUrl } from '@zerospin/sdk/browser';
+import { PublishableKey, ZerospinApiUrl } from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Redacted from 'effect/Redacted';

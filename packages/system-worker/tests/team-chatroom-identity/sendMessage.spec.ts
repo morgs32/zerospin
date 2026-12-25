@@ -2,7 +2,7 @@ import { makeMockAggregateSession } from '@zerospin/browser';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
-import { stageAggregateSessionCommand } from '@zerospin/sdk/browser';
+import { stageAggregateSessionCommand } from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { expect, it, onTestFinished } from 'vitest';

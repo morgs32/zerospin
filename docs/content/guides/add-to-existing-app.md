@@ -45,7 +45,7 @@ Use these import boundaries:
 
 ```ts
 // Browser-safe models, ordinary contracts, IDs, validation, and staging.
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 // Browser lifetimes and transport configuration.
 import { makeConnectedAggregateSession } from '@zerospin/browser';
 // React ownership and reactive local reads.
@@ -58,7 +58,7 @@ import {
 } from '@zerospin/react';
 ```
 
-The server SDK entry, `@zerospin/sdk`, also exports System/owner/actor factories, mappings, and external contracts. Keep that entry and authentication/provider modules out of your browser import graph. Do not import a backend `system.ts` just to reuse a model; import the model's defining file directly.
+Use `@zerospin/sdk/server` for executable System, owner and Actor authoring, contract extensions, and external implementations. Keep that entry and authentication/provider modules out of your browser import graph. Do not import a backend `system.ts` just to reuse a model; import the model's defining file directly.
 
 ## Add the feature in this order
 

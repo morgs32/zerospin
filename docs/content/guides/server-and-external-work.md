@@ -175,8 +175,8 @@ destination command IDs and invokes no provider. Original canonical execution
 prepares the outgoing intents and commits them with local changes and `outcome`.
 
 Import ordinary constructors, `makeCommandOperation`, owner definitions and pure
-external definitions from `@zerospin/sdk/browser`. Backend implementations use
-`makeExternalContract({ definition, request, onSuccess, onFailure })` from `@zerospin/sdk`. Keep provider Layers, bindings, secrets, owner
+external definitions from `@zerospin/sdk`. Backend implementations use
+`makeExternalContract({ definition, request, onSuccess, onFailure })` from `@zerospin/sdk/server`. Keep provider Layers, bindings, secrets, owner
 authentication and continuation implementations in the backend graph.
 
 ## Schedule work in the ordinary move program

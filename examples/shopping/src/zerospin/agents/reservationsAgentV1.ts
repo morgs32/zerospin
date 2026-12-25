@@ -1,4 +1,4 @@
-import { makeServiceAgentRelease } from '@zerospin/sdk';
+import { makeServiceAgentRelease } from '@zerospin/sdk/server';
 
 import { expireReservationV1 } from '../services/promotion/ExpireReservationV1';
 import { promotionReservationV1 } from '../services/promotion/models/promotionReservation/PromotionReservationV1';

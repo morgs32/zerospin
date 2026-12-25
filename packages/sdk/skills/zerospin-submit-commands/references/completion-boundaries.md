@@ -5,7 +5,7 @@ uncertain delivery, or present failures.
 
 ## Public call contract
 
-All four functions are exported from `@zerospin/sdk/browser` and take
+All four functions are exported from `@zerospin/sdk` and take
 `{ session, contractName, payload }`. Use the actual initialized session rather than
 a release, and the exact name and payload registered in its public contract map.
 The payload contains every business input, including named model IDs. Command
