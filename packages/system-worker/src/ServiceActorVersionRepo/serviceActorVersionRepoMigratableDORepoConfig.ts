@@ -27,7 +27,7 @@ export const serviceActorVersionRepoMigratableDORepoConfig =
         { [serviceRelease.version]: serviceRelease },
         key,
       );
-      yield* validateProjection(actor, key.projection);
+      yield* validateProjection({ actor, projection: key.projection });
       // Selection RAW SQL can read canonical tables without a complete declared dependency graph.
       return makeResourceDbConfig({
         models: serviceRelease.models,

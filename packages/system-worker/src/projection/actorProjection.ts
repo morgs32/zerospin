@@ -14,10 +14,11 @@ export type IProjectionActor = Pick<
 >;
 
 /** Only exposed queries partition the view. The Aggregate address already binds aggregateId. */
-export const bindProjection = Effect.fn('bindProjection')(function* (
-  actor: IProjectionActor,
-  identity: Readonly<Record<string, unknown>>,
-) {
+export const bindProjection = Effect.fn('bindProjection')(function* (props: {
+  actor: IProjectionActor;
+  identity: Readonly<Record<string, unknown>>;
+}) {
+  const { actor, identity } = props;
   const fields = new Set<string>();
   for (const model of Object.keys(actor.session?.exposedModels ?? {})) {
     const selection = actor.capturedSelections[model];
@@ -55,23 +56,28 @@ export const ProjectionKey = Schema.fromJsonString(ProjectionValues).pipe(
   ),
 );
 
+type IProjectionProps = {
+  actor: IProjectionActor;
+  projection: typeof ProjectionValues.Type;
+};
+
 export const validateProjection = Effect.fn('validateProjection')(function* (
-  actor: IProjectionActor,
-  projection: typeof ProjectionValues.Type,
+  props: IProjectionProps,
 ) {
+  const { actor, projection } = props;
   if (
     !actor.session ||
-    !isEqual(yield* bindProjection(actor, projection), projection)
+    !isEqual(yield* bindProjection({ actor, identity: projection }), projection)
   ) {
     return yield* makeZerospinError('actor-capability-mismatch');
   }
 });
 
 export const encodeProjection = Effect.fn('encodeProjection')(function* (
-  actor: IProjectionActor,
-  projection: typeof ProjectionValues.Type,
+  props: IProjectionProps,
 ) {
-  yield* validateProjection(actor, projection);
+  const { projection } = props;
+  yield* validateProjection(props);
   return yield* Schema.encodeEffect(ProjectionKey)(projection).pipe(
     mapParseError({
       code: 'repo-key-encode-failed',

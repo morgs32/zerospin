@@ -161,7 +161,10 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.serviceName}@${this.key.serviceVersion}`,
           });
         }
-        const projectionKey = yield* encodeProjection(actor, projection).pipe(
+        const projectionKey = yield* encodeProjection({
+          actor,
+          projection,
+        }).pipe(
           Effect.mapError(() => makeZerospinError('repo-key-encode-failed')),
         );
         return { actorName, projectionKey };

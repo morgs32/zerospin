@@ -7,6 +7,7 @@ import { finalizeCommand } from '@zerospin/owner-release-worker/AggregateVersion
 import { readEvaluatedCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/readEvaluatedCommand/readEvaluatedCommand';
 import { replayCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/replayCommands/replayCommand';
 import { env } from 'cloudflare:workers';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Semaphore from 'effect/Semaphore';
@@ -274,7 +275,13 @@ describe('Aggregate original execution', () => {
             commitWithRecovery: () => Effect.interrupt,
           }),
         );
-        expect(interrupted._tag).toBe('Failure');
+        if (interrupted._tag === 'Success') {
+          expect.fail('Expected an interrupted commit');
+        }
+        expect(
+          Cause.hasInterruptsOnly(interrupted.cause),
+          Cause.pretty(interrupted.cause),
+        ).toBe(true);
         expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(1);
         role = 'removed';
         const denied = yield* finalizeCommand({ ...props, command: pending() });

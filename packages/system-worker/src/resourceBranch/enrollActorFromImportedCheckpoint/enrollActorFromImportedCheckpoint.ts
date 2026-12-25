@@ -37,7 +37,7 @@ export const enrollActorFromImportedCheckpoint = Effect.fn(
   if (actor.version !== actorVersion) {
     return yield* makeZerospinError('actor-version-unsupported');
   }
-  const projectionKey = yield* encodeProjection(actor, projection);
+  const projectionKey = yield* encodeProjection({ actor, projection });
   yield* Effect.sync(() =>
     props.insertSubscriber(
       actorName,

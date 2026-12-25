@@ -302,13 +302,7 @@ export function makeSystemHarness(
                       actorName: 'system',
                       actorVersion: actor.version,
                       origin: 'recorded',
-                      source:
-                        work.store.kind === 'aggregate'
-                          ? JSON.stringify([
-                              work.store.release.name,
-                              work.store.aggregateId,
-                            ])
-                          : JSON.stringify([work.store.release.name]),
+                      source: work.store.chainAddress,
                       sourceIndex: work.sourceIndex,
                       operationIndex: work.operationIndex,
                       id: work.destinationId,

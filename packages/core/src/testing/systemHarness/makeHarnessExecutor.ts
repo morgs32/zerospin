@@ -63,13 +63,7 @@ type IHarnessExecution = Readonly<{
 }>;
 
 const commandKey = (store: IHarnessStore, id: ISystemHarnessCommand['id']) =>
-  JSON.stringify([
-    store.kind,
-    store.release.name,
-    store.release.version,
-    store.kind === 'aggregate' ? store.aggregateId : null,
-    id,
-  ]);
+  JSON.stringify([store.chainAddress, store.release.version, id]);
 
 /** Own command identity, local outcomes and completion after model commitment. */
 export function makeHarnessExecutor(props: {
@@ -95,13 +89,8 @@ export function makeHarnessExecutor(props: {
   const indexByChain = new Map<string, number>();
   // The same Chain orders every release, including commands that ended in refusal.
   const advanceChain = (store: IHarnessStore) => {
-    const key = JSON.stringify(
-      store.kind === 'aggregate'
-        ? [store.release.name, store.aggregateId]
-        : [store.release.name],
-    );
-    const index = (indexByChain.get(key) ?? 0) + 1;
-    indexByChain.set(key, index);
+    const index = (indexByChain.get(store.chainAddress) ?? 0) + 1;
+    indexByChain.set(store.chainAddress, index);
     return index;
   };
   const assignCommandId = (

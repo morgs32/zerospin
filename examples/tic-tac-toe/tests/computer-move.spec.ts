@@ -455,6 +455,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
       kind: 'aggregate',
       release: aggregateRelease,
       aggregateId: owner.aggregateId,
+      chainAddress: JSON.stringify([owner.aggregateName, owner.aggregateId]),
       db,
     } as const;
   });
