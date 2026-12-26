@@ -1,257 +1,259 @@
 {
-  "run": "a7da61aaed30f2d24bf18ade4e5032226debff51/51887060545/1",
+  "run": "bd4bf49dc6b3c550674d1258528018a3133265e8/51888076297/1",
   "durations": {
     "node": {
-      "examples/error-contracts/tests/duplicate-constructor.spec.ts": 265,
-      "examples/error-contracts/tests/framework-errors.spec.ts": 297,
-      "examples/shopping/tests/promotion-checkout.spec.ts": 2135,
-      "examples/shopping/tests/promotion.spec.ts": 2963,
-      "examples/shopping/tests/system.spec.ts": 4672,
-      "examples/shopping/tests/wishlist.spec.ts": 730,
-      "examples/team-chatroom/tests/sendMessage.spec.ts": 1367,
-      "examples/tic-tac-toe/tests/computer-move.spec.ts": 1707,
-      "examples/username/tests/avatar-api.spec.ts": 588,
-      "examples/username/tests/avatar-session.spec.ts": 1223,
-      "packages/browser/tests/aggregate-replica-lifetime.spec.ts": 914,
-      "packages/browser/tests/local-identity.spec.ts": 735,
-      "packages/browser/tests/node-authentication.spec.ts": 252,
-      "packages/browser/tests/node-network-errors.spec.ts": 7178,
-      "packages/browser/tests/node-subscriber-disposal.spec.ts": 882,
-      "packages/browser/tests/service-replica-lifetime.spec.ts": 1596,
-      "packages/browser/tests/team-identity.spec.ts": 957,
-      "packages/cli/tests/deploy-recovery.spec.ts": 2787,
-      "packages/cli/tests/development-restart.spec.ts": 27833,
-      "packages/cli/tests/development-storage.spec.ts": 368,
-      "packages/cli/tests/same-release-builds.spec.ts": 7493,
-      "packages/cli/tests/send-cloud-bundle.spec.ts": 5087,
-      "packages/cli/tests/system-worker-entrypoint.spec.ts": 263,
-      "packages/core/src/contracts/nextCommandUuidV7.spec.ts": 28,
-      "packages/core/tests/agent-contracts.spec.ts": 852,
-      "packages/core/tests/aggregate-api-dependencies.spec.ts": 500,
-      "packages/core/tests/authored-names.spec.ts": 702,
-      "packages/core/tests/contract-inputs.spec.ts": 568,
-      "packages/core/tests/contract-output-validation.spec.ts": 528,
-      "packages/core/tests/makeIdentity.spec.ts": 694,
-      "packages/core/tests/model-resource-boundaries.spec.ts": 4108,
-      "packages/core/tests/node-final-before-reply.spec.ts": 905,
-      "packages/core/tests/node-history-recovery.spec.ts": 6939,
-      "packages/core/tests/node-projection.spec.ts": 2424,
-      "packages/core/tests/node-subscriber-disposal.spec.ts": 748,
-      "packages/core/tests/node-subscriber-publication.spec.ts": 261,
-      "packages/core/tests/node-view-recovery.spec.ts": 4942,
-      "packages/core/tests/receipt-delivery.spec.ts": 1137,
-      "packages/core/tests/release-api.spec.ts": 826,
-      "packages/core/tests/service-api-dependencies.spec.ts": 431,
-      "packages/core/tests/session-replay-refusal.spec.ts": 3424,
-      "packages/core/tests/session-result.spec.ts": 369,
-      "packages/core/tests/session-staging-inverses.spec.ts": 3904,
-      "packages/core/tests/session-telemetry.spec.ts": 486,
-      "packages/core/tests/subscription-cost.spec.ts": 1517,
-      "packages/core/tests/system-harness-admission.spec.ts": 1571,
-      "packages/media-library/tests/storage.spec.ts": 1436,
-      "packages/native/tests/connected-session.spec.ts": 4419,
-      "packages/native/tests/connected-storage.spec.ts": 2822,
-      "packages/native/tests/standalone-session.spec.ts": 2059,
-      "packages/native/tests/swiftResources.spec.ts": 5319,
-      "packages/react/tests/session-providers.spec.tsx": 3227,
-      "packages/sdk/tests/installed-consumer.spec.mjs": 15274,
-      "packages/storybook/tests/model-diagram.spec.ts": 353,
-      "packages/storybook/tests/model-story-layout.spec.ts": 130,
-      "packages/storybook/tests/modelSpecPlugin.spec.ts": 1171,
-      "packages/system-worker/tests/actor-session-locks/actor-session-locks.spec.ts": 534,
-      "packages/system-worker/tests/agent-contracts/agent-admission.spec.ts": 961,
-      "packages/system-worker/tests/agent-contracts/agent-contracts.spec.ts": 467,
-      "packages/system-worker/tests/agent-contracts/agent-import.spec.ts": 957,
-      "packages/system-worker/tests/chain-command-delivery/actor-access.spec.ts": 642,
-      "packages/system-worker/tests/chain-command-delivery/actor-selections.spec.ts": 1158,
-      "packages/system-worker/tests/chain-command-delivery/aggregate-release-work.spec.ts": 418,
-      "packages/system-worker/tests/chain-command-delivery/identity-access.spec.ts": 628,
-      "packages/system-worker/tests/chain-command-delivery/observe-recorded-command.spec.ts": 267,
-      "packages/system-worker/tests/chain-command-delivery/session-originals.spec.ts": 1058,
-      "packages/system-worker/tests/command-evaluation-clock/command-evaluation-clock.spec.ts": 180,
-      "packages/system-worker/tests/native-system-api/foreground-delivery.spec.ts": 217,
-      "packages/system-worker/tests/repo-lifecycle/executable-release-dependencies.spec.ts": 691,
-      "packages/system-worker/tests/repo-lifecycle/named-aggregate-api.spec.ts": 940,
-      "packages/system-worker/tests/repo-lifecycle/release-storage.spec.ts": 2159,
-      "packages/system-worker/tests/repo-names/repo-names.spec.ts": 2549,
-      "packages/system-worker/tests/service-command-admission/command-envelope.spec.ts": 255,
-      "packages/system-worker/tests/service-command-admission/inspectServiceReleaseWork.spec.ts": 518,
-      "packages/system-worker/tests/service-command-admission/prepareRecordedServiceDelivery.spec.ts": 585,
-      "packages/system-worker/tests/service-materialization/actor-originals.spec.ts": 1825,
-      "packages/system-worker/tests/team-chatroom-identity/sendMessage.spec.ts": 796,
-      "scripts/alpha-consumers.spec.mjs": 2655,
-      "scripts/alpha-registry.spec.mjs": 71,
-      "scripts/nx-test-targets.spec.mjs": 23,
-      "scripts/verify-vitest.spec.mjs": 70,
-      "scripts/vitest-shards.spec.mjs": 87
+      "examples/error-contracts/tests/duplicate-constructor.spec.ts": 220,
+      "examples/error-contracts/tests/framework-errors.spec.ts": 357,
+      "examples/shopping/tests/promotion-checkout.spec.ts": 1963,
+      "examples/shopping/tests/promotion.spec.ts": 2486,
+      "examples/shopping/tests/system.spec.ts": 4592,
+      "examples/shopping/tests/wishlist.spec.ts": 572,
+      "examples/team-chatroom/tests/sendMessage.spec.ts": 969,
+      "examples/tic-tac-toe/tests/computer-move.spec.ts": 1394,
+      "examples/username/tests/avatar-api.spec.ts": 751,
+      "examples/username/tests/avatar-session.spec.ts": 1471,
+      "packages/browser/tests/aggregate-replica-lifetime.spec.ts": 1116,
+      "packages/browser/tests/local-identity.spec.ts": 695,
+      "packages/browser/tests/node-authentication.spec.ts": 267,
+      "packages/browser/tests/node-network-errors.spec.ts": 7515,
+      "packages/browser/tests/node-subscriber-disposal.spec.ts": 894,
+      "packages/browser/tests/service-replica-lifetime.spec.ts": 1240,
+      "packages/browser/tests/team-identity.spec.ts": 860,
+      "packages/cli/tests/deploy-recovery.spec.ts": 3215,
+      "packages/cli/tests/development-restart.spec.ts": 41149,
+      "packages/cli/tests/development-storage.spec.ts": 341,
+      "packages/cli/tests/same-release-builds.spec.ts": 7383,
+      "packages/cli/tests/send-cloud-bundle.spec.ts": 5101,
+      "packages/cli/tests/system-worker-entrypoint.spec.ts": 394,
+      "packages/core/src/contracts/nextCommandUuidV7.spec.ts": 36,
+      "packages/core/tests/agent-contracts.spec.ts": 834,
+      "packages/core/tests/aggregate-api-dependencies.spec.ts": 668,
+      "packages/core/tests/authored-names.spec.ts": 779,
+      "packages/core/tests/contract-inputs.spec.ts": 521,
+      "packages/core/tests/contract-output-validation.spec.ts": 640,
+      "packages/core/tests/makeIdentity.spec.ts": 1662,
+      "packages/core/tests/model-resource-boundaries.spec.ts": 4183,
+      "packages/core/tests/node-final-before-reply.spec.ts": 634,
+      "packages/core/tests/node-history-recovery.spec.ts": 5821,
+      "packages/core/tests/node-projection.spec.ts": 3072,
+      "packages/core/tests/node-subscriber-disposal.spec.ts": 791,
+      "packages/core/tests/node-subscriber-publication.spec.ts": 350,
+      "packages/core/tests/node-view-recovery.spec.ts": 4009,
+      "packages/core/tests/receipt-delivery.spec.ts": 1189,
+      "packages/core/tests/release-api.spec.ts": 789,
+      "packages/core/tests/service-api-dependencies.spec.ts": 417,
+      "packages/core/tests/session-replay-refusal.spec.ts": 2674,
+      "packages/core/tests/session-result.spec.ts": 266,
+      "packages/core/tests/session-staging-inverses.spec.ts": 3167,
+      "packages/core/tests/session-telemetry.spec.ts": 407,
+      "packages/core/tests/subscription-cost.spec.ts": 2213,
+      "packages/core/tests/system-harness-admission.spec.ts": 1322,
+      "packages/media-library/tests/storage.spec.ts": 2007,
+      "packages/native/tests/connected-session.spec.ts": 4697,
+      "packages/native/tests/connected-storage.spec.ts": 3444,
+      "packages/native/tests/standalone-session.spec.ts": 2246,
+      "packages/native/tests/swiftResources.spec.ts": 6120,
+      "packages/react/tests/session-providers.spec.tsx": 3330,
+      "packages/sdk/tests/installed-consumer.spec.mjs": 12510,
+      "packages/storybook/tests/model-diagram.spec.ts": 340,
+      "packages/storybook/tests/model-story-layout.spec.ts": 175,
+      "packages/storybook/tests/modelSpecPlugin.spec.ts": 863,
+      "packages/system-worker/tests/actor-session-locks/actor-session-locks.spec.ts": 583,
+      "packages/system-worker/tests/agent-contracts/agent-admission.spec.ts": 1132,
+      "packages/system-worker/tests/agent-contracts/agent-contracts.spec.ts": 491,
+      "packages/system-worker/tests/agent-contracts/agent-import.spec.ts": 770,
+      "packages/system-worker/tests/chain-command-delivery/actor-access.spec.ts": 1031,
+      "packages/system-worker/tests/chain-command-delivery/actor-selections.spec.ts": 2191,
+      "packages/system-worker/tests/chain-command-delivery/aggregate-release-work.spec.ts": 522,
+      "packages/system-worker/tests/chain-command-delivery/identity-access.spec.ts": 897,
+      "packages/system-worker/tests/chain-command-delivery/observe-recorded-command.spec.ts": 257,
+      "packages/system-worker/tests/chain-command-delivery/session-originals.spec.ts": 1209,
+      "packages/system-worker/tests/command-evaluation-clock/command-evaluation-clock.spec.ts": 178,
+      "packages/system-worker/tests/native-system-api/foreground-delivery.spec.ts": 259,
+      "packages/system-worker/tests/repo-lifecycle/executable-release-dependencies.spec.ts": 674,
+      "packages/system-worker/tests/repo-lifecycle/named-aggregate-api.spec.ts": 677,
+      "packages/system-worker/tests/repo-lifecycle/release-storage.spec.ts": 1913,
+      "packages/system-worker/tests/repo-names/repo-names.spec.ts": 2772,
+      "packages/system-worker/tests/service-command-admission/command-envelope.spec.ts": 300,
+      "packages/system-worker/tests/service-command-admission/inspectServiceReleaseWork.spec.ts": 511,
+      "packages/system-worker/tests/service-command-admission/prepareRecordedServiceDelivery.spec.ts": 516,
+      "packages/system-worker/tests/service-materialization/actor-originals.spec.ts": 1444,
+      "packages/system-worker/tests/team-chatroom-identity/sendMessage.spec.ts": 824,
+      "scripts/alpha-consumers.spec.mjs": 2369,
+      "scripts/alpha-registry.spec.mjs": 61,
+      "scripts/nx-test-targets.spec.mjs": 27,
+      "scripts/report-vitest-shards.spec.mjs": 26,
+      "scripts/verify-vitest.spec.mjs": 77,
+      "scripts/vitest-partition.spec.mjs": 82,
+      "scripts/vitest-shards.spec.mjs": 71
     },
     "shopping-components": {
-      "examples/shopping/tests/shopping-cart-sidebar.spec.tsx": 4660
+      "examples/shopping/tests/shopping-cart-sidebar.spec.tsx": 4895
     },
     "workerd/agent-node-aggregate": {
-      "packages/system-worker/tests/agent-node-aggregate/agent-node-aggregate.workerd.spec.ts": 50337
+      "packages/system-worker/tests/agent-node-aggregate/agent-node-aggregate.workerd.spec.ts": 53451
     },
     "workerd/agent-node-service": {
-      "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts": 58198
+      "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts": 53336
     },
     "workerd/agent-node-service-split": {
-      "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts": 12205
+      "packages/system-worker/tests/agent-node-service/agent-node-service.workerd.spec.ts": 13500
     },
     "workerd/aggregate-adapter-account-v1": {
-      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 13928
+      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 19110
     },
     "workerd/aggregate-adapter-account-v2": {
-      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 16339
+      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 18227
     },
     "workerd/aggregate-adapter-failures": {
-      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 22944
+      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 23898
     },
     "workerd/aggregate-adapter-failures-pinned": {
-      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 22522
+      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 18062
     },
     "workerd/aggregate-adapter-game-finished": {
-      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 12253
+      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 17799
     },
     "workerd/aggregate-adapter-game-replay": {
-      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 15173
+      "packages/system-worker/tests/aggregate-adapter-failures/aggregate-adapter-failures.workerd.spec.ts": 15661
     },
     "workerd/aggregate-history-fanout": {
-      "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts": 24488
+      "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts": 23458
     },
     "workerd/aggregate-history-fanout-root": {
-      "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts": 11502
+      "packages/system-worker/tests/aggregate-history-fanout/aggregate-history-fanout.workerd.spec.ts": 11850
     },
     "workerd/aggregate-time": {
-      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 18043
+      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 15700
     },
     "workerd/aggregate-time-v2": {
-      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 15537
+      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 18452
     },
     "workerd/aggregate-time-v3": {
-      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 11595
+      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 14854
     },
     "workerd/aggregate-time-v4": {
-      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 17146
+      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 12370
     },
     "workerd/aggregate-time-v5": {
-      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 16447
+      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 14370
     },
     "workerd/aggregate-time-v6": {
-      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 12916
+      "packages/system-worker/tests/aggregate-time/aggregate-time.workerd.spec.ts": 16557
     },
     "workerd/alarm-registries": {
-      "packages/system-worker/tests/alarm-registries/alarm-registries.workerd.spec.ts": 9498
+      "packages/system-worker/tests/alarm-registries/alarm-registries.workerd.spec.ts": 9553
     },
     "workerd/chain-command-delivery": {
-      "packages/system-worker/tests/chain-command-delivery/chain-command-delivery.workerd.spec.ts": 37564
+      "packages/system-worker/tests/chain-command-delivery/chain-command-delivery.workerd.spec.ts": 34665
     },
     "workerd/email-worker": {
-      "packages/system-worker/tests/email-worker/email-worker.workerd.spec.ts": 13926
+      "packages/system-worker/tests/email-worker/email-worker.workerd.spec.ts": 9541
     },
     "workerd/native-system-api": {
-      "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts": 37196
+      "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts": 43445
     },
     "workerd/native-system-api-aggregate": {
-      "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts": 32479
+      "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts": 32516
     },
     "workerd/native-system-api-service": {
-      "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts": 14995
+      "packages/system-worker/tests/native-system-api/native-system-api.workerd.spec.ts": 18658
     },
     "workerd/repo-lifecycle": {
-      "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts": 21620
+      "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts": 22912
     },
     "workerd/repo-lifecycle-aggregate": {
-      "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts": 17377
+      "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts": 16948
     },
     "workerd/repo-lifecycle-service": {
-      "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts": 14346
+      "packages/system-worker/tests/repo-lifecycle/repo-lifecycle.workerd.spec.ts": 17460
     },
     "workerd/retained-command-admission": {
-      "packages/system-worker/tests/retained-command-admission/retained-command-admission.workerd.spec.ts": 15661
+      "packages/system-worker/tests/retained-command-admission/retained-command-admission.workerd.spec.ts": 11979
     },
     "workerd/retire-recorded-command": {
-      "packages/system-worker/tests/retire-recorded-command/retire-recorded-command.workerd.spec.ts": 13941
+      "packages/system-worker/tests/retire-recorded-command/retire-recorded-command.workerd.spec.ts": 10872
     },
     "workerd/retire-release-dependencies": {
-      "packages/system-worker/tests/repo-lifecycle/retire-release-dependencies.workerd.spec.ts": 15813
+      "packages/system-worker/tests/repo-lifecycle/retire-release-dependencies.workerd.spec.ts": 15667
     },
     "workerd/retire-release-reads": {
-      "packages/system-worker/tests/retire-release/retire-release-reads.workerd.spec.ts": 8639
+      "packages/system-worker/tests/retire-release/retire-release-reads.workerd.spec.ts": 11042
     },
     "workerd/retire-release-registrations": {
-      "packages/system-worker/tests/retire-release/retire-release-registrations.workerd.spec.ts": 9625
+      "packages/system-worker/tests/retire-release/retire-release-registrations.workerd.spec.ts": 12410
     },
     "workerd/service-actor-connections": {
-      "packages/system-worker/tests/service-actor-connections/service-actor-connections.workerd.spec.ts": 37035
+      "packages/system-worker/tests/service-actor-connections/service-actor-connections.workerd.spec.ts": 36770
     },
     "workerd/service-actor-prefix": {
-      "packages/system-worker/tests/service-actor-prefix/service-actor-prefix.workerd.spec.ts": 19527
+      "packages/system-worker/tests/service-actor-prefix/service-actor-prefix.workerd.spec.ts": 18082
     },
     "workerd/service-adapter-failures": {
-      "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts": 8370
+      "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts": 9706
     },
     "workerd/service-adapter-failures-v1": {
-      "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts": 11275
+      "packages/system-worker/tests/service-adapter-failures/service-adapter-failures.workerd.spec.ts": 7942
     },
     "workerd/service-command-admission": {
-      "packages/system-worker/tests/service-command-admission/service-command-admission.workerd.spec.ts": 15892
+      "packages/system-worker/tests/service-command-admission/service-command-admission.workerd.spec.ts": 18944
     },
     "workerd/service-external-delivery": {
-      "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts": 22824
+      "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts": 26385
     },
     "workerd/service-external-delivery-disconnect": {
-      "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts": 60911
+      "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts": 60645
     },
     "workerd/service-external-delivery-pinned": {
-      "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts": 15705
+      "packages/system-worker/tests/service-external-delivery/service-external-delivery.workerd.spec.ts": 15613
     },
     "workerd/service-external-settlement": {
-      "packages/system-worker/tests/service-external-settlement/service-external-settlement.workerd.spec.ts": 15424
+      "packages/system-worker/tests/service-external-settlement/service-external-settlement.workerd.spec.ts": 10352
     },
     "workerd/service-history-fanout": {
-      "packages/system-worker/tests/service-history-fanout/service-history-fanout.workerd.spec.ts": 14851
+      "packages/system-worker/tests/service-history-fanout/service-history-fanout.workerd.spec.ts": 10902
     },
     "workerd/service-history-subscribers": {
-      "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts": 10342
+      "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts": 9648
     },
     "workerd/service-history-subscribers-v2": {
-      "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts": 12370
+      "packages/system-worker/tests/service-history-subscribers/service-history-subscribers.workerd.spec.ts": 10382
     },
     "workerd/service-materialization": {
-      "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts": 11007
+      "packages/system-worker/tests/service-materialization/service-materialization.workerd.spec.ts": 15200
     },
     "workerd/service-projections": {
-      "packages/system-worker/tests/service-projections/service-projections.workerd.spec.ts": 11267
+      "packages/system-worker/tests/service-projections/service-projections.workerd.spec.ts": 14065
     },
     "workerd/service-publication": {
-      "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts": 8627
+      "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts": 9541
     },
     "workerd/service-publication-v1": {
-      "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts": 11332
+      "packages/system-worker/tests/service-publication/service-publication.workerd.spec.ts": 14064
     },
     "workerd/service-queries": {
-      "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts": 10930
+      "packages/system-worker/tests/service-queries/service-queries.workerd.spec.ts": 13326
     },
     "workerd/service-replay": {
-      "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts": 13135
+      "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts": 10296
     },
     "workerd/service-replay-historical": {
-      "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts": 15703
+      "packages/system-worker/tests/service-replay/service-replay.workerd.spec.ts": 14882
     },
     "workerd/service-time": {
-      "packages/system-worker/tests/service-time/service-time.workerd.spec.ts": 8521
+      "packages/system-worker/tests/service-time/service-time.workerd.spec.ts": 9526
     },
     "workerd/service-time-replay-clock": {
-      "packages/system-worker/tests/service-time/service-time.workerd.spec.ts": 7928
+      "packages/system-worker/tests/service-time/service-time.workerd.spec.ts": 10524
     },
     "workerd/team-chatroom-http": {
-      "packages/system-worker/tests/team-chatroom-http/team-chatroom-http.workerd.spec.ts": 16889
+      "packages/system-worker/tests/team-chatroom-http/team-chatroom-http.workerd.spec.ts": 16987
     },
     "workerd/team-chatroom-identity": {
-      "packages/system-worker/tests/team-chatroom-identity/team-chatroom-identity.workerd.spec.ts": 12277
+      "packages/system-worker/tests/team-chatroom-identity/team-chatroom-identity.workerd.spec.ts": 15179
     },
     "workerd/team-chatroom-recovery": {
-      "packages/system-worker/tests/team-chatroom-identity/team-chatroom-recovery.workerd.spec.ts": 6205
+      "packages/system-worker/tests/team-chatroom-identity/team-chatroom-recovery.workerd.spec.ts": 8851
     }
   }
 }
