@@ -142,6 +142,9 @@
           "tests",
           {
             "env": "ZEROSPIN_TEST_MULTI"
+          },
+          {
+            "env": "ZEROSPIN_VITEST_RUN"
           }
         ],
         "configurations": {

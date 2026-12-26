@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
+import { mapValues } from 'es-toolkit';
+
 export function executedModules(log, run) {
   const marker = `vitest-module ${run} `;
   return stripVTControlCharacters(log)
@@ -12,7 +14,7 @@ export function executedModules(log, run) {
 }
 
 function key({ projectName, file }) {
-  return `${projectName} ${relative(process.cwd(), file)}`;
+  return JSON.stringify([projectName, relative(process.cwd(), file)]);
 }
 
 export function verifyVitest(discovery, observed) {
@@ -47,7 +49,7 @@ function discoverOwners() {
   const { graph } = JSON.parse(
     execFileSync('pnpm', ['nx', 'graph', '--print']),
   );
-  return Object.values(graph.nodes).flatMap(({ data }) => {
+  const scopes = mapValues(graph.nodes, ({ data }) => {
     if (!data.targets.test) return [];
     const owner =
       data.root === '.'
@@ -56,6 +58,7 @@ function discoverOwners() {
     if (!owner) throw new Error(`Missing test scope for ${data.name}`);
     return discover(owner);
   });
+  return Object.values(scopes).flat();
 }
 
 if (import.meta.main) {

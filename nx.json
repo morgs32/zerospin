@@ -81,6 +81,7 @@
         "default",
         "^default",
         "testInfrastructure",
+        { "env": "ZEROSPIN_VITEST_RUN" },
         {
           "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
           "transitive": true

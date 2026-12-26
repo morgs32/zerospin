@@ -103,8 +103,18 @@ execution units. The reporter records the Vitest project and repository-relative
 path when a module passes or fails. The comparison rejects missing, unexpected
 and repeated pairs, including variants sharing a file. It checks execution
 separately from test success. Check the job results and Nx cache summaries too.
-For a local comparison, capture `--outputStyle=stream` with a distinct run
-identifier and pass that identifier and log to the same verifier.
+
+For local comparisons, use a fresh identifier for each run. Nx includes it
+in the local test cache key so that only library builds can replay across runs.
+
+```sh
+run=$(uuidgen)
+ZEROSPIN_VITEST_RUN=$run pnpm nx run zerospin:test --outputStyle=stream > workspace.log
+node scripts/verify-vitest.mjs "$run" < workspace.log
+run=$(uuidgen)
+ZEROSPIN_VITEST_RUN=$run pnpm nx run-many -t test --outputStyle=stream > owners.log
+node scripts/verify-vitest.mjs "$run" < owners.log
+```
 
 ## Choosing recovery cases
 
