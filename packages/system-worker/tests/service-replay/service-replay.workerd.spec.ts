@@ -186,23 +186,22 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   const providerRequests = recordReservationWorkRequests.length;
 
   // 2. Admit a second command beyond the finalized replay prefix.
-  vi.spyOn(
-    ServiceVersionRepo.prototype,
-    'executeCommandSubscriber',
-    'get',
-  ).mockImplementation(() => {
-    throw new Error('Pause original execution beyond the replay prefix');
-  });
+  const pause = vi
+    .spyOn(ServiceVersionRepo.prototype, 'executeCommandSubscriber', 'get')
+    .mockImplementation(() => {
+      throw new Error('Pause original execution beyond the replay prefix');
+    });
   const pendingPayload = { ...payload, reservationId: 'rsv_two', mode: 'noop' };
   const pendingAdmission = await source.admitDirectCommand({
     command: { ...command, payload: JSON.stringify(pendingPayload) },
   });
   const pending = await Effect.runPromise(readRpcEnvelope(pendingAdmission));
-  using fanout = await source.replayCommandsFanout;
-  expect((await fanout.getPage({ afterIndex: 0 })).result).toMatchObject({
-    _tag: 'Success',
-    success: { lastIndex: 1, rows: [{ serviceIndex: 1, id: admitted.id }] },
-  });
+  expect((await source.readReplayPage({ afterIndex: 0 })).result).toMatchObject(
+    {
+      _tag: 'Success',
+      success: { lastIndex: 1, rows: [{ serviceIndex: 1, id: admitted.id }] },
+    },
+  );
 
   const request = {
     ...key,
@@ -297,6 +296,19 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   expect(
     (await worker.getServiceEvaluatedCommand(parallelKey, position)).result,
   ).toEqual(published);
+
+  // Reopen ServiceChain to clear the failed delivery’s in-memory cooldown.
+  pause.mockRestore();
+  await evictDurableObject(source);
+  expect(
+    (await source.executeCommandsThrough(pending.serviceIndex)).result._tag,
+  ).toBe('Success');
+  expect((await source.readReplayPage({ afterIndex: 1 })).result).toMatchObject(
+    {
+      _tag: 'Success',
+      success: { lastIndex: 2, rows: [{ serviceIndex: 2, id: pending.id }] },
+    },
+  );
 }, 20_000);
 
 const actor = {

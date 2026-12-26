@@ -2,7 +2,6 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
 import { readEvaluatedCommand } from '../readEvaluatedCommand.js';
@@ -31,19 +30,10 @@ export const awaitEvaluatedCommand = makeFn(
     if (!Number.isSafeInteger(serviceIndex) || serviceIndex < 1) {
       return yield* makeZerospinError('service-result-index-invalid');
     }
-    const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
-    if (issuer !== undefined) {
-      yield* Effect.promise(async () => {
-        using rpc = await issuer.getReleaseRpc();
-        return await rpc.executeCommandsThrough(serviceIndex);
-      }).pipe(Effect.flatMap(readRpcEnvelope));
-    } else {
-      const sourceRepos = yield* ServiceChains;
-      const chain = yield* sourceRepos.getRepo({ key });
-      yield* Effect.promise(() =>
-        chain.executeCommandsThrough(serviceIndex),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
-    }
+    const chain = yield* (yield* ServiceChains).getRepo({ key });
+    yield* Effect.promise(() =>
+      chain.executeCommandsThrough(serviceIndex),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
     yield* Effect.promise(() => replayThrough(serviceIndex)).pipe(
       Effect.flatMap(readRpcEnvelope),
     );

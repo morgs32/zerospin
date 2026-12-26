@@ -23,7 +23,6 @@ import {
   type AgentSubscription,
   type ImportedAgentEnrollment,
 } from '../agentSubscriptions/agentSubscriptions.js';
-import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import {
   makeFanoutQueue,
   type IFanoutDelivery,
@@ -48,7 +47,7 @@ import {
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
-import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
+import { getServiceChain } from '../ServiceChain/getServiceChain.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {
   authoredReleaseRepoRuntime,
@@ -66,11 +65,6 @@ import { serviceVersionChainDbConfig } from './serviceVersionChainDbConfig.js';
 import { serviceVersionChainName } from './serviceVersionChainName.js';
 import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
-
-const getServiceChain = bindRepoNamespace(
-  serviceChainNameUtils,
-  'SERVICE_CHAIN',
-);
 
 const migratableDORepoConfig = makeMigratableDORepoConfig({
   migrations: [],
@@ -444,17 +438,6 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     maxIndex: number,
   ): Effect.Effect<IServiceHistoryPage, IServiceHistoryError> {
     return Effect.gen({ self: this }, function* () {
-      const issuer = this.env.ZEROSPIN_HOSTED_RELEASE_RPC;
-      if (issuer !== undefined) {
-        return yield* Effect.promise(async () => {
-          using rpc = await issuer.getReleaseRpc();
-          return await rpc.readPredecessorHistoryPage(afterIndex, maxIndex);
-        }).pipe(
-          Effect.flatMap(
-            readRpcEnvelope<IServiceHistoryPage, IZerospinErrorJson>,
-          ),
-        );
-      }
       const chain = yield* getServiceChain({ key: this.key });
       return yield* Effect.promise(() =>
         chain.readPredecessorHistoryPage({

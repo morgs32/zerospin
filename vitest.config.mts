@@ -67,7 +67,7 @@ export default defineConfig(props => {
               ...configDefaults.exclude,
               '**/*.workerd.spec.ts',
               components,
-              'packages/browser/tests/browser/**/*.spec.mjs',
+              scope + '/tests/browser/**/*.spec.mjs',
             ],
             include: [
               ...(!owner || scriptsOnly ? ['scripts/*.spec.mjs'] : []),
