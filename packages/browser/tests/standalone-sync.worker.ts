@@ -3,6 +3,7 @@ import { makeNodeNamespaceLease } from '@zerospin/browser/Node/makeNodeNamespace
 import { makeWorkerConnections } from '@zerospin/browser/Node/makeWorkerConnections';
 import { openWaSqliteNodeStorage } from '@zerospin/browser/Node/openWaSqliteNodeStorage';
 import { parseSharedWorkerName } from '@zerospin/browser/sharedWorkerNames';
+import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url&inline';
 import { makeStandaloneWorkerRuntime } from '@zerospin/browser/StandaloneNode/makeStandaloneWorkerRuntime';
 import { standaloneStorageKey } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
 import { StandaloneSharedWorkerApi } from '@zerospin/browser/StandaloneNode/StandaloneSharedWorkerApi';
@@ -35,7 +36,6 @@ if (
   throw new Error('Standalone fixture namespace mismatch');
 }
 const namespace = `/zerospin/standalone/${worker.sessionKey}`;
-const sqliteWasmUrl = new URL('../dist/sqlite.wasm', import.meta.url).href;
 
 // Real SharedWorker transport and owner lifetime, with counters only on this worker's storage opens.
 makeWorkerConnections(() => {

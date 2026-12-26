@@ -29,10 +29,12 @@ globalThis.fetch = async (input, init) => {
     input instanceof Request ? input.url : String(input),
     globalThis.location.href,
   );
-  if (
-    url.origin !== globalThis.location.origin ||
-    !url.pathname.endsWith('.wasm')
-  ) {
+  // Only the in-memory engine has a separate asset. Opening durable storage
+  // must still work when the worker cannot fetch another file.
+  const memoryAsset =
+    url.origin === globalThis.location.origin &&
+    url.pathname.endsWith('/wa-sqlite.wasm');
+  if (!memoryAsset && !url.href.startsWith('data:application/wasm;base64,')) {
     backendRequests.push(url.pathname);
     throw new Error('Standalone Session attempted a backend request');
   }

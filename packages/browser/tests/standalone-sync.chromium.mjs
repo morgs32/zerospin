@@ -1,14 +1,7 @@
 import { afterAll, beforeAll, beforeEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  rm,
-  rmdir,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,7 +12,7 @@ import { fileURLToPath } from 'node:url';
  *   pnpm nx run @zerospin/browser:test:standalone-sync
  */
 import * as Bun from 'bun';
-import { build } from 'esbuild';
+import { build } from 'vite';
 
 import {
   serveBrowserFixture,
@@ -40,37 +33,37 @@ beforeEach(() => {
 });
 
 beforeAll(async () => {
-  await mkdir(join(assets, 'dist'));
-  const output = await build({
-    absWorkingDir: root,
-    entryPoints: [
-      'packages/browser/tests/standalone-sync.browser.ts',
-      'packages/browser/tests/standalone-sync.worker.ts',
-    ],
-    outdir: join(assets, 'fixture'),
-    bundle: true,
-    minify: true,
-    platform: 'browser',
-    format: 'esm',
-    target: 'chrome130',
-    metafile: true,
+  const { output } = await build({
+    root,
+    configFile: false,
+    publicDir: false,
+    base: './',
+    build: {
+      outDir: join(assets, 'fixture'),
+      target: 'chrome130',
+      rolldownOptions: {
+        input: [
+          join(root, 'packages/browser/tests/standalone-sync.browser.ts'),
+          join(root, 'packages/browser/tests/standalone-sync.worker.ts'),
+        ],
+        preserveEntrySignatures: 'strict',
+        output: {
+          entryFileNames: '[name].js',
+          chunkFileNames: '[name]-[hash].js',
+          assetFileNames: '[name][extname]',
+        },
+      },
+    },
   });
   assert.ok(
-    Object.keys(output.metafile.inputs).some(name =>
-      name.endsWith('/StandaloneNode/StandaloneAggregateNode.js'),
+    output.some(
+      file =>
+        file.type === 'chunk' &&
+        file.moduleIds.some(name =>
+          name.endsWith('/StandaloneNode/StandaloneAggregateNode.js'),
+        ),
     ),
     'Fixture must include the compiled StandaloneAggregateNode',
-  );
-  await copyFile(
-    join(root, 'packages/browser/dist/sqlite.wasm'),
-    join(assets, 'dist/sqlite.wasm'),
-  );
-  await copyFile(
-    join(
-      root,
-      'packages/core/node_modules/@livestore/wa-sqlite/dist/wa-sqlite.wasm',
-    ),
-    join(assets, 'fixture/wa-sqlite.wasm'),
   );
   await writeFile(
     join(assets, 'index.html'),
@@ -294,6 +287,14 @@ test('paused tabs converge after manual execution and reopen without duplicating
   await Promise.all([visible(first, 9, 2, 3), visible(second, 10, 2, 3)]);
   const pendingRestart = await inspect(second);
   await first.close();
+  assert.equal(
+    (
+      await evaluate(second, () =>
+        globalThis.counter.controls().getPushPaused(),
+      )
+    ).success,
+    true,
+  );
   await evaluate(
     second,
     original => globalThis.counter.initialJournal.write(original),
