@@ -24,7 +24,7 @@ import { build } from 'esbuild';
 import {
   serveBrowserFixture,
   ticTacToeOrigin,
-} from './browser/serveBrowserFixture.mjs';
+} from '../../../tests/support/serveBrowserFixture.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const publicDir = join(root, 'examples/tic-tac-toe/public');
 const createdPublicDir = await mkdir(publicDir, { recursive: true });

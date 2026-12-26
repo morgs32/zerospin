@@ -10,9 +10,7 @@ export function serveBrowserFixture(url, title) {
     url,
     title,
     route: 'tic-tac-toe.zerospin',
-    cwd: fileURLToPath(
-      new URL('../../../../examples/tic-tac-toe/', import.meta.url),
-    ),
+    cwd: fileURLToPath(new URL('../../examples/tic-tac-toe/', import.meta.url)),
     command: ['pnpm', 'run', 'dev:app'],
     reuse: true,
   });

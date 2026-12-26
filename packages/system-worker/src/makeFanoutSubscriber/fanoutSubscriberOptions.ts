@@ -54,14 +54,6 @@ export type IFanoutSubscriberOptions<
     REPO_ERROR,
     R
   >;
-  openReplayPage?: () => PromiseLike<
-    Partial<Disposable> & {
-      getPage(props: {
-        afterIndex: number;
-        maxIndex?: number;
-      }): PromiseLike<IRpcEnvelope<IFanoutDelivery<ROW>, PAGE_ERROR>>;
-    }
-  >;
   getCurrentIndex: () => number;
   receive: (
     delivery: IFanoutDelivery<ROW>,
