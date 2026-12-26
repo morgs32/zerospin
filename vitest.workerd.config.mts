@@ -640,6 +640,13 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     'service-time': ['service-time-replay-clock'],
   };
 
+// Each isolated workerd project runs one file. Miniflare starts before
+// Vitest can report the module's preparation or collection time.
+export const workerdTimings = new Map<
+  string,
+  { start: number; fixtureMs: number }
+>();
+
 const testOwner = process.env.ZEROSPIN_TEST_OWNER;
 export const workerdProjects = specPaths.flatMap(specPath => {
   if (testOwner && !specPath.startsWith(testOwner + '/')) return [];
@@ -744,12 +751,19 @@ function workerdProject(specPath: string, name: string, projects: string[]) {
         },
       },
       cloudflareTest(async () => {
+        const start = performance.now();
         const fixture =
           placement !== undefined
             ? await makeFixturePlacement(configPath, name, placement)
             : pinnedAggregate
               ? await pinnedAggregateWorkers(configPath, name)
               : await pinnedServiceWorkers(configPath, name);
+        if (process.env.ZEROSPIN_VITEST_RUN) {
+          workerdTimings.set(`workerd/${name}`, {
+            start,
+            fixtureMs: Math.round(performance.now() - start),
+          });
+        }
         setup = fixture.setup;
         return { main: workerMain, miniflare: fixture.miniflare };
       }),

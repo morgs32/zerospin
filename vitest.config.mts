@@ -2,9 +2,9 @@ import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
-import type { Reporter } from 'vitest/node';
+import type { Reporter, ResolvedConfig } from 'vitest/node';
 
-import { workerdProjects } from './vitest.workerd.config.mts';
+import { workerdProjects, workerdTimings } from './vitest.workerd.config.mts';
 
 export default defineConfig(props => {
   const { mode } = props;
@@ -16,14 +16,54 @@ export default defineConfig(props => {
   const profile = mode === 'profile';
   const run = process.env.ZEROSPIN_VITEST_RUN;
   const github = process.env.GITHUB_ACTIONS === 'true';
+  let shard: ResolvedConfig['shard'];
+  let startupMs = 0;
   const execution: Reporter = {
+    onInit(vitest) {
+      shard = vitest.config.shard;
+    },
+    onTestRunStart() {
+      startupMs = Math.round(performance.now());
+    },
     onTestModuleEnd(module) {
       if (module.state() !== 'passed' && module.state() !== 'failed') return;
+      const fixture = workerdTimings.get(module.project.name);
+      const {
+        environmentSetupDuration,
+        prepareDuration,
+        setupDuration,
+        collectDuration,
+        duration,
+      } = module.diagnostic();
+      // Workerd timing spans fixture bundling and Miniflare startup. For
+      // other pools use Vitest's non-overlapping phases including transforms.
+      const durationMs = Math.ceil(
+        fixture
+          ? performance.now() - fixture.start
+          : environmentSetupDuration +
+              prepareDuration +
+              setupDuration +
+              collectDuration +
+              duration,
+      );
       const pair = {
         projectName: module.project.name,
         file: relative(process.cwd(), module.moduleId),
+        durationMs,
+        fixtureMs: fixture?.fixtureMs,
+        collectMs: Math.round(collectDuration),
+        testMs: Math.round(duration),
       };
       console.log(`vitest-module ${run} ${JSON.stringify(pair)}`);
+    },
+    onTestRunEnd() {
+      if (!shard) return;
+      const elapsed = {
+        ...shard,
+        startupMs,
+        durationMs: Math.round(performance.now()),
+      };
+      console.log(`vitest-shard ${run} ${JSON.stringify(elapsed)}`);
     },
   };
   const env = { ZEROSPIN_PROFILE: profile ? '1' : '0' };
