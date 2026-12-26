@@ -7,6 +7,17 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
+    inputs:
+      scheduler:
+        description: Checks scheduler
+        type: choice
+        options: [serial, runner, workers]
+        default: runner
+      shards:
+        description: Vitest runner count
+        type: choice
+        options: ['4', '5', '6']
+        default: '4'
 
 permissions:
   actions: read

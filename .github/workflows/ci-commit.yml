@@ -26,6 +26,7 @@ jobs:
     env:
       CI: true
       NX_CLOUD_CONTINUOUS_ASSIGNMENT: true
+      NX_CLOUD_DISTRIBUTED_EXECUTION: ${{ github.event.inputs.scheduler != 'runner' }}
       # Distributed workers check out the triggering revision. An earlier release
       # in the same push runs its complete check graph on its own runner.
       NX_NO_CLOUD: &no-cloud ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
@@ -78,7 +79,19 @@ jobs:
       # so its test-types task can share this graph with the package builds.
       - name: Lint, typecheck, build and package List System for iOS
         env: *cloud-token
-        run: pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail
+        if: github.event.inputs.scheduler != 'serial'
+        run: |
+          /usr/bin/time -v pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail
+          if [[ -r /sys/fs/cgroup/memory.peak ]]; then cat /sys/fs/cgroup/memory.peak; fi
+
+      - name: Run serial checks control
+        if: github.event.inputs.scheduler == 'serial'
+        env: *cloud-token
+        run: |
+          /usr/bin/time -v pnpm exec nx run-many -t lint --exclude=zerospin
+          /usr/bin/time -v pnpm exec nx run-many -t ts --exclude=zerospin --nxBail
+          /usr/bin/time -v pnpm exec nx run-many -t lib build package:ios --exclude=zerospin,@zerospin/swift
+          /usr/bin/time -v pnpm exec nx run zerospin:test-types
 
       - name: Verify List System for iOS
         run: unzip -t examples/list-system/dist/zerospin-system.zip
@@ -120,14 +133,14 @@ jobs:
           compression-level: 0
 
   vitest:
-    name: Vitest ${{ matrix.shard }}/4
+    name: Vitest ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     environment: *cloud-environment
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(github.event.inputs.shards == '6' && '[1,2,3,4,5,6]' || github.event.inputs.shards == '5' && '[1,2,3,4,5]' || '[1,2,3,4]') }}
     env:
       NX_NO_CLOUD: *no-cloud
       # Keep the GitHub execution ID and isolate each shard from the checks workers.
@@ -155,7 +168,9 @@ jobs:
       - *require-cloud
       - name: Run Vitest shard
         env: *cloud-token
-        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
+        run: |
+          /usr/bin/time -v pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          if [[ -r /sys/fs/cgroup/memory.peak ]]; then cat /sys/fs/cgroup/memory.peak; fi
 
   browser:
     runs-on: ubuntu-latest
