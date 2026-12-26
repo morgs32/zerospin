@@ -73,8 +73,11 @@ jobs:
 
       # The root package excludes recursive run-many scripts via nx.includedScripts
       # so its test-types task can share this graph with the package builds.
-      - name: Lint, typecheck and build
-        run: pnpm exec nx run-many -t lint ts lib build test-types --exclude=@zerospin/swift --nxBail
+      - name: Lint, typecheck, build and package List System for iOS
+        run: pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail
+
+      - name: Verify List System for iOS
+        run: unzip -t examples/list-system/dist/zerospin-system.zip
 
       - name: Validate published skills
         run: pnpm skills:check
@@ -165,20 +168,26 @@ jobs:
   swift:
     runs-on: macos-26
     timeout-minutes: 30
-    env:
-      NX_NO_CLOUD: 'true'
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
+      - *pnpm
+      - uses: actions/setup-node@v7
         with:
-          ref: ${{ inputs.commit }}
-      - uses: ./.github/actions/release-tools
+          node-version: 24.14.1
+          package-manager-cache: false
+      - name: Read Bun version
+        id: bun
+        run: node -p '"version=" + require("./package.json").devEngines.runtime.version' >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
         with:
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Build Swift and package List System for iOS
-        run: |
-          pnpm exec nx run-many -p @zerospin/swift @zerospin/list-system-example -t build package:ios
-          unzip -t examples/list-system/dist/zerospin-system.zip
+          bun-version: ${{ steps.bun.outputs.version }}
+          no-cache: true
+
+      - name: Build Swift resources
+        run: bun --no-install packages/native/scripts/buildSwiftResources.mjs
+
+      - name: Build Swift package
+        run: swift build --package-path packages/swift
 
       - name: Build Zerospin for iOS Simulator
         run: |
