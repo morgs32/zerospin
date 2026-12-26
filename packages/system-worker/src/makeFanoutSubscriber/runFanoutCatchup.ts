@@ -51,15 +51,10 @@ export const runFanoutCatchup = <
     // It can return without opening a source capability.
     let cursor = yield* currentIndex;
     if (index !== undefined && cursor >= index) return;
-    const openReplayPage = props.openReplayPage;
-    const source =
-      openReplayPage === undefined
-        ? getRepo({ key: sourceKey }).pipe(
-            Effect.flatMap(repo => Effect.promise(() => repo[name])),
-          )
-        : Effect.promise(openReplayPage);
     return yield* Effect.acquireUseRelease(
-      source,
+      getRepo({ key: sourceKey }).pipe(
+        Effect.flatMap(repo => Effect.promise(() => repo[name])),
+      ),
       queue =>
         Effect.gen(function* () {
           // 2 — Use the first observed tip only when the caller omitted a bound.

@@ -365,6 +365,7 @@ export function installServiceRecoveryBackend(
 ) {
   const history = makeHostHistory();
   const repaired = new Set<string>();
+  const renewedDeadline = 4102444860000;
   class Session extends RpcTarget {
     constructor(
       readonly claims: typeof serviceHostDefinition.claimsSchema.Type,
@@ -491,7 +492,7 @@ export function installServiceRecoveryBackend(
           _tag: 'Success',
           success: {
             ticket:
-              this.claims.expiresAt === 4102444860000 ? 'editor' : 'fixture',
+              this.claims.expiresAt === renewedDeadline ? 'editor' : 'fixture',
             openProof: {
               signature: 'service-open',
               expiresAt: this.claims.expiresAt ?? null,
@@ -522,16 +523,21 @@ export function installServiceRecoveryBackend(
     }
 
     authorize(input: {
-      openProof?: { signature: string };
+      openProof?: { signature: string; expiresAt: number | null };
       expectedClaims?: unknown;
     }) {
+      const renewal =
+        input.openProof?.signature === 'service-open' &&
+        input.expectedClaims !== undefined;
+      if (renewal && input.openProof?.expiresAt === renewedDeadline) {
+        this.observation.record({ type: 'renewed-proof' });
+      }
       return new Session(
         this.claims,
         this.environment,
         this.observation,
         this.localReset,
-        input.openProof?.signature === 'service-open' &&
-          input.expectedClaims !== undefined,
+        renewal,
       );
     }
   }

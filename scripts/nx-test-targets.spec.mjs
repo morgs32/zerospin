@@ -21,6 +21,7 @@ it.each([
       'packages/first/dist/parse.spec.ts',
       'scripts/root.spec.mjs',
       'packages/browser/tests/browser/host.spec.mjs',
+      'examples/tic-tac-toe/tests/browser/command-installation.spec.mjs',
     ],
     owners: [],
   },

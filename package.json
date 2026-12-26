@@ -110,6 +110,7 @@
     "namedInputs": {
       "tests": [
         "testInfrastructure",
+        "{workspaceRoot}/tests/support/*.mjs",
         "{workspaceRoot}/packages/*/tests/**/*",
         "{workspaceRoot}/packages/*/src/**/*",
         "{workspaceRoot}/packages/*/package.json",

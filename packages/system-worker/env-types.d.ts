@@ -50,69 +50,6 @@ declare namespace Cloudflare {
         import('@zerospin/core/system/types').ISystemId
       >;
     };
-    /** The platform binds this issuer to one Service release in one Instance. */
-    ZEROSPIN_HOSTED_RELEASE_RPC?: {
-      getInstanceSystemId(): Promise<
-        import('@zerospin/core/system/types').ISystemId
-      >;
-      getReleaseRpc(): Promise<
-        Disposable & {
-          registerReleaseUse: import('./src/SystemRepo/SystemRepo.js').SystemRepo['registerReleaseUse'];
-          releaseReleaseUse: import('./src/SystemRepo/SystemRepo.js').SystemRepo['releaseReleaseUse'];
-          registerRepo(
-            registration: import('@zerospin/core/system/types').IRepoRegistration & {
-              repoType:
-                | 'ServiceVersionRepo'
-                | 'ServiceVersionChain'
-                | 'ServiceVersionArchive';
-            },
-          ): Promise<
-            import('@zerospin/logger').IRpcEnvelope<
-              void,
-              import('@zerospin/error').IZerospinErrorJson
-            >
-          >;
-          executeCommandsThrough(
-            serviceIndex: number,
-          ): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['executeCommandsThrough']
-          >;
-          prepareServiceReplayInput(
-            serviceIndex: number,
-            commandId: string,
-          ): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['prepareServiceReplayInput']
-          >;
-          beginServiceBranch(): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['beginServiceBranch']
-          >;
-          readServiceBranchPage(
-            cursor:
-              | import('./src/resourceBranch/resourceBranch.js').IResourceBranchCursor
-              | null,
-          ): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['readServiceBranchPage']
-          >;
-          acknowledgeServiceBranch(
-            caughtUpThrough: number,
-          ): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['acknowledgeServiceBranch']
-          >;
-          readPredecessorHistoryPage(
-            afterIndex: number,
-            maxIndex: number,
-          ): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['readPredecessorHistoryPage']
-          >;
-          readReplayPage(
-            afterIndex: number,
-            maxIndex?: number,
-          ): ReturnType<
-            import('./src/ServiceChain/ServiceChain.js').ServiceChain['replayCommandsFanout']['getPage']
-          >;
-        }
-      >;
-    };
     ZEROSPIN_DEV_STARTUP_SPEC_HASH?: string;
     ZEROSPIN_SYSTEM_NAME?: string;
     ZEROSPIN_SYSTEM_SPEC_HASH?: string;

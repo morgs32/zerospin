@@ -6,6 +6,7 @@
   "exports": {
     ".": {
       "react-server": "./empty.js",
+      "zerospin-native": "./empty.js",
       "workerd": "./empty.js",
       "node": "./empty.js",
       "default": "./index.js"

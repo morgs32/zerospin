@@ -6,13 +6,10 @@ export const createNodes = [
   (files, options, { workspaceRoot }) => {
     const owners = new Map();
     for (const file of files) {
-      // Bun.WebView owns the browser harness, including its .spec.mjs files.
-      if (
-        file.startsWith('packages/browser/tests/browser/') &&
-        file.endsWith('.mjs')
-      )
-        continue;
       const root = file.split('/').slice(0, 2).join('/');
+      // Bun.WebView owns the browser harness, including its .spec.mjs files.
+      if (file.startsWith(root + '/tests/browser/') && file.endsWith('.mjs'))
+        continue;
       owners.set(root, file);
     }
 
