@@ -42,7 +42,7 @@ Standalone execution needs the same executable contracts in the SharedWorker. It
 
 ```ts title="src/guest.worker.ts — Vite worker entry"
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
-import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url';
+import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url&inline';
 import { listStorySessionDefinition } from './listStorySessionDefinition';
 
 makeSharedWorker({
@@ -51,7 +51,7 @@ makeSharedWorker({
 });
 ```
 
-One worker entry registers one session definition. This is Vite asset handling; use [the Next asset boundary](/guides/react-and-nextjs) for a different host.
+One worker entry registers one session definition. Vite's `?url&inline` includes the durable SQLite binary in the worker as a data URL. Once the worker loads, opening or reopening a document needs no separate HTTP response for that binary. This increases the worker size. The page and the in-memory SQLite engine still need their own assets. See [the Next asset boundary](/guides/react-and-nextjs) for other hosts.
 
 ## 3. Bind a stable guest storage identity
 

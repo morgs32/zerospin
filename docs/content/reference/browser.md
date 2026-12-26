@@ -424,7 +424,7 @@ Standalone sessions register their pure session definitions in an authored worke
 
 ```ts title="src/guest.worker.ts"
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
-import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url';
+import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url&inline';
 import { guestGameSessionDefinition } from './guestGameSessionDefinition';
 
 makeSharedWorker({
@@ -433,7 +433,7 @@ makeSharedWorker({
 });
 ```
 
-This standalone example uses Vite's `?url` asset handling. Give each session its own worker entry. See [guest-to-account transfer](/guides/guest-to-account) for the complete standalone session definition and [React and Next.js](/guides/react-and-nextjs) for browser bundling and client boundaries.
+Vite's `?url&inline` bundles durable SQLite with the standalone worker so opening local storage does not depend on a separate network request. Give each session its own worker entry. See [guest-to-account transfer](/guides/guest-to-account) for the complete standalone session definition and [React and Next.js](/guides/react-and-nextjs) for browser bundling and client boundaries.
 
 The tab projection, durable SharedWorker SQLite state, and backend projection are
 separate persistence boundaries. Connected Aggregate and Service recovery runs in
