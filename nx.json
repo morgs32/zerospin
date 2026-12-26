@@ -145,6 +145,7 @@
       "{workspaceRoot}/examples/*/zerospin.config.ts",
       "{workspaceRoot}/examples/shopping/src/zerospin/**/*",
       "{workspaceRoot}/scripts/*.mjs",
+      "{workspaceRoot}/scripts/*.mts",
       "{workspaceRoot}/tests/**/*.ts",
       "{workspaceRoot}/vitest*.mts",
       "{workspaceRoot}/tsconfig.tests.json",

@@ -10,7 +10,7 @@ import {
   type TestSpecification,
 } from 'vitest/node';
 
-import { partition } from './vitest.shards.mts';
+import { partition } from './scripts/vitest-partition.mts';
 import { workerdProjects, workerdTimings } from './vitest.workerd.config.mts';
 
 class DurationSequencer extends BaseSequencer {

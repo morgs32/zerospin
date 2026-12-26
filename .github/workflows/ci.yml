@@ -61,3 +61,30 @@ jobs:
       - env:
           RESULT: ${{ needs.check-commit.result }}
         run: test "$RESULT" = success
+
+  vitest-timings:
+    name: Report Vitest balance
+    needs: [revisions, check-commit, required-ci]
+    if: ${{ !cancelled() && needs.check-commit.result == 'success' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Compare shard durations for each revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMITS: ${{ needs.revisions.outputs.commits }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api --paginate "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | contains(" / Vitest ")) | .id' |
+            while read -r job; do
+              gh api --allow-escape-sequences "$api/jobs/$job/logs"
+            done | node scripts/report-vitest-shards.mjs

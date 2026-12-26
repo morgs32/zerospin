@@ -19,10 +19,11 @@ function key({ projectName, file }) {
 
 export function verifyVitest(discovery, observed) {
   const expected = new Set(discovery.map(key));
-  if (!expected.size || expected.size !== discovery.length)
+  if (!expected.size || expected.size !== discovery.length) {
     throw new Error(
       'Workspace discovery must contain unique project/file pairs',
     );
+  }
 
   const seen = new Set();
   const errors = [];

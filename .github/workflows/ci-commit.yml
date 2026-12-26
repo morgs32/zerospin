@@ -112,14 +112,14 @@ jobs:
           compression-level: 0
 
   vitest:
-    name: Vitest ${{ matrix.shard }}/4
+    name: Vitest ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
     environment: *cloud-environment
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       NX_NO_CLOUD: *no-cloud
       # Keep the GitHub execution ID and isolate each shard from the checks graph.
@@ -147,7 +147,7 @@ jobs:
       - *require-cloud
       - name: Run Vitest shard
         env: *cloud-token
-        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
+        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   browser:
     runs-on: ubuntu-latest

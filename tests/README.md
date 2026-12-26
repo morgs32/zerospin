@@ -40,6 +40,8 @@ the root runs workspace script tests, workspace typing and browser checks.
 
 One Linux runner schedules the full checks graph. Nx runs `zerospin:test-types`
 once alongside lint, typechecks, builds and `@zerospin/list-system-example:package:ios`.
+The docs build waits for `docs:ts` because Next.js clears `.next/types`
+during the build and `next typegen` writes route types there.
 Trusted runs use the Nx Cloud cache. After Nx completes, the runner
 checks the generated or restored archive with
 `unzip -t examples/list-system/dist/zerospin-system.zip`. The independent macOS
@@ -47,8 +49,8 @@ job [generates its Swift resources](../packages/native/README.md#generate-swift-
 from the same revision, then builds SwiftPM, both simulator apps and the
 Tic-Tac-Toe UI tests.
 
-Five runners split Vitest by project and file with
-`pnpm nx run zerospin:ci-vitest -- --shard=1/5` through `--shard=5/5`.
+Six runners split Vitest by project and file with
+`pnpm nx run zerospin:ci-vitest -- --shard=1/6` through `--shard=6/6`.
 Each runner executes Vitest locally on every attempt.
 Nx can reuse the library builds. Only the head of a main push uses the
 read-write environment. Trusted PRs use read-only access. Forks and earlier
@@ -130,12 +132,18 @@ node scripts/verify-vitest.mjs "$run" < "$logs/owners.log"
 
 ## Refresh Vitest shard timings
 
-The `ci-vitest` [sequencer](../vitest.shards.mts) starts with Vitest's discovered project
+The `ci-vitest` [sequencer](../scripts/vitest-partition.mts) starts with Vitest's discovered project
 and file pairs. It assigns the longest pair to the lightest shard first.
 Ties use project name, repository-relative path and then shard index. Each
 workerd variant has its own weight. New files use the 90th percentile of
 known durations among the discovered pairs. Without any measurements all
 pairs have equal weight. Removed files have no effect.
+
+After Required CI, **Report Vitest balance** reads the shard logs for each
+revision in the same workflow attempt. It warns when the slowest elapsed
+time exceeds 120% of the arithmetic mean. The warning lists all durations
+and the refresh command. Incomplete measurements produce no warning.
+Neither this report nor elapsed time gates CI or publication.
 
 Refresh [the timing file](../scripts/vitest-timings.json) from a successful
 complete GitHub Actions attempt on the checked-out revision. Use the commit
