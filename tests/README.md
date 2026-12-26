@@ -40,6 +40,8 @@ the root runs workspace script tests, workspace typing and browser checks.
 
 One Linux runner schedules the full checks graph. Nx runs `zerospin:test-types`
 once alongside lint, typechecks, builds and `@zerospin/list-system-example:package:ios`.
+`docs:build` waits for `docs:ts` to finish because `next build` clears
+`.next/types` while `tsc` needs the route types written there by `next typegen`.
 Trusted runs use the Nx Cloud cache. After Nx completes, the runner
 checks the generated or restored archive with
 `unzip -t examples/list-system/dist/zerospin-system.zip`. The independent macOS
