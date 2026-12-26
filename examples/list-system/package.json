@@ -38,7 +38,23 @@
   "nx": {
     "targets": {
       "package:ios": {
-        "dependsOn": ["^lib"]
+        "dependsOn": [
+          "^lib",
+          {
+            "projects": ["@zerospin/native"],
+            "target": "lib"
+          }
+        ],
+        "cache": true,
+        "inputs": [
+          "default",
+          "^default",
+          {
+            "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
+            "transitive": true
+          }
+        ],
+        "outputs": ["{projectRoot}/dist/zerospin-system.zip"]
       },
       "storybook": {
         "dependsOn": ["^lib"],
