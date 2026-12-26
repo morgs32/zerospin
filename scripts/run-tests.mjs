@@ -7,6 +7,8 @@ function run(args) {
 }
 
 const vitestArgs = process.argv.slice(2);
+if (process.env.ZEROSPIN_TEST_MULTI === '1')
+  process.env.ZEROSPIN_TEST_OWNER = 'scripts';
 run(['exec', 'vitest', 'run', ...vitestArgs]);
 
 // Arguments after `nx run zerospin:test --` select a Vitest invocation.

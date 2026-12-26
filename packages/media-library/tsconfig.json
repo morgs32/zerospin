@@ -38,6 +38,5 @@
     ],
     "types": ["node"]
   },
-  "include": ["src/**/*.ts"],
-  "exclude": []
+  "include": ["src/**/*.ts"]
 }

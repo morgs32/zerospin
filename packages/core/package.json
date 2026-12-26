@@ -5,7 +5,10 @@
   "description": "Zerospin internal APIs (merged library)",
   "files": [
     "dist",
-    "src"
+    "src",
+    "!src/**/*.spec.ts",
+    "!src/**/*.spec.tsx",
+    "!src/**/*.spec.mjs"
   ],
   "type": "module",
   "sideEffects": false,

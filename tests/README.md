@@ -13,7 +13,32 @@ The full command runs Vitest in Node, jsdom and Workerd, then the SharedWorker
 host checks and two-tab Standalone sync. Bun.WebView drives headless Chromium.
 A failed check fails the full run.
 
-CI runs `pnpm nx run zerospin:test:types` once in the checks job. Four runners
+## Test one package or example
+
+```sh
+pnpm nx test @zerospin/core
+pnpm nx test shopping
+pnpm nx test @zerospin/system-worker -- --project workerd/service-publication
+```
+
+Nx infers a test command from the first `*.spec.ts`, `*.spec.tsx` or `*.spec.mjs` under
+an owner's `src/` or `tests/` and removes it when the last spec goes away.
+The Bun.WebView specs under `tests/browser/` stay in the separate browser suite.
+Put single-method specs beside the method. Keep behavior suites in the
+owner's `tests/` directory. No package script or Vitest config is needed.
+
+The command builds dependencies, typechecks that owner's tests and runs
+its Vitest suites. Additional filters narrow the selection. The shared
+[root configuration](../vitest.config.mts) selects Node, Shopping's jsdom
+environment and the isolated workerd variants. Workerd fixtures still need
+their runtime declarations. Keep compile-only assertions under `tests/`
+in files such as `contracts.typecheck.ts`.
+
+Use `pnpm nx run zerospin:test` for a single full workspace run.
+With `pnpm nx run-many -t test` each owner runs its own Vitest suites and
+the root runs workspace script tests, workspace typing and browser checks.
+
+CI runs `zerospin:test-types` once alongside lint, typechecks and builds. Four runners
 split Vitest by file with `pnpm nx run zerospin:test:vitest -- --shard=1/4`
 through `--shard=4/4`. The browser job runs `pnpm nx run zerospin:test:browser`
 for SharedWorker checks and Standalone sync.

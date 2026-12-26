@@ -96,83 +96,51 @@
     }
   },
   "nx": {
+    "includedScripts": [
+      "types",
+      "format",
+      "format:check",
+      "knip",
+      "knip:production",
+      "knip:deps",
+      "scc",
+      "skills:check",
+      "release"
+    ],
     "namedInputs": {
       "tests": [
-        "{workspaceRoot}/scripts/*.mjs",
-        "{workspaceRoot}/tests/**/*.ts",
-        "{workspaceRoot}/packages/core/tests/**/*.ts",
-        "{workspaceRoot}/examples/error-contracts/tests/**/*.ts",
-        "{workspaceRoot}/packages/browser/tests/**/*",
-        "{workspaceRoot}/packages/browser/package.json",
-        "{workspaceRoot}/packages/native/src/**/*.ts",
-        "{workspaceRoot}/packages/native/tests/**/*.ts",
-        "{workspaceRoot}/packages/cli/tests/**/*.ts",
-        "{workspaceRoot}/packages/cli/src/makeWranglerConfig.ts",
-        "{workspaceRoot}/packages/cli/tests/fixtures/same-release/*.mjs",
-        "{workspaceRoot}/packages/media-library/tests/**/*.ts",
-        "{workspaceRoot}/packages/react/tests/**/*",
-        "{workspaceRoot}/packages/storybook/tests/**/*",
-        "{workspaceRoot}/packages/system-worker/tests/**/*.ts",
-        "{workspaceRoot}/packages/system-worker/src/**/*.ts",
-        "{workspaceRoot}/examples/tic-tac-toe/src/**/*.ts",
-        "{workspaceRoot}/examples/tic-tac-toe/tests/**/*.ts",
-        "{workspaceRoot}/examples/tic-tac-toe/package.json",
-        "{workspaceRoot}/examples/tic-tac-toe/vite.config.ts",
-        "{workspaceRoot}/examples/username/src/**/*.ts",
-        "{workspaceRoot}/examples/username/tests/**/*.ts",
-        "{workspaceRoot}/examples/username/package.json",
-        "{workspaceRoot}/examples/team-chatroom/src/zerospin/**/*.ts",
-        "{workspaceRoot}/examples/team-chatroom/tests/**/*.ts",
-        "{workspaceRoot}/examples/team-chatroom/package.json",
-        "{workspaceRoot}/examples/shopping/src/zerospin/**/*.ts",
-        "{workspaceRoot}/examples/shopping/src/cloudflare-workers.d.ts",
-        "{workspaceRoot}/examples/shopping/tests/**/*",
-        "{workspaceRoot}/examples/shopping/src/components/**/*",
-        "{workspaceRoot}/examples/shopping/src/hooks/**/*.ts",
-        "{workspaceRoot}/examples/shopping/src/lib/**/*.ts",
-        "{workspaceRoot}/examples/shopping/package.json",
-        "{workspaceRoot}/packages/system-worker/env-types.d.ts",
-        "{workspaceRoot}/packages/system-worker/worker-configuration.d.ts",
-        "{workspaceRoot}/package.json",
-        "{workspaceRoot}/vitest*.mts",
-        "{workspaceRoot}/tsconfig.tests.json",
-        "{workspaceRoot}/pnpm-lock.yaml",
-        "{workspaceRoot}/tsconfig.base.json",
-        "{workspaceRoot}/packages/agent-worker/src/**/*.ts",
-        "{workspaceRoot}/packages/owner-release-worker/src/**/*.ts"
+        "testInfrastructure",
+        "{workspaceRoot}/packages/*/tests/**/*",
+        "{workspaceRoot}/packages/*/src/**/*",
+        "{workspaceRoot}/packages/*/package.json",
+        "{workspaceRoot}/packages/*/vite.config.ts",
+        "{workspaceRoot}/examples/*/tests/**/*",
+        "{workspaceRoot}/examples/*/src/**/*",
+        "{workspaceRoot}/examples/*/package.json",
+        "{workspaceRoot}/examples/*/vite.config.ts",
+        {
+          "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
+          "transitive": true
+        }
       ]
     },
     "targets": {
+      "test-types": {
+        "command": "tsc -p tsconfig.tests.json",
+        "inputs": [
+          "tests"
+        ]
+      },
       "test": {
         "executor": "nx:run-commands",
         "cache": true,
-        "dependsOn": [
-          {
-            "target": "lib",
-            "projects": [
-              "@zerospin/browser",
-              "@zerospin/cli",
-              "@zerospin/media-library",
-              "@zerospin/react",
-              "@zerospin/sdk",
-              "@zerospin/storybook",
-              "@zerospin/system-worker"
-            ]
-          }
-        ],
         "inputs": [
           "tests",
           {
-            "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
-            "transitive": true
+            "env": "ZEROSPIN_TEST_MULTI"
           }
         ],
         "configurations": {
-          "types": {
-            "commands": [
-              "tsc -p tsconfig.tests.json"
-            ]
-          },
           "vitest": {
             "commands": [
               "vitest run"

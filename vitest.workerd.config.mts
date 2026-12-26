@@ -49,7 +49,8 @@ declare global {
 }
 
 const specPaths = globSync(
-  'packages/system-worker/tests/**/*.workerd.spec.ts',
+  '{packages,examples}/*/{src,tests}/**/*.workerd.spec.ts',
+  { exclude: ['**/node_modules/**', '**/dist/**'] },
 ).toSorted();
 
 const systemWorker = './packages/system-worker/src/SystemWorker.ts';
@@ -639,7 +640,9 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
     'service-time': ['service-time-replay-clock'],
   };
 
+const testOwner = process.env.ZEROSPIN_TEST_OWNER;
 export const workerdProjects = specPaths.flatMap(specPath => {
+  if (testOwner && !specPath.startsWith(testOwner + '/')) return [];
   const name = basename(specPath, '.workerd.spec.ts');
   const projects = [name, ...(projectVariants[name] ?? [])];
   return projects.map(project => workerdProject(specPath, project, projects));

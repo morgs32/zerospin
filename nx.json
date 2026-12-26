@@ -19,6 +19,9 @@
         },
         "build": false
       }
+    },
+    {
+      "plugin": "./scripts/nx-test-targets.mjs"
     }
   ],
   "targetDefaults": {
@@ -56,6 +59,33 @@
       "options": {
         "registry": "http://127.0.0.1:4873/"
       }
+    },
+    "{test,test-types}": {
+      "cache": true,
+      "dependsOn": [
+        {
+          "target": "lib",
+          "projects": [
+            "tag:test-library",
+            "@zerospin/browser",
+            "@zerospin/cli",
+            "@zerospin/media-library",
+            "@zerospin/react",
+            "@zerospin/sdk",
+            "@zerospin/storybook",
+            "@zerospin/system-worker"
+          ]
+        }
+      ],
+      "inputs": [
+        "default",
+        "^default",
+        "testInfrastructure",
+        {
+          "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
+          "transitive": true
+        }
+      ]
     }
   },
   "analytics": true,
@@ -107,5 +137,23 @@
   },
   "affected": {
     "legacy": false
+  },
+  "namedInputs": {
+    "testInfrastructure": [
+      "{workspaceRoot}/examples/*/src/cloudflare-workers.d.ts",
+      "{workspaceRoot}/examples/*/zerospin.config.ts",
+      "{workspaceRoot}/examples/shopping/src/zerospin/**/*",
+      "{workspaceRoot}/scripts/*.mjs",
+      "{workspaceRoot}/tests/**/*.ts",
+      "{workspaceRoot}/vitest*.mts",
+      "{workspaceRoot}/tsconfig.tests.json",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-lock.yaml",
+      "{workspaceRoot}/packages/system-worker/*.d.ts",
+      "{workspaceRoot}/packages/cli/src/**/*.ts",
+      "{workspaceRoot}/packages/agent-worker/src/**/*.ts",
+      "{workspaceRoot}/packages/owner-release-worker/src/**/*.ts"
+    ]
   }
 }

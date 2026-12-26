@@ -31,7 +31,6 @@
     "types": ["node", "react", "react-dom", "vite/client"]
   },
   "include": ["src"],
-  "exclude": [],
   "references": [
     {
       "path": "../core"

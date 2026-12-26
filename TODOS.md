@@ -19,8 +19,7 @@ Deployments, data deletion and resets require separate authorization.
   InstanceRouter grant controls `user@1.ownsOriginal`. Verify an end-to-end
   [Team attachment copy](docs/content/handbook/external-work.md#access-an-app-owned-r2-bucket-from-a-team-release)
   and download with a customer bucket in a separate Cloudflare account.
-- [MOR-553](https://linear.app/morganatwork/issue/MOR-553/bind-actor-and-agent-selections-to-compatible-read-fields-and-preserve) covers Actor and Agent read selections. [MOR-554](https://linear.app/morganatwork/issue/MOR-554/give-each-nx-project-with-tests-a-scoped-test-target-and-discover) covers
-  project-level Nx test discovery and colocated method specs.
+- [MOR-553](https://linear.app/morganatwork/issue/MOR-553/bind-actor-and-agent-selections-to-compatible-read-fields-and-preserve) covers Actor and Agent read selections.
 - [MOR-462](https://linear.app/morganatwork/issue/MOR-462/complete-the-bounded-zerospin-storage-table-review) owns the storage review. Qualify queue delivery progress by
   domain position, such as `acknowledgedAggregateIndex`. Keep admission,
   allocation, execution and local checkpoints distinct. Add no column

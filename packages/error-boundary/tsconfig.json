@@ -36,7 +36,6 @@
     "types": ["node", "vite/client"]
   },
   "include": ["src"],
-  "exclude": [],
   "references": [
     {
       "path": "../error"
