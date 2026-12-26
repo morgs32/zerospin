@@ -57,7 +57,7 @@ function ciVitestTasks(root) {
       cache: false,
       executor: 'nx:run-commands',
       options: {
-        env: { ZEROSPIN_TEST_OWNER: root },
+        env: { ZEROSPIN_TEST_OWNER: root, ZEROSPIN_VERIFY_VITEST: '1' },
         command:
           shards === 1 ? 'vitest run' : `vitest run --shard=${index}/${shards}`,
       },

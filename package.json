@@ -134,7 +134,10 @@
         "cache": false,
         "executor": "nx:run-commands",
         "options": {
-          "env": { "ZEROSPIN_TEST_OWNER": "scripts" },
+          "env": {
+            "ZEROSPIN_TEST_OWNER": "scripts",
+            "ZEROSPIN_VERIFY_VITEST": "1"
+          },
           "command": "vitest run"
         }
       },

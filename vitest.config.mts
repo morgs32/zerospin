@@ -16,6 +16,7 @@ export default defineConfig(props => {
   const components = shopping + '/{src,tests}/**/*.spec.tsx';
   const profile = mode === 'profile';
   const run = process.env.ZEROSPIN_VITEST_RUN;
+  const verify = process.env.ZEROSPIN_VERIFY_VITEST === '1';
   const github = process.env.GITHUB_ACTIONS === 'true';
   let shard: ResolvedConfig['shard'];
   let startupMs = 0;
@@ -85,10 +86,11 @@ export default defineConfig(props => {
   return {
     test: {
       ...(github && { silent: 'passed-only' as const }),
-      ...((github || run) && {
+      ...((github || run || verify) && {
         reporters: [
           ...(github ? ['verbose', 'github-actions'] : ['default']),
           ...(run ? [execution] : []),
+          ...(verify ? ['./scripts/verify-worker.mjs'] : []),
         ],
       }),
       projects: [
