@@ -155,6 +155,7 @@ function openFixture() {
       attach,
       db,
       readStorage,
+      session,
       getState: session.store.getState,
       execution,
     };
@@ -210,6 +211,27 @@ describe('Aggregate browser replica', () => {
         }),
     );
   }
+
+  it.effect('admits renewed expiry and keeps the verified identity', () =>
+    Effect.gen(function* () {
+      const { receiver, session } = yield* openFixture();
+      const renewed = { ...claims, expiresAt: 2_000_000_000_000 };
+      receiver.view({ ...initial, identity: { ...identity, claims: renewed } });
+      expect(session.identity).toEqual(claims.identity);
+      Object.assign(session.identity, { userId: 'changed' });
+      expect(session.identity).toEqual(claims.identity);
+      expect(() =>
+        receiver.view({
+          ...initial,
+          identity: {
+            ...identity,
+            claims: { ...renewed, identity: { userId: 'other' } },
+          },
+        }),
+      ).toThrow(expect.objectContaining({ code: conflict }));
+      expect(session.identity).toEqual(claims.identity);
+    }),
+  );
 
   it.effect.each(changedBinding)(
     'isolates callback mutations and rejects a new $field',
@@ -285,6 +307,7 @@ describe('Aggregate browser replica', () => {
     () =>
       Effect.gen(function* () {
         const {
+          session,
           receiver,
           db,
           execution,
@@ -307,8 +330,15 @@ describe('Aggregate browser replica', () => {
         yield* Effect.promise(() => receiver.reset({ preservePending: true }));
         expect(receiver.readSubscriptionRows()).toEqual(originals);
         expect(getState().initialized).toBeNull();
+        const unavailable = expect.objectContaining({
+          code: 'session-not-initialized',
+        });
+        expect(() => session.identity).toThrow(unavailable);
+        expect(() => session.aggregateId).toThrow(unavailable);
         receiver.view(initial);
         receiver.attachmentReady();
+        expect(session.identity).toEqual(claims.identity);
+        expect(session.aggregateId).toBe('account');
         expect(readStorage().commands).toEqual(originals);
         expect(originatingCommands.get(key)).toBe('increment');
         expect(reports).toEqual([]);

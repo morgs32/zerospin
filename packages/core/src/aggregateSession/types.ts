@@ -260,6 +260,8 @@ export type IAggregateSession<
   ): () => void;
   /** Publish the complete uninitialized state synchronously; resource disposal belongs to the runtime. */
   release(): void;
+  readonly aggregateId: IAggregateId;
+  readonly identity: Readonly<DEFINITION['claimsSchema']['Type']['identity']>;
   readonly sessionId: ISessionId | null;
   store: IAggregateSessionStoreApi<
     DEFINITION['models'],

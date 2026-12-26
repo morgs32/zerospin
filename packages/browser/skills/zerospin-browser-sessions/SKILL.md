@@ -76,6 +76,10 @@ apply its model-data invariant throughout this task.
    do not use this local reset signal, and unavailable authentication or storage
    is not proof of a reset. Application-owned drafts and login state are separate.
 
+   After `await session.initialize()`, read `session.identity` and, on Aggregates,
+   `session.aggregateId`. Both are readonly and require a ready Session.
+   Use the Actor’s verified identity for connected reads. The selected user
+   chooses the account before authentication.
    Await `initialize()` before domain commands or model-ID generation. General
    `runSync`/`runPromise` can acquire application services before initialization;
    they do not establish domain readiness. An initialized service can still

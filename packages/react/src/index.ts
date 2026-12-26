@@ -26,7 +26,6 @@ export type {
 } from './managedSession/types.js';
 export { loadDevtools } from './loadDevtools/loadDevtools.js';
 export { ZerospinDevtoolsLoader } from './ZerospinDevtoolsLoader.js';
-export { useClaims } from './useClaims.js';
 export { useLiveQuery } from './useLiveQuery.js';
 export { useAggregateCommandOutcome } from './useAggregateCommandOutcome.js';
 export type { IAggregateCommandOutcome } from './useAggregateCommandOutcome.js';
