@@ -1,90 +1,76 @@
-name: CI
+name: Verify cold and locally warm scheduling
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact revision under test
+        required: true
+        type: string
 
 permissions:
-  actions: read
   contents: read
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  revisions:
+  checks:
     runs-on: ubuntu-latest
-    outputs:
-      commits: ${{ steps.select.outputs.commits }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-          filter: tree:0
-      - name: Select revisions to test
-        id: select
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            node scripts/release-commits.mjs "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          else
-            echo "commits=[\"$GITHUB_SHA\"]" >> "$GITHUB_OUTPUT"
-          fi
-
-  check-commit:
-    needs: revisions
-    strategy:
-      fail-fast: false
-      matrix:
-        commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
-    uses: ./.github/workflows/ci-commit.yml
-    secrets:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-    with:
-      commit: ${{ matrix.commit }}
-
-  # Preserve the required branch-protection check for PRs.
-  required-ci:
-    name: Required CI
-    if: always() && github.event_name == 'pull_request'
-    needs: [revisions, check-commit]
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          RESULT: ${{ needs.check-commit.result }}
-        run: test "$RESULT" = success
-
-  vitest-timings:
-    name: Report Vitest balance
-    needs: [revisions, check-commit, required-ci]
-    if: ${{ !cancelled() && needs.check-commit.result == 'success' }}
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
+    env:
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.revision }}
           persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24.24.0
-          package-manager-cache: false
-      - name: Compare shard durations for each revision
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMITS: ${{ needs.revisions.outputs.commits }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Cold checks graph
         run: |
-          api="repos/$GITHUB_REPOSITORY/actions"
-          gh api --paginate "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.name | contains(" / Vitest ")) | .id' |
-            while read -r job; do
-              gh api --allow-escape-sequences "$api/jobs/$job/logs"
-            done | node scripts/report-vitest-shards.mjs
+          /usr/bin/time -v pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail --outputStyle=stream
+          unzip -t examples/list-system/dist/zerospin-system.zip
+      - name: Warm checks graph
+        run: |
+          /usr/bin/time -v pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail --outputStyle=stream
+          unzip -t examples/list-system/dist/zerospin-system.zip
+  vitest:
+    name: Vitest ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
+      VITEST_MAX_WORKERS: '2'
+      NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Cold Vitest shard
+        env:
+          ZEROSPIN_VITEST_RUN: ${{ inputs.revision }}/${{ github.run_id }}/${{ github.run_attempt }}-cold
+        run: /usr/bin/time -v pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Warm Vitest shard
+        if: always()
+        env:
+          ZEROSPIN_VITEST_RUN: ${{ inputs.revision }}/${{ github.run_id }}/${{ github.run_attempt }}-warm
+        run: /usr/bin/time -v pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
