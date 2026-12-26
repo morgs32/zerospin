@@ -27,7 +27,7 @@ import {
 } from '../../../tests/support/serveBrowserFixture.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const publicDir = join(root, 'examples/tic-tac-toe/public');
-for (let iteration = 1; iteration <= 12; iteration++) {
+for (let iteration = 1; iteration <= 6; iteration++) {
   describe('fresh fixture ' + iteration, () => {
     let createdPublicDir, assets, url;
     let runId;
@@ -393,244 +393,256 @@ for (let iteration = 1; iteration <= 12; iteration++) {
      * 2. Restore the pending original under Bob and commit it under Alice's identity.
      * 3. Reopen the committed row without an authentication request.
      */
-    test('standalone retains the bound sender and address across reopen', async () => {
-      // 1 — Keep the original pending through the first shutdown.
-      const page = await open();
-      const observed = await evaluate(page, async () => {
-        const { session, read, initialJournal, setPushPaused } =
-          globalThis.counter;
-        await setPushPaused({ pushPaused: true });
-        Object.assign(session.identity, { handle: 'mallory' });
-        const payload = { id: 'fil_note', amount: 12 };
-        const denied = ['alice', 'other', undefined].map(senderUserId => {
-          const supplied = { ...payload, senderUserId };
-          const result = globalThis.fixture.stageAggregateSessionCommand({
-            session,
-            contractName: 'createFile',
-            payload: supplied,
-          });
-          return result.failure?.code;
-        });
-        const before = {
-          amount: read().amount,
-          journal: initialJournal.read().length,
-        };
-        const staged = globalThis.fixture.stageAggregateSessionCommand({
-          session,
-          contractName: 'createFile',
-          payload,
-        });
-        return {
-          denied,
-          before,
-          staged,
-          predicted: read().sender,
-          identity: session.identity,
-          aggregateId: session.aggregateId,
-          original: initialJournal.read()[0],
-        };
-      });
-      assert.deepEqual(
-        observed.denied,
-        Array(3).fill('session-protected-payload-field'),
-      );
-      assert.deepEqual(observed.before, { amount: 7, journal: 0 });
-      assert.equal(observed.staged.success.sessionIndex, 1);
-      assert.equal(observed.staged.success.payload.senderUserId, 'alice');
-      assert.equal(observed.predicted, 'alice');
-      assert.deepEqual(observed.identity, {
-        handle: 'alice',
-        folder: 'drafts',
-      });
-      assert.equal(observed.aggregateId, runId);
-      assert.equal(observed.original.aggregateId, runId);
-      assert.equal(JSON.parse(observed.original.payload).senderUserId, 'alice');
-      await visible(page, 12, 0, 1);
-      const pending = await inspect(page);
-      assert.deepEqual(pending.backendRequests, []);
-      assert.deepEqual(
-        await page.evaluate('globalThis.fixture.backendRequests'),
-        [],
-      );
-      await page.close();
-
-      // 2 — Check the same producer on a new SharedWorker before executing.
-      const replacement = await open('bob');
-      await visible(replacement, 7, 0, 1);
-      const restored = await inspect(replacement);
-      assert.notEqual(restored.generation, pending.generation);
-      assert.equal(restored.metadata.nodeId, pending.metadata.nodeId);
-      assert.equal(restored.metadata.aggregateId, runId);
-      assert.deepEqual(restored.commands, pending.commands);
-      assert.equal(restored.commands[0].claims.identity.handle, 'alice');
-      assert.equal(restored.commands[0].payload, observed.original.payload);
-      await evaluate(replacement, () => globalThis.counter.pushNow());
-      assert.equal((await visible(replacement, 12, 1)).sender, 'alice');
-      const committed = await inspect(replacement);
-      assert.equal(committed.sender, 'alice');
-      assert.deepEqual(committed.backendRequests, []);
-      assert.deepEqual(
-        await replacement.evaluate('globalThis.fixture.backendRequests'),
-        [],
-      );
-      await replacement.close();
-
-      // 3 — Read the durable sender without any connection to an identity provider.
-      await using reopened = await open();
-      assert.equal((await visible(reopened, 12, 1)).sender, 'alice');
-      const saved = await inspect(reopened);
-      assert.notEqual(saved.generation, committed.generation);
-      assert.equal(saved.metadata.nodeId, pending.metadata.nodeId);
-      assert.deepEqual(saved.backendRequests, []);
-      assert.deepEqual(
-        await reopened.evaluate('globalThis.fixture.backendRequests'),
-        [],
-      );
-    }, 45_000);
-
-    const deletionRaces = [
-      {
-        contractName: 'createFile',
-        payload: { id: 'fil_second', amount: 42 },
-        folders: [{ id: 'fld_docs' }],
-        files: [{ id: 'fil_second' }],
-        amount: 43,
-        code: 'operation-referential-integrity-failed',
-      },
-      {
-        contractName: 'deleteFolder',
-        payload: {},
-        folders: [],
-        files: [],
-        amount: 8,
-        code: 'operation-row-not-found',
-      },
-    ];
-
-    /*
-     * 1. Queue A's deletion before B's conflicting edit and independent increment.
-     * 2. Execute A and keep only B's increment visible.
-     * 3. Interrupt the refusal commit and retry the same original manually.
-     * 4. Redeliver the refusal and execute the surviving increment.
-     */
-    test.each(deletionRaces)(
-      'manual retry after a folder deletion refuses $contractName once and preserves the next increment',
-      async race => {
-        const { contractName, payload, folders, files, amount, code } = race;
-        await using first = await open();
-        await using second = await open();
-        // 1 — Retain all three originals before the first manual execution.
-        const pause = await evaluate(first, () =>
-          globalThis.counter.setPushPaused({ pushPaused: true }),
-        );
-        assert.equal(pause._tag, 'Success');
-        const deletion = await evaluate(first, () =>
-          globalThis.fixture.stageAggregateSessionCommand({
-            session: globalThis.counter.session,
-            contractName: 'deleteFolder',
-            payload: {},
-          }),
-        );
-        assert.equal(deletion._tag, 'Success');
-        const before = await visible(second, 7, 0, 1);
-        assert.deepEqual(before.folders, [{ id: 'fld_docs' }]);
-        const original = await evaluate(
-          second,
-          ({ contractName, payload }) => {
-            const { session, initialJournal } = globalThis.counter;
+    for (let round = 0; round < 4; round++) {
+      test(
+        'standalone retains the bound sender and address across reopen ' +
+          round,
+        async () => {
+          // 1 — Keep the original pending through the first shutdown.
+          const page = await open();
+          const observed = await evaluate(page, async () => {
+            const { session, read, initialJournal, setPushPaused } =
+              globalThis.counter;
+            await setPushPaused({ pushPaused: true });
+            Object.assign(session.identity, { handle: 'mallory' });
+            const payload = { id: 'fil_note', amount: 12 };
+            const denied = ['alice', 'other', undefined].map(senderUserId => {
+              const supplied = { ...payload, senderUserId };
+              const result = globalThis.fixture.stageAggregateSessionCommand({
+                session,
+                contractName: 'createFile',
+                payload: supplied,
+              });
+              return result.failure?.code;
+            });
+            const before = {
+              amount: read().amount,
+              journal: initialJournal.read().length,
+            };
             const staged = globalThis.fixture.stageAggregateSessionCommand({
               session,
-              contractName,
+              contractName: 'createFile',
               payload,
             });
-            if (staged._tag === 'Failure') throw staged.failure;
-            return initialJournal
-              .read()
-              .find(row => row.sessionId === session.sessionId);
-          },
-          { contractName, payload },
-        );
-        assert.ok(original);
-        const next = await evaluate(second, () =>
-          globalThis.fixture.stageAggregateSessionCommand({
-            session: globalThis.counter.session,
-            contractName: 'increment',
-            payload: {},
-          }),
-        );
-        assert.equal(next.success?.stagingOutcome.result, amount);
-        const prediction = await visible(second, amount, 0, 3);
-        assert.deepEqual(prediction.files, files);
-        assert.deepEqual(prediction.folders, folders);
+            return {
+              denied,
+              before,
+              staged,
+              predicted: read().sender,
+              identity: session.identity,
+              aggregateId: session.aggregateId,
+              original: initialJournal.read()[0],
+            };
+          });
+          assert.deepEqual(
+            observed.denied,
+            Array(3).fill('session-protected-payload-field'),
+          );
+          assert.deepEqual(observed.before, { amount: 7, journal: 0 });
+          assert.equal(observed.staged.success.sessionIndex, 1);
+          assert.equal(observed.staged.success.payload.senderUserId, 'alice');
+          assert.equal(observed.predicted, 'alice');
+          assert.deepEqual(observed.identity, {
+            handle: 'alice',
+            folder: 'drafts',
+          });
+          assert.equal(observed.aggregateId, runId);
+          assert.equal(observed.original.aggregateId, runId);
+          assert.equal(
+            JSON.parse(observed.original.payload).senderUserId,
+            'alice',
+          );
+          await visible(page, 12, 0, 1);
+          const pending = await inspect(page);
+          console.log('first storage', pending.steps.join(' '));
+          assert.deepEqual(pending.backendRequests, []);
+          assert.deepEqual(
+            await page.evaluate('globalThis.fixture.backendRequests'),
+            [],
+          );
+          await page.close();
 
-        // 2 — Only the increment can replay after A deletes the folder.
-        const deleted = await evaluate(first, () =>
-          globalThis.counter.pushNow(),
-        );
-        assert.equal(deleted.success?.status, 'pushed');
-        await visible(first, 7, 1, 3);
-        const afterDeletion = await visible(second, 8, 1, 3);
-        assert.deepEqual(afterDeletion.folders, []);
-        assert.deepEqual(afterDeletion.files, []);
-        assert.deepEqual(afterDeletion.failures, []);
-        assert.equal(afterDeletion.node.outcomeIndex, 1);
-        const pending = await inspect(second, 'fail');
-        assert.equal(pending.amount, 7);
-        assert.deepEqual(pending.files, []);
-        assert.deepEqual(pending.folders, []);
-        assert.equal(pending.commands[1].pushIndex, 2);
-        assert.equal(pending.commands[1].sessionId, original.sessionId);
-        assert.equal(pending.commands[1].sessionIndex, original.sessionIndex);
-        assert.equal(pending.commands[1].commandName, contractName);
-        assert.equal(pending.commands.length, 4);
-        assert.equal(pending.metadata.aggregateIndex, 1);
+          // 2 — Check the same producer on a new SharedWorker before executing.
+          const replacement = await open('bob');
+          await visible(replacement, 7, 0, 1);
+          const restored = await inspect(replacement);
+          console.log('reopen storage', restored.steps.join(' '));
+          assert.notEqual(restored.generation, pending.generation);
+          assert.equal(restored.metadata.nodeId, pending.metadata.nodeId);
+          assert.equal(restored.metadata.aggregateId, runId);
+          assert.deepEqual(restored.commands, pending.commands);
+          assert.equal(restored.commands[0].claims.identity.handle, 'alice');
+          assert.equal(restored.commands[0].payload, observed.original.payload);
+          await evaluate(replacement, () => globalThis.counter.pushNow());
+          assert.equal((await visible(replacement, 12, 1)).sender, 'alice');
+          const committed = await inspect(replacement);
+          assert.equal(committed.sender, 'alice');
+          assert.deepEqual(committed.backendRequests, []);
+          assert.deepEqual(
+            await replacement.evaluate('globalThis.fixture.backendRequests'),
+            [],
+          );
+          await replacement.close();
 
-        // 3 — The failed checkpoint write must roll back the refusal itself.
-        const failed = await evaluate(first, () =>
-          globalThis.counter.pushNow(),
-        );
-        assert.equal(failed.failure?.code, 'node-persistence-failed');
-        const retry = await inspect(first, 'recover');
-        assert.deepEqual(retry.commands, pending.commands);
-        assert.deepEqual(retry.metadata, pending.metadata);
-        assert.equal(retry.amount, 7);
-        assert.deepEqual(retry.files, []);
-        assert.deepEqual((await visible(second, 8, 1)).failures, []);
-        const retried = await evaluate(first, () =>
-          globalThis.counter.pushNow(),
-        );
-        assert.equal(retried.success?.status, 'pushed');
-        assert.deepEqual((await visible(first, 7, 2)).failures, []);
-        const afterRefusal = await visible(second, 8, 2);
-        assert.equal(afterRefusal.node.outcomeIndex, 2);
-        assert.deepEqual(afterRefusal.failures, [code]);
-        const refused = await inspect(second);
-        assertRefusal(pending, refused, code);
-        assert.equal(refused.commands.at(-1).commandName, contractName);
-        assert.equal(refused.metadata.pushPaused, true);
+          // 3 — Read the durable sender without any connection to an identity provider.
+          await using reopened = await open();
+          assert.equal((await visible(reopened, 12, 1)).sender, 'alice');
+          const saved = await inspect(reopened);
+          assert.notEqual(saved.generation, committed.generation);
+          assert.equal(saved.metadata.nodeId, pending.metadata.nodeId);
+          assert.deepEqual(saved.backendRequests, []);
+          assert.deepEqual(
+            await reopened.evaluate('globalThis.fixture.backendRequests'),
+            [],
+          );
+        },
+        45_000,
+      );
 
-        // 4 — A repeated refusal cannot displace B's valid command.
-        await evaluate(second, retryJournalEntry, original);
-        const incremented = await evaluate(first, () =>
-          globalThis.counter.pushNow(),
-        );
-        assert.equal(incremented.success?.status, 'pushed');
-        for (const page of [first, second]) {
-          const state = await visible(page, 8, 3, 3);
-          assert.deepEqual(state.failures, page === second ? [code] : []);
-          assert.deepEqual(state.files, []);
-          assert.deepEqual(state.folders, []);
-        }
-        const committed = await inspect(second);
-        assert.equal(committed.amount, 8);
-        assert.equal(committed.metadata.aggregateIndex, 3);
-        assert.equal(committed.commands.length, 6);
-        assert.equal(committed.commands.at(-1).commandName, 'increment');
-        assert.equal(committed.commands.at(-1).failure, null);
-      },
-      25_000,
-    );
+      const deletionRaces = [
+        {
+          contractName: 'createFile',
+          payload: { id: 'fil_second', amount: 42 },
+          folders: [{ id: 'fld_docs' }],
+          files: [{ id: 'fil_second' }],
+          amount: 43,
+          code: 'operation-referential-integrity-failed',
+        },
+        {
+          contractName: 'deleteFolder',
+          payload: {},
+          folders: [],
+          files: [],
+          amount: 8,
+          code: 'operation-row-not-found',
+        },
+      ];
 
+      /*
+       * 1. Queue A's deletion before B's conflicting edit and independent increment.
+       * 2. Execute A and keep only B's increment visible.
+       * 3. Interrupt the refusal commit and retry the same original manually.
+       * 4. Redeliver the refusal and execute the surviving increment.
+       */
+      test.each(deletionRaces)(
+        'manual retry after a folder deletion refuses $contractName once and preserves the next increment ' +
+          round,
+        async race => {
+          const { contractName, payload, folders, files, amount, code } = race;
+          await using first = await open();
+          await using second = await open();
+          // 1 — Retain all three originals before the first manual execution.
+          const pause = await evaluate(first, () =>
+            globalThis.counter.setPushPaused({ pushPaused: true }),
+          );
+          assert.equal(pause._tag, 'Success');
+          const deletion = await evaluate(first, () =>
+            globalThis.fixture.stageAggregateSessionCommand({
+              session: globalThis.counter.session,
+              contractName: 'deleteFolder',
+              payload: {},
+            }),
+          );
+          assert.equal(deletion._tag, 'Success');
+          const before = await visible(second, 7, 0, 1);
+          assert.deepEqual(before.folders, [{ id: 'fld_docs' }]);
+          const original = await evaluate(
+            second,
+            ({ contractName, payload }) => {
+              const { session, initialJournal } = globalThis.counter;
+              const staged = globalThis.fixture.stageAggregateSessionCommand({
+                session,
+                contractName,
+                payload,
+              });
+              if (staged._tag === 'Failure') throw staged.failure;
+              return initialJournal
+                .read()
+                .find(row => row.sessionId === session.sessionId);
+            },
+            { contractName, payload },
+          );
+          assert.ok(original);
+          const next = await evaluate(second, () =>
+            globalThis.fixture.stageAggregateSessionCommand({
+              session: globalThis.counter.session,
+              contractName: 'increment',
+              payload: {},
+            }),
+          );
+          assert.equal(next.success?.stagingOutcome.result, amount);
+          const prediction = await visible(second, amount, 0, 3);
+          assert.deepEqual(prediction.files, files);
+          assert.deepEqual(prediction.folders, folders);
+
+          // 2 — Only the increment can replay after A deletes the folder.
+          const deleted = await evaluate(first, () =>
+            globalThis.counter.pushNow(),
+          );
+          assert.equal(deleted.success?.status, 'pushed');
+          await visible(first, 7, 1, 3);
+          const afterDeletion = await visible(second, 8, 1, 3);
+          assert.deepEqual(afterDeletion.folders, []);
+          assert.deepEqual(afterDeletion.files, []);
+          assert.deepEqual(afterDeletion.failures, []);
+          assert.equal(afterDeletion.node.outcomeIndex, 1);
+          const pending = await inspect(second, 'fail');
+          assert.equal(pending.amount, 7);
+          assert.deepEqual(pending.files, []);
+          assert.deepEqual(pending.folders, []);
+          assert.equal(pending.commands[1].pushIndex, 2);
+          assert.equal(pending.commands[1].sessionId, original.sessionId);
+          assert.equal(pending.commands[1].sessionIndex, original.sessionIndex);
+          assert.equal(pending.commands[1].commandName, contractName);
+          assert.equal(pending.commands.length, 4);
+          assert.equal(pending.metadata.aggregateIndex, 1);
+
+          // 3 — The failed checkpoint write must roll back the refusal itself.
+          const failed = await evaluate(first, () =>
+            globalThis.counter.pushNow(),
+          );
+          assert.equal(failed.failure?.code, 'node-persistence-failed');
+          const retry = await inspect(first, 'recover');
+          assert.deepEqual(retry.commands, pending.commands);
+          assert.deepEqual(retry.metadata, pending.metadata);
+          assert.equal(retry.amount, 7);
+          assert.deepEqual(retry.files, []);
+          assert.deepEqual((await visible(second, 8, 1)).failures, []);
+          const retried = await evaluate(first, () =>
+            globalThis.counter.pushNow(),
+          );
+          assert.equal(retried.success?.status, 'pushed');
+          assert.deepEqual((await visible(first, 7, 2)).failures, []);
+          const afterRefusal = await visible(second, 8, 2);
+          assert.equal(afterRefusal.node.outcomeIndex, 2);
+          assert.deepEqual(afterRefusal.failures, [code]);
+          const refused = await inspect(second);
+          assertRefusal(pending, refused, code);
+          assert.equal(refused.commands.at(-1).commandName, contractName);
+          assert.equal(refused.metadata.pushPaused, true);
+
+          // 4 — A repeated refusal cannot displace B's valid command.
+          await evaluate(second, retryJournalEntry, original);
+          const incremented = await evaluate(first, () =>
+            globalThis.counter.pushNow(),
+          );
+          assert.equal(incremented.success?.status, 'pushed');
+          for (const page of [first, second]) {
+            const state = await visible(page, 8, 3, 3);
+            assert.deepEqual(state.failures, page === second ? [code] : []);
+            assert.deepEqual(state.files, []);
+            assert.deepEqual(state.folders, []);
+          }
+          const committed = await inspect(second);
+          assert.equal(committed.amount, 8);
+          assert.equal(committed.metadata.aggregateIndex, 3);
+          assert.equal(committed.commands.length, 6);
+          assert.equal(committed.commands.at(-1).commandName, 'increment');
+          assert.equal(committed.commands.at(-1).failure, null);
+        },
+        25_000,
+      );
+    }
     /*
      * 1. Predict distinct file IDs at the same path.
      * 2. Commit A, then resume automatic execution of B.

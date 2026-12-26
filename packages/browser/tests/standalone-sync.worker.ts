@@ -37,23 +37,13 @@ if (
 const namespace = `/zerospin/standalone/${worker.sessionKey}`;
 const sqliteWasmUrl = new URL('../dist/sqlite.wasm', import.meta.url).href;
 
-const steps: string[] = [];
-const request = globalThis.fetch;
-globalThis.fetch = async (url, init) => {
-  try {
-    const result = await request(url, init);
-    if (steps.length < 20) steps.push('http-' + result.status);
-    return result;
-  } catch (error) {
-    if (steps.length < 20) steps.push('fetch-failed');
-    throw error;
-  }
-};
-
 // Real SharedWorker transport and owner lifetime, with counters only on this worker's storage opens.
 makeWorkerConnections(() => {
   const lease = makeNodeNamespaceLease(namespace);
   const generation = crypto.randomUUID();
+  const steps: string[] = [];
+  const trace = (step: string) =>
+    steps.push(step + '@' + Math.round(performance.now()));
   const channel = new BroadcastChannel(`standalone-sync-probe:${runId}`);
   let failRefresh = false;
   let refreshFaults = 0;
@@ -77,13 +67,25 @@ makeWorkerConnections(() => {
                 : error instanceof TypeError
                   ? 'TypeError'
                   : 'unknown';
-        phase = [phase, ...steps, code].join('/');
+        const wasm = performance
+          .getEntriesByName(sqliteWasmUrl)
+          .filter(entry => entry instanceof PerformanceResourceTiming)
+          .map(entry =>
+            [
+              entry.responseStatus,
+              entry.encodedBodySize,
+              entry.transferSize,
+            ].join('-'),
+          );
+        phase = [phase, ...steps, ...wasm, code].join('/');
       }
       channel.postMessage({ attachmentFailure: { generation, phase } });
     },
     execution: { sessionDefinition: definition },
     openMemory: async () => {
+      trace('memory');
       const client = await makeInMemorySQLite3();
+      trace('ready');
       const step = client.sqlite3.step.bind(client.sqlite3);
       client.sqlite3.step = statement => {
         // Fail the committed read refresh after the durable final has advanced.
@@ -102,7 +104,7 @@ makeWorkerConnections(() => {
     openStorage: async input =>
       (storage = await openWaSqliteNodeStorage({
         ...input,
-        trace: step => steps.push(step),
+        trace,
         namespace,
         sqliteWasmUrl,
         create: true,
@@ -139,6 +141,7 @@ makeWorkerConnections(() => {
       channel.postMessage({
         id: data.id,
         generation,
+        steps,
         refreshFaults,
         reads: contractReads,
         backendRequests,
