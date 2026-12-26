@@ -371,6 +371,7 @@ test('standalone retains the bound sender and address across reopen', async () =
   const observed = await evaluate(page, async () => {
     const { session, read, initialJournal, setPushPaused } = globalThis.counter;
     await setPushPaused({ pushPaused: true });
+    Object.assign(session.identity, { handle: 'mallory' });
     const payload = { id: 'fil_note', amount: 12 };
     const denied = ['alice', 'other', undefined].map(senderUserId => {
       const supplied = { ...payload, senderUserId };
@@ -395,6 +396,8 @@ test('standalone retains the bound sender and address across reopen', async () =
       before,
       staged,
       predicted: read().sender,
+      identity: session.identity,
+      aggregateId: session.aggregateId,
       original: initialJournal.read()[0],
     };
   });
@@ -406,6 +409,8 @@ test('standalone retains the bound sender and address across reopen', async () =
   assert.equal(observed.staged.success.sessionIndex, 1);
   assert.equal(observed.staged.success.payload.senderUserId, 'alice');
   assert.equal(observed.predicted, 'alice');
+  assert.deepEqual(observed.identity, { handle: 'alice', folder: 'drafts' });
+  assert.equal(observed.aggregateId, runId);
   assert.equal(observed.original.aggregateId, runId);
   assert.equal(JSON.parse(observed.original.payload).senderUserId, 'alice');
   await visible(page, 12, 0, 1);

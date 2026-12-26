@@ -117,6 +117,7 @@ type IFakeState = ISessionLifecycleState & { initialized: object | null };
 /** Substitute browser acquisition while keeping the real provider and failure reporter. */
 function makeFakeSession(inputs: {
   definition: IAggregateSessionDefinition;
+  aggregateId: string;
   connectedUser?: IConnectedUserBinding;
 }) {
   const startup = Promise.withResolvers<void>();
@@ -130,6 +131,8 @@ function makeFakeSession(inputs: {
   );
   return {
     sessionDefinition: inputs.definition,
+    identity: { userId: inputs.connectedUser?.userId },
+    aggregateId: inputs.aggregateId,
     store,
     reportFailure,
     initialize: vi.fn(() => {
@@ -170,8 +173,13 @@ function latestSession() {
 }
 
 function Reader() {
-  readSession(useSession(accountDefinition));
-  return <p>Account ready</p>;
+  const session = useSession(accountDefinition);
+  readSession(session);
+  return (
+    <p>
+      Account ready {session.identity.userId} / {session.aggregateId}
+    </p>
+  );
 }
 
 function AccountState() {
@@ -817,6 +825,21 @@ describe('managed React sessions', () => {
       expect.objectContaining({ code: 'session-not-initialized' }),
     );
     expect(readSession).not.toHaveBeenCalled();
+  });
+
+  it('withdraws the previous account until its replacement is ready', async () => {
+    await act(async () => root.render(<AccountApp />));
+    const first = latestSession();
+    await act(async () => first.ready());
+    expect(container.textContent).toContain('Account ready alice / cart');
+    await act(async () =>
+      root.render(<AccountApp auth={bob} accountId="basket" />),
+    );
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(container.textContent).not.toContain('Account ready');
+    await act(async () => latestSession().ready());
+    expect(container.textContent).toContain('Account ready bob / basket');
+    expect(container.textContent).not.toContain('alice');
   });
 
   it('gates a stale tab even after its credentials refresh', async () => {

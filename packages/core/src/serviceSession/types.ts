@@ -165,6 +165,7 @@ export type IServiceSession<
     release(): void;
     sessionDefinition: DEFINITION;
     models: MODELS;
+    identity: Readonly<DEFINITION['claimsSchema']['Type']['identity']>;
     sessionId: ISessionId | null;
     onInitialized(
       handler: (props: {

@@ -308,6 +308,15 @@ export async function openGameSession(
 
 The caller owns the returned session and calls `await session.dispose()` when its screen/application lifetime ends. Keep the instance initialized while it is needed; disposing immediately after staging is not a durability handshake. React applications normally let `useConnectedAggregateSession(definition, options)` own this lifetime and publish its handle through `SessionProvider` instead.
 
+After `await session.initialize()`, read `session.identity` for the decoded fields declared by the Actor.
+Connected Sessions use the verified identity, including when restored offline. Mock and standalone
+Sessions use the identity captured at construction. For a team Aggregate, `session.identity.userId`
+identifies the member and `session.aggregateId` identifies the team. Service Sessions have no Aggregate ID.
+
+These properties are readonly. Reading them before initialization, while readiness is withdrawn or
+after disposal throws `session-not-initialized`. Renewal preserves identity. Open a new Session to
+change identity.
+
 | Member                                | Behavior                                                                                                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `initialize(options?): Promise<void>` | Starts the captured identity, acquires dependencies/storage/connections, and resolves when readiness is published; rejects on failed bootstrap               |

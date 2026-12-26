@@ -19,7 +19,6 @@ import {
   useSessionState,
   ConnectedUserProvider,
   useConnectedUser,
-  useClaims,
   useLiveQuery,
   loadDevtools,
   ZerospinDevtoolsLoader,
@@ -194,7 +193,7 @@ separately to the Aggregate hook. Omit protected fields from each command payloa
 The Session binds them from `identity`. Mocks never contact a Chain or provider.
 
 `useLiveQuery({ session, key?, query })` returns `{ data, updatedAt }`. Put changing
-inputs in `key`. An optional read succeeds with `undefined` for a missing row. Use `useClaims(session)` only in readiness-gated content.
+inputs in `key`. An optional read succeeds with `undefined` for a missing row.
 
 ## useLiveQuery
 
@@ -216,9 +215,25 @@ Call the hook inside `SessionReady` after reading its Session with `useSession(d
 
 [The query guide](/guides/query-data) expands this into lists, detail selection, and reactive state after writes. [The hook source](https://github.com/morgs32/zerospin/blob/main/packages/react/src/useLiveQuery.ts) documents the aggregate/service overloads.
 
-## useClaims
+## Session identity
 
-`useClaims(session)` subscribes to the Session’s public identity, payload bindings and optional expiry. Aggregate Sessions also carry `aggregateId` and projection values. Call it inside `SessionReady`. An unpublished store throws `session-not-initialized`.
+Inside the matching `SessionReady`, read the Actor’s readonly identity from the ready Session.
+An Aggregate Session also exposes its readonly address. The user and team IDs can differ.
+
+```tsx
+const team = useSession(teamSession);
+const { userId } = team.identity;
+const teamId = team.aggregateId;
+```
+
+A Service Session exposes only the identity of the Actor.
+
+```tsx
+const catalog = useSession(catalogSessionDefinition);
+const shopperId = catalog.identity.userId;
+```
+
+When the account changes, the gate hides the old content until the replacement Session is ready.
 
 The Actor verifies the connected identity. Backend policy claims and access decisions remain private. A local Session uses the identity you supply. Use `useConnectedUser` to select a route before opening its Sessions. See [authentication](/guides/authenticate).
 
