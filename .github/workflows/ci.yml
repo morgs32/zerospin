@@ -25,7 +25,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: 52fb3f8d37348a9a81ce1f46b85c3a61493d4254
+          ref: ${{ github.sha }}
           fetch-depth: 0
           filter: tree:0
 
@@ -59,7 +59,6 @@ jobs:
       - name: Start Nx Workers
         if: matrix.scheduler == 'workers'
         run: |
-          sed '/^    stop-after:/,/^launch-templates:/{ /^launch-templates:/!d; }' .nx/pipelines/ci.yaml > .nx/pipelines/benchmark.yaml
           nx-cloud start-workers --config .nx/pipelines/benchmark.yaml
       - name: Cold graph
         run: pnpm exec nx run-many -t lint ts lib build test-types --exclude=@zerospin/swift --nxBail
