@@ -776,10 +776,19 @@ it('activates after the new branch imports its fixed startup prefix while later 
       status: 'pending',
     });
     expect(await subscriber()).toMatchObject({ listed: true });
-    vi.spyOn(
-      ServiceChain.prototype,
-      'readServiceBranchPage',
-    ).mockRejectedValueOnce(new Error('interrupted branch import'));
+    // End the first page at the resource. Losing the next request resets
+    // the startup gate, so the reopened Repo must ask only for the checkpoint.
+    const readPage = ServiceChain.prototype.readServiceBranchPage;
+    const pages = vi
+      .spyOn(ServiceChain.prototype, 'readServiceBranchPage')
+      .mockImplementationOnce(async function (this: ServiceChain, request) {
+        const reply = await readPage.call(this, request);
+        if (reply.result._tag === 'Success') {
+          reply.result.success.checkpoint = null;
+        }
+        return reply;
+      })
+      .mockRejectedValueOnce(new Error('interrupted branch import'));
     await expect(deploy(commit)).rejects.toThrow('interrupted branch import');
 
     expect(await deploy({ action: 'read' })).toMatchObject(pending);
@@ -812,6 +821,20 @@ it('activates after the new branch imports its fixed startup prefix while later 
     expect(await deploy(commit)).toMatchObject({
       outcome: 'activated',
       servingOrder: 2,
+    });
+    const cursor = {
+      lastIndex: 1,
+      modelName: 'reservation',
+      resourceId: 'rsv_initial',
+    };
+    expect(pages.mock.calls.map(([request]) => request.cursor)).toEqual([
+      null,
+      cursor,
+      cursor,
+    ]);
+    expect(await subscriber()).toMatchObject({
+      pendingBranchFloor: null,
+      acknowledgedServiceIndex: 1,
     });
     const child = await openRepo(2);
     expect((await child.readPage(null, 1)).result).toMatchObject({
