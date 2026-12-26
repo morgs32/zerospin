@@ -5,6 +5,8 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { mapValues } from 'es-toolkit';
 
+import { vitestGroups } from './ci-vitest.mjs';
+
 export function executedModules(log, run) {
   const marker = `vitest-module ${run} `;
   return stripVTControlCharacters(log)
@@ -37,11 +39,15 @@ export function verifyVitest(discovery, observed) {
   if (errors.length) throw new Error(errors.join('\n'));
 }
 
-function discover(owner) {
+function discover(owner, filters = []) {
   return JSON.parse(
-    execFileSync('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--json'], {
-      env: { ...process.env, ZEROSPIN_TEST_OWNER: owner },
-    }),
+    execFileSync(
+      'pnpm',
+      ['exec', 'vitest', 'list', '--filesOnly', ...filters, '--json'],
+      {
+        env: { ...process.env, ZEROSPIN_TEST_OWNER: owner },
+      },
+    ),
   );
 }
 
@@ -63,12 +69,16 @@ function discoverOwners() {
 
 if (import.meta.main) {
   const [run] = process.argv.slice(2);
-  if (!run) throw new Error('Specify owners or a Vitest run identifier');
+  if (!run)
+    throw new Error('Specify owners, groups or a Vitest run identifier');
   const discovery = discover();
-  const observed =
-    run === 'owners'
-      ? discoverOwners()
-      : executedModules(readFileSync(0, 'utf8'), run);
+  let observed;
+  if (run === 'owners') observed = discoverOwners();
+  else if (run === 'groups') {
+    observed = Object.values(vitestGroups()).flatMap(filters =>
+      discover(undefined, filters),
+    );
+  } else observed = executedModules(readFileSync(0, 'utf8'), run);
   verifyVitest(discovery, observed);
   console.log(
     `${run} matched all ${discovery.length} project/file pairs exactly once`,
