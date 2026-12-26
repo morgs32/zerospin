@@ -29,7 +29,7 @@ jobs:
           gh api --paginate "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | select(.name | contains(" / Vitest ")) | .id' |
             while read -r job; do
-              gh api "$api/jobs/$job/logs"
+              gh api --allow-escape-sequences "$api/jobs/$job/logs"
             done | node scripts/report-vitest-shards.mjs | tee "$RUNNER_TEMP/report"
           grep -Fq '::warning::Vitest shards for' "$RUNNER_TEMP/report"
           node scripts/report-vitest-shards.mjs </dev/null > "$RUNNER_TEMP/empty"
