@@ -75,6 +75,8 @@ import {
   AGGREGATE_BRANCH_STORAGE_KEY,
   SERVICE_BRANCH_STORAGE_KEY,
 } from '../../src/SystemRepo/preflightAcceptedSystemSpec.ts';
+import { makePinnedReads } from '../../src/SystemRepo/releaseUse/makePinnedReads.ts';
+import { registeredReleaseUses } from '../../src/SystemRepo/releaseUse/releaseUse.ts';
 import { consumeSessionWebSocketTicket } from '../../src/SystemRepo/sessionWebSocketTickets/consumeSessionWebSocketTicket.ts';
 import type { ISessionAdmission } from '../../src/SystemRepo/sessionWebSocketTickets/SessionAdmissionSchema.ts';
 import {
@@ -250,6 +252,49 @@ it.each([
     });
   },
 );
+
+it('holds one hosted Service registration until the last pinned read fails', () =>
+  inHostedCatalog(async (repo, kv) => {
+    const registration: Pick<
+      NonNullable<Cloudflare.Env['ZEROSPIN_HOSTED_REGISTRATION']>,
+      'registerReleaseUse' | 'releaseReleaseUse'
+    > = {
+      registerReleaseUse: (read, versionId) =>
+        repo.registerReleaseUse(read, { ...hostedOwner, versionId }),
+      releaseReleaseUse: (read, versionId) =>
+        repo.releaseReleaseUse(read, { ...hostedOwner, versionId }),
+    };
+    const owner = {
+      repoType: 'ServiceVersionRepo',
+      repoName: `svr_${systemId}/agent-reservations/1`,
+      release: ownerRelease,
+      durableObjectId: 'owner-repo-id',
+    } as const;
+    const reads = makePinnedReads(owner);
+    const uses = () => registeredReleaseUses(kv, ownerRelease);
+    await withEnv(
+      {
+        ...env,
+        SYSTEM_REPO: undefined,
+        ZEROSPIN_HOSTED_REGISTRATION: registration,
+        ZEROSPIN_VERSION_METADATA: { id: ownerPin.versionId },
+      },
+      async () => {
+        const pending = Promise.withResolvers<never>();
+        const last = reads.run('executeServiceQuery', () => pending.promise);
+        const result = await reads.run('executeServiceQuery', () => ({
+          result: { _tag: 'Success' as const, success: 1 },
+        }));
+        expect(result.result).toEqual({ _tag: 'Success', success: 1 });
+        expect(uses()).toEqual([
+          { ...owner, registrationId: expect.any(String) },
+        ]);
+        pending.reject(new Error('Read failed'));
+        await expect(last).rejects.toThrow('Read failed');
+        expect(uses()).toEqual([]);
+      },
+    );
+  }));
 
 it('requires the hosted issuer before looking up a declaration or registering a Repo', () =>
   inHostedCatalog(async repo => {

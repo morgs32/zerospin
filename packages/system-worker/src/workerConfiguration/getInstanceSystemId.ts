@@ -2,7 +2,7 @@ import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment
 import type { ISystemId } from '@zerospin/core/system/types';
 import { env } from 'cloudflare:workers';
 
-/** Every Worker in the Instance binds the same persistent SystemRepo namespace. */
+/** Hosted releases bind the Instance ID. Direct placements derive it from SystemRepo. */
 export function getInstanceSystemId(): ISystemId {
   if (env.ZEROSPIN_HOSTED_REGISTRATION) {
     if (!env.ZEROSPIN_SYSTEM_ID) {
@@ -13,14 +13,12 @@ export function getInstanceSystemId(): ISystemId {
   return `sys_${env.SYSTEM_REPO.idFromName('system').toString()}`;
 }
 
-/** A hosted release receives only its scoped issuer, including on cold alarm activation. */
+/** Verify the hosted Instance through its registration binding, including on cold alarm activation. */
 export async function resolveReleaseSystemId(): Promise<ISystemId> {
   if (env.ZEROSPIN_HOSTED_REGISTRATION) {
     return env.ZEROSPIN_HOSTED_REGISTRATION.getInstanceSystemId();
   }
-  return env.ZEROSPIN_HOSTED_RELEASE_RPC
-    ? await env.ZEROSPIN_HOSTED_RELEASE_RPC.getInstanceSystemId()
-    : getInstanceSystemId();
+  return getInstanceSystemId();
 }
 
 /** Read provider version metadata alongside the release declared by the executing bundle. */
