@@ -2,6 +2,7 @@ import { afterAll, beforeAll } from 'bun:test';
 
 import * as Bun from 'bun';
 
+import { logFlag } from '../../../../tests/support/diagnoseRequest.mjs';
 import {
   serveBrowserFixture,
   ticTacToeOrigin,
@@ -26,7 +27,7 @@ export async function openHostPage() {
     backend: {
       type: 'chrome',
       url: false,
-      argv: ['--allow-insecure-localhost'],
+      argv: ['--allow-insecure-localhost', logFlag],
     },
     console,
   });

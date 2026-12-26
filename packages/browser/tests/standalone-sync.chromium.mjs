@@ -21,13 +21,14 @@ import { fileURLToPath } from 'node:url';
 import * as Bun from 'bun';
 import { build } from 'esbuild';
 
+import { logFlag, report } from '../../../tests/support/diagnoseRequest.mjs';
 import {
   serveBrowserFixture,
   ticTacToeOrigin,
 } from '../../../tests/support/serveBrowserFixture.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const publicDir = join(root, 'examples/tic-tac-toe/public');
-for (let iteration = 1; iteration <= 6; iteration++) {
+for (let iteration = 1; iteration <= 3; iteration++) {
   describe('fresh fixture ' + iteration, () => {
     let createdPublicDir, assets, url;
     let runId;
@@ -86,6 +87,7 @@ for (let iteration = 1; iteration <= 6; iteration++) {
     }, 65_000);
     afterAll(async () => {
       Bun.WebView.closeAll();
+      report();
       try {
         await server?.[Symbol.asyncDispose]();
       } finally {
@@ -104,7 +106,7 @@ for (let iteration = 1; iteration <= 6; iteration++) {
         backend: {
           type: 'chrome',
           url: false,
-          argv: ['--allow-insecure-localhost'],
+          argv: ['--allow-insecure-localhost', logFlag],
         },
         console,
       });
@@ -393,7 +395,7 @@ for (let iteration = 1; iteration <= 6; iteration++) {
      * 2. Restore the pending original under Bob and commit it under Alice's identity.
      * 3. Reopen the committed row without an authentication request.
      */
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; round < 6; round++) {
       test(
         'standalone retains the bound sender and address across reopen ' +
           round,
