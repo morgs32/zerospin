@@ -48,6 +48,9 @@ makeWorkerConnections(() => {
   const runtime = makeStandaloneWorkerRuntime({
     sessionKey: worker.sessionKey,
     ownership: lease.ready,
+    onAttachmentFailure: phase => {
+      channel.postMessage({ attachmentFailure: { generation, phase } });
+    },
     execution: { sessionDefinition: definition },
     openMemory: async () => {
       const client = await makeInMemorySQLite3();

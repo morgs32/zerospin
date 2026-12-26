@@ -224,6 +224,12 @@ sanitized module URL, and acquisition client ID. Worker-local records include
 caught bootstrap failures and available uncaught error/rejection evidence. Use
 the client ID to correlate both consoles when bootstrap reached the worker.
 
+If a standalone document fails to open, the SharedWorker also reports which
+attachment step failed, such as `storage.open`, `node.initialize`, or
+`owner.snapshot`. The Session keeps the startup error even when closing the
+RPC connection triggers a disconnect. A disconnected worker can still be the
+first failure.
+
 For example, a record with `reason: 'startup-timeout'`,
 `phase: 'client.bootstrap'`, and `lastCompletedPhase: 'worker.construct'` means
 construction completed but bootstrap acceptance did not finish before the

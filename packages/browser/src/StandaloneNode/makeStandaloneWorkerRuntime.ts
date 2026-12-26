@@ -58,6 +58,7 @@ export function makeStandaloneWorkerRuntime(props: {
   openMemory?: () => Promise<ISqliteClient>;
   execution: INodeExecution<IAggregateSessionDefinition>;
   ownership: Promise<void>;
+  onAttachmentFailure?(phase: string, error: unknown): void;
   openStorage(props: {
     signal: AbortSignal;
     onCleanupFailure(error: unknown): void;
@@ -69,6 +70,7 @@ export function makeStandaloneWorkerRuntime(props: {
     sessionKey: storageSessionKey,
     execution,
     ownership,
+    onAttachmentFailure,
     openStorage,
     openMemory,
   } = props;
@@ -184,6 +186,7 @@ export function makeStandaloneWorkerRuntime(props: {
   const attach = (
     request: typeof StandaloneAttachmentSchema.Type,
   ): Promise<IStandaloneSessionAttachment> => {
+    let phase = 'attachment.identity';
     const result = serial.then(async () => {
       let recovered = false;
       const assertCurrent = () => {
@@ -213,8 +216,10 @@ export function makeStandaloneWorkerRuntime(props: {
       ) {
         throw makeZerospinError('standalone-storage-identity-mismatch');
       }
+      phase = 'attachment.ownership';
       await awaitConnectionStep(ownership, lifetime.signal);
       assertCurrent();
+      phase = 'attachment.definition';
       const lock =
         makeAggregateSessionSpec(sessionDefinition).aggregateSessionLock;
       const retainedIdentity = await hashNodeValue({
@@ -231,6 +236,7 @@ export function makeStandaloneWorkerRuntime(props: {
         }
       };
       const baseline = async (): Promise<IAggregateNodeBaseline> => {
+        phase = 'attachment.seeds';
         const resources: IEncodedResourceShape[] = [];
         for (const resource of request.resources ?? []) {
           const name = resource.modelName;
@@ -273,10 +279,12 @@ export function makeStandaloneWorkerRuntime(props: {
                   ),
                 )(execution.layer),
               );
+        phase = 'storage.open';
         const storage = await openStorage({
           signal: lifetime.signal,
           onCleanupFailure: error => cleanupFailures.push(error),
         });
+        phase = 'runtime.start';
         const runtime = ManagedRuntime.make(
           Layer.mergeAll(NanoIdFactory, UlidMonotonicFactory, appLayer),
         );
@@ -298,10 +306,12 @@ export function makeStandaloneWorkerRuntime(props: {
             definitionHash: await hashNodeValue(lock),
           };
           await runtime.runPromise(Effect.void, { signal: lifetime.signal });
+          phase = 'reads.open';
           const reads = (committedReads = await makeCommittedContractReads({
             sessionDefinition,
             openMemory,
           }));
+          phase = 'node.construct';
           const node = new StandaloneAggregateNode(
             storage.db,
             { identity, lock },
@@ -328,20 +338,26 @@ export function makeStandaloneWorkerRuntime(props: {
           assertCurrent();
           let fresh: boolean | undefined;
           try {
+            phase = 'node.initialize';
             fresh = await node.initialize();
             if (replacement) {
               // A cold reset uses the same constrained transaction as a live reset.
               assertCurrent();
+              phase = 'owner.reset';
               await node.reset(replacement);
             } else {
+              phase = 'node.history';
               await node.assertStandaloneRetainedCommands();
               if (
                 fresh ||
                 !hasAggregateNodeCheckpoint(await node.readMetadata())
               ) {
-                await node.initializeBaseline(await baseline());
+                const initial = await baseline();
+                phase = 'node.baseline';
+                await node.initializeBaseline(initial);
               }
             }
+            phase = 'node.snapshot';
             await node.snapshot();
             assertCurrent();
           } catch (error) {
@@ -352,12 +368,15 @@ export function makeStandaloneWorkerRuntime(props: {
             ) {
               throw error;
             }
+            phase = 'node.recover';
             await node.assertStandaloneRecoveryIdentity();
             // Validate caller seeds before replacing any retained standalone rows.
             const clean = await baseline();
             assertCurrent();
             discardAttempted = true;
+            phase = 'owner.reset';
             await node.reset(clean);
+            phase = 'node.snapshot';
             await node.snapshot();
             assertCurrent();
             recovered = true;
@@ -407,8 +426,11 @@ export function makeStandaloneWorkerRuntime(props: {
       // 3 — The opt-in discard path must preserve a document another client repaired.
       const currentOwner = owner;
       const readCurrent = async () => {
+        phase = 'owner.identity';
         await currentOwner.node.assertStandaloneRecoveryIdentity();
+        phase = 'owner.history';
         await currentOwner.node.assertStandaloneRetainedCommands();
+        phase = 'owner.snapshot';
         const snapshot = await currentOwner.node.snapshot();
         assertSnapshotIdentity(snapshot);
         return snapshot;
@@ -420,9 +442,11 @@ export function makeStandaloneWorkerRuntime(props: {
           if (!mayDiscard(error, request.discardUnrestorable === true)) {
             throw error;
           }
+          phase = 'owner.identity';
           await currentOwner.node.assertStandaloneRecoveryIdentity();
           const clean = await baseline();
           discardAttempted = true;
+          phase = 'owner.prepareReset';
           let release = await currentOwner.node.prepareReset(
             lifetime.signal,
             true,
@@ -436,10 +460,14 @@ export function makeStandaloneWorkerRuntime(props: {
                 throw currentFailure;
               }
             }
+            phase = 'owner.identity';
             await currentOwner.node.assertStandaloneRecoveryIdentity();
+            phase = 'owner.prepareReset';
             release = await currentOwner.node.prepareReset(lifetime.signal);
             assertCurrent();
+            phase = 'owner.reset';
             await currentOwner.node.reset(clean);
+            phase = 'owner.release';
             await release(true);
             const snapshot = await readCurrent();
             recovered = true;
@@ -460,9 +488,13 @@ export function makeStandaloneWorkerRuntime(props: {
       // 4 — An existing owner needs peer acknowledgements before rotating nodeId.
       let boundNodeId = snapshot.metadata.nodeId;
       if (request.reset && !coldReset) {
+        phase = 'owner.prepareReset';
         const release = await owner.node.prepareReset(lifetime.signal);
         try {
-          await owner.node.reset(await baseline());
+          const replacement = await baseline();
+          phase = 'owner.reset';
+          await owner.node.reset(replacement);
+          phase = 'owner.release';
           await release(true);
           boundNodeId = (await owner.node.readMetadata()).nodeId;
         } finally {
@@ -474,7 +506,14 @@ export function makeStandaloneWorkerRuntime(props: {
       void drain().catch(() => undefined);
       return { node: owner.node, boundNodeId, claims: encoded };
     });
-    serial = result.catch(() => undefined);
+    serial = result.catch(error => {
+      // Observe the failed step before RPC redaction, without poisoning later attachments.
+      try {
+        onAttachmentFailure?.(phase, error);
+      } catch {
+        // Diagnostics must not change attachment or cleanup.
+      }
+    });
     return result;
   };
   return {

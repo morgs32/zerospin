@@ -402,19 +402,15 @@ export function makeStandaloneAggregateConnection(props: {
           if (disposed || broken) throw makeZerospinError('node-tab-detached');
         })();
         void opening.catch(error => {
-          if (
-            !disposed &&
-            !signal.aborted &&
-            !openingController.signal.aborted
-          ) {
-            startup.fail({ reason: 'exception', error });
-          }
+          if (disposed || broken || signal.aborted) return;
+          startup.fail({ reason: 'exception', error });
+          // The session pins its first failure. Report it before disposal can
+          // synchronously call lost() from the main RPC stub.
           try {
-            closeConnection();
-          } catch {
-            // The originating error owns this failed connection.
+            onProtocolFailure(error);
+          } finally {
+            abort();
           }
-          if (!disposed) onProtocolFailure(error);
         });
         const pending = opening;
         yield* Effect.tryPromise({
