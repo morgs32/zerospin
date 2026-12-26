@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,10 +57,15 @@ export default defineConfig(props => {
       };
       console.log(`vitest-module ${run} ${JSON.stringify(pair)}`);
     },
-    onTestRunEnd() {
-      if (!shard) return;
+    async onTestRunEnd() {
+      const peak = await readFile('/sys/fs/cgroup/memory.peak', 'utf8').catch(
+        () => undefined,
+      );
       const elapsed = {
         ...shard,
+        owner,
+        node: process.version,
+        peakBytes: peak && Number(peak),
         startupMs,
         durationMs: Math.round(performance.now()),
       };

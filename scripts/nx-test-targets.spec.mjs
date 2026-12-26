@@ -34,7 +34,15 @@ it.each([
     expect(
       nodes.map(([, { projects }]) => {
         const [root] = Object.keys(projects);
-        return projects[root].targets.test.options.env.ZEROSPIN_TEST_OWNER;
+        const { targets } = projects[root];
+        expect(targets['ci-vitest-1']).toMatchObject({
+          cache: false,
+          options: {
+            command: 'vitest run',
+            env: { ZEROSPIN_TEST_OWNER: root },
+          },
+        });
+        return targets.test.options.env.ZEROSPIN_TEST_OWNER;
       }),
     ).toEqual(owners);
   },

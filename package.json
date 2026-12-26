@@ -130,7 +130,16 @@
         "command": "vitest run",
         "cache": false
       },
+      "ci-vitest-1": {
+        "cache": false,
+        "executor": "nx:run-commands",
+        "options": {
+          "env": { "ZEROSPIN_TEST_OWNER": "scripts" },
+          "command": "vitest run"
+        }
+      },
       "test-types": {
+        "cache": true,
         "command": "tsc -p tsconfig.tests.json",
         "inputs": [
           "tests"

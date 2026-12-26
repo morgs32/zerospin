@@ -8,6 +8,14 @@ worker-templates:
       - build
       - test-types
       - package:ios
+      - ci-vitest-1
+      - ci-vitest-2
+      - ci-vitest-3
+      - ci-vitest-4
+      - ci-vitest-5
+      - ci-vitest-6
+      - ci-vitest-7
+      - ci-vitest-8
 
 launch-templates:
   zerospin-node24-medium:
@@ -15,8 +23,14 @@ launch-templates:
     image: 'ubuntu22.04-node24.14-v1'
     env:
       CI: 'true'
+      VITEST_MAX_WORKERS: '2'
+      ZEROSPIN_VITEST_RUN: ${{ vars.ZEROSPIN_VITEST_RUN }}
     init-steps:
       - name: Checkout repository
         uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml'
       - name: Install dependencies
         uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml'
+      - name: Use the Vitest Node version
+        script: |
+          npm install --prefix "$HOME/vitest-node" --ignore-scripts --no-audit --no-fund node-linux-x64@24.24.0
+          echo "PATH=$HOME/vitest-node/node_modules/.bin:$PATH" >> "$NX_CLOUD_ENV"

@@ -29,7 +29,9 @@ function testProject(workspaceRoot, root) {
     ...(!hasManifest && { name: basename(root) }),
     ...(root.startsWith('packages/') && { tags: ['test-library'] }),
     targets: {
+      ...ciVitestTasks(root),
       test: {
+        cache: true,
         executor: 'nx:run-commands',
         options: {
           env: { ZEROSPIN_TEST_OWNER: root },
@@ -45,6 +47,23 @@ function testProject(workspaceRoot, root) {
       },
     },
   };
+}
+
+function ciVitestTasks(root) {
+  const tasks = {};
+  const shards = root === 'packages/system-worker' ? 8 : 1;
+  for (let index = 1; index <= shards; index++) {
+    tasks[`ci-vitest-${index}`] = {
+      cache: false,
+      executor: 'nx:run-commands',
+      options: {
+        env: { ZEROSPIN_TEST_OWNER: root },
+        command:
+          shards === 1 ? 'vitest run' : `vitest run --shard=${index}/${shards}`,
+      },
+    };
+  }
+  return tasks;
 }
 
 // Multi-project commands schedule owner suites separately. The root task

@@ -21,14 +21,16 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.validate.outputs.version }}
-    environment: &cloud-environment ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.commit == github.sha && 'nx-cloud-main' || 'nx-cloud-pr' }}
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.commit == github.sha && 'nx-cloud-main' || 'nx-cloud-pr' }}
     timeout-minutes: 60
     env:
       CI: true
       NX_CLOUD_CONTINUOUS_ASSIGNMENT: true
+      VITEST_MAX_WORKERS: '2'
+      ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
       # Distributed workers check out the triggering revision. An earlier release
       # in the same push runs its complete check graph on its own runner.
-      NX_NO_CLOUD: &no-cloud ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
+      NX_NO_CLOUD: ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -53,8 +55,7 @@ jobs:
       - name: Add workspace tools to PATH
         run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
-      - &require-cloud
-        name: Require Nx Cloud access token
+      - name: Require Nx Cloud access token
         if: env.NX_NO_CLOUD != 'true'
         env: &cloud-token
           NX_CLOUD_ACCESS_TOKEN: ${{ env.NX_NO_CLOUD != 'true' && secrets.NX_CLOUD_ACCESS_TOKEN || '' }}
@@ -67,18 +68,23 @@ jobs:
       - name: Check formatting
         run: pnpm format:check
 
-      # Benchmark local scheduling by setting NX_CLOUD_DISTRIBUTED_EXECUTION=false
-      # on this job. Trusted runs still use the remote cache.
+      - name: Use the Vitest Node version on local runners
+        if: env.NX_NO_CLOUD == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
       - name: Start Nx Workers
-        if: env.NX_NO_CLOUD != 'true' && env.NX_CLOUD_DISTRIBUTED_EXECUTION != 'false'
+        if: env.NX_NO_CLOUD != 'true'
         env: *cloud-token
-        run: nx-cloud start-workers --config .nx/pipelines/ci.yaml
+        run: nx-cloud start-workers --config .nx/pipelines/ci.yaml --forward-vars ZEROSPIN_VITEST_RUN
 
       # The root package excludes recursive run-many scripts via nx.includedScripts
       # so its test-types task can share this graph with the package builds.
-      - name: Lint, typecheck, build and package List System for iOS
+      - name: Run Linux checks and Vitest
         env: *cloud-token
-        run: pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail
+        run: /usr/bin/time -v pnpm exec nx run-many -t lint ts lib build test-types package:ios ci-vitest-{1..8} --exclude=@zerospin/swift --nxBail --outputStyle=static
 
       - name: Verify List System for iOS
         run: unzip -t examples/list-system/dist/zerospin-system.zip
@@ -119,21 +125,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  vitest:
-    name: Vitest ${{ matrix.shard }}/4
+  browser:
     runs-on: ubuntu-latest
-    environment: *cloud-environment
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
     env:
-      NX_NO_CLOUD: *no-cloud
-      # Keep the GitHub execution ID and isolate each shard from the checks workers.
-      NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
-      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
-      ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
+      NX_NO_CLOUD: 'true'
       VITEST_MAX_WORKERS: '2'
     steps:
       - &checkout
@@ -144,30 +140,12 @@ jobs:
         uses: pnpm/action-setup@v6
         with:
           run_install: false
-      - &node
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7
         with:
           # Node 24.14.1 keeps enqueuing FormData after readUpload cancels an oversized request.
           node-version: 24.24.0
           cache: pnpm
-      - &install
-        run: pnpm install --frozen-lockfile
-      - *require-cloud
-      - name: Run Vitest shard
-        env: *cloud-token
-        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
-
-  browser:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      NX_NO_CLOUD: 'true'
-      VITEST_MAX_WORKERS: '2'
-    steps:
-      - *checkout
-      - *pnpm
-      - *node
-      - *install
+      - run: pnpm install --frozen-lockfile
       - name: Prepare browser tests
         run: |
           echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
@@ -215,7 +193,7 @@ jobs:
             -configuration Debug CODE_SIGNING_ALLOWED=NO build-for-testing
 
   publish-alpha:
-    needs: [checks, vitest, browser, swift]
+    needs: [checks, browser, swift]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.version != ''
     uses: ./.github/workflows/publish-alpha.yml
     secrets:

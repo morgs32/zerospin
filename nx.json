@@ -60,8 +60,7 @@
         "registry": "http://127.0.0.1:4873/"
       }
     },
-    "{test,test-types,ci-vitest}": {
-      "cache": true,
+    "{test,test-types,ci-vitest,ci-vitest-*}": {
       "dependsOn": [
         {
           "target": "lib",
