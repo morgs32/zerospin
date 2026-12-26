@@ -25,9 +25,8 @@ jobs:
     timeout-minutes: 60
     env:
       CI: true
-      NX_CLOUD_CONTINUOUS_ASSIGNMENT: true
-      # Distributed workers check out the triggering revision. An earlier release
-      # in the same push runs its complete check graph on its own runner.
+      # Schedule the full graph on this runner and retain remote caching on trusted runs.
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
       NX_NO_CLOUD: &no-cloud ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
     steps:
       - name: Checkout repository
@@ -66,13 +65,6 @@ jobs:
 
       - name: Check formatting
         run: pnpm format:check
-
-      # Benchmark local scheduling by setting NX_CLOUD_DISTRIBUTED_EXECUTION=false
-      # on this job. Trusted runs still use the remote cache.
-      - name: Start Nx Workers
-        if: env.NX_NO_CLOUD != 'true' && env.NX_CLOUD_DISTRIBUTED_EXECUTION != 'false'
-        env: *cloud-token
-        run: nx-cloud start-workers --config .nx/pipelines/ci.yaml
 
       # The root package excludes recursive run-many scripts via nx.includedScripts
       # so its test-types task can share this graph with the package builds.
@@ -130,7 +122,7 @@ jobs:
         shard: [1, 2, 3, 4]
     env:
       NX_NO_CLOUD: *no-cloud
-      # Keep the GitHub execution ID and isolate each shard from the checks workers.
+      # Keep the GitHub execution ID and isolate each shard from the checks graph.
       NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
       NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
       ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
