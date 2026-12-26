@@ -1,10 +1,37 @@
+import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
-import type { Reporter, ResolvedConfig } from 'vitest/node';
+import {
+  BaseSequencer,
+  type Reporter,
+  type ResolvedConfig,
+  type TestSpecification,
+} from 'vitest/node';
 
+import { partition } from './vitest.shards.mts';
 import { workerdProjects, workerdTimings } from './vitest.workerd.config.mts';
+
+class DurationSequencer extends BaseSequencer {
+  override async shard(specifications: TestSpecification[]) {
+    const { index, count } = this.ctx.config.shard!;
+    const { durations } = JSON.parse(
+      readFileSync(
+        new URL('./scripts/vitest-timings.json', import.meta.url),
+        'utf8',
+      ),
+    );
+    const pairs = specifications.map(specification => ({
+      projectName: specification.project.name,
+      file: relative(process.cwd(), specification.moduleId),
+      specification,
+    }));
+    return partition(pairs, durations, count)[index - 1]!.map(
+      pair => pair.specification,
+    );
+  }
+}
 
 export default defineConfig(props => {
   const { mode } = props;
@@ -78,6 +105,9 @@ export default defineConfig(props => {
 
   return {
     test: {
+      ...(process.env.NX_TASK_TARGET_TARGET === 'ci-vitest' && {
+        sequence: { sequencer: DurationSequencer },
+      }),
       ...(github && { silent: 'passed-only' as const }),
       ...((github || run) && {
         reporters: [

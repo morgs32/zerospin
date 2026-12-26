@@ -37,7 +37,7 @@ export function verifyVitest(discovery, observed) {
   if (errors.length) throw new Error(errors.join('\n'));
 }
 
-function discover(owner) {
+export function discover(owner) {
   return JSON.parse(
     execFileSync('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--json'], {
       env: { ...process.env, ZEROSPIN_TEST_OWNER: owner },
