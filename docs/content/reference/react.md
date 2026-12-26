@@ -128,6 +128,44 @@ before initialization and ends with the owned lifetime. Terminal errors appear
 through `SessionReady`; successful preservation is silent. No subscription should
 be hidden behind a readiness gate merely to display notifications.
 
+## Error pages
+
+`ZerospinErrorPage` displays errors without requiring a router, application
+providers, or global CSS. The host supplies its recovery action.
+
+```tsx
+'use client';
+
+import { ZerospinErrorPage } from '@zerospin/react/ZerospinErrorPage';
+
+export default function ErrorPage(props: {
+  error: Error & { digest?: string };
+}) {
+  const { error } = props;
+  return (
+    <ZerospinErrorPage
+      error={error}
+      retryLabel="Reload page"
+      onRetry={() => window.location.reload()}
+    />
+  );
+}
+```
+
+`defaultDetailsOpen` defaults to `false`. Pass `true` to initially expand the
+diagnostic details. The page displays available backend trace and span IDs.
+Those IDs do not guarantee that a provider received or indexed the trace.
+The page also displays available Next.js digests and includes them in copied
+diagnostics. Redacted server errors remain redacted.
+
+Next.js `global-error.tsx` can render the same page inside its own `<html>` and
+`<body>`. The error page does not read initialized-session hooks.
+
+React Router applications can use `ZerospinRouteErrorBoundary` from
+`@zerospin/react/ZerospinRouteErrorBoundary` as their route error handler.
+It reads the route error, preserves the response status and payload, and
+reloads the application on retry. Only this adapter requires `react-router`.
+
 ## Connected user
 
 Mount the provider when the application knows how to open its private route:

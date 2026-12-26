@@ -137,6 +137,14 @@ The reset notice says, “Your saved local document could not be restored and wa
 reset to its initial state.” The existing `onFailure` observer handles it; there is
 no public `onReset` callback.
 
+## Error pages
+
+Import `ZerospinErrorPage` from `@zerospin/react/ZerospinErrorPage` to show a
+failure and supply an `onRetry` action, even if Session initialization failed.
+React Router apps can use `@zerospin/react/ZerospinRouteErrorBoundary` to
+handle route errors and reload on retry. Only this adapter requires
+`react-router`. See the [React reference](../../docs/content/reference/react.md#error-pages).
+
 ## Seeded mock sessions
 
 ```tsx

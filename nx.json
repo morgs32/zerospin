@@ -101,7 +101,6 @@
           "@zerospin/core",
           "@zerospin/devtools",
           "@zerospin/error",
-          "@zerospin/error-boundary",
           "@zerospin/live-query",
           "@zerospin/logger",
           "@zerospin/native",
