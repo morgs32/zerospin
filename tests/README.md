@@ -51,8 +51,13 @@ Four runners split Vitest by file with `pnpm nx run zerospin:ci-vitest -- --shar
 through `--shard=4/4`. Each runner executes Vitest locally on every attempt.
 Nx can reuse the library builds. Only the head of a main push uses the
 read-write environment. Trusted PRs use read-only access. Forks and earlier
-revisions in a push run without Nx Cloud. The browser job runs
-`pnpm nx run zerospin:test:browser` for SharedWorker checks and Standalone sync.
+revisions in a push run without Nx Cloud.
+
+Three runners split the browser suite by file with
+`pnpm nx run zerospin:ci-browser -- --shard=1/3` through `--shard=3/3`.
+Each runner builds the fixture and runs its share of the connected Session,
+Team Chatroom workerd and Standalone sync tests. Run the full suite locally
+with `pnpm nx run zerospin:test:browser`.
 
 | Owner                                                   | Runtime coverage                                                                                                                                           |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

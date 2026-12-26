@@ -150,8 +150,13 @@ jobs:
         run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
 
   browser:
+    name: Browser ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       NX_NO_CLOUD: 'true'
       VITEST_MAX_WORKERS: '2'
@@ -166,7 +171,7 @@ jobs:
           echo '127.0.0.1 tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
           pnpm exec portless proxy start --port 443 --https --wildcard
       - name: Run browser tests
-        run: pnpm exec nx run zerospin:test:browser --outputStyle=stream
+        run: pnpm exec nx run zerospin:ci-browser --outputStyle=stream -- --shard=${{ matrix.shard }}/3
 
   swift:
     runs-on: macos-26

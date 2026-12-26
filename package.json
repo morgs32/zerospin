@@ -126,6 +126,10 @@
       ]
     },
     "targets": {
+      "ci-browser": {
+        "command": "pnpm --dir packages/browser run test:browser ./tests/standalone-sync.chromium.mjs",
+        "cache": false
+      },
       "ci-vitest": {
         "command": "vitest run",
         "cache": false

@@ -60,7 +60,7 @@
         "registry": "http://127.0.0.1:4873/"
       }
     },
-    "{test,test-types,ci-vitest}": {
+    "{test,test-types,ci-vitest,ci-browser}": {
       "cache": true,
       "dependsOn": [
         {
