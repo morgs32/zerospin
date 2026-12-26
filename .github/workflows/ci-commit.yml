@@ -124,7 +124,9 @@ jobs:
             group: service
           - name: System Worker · Agents and Actor access
             group: agents
-          - name: System Worker · Aggregate and runtime
+          - name: System Worker · Aggregate
+            group: aggregate
+          - name: System Worker · Runtime
             group: runtime
           - name: Core and Browser
             group: core

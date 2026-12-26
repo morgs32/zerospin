@@ -7,6 +7,7 @@ const system = 'packages/system-worker';
 const services = system + '/tests/service-*';
 const actors = system + '/tests/service-actor-*';
 const agents = system + '/tests/agent-*';
+const aggregates = system + '/tests/aggregate-*';
 const core = ['packages/core', 'packages/browser'];
 const tools = ['packages/cli', 'packages/sdk', 'packages/native'];
 
@@ -14,9 +15,12 @@ export function vitestGroups() {
   const groups = {
     service: globSync(services, { exclude: [actors] }),
     agents: globSync([agents, actors]),
+    aggregate: globSync(aggregates),
     runtime: [
       system + '/src',
-      ...globSync(system + '/tests/*/', { exclude: [services, agents] }),
+      ...globSync(system + '/tests/*/', {
+        exclude: [services, agents, aggregates],
+      }),
     ],
     core,
     tools,
