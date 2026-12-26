@@ -37,6 +37,19 @@ if (
 const namespace = `/zerospin/standalone/${worker.sessionKey}`;
 const sqliteWasmUrl = new URL('../dist/sqlite.wasm', import.meta.url).href;
 
+const steps: string[] = [];
+const request = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  try {
+    const result = await request(url, init);
+    if (steps.length < 20) steps.push('http-' + result.status);
+    return result;
+  } catch (error) {
+    if (steps.length < 20) steps.push('fetch-failed');
+    throw error;
+  }
+};
+
 // Real SharedWorker transport and owner lifetime, with counters only on this worker's storage opens.
 makeWorkerConnections(() => {
   const lease = makeNodeNamespaceLease(namespace);
@@ -48,7 +61,24 @@ makeWorkerConnections(() => {
   const runtime = makeStandaloneWorkerRuntime({
     sessionKey: worker.sessionKey,
     ownership: lease.ready,
-    onAttachmentFailure: phase => {
+    onAttachmentFailure: (phase, error) => {
+      if (phase === 'storage.open') {
+        const code =
+          error instanceof DOMException
+            ? error.name
+            : error instanceof Error &&
+                'code' in error &&
+                typeof error.code === 'number'
+              ? error.code
+              : error instanceof Error &&
+                  'code' in error &&
+                  error.code === 'node-storage-runtime-unavailable'
+                ? 'wasm-unavailable'
+                : error instanceof TypeError
+                  ? 'TypeError'
+                  : 'unknown';
+        phase = [phase, ...steps, code].join('/');
+      }
       channel.postMessage({ attachmentFailure: { generation, phase } });
     },
     execution: { sessionDefinition: definition },
@@ -72,6 +102,7 @@ makeWorkerConnections(() => {
     openStorage: async input =>
       (storage = await openWaSqliteNodeStorage({
         ...input,
+        trace: step => steps.push(step),
         namespace,
         sqliteWasmUrl,
         create: true,

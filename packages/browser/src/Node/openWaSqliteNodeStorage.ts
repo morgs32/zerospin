@@ -11,6 +11,7 @@ import { recreateNodeStorage } from './recreateNodeStorage.ts';
 
 /** One SQLite engine, database, and VFS for this worker's persistent identity. */
 export async function openWaSqliteNodeStorage(props: {
+  trace?(step: string): void;
   namespace: string;
   developmentStorageId?: string | null | undefined;
   sqliteWasmUrl: string;
@@ -52,9 +53,20 @@ export async function openWaSqliteNodeStorage(props: {
   let module: Awaited<ReturnType<typeof SQLiteESMFactory>>;
   let sqlite: ReturnType<typeof SQLite.Factory>;
   try {
+    props.trace?.('wasm');
     module = await SQLiteESMFactory({ locateFile: () => sqliteWasmUrl });
+    props.trace?.('factory');
     sqlite = SQLite.Factory(module);
   } catch (error) {
+    props.trace?.(
+      error instanceof WebAssembly.CompileError
+        ? 'compile'
+        : error instanceof WebAssembly.RuntimeError
+          ? 'runtime'
+          : error instanceof TypeError
+            ? 'type'
+            : 'load',
+    );
     throw ensureZerospinError({
       code: 'node-storage-runtime-unavailable',
       error,
@@ -64,6 +76,7 @@ export async function openWaSqliteNodeStorage(props: {
   if (recreate) {
     await recreateNodeStorage(namespace, checkOpening, onCleanupFailure);
   }
+  props.trace?.('indexeddb');
   let vfs = await IDBBatchAtomicVFS.create(namespace, module, {
     idbName: namespace,
   });
@@ -71,7 +84,9 @@ export async function openWaSqliteNodeStorage(props: {
   let handle: number | undefined;
   try {
     checkOpening();
+    props.trace?.('register');
     sqlite.vfs_register(vfs, false);
+    props.trace?.('open_v2');
     let opened = await serialized(() =>
       sqlite.open_v2(
         '/node',
@@ -81,6 +96,7 @@ export async function openWaSqliteNodeStorage(props: {
     );
     handle = opened;
     checkOpening();
+    props.trace?.('synchronous');
     await serialized(() => sqlite.exec(opened, 'PRAGMA synchronous=FULL'));
     let closing = false;
     let closed: Promise<void> | undefined;
@@ -159,6 +175,7 @@ export async function openWaSqliteNodeStorage(props: {
       },
     };
     const db = drizzle(executors, { codecs: durableSQLiteCodecs });
+    props.trace?.('foreign_keys');
     await db.run(sql`PRAGMA foreign_keys = ON`);
     checkOpening();
     let recreationFailure: unknown;
@@ -228,6 +245,10 @@ export async function openWaSqliteNodeStorage(props: {
       },
     };
   } catch (error) {
+    const lastError = Reflect.get(vfs, 'lastError');
+    if (lastError instanceof DOMException) {
+      props.trace?.('vfs-' + lastError.name);
+    }
     const opened = handle;
     if (opened !== undefined) {
       await Promise.resolve()
