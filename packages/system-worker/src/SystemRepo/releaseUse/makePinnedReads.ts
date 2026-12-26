@@ -15,11 +15,6 @@ type IPinnedReadRegistration = Pick<
   'release' | 'repoName' | 'durableObjectId'
 > & { repoType: IPinnedReadRepoType };
 
-type IPinnedReadsCatalog = Pick<
-  ReturnType<Cloudflare.IDORepoNamespaces['SYSTEM_REPO']['getByName']>,
-  'registerReleaseUse' | 'releaseReleaseUse'
->;
-
 interface IActiveReads {
   registration: IReleaseUseRegistration;
   grant: Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
@@ -30,27 +25,18 @@ interface IActiveReads {
 export function makePinnedReads(owner: IPinnedReadRegistration) {
   let active: IActiveReads | undefined;
 
-  async function withCatalog(
-    call: (
-      catalog: IPinnedReadsCatalog,
-    ) => Promise<IRpcEnvelope<void, IZerospinErrorJson>>,
+  async function updateReleaseUse(
+    method: 'registerReleaseUse' | 'releaseReleaseUse',
+    registration: IReleaseUseRegistration,
   ) {
     const installation = env.ZEROSPIN_HOSTED_REGISTRATION;
     if (installation) {
-      const versionId = env.ZEROSPIN_VERSION_METADATA?.id ?? '';
-      return call({
-        registerReleaseUse: registration =>
-          installation.registerReleaseUse(registration, versionId),
-        releaseReleaseUse: registration =>
-          installation.releaseReleaseUse(registration, versionId),
-      });
+      return installation[method](
+        registration,
+        env.ZEROSPIN_VERSION_METADATA?.id ?? '',
+      );
     }
-    const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
-    if (issuer !== undefined && owner.repoType === 'ServiceVersionRepo') {
-      using rpc = await issuer.getReleaseRpc();
-      return await call(rpc);
-    }
-    return call(env.SYSTEM_REPO.getByName('system'));
+    return env.SYSTEM_REPO.getByName('system')[method](registration);
   }
 
   function run<A, E>(
@@ -67,7 +53,7 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       active = {
         registration,
         counts: new Map(),
-        grant: withCatalog(catalog => catalog.registerReleaseUse(registration)),
+        grant: updateReleaseUse('registerReleaseUse', registration),
       };
     }
     const use = active;
@@ -89,8 +75,9 @@ export function makePinnedReads(owner: IPinnedReadRegistration) {
       if (use.counts.size === 0) {
         active = undefined;
         if (!refused) {
-          const reply = await withCatalog(catalog =>
-            catalog.releaseReleaseUse(use.registration),
+          const reply = await updateReleaseUse(
+            'releaseReleaseUse',
+            use.registration,
           );
           await Effect.runPromise(readRpcEnvelope(reply));
         }

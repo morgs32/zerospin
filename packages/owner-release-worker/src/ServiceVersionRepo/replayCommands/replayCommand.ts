@@ -14,7 +14,6 @@ import {
   PreparedServiceReplayInputSchema,
   type IPreparedServiceReplayInput,
 } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
-import { env } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -109,30 +108,16 @@ export const replayCommand = Effect.fn('ServiceVersionRepo.replayCommand')(
           sourceRelease.actors[command.actorName]?.version !==
             command.actorVersion))
     ) {
-      const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
-      const load =
-        issuer === undefined
-          ? yield* (yield* ServiceChains).getRepo({ key }).pipe(
-              Effect.map(
-                chain => () =>
-                  chain.prepareServiceReplayInput({
-                    systemId: key.systemId,
-                    serviceName: key.serviceName,
-                    serviceIndex: command.serviceIndex,
-                    commandId: command.id,
-                    receivingServiceVersion: key.serviceVersion,
-                  }),
-              ),
-            )
-          : async () => {
-              using rpc = await issuer.getReleaseRpc();
-              return await rpc.prepareServiceReplayInput(
-                command.serviceIndex,
-                command.id,
-              );
-            };
+      const chain = yield* (yield* ServiceChains).getRepo({ key });
       preparedReplayInput = yield* Effect.tryPromise({
-        try: load,
+        try: () =>
+          chain.prepareServiceReplayInput({
+            systemId: key.systemId,
+            serviceName: key.serviceName,
+            serviceIndex: command.serviceIndex,
+            commandId: command.id,
+            receivingServiceVersion: key.serviceVersion,
+          }),
         catch: error =>
           ensureZerospinError({ code: 'service-replay-adapter-failed', error }),
       }).pipe(

@@ -12,16 +12,19 @@
   "exports": {
     "./actor/makeActor": {
       "types": "./dist/actor/makeActor.d.ts",
+      "zerospin-native": "./dist/actor/makeActor.js",
       "workerd": "./dist/actor/makeActor.js",
       "node": "./dist/actor/makeActor.js"
     },
     "./actor/upgradeActor": {
       "types": "./dist/actor/upgradeActor.d.ts",
+      "zerospin-native": "./dist/actor/upgradeActor.js",
       "workerd": "./dist/actor/upgradeActor.js",
       "node": "./dist/actor/upgradeActor.js"
     },
     "./actor/constructActor": {
       "types": "./dist/actor/constructActor.d.ts",
+      "zerospin-native": "./dist/actor/constructActor.js",
       "workerd": "./dist/actor/constructActor.js",
       "node": "./dist/actor/constructActor.js"
     },
