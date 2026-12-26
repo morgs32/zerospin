@@ -171,6 +171,12 @@ const hostedOwner = {
   scope: ownerScope,
   versionId: ownerPin.versionId,
 };
+const hostedReadOwner = {
+  repoType: 'ServiceVersionRepo',
+  repoName: `svr_${systemId}/agent-reservations/1`,
+  release: ownerRelease,
+  durableObjectId: 'owner-repo-id',
+} as const;
 function inHostedCatalog(
   run: (repo: SystemRepo, kv: SyncKvStorage) => Promise<void>,
 ) {
@@ -224,13 +230,7 @@ it.each([
     await inHostedCatalog(async (repo, kv) => {
       const hosted = hostedOwner;
       const wrong = { ...hosted, ...change };
-      const read = {
-        repoType: 'ServiceVersionRepo',
-        repoName: `svr_${systemId}/agent-reservations/1`,
-        release: ownerRelease,
-        durableObjectId: 'owner-repo-id',
-        registrationId: crypto.randomUUID(),
-      } as const;
+      const read = { ...hostedReadOwner, registrationId: crypto.randomUUID() };
       const uses = () => Array.from(kv.list({ prefix: 'releaseUse/' }));
       expect((await repo.registerReleaseUse(read, wrong)).result).toMatchObject(
         invalidUse,
@@ -253,6 +253,10 @@ it.each([
   },
 );
 
+/**
+ * 1. Finish one read while another holds the shared registration.
+ * 2. Fail the remaining read and verify the catalog is clear.
+ */
 it('holds one hosted Service registration until the last pinned read fails', () =>
   inHostedCatalog(async (repo, kv) => {
     const registration: Pick<
@@ -264,13 +268,7 @@ it('holds one hosted Service registration until the last pinned read fails', () 
       releaseReleaseUse: (read, versionId) =>
         repo.releaseReleaseUse(read, { ...hostedOwner, versionId }),
     };
-    const owner = {
-      repoType: 'ServiceVersionRepo',
-      repoName: `svr_${systemId}/agent-reservations/1`,
-      release: ownerRelease,
-      durableObjectId: 'owner-repo-id',
-    } as const;
-    const reads = makePinnedReads(owner);
+    const reads = makePinnedReads(hostedReadOwner);
     const uses = () => registeredReleaseUses(kv, ownerRelease);
     await withEnv(
       {
@@ -280,6 +278,7 @@ it('holds one hosted Service registration until the last pinned read fails', () 
         ZEROSPIN_VERSION_METADATA: { id: ownerPin.versionId },
       },
       async () => {
+        // 1. Keep the first read pending until the second returns.
         const pending = Promise.withResolvers<never>();
         const last = reads.run('executeServiceQuery', () => pending.promise);
         const result = await reads.run('executeServiceQuery', () => ({
@@ -287,8 +286,9 @@ it('holds one hosted Service registration until the last pinned read fails', () 
         }));
         expect(result.result).toEqual({ _tag: 'Success', success: 1 });
         expect(uses()).toEqual([
-          { ...owner, registrationId: expect.any(String) },
+          { ...hostedReadOwner, registrationId: expect.any(String) },
         ]);
+        // 2. The last read must release its registration even on failure.
         pending.reject(new Error('Read failed'));
         await expect(last).rejects.toThrow('Read failed');
         expect(uses()).toEqual([]);
