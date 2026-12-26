@@ -36,7 +36,7 @@ export const packageSystem = Effect.fn('packageSystem')(function* () {
         format: 'iife',
         platform: 'browser',
         target: 'es2022',
-        conditions: ['workerd'],
+        conditions: ['zerospin-native'],
         define: { 'process.env.NODE_ENV': '"production"' },
         write: false,
         logLevel: 'silent',
