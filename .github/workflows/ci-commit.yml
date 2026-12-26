@@ -127,8 +127,8 @@ jobs:
         shard: [1, 2, 3, 4]
     env:
       NX_NO_CLOUD: *no-cloud
-      # A cache-only run must not open the execution used by start-workers.
-      NX_CI_EXECUTION_ID: ${{ github.run_id }}-${{ github.run_attempt }}-vitest-${{ matrix.shard }}
+      # Keep the GitHub execution ID and isolate each shard from the checks workers.
+      NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
       NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
       ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
       VITEST_MAX_WORKERS: '2'

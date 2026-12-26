@@ -88,8 +88,10 @@ pnpm nx run zerospin:test-types
 node scripts/verify-vitest.mjs owners
 ```
 
-For each completed attempt, compare its GitHub Actions logs with the same
-discovery. Supply the workflow run ID and attempt number.
+Use a current GitHub CLI to compare each completed attempt with the same
+discovery. If every pair is missing, check that `gh run view --log` includes
+the reusable workflow’s Vitest jobs. Version 2.36.0 omitted them in testing.
+Supply the workflow run ID and attempt number.
 
 ```sh
 run=123456789
