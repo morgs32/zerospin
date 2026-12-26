@@ -38,8 +38,15 @@ Use `pnpm nx run zerospin:test` for a single full workspace run.
 With `pnpm nx run-many -t test` each owner runs its own Vitest suites and
 the root runs workspace script tests, workspace typing and browser checks.
 
-CI runs `zerospin:test-types` once alongside lint, typechecks and builds. Four runners
-split Vitest by file with `pnpm nx run zerospin:ci-vitest -- --shard=1/4`
+Linux CI runs `zerospin:test-types` once alongside lint, typechecks, builds and
+`@zerospin/list-system-example:package:ios`. After Nx completes, the runner
+checks the generated or restored archive with
+`unzip -t examples/list-system/dist/zerospin-system.zip`. The independent macOS
+job [generates its Swift resources](../packages/native/README.md#generate-swift-resources-from-a-clean-checkout)
+from the same revision, then builds SwiftPM, both simulator apps and the
+Tic-Tac-Toe UI tests.
+
+Four runners split Vitest by file with `pnpm nx run zerospin:ci-vitest -- --shard=1/4`
 through `--shard=4/4`. Each runner executes Vitest locally on every attempt.
 Nx can reuse the library builds. Only the head of a main push uses the
 read-write environment. Trusted PRs use read-only access. Forks and earlier

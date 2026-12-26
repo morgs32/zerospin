@@ -58,3 +58,29 @@ installed package to resolve a pending command that needs an unavailable service
   `dist/tic-tac-toe.js`.
 - `pnpm nx run @zerospin/native:ts` checks TypeScript with the native build and
   workspace dependencies. Use a Swift build to verify Swift compilation.
+
+### Generate Swift resources from a clean checkout
+
+Use the Node, pnpm and Bun versions specified by the workspace. From the
+repository root, run
+
+```sh
+bun --no-install packages/native/scripts/buildSwiftResources.mjs
+swift build --package-path packages/swift
+```
+
+The [resource build](scripts/buildSwiftResources.mjs) installs esbuild and
+`resolve.exports` in a temporary workspace using the checkout's lockfile.
+It scans the host and Tic-Tac-Toe entries, then installs the external imports
+at their original package locations with `pnpm install --frozen-lockfile`.
+This preserves each package's versions, peer bindings and patches. Both builds
+finish before the script copies `packages/swift/Sources/Zerospin/Resources/host.bundle.js`
+and `packages/native/dist/tic-tac-toe.js` into the checkout. No workspace
+installation or prebuilt libraries are needed.
+
+Declare imports in the package that uses them and update `pnpm-lock.yaml`.
+Workspace packages must match a pattern in `pnpm-workspace.yaml` and declare
+their name and public subpaths in `package.json`. The [resolver](scripts/swiftResourceBuilds.mjs)
+prefers an explicit `source` condition. For compiled exports and private imports,
+set `rootDir` and `outDir` in `tsconfig.lib.json` or `tsconfig.json` so the
+browser build can find the corresponding source file.
