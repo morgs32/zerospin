@@ -46,8 +46,9 @@ job [generates its Swift resources](../packages/native/README.md#generate-swift-
 from the same revision, then builds SwiftPM, both simulator apps and the
 Tic-Tac-Toe UI tests.
 
-Four runners split Vitest by file with `pnpm nx run zerospin:ci-vitest -- --shard=1/4`
-through `--shard=4/4`. Each runner executes Vitest locally on every attempt.
+Five runners split Vitest by project and file with
+`pnpm nx run zerospin:ci-vitest -- --shard=1/5` through `--shard=5/5`.
+Each runner executes Vitest locally on every attempt.
 Nx can reuse the library builds. Only the head of a main push uses the
 read-write environment. Trusted PRs use read-only access. Forks and earlier
 revisions in a push run without Nx Cloud. The browser job runs
@@ -125,6 +126,38 @@ run=$(uuidgen)
 ZEROSPIN_VITEST_RUN=$run pnpm nx run-many -t test --outputStyle=stream > "$logs/owners.log"
 node scripts/verify-vitest.mjs "$run" < "$logs/owners.log"
 ```
+
+## Refresh Vitest shard timings
+
+The `ci-vitest` [sequencer](../vitest.shards.mts) starts with Vitest's discovered project
+and file pairs. It assigns the longest pair to the lightest shard first.
+Ties use project name, repository-relative path and then shard index. Each
+workerd variant has its own weight. New files use the 90th percentile of
+known durations among the discovered pairs. Without any measurements all
+pairs have equal weight. Removed files have no effect.
+
+Refresh [the timing file](../scripts/vitest-timings.json) from a successful
+complete GitHub Actions attempt on the checked-out revision. Use the commit
+shown by **Check revision** for a PR merge. Supply the run ID and attempt as
+[above](#verify-vitest-coverage-across-runners).
+
+```sh
+gh run view "$run" --attempt "$attempt" --log |
+  node scripts/vitest-shards.mjs "$(git rev-parse HEAD)/$run/$attempt"
+```
+
+The command verifies every pair against unsharded discovery before replacing
+the file. Commit the regenerated weights with their source run identifier.
+Durations are milliseconds. The workerd clock starts before fixture bundling
+and includes Miniflare startup, imports, transforms and tests. Node and jsdom
+use Vitest's tracked preparation, environment, setup, collection and test
+times. Transform waits are included during setup and collection. Process
+spawn and teardown costs can fall outside these measurements.
+
+Each `vitest-shard` record reports elapsed Vitest process time through the end
+of the test run, including shared startup through discovery (`startupMs`).
+It excludes Nx preparation and final process shutdown. Modules can overlap,
+so their individual durations do not sum to the shard's elapsed time.
 
 ## Choosing recovery cases
 
