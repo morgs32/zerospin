@@ -21,15 +21,14 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.validate.outputs.version }}
-    environment: ${{ github.event_name == 'push' && 'nx-cloud-main' || 'nx-cloud-pr' }}
+    environment: &cloud-environment ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.commit == github.sha && 'nx-cloud-main' || 'nx-cloud-pr' }}
     timeout-minutes: 60
     env:
       CI: true
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
       NX_CLOUD_CONTINUOUS_ASSIGNMENT: true
       # Distributed workers check out the triggering revision. An earlier release
       # in the same push runs its complete check graph on its own runner.
-      NX_NO_CLOUD: ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
+      NX_NO_CLOUD: &no-cloud ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -54,8 +53,11 @@ jobs:
       - name: Add workspace tools to PATH
         run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
-      - name: Require Nx Cloud access token
+      - &require-cloud
+        name: Require Nx Cloud access token
         if: env.NX_NO_CLOUD != 'true'
+        env: &cloud-token
+          NX_CLOUD_ACCESS_TOKEN: ${{ env.NX_NO_CLOUD != 'true' && secrets.NX_CLOUD_ACCESS_TOKEN || '' }}
         run: |
           if [ -z "$NX_CLOUD_ACCESS_TOKEN" ]; then
             echo "::error::Configure the read-only repository and main-only read-write NX_CLOUD_ACCESS_TOKEN secrets before running trusted CI."
@@ -69,11 +71,13 @@ jobs:
       # on this job. Trusted runs still use the remote cache.
       - name: Start Nx Workers
         if: env.NX_NO_CLOUD != 'true' && env.NX_CLOUD_DISTRIBUTED_EXECUTION != 'false'
+        env: *cloud-token
         run: nx-cloud start-workers --config .nx/pipelines/ci.yaml
 
       # The root package excludes recursive run-many scripts via nx.includedScripts
       # so its test-types task can share this graph with the package builds.
       - name: Lint, typecheck, build and package List System for iOS
+        env: *cloud-token
         run: pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail
 
       - name: Verify List System for iOS
@@ -118,13 +122,18 @@ jobs:
   vitest:
     name: Vitest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    environment: *cloud-environment
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      NX_NO_CLOUD: 'true'
+      NX_NO_CLOUD: *no-cloud
+      # Keep the GitHub execution ID and isolate each shard from the checks workers.
+      NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
+      ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
       VITEST_MAX_WORKERS: '2'
     steps:
       - &checkout
@@ -143,8 +152,10 @@ jobs:
           cache: pnpm
       - &install
         run: pnpm install --frozen-lockfile
+      - *require-cloud
       - name: Run Vitest shard
-        run: pnpm exec nx run zerospin:test:vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
+        env: *cloud-token
+        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
 
   browser:
     runs-on: ubuntu-latest

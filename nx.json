@@ -60,7 +60,7 @@
         "registry": "http://127.0.0.1:4873/"
       }
     },
-    "{test,test-types}": {
+    "{test,test-types,ci-vitest}": {
       "cache": true,
       "dependsOn": [
         {
@@ -81,6 +81,7 @@
         "default",
         "^default",
         "testInfrastructure",
+        { "env": "ZEROSPIN_VITEST_RUN" },
         {
           "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
           "transitive": true
