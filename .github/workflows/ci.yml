@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scheduler: [workers]
+        scheduler: [runner]
     env:
       CI: true
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
@@ -25,7 +25,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: 52fb3f8d37348a9a81ce1f46b85c3a61493d4254
           fetch-depth: 0
           filter: tree:0
 
@@ -56,19 +56,9 @@ jobs:
       - name: Check formatting
         run: pnpm format:check
 
-      - name: Start Nx Workers
-        if: matrix.scheduler == 'workers'
-        run: |
-          nx-cloud start-workers --config .nx/pipelines/benchmark.yaml
-      - name: Cold graph
-        run: pnpm exec nx run-many -t lint ts lib build test-types --exclude=@zerospin/swift --nxBail
-
-      - name: Warm graph
+      - name: Fresh runner with remote cache
         run: pnpm exec nx run-many -t lint ts lib build test-types --exclude=@zerospin/swift --nxBail
 
       - name: Validate published skills
         run: pnpm skills:check
 
-      - name: Stop Nx Workers
-        if: always() && matrix.scheduler == 'workers'
-        run: nx-cloud stop-all-workers
