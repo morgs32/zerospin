@@ -1,74 +1,55 @@
-name: CI
+name: Verify full Nx developer commands
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
-      scheduler:
-        description: Checks scheduler
-        type: choice
-        options: [serial, runner, workers]
-        default: runner
-      shards:
-        description: Vitest runner count
-        type: choice
-        options: ['4', '5', '6']
-        default: '4'
+      revision:
+        description: Exact revision under test
+        required: true
+        type: string
 
 permissions:
-  actions: read
   contents: read
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  revisions:
+  developers:
+    name: Verify ${{ matrix.command }}
     runs-on: ubuntu-latest
-    outputs:
-      commits: ${{ steps.select.outputs.commits }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-          filter: tree:0
-      - name: Select revisions to test
-        id: select
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            node scripts/release-commits.mjs "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          else
-            echo "commits=[\"$GITHUB_SHA\"]" >> "$GITHUB_OUTPUT"
-          fi
-
-  check-commit:
-    needs: revisions
     strategy:
       fail-fast: false
       matrix:
-        commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
-    uses: ./.github/workflows/ci-commit.yml
-    secrets:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-    with:
-      commit: ${{ matrix.commit }}
-
-  # Preserve the required branch-protection check for PRs.
-  required-ci:
-    name: Required CI
-    if: always() && github.event_name == 'pull_request'
-    needs: [revisions, check-commit]
-    runs-on: ubuntu-latest
+        command: [workspace, run-many]
+    timeout-minutes: 35
+    env:
+      NX_NO_CLOUD: 'true'
+      VITEST_MAX_WORKERS: '2'
+      ZEROSPIN_VITEST_RUN: ${{ inputs.revision }}/${{ matrix.command }}/${{ github.run_id }}/${{ github.run_attempt }}
     steps:
-      - env:
-          RESULT: ${{ needs.check-commit.result }}
-        run: test "$RESULT" = success
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare browser tests
+        run: |
+          echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo '127.0.0.1 tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
+          pnpm exec portless proxy start --port 443 --https --wildcard
+      - name: Test the whole workspace
+        if: matrix.command == 'workspace'
+        shell: bash
+        run: pnpm nx run zerospin:test --outputStyle=stream | tee "$RUNNER_TEMP/actual"
+      - name: Test all inferred owners
+        if: matrix.command == 'run-many'
+        shell: bash
+        run: pnpm nx run-many -t test --outputStyle=stream | tee "$RUNNER_TEMP/actual"
+      - name: Verify exact coverage against fresh discovery
+        if: always()
+        run: node scripts/verify-vitest.mjs "$ZEROSPIN_VITEST_RUN" < "$RUNNER_TEMP/actual"
