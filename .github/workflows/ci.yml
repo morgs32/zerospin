@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scheduler: [runner, workers]
+        scheduler: [workers]
     env:
       CI: true
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
@@ -59,8 +59,8 @@ jobs:
       - name: Start Nx Workers
         if: matrix.scheduler == 'workers'
         run: |
-          sed '/^    stop-after:/,/^launch-templates:/{ /^launch-templates:/!d; }' .nx/pipelines/ci.yaml > "$RUNNER_TEMP/workers.yaml"
-          nx-cloud start-workers --config "$RUNNER_TEMP/workers.yaml"
+          sed '/^    stop-after:/,/^launch-templates:/{ /^launch-templates:/!d; }' .nx/pipelines/ci.yaml > .nx/pipelines/benchmark.yaml
+          nx-cloud start-workers --config .nx/pipelines/benchmark.yaml
       - name: Cold graph
         run: pnpm exec nx run-many -t lint ts lib build test-types --exclude=@zerospin/swift --nxBail
 
