@@ -1,217 +1,49 @@
-name: Check revision
+name: Exercise a real failing shard in isolation
 
 on:
   workflow_call:
-    secrets:
-      NPM_TOKEN:
-        required: true
-      NX_CLOUD_ACCESS_TOKEN:
-        required: false
     inputs:
       commit:
         type: string
         required: true
 
 permissions:
-  actions: read
   contents: read
 
 jobs:
-  checks:
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.validate.outputs.version }}
-    environment: &cloud-environment ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.commit == github.sha && 'nx-cloud-main' || 'nx-cloud-pr' }}
-    timeout-minutes: 60
-    env:
-      CI: true
-      # Schedule the full graph on this runner and retain remote caching on trusted runs.
-      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
-      NX_NO_CLOUD: &no-cloud ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.commit }}
-          fetch-depth: 0
-          filter: tree:0
-
-      - uses: ./.github/actions/release-tools
-        with:
-          cache: pnpm
-
-      - name: Validate fixed group and installation dependencies
-        id: validate
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/validate-release.mjs "${BASE:-HEAD^1}" >> "$GITHUB_OUTPUT"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Add workspace tools to PATH
-        run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-
-      - &require-cloud
-        name: Require Nx Cloud access token
-        if: env.NX_NO_CLOUD != 'true'
-        env: &cloud-token
-          NX_CLOUD_ACCESS_TOKEN: ${{ env.NX_NO_CLOUD != 'true' && secrets.NX_CLOUD_ACCESS_TOKEN || '' }}
-        run: |
-          if [ -z "$NX_CLOUD_ACCESS_TOKEN" ]; then
-            echo "::error::Configure the read-only repository and main-only read-write NX_CLOUD_ACCESS_TOKEN secrets before running trusted CI."
-            exit 1
-          fi
-
-      - name: Check formatting
-        run: pnpm format:check
-
-      # The root package excludes recursive run-many scripts via nx.includedScripts
-      # so its test-types task can share this graph with the package builds.
-      - name: Lint, typecheck, build and package List System for iOS
-        env: *cloud-token
-        run: pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail
-
-      - name: Verify List System for iOS
-        run: unzip -t examples/list-system/dist/zerospin-system.zip
-
-      - name: Validate published skills
-        run: pnpm skills:check
-
-      - name: Locate original tarballs on rerun
-        if: github.run_attempt > 1 && github.event_name == 'push' && steps.validate.outputs.version != ''
-        id: original
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ inputs.commit }}
-        run: |
-          api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          name="alpha-$COMMIT"
-          count=$(gh api "$api/artifacts?name=$name" --jq '[.artifacts[] | select(.expired == false)] | length')
-          if [[ "$count" == 0 ]]; then
-            uploads=$(gh api --paginate "$api/jobs?filter=all&per_page=100" | jq -s --arg step "Retain $name" '[.[].jobs[].steps[]? | select(.name == $step and .conclusion == "success")] | length')
-            if [[ "$uploads" != 0 ]]; then
-              echo "::error::The original release tarballs are no longer available. Prepare a fresh group version."
-              exit 1
-            fi
-          fi
-          echo "count=$count" >> "$GITHUB_OUTPUT"
-
-      - name: Pack the tested group
-        if: github.event_name == 'push' && steps.validate.outputs.version != '' && steps.original.outputs.count != '1'
-        run: node scripts/publish-alpha.mjs pack "$RUNNER_TEMP/alpha"
-
-      - name: Retain alpha-${{ inputs.commit }}
-        if: github.event_name == 'push' && steps.validate.outputs.version != '' && steps.original.outputs.count != '1'
-        uses: actions/upload-artifact@v7
-        with:
-          name: alpha-${{ inputs.commit }}
-          path: ${{ runner.temp }}/alpha/
-          if-no-files-found: error
-          compression-level: 0
-
   vitest:
     name: Vitest ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-latest
-    environment: *cloud-environment
-    timeout-minutes: 60
+    timeout-minutes: 20
+    env:
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
+      VITEST_MAX_WORKERS: '2'
+      NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-    env:
-      NX_NO_CLOUD: *no-cloud
-      # Keep the GitHub execution ID and isolate each shard from the checks graph.
-      NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
-      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
-      ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
-      VITEST_MAX_WORKERS: '2'
+        shard: [1, 2]
     steps:
-      - &checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.commit }}
-      - &pnpm
-        uses: pnpm/action-setup@v6
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
         with:
           run_install: false
-      - &node
-        uses: actions/setup-node@v7
-        with:
-          # Node 24.14.1 keeps enqueuing FormData after readUpload cancels an oversized request.
-          node-version: 24.24.0
-          cache: pnpm
-      - &install
-        run: pnpm install --frozen-lockfile
-      - *require-cloud
-      - name: Run Vitest shard
-        env: *cloud-token
-        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-
-  browser:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      NX_NO_CLOUD: 'true'
-      VITEST_MAX_WORKERS: '2'
-    steps:
-      - *checkout
-      - *pnpm
-      - *node
-      - *install
-      - name: Prepare browser tests
-        run: |
-          echo "BUN_CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
-          echo '127.0.0.1 tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
-          pnpm exec portless proxy start --port 443 --https --wildcard
-      - name: Run browser tests
-        run: pnpm exec nx run zerospin:test:browser --outputStyle=stream
-
-  swift:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - *checkout
-      - *pnpm
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.14.1
-          package-manager-cache: false
-      - name: Read Bun version
-        id: bun
-        run: node -p '"version=" + require("./package.json").devEngines.runtime.version' >> "$GITHUB_OUTPUT"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ steps.bun.outputs.version }}
-          no-cache: true
-
-      - name: Build Swift resources
-        run: bun --no-install packages/native/scripts/buildSwiftResources.mjs
-
-      - name: Build Swift package
-        run: swift build --package-path packages/swift
-
-      - name: Build Zerospin for iOS Simulator
+          node-version: 24.24.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Add one intentionally failing test on this disposable runner
         run: |
-          xcodebuild -project ios/Zerospin.xcodeproj -scheme Zerospin \
-            -derivedDataPath "$RUNNER_TEMP/Zerospin" \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO build
-
-      - name: Build Tic-Tac-Toe and its UI tests for iOS Simulator
-        run: |
-          xcodebuild -project examples/tic-tac-toe/ios/TicTacToe.xcodeproj -scheme TicTacToe \
-            -derivedDataPath "$RUNNER_TEMP/TicTacToe" \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO build-for-testing
-
-  publish-alpha:
-    needs: [checks, vitest, browser, swift]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.version != ''
-    uses: ./.github/workflows/publish-alpha.yml
-    secrets:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-    with:
-      commit: ${{ inputs.commit }}
-      version: ${{ needs.checks.outputs.version }}
+          echo "import { it, expect } from 'vitest'; it('gate probe', () => expect(1).toBe(2));" > scripts/intentional-failure.spec.mjs
+      - name: Run two script specs through the production CI command
+        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} scripts/intentional-failure.spec.mjs scripts/vitest-partition.spec.mjs
+  would-publish:
+    needs: vitest
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 97
