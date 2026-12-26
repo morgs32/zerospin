@@ -108,12 +108,13 @@ For local comparisons, use a fresh identifier for each run. Nx includes it
 in the local test cache key so that only library builds can replay across runs.
 
 ```sh
+logs=$(mktemp -d)
 run=$(uuidgen)
-ZEROSPIN_VITEST_RUN=$run pnpm nx run zerospin:test --outputStyle=stream > workspace.log
-node scripts/verify-vitest.mjs "$run" < workspace.log
+ZEROSPIN_VITEST_RUN=$run pnpm nx run zerospin:test --outputStyle=stream > "$logs/workspace.log"
+node scripts/verify-vitest.mjs "$run" < "$logs/workspace.log"
 run=$(uuidgen)
-ZEROSPIN_VITEST_RUN=$run pnpm nx run-many -t test --outputStyle=stream > owners.log
-node scripts/verify-vitest.mjs "$run" < owners.log
+ZEROSPIN_VITEST_RUN=$run pnpm nx run-many -t test --outputStyle=stream > "$logs/owners.log"
+node scripts/verify-vitest.mjs "$run" < "$logs/owners.log"
 ```
 
 ## Choosing recovery cases
