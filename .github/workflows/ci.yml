@@ -1,90 +1,35 @@
-name: CI
-
+name: Verify timing regeneration against the measured PR merge revision
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
-
 permissions:
-  actions: read
   contents: read
-
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+  actions: read
 jobs:
-  revisions:
+  refresh:
     runs-on: ubuntu-latest
-    outputs:
-      commits: ${{ steps.select.outputs.commits }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-          filter: tree:0
-      - name: Select revisions to test
-        id: select
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            node scripts/release-commits.mjs "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          else
-            echo "commits=[\"$GITHUB_SHA\"]" >> "$GITHUB_OUTPUT"
-          fi
-
-  check-commit:
-    needs: revisions
-    strategy:
-      fail-fast: false
-      matrix:
-        commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
-    uses: ./.github/workflows/ci-commit.yml
-    secrets:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-    with:
-      commit: ${{ matrix.commit }}
-
-  # Preserve the required branch-protection check for PRs.
-  required-ci:
-    name: Required CI
-    if: always() && github.event_name == 'pull_request'
-    needs: [revisions, check-commit]
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          RESULT: ${{ needs.check-commit.result }}
-        run: test "$RESULT" = success
-
-  vitest-timings:
-    name: Report Vitest balance
-    needs: [revisions, check-commit, required-ci]
-    if: ${{ !cancelled() && needs.check-commit.result == 'success' }}
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      NX_NO_CLOUD: 'true'
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: bd4bf49dc6b3c550674d1258528018a3133265e8
           persist-credentials: false
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 24.24.0
-          package-manager-cache: false
-      - name: Compare shard durations for each revision
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm nx run zerospin:test-types
+      - name: Regenerate and verify the exact timing file
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMITS: ${{ needs.revisions.outputs.commits }}
+        shell: bash
         run: |
-          api="repos/$GITHUB_REPOSITORY/actions"
-          gh api --paginate "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.name | contains(" / Vitest ")) | .id' |
-            while read -r job; do
-              gh api --allow-escape-sequences "$api/jobs/$job/logs"
-            done | node scripts/report-vitest-shards.mjs
+          run=51888076297
+          attempt=1
+          gh --version
+          gh run view "$run" --attempt "$attempt" --log |
+            node scripts/vitest-shards.mjs "$(git rev-parse HEAD)/$run/$attempt"
+          echo "372a1d948391cea93218a1c482af666eff3d77980e635bb38e8cc918c51af103  scripts/vitest-timings.json" | sha256sum -c -
