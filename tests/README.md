@@ -39,9 +39,12 @@ With `pnpm nx run-many -t test` each owner runs its own Vitest suites and
 the root runs workspace script tests, workspace typing and browser checks.
 
 CI runs `zerospin:test-types` once alongside lint, typechecks and builds. Four runners
-split Vitest by file with `pnpm nx run zerospin:test:vitest -- --shard=1/4`
-through `--shard=4/4`. The browser job runs `pnpm nx run zerospin:test:browser`
-for SharedWorker checks and Standalone sync.
+split Vitest by file with `pnpm nx run zerospin:ci-vitest -- --shard=1/4`
+through `--shard=4/4`. Each runner executes Vitest locally on every attempt.
+Nx can reuse the library builds. Only the head of a main push uses the
+read-write environment. Trusted PRs use read-only access. Forks and earlier
+revisions in a push run without Nx Cloud. The browser job runs
+`pnpm nx run zerospin:test:browser` for SharedWorker checks and Standalone sync.
 
 | Owner                                                              | Runtime coverage                                                                                                                                           |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -73,6 +76,35 @@ For Service, `installServiceNodeView` restores both inverses when a delta
 removes the destination folder. Replay keeps the predicted move even when
 the destination is no longer visible.
 The next delivery covers the command and clears the stored inverses.
+
+## Verify Vitest coverage across runners
+
+Use the exact revision shown by **Check revision** (the merge commit for a PR).
+With dependencies installed, build the test prerequisites and compare discovery
+from each Nx owner plus root scripts with unsharded Vitest discovery.
+
+```sh
+pnpm nx run zerospin:test-types
+node scripts/verify-vitest.mjs owners
+```
+
+For each completed attempt, compare its GitHub Actions logs with the same
+discovery. Supply the workflow run ID and attempt number.
+
+```sh
+run=123456789
+attempt=1
+gh run view "$run" --attempt "$attempt" --log |
+  node scripts/verify-vitest.mjs "$(git rev-parse HEAD)/$run/$attempt"
+```
+
+Set `ZEROSPIN_VITEST_RUN` to the same `commit/run/attempt` value on all
+execution units. The reporter records the Vitest project and repository-relative
+path when a module passes or fails. The comparison rejects missing, unexpected
+and repeated pairs, including variants sharing a file. It checks execution
+separately from test success. Check the job results and Nx cache summaries too.
+For a local comparison, capture `--outputStyle=stream` with a distinct run
+identifier and pass that identifier and log to the same verifier.
 
 ## Choosing recovery cases
 

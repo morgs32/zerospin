@@ -125,6 +125,10 @@
       ]
     },
     "targets": {
+      "ci-vitest": {
+        "command": "vitest run",
+        "cache": false
+      },
       "test-types": {
         "command": "tsc -p tsconfig.tests.json",
         "inputs": [
