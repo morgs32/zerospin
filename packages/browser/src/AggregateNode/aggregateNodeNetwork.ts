@@ -1,5 +1,9 @@
 import { SessionOpenProofSchema } from '@zerospin/core/identity/SessionOpenProofSchema';
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import {
+  isZerospinError,
+  makeZerospinError,
+  prettyUnknownFailure,
+} from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
@@ -60,7 +64,7 @@ export const aggregateNodeNetwork = (
         ) {
           throw makeZerospinError({
             code: 'node-development-registration-stale',
-            cause: error,
+            cause: prettyUnknownFailure(error),
           });
         }
         throw error;

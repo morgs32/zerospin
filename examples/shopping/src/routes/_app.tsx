@@ -9,12 +9,12 @@ import {
   useRouter,
 } from '@tanstack/react-router';
 import { makeZerospinError } from '@zerospin/error';
-import { ZerospinErrorPage } from '@zerospin/error-boundary/ZerospinErrorPage';
 import {
   clearConnectedUser,
   ConnectedUserProvider,
   loadDevtools,
 } from '@zerospin/react';
+import { ZerospinErrorPage } from '@zerospin/react/ZerospinErrorPage';
 import * as Effect from 'effect/Effect';
 import { toast, Toaster } from 'sonner';
 

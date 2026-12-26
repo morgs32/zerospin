@@ -59,20 +59,17 @@ export class ZerospinError<CODE extends string = string> extends Data.Error<{
   }
 }
 
-if (typeof window !== 'undefined' || 'WorkerNavigator' in globalThis) {
-  const key = Symbol.for('@zerospin/error/ZerospinError');
-  const realm: typeof globalThis & {
-    [key]?: { errorClass: typeof ZerospinError; moduleUrl: string };
-  } = globalThis;
-  const first = realm[key];
-  if (first === undefined) {
-    realm[key] = { errorClass: ZerospinError, moduleUrl: import.meta.url };
-  } else if (first.errorClass !== ZerospinError) {
-    console.error(
-      'This browser realm loaded two different ZerospinError constructors. Inspect how @zerospin/sdk and @zerospin/core resolve @zerospin/error.',
-      { firstModuleUrl: first.moduleUrl, currentModuleUrl: import.meta.url },
-    );
-  }
+// Copies share the marker. Keeping it on the prototype excludes plain data and spreads.
+const errorTypeId = Symbol.for('@zerospin/error/ZerospinError');
+Object.defineProperty(ZerospinError.prototype, errorTypeId, { value: true });
+
+export function isZerospinError(value: unknown): value is ZerospinError {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    errorTypeId in value &&
+    value[errorTypeId] === true
+  );
 }
 
 function makeFrameworkSchema<
@@ -133,7 +130,7 @@ function makeFrameworkSchema<
   }
   const runtime = Schema.declare<IRuntime>(
     (value): value is IRuntime =>
-      value instanceof ZerospinError &&
+      isZerospinError(value) &&
       !('scope' in value) &&
       value.code === code &&
       Schema.is(Schema.toType(extraSchema))(value.extra) &&
@@ -381,7 +378,7 @@ function makeScopedSchema<
   }
   const runtime = Schema.declare<IRuntime>(
     (value): value is IRuntime =>
-      value instanceof ZerospinError &&
+      isZerospinError(value) &&
       'scope' in value &&
       value.scope === scope &&
       value.code === code &&

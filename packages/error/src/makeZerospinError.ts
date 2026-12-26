@@ -3,7 +3,7 @@ import { toStringUnknown } from 'effect/Inspectable';
 import * as Schema from 'effect/Schema';
 import * as SchemaGetter from 'effect/SchemaGetter';
 
-import { ZerospinError } from './ScopedError.js';
+import { isZerospinError, ZerospinError } from './ScopedError.js';
 import type { IAnyError, IZerospinError } from './types.js';
 
 export const ZerospinErrorSchema = Schema.Struct({
@@ -14,22 +14,17 @@ export const ZerospinErrorSchema = Schema.Struct({
   message: Schema.String,
   status: Schema.NullOr(Schema.Number),
 }).pipe(
-  Schema.decodeTo(
-    Schema.declare<IAnyError>(
-      (value): value is IAnyError => value instanceof ZerospinError,
-    ),
-    {
-      decode: SchemaGetter.transform(props => new ZerospinError(props)),
-      encode: SchemaGetter.transform(error => ({
-        _tag: error._tag,
-        code: error.code,
-        message: error.message,
-        status: error.status,
-        cause: error.cause,
-        extra: error.extra,
-      })),
-    },
-  ),
+  Schema.decodeTo(Schema.declare<IAnyError>(isZerospinError), {
+    decode: SchemaGetter.transform(props => new ZerospinError(props)),
+    encode: SchemaGetter.transform(error => ({
+      _tag: error._tag,
+      code: error.code,
+      message: error.message,
+      status: error.status,
+      cause: error.cause,
+      extra: error.extra,
+    })),
+  }),
 );
 
 export function makeZerospinError<const CODE extends string>(
@@ -60,8 +55,6 @@ export function makeZerospinErrorFactory<
   ): IZerospinError<CODE> =>
     makeZerospinError({ ...definition, ...props, code: definition.code });
 }
-
-export const isZerospinError = Schema.is(ZerospinErrorSchema);
 
 export function formatZerospinError(error: IAnyError): string {
   const message =

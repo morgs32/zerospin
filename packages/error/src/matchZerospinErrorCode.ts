@@ -3,7 +3,8 @@ import * as Schema from 'effect/Schema';
 
 import { ZerospinError } from './ScopedError.js';
 
-const recognizedFailure = Symbol('recognizedFailure');
+// An SDK copy can match a failure that a different copy decoded in Core.
+const recognizedFailure = Symbol.for('@zerospin/error/recognizedFailure');
 
 class RecognizedError<Known extends ZerospinError> extends ZerospinError {
   readonly #wire: typeof PublicFailureSchema.Type;

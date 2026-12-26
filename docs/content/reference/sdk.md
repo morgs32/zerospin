@@ -367,7 +367,7 @@ scheduled behavior in scoped disposable SQLite. Follow
 | `ContractError`, `ActorError`, `AggregateError` | `.schema({ code, extra?, ... })` declaration                      | Scoped business failure constructors/codecs used at the corresponding policy use site  |
 | `ZerospinError` / `makeZerospinError`           | Error props or a code string                                      | Framework error class and constructor; errors are yieldable in Effect programs         |
 | `ensureZerospinError`                           | `{ code, error, message?, preferCauseMessage?, extra?, status? }` | Returns an existing ZerospinError unchanged, or constructs one using the fallback code |
-| `isZerospinError`                               | Unknown value                                                     | Type guard for a Zerospin error                                                        |
+| `isZerospinError`                               | Unknown value                                                     | Recognizes live errors across bundled copies. Decode public JSON separately.           |
 | `encodeError`                                   | Error                                                             | Effect converting an error into public transport JSON                                  |
 | `matchZerospinErrorCode`                        | `{ failure, onMatch, onUnknown }`                                 | Typed dispatch over recognized codes; always provide the unknown handler               |
 | `prettyUnknownFailure`                          | Unknown failure/cause                                             | Bounded diagnostic text for logging                                                    |
