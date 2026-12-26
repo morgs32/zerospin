@@ -93,9 +93,14 @@ const read = Effect.try({
 ```
 
 Use `makeZerospinError` when an operation deliberately assigns a new code.
-Normalization recognizes local error instances; public JSON failures still
-require their transport/declared codecs. It does not extract an error from an
-Effect Cause or change the caller's failure-handling policy.
+Use `isZerospinError(value)` for live errors. A second bundle of this package
+can recognize the same instance, including its scope and methods. Native
+`instanceof ZerospinError` still checks the constructor's prototype chain.
+Object spreads and serialized failures do not carry runtime identity. Decode
+public JSON with the declared codec before matching a failure.
+
+Normalization does not extract an error from an Effect Cause or change the
+caller's failure-handling policy.
 
 Use `preferCauseMessage: true` only when intentionally exposing an `Error`'s
 message. `prettyUnknownFailure` formats Effect Causes, native errors, and other

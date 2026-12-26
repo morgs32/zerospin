@@ -1,5 +1,9 @@
 import type { ISessionOpenProof } from '@zerospin/core/identity/SessionOpenProofSchema';
-import { isZerospinError, makeZerospinError } from '@zerospin/error';
+import {
+  isZerospinError,
+  makeZerospinError,
+  prettyUnknownFailure,
+} from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
@@ -63,7 +67,7 @@ export const serviceNodeNetwork = (
         ) {
           throw makeZerospinError({
             code: 'node-development-registration-stale',
-            cause: error,
+            cause: prettyUnknownFailure(error),
           });
         }
         throw error;

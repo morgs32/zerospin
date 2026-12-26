@@ -1,7 +1,7 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError } from '@zerospin/error';
+import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import { makeFn, type IRpcEnvelope } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
@@ -273,7 +273,7 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
     effect.pipe(
       Effect.catchIf(
         error =>
-          error._tag === 'ZerospinError' &&
+          isZerospinError(error) &&
           error.code === 'hosted-owner-adapter-refused',
         // Keep the failed owner's watermark for the next deployment.
         error => Effect.succeed([error.message]),
