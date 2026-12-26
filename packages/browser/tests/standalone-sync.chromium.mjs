@@ -31,9 +31,11 @@ const createdPublicDir = await mkdir(publicDir, { recursive: true });
 const assets = await mkdtemp(join(publicDir, 'standalone-sync-'));
 const url = `${ticTacToeOrigin}/${basename(assets)}`;
 let runId;
+let openNumber;
 let server;
 
 beforeEach(() => {
+  openNumber = 0;
   runId = `standalone-sync-${randomUUID()}`;
 });
 
@@ -101,21 +103,39 @@ const open = async (handle = 'alice') => {
     },
     console,
   });
-  await page.navigate(`${url}/index.html`);
-  await evaluate(
-    page,
-    async ({ url, runId, handle }) => {
-      globalThis.fixture = await import(
-        `${url}/fixture/standalone-sync.browser.js`
-      );
-      globalThis.counter = await globalThis.fixture.openCounter(
-        runId,
-        `${url}/fixture/standalone-sync.worker.js?run=${runId}`,
-        handle,
-      );
-    },
-    { url, runId, handle },
-  );
+  const attempt = ++openNumber;
+  try {
+    await page.navigate(`${url}/index.html`);
+    await evaluate(
+      page,
+      async ({ url, runId, handle, attempt }) => {
+        globalThis.fixture = await import(
+          `${url}/fixture/standalone-sync.browser.js`
+        );
+        const failure = globalThis.fixture.observeAttachmentFailure(runId);
+        try {
+          globalThis.counter = await globalThis.fixture.openCounter(
+            runId,
+            `${url}/fixture/standalone-sync.worker.js?run=${runId}`,
+            handle,
+          );
+        } catch (error) {
+          const detail = await failure.read();
+          console.error(
+            'Standalone open failed',
+            JSON.stringify({ attempt, ...detail }),
+          );
+          throw error;
+        } finally {
+          failure.close();
+        }
+      },
+      { url, runId, handle, attempt },
+    );
+  } catch (error) {
+    page.close();
+    throw error;
+  }
   return page;
 };
 const inspect = (page, action = 'inspect') =>
@@ -908,9 +928,33 @@ test('a failed write retries on the same producer and only a committed reset ret
     globalThis.readPauseBeforeReset =
       globalThis.counter.controls().getPushPaused;
   });
-  await assert.rejects(
-    evaluate(failing, () => globalThis.counter.session.reset()),
+  const rejected = await evaluate(
+    failing,
+    async runId => {
+      const { session } = globalThis.counter;
+      const failure = globalThis.fixture.observeAttachmentFailure(runId);
+      try {
+        await session.reset();
+      } catch (error) {
+        const state = session.store.getState();
+        return {
+          code: error.code,
+          stored: state.failure?.code,
+          status: state.status,
+          detail: await failure.read(),
+        };
+      } finally {
+        failure.close();
+      }
+    },
+    runId,
   );
+  assert.deepEqual(rejected, {
+    code: 'node-persistence-failed',
+    stored: 'node-persistence-failed',
+    status: 'failed',
+    detail: { generation: beforeReset.generation, phase: 'owner.reset' },
+  });
   assert.equal(
     (await evaluate(observer, () => globalThis.readPauseBeforeReset())).failure
       ?.code,

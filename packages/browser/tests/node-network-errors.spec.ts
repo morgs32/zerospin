@@ -1989,6 +1989,41 @@ function serviceConnection() {
 }
 
 describe('SharedWorker connection diagnostics', () => {
+  it.effect('reports a lost Standalone worker once during bootstrap', () =>
+    Effect.gen(function* () {
+      const { errors } = captureDiagnostics();
+      using worker = stubWorker();
+      const connectionFailed = vi.fn();
+      const onProtocolFailure = vi.fn();
+      const connection = makeStandaloneAggregateConnection({
+        sessionId: 'sesn_test',
+        key: 'draft-disconnect',
+        sharedWorkerUrl: workerUrl,
+        attachment: {
+          sessionName: 'draft',
+          pattern: '/draft',
+          path: '/draft',
+          claims: {},
+        },
+        signal: new AbortController().signal,
+        onProtocolFailure,
+      });
+      const opening = yield* connection
+        .start({ ...replica, connectionFailed })
+        .pipe(Effect.scoped, Effect.exit, Effect.forkChild);
+      const active = yield* Effect.promise(() => worker.constructed);
+      active.dispatchEvent(new WorkerError('error'));
+      expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
+      expect(connectionFailed).toHaveBeenCalledExactlyOnceWith({
+        error: expect.objectContaining({
+          code: 'standalone-worker-unavailable',
+        }),
+      });
+      expect(onProtocolFailure).not.toHaveBeenCalled();
+      expect(errors).toHaveBeenCalledTimes(1);
+    }),
+  );
+
   it.effect(
     'restores a reset notice and releases its subscription on the first failed Standalone attachment',
     () =>
@@ -2021,6 +2056,8 @@ describe('SharedWorker connection diagnostics', () => {
         );
 
         using worker = stubWorker(api);
+        const onProtocolFailure = vi.fn();
+        const connectionFailed = vi.fn();
         const connection = makeStandaloneAggregateConnection({
           sessionId: 'sesn_test',
           key: 'draft-notice',
@@ -2032,10 +2069,20 @@ describe('SharedWorker connection diagnostics', () => {
             claims: {},
           },
           signal: new AbortController().signal,
-          onProtocolFailure: () => {},
+          onProtocolFailure,
         });
         const exit = yield* Effect.exit(
-          connection.start({ ...replica, recoveryWarning: received }),
+          connection.start({
+            ...replica,
+            recoveryWarning: received,
+            connectionFailed,
+          }),
+        );
+        expect(connectionFailed).not.toHaveBeenCalled();
+        expect(onProtocolFailure).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            code: 'node-execution-checkpoint-invalid',
+          }),
         );
         expect(Exit.isFailure(exit)).toBe(true);
         if (Exit.isFailure(exit)) {

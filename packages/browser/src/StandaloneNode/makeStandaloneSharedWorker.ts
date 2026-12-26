@@ -2,6 +2,7 @@ import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSessio
 
 import { closeNodeStorageOwner } from '../Node/closeNodeStorageOwner.ts';
 import { makeNodeNamespaceLease } from '../Node/makeNodeNamespaceLease.ts';
+import { reportWorkerConnectionFailure } from '../Node/makeWorkerConnectionDiagnostics.ts';
 import { makeWorkerConnections } from '../Node/makeWorkerConnections.ts';
 import type { INodeExecution } from '../Node/nodeExecution.ts';
 import { openWaSqliteNodeStorage } from '../Node/openWaSqliteNodeStorage.ts';
@@ -24,6 +25,15 @@ export function makeStandaloneSharedWorker(props: {
         sessionKey,
         execution,
         ownership: lease.ready,
+        onAttachmentFailure: (phase, error) =>
+          reportWorkerConnectionFailure({
+            scope: 'worker',
+            sessionName: 'standalone',
+            sharedWorkerUrl: globalThis.location.href,
+            phase,
+            reason: 'exception',
+            error,
+          }),
         openStorage: ({ signal, onCleanupFailure }) =>
           openWaSqliteNodeStorage({
             namespace,

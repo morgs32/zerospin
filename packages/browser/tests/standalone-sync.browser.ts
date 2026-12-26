@@ -92,6 +92,32 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
   },
 });
 
+// The worker sends this separately from the RPC rejection. Either can arrive first.
+export function observeAttachmentFailure(runId: string) {
+  const channel = new BroadcastChannel(`standalone-sync-probe:${runId}`);
+  const failure = Promise.withResolvers<{
+    phase: string;
+    generation: string;
+  } | null>();
+  channel.onmessage = ({ data }) => {
+    if (data.id !== undefined || !data.attachmentFailure) return;
+    const { phase, generation } = data.attachmentFailure;
+    failure.resolve({ phase, generation });
+  };
+  return {
+    async read() {
+      // Only wait after rejection. A dead worker cannot send diagnostics.
+      const timer = setTimeout(() => failure.resolve(null), 1000);
+      try {
+        return await failure.promise;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    close: () => channel.close(),
+  };
+}
+
 /** Use the same run ID for two documents and their replacement owner. */
 export async function openCounter(
   runId: string,
