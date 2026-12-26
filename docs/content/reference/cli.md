@@ -142,7 +142,7 @@ For the project commands and a walkthrough of the board, see [the Studio guide](
 ## Run a named seed program
 
 The file exports a named `seeds` function of type `ISeedProgram` from
-`@zerospin/sdk`. It receives the typed `ISystemApi` and returns
+`@zerospin/sdk/server`. It receives the typed `ISystemApi` and returns
 `Effect.Effect<void, unknown, never>`. See [Shopping's seeds](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/seeds.ts) for the complete working module.
 
 For a local seed, start `zerospin dev` and set these values in the project’s
@@ -166,7 +166,7 @@ A minimal program using Shopping's existing release looks like this; add later
 commands after the failure check to keep them sequential:
 
 ```ts title="src/zerospin/seeds.ts"
-import type { ISeedProgram } from '@zerospin/sdk';
+import type { ISeedProgram } from '@zerospin/sdk/server';
 import { Effect } from 'effect';
 import { marketplaceServiceReleaseV1 } from './services/marketplace/marketplaceServiceReleaseV1';
 

@@ -8,7 +8,7 @@ import {
 import {
   stageServiceSessionCommand,
   validateServiceSessionCommand,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 import * as Schema from 'effect/Schema';
 import { onTestFinished } from 'vitest';
 

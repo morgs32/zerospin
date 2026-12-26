@@ -27,7 +27,7 @@ import {
 ```
 
 These are exports from the [current package barrel](https://github.com/morgs32/zerospin/blob/main/packages/react/src/index.ts).
-`@zerospin/sdk/browser` supplies browser-safe declarations and synchronous command helpers.
+`@zerospin/sdk` supplies browser-safe declarations and synchronous command helpers.
 Keep executable backend configuration and server SDK modules outside the client graph.
 
 ## Managed sessions and stable UI

@@ -121,7 +121,7 @@ public RPC errors exclude backend causes and stacks.
 Staging returns an `IResult` with either `_tag: 'Success'` and `success`, or `_tag: 'Failure'` and `failure`:
 
 ```ts
-import { stageAggregateSessionCommand } from '@zerospin/sdk/browser';
+import { stageAggregateSessionCommand } from '@zerospin/sdk';
 import { useSession } from '@zerospin/react';
 import { gameSessionDefinition } from './gameSessionDefinition';
 

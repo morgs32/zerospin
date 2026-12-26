@@ -2,7 +2,7 @@ import type { IAggregateSession } from '@zerospin/core/aggregateSession/types';
 import {
   stageAggregateSessionCommand,
   validateAggregateSessionCommand,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 import { makeSystemApi } from '@zerospin/sdk/server';
 
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';

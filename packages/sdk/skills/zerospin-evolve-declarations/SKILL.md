@@ -29,8 +29,8 @@ changing `system.ts`.
    storage or has unknown compatibility, follow the
    [deployment storage preflight](https://github.com/morgs32/zerospin/blob/main/docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout).
    Storage resets require explicit authorization.
-2. Import model and ordinary contract upgrades from `@zerospin/sdk/browser`;
-   import actor updates and owner releases from `@zerospin/sdk`. Use
+2. Import model and ordinary contract upgrades from `@zerospin/sdk`;
+   import Actor upgrades and owner releases from `@zerospin/sdk/server`. Use
    `upgradeModel` for attribute patches; `null` removes an existing
    attribute. Declare model relationships with `modelRef({ model: identity, relation, inverse })`,
    importing the stable `defineModel` identity rather than another version's `.table`.

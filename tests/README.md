@@ -18,13 +18,13 @@ split Vitest by file with `pnpm nx run zerospin:test:vitest -- --shard=1/4`
 through `--shard=4/4`. The browser job runs `pnpm nx run zerospin:test:browser`
 for SharedWorker checks and Standalone sync.
 
-| Owner                                                              | Runtime coverage                                                                                                                                           |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Shopping](../examples/shopping/tests/)                            | Cart and Product behavior, reservation ownership, capacity, expiry, cancellation, checkout, payment evidence and redemption.                               |
-| [Tic-Tac-Toe](../examples/tic-tac-toe/tests/computer-move.spec.ts) | Guest credentials, game ownership, legal moves, replay and computer move success or failure.                                                               |
-| [Core](../packages/core/tests/receipt-delivery.spec.ts)            | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                             |
-| [Browser](../packages/browser/tests/browser/)                      | Aggregate and Service handoffs, journal recovery, offline access and two-tab Standalone sync with real SharedWorkers and SQLite.                           |
-| [System Worker](../packages/system-worker/tests/)                  | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle. |
+| Owner                                                   | Runtime coverage                                                                                                                                           |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Shopping](../examples/shopping/tests/)                 | Cart and Product behavior, reservation ownership, capacity, expiry, cancellation, checkout, payment evidence and redemption.                               |
+| [Tic-Tac-Toe](../examples/tic-tac-toe/tests/)           | Guest credentials, game rules, computer moves and connected Session guarantees in Chromium.                                                                |
+| [Core](../packages/core/tests/receipt-delivery.spec.ts) | Service receipt delivery success and failure, using test declarations in `fixtures/receipts/`.                                                             |
+| [Browser](../packages/browser/tests/browser/)           | SharedWorker fixtures, Team Chatroom with workerd and two-tab Standalone sync.                                                                             |
+| [System Worker](../packages/system-worker/tests/)       | Real Durable Object admission, execution, retained history, projections, sockets, Agent deadlines and durable retry; direct `cloudflare:test` and Drizzle. |
 
 Keep Node tests for an example's authored contracts in `examples/<name>/tests/`.
 Use [the System harness](../docs/content/guides/test-authored-behavior.md)
@@ -113,8 +113,8 @@ pnpm nx run @zerospin/browser:test:browser
 
 ## Browser tests
 
-The [SharedWorker host spec](../packages/browser/tests/browser/aggregate-host.spec.mjs)
-checks that Aggregate and Service Sessions keep journal originals until
+The [connected Session groups](../examples/tic-tac-toe/tests/browser/)
+check that Aggregate and Service Sessions keep journal originals until
 installation, even across a SharedWorker restart. A separate two-tab check
 verifies that only the delayed tab recaptures after overflow and a later gap.
 Bun.WebView opens the built fixture in a fresh Chromium profile at
@@ -123,10 +123,25 @@ It reuses Tic-Tac-Toe's Vite service when it can serve the current checkout.
 Otherwise it asks Portless to start that service. The HTTPS proxy must be
 available on port 443 for unattended runs.
 
+Run the full suite from the repository root, including Team Chatroom workerd
+and Standalone sync.
+
 ```sh
-pnpm nx run @zerospin/browser:test:browser
-pnpm nx run @zerospin/browser:test:standalone-sync
+pnpm exec nx run zerospin:test:browser
 ```
+
+To run one group from the root, build the browser library and fixture,
+then pass the spec path to Bun. Repeat the builds after changing the driver
+or its dependencies.
+
+```sh
+pnpm exec nx run @zerospin/browser:lib
+pnpm --dir packages/browser exec vite build --config tests/browser/vite.config.ts
+bun test ./examples/tic-tac-toe/tests/browser/command-installation.spec.mjs
+```
+
+Choose any `*.spec.mjs` in the [browser directory](../examples/tic-tac-toe/tests/browser/).
+Run groups one at a time because they use the same Portless route.
 
 The [Aggregate](../packages/browser/tests/aggregate-host.browser.ts) and
 [Service](../packages/browser/tests/service-host.browser.ts) host action fixtures

@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 export const assetV1 = sdk.makeModel({
   definition: sdk.defineModel({ name: 'asset', abbreviation: 'ast' }),
   version: 1,

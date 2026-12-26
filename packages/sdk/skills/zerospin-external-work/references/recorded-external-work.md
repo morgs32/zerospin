@@ -22,7 +22,8 @@ retries and business idempotency remain application responsibilities.
 
 ```ts
 import * as sdk from '@zerospin/sdk';
-import * as browser from '@zerospin/sdk/browser';
+import * as server from '@zerospin/sdk/server';
+import * as browser from '@zerospin/sdk';
 import { Context, Effect, Schema } from 'effect';
 
 // paymentV1.ts (browser-safe)
@@ -95,7 +96,7 @@ export class PaymentProvider extends Context.Service<
   }
 >()('PaymentProvider') {}
 
-export const processExternalPaymentV1 = sdk.makeExternalContract({
+export const processExternalPaymentV1 = server.makeExternalContract({
   definition: processExternalPaymentDefinitionV1,
   request: Effect.fn('processExternalPayment.request')(function* ({ payload }) {
     const provider = yield* PaymentProvider;
@@ -193,7 +194,7 @@ facts to preserve in its payload.
 
 `makeAggregateContractExtension(source, { models, operations, program })` binds
 an exact ordinary Aggregate contract to additional server-owned behavior. For a Service, use `makeServiceContractExtension` with an exact ordinary Service contract. Its program runs on every original invocation, including direct system calls, and can record Service model, command and external operations. Import
-it from `@zerospin/sdk` and register the extension under the source command name
+it from `@zerospin/sdk/server` and register the extension under the source command name
 in the owning release’s `extensions` map. Declare its own model read
 projections and exact operation definitions. The shared program's model
 operations are applied before extension evaluation. The extension may read those

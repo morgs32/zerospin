@@ -1,6 +1,6 @@
 import { expect, it } from '@effect/vitest';
-import { upgradeActor, upgradeAggregate } from '@zerospin/sdk';
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
+import { upgradeActor, upgradeAggregate } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { expectTypeOf } from 'vitest';
 

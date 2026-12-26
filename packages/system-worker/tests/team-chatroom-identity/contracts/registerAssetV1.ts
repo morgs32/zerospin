@@ -3,7 +3,7 @@ import {
   makeContract,
   prefixId,
   primitives,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
 import { assetV1 } from '../models/assetV1.ts';

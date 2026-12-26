@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk';
+import * as sdk from '@zerospin/sdk/server';
 
 import { shopperActorV1 } from './actors/shopperActorV1';
 import { expireReservationV1 } from './ExpireReservationV1';

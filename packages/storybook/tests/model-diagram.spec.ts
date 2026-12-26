@@ -1,5 +1,5 @@
 import { projectModelSpec } from '@zerospin/core/system/project/projectModelSpec';
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 import { expect, it } from 'vitest';
 
 import { layoutModelCards, makeModelDiagram } from '../src/makeModelDiagram.js';

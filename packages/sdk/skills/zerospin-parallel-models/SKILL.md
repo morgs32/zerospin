@@ -66,7 +66,7 @@ model write.
 
 For cross-owner facts, an ordinary program or recorded continuation may record
 `makeCommandOperation({ destination: { service: ownerDefinition, version }, contract })`
-from `@zerospin/sdk/browser` in its named operations. Aggregate destinations use
+from `@zerospin/sdk` in its named operations. Aggregate destinations use
 `{ aggregate: ownerDefinition, version }` and require `aggregateId` when recording.
 The exact owner definition and claims-free ordinary contract must be registered
 in that destination release of the same System. The
@@ -109,7 +109,8 @@ Reuse named models, actors and contracts as values inside the literal.
 For example, `userAggregateReleaseV2.ts` declares its own release.
 
 ```ts
-export const userAggregateReleaseV2 = sdk.upgradeAggregate({
+import * as server from '@zerospin/sdk/server';
+export const userAggregateReleaseV2 = server.upgradeAggregate({
   rebuildFrom: userAggregateReleaseV1,
   version: 2,
   actors: { user: userActorV2 },

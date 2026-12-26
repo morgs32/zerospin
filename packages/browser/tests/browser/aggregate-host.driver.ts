@@ -342,7 +342,7 @@ async function observeEdits(
           initialized.db.values(sql`SELECT amount FROM counter`)[0]?.[0] ??
           null,
         positions: initialized.db.values(
-          sql`SELECT nodeIndex, pushIndex FROM commands ORDER BY sessionIndex`,
+          sql`SELECT nodeId, nodeIndex, pushIndex FROM commands ORDER BY sessionIndex`,
         ),
         journal: journal.read().map(command => command.sessionIndex),
         handoffs,
@@ -1100,11 +1100,7 @@ export async function checkHistory(mode: 'preserve' | 'reset' | 'live-reset') {
     mode,
     mode === 'preserve' ? 'production' : 'dev',
   );
-  const result = await verifyAggregatePublicRecovery(
-    prepared,
-    bundledWorker.default,
-  );
-  return result.mode;
+  return verifyAggregatePublicRecovery(prepared, bundledWorker.default);
 }
 
 export async function checkServiceIdentity() {
@@ -1194,10 +1190,10 @@ export async function openTeamChat(
           nodeState.authentication === 'unavailable'
         );
       }),
-    waitForRetention: () =>
+    waitForRetention: (pushIndex = 1) =>
       waitForReplica(
         session,
-        () => session.store.getState().nodeState?.pushIndex === 1,
+        () => session.store.getState().nodeState?.pushIndex === pushIndex,
       ),
     waitForOutcome: () =>
       waitForReplica(
@@ -1332,10 +1328,10 @@ export async function openServiceCounter(
     renew(deadline: number) {
       expiresAt = deadline;
     },
-    waitForRetention: () =>
+    waitForRetention: (pushIndex = 1) =>
       waitForReplica(
         session,
-        () => session.store.getState().nodeState?.pushIndex === 1,
+        () => session.store.getState().nodeState?.pushIndex === pushIndex,
       ),
     waitForOutcome: () =>
       waitForReplica(

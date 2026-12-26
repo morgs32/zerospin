@@ -1,4 +1,5 @@
 import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 
 import { commitPromotion } from './CommitPromotionV1';
 import { promotionReservationV1 } from './models/promotionReservation/PromotionReservationV1';
@@ -9,8 +10,8 @@ import { reservePromotion } from './ReservePromotionV1';
 const db = sdk.makeQueryDbVersion({
   models: { promotionReservation: promotionReservationV1 },
 });
-export const promotionSystemActorV1 = sdk.makeActor({
-  definition: sdk.defineServiceActor({ name: 'system' }),
+export const promotionSystemActorV1 = server.makeActor({
+  definition: server.defineServiceActor({ name: 'system' }),
   version: 1,
   db,
   selections: {

@@ -7,7 +7,7 @@ order: 2
 ## Browser SDK
 
 ```ts
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 import {
   makeConnectedAggregateSession,
   makeConnectedServiceSession,
@@ -24,9 +24,9 @@ import {
 } from '@zerospin/react';
 ```
 
-These are three separate package entry points. `sdk/browser` holds browser-safe domain authoring and staging. `@zerospin/browser` adds session definition construction and browser session ownership. `@zerospin/react` owns React integration. Avoid importing the root SDK, backend system/config modules, or backend external implementations into a browser dependency graph.
+These are three separate package entry points. `@zerospin/sdk` holds shared domain authoring and staging. `@zerospin/browser` adds session definition construction and browser session ownership. `@zerospin/react` owns React integration. Do not import `@zerospin/sdk/server`, backend system/config modules, or executable external contracts into a browser dependency graph.
 
-The [browser SDK barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/browser/index.ts) exports the following shared authoring surface; exact inputs are covered in the [root reference](/reference/sdk):
+The [shared SDK barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/index.ts) exports the following shared authoring surface; exact inputs are covered in the [root reference](/reference/sdk):
 
 | Task                          | Browser-safe exports                                                                                                                                                                                                |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -42,7 +42,7 @@ Its type-only exports include `IAggregateId`, `IInferResource`, `IInferCommandPa
 
 ## Stage and validate commands
 
-These six functions are exported by both `@zerospin/sdk/browser` and `@zerospin/react`:
+These six functions are exported by both `@zerospin/sdk` and `@zerospin/react`:
 
 | Export                            | Inputs                               | Return and boundary                                                                               |
 | --------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------- |

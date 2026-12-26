@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk';
+import * as sdk from '@zerospin/sdk/server';
 
 import { reservationsAgentV1 } from './agents/reservationsAgentV1';
 import { userAggregateReleaseV1 } from './aggregates/user/userAggregateReleaseV1';

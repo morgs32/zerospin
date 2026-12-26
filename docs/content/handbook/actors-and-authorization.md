@@ -114,7 +114,7 @@ Aggregate Actor receives `aggregateId`. Keep membership private by leaving it
 out of `session.exposedModels`.
 
 For a Mailbox with one membership row per user, add this policy to `makeActor`.
-Import `ActorAccessDenied` from `@zerospin/sdk` and `Effect` from `effect`.
+Import `ActorAccessDenied` from `@zerospin/sdk/server` and `Effect` from `effect`.
 
 ```ts
 authorize: props => Effect.gen(function* () {

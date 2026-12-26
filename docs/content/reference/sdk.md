@@ -1,6 +1,6 @@
 ---
 title: SDK authoring reference
-description: The current root SDK exports, grouped by the application task they support and their execution boundary.
+description: The shared SDK and server exports, grouped by the application task they support and their execution boundary.
 order: 1
 ---
 
@@ -10,9 +10,9 @@ order: 1
 import * as sdk from '@zerospin/sdk';
 ```
 
-The root SDK is the public barrel for backend system and domain authoring. It re-exports server-only modules, including owner releases, configuration and external implementations. Browser modules import the restricted [`@zerospin/sdk/browser`](/reference/browser#browser-sdk) entry instead. React bindings live in `@zerospin/react`; they are not an SDK React subpath.
+Use [`@zerospin/sdk`](/reference/browser#browser-sdk) to share model and contract declarations, identity and command helpers, and inference types across browser and backend code. Import executable Actor, Aggregate, Service, Agent and System authoring, configuration, contract extensions and external implementations from `@zerospin/sdk/server`. That entry resolves in Node and workerd, but not in a plain Vite browser build, even through an application re-export. A browser Session can still use `import type { system }` to infer its types from a backend module. React bindings live in `@zerospin/react`.
 
-This reference follows the [current root barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/index.ts) and current unreleased workspace source. Use matching workspace packages rather than assuming a registry version has these APIs. A declaration factory normally runs at module evaluation; an Effect is a description of work to run later; canonical operation definitions expose codecs and lazy constructors, named program methods record deferred descriptions, and programs return only their domain result.
+This reference follows the [shared barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/index.ts) and [server barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/server/index.ts) and current unreleased workspace source. Use matching workspace packages rather than assuming a registry version has these APIs. A declaration factory normally runs at module evaluation; an Effect is a description of work to run later; canonical operation definitions expose codecs and lazy constructors, named program methods record deferred descriptions, and programs return only their domain result.
 
 ## Declaration constructors
 
@@ -67,7 +67,7 @@ with read-only `db`, verified `identity` and `claims`, and `aggregateApis`.
 Aggregate policies also receive `aggregateId`. Succeed with `void` or private
 access facts in a JSON object. An Actor guard reads each fact as an Effect,
 for example `yield* access.role`. Shared contracts and extensions receive
-neither `kind` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk` for a definitive
+neither `kind` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk/server` for a definitive
 denial. Other failures withhold the operation for retry. Declare named Aggregate
 releases in `aggregateApis` beside the policy to infer their read methods, inputs
 and results. `upgradeActor` inherits the policy and its pins together. When
@@ -86,12 +86,13 @@ version in that release. External implementations belong only in
 
 ## Agent command schedules
 
-Use `sdk.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`,
-or `sdk.makeServiceAgentRelease` with `serviceName` and `serviceVersion`.
+Use `server.makeAggregateAgentRelease` with `aggregateName` and `aggregateVersion`,
+or `server.makeServiceAgentRelease` with `serviceName` and `serviceVersion`.
 Both require `agentName`, `agentVersion` and a nonempty `commandSchedules` map.
 
 ```ts
-export const reservationsAgentV1 = sdk.makeServiceAgentRelease({
+import * as server from '@zerospin/sdk/server';
+export const reservationsAgentV1 = server.makeServiceAgentRelease({
   serviceName: 'promotion',
   serviceVersion: 1,
   agentName: 'reservations',
@@ -193,7 +194,7 @@ and [external work](/handbook/external-work).
 
 ### Historical adapters
 
-`upgradeActor` accepts pure synchronous `up` and `down` functions on authenticated Actors. Each receives `{ identity, claims }` in the input version and returns both records in the destination version. Omit a direction when the existing facts already satisfy that version. Return `Unrecorded` from `@zerospin/sdk` for an unavailable field. An earlier adapter may already have returned `Unrecorded`, so narrow the field before transforming it. The [receiving release](/handbook/version-history#adapt-historical-actor-commands) resolves it on use.
+`upgradeActor` accepts pure synchronous `up` and `down` functions on authenticated Actors. Each receives `{ identity, claims }` in the input version and returns both records in the destination version. Omit a direction when the existing facts already satisfy that version. Return `Unrecorded` from `@zerospin/sdk/server` for an unavailable field. An earlier adapter may already have returned `Unrecorded`, so narrow the field before transforming it. The [receiving release](/handbook/version-history#adapt-historical-actor-commands) resolves it on use.
 
 Only ordinary contract payload adapters receive `{ payload, history }`. For an Actor command, `history.actorName` and `history.actorVersion` identify the original Actor. Use `yield* history.facts({ identity, claimsSchema })` with the original identity declaration and claims schema to read typed, verified facts. The Effect yields `undefined` for `system` and fails if the requested schema disagrees with the recorded facts. Outside Actor replay, `history` is undefined. Contract guards, programs and extensions receive the completed payload.
 
@@ -308,9 +309,9 @@ original outcome. An attachment can fail after a successful message send.
 Ordinary outgoing commands proceed independently. A disconnect ends the wait
 while admitted work continues. See [the server guide](/guides/server-and-external-work).
 
-Use the [CLI](/reference/cli) to run, seed, and deploy an authored config. The root SDK does not export browser session constructors, React hooks, or the service staging helper; use their documented browser imports.
+Use the [CLI](/reference/cli) to run, seed, and deploy an authored config. Browser Session constructors and React hooks live in `@zerospin/browser` and `@zerospin/react`, respectively.
 
-Use `sdk.makeSystemSpec({ system })` in server or build code to supply metadata to [`SystemDiagrams`](/guides/system-diagrams). Projection needs the authored declaration, without starting a Zerospin runtime or fetching backend data. Pass the resulting metadata through the application's existing data-loading path; keep executable declarations out of the browser bundle.
+Use `server.makeSystemSpec({ system })` in server or build code to supply metadata to [`SystemDiagrams`](/guides/system-diagrams). Projection needs the authored declaration, without starting a Zerospin runtime or fetching backend data. Pass the resulting metadata through the application's existing data-loading path; keep executable declarations out of the browser bundle.
 
 `ISystemSpec` stores complete model, Contract, Actor and Agent definitions in
 owner-local version registries. A portable Agent schedule is keyed by command

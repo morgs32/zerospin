@@ -17,13 +17,13 @@ operation, as in the create below.
 This small feature creates a note and returns its ID. Keep the model and contract declarations in separate files:
 
 ```ts title="src/noteModel.ts"
-import { defineModel } from '@zerospin/sdk/browser';
+import { defineModel } from '@zerospin/sdk';
 
 export const noteModel = defineModel({ name: 'note', abbreviation: 'nte' });
 ```
 
 ```ts title="src/noteV1.ts"
-import { makeModel, primitives } from '@zerospin/sdk/browser';
+import { makeModel, primitives } from '@zerospin/sdk';
 import { noteModel } from './noteModel';
 
 export const note = makeModel({
@@ -40,7 +40,7 @@ import {
   makeContract,
   modelId,
   primitives,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 import { Effect, Schema } from 'effect';
 import { noteModel } from './noteModel';
 import { note } from './noteV1';

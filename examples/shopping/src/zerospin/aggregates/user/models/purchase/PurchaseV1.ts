@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 
 import { promotionReservation } from '../../../../services/promotion/models/promotionReservation/promotionReservation';
 import { cart } from '../cart/cart';

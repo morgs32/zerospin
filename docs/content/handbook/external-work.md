@@ -27,7 +27,7 @@ Pure external declarations and their backend implementations preserve that bound
    payload through ordinary replay and adaptation rules.
 
 Import `defineAggregateExternalContract` and `defineServiceExternalContract` from
-`@zerospin/sdk/browser` for pure name, version, payload and response
+`@zerospin/sdk` for pure name, version, payload and response
 declarations. Supply the backend implementation using
 `makeExternalContract({ definition, request, onSuccess, onFailure })`. Each branch supplies `{ contract, payload }`.
 Its synchronous mapper receives `{ payload, response }` on success or
@@ -158,7 +158,7 @@ to see where the continuation checks the Purchase identity.
 
 ## Access an app-owned R2 bucket from a Team release
 
-The Team Chatroom app owns the personal upload POST and private attachment GET. The Team release’s external `request` copies a sender’s original into a Team attachment in the same bucket. The operation payload carries the verified sender ID, original asset ID and stable Team attachment identity recorded by `sendMessage`. The deployment supplies storage access.
+The Team Chatroom app owns the personal upload POST and private attachment GET. The Team release’s external `request` copies a sender’s original into a Team attachment in the same bucket. The operation payload carries only the verified sender’s User Aggregate ID, original asset ID, and stable attachment ID recorded by `sendMessage`. The request uses that User ID and asset ID for the source, and the executing Team’s `aggregateId` and attachment ID for the copy destination. The deployment supplies storage access.
 
 Team Chatroom declares its ownership read on the Team release.
 
@@ -170,7 +170,7 @@ aggregateApiGrants: [{
 }]
 ```
 
-The Team release supplies the sender’s User Aggregate ID to its private `INSTANCE_ROUTER` binding and calls `ownsOriginal` on the returned capability. InstanceRouter loads the Team release's accepted grant and the capability exposes its declared methods.
+When a copy is needed, the Team release calls `INSTANCE_ROUTER.readAggregateApi` with the sender’s User Aggregate ID, the `ownsOriginal` method, and the original asset ID. InstanceRouter checks the Team release’s accepted grant before reading the User Aggregate.
 
 ### Local development
 

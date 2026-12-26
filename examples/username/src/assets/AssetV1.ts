@@ -1,4 +1,4 @@
-import { makeModel, primitives } from '@zerospin/sdk/browser';
+import { makeModel, primitives } from '@zerospin/sdk';
 
 import { asset } from './asset';
 

@@ -1,6 +1,6 @@
 import { defineAggregateContract } from '@zerospin/core/contracts/defineAggregateContract';
 import { makeContract } from '@zerospin/core/contracts/make/makeContract';
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 
 import { game, turn } from '../gameV1';

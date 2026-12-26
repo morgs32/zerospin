@@ -1,4 +1,5 @@
 import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 
 import { addReleaseCartItemV1 } from './contracts/addReleaseCartItemV1';
 import { addToCartV1 } from './contracts/addToCartV1';
@@ -15,8 +16,8 @@ const db = sdk.makeQueryDbVersion({
     purchaseItem: purchaseItemV1,
   },
 });
-export const userSystemActorV1 = sdk.makeActor({
-  definition: sdk.defineAggregateActor({ name: 'system' }),
+export const userSystemActorV1 = server.makeActor({
+  definition: server.defineAggregateActor({ name: 'system' }),
   version: 1,
   db,
   selections: {

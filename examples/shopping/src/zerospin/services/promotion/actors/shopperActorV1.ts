@@ -1,4 +1,5 @@
 import * as sdk from '@zerospin/sdk';
+import * as server from '@zerospin/sdk/server';
 import { sql } from 'drizzle-orm';
 
 import { shoppingLogin } from '../../../verifyClerkIdentity';
@@ -8,8 +9,8 @@ const db = sdk.makeQueryDbVersion({
   models: { promotionReservation: promotionReservationV1 },
 });
 
-export const shopperActorV1 = sdk.makeActor({
-  definition: sdk.defineServiceActor({ name: 'shopper' }),
+export const shopperActorV1 = server.makeActor({
+  definition: server.defineServiceActor({ name: 'shopper' }),
   version: 1,
   db,
   session: { exposedModels: db.models },

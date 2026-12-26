@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk';
+import * as sdk from '@zerospin/sdk/server';
 
 import { addReleaseCartItemV2 } from './contracts/addReleaseCartItemV2';
 import { userAggregateReleaseV2 } from './userAggregateReleaseV2';

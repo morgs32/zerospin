@@ -49,7 +49,6 @@ export const sendMessageV2 = makeContract({
   },
   program: Effect.fn('sendMessage')(function* ({
     payload,
-    aggregateId,
     db,
     failures,
     operations,
@@ -109,12 +108,7 @@ export const sendMessageV2 = makeContract({
         },
       });
       yield* operations.copyAttachment({
-        payload: {
-          teamId: aggregateId,
-          attachmentId,
-          userId: senderUserId,
-          assetId,
-        },
+        payload: { attachmentId, userId: senderUserId, assetId },
       });
     }
   }),

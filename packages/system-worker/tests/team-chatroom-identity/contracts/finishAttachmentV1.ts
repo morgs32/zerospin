@@ -3,7 +3,7 @@ import {
   makeContract,
   modelId,
   primitives,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 
 import {
   messageAttachment,

@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk';
+import * as sdk from '@zerospin/sdk/server';
 
 import { userAggregateReleaseV2 } from './userAggregateReleaseV2';
 import { userSystemActorV3 } from './userSystemActorV3';

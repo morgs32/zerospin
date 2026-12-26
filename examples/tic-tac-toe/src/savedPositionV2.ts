@@ -1,4 +1,4 @@
-import * as sdk from '@zerospin/sdk/browser';
+import * as sdk from '@zerospin/sdk';
 import * as Schema from 'effect/Schema';
 
 import { SavedPositionContentV1, savedPositionV1 } from './savedPositionV1';

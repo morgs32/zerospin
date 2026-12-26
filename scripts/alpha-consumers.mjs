@@ -44,7 +44,7 @@ function verifySdkAndCli(cwd) {
     [
       '--input-type=module',
       '-e',
-      "import { makeSystem } from '@zerospin/sdk'; import assert from 'node:assert/strict'; assert.equal(typeof makeSystem, 'function');",
+      "import { makeSystem } from '@zerospin/sdk/server'; import assert from 'node:assert/strict'; assert.equal(typeof makeSystem, 'function');",
     ],
     { cwd, stdio: 'inherit' },
   );

@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 
-import { servePortlessFixture } from './serveBrowserFixture.mjs';
+import { servePortlessFixture } from '../../../../tests/support/serveBrowserFixture.mjs';
 
 export async function serveTeamWorkerd() {
   const route = 'api.team-chatroom.zerospin';

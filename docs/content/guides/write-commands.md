@@ -8,7 +8,7 @@ order: 6
 
 Use an initialized session whose definition explicitly lists the ordinary contract you want to invoke. The helpers infer its permitted contract names and payload types from that definition. Do not build encoded command envelopes in UI code or cast a string to bypass this relationship.
 
-The current helpers are standalone functions imported from `@zerospin/sdk/browser`; `@zerospin/react` also re-exports them. Sessions supply the execution environment; they do not have a generic `session.stageCommand` method.
+The current helpers are standalone functions imported from `@zerospin/sdk`; `@zerospin/react` also re-exports them. Sessions supply the execution environment; they do not have a generic `session.stageCommand` method.
 
 ## Rehearse without submitting
 
@@ -18,7 +18,7 @@ Validation runs the bound guard, program and operation application in a disposab
 import {
   validateAggregateSessionCommand,
   stageAggregateSessionCommand,
-} from '@zerospin/sdk/browser';
+} from '@zerospin/sdk';
 
 // gameSession is useSession(gameSessionDefinition); current is its queried row.
 const payload = { id: current.id, board: current.board, square };
