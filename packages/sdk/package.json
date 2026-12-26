@@ -34,6 +34,7 @@
     "./agent-rules": "./skills/zerospin-parallel-models/SKILL.md",
     "./server": {
       "types": "./dist/server/index.d.ts",
+      "zerospin-native": "./dist/server/index.js",
       "workerd": "./dist/server/index.js",
       "node": "./dist/server/index.js"
     }
