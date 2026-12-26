@@ -253,49 +253,6 @@ it.each([
   },
 );
 
-/**
- * 1. Finish one read while another holds the shared registration.
- * 2. Fail the remaining read and verify the catalog is clear.
- */
-it('holds one hosted Service registration until the last pinned read fails', () =>
-  inHostedCatalog(async (repo, kv) => {
-    const registration: Pick<
-      NonNullable<Cloudflare.Env['ZEROSPIN_HOSTED_REGISTRATION']>,
-      'registerReleaseUse' | 'releaseReleaseUse'
-    > = {
-      registerReleaseUse: (read, versionId) =>
-        repo.registerReleaseUse(read, { ...hostedOwner, versionId }),
-      releaseReleaseUse: (read, versionId) =>
-        repo.releaseReleaseUse(read, { ...hostedOwner, versionId }),
-    };
-    const reads = makePinnedReads(hostedReadOwner);
-    const uses = () => registeredReleaseUses(kv, ownerRelease);
-    await withEnv(
-      {
-        ...env,
-        SYSTEM_REPO: undefined,
-        ZEROSPIN_HOSTED_REGISTRATION: registration,
-        ZEROSPIN_VERSION_METADATA: { id: ownerPin.versionId },
-      },
-      async () => {
-        // 1. Keep the first read pending until the second returns.
-        const pending = Promise.withResolvers<never>();
-        const last = reads.run('executeServiceQuery', () => pending.promise);
-        const result = await reads.run('executeServiceQuery', () => ({
-          result: { _tag: 'Success' as const, success: 1 },
-        }));
-        expect(result.result).toEqual({ _tag: 'Success', success: 1 });
-        expect(uses()).toEqual([
-          { ...hostedReadOwner, registrationId: expect.any(String) },
-        ]);
-        // 2. The last read must release its registration even on failure.
-        pending.reject(new Error('Read failed'));
-        await expect(last).rejects.toThrow('Read failed');
-        expect(uses()).toEqual([]);
-      },
-    );
-  }));
-
 it('requires the hosted issuer before looking up a declaration or registering a Repo', () =>
   inHostedCatalog(async repo => {
     const error = 'Unrecognized hosted registration issuer';
@@ -505,6 +462,12 @@ it('distinguishes unreachable Agent storage from a confirmed hosted layout refus
     expect(preflightAgentStorage).toHaveBeenCalledTimes(5);
   }));
 
+/**
+ * 1. Reopen the omitted Service with its original installation.
+ * 2. Complete one read while the other holds that installation's grant.
+ * 3. Verify the final failed read clears the grant.
+ * 4. Only the original build and namespace can be reused.
+ */
 it('keeps omitted owners executable at their accepted addresses', async () => {
   await runInDurableObject(
     exports.SystemRepo.getByName('system'),
@@ -520,6 +483,7 @@ it('keeps omitted owners executable at their accepted addresses', async () => {
         config.managedRuntime.runPromise(
           prepareHostedCatalog({ db, kv, systemId, spec, pins }),
         );
+      // 1. Accept the Service, omit it, then register its original Repo.
       const first = await prepare(withoutAgent, [ownerPin]);
       db.transaction(tx =>
         commitHostedCatalog(tx, kv, first, {
@@ -562,6 +526,43 @@ it('keeps omitted owners executable at their accepted addresses', async () => {
       );
       expect(admission.result._tag).toBe('Success');
 
+      const installation: Pick<
+        NonNullable<Cloudflare.Env['ZEROSPIN_HOSTED_REGISTRATION']>,
+        'registerReleaseUse' | 'releaseReleaseUse'
+      > = {
+        registerReleaseUse: (read, versionId) =>
+          repo.registerReleaseUse(read, { ...hostedOwner, versionId }),
+        releaseReleaseUse: (read, versionId) =>
+          repo.releaseReleaseUse(read, { ...hostedOwner, versionId }),
+      };
+      const reads = makePinnedReads(hostedReadOwner);
+      const uses = () => registeredReleaseUses(kv, ownerRelease);
+      await withEnv(
+        {
+          ...env,
+          SYSTEM_REPO: undefined,
+          ZEROSPIN_HOSTED_REGISTRATION: installation,
+          ZEROSPIN_VERSION_METADATA: { id: ownerPin.versionId },
+        },
+        async () => {
+          // 2. Keep the first read pending until the second returns.
+          const pending = Promise.withResolvers<never>();
+          const last = reads.run('executeServiceQuery', () => pending.promise);
+          const result = await reads.run('executeServiceQuery', () => ({
+            result: { _tag: 'Success' as const, success: 1 },
+          }));
+          expect(result.result).toEqual({ _tag: 'Success', success: 1 });
+          expect(uses()).toEqual([
+            { ...hostedReadOwner, registrationId: expect.any(String) },
+          ]);
+          // 3. The last read must release its registration even on failure.
+          pending.reject(new Error('Read failed'));
+          await expect(last).rejects.toThrow('Read failed');
+          expect(uses()).toEqual([]);
+        },
+      );
+
+      // 4. Releasing the read leaves the retained installation intact.
       const inspect = (buildSha256: string) =>
         repo.hostedDeployment(credential, {
           action: 'inspect',
