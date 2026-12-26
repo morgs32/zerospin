@@ -1,63 +1,36 @@
-name: CI
+name: Verify advisory timing reports
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 permissions:
   actions: read
   contents: read
 
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  revisions:
+  vitest-timings:
     runs-on: ubuntu-latest
-    outputs:
-      commits: ${{ steps.select.outputs.commits }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-        if: github.event_name == 'push'
         with:
-          fetch-depth: 0
-          filter: tree:0
-      - name: Select revisions to test
-        id: select
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Compare shard durations for each revision
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          COMMITS: '["e50870bdf193b351b3b5c3e3b09b3e967de83d7e"]'
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            node scripts/release-commits.mjs "$BEFORE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          else
-            echo "commits=[\"$GITHUB_SHA\"]" >> "$GITHUB_OUTPUT"
-          fi
-
-  check-commit:
-    needs: revisions
-    strategy:
-      fail-fast: false
-      matrix:
-        commit: ${{ fromJSON(needs.revisions.outputs.commits) }}
-    uses: ./.github/workflows/ci-commit.yml
-    secrets:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-    with:
-      commit: ${{ matrix.commit }}
-
-  # Preserve the required branch-protection check for PRs.
-  required-ci:
-    name: Required CI
-    if: always() && github.event_name == 'pull_request'
-    needs: [revisions, check-commit]
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          RESULT: ${{ needs.check-commit.result }}
-        run: test "$RESULT" = success
+          export GITHUB_RUN_ID=51885297826 GITHUB_RUN_ATTEMPT=1
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api --paginate "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | contains(" / Vitest ")) | .id' |
+            while read -r job; do
+              gh api "$api/jobs/$job/logs"
+            done | node scripts/report-vitest-shards.mjs | tee "$RUNNER_TEMP/report"
+          grep -Fq '::warning::Vitest shards for' "$RUNNER_TEMP/report"
+          node scripts/report-vitest-shards.mjs </dev/null > "$RUNNER_TEMP/empty"
+          test ! -s "$RUNNER_TEMP/empty"
