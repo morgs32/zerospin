@@ -52,6 +52,7 @@ function gameWorkspace() {
         './*': { browser: './build/lib/*.js', default: './server.js' },
         './unused': { import: './missing.js', source: './code/unused.ts' },
         './blocked': null,
+        './#span': null,
       },
       imports: {
         '#span': {
@@ -109,6 +110,10 @@ it('bundles workspace exports and private imports from source, respecting sideEf
 });
 
 it.each([
+  {
+    specifier: '@test/moves/#span',
+    reason: 'Missing "./#span" specifier in "@test/moves" package',
+  },
   {
     specifier: '@test/moves/blocked',
     reason: 'Missing "./blocked" specifier in "@test/moves" package',
@@ -172,6 +177,29 @@ it('builds both resources offline and leaves them intact on a stale lock', () =>
   expect(existsSync(join(root, 'node_modules'))).toBe(false);
 
   writeFileSync(join(native, 'src/host.js'), "globalThis.host = 'changed';");
+  function expectRefusal(reason: string) {
+    expect(build).toThrow(`tic-tac-toe imports ${reason}`);
+    expect(readFileSync(hostPath, 'utf8')).toBe(host);
+    expect(readFileSync(gamePath, 'utf8')).toBe(bundle);
+  }
+
+  const lockPath = join(root, 'pnpm-lock.yaml');
+  const lock = readFileSync(lockPath, 'utf8');
+  writeFileSync(lockPath, lock.replaceAll('  es-toolkit@', '  missing@'));
+  expectRefusal('es-toolkit: Missing locked package for es-toolkit');
+
+  const entry = join(game, 'src/nativeGameSession.ts');
+  writeFileSync(entry, "import '@zerospin/native';");
+  writeFileSync(
+    lockPath,
+    lock.replaceAll('link:../../packages/native', 'link:../../packages/other'),
+  );
+  expectRefusal(
+    '@zerospin/native: Invalid workspace link for @zerospin/native',
+  );
+
+  writeFileSync(lockPath, lock);
+  writeFileSync(entry, "import 'es-toolkit';");
   writeFileSync(
     join(game, 'package.json'),
     JSON.stringify({
@@ -179,9 +207,5 @@ it('builds both resources offline and leaves them intact on a stale lock', () =>
       dependencies: { 'es-toolkit': '0.0.0' },
     }),
   );
-  expect(build).toThrow(
-    'tic-tac-toe imports es-toolkit: No matching frozen resolution',
-  );
-  expect(readFileSync(hostPath, 'utf8')).toBe(host);
-  expect(readFileSync(gamePath, 'utf8')).toBe(bundle);
+  expectRefusal('es-toolkit: No matching frozen resolution for es-toolkit');
 }, 60000);

@@ -168,7 +168,10 @@ function resolveWorkspaceSource(props) {
               }
               return;
             }
-            entry = resolveExport(workspace.manifest, dependency, options)?.[0];
+            // Keep pkg/#name in exports. Only #name inside its owner uses imports.
+            const subpath =
+              '.' + dependency.slice(workspace.manifest.name.length);
+            entry = resolveExport(workspace.manifest, subpath, options)?.[0];
             if (!entry) {
               throw new Error(`Missing exports in ${workspace.manifest.name}`);
             }
