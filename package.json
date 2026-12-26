@@ -131,7 +131,7 @@
         "cache": false
       },
       "ci-vitest": {
-        "command": "vitest run",
+        "command": "node scripts/ci-vitest.mjs",
         "cache": false
       },
       "test-types": {

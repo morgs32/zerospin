@@ -47,8 +47,18 @@ job [generates its Swift resources](../packages/native/README.md#generate-swift-
 from the same revision, then builds SwiftPM, both simulator apps and the
 Tic-Tac-Toe UI tests.
 
-Four runners split Vitest by file with `pnpm nx run zerospin:ci-vitest -- --shard=1/4`
-through `--shard=4/4`. Each runner executes Vitest locally on every attempt.
+Six runners each execute Vitest once per attempt. Run a group locally with
+`pnpm nx run zerospin:ci-vitest -- service`, replacing `service` with the group name.
+
+| Group       | Scope                                                             |
+| ----------- | ----------------------------------------------------------------- |
+| `service`   | System Worker `service-*` directories except `service-actor-*`    |
+| `agents`    | System Worker `agent-*` and `service-actor-*` directories         |
+| `runtime`   | Remaining System Worker tests, including Aggregate and Native API |
+| `core`      | Core and Browser                                                  |
+| `tools`     | CLI, SDK and Native                                               |
+| `remaining` | Examples, scripts and all other packages                          |
+
 Nx can reuse the library builds. Only the head of a main push uses the
 read-write environment. Trusted PRs use read-only access. Forks and earlier
 revisions in a push run without Nx Cloud.
@@ -94,11 +104,13 @@ The next delivery covers the command and clears the stored inverses.
 
 Use the exact revision shown by **Check revision** (the merge commit for a PR).
 With dependencies installed, build the test prerequisites and compare discovery
-from each Nx owner plus root scripts with unsharded Vitest discovery.
+from each Nx owner plus root scripts and from the six CI groups with unsharded
+Vitest discovery.
 
 ```sh
 pnpm nx run zerospin:test-types
 node scripts/verify-vitest.mjs owners
+node scripts/verify-vitest.mjs groups
 ```
 
 Use a current GitHub CLI to compare each completed attempt with the same

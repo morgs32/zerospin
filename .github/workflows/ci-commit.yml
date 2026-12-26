@@ -112,18 +112,30 @@ jobs:
           compression-level: 0
 
   vitest:
-    name: Vitest ${{ matrix.shard }}/4
+    name: Vitest · ${{ matrix.name }}
     runs-on: ubuntu-latest
     environment: *cloud-environment
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        include:
+          - name: System Worker · Service
+            group: service
+          - name: System Worker · Agents and Actor access
+            group: agents
+          - name: System Worker · Aggregate and runtime
+            group: runtime
+          - name: Core and Browser
+            group: core
+          - name: CLI, SDK and Native
+            group: tools
+          - name: Examples and remaining packages
+            group: remaining
     env:
       NX_NO_CLOUD: *no-cloud
-      # Keep the GitHub execution ID and isolate each shard from the checks graph.
-      NX_CI_EXECUTION_ENV: vitest-${{ matrix.shard }}
+      # Keep the GitHub execution ID and isolate each group from the checks graph.
+      NX_CI_EXECUTION_ENV: vitest-${{ matrix.group }}
       NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
       ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
       VITEST_MAX_WORKERS: '2'
@@ -145,9 +157,9 @@ jobs:
       - &install
         run: pnpm install --frozen-lockfile
       - *require-cloud
-      - name: Run Vitest shard
+      - name: Run Vitest group
         env: *cloud-token
-        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
+        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- ${{ matrix.group }}
 
   browser:
     name: Browser ${{ matrix.shard }}/3
