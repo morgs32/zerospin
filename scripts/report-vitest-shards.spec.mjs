@@ -17,12 +17,16 @@ it.each([
   ['equal', [first, second.replace('799', '1200')]],
   ['exactly 120%', [first, second.replace('799', '800')]],
   ['missing a shard', [first, second.replace('"count":2', '"count":3')]],
+  ['fractional index', [first, second.replace('"index":2', '"index":1.5')]],
+  ['zero index', [first, second.replace('"index":2', '"index":0')]],
+  ['index beyond count', [first, second.replace('"index":2', '"index":3')]],
   ['duplicate index', [first, second.replace('"index":2', '"index":1')]],
   ['mixed attempts', [first, second.replace('/1 ', '/2 ')]],
   ['mixed revisions', [first, second.replace('abc', 'def')]],
   ['mixed runs', [first, second.replace('/42/', '/43/')]],
   ['no data', []],
-  ['invalid measurement', [first, second.replace('799', '0')]],
+  ['fractional duration', [first, second.replace('799', '798.5')]],
+  ['zero duration', [first, second.replace('799', '0')]],
   ['truncated log', [first, second.slice(0, -1)]],
 ])('stays quiet for %s', (_, records) => {
   expect(imbalanceWarning(records.join('\n'), run)).toBeUndefined();

@@ -37,6 +37,18 @@ it.each([
   expect(partition(inventory, timings, 2)).toEqual(expected);
 });
 
+it('gives new pairs the 90th percentile of current measurements', () => {
+  const known = Array.from({ length: 10 }, (_, index) => ({
+    projectName: 'node',
+    file: `known-${index + 1}.spec.ts`,
+  }));
+  const timings = {
+    node: Object.fromEntries(known.map(({ file }, index) => [file, index + 1])),
+  };
+  const shards = partition([...known, added], timings, 11);
+  expect(shards.slice(0, 3)).toEqual([[known[9]], [added], [known[8]]]);
+});
+
 it.each([4, 5, 6])(
   'assigns each discovered pair once across %i shards',
   count => {

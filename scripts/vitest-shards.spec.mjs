@@ -33,6 +33,12 @@ it.each([
     { ...first, durationMs: 24 },
     `Missing ["workerd/b","${file}"]`,
   ],
+  [
+    'zero duration',
+    [first],
+    { ...first, durationMs: 0 },
+    `Invalid duration for workerd/a ${file}`,
+  ],
   ['unmeasured pair', [first], first, `Invalid duration for workerd/a ${file}`],
 ])('rejects a %s when regenerating', (_, discovery, record, error) => {
   const log = `vitest-module ${run} ${JSON.stringify(record)}`;

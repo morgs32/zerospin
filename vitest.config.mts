@@ -13,6 +13,13 @@ import {
 import { partition } from './scripts/vitest-partition.mts';
 import { workerdProjects, workerdTimings } from './vitest.workerd.config.mts';
 
+function projectFile(module: Pick<TestSpecification, 'project' | 'moduleId'>) {
+  return {
+    projectName: module.project.name,
+    file: relative(process.cwd(), module.moduleId),
+  };
+}
+
 class DurationSequencer extends BaseSequencer {
   override async shard(specifications: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard!;
@@ -23,8 +30,7 @@ class DurationSequencer extends BaseSequencer {
       ),
     );
     const pairs = specifications.map(specification => ({
-      projectName: specification.project.name,
-      file: relative(process.cwd(), specification.moduleId),
+      ...projectFile(specification),
       specification,
     }));
     return partition(pairs, durations, count)[index - 1]!.map(
@@ -74,8 +80,7 @@ export default defineConfig(props => {
               duration,
       );
       const pair = {
-        projectName: module.project.name,
-        file: relative(process.cwd(), module.moduleId),
+        ...projectFile(module),
         durationMs,
         fixtureMs: fixture?.fixtureMs,
         collectMs: Math.round(collectDuration),

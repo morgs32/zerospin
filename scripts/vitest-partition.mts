@@ -19,7 +19,7 @@ export function partition<PAIR extends { projectName: string; file: string }>(
   // fixture shouldn't make the next new spec look expensive.
   const known = measured
     .flatMap(({ duration }) => (duration ? [duration] : []))
-    .sort((a, b) => a - b);
+    .sort((leftMs, rightMs) => leftMs - rightMs);
   const fallback = known[Math.ceil(known.length * 0.9) - 1] ?? 1;
   const ordered = sortBy(measured, [
     ({ duration }) => -(duration ?? fallback),
