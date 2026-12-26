@@ -81,7 +81,9 @@
         "default",
         "^default",
         "testInfrastructure",
-        { "env": "ZEROSPIN_VITEST_RUN" },
+        {
+          "env": "ZEROSPIN_VITEST_RUN"
+        },
         {
           "dependentTasksOutputFiles": "**/*.{js,d.ts,wasm}",
           "transitive": true
@@ -154,7 +156,12 @@
       "{workspaceRoot}/packages/system-worker/*.d.ts",
       "{workspaceRoot}/packages/cli/src/**/*.ts",
       "{workspaceRoot}/packages/agent-worker/src/**/*.ts",
-      "{workspaceRoot}/packages/owner-release-worker/src/**/*.ts"
+      "{workspaceRoot}/packages/owner-release-worker/src/**/*.ts",
+      "{workspaceRoot}/.github/workflows/ci-commit.yml"
+    ],
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/.github/workflows/ci-commit.yml"
     ]
   }
 }
