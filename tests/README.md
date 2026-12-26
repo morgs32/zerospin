@@ -38,8 +38,9 @@ Use `pnpm nx run zerospin:test` for a single full workspace run.
 With `pnpm nx run-many -t test` each owner runs its own Vitest suites and
 the root runs workspace script tests, workspace typing and browser checks.
 
-Linux CI runs `zerospin:test-types` once alongside lint, typechecks, builds and
-`@zerospin/list-system-example:package:ios`. After Nx completes, the runner
+One Linux runner schedules the full checks graph. Nx runs `zerospin:test-types`
+once alongside lint, typechecks, builds and `@zerospin/list-system-example:package:ios`.
+Trusted runs use the Nx Cloud cache. After Nx completes, the runner
 checks the generated or restored archive with
 `unzip -t examples/list-system/dist/zerospin-system.zip`. The independent macOS
 job [generates its Swift resources](../packages/native/README.md#generate-swift-resources-from-a-clean-checkout)
