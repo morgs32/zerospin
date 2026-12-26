@@ -36,7 +36,6 @@
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": [],
   "references": [
     {
       "path": "../core"

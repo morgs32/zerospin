@@ -11,7 +11,8 @@
       "@zerospin/owner-release-worker/*": [
         "./packages/owner-release-worker/src/*"
       ],
-      "config": ["./packages/system-worker/src/config.d.ts"]
+      "config": ["./packages/system-worker/src/config.d.ts"],
+      "@/*": ["./examples/shopping/src/*"]
     },
     "strict": true,
     "exactOptionalPropertyTypes": true,
@@ -24,26 +25,19 @@
     "types": ["node", "@cloudflare/vitest-plugin/types"],
     "lib": ["ESNext", "DOM", "DOM.Iterable"]
   },
+  "exclude": [],
   "include": [
-    "examples/shopping/tests/**/*.ts",
-    "examples/team-chatroom/tests/**/*.ts",
-    "examples/tic-tac-toe/tests/**/*.ts",
-    "examples/username/tests/**/*.ts",
-    "packages/core/tests/**/*.ts",
-    "examples/error-contracts/tests/**/*.ts",
-    "packages/browser/tests/**/*.ts",
-    "packages/native/tests/**/*.ts",
-    "packages/media-library/tests/**/*.ts",
-    "packages/cli/tests/**/*.ts",
-    "packages/react/tests/**/*.ts",
-    "packages/react/tests/**/*.tsx",
-    "packages/storybook/tests/**/*",
-    "packages/system-worker/tests/**/*.ts",
+    "packages/*/tests/**/*.ts",
+    "packages/*/tests/**/*.tsx",
+    "packages/*/src/**/*.spec.ts",
+    "packages/*/src/**/*.spec.tsx",
+    "examples/*/tests/**/*.ts",
+    "examples/*/tests/**/*.tsx",
+    "examples/*/src/**/*.spec.ts",
+    "examples/*/src/**/*.spec.tsx",
     "tests/**/*.ts",
     "vitest.config.mts",
     "vitest.workerd.config.mts",
-    "examples/shopping/src/cloudflare-workers.d.ts",
-    "examples/tic-tac-toe/src/cloudflare-workers.d.ts",
-    "examples/username/src/cloudflare-workers.d.ts"
+    "examples/*/src/cloudflare-workers.d.ts"
   ]
 }

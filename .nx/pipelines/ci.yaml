@@ -6,6 +6,7 @@ worker-templates:
       - ts
       - lib
       - build
+      - test-types
 
 launch-templates:
   zerospin-node24-medium:

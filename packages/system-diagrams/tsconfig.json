@@ -31,7 +31,6 @@
     "types": ["react", "react-dom"]
   },
   "include": ["src"],
-  "exclude": [],
   "references": [
     {
       "path": "../core"

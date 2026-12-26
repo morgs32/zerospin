@@ -40,7 +40,6 @@
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts"],
-  "exclude": [],
   "references": [
     {
       "path": "../shapes"
