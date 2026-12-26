@@ -25,7 +25,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: 52fb3f8d37348a9a81ce1f46b85c3a61493d4254
+          ref: f9269b79706d3292051348689c3c73237e8818bb
           fetch-depth: 0
           filter: tree:0
 
