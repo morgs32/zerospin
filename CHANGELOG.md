@@ -1,3 +1,13 @@
+## 1.0.0-alpha.31
+
+Aggregate external request handlers now receive the owning `aggregateId` alongside `payload` and `serviceApis`. The recorded payload and Service request input are unchanged.
+
+Replace `@zerospin/sdk/browser` imports with `@zerospin/sdk`. Import executable declarations such as `makeSystem`, `makeActor` and `makeAggregate` from `@zerospin/sdk/server`.
+
+Inside `SessionReady`, replace `useClaims(session)` with `session.identity` for Actor fields and `session.aggregateId` for the Aggregate ID.
+
+Move `ZerospinErrorPage` and `ZerospinRouteErrorBoundary` imports from `@zerospin/error-boundary` to the same subpaths under `@zerospin/react` (React 19 or newer). Use `isZerospinError` to recognize live errors across separately bundled copies.
+
 ## 1.0.0-alpha.30
 
 Use the `make*` and `upgrade*` factories for declarations. Move trusted command grants into a versioned `actors.system` Actor. For authenticated Actors, declare identity with `makeIdentity`, share it with the Session, and omit identity-bound payload fields when calling commands. Replace `sessionAccess` with `authorize` and use `ActorAccessDenied` for an explicit refusal.
