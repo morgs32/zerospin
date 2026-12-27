@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/sdk",
-  "version": "1.0.0-alpha.31",
+  "version": "1.0.0-alpha.32",
   "private": false,
   "description": "Zerospin shared declarations and server authoring",
   "files": [

@@ -1,3 +1,7 @@
+## 1.0.0-alpha.32
+
+Standalone sessions now preserve the original startup error when attachment fails. In Vite standalone SharedWorker entries, import `@zerospin/browser/sqlite.wasm?url&inline` to bundle durable SQLite with the worker and avoid a separate network request when opening or reopening a document.
+
 ## 1.0.0-alpha.31
 
 Aggregate external request handlers now receive the owning `aggregateId` alongside `payload` and `serviceApis`. The recorded payload and Service request input are unchanged.
