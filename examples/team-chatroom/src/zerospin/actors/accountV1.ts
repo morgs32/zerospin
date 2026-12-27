@@ -6,19 +6,22 @@ import { authentication } from '../authenticate.ts';
 import { refreshInvitationsV1 } from '../contracts/refreshInvitationsV1.ts';
 import { respondToInvitationV1 } from '../contracts/respondToInvitationV1.ts';
 import { addressV1 } from '../models/addressV1.ts';
-import { directoryInvitationV1 } from '../models/directoryInvitationV1.ts';
 import { emailCheckV1 } from '../models/emailCheckV1.ts';
 import { invitationActionV1 } from '../models/invitationActionV1.ts';
+import { teamInvitations } from '../models/teamInvitations.ts';
 
 const db = sdk.makeQueryDbVersion({
   models: {
     address: addressV1,
-    directoryInvitation: directoryInvitationV1,
+    teamInvitation: teamInvitations,
     emailCheck: emailCheckV1,
     invitationAction: invitationActionV1,
   },
 });
 const userId = sql.placeholder('userId');
+const address = db.config.relations.address.table;
+const verifiedEmails = sql`select ${address.email} from ${address} where ${address.userId} = ${userId}`;
+
 export const accountV1 = server.makeActor({
   definition: server.defineServiceActor({ name: 'account' }),
   version: 1,
@@ -37,12 +40,15 @@ export const accountV1 = server.makeActor({
     invitationAction: db.findMany(invitationActionV1, {
       where: { userId: { eq: userId } },
     }),
-    directoryInvitation: db.findMany(directoryInvitationV1, {
+    teamInvitation: db.findMany(teamInvitations, {
       where: {
         OR: [
           { targetUserId: { eq: userId } },
           { respondedByUserId: { eq: userId } },
-          { status: { eq: 'pending' }, address: { userId: { eq: userId } } },
+          {
+            status: { eq: 'pending' },
+            RAW: row => sql`${row.targetEmail} in (${verifiedEmails})`,
+          },
         ],
       },
     }),

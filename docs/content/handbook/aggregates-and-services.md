@@ -49,7 +49,53 @@ export const aggregateRelease = makeAggregate({
 
 [The `human` Actor](https://github.com/morgs32/zerospin/blob/main/examples/tic-tac-toe/src/humanActorV1.ts) owns the authoritative guards. Its `playX` guard verifies the game ID and checks the proposed move against the current board. The shared guard checks the move during local prediction and authoritative execution.
 
-A service uses `defineService({ name })` and `makeService({ definition, version, models, contracts, actors, external })`. Actor contract maps grant ordinary actions. The `actors.system.contracts` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
+A service uses `defineService({ name })` and `makeService({ definition, version, models, imports, contracts, actors, external })`. Actor contract maps grant ordinary actions. The `actors.system.contracts` map grants claims-free administrative and recorded actions. The `external` map registers external implementations. An [Agent schedule](/reference/sdk#agent-command-schedules) grants an Agent-only contract registered in `contracts`. The release combines explicitly registered contracts with Actor and external declarations in its execution inventory. Listing a contract in `contracts` alone leaves direct invocation private. In the game, the external operation’s declared branch authorizes `applyComputerMove`. A release can also retain a contract purely for replay. List the models the owner actually owns. Do not flatten unrelated owners into one global model registry to make imports convenient.
+
+## Publish an Aggregate selection to a Service
+
+In Team Chatroom, a user needs one inbox for invitations from any Team. Each Team owns its invitations. The Users Service reads the published rows alongside its own verified addresses and response attempts.
+
+Team version 2 registers this Actor under `actors.invitationDirectory`. It selects all invitations. The limited model exposes the target email or user ID, role, expiry, status and responder. The requesting administrator and response action ID stay in Team.
+
+```ts title="src/zerospin/actors/invitationDirectoryV1.ts"
+const db = sdk.makeQueryDbVersion({
+  models: { teamInvitation: teamInvitationV1 },
+});
+
+export const invitationDirectoryV1 = server.makeActor({
+  definition: server.defineAggregateActor({ name: 'invitationDirectory' }),
+  version: 1,
+  db,
+  publishTo: {
+    service: users,
+    version: 1,
+    exposedModels: { teamInvitation: publishedInvitationV1 },
+  },
+  selections: { teamInvitation: db.findMany(teamInvitationV1) },
+});
+```
+
+Users pins the source and imports the same limited declaration. This module uses the shared SDK so the browser can query the imported model.
+
+```ts title="src/zerospin/models/teamInvitations.ts"
+export const teamInvitations = sdk.importAggregateSelection({
+  aggregate: team,
+  aggregateVersion: 2,
+  actorName: 'invitationDirectory',
+  actorVersion: 1,
+  model: publishedInvitationV1,
+});
+```
+
+[`usersV1`](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersV1.ts) registers `imports: { teamInvitation: teamInvitations }` alongside its own `models`. Two Teams can both issue `inv_offer`. Each imported row has its own `id`. The pair `aggregateId` and `resourceId` identifies the original invitation.
+
+Zerospin compares the Actor’s selection before and after the Aggregate’s writes in the same transaction. It sends new or changed rows and removes rows that leave the selection, including changes caused by related models. Creating, revoking or deciding an invitation requires only the Team’s own writes.
+
+The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts) selects direct invitations, the user's previous decisions and pending invitations matching a verified email address. An address verified later can reveal an existing invitation without another Team command.
+
+Publication is asynchronous, so an invitation can remain visible briefly after revocation. `Users.respondToInvitation` takes the original Team and invitation IDs and obtains fresh verification for email recipients. `Team.applyInvitationAction` checks the recipient, current status and expiry before granting access. `Users.finishInvitationAction` records the Team’s decision for that attempt, including refusals that leave the invitation unchanged.
+
+See the [SDK reference](/reference/sdk#aggregate-selection-imports) for declaration rules and [try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example.
 
 ## Keep commands inside their owner
 

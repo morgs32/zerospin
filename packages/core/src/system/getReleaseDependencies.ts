@@ -1,6 +1,7 @@
 import { mapValues } from 'es-toolkit';
 
 import type { IContractSpec } from '../contracts/types.ts';
+import { selectionCommandName } from '../models/importAggregateSelection.ts';
 
 import type { IOwnerRelease } from './ownerReleaseDeployment.ts';
 import type { ISystemSpec } from './types.ts';
@@ -59,6 +60,22 @@ export function getReleaseDependencies(
   }
   mapValues(declared.actors, (actorVersion, actorName) => {
     const actor = owner.actorVersions[actorName]![actorVersion]!;
+    // The Actor can publish again even when its delivery queue is empty.
+    if (actor.publishTo) {
+      const { serviceName, serviceVersion, exposedModels } = actor.publishTo;
+      const release = { serviceName, serviceVersion };
+      const { declared: service } = getDeclaredOwnerRelease(spec, release);
+      for (const modelName of Object.keys(exposedModels)) {
+        const contractName = selectionCommandName(modelName);
+        dependencies.push({
+          caller: `${actorName}.publishTo`,
+          binding: 'command',
+          release,
+          contractName,
+          contractVersion: service.contracts[contractName]!,
+        });
+      }
+    }
     if (!actor.authorize) return;
     mapValues(actor.authorize.aggregateApis, (release, alias) => {
       const { declared: provider } = getDeclaredOwnerRelease(spec, release);

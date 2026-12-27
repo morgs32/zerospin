@@ -356,6 +356,12 @@
       "import": "./src/AggregateVersionRepo/materializeCommandTx.ts",
       "default": "./src/AggregateVersionRepo/materializeCommandTx.ts"
     },
+    "./AggregateVersionRepo/selectionPublications": {
+      "types": "./dist/AggregateVersionRepo/selectionPublications.d.ts",
+      "workerd": "./src/AggregateVersionRepo/selectionPublications.ts",
+      "import": "./src/AggregateVersionRepo/selectionPublications.ts",
+      "default": "./src/AggregateVersionRepo/selectionPublications.ts"
+    },
     "./AggregateVersionRepo/readAggregateMaterializationHead": {
       "types": "./dist/AggregateVersionRepo/readAggregateMaterializationHead.d.ts",
       "workerd": "./src/AggregateVersionRepo/readAggregateMaterializationHead.ts",
@@ -571,6 +577,12 @@
       "workerd": "./src/ServiceChain/serviceChainName.ts",
       "import": "./src/ServiceChain/serviceChainName.ts",
       "default": "./src/ServiceChain/serviceChainName.ts"
+    },
+    "./ServiceChain/getServiceChain": {
+      "types": "./dist/ServiceChain/getServiceChain.d.ts",
+      "workerd": "./src/ServiceChain/getServiceChain.ts",
+      "import": "./src/ServiceChain/getServiceChain.ts",
+      "default": "./src/ServiceChain/getServiceChain.ts"
     },
     "./AggregateVersionRepo/types": {
       "types": "./dist/AggregateVersionRepo/types.d.ts",

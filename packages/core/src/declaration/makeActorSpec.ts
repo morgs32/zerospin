@@ -12,7 +12,7 @@ import type { IActorSpec } from './ReleaseSpecSchemas.ts';
 export function makeActorSpec(
   actor: IAnyAggregateActorRelease | IAnyServiceActorRelease,
 ): IActorSpec {
-  const { authentication, session } = actor;
+  const { authentication, session, publishTo } = actor;
   return {
     name: actor.name,
     version: actor.version,
@@ -44,6 +44,18 @@ export function makeActorSpec(
       actor.contracts,
       (contract: IContractRelease) => contract.version,
     ),
+    ...(publishTo
+      ? {
+          publishTo: {
+            serviceName: publishTo.service.name,
+            serviceVersion: publishTo.version,
+            exposedModels: projectSortedRecord(
+              publishTo.exposedModels,
+              projectModelSpec,
+            ),
+          },
+        }
+      : {}),
     ...(session
       ? {
           session: {

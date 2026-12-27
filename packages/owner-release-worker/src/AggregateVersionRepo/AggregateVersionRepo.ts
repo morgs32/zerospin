@@ -23,6 +23,7 @@ import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateV
 import { aggregateVersionRepoName } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoName';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
+import { publicationTables } from '@zerospin/system-worker/AggregateVersionRepo/selectionPublications';
 import type { IAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/types';
 import { executeSystemAggregateCommand } from '@zerospin/system-worker/executeSystemAggregateCommand/executeSystemAggregateCommand';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
@@ -95,6 +96,7 @@ import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQ
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
 import { readPage } from './readPage.js';
+import { registerPublicationDelivery } from './registerPublicationDelivery.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -123,7 +125,10 @@ const aggregateVersionRepoMigratableDORepoConfig = makeMigratableDORepoConfig({
       recordKind: 'listed versions',
     });
     return makeResourceDbConfig({
-      otherTables: aggregateVersionRepoDbConfig.tables,
+      otherTables: {
+        ...aggregateVersionRepoDbConfig.tables,
+        ...publicationTables(aggregateRelease),
+      },
       models: aggregateRelease.models,
     });
   }),
@@ -377,12 +382,21 @@ export class AggregateVersionRepo
   /** Commit the captured finalized prefix before opening. */
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
-      const aggregateRelease =
-        requireAuthoredWorkerConfig().system.aggregates[this.key.aggregateName]
-          ?.releases[this.key.aggregateVersion];
+      const aggregateRelease = this.#getRelease();
+      // A stalled Service must not hold back an unrelated publication.
+      for (const actor of Object.values(aggregateRelease.actors)) {
+        if (actor.publishTo) {
+          registerPublicationDelivery(
+            actor.name,
+            this.recoveryRegistry,
+            this.db,
+            this.key,
+          );
+        }
+      }
       if (
-        aggregateRelease?.branchFrom !== undefined ||
-        aggregateRelease?.rebuildFrom !== undefined
+        aggregateRelease.branchFrom !== undefined ||
+        aggregateRelease.rebuildFrom !== undefined
       ) {
         yield* initializeAggregatePredecessor({
           storage: this.ctx.storage,

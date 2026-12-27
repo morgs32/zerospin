@@ -62,17 +62,33 @@ const awaitOwnerStartup = Effect.fn('SystemRepo.awaitOwnerStartup')(
   },
 );
 
-/** Each existing Aggregate has its own enrollment checkpoint and materialized history. */
-const initializeHostedAggregates = Effect.fn(
-  'SystemRepo.initializeHostedAggregates',
-)(function* (
-  db: IDb<typeof systemRepoDbConfig>,
-  systemId: string,
-  system: ISystemSpec,
-) {
+/** A dormant Aggregate may never receive a command to start a new publisher's replay. */
+const initializeAggregateReleases = Effect.fn(
+  'SystemRepo.initializeAggregateReleases',
+)(function* (props: {
+  db: IDb<typeof systemRepoDbConfig>;
+  systemId: string;
+  system: ISystemSpec;
+  hosted: IOwnerInitialization['hosted'];
+}) {
+  const { db, systemId, system, hosted } = props;
   yield* Effect.all(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
       Effect.gen(function* () {
+        // Hosted readiness covers every release. A local or self-hosted deployment
+        // only needs to open releases whose selections feed a Service.
+        const releases = Object.values(aggregate.releases).filter(
+          release =>
+            hosted !== undefined ||
+            Object.keys(release.actors).some(name => {
+              const version = release.actors[name];
+              return (
+                version !== undefined &&
+                aggregate.actorVersions[name]?.[version]?.publishTo
+              );
+            }),
+        );
+        if (releases.length === 0) return;
         const ids = yield* getAggregateIds({ db, aggregateName });
         yield* Effect.forEach(
           ids,
@@ -83,7 +99,7 @@ const initializeHostedAggregates = Effect.fn(
               yield* Effect.promise(() => chain.enrollAggregateReleases()).pipe(
                 Effect.flatMap(readRpcEnvelope),
               );
-              for (const release of Object.values(aggregate.releases)) {
+              for (const release of releases) {
                 const repo = yield* getAggregateVersionRepo({
                   key: { ...key, aggregateVersion: release.version },
                 });
@@ -224,8 +240,11 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       }
 
       // 2 — Service startup can yield to a competing deployment. Recheck the
-      // pending record before visiting hosted Aggregate instances.
-      if (hosted?.owners || (!hosted && !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY)) {
+      // pending record before visiting existing Aggregate instances.
+      const startOwners = hosted
+        ? hosted.owners !== null
+        : !env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
+      if (startOwners) {
         yield* initializeServices(systemId, system, hosted);
       }
       const current = kv.get<IOwnerInitialization>(
@@ -234,8 +253,10 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       if ((hosted || current) && !isEqual(current, pending)) {
         return yield* makeZerospinError('system-spec-not-accepted');
       }
+      if (startOwners && current) {
+        yield* initializeAggregateReleases({ db, systemId, system, hosted });
+      }
       if (hosted?.owners) {
-        yield* initializeHostedAggregates(db, systemId, system);
         // A reply can be lost anywhere in Agent initialization. Retain the
         // attempt for alarm recovery, but never reopen completed owners.
         if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {

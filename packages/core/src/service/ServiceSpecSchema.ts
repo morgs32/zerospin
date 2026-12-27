@@ -12,6 +12,17 @@ export const ServiceSpecSchema = Schema.Struct({
   version: VersionSchema,
   branchFrom: Schema.optionalKey(VersionSchema),
   rebuildFrom: Schema.optionalKey(VersionSchema),
+  imports: Schema.optionalKey(
+    Schema.Record(
+      Schema.NonEmptyString,
+      Schema.Struct({
+        aggregateName: AuthoredNameSchema,
+        aggregateVersion: VersionSchema,
+        actorName: Schema.NonEmptyString,
+        actorVersion: VersionSchema,
+      }),
+    ),
+  ),
   models: Schema.Record(Schema.String, VersionSchema),
   contracts: Schema.Record(Schema.String, VersionSchema),
   external: Schema.Record(Schema.String, VersionSchema),

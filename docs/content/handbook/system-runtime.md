@@ -95,6 +95,16 @@ another snapshot. `initializeOwners` rechecks the selection after remote calls
 and clears only the pending request it covered. See
 [Agent initialization](/handbook/checkpointed-agent-initialization).
 
+## Start publishing Aggregate selections
+
+A Service can [import an Aggregate Actor’s selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service) before anyone opens a Session on the new Aggregate release. After Service startup, `SystemRepo.initializeAggregateReleases` visits existing Aggregate IDs. A local or self-hosted Instance starts the releases that publish selections. Hosted startup covers every listed release.
+
+For each affected ID, `AggregateChain.enrollAggregateReleases` records the replay boundary and `SystemRepo` waits for the selected `AggregateVersionRepo` instances to start. This lets a rebuild process earlier commands even when the Aggregate never receives another write. New Aggregate IDs enroll the listed releases on `AggregateChain` startup. Delivery to the Service proceeds asynchronously.
+
+A branch publishes one snapshot through its inherited checkpoint. A rebuild waits for the last command through its enrollment position. Later first evaluations on the publishing release compare the selected rows before and after the transaction, including changes from replay of another release’s commands. Restoring a retained evaluation skips publication. Replay never reissues the application’s command operations.
+
+`AggregateVersionRepo` saves each change in `selectionPublications` with the materialization checkpoint. `ServiceChain.admitAggregateSelection` assigns one `serviceIndex` for that Aggregate instance, release, Actor, model and source position. A lost reply retries the saved input at the same position. Once `ServiceChain` acknowledges admission, `AggregateVersionRepo` deletes the pending row. `ServiceVersionRepo` executes the admitted command to update the imported model. Service replay reads those same inputs, independently of the Aggregate’s current state.
+
 ## How a Repo opens its database
 
 A **Repo** here is a Durable Object responsible for a particular database.

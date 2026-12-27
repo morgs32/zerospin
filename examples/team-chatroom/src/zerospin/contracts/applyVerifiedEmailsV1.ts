@@ -56,8 +56,8 @@ export const applyVerifiedEmailsV1 = sdk.makeContract({
         .filter(Boolean),
     );
 
-    // Only the newest check can change discovery. Keep the address itself
-    // so an offer still references it after the user removes verification.
+    // Retain the last observation time when verification is lost so an older
+    // check cannot restore the previous owner.
     if (current) {
       yield* operations.updateCheck({
         resourceId: check.id,
@@ -69,10 +69,7 @@ export const applyVerifiedEmailsV1 = sdk.makeContract({
           where: { userId: { eq: userId } },
         });
         for (const row of previous) {
-          if (
-            !emails.has(row.email) &&
-            (row.observedAt === null || row.observedAt <= observedAt)
-          ) {
+          if (!emails.has(row.email) && row.observedAt <= observedAt) {
             yield* operations.updateAddress({
               resourceId: row.id,
               attributes: { userId: null, observedAt },
@@ -90,9 +87,8 @@ export const applyVerifiedEmailsV1 = sdk.makeContract({
               attributes: { email, userId, observedAt },
             });
           } else if (
-            row.observedAt !== null &&
-            (row.observedAt > observedAt ||
-              (row.observedAt === observedAt && row.userId !== userId))
+            row.observedAt > observedAt ||
+            (row.observedAt === observedAt && row.userId !== userId)
           ) {
             // A different account can verify a transferred address while this
             // check is in flight. Older proof cannot reclaim it or authorize a response.

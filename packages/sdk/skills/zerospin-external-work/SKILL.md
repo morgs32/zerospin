@@ -128,7 +128,10 @@ For shared authoring, provider recovery, or originating-chain delivery, read
 [recorded external work](references/recorded-external-work.md).
 
 Source replay, additional parallel releases, projections, optimistic rebasing and
-retry recovery create no fresh outbound work or destination command IDs. Frozen
+retry recovery create no fresh authored command operations, external requests or
+destination command IDs. A `publishTo` Actor independently publishes its
+selection when its pinned Aggregate release first materializes a change.
+See [parallel models](../zerospin-parallel-models/SKILL.md). Frozen
 delivery retries reuse their original command. Destination releases replay their
 own admitted command history. Changing historical derivation does not regenerate
 downstream commands; changed downstream facts require an explicit new source

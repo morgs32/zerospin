@@ -23,6 +23,7 @@ import {
   type ICheckedServiceApiDependencies,
 } from './validatePinnedApiReads.ts';
 import { validateReleaseRegistries } from './validateReleaseRegistries.ts';
+import { validateSelectionPublications } from './validateSelectionPublications.ts';
 import { validateServiceContractVersions } from './validateServiceContractVersions.ts';
 import { validateServiceModelOwnership } from './validateServiceModelOwnership.ts';
 
@@ -102,6 +103,7 @@ export function makeSystem(props: unknown): ISystem {
 
   // 2 — A valid version in isolation can still refer to an unregistered command,
   // read method or model in this composition.
+  validateSelectionPublications(system);
   validateCommandOperations(system);
   validatePinnedApiReads(system);
   validateActorVersions(system);

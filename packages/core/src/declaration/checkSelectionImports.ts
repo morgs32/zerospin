@@ -1,0 +1,119 @@
+import { encodeShape, primitives } from '@zerospin/shapes';
+import { isEqual, mapValues, pick } from 'es-toolkit';
+
+import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import {
+  selectionCommandName,
+  selectionPayload,
+} from '../models/importAggregateSelection.ts';
+import type { IModelSpec } from '../models/types.ts';
+import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
+
+import type { IActorSpec } from './ReleaseSpecSchemas.ts';
+
+/** Importing flattens Aggregate-local relationships and adds the original row address. */
+export function matchesPublishedModel(
+  source: IModelSpec,
+  imported: IModelSpec,
+) {
+  const { abbreviation, attributesShape, propertiesShape } = source;
+  const address = encodeShape({
+    aggregateId: primitives.text(),
+    resourceId: primitives.id({ abbreviation }),
+  });
+  const framework = pick(propertiesShape, [
+    'id',
+    'modelName',
+    'version',
+    'createdAt',
+    'updatedAt',
+  ]);
+  const attributes = {
+    ...mapValues(attributesShape, descriptor => {
+      const column = { ...descriptor, unique: false };
+      if ('references' in column) delete column.references;
+      return column;
+    }),
+    ...address,
+  };
+  return (
+    source.version === imported.version &&
+    abbreviation === imported.abbreviation &&
+    !Object.keys(address).some(name => Object.hasOwn(attributesShape, name)) &&
+    isEqual(Object.keys(attributes).sort(), imported.attributes) &&
+    isEqual(imported.attributesShape, attributes) &&
+    isEqual(imported.propertiesShape, { ...framework, ...attributes }) &&
+    imported.indexes.length === 0
+  );
+}
+
+/** A Service's only writer for each imported model is its generated System grant. */
+export function checkSelectionImports(
+  service: IServiceSpec,
+  actors: readonly IActorSpec[],
+  contracts: Readonly<
+    Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
+  >,
+) {
+  const { imports } = service;
+  if (!imports) return true;
+  const system = actors.find(actor => actor.name === 'system');
+  for (const name of Object.keys(imports)) {
+    const version = service.models[name];
+    const command = selectionCommandName(name);
+    const contract = contracts[command]?.[1];
+    if (
+      version === undefined ||
+      system?.contracts[command] !== 1 ||
+      service.contracts[command] !== 1 ||
+      system.guards.includes(command) ||
+      service.extensions?.[command] ||
+      actors.some(
+        actor =>
+          actor !== system &&
+          (Object.hasOwn(actor.contracts, command) ||
+            Object.hasOwn(actor.deprecated.contracts, command)),
+      ) ||
+      !contract ||
+      !isEqual(contract.payloadShape, encodeShape(selectionPayload)) ||
+      !isEqual(
+        contract.operations.map(operation => operation.operationName).sort(),
+        ['create', 'delete', 'update'],
+      ) ||
+      contract.operations.some(
+        operation =>
+          !('model' in operation) ||
+          operation.model.modelName !== name ||
+          operation.model.version !== version,
+      )
+    ) {
+      return `Service import ${name} requires its generated System grant`;
+    }
+  }
+  for (const command of Object.keys(service.contracts)) {
+    const version = service.contracts[command];
+    const contract =
+      version === undefined ? undefined : contracts[command]?.[version];
+    for (const operation of contract?.operations ?? []) {
+      if (
+        'model' in operation &&
+        Object.hasOwn(imports, operation.model.modelName) &&
+        selectionCommandName(operation.model.modelName) !== command
+      ) {
+        return 'Imported selections are read-only';
+      }
+    }
+  }
+  for (const extension of Object.values(service.extensions ?? {})) {
+    if (
+      extension.operations.some(
+        operation =>
+          'model' in operation &&
+          Object.hasOwn(imports, operation.model.modelName),
+      )
+    ) {
+      return 'Imported selections are read-only';
+    }
+  }
+  return true;
+}

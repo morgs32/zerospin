@@ -10,12 +10,11 @@ export const addressV1 = sdk.makeModel({
   attributes: {
     email: sdk.primitives.text(),
     userId: sdk.primitives.text({ nullable: true }),
-    observedAt: sdk.primitives.integer({ nullable: true }),
+    observedAt: sdk.primitives.integer(),
   },
   indexes: [{ name: 'address_user', columns: ['userId'] }],
 });
 
-// An offer can reference this address before anyone verifies it.
 export function addressId(email: string) {
   return sdk.prefixId(address, 'email:' + email.trim().toLowerCase());
 }

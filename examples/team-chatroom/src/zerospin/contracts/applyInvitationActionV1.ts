@@ -11,8 +11,6 @@ import {
   teamInvitationV1,
 } from '../models/teamInvitationV1.ts';
 
-import { publishInvitation } from './publishInvitation.ts';
-
 export const applyInvitationActionV1 = sdk.makeContract({
   definition: sdk.defineAggregateContract('applyInvitationAction'),
   version: 1,
@@ -46,10 +44,9 @@ export const applyInvitationActionV1 = sdk.makeContract({
     addMember: membershipV1.operations.create,
     grantAdmin: teamAdminV1.operations.create,
     respond: teamInvitationV1.operations.update,
-    publishInvitation,
   },
   program: Effect.fn('applyInvitationAction')(function* (input) {
-    const { aggregateId, db, payload, operations } = input;
+    const { db, payload, operations } = input;
     const {
       invitationId,
       actionId,
@@ -119,18 +116,6 @@ export const applyInvitationActionV1 = sdk.makeContract({
         status,
         respondedByUserId: userId,
         responseActionId: actionId,
-      },
-    });
-    yield* operations.publishInvitation({
-      payload: {
-        teamId: aggregateId,
-        invitationId,
-        targetEmail,
-        targetUserId,
-        role,
-        expiresAt,
-        status,
-        respondedByUserId: userId,
       },
     });
     return status;

@@ -1,5 +1,6 @@
 export { makeContract } from '@zerospin/core/contracts/make/makeContract';
 export { upgradeContract } from '@zerospin/core/contracts/make/upgradeContract';
+export { importAggregateSelection } from '@zerospin/core/models/importAggregateSelection';
 export { makeLimitedModel } from '@zerospin/core/models/make/makeLimitedModel';
 export { makeModel, upgradeModel } from '@zerospin/core/models/make/makeModel';
 export type { IAgentRelease } from '@zerospin/core/agent/AgentReleaseSchema';

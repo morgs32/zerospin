@@ -11,6 +11,10 @@ import {
   readProjectionRequirement,
 } from '../contracts/readProjection.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
+import {
+  getAggregateSelectionImport,
+  type IAggregateSelectionImport,
+} from '../models/importAggregateSelection.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
@@ -80,7 +84,20 @@ export function makeAggregateSpec(
 export function makeServiceSpec(
   release: IServiceSpecDeclaration,
 ): IServiceSpec {
+  const sources: Record<string, IAggregateSelectionImport> =
+    Object.create(null);
+  mapValues(release.models, (model, key) => {
+    const source = getAggregateSelectionImport(model);
+    if (source) sources[key] = source;
+  });
+  const imports = projectSortedRecord(sources, source => ({
+    aggregateName: source.aggregate.name,
+    aggregateVersion: source.aggregateVersion,
+    actorName: source.actorName,
+    actorVersion: source.actorVersion,
+  }));
   return {
+    ...(Object.keys(imports).length ? { imports } : {}),
     ...projectReleaseApi(release),
     name: release.name,
     version: release.version,

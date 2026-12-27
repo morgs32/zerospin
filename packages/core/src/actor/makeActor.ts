@@ -23,6 +23,7 @@ import {
 } from './constructActor.ts';
 import type {
   IActorContracts,
+  IActorPublication,
   IActorRelease,
   IAddress,
   IAuthorization,
@@ -30,6 +31,12 @@ import type {
 } from './types.ts';
 
 type IDefinition = AggregateActorDefinition | ServiceActorDefinition;
+type IUnauthenticated = {
+  authentication?: never;
+  session?: never;
+  authorize?: never;
+  aggregateApis?: never;
+};
 
 export type IValidActorContracts<
   CONTRACTS extends IAnyContracts,
@@ -68,11 +75,13 @@ export function makeActor<
   R = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const DEPENDENCIES extends IAggregateApiDependencies = {},
+  const PUBLICATION extends IActorPublication | undefined = undefined,
 >(
   props: {
     definition: DEFINITION;
     version: VERSION;
     db: DB;
+    publishTo?: PUBLICATION;
     selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS &
       IValidActorContracts<NoInfer<CONTRACTS>, DB['models']>;
@@ -92,39 +101,43 @@ export function makeActor<
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS | keyof DEPRECATED>, never>;
   } & (DEFINITION['name'] extends 'system'
-    ? {
-        authentication?: never;
-        session?: never;
-        authorize?: never;
-        aggregateApis?: never;
-      }
-    : {
-        authentication: IAuthentication<
-          IAddress<K>,
-          CREDENTIALS,
-          EXTRA,
-          IDENTITY
-        >;
-        authorize?: IAuthorization<
-          K,
-          DB['models'],
-          IDENTITY,
-          EXTRA['Type'],
-          ACCESS,
-          R,
-          DEPENDENCIES
-        >;
-        session?: {
-          exposedModels: MODELS;
-          initialize?: IInitialization<
+    ? IUnauthenticated & { publishTo?: never }
+    : PUBLICATION extends IActorPublication
+      ? DEFINITION extends AggregateActorDefinition
+        ? IUnauthenticated & {
+            publishTo: PUBLICATION;
+            contracts?: never;
+            deprecated?: never;
+            guards?: never;
+          }
+        : never
+      : {
+          authentication: IAuthentication<
+            IAddress<K>,
+            CREDENTIALS,
+            EXTRA,
+            IDENTITY
+          >;
+          authorize?: IAuthorization<
             K,
             DB['models'],
             IDENTITY,
-            EXTRA['Type']
+            EXTRA['Type'],
+            ACCESS,
+            R,
+            DEPENDENCIES
           >;
-        };
-        aggregateApis?: DEPENDENCIES;
-      }),
+          session?: {
+            exposedModels: MODELS;
+            initialize?: IInitialization<
+              K,
+              DB['models'],
+              IDENTITY,
+              EXTRA['Type']
+            >;
+          };
+          aggregateApis?: DEPENDENCIES;
+        }),
 ): NoInfer<
   IActorRelease<
     K,
@@ -141,7 +154,8 @@ export function makeActor<
     EXTRA,
     ACCESS,
     R,
-    DEPENDENCIES
+    DEPENDENCIES,
+    PUBLICATION
   >
 >;
 export function makeActor(input: { definition: IDefinition }): unknown {

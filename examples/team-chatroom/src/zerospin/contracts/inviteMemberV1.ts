@@ -10,7 +10,6 @@ import {
   teamInvitationV1,
 } from '../models/teamInvitationV1.ts';
 
-import { publishInvitation } from './publishInvitation.ts';
 import { adminRequired, requireTeamAdmin } from './requireTeamAdmin.ts';
 
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
@@ -41,10 +40,9 @@ export const inviteMemberV1 = sdk.makeContract({
   guard: requireTeamAdmin,
   operations: {
     createInvitation: teamInvitationV1.operations.create,
-    publishInvitation,
   },
   program: Effect.fn('inviteMember')(function* (input) {
-    const { aggregateId, db, payload, failures, operations } = input;
+    const { db, payload, failures, operations } = input;
     const { invitationId, requestedByUserId, role } = payload;
     const targetEmail = payload.targetEmail?.trim().toLowerCase() ?? null;
     const targetUserId = payload.targetUserId?.trim() ?? null;
@@ -75,20 +73,18 @@ export const inviteMemberV1 = sdk.makeContract({
       return;
     }
 
-    const offer = {
-      targetEmail,
-      targetUserId,
-      role,
-      expiresAt: (yield* Clock.currentTimeMillis) + sevenDays,
-      status: 'pending' as const,
-      respondedByUserId: null,
-    };
     yield* operations.createInvitation({
       resourceId: invitationId,
-      attributes: { ...offer, requestedByUserId, responseActionId: null },
-    });
-    yield* operations.publishInvitation({
-      payload: { teamId: aggregateId, invitationId, ...offer },
+      attributes: {
+        requestedByUserId,
+        targetEmail,
+        targetUserId,
+        role,
+        expiresAt: (yield* Clock.currentTimeMillis) + sevenDays,
+        status: 'pending',
+        respondedByUserId: null,
+        responseActionId: null,
+      },
     });
   }),
 });

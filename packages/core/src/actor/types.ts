@@ -31,6 +31,13 @@ import type {
   ISelection,
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../models/types.ts';
+import type { IServiceDefinition } from '../service/defineService.ts';
+
+export type IActorPublication = {
+  readonly service: IServiceDefinition;
+  readonly version: number;
+  readonly exposedModels: IAnyModels;
+};
 
 export type IAddress<K> = K extends 'aggregate' ? { aggregateId: string } : {};
 export type IActorContracts<K> = K extends 'aggregate'
@@ -89,6 +96,7 @@ export type IActorRelease<
   ACCESS,
   R,
   DEPENDENCIES extends IAggregateApiDependencies,
+  PUBLICATION extends IActorPublication | undefined = undefined,
 > = {
   readonly kind: K;
   readonly name: NAME;
@@ -104,42 +112,44 @@ export type IActorRelease<
   readonly __contractRequirements?: IInferContractExecutionRequirements<
     CONTRACTS[keyof CONTRACTS]
   >;
-} & (NAME extends 'system'
-  ? {}
-  : {
-      readonly authentication: IAuthentication<
-        IAddress<K>,
-        CREDENTIALS,
-        EXTRA,
-        IDENTITY
-      >;
-      readonly claimsSchema: K extends 'aggregate'
-        ? ReturnType<typeof aggregateIdentityClaims<IDENTITY, EXTRA>>
-        : ReturnType<typeof actorIdentityClaims<IDENTITY, EXTRA>>;
-      readonly identityBindings: IIdentityBindings;
-      readonly authorize: IAuthorization<
-        K,
-        DB['models'],
-        IDENTITY,
-        EXTRA['Type'],
-        ACCESS,
-        R,
-        DEPENDENCIES
-      >;
-      readonly aggregateApis?: DEPENDENCIES;
-      readonly __authorizeRequirements?: R;
-      readonly session: MODELS extends IAnyModels
-        ? {
-            readonly exposedModels: MODELS;
-            readonly initialize?: IInitialization<
-              K,
-              DB['models'],
-              IDENTITY,
-              EXTRA['Type']
-            >;
-          }
-        : undefined;
-    });
+} & (PUBLICATION extends IActorPublication
+  ? { readonly publishTo: PUBLICATION }
+  : NAME extends 'system'
+    ? {}
+    : {
+        readonly authentication: IAuthentication<
+          IAddress<K>,
+          CREDENTIALS,
+          EXTRA,
+          IDENTITY
+        >;
+        readonly claimsSchema: K extends 'aggregate'
+          ? ReturnType<typeof aggregateIdentityClaims<IDENTITY, EXTRA>>
+          : ReturnType<typeof actorIdentityClaims<IDENTITY, EXTRA>>;
+        readonly identityBindings: IIdentityBindings;
+        readonly authorize: IAuthorization<
+          K,
+          DB['models'],
+          IDENTITY,
+          EXTRA['Type'],
+          ACCESS,
+          R,
+          DEPENDENCIES
+        >;
+        readonly aggregateApis?: DEPENDENCIES;
+        readonly __authorizeRequirements?: R;
+        readonly session: MODELS extends IAnyModels
+          ? {
+              readonly exposedModels: MODELS;
+              readonly initialize?: IInitialization<
+                K,
+                DB['models'],
+                IDENTITY,
+                EXTRA['Type']
+              >;
+            }
+          : undefined;
+      });
 
 /** Runtime lookup erases individual callback inputs after the declaration has been checked. */
 export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
@@ -153,6 +163,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly deprecated: { readonly contracts: IActorContracts<K> };
   readonly guards: Readonly<Record<string, IAnyOwnerGuard | undefined>>;
   readonly __contractRequirements?: unknown;
+  readonly publishTo?: K extends 'aggregate' ? IActorPublication : never;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,

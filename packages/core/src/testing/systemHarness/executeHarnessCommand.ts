@@ -30,6 +30,8 @@ import { validateContractModels } from '../../declaration/validateActorContracts
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
 import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
+import { selectionImportForCommand } from '../../models/importAggregateSelection.ts';
+import { capturePublications } from '../../models/reads/capturePublications.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import type { ISystem } from '../../system/types.ts';
 import { getByKeyOrThrow } from '../../utils/getByKeyOrThrow.ts';
@@ -65,6 +67,13 @@ export const resolveHarnessPrincipal = Effect.fn(
       code: 'system-harness-command-forbidden',
       message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
     });
+  if (
+    store.kind === 'service' &&
+    selectionImportForCommand(store.release.models, command.commandName) &&
+    !(command.kind === 'actor' && command.origin === 'recorded')
+  ) {
+    return yield* forbidden();
+  }
   if (command.kind === 'actor' && command.origin === 'session') {
     const actor = store.release.actors[command.actorName];
     if (
@@ -281,6 +290,15 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   });
   const appliedAt = new Date(yield* Clock.currentTimeMillis);
   const work = [...prepared.work];
+  const publish =
+    store.kind === 'aggregate'
+      ? yield* capturePublications({
+          db: tx,
+          release: store.release,
+          aggregateId: store.aggregateId,
+        })
+      : undefined;
+  let operationIndex = evaluated.operations.length;
   const shared = {
     db: tx,
     selection: evaluated.selection,
@@ -324,6 +342,17 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
       yield* applyOperationTx({ tx, operation, appliedAt });
     }
     work.push(...extensionOutput.work);
+    operationIndex += operations.length;
+  }
+  if (publish) {
+    for (const { command: input } of yield* publish) {
+      work.push({
+        kind: 'command',
+        store,
+        operationIndex: operationIndex++,
+        command: { type: 'service', command: input },
+      });
+    }
   }
   return {
     value: evaluated.result,

@@ -1,6 +1,6 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { mapValues, omit } from 'es-toolkit';
 
 import { ServiceActorReleaseSchema } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
@@ -17,6 +17,7 @@ import type {
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
+  patchRecord,
   type IExistingRemovals,
   type IPatch,
   type IPatched,
@@ -52,6 +53,7 @@ import {
 } from '../../execution/ownerReleaseLayer.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
+import { selectionCommandName } from '../../models/importAggregateSelection.ts';
 import { isModel } from '../../models/make/makeModel.ts';
 import type {
   IAnyModels,
@@ -64,6 +66,9 @@ import {
   type IAggregateApiGrant,
 } from '../../system/aggregateApiGrants.ts';
 import type { IAnyServiceRelease, IServiceRelease } from '../types.ts';
+
+import { bindSelectionImports } from './importSelections.ts';
+
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
 );
@@ -71,7 +76,21 @@ const CanonicalContractSchema = Schema.declare(
   (input: unknown): input is IServiceContracts[string] =>
     isServiceContract(input),
 );
+type ISelectionModels = Readonly<
+  Record<string, IModel & { readonly operations: never }>
+>;
 class ServiceRelease {}
+
+// Upgrades patch authored grants before rebinding the framework-owned System grant.
+const declarations = new WeakMap<
+  ServiceRelease,
+  {
+    actors: IAnyServiceRelease['actors'];
+    models: IAnyModels;
+    imports: IAnyModels;
+  }
+>();
+
 export const ServiceReleaseSchema = Schema.declare(
   (input: unknown): input is IAnyServiceRelease =>
     input instanceof ServiceRelease,
@@ -87,6 +106,9 @@ const ServiceReleasePropsSchema = Schema.Struct({
   branchFrom: Schema.optionalKey(ServiceReleaseSchema),
   rebuildFrom: Schema.optionalKey(ServiceReleaseSchema),
   models: Schema.Record(Schema.String, CanonicalModelSchema),
+  imports: Schema.optionalKey(
+    Schema.Record(Schema.String, CanonicalModelSchema),
+  ),
   external: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
   ),
@@ -114,7 +136,8 @@ export function makeService<
   const CONTRACTS extends IServiceContracts = {},
   const EXTENSIONS extends Readonly<Record<string, IServiceContractExtension>> =
     {},
-  const API extends IReleaseApi<NoInfer<MODELS>> = {},
+  const IMPORTS extends ISelectionModels = {},
+  const API extends IReleaseApi<NoInfer<MODELS & IMPORTS>> = {},
   const LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
 >(
   props: {
@@ -124,9 +147,10 @@ export function makeService<
     layer?: LAYER;
     version: VERSION;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    api?: IReleaseApiDefinition<MODELS, API>;
+    api?: IReleaseApiDefinition<MODELS & IMPORTS, API>;
     contracts?: CONTRACTS;
     models: MODELS & IAssertValidModels<NoInfer<MODELS>>;
+    imports?: IMPORTS & IAssertValidModels<NoInfer<IMPORTS>>;
     external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
@@ -151,7 +175,7 @@ export function makeService<
   >,
 ): IServiceRelease<
   NAME,
-  MODELS,
+  MODELS & IMPORTS,
   IGrantedContracts<
     | EXTERNAL
     | ACTORS[keyof ACTORS]['contracts']
@@ -184,6 +208,7 @@ export function upgradeService<
   const BRANCH extends IAnyServiceRelease = never,
   const REBUILD extends IAnyServiceRelease = never,
   const MODELS extends IPatch<IAnyModels> = {},
+  const IMPORTS extends IPatch<ISelectionModels> = {},
   const ACTORS extends IActorChanges<IAnyServiceRelease['actors'][string]> = {},
   const EXTERNAL extends IPatch<IServiceContracts> = {},
   const CONTRACTS extends IPatch<IServiceContracts> = {},
@@ -194,7 +219,10 @@ export function upgradeService<
     FROM,
     ACTORS
   >,
-  NEXT_MODELS extends IAnyModels = IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
+  NEXT_MODELS extends IAnyModels = IPatched<
+    IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
+    IMPORTS
+  >,
   NEXT_EXTERNAL extends IServiceContracts = IPatched<
     FROM['external'],
     EXTERNAL
@@ -220,6 +248,7 @@ export function upgradeService<
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
+    imports?: IMPORTS & IExistingRemovals<FROM['models'], IMPORTS>;
     actors?: ACTORS & IExistingRemovals<FROM['actors'], ACTORS>;
     external?: EXTERNAL &
       IExistingRemovals<FROM['external'], EXTERNAL> &
@@ -262,15 +291,40 @@ export function upgradeService<
   NEXT_EXTENSIONS
 >;
 export function upgradeService(
-  props: IPredecessor<IAnyServiceRelease>,
+  props: IPredecessor<IAnyServiceRelease> & { imports?: unknown },
 ): unknown {
   const from = Schema.decodeUnknownSync(ServiceReleaseSchema)(
     predecessor(props),
   );
-  const { branchFrom, rebuildFrom, ...changes } = props;
-  const inherited = upgradeRelease(from, changes, ServiceActorReleaseSchema);
+  const { branchFrom, rebuildFrom, imports: patch, ...changes } = props;
+  const declaration = declarations.get(from);
+  const imports = patchRecord(
+    declaration?.imports ?? {},
+    Schema.decodeUnknownSync(
+      Schema.Record(Schema.String, Schema.NullOr(CanonicalModelSchema)),
+    )(patch ?? {}),
+  );
+  const inherited = upgradeRelease(
+    declaration
+      ? {
+          ...from,
+          ...declaration,
+          contracts: omit(
+            from.contracts,
+            Object.keys(declaration.imports).map(selectionCommandName),
+          ),
+        }
+      : from,
+    changes,
+    ServiceActorReleaseSchema,
+  );
+  // upgradeRelease includes models inferred from Actor query databases.
+  mapValues(imports, (model, name) => {
+    if (inherited.models[name] === model) delete inherited.models[name];
+  });
   return constructService(from.definition, {
     ...inherited,
+    imports,
     ...(branchFrom === undefined ? { rebuildFrom } : { branchFrom }),
   });
 }
@@ -300,19 +354,42 @@ function constructService(
     layer,
     branchFrom,
     rebuildFrom,
-    models,
+    models: declaredModels,
+    imports = {},
     external = {},
     extensions = {},
-    actors = {},
+    actors: declaredActors = {},
     contracts: declaredContracts = {},
   } = decodedProps;
   const { name } = definition;
-  assertValidModels({ models, context: `Service ${name}@${version}` });
-  const contracts = assembleOwnerContracts({
-    actors,
-    declaredContracts,
-    external,
+  const authored = {
+    actors: declaredActors,
+    models: declaredModels,
+    imports,
+  };
+  const previous = branchFrom ?? rebuildFrom;
+  const original = previous && declarations.get(previous);
+  const { models, actors, contracts } = bindSelectionImports({
+    ...authored,
+    contracts: assembleOwnerContracts({
+      actors: declaredActors,
+      declaredContracts,
+      external,
+    }),
+    version,
+    extensions,
+    previous,
+    inheritedSystem:
+      original &&
+      original.actors.system === declaredActors.system &&
+      Object.keys(original.imports).length === Object.keys(imports).length &&
+      Object.values(imports).every(
+        model => original.imports[model.modelName] === model,
+      )
+        ? previous?.actors.system
+        : undefined,
   });
+  assertValidModels({ models, context: `Service ${name}@${version}` });
   validateContractExtensions(extensions, contracts, models);
   const externalGrants: IServiceContracts = Object.assign(
     Object.create(null),
@@ -334,5 +411,7 @@ function constructService(
     external: externalGrants,
   };
   validateReleaseContinuations(fields, declaredContracts);
-  return Object.assign(new ServiceRelease(), fields);
+  const release = Object.assign(new ServiceRelease(), fields);
+  if (Object.keys(imports).length) declarations.set(release, authored);
+  return release;
 }

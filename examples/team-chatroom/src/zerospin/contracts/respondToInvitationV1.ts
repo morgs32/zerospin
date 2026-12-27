@@ -3,15 +3,12 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 
 import { memberIdentity } from '../memberIdentity.ts';
-import { addressV1 } from '../models/addressV1.ts';
-import {
-  directoryInvitation,
-  directoryInvitationV1,
-} from '../models/directoryInvitationV1.ts';
+import { addressId, addressV1 } from '../models/addressV1.ts';
 import {
   invitationAction,
   invitationActionV1,
 } from '../models/invitationActionV1.ts';
+import { teamInvitations } from '../models/teamInvitations.ts';
 
 import { applyAction } from './applyAction.ts';
 import {
@@ -25,7 +22,8 @@ export const respondToInvitationV1 = sdk.makeContract({
   version: 1,
   payload: {
     userId: memberIdentity.userId,
-    directoryId: sdk.modelId({ model: directoryInvitation }),
+    teamId: invitationActionV1.attributes.teamId,
+    invitationId: invitationActionV1.attributes.invitationId,
     actionId: sdk.modelId({ model: invitationAction }),
     action: invitationActionV1.attributes.action,
   },
@@ -37,13 +35,13 @@ export const respondToInvitationV1 = sdk.makeContract({
   },
   models: {
     ...emailCheckModels,
-    address: { model: addressV1, fields: ['userId', 'email'] },
-    directoryInvitation: {
-      model: directoryInvitationV1,
+    address: { model: addressV1, fields: ['userId'] },
+    teamInvitation: {
+      model: teamInvitations,
       fields: [
-        'teamId',
-        'invitationId',
-        'addressId',
+        'aggregateId',
+        'resourceId',
+        'targetEmail',
         'targetUserId',
         'status',
         'expiresAt',
@@ -65,10 +63,7 @@ export const respondToInvitationV1 = sdk.makeContract({
     failures,
     payload,
   }) {
-    const { directoryId, userId, action, actionId } = payload;
-    const offer = yield* db.findFirst(directoryInvitationV1, {
-      where: { id: { eq: directoryId } },
-    });
+    const { teamId, invitationId, userId, action, actionId } = payload;
     const existing = yield* db.findFirst(invitationActionV1, {
       where: { id: { eq: actionId } },
     });
@@ -76,8 +71,8 @@ export const respondToInvitationV1 = sdk.makeContract({
       if (
         existing.userId === userId &&
         existing.action === action &&
-        existing.teamId === offer?.teamId &&
-        existing.invitationId === offer.invitationId
+        existing.teamId === teamId &&
+        existing.invitationId === invitationId
       ) {
         return;
       }
@@ -85,10 +80,16 @@ export const respondToInvitationV1 = sdk.makeContract({
         message: 'This response ID has already been used.',
       });
     }
+    const offer = yield* db.findFirst(teamInvitations, {
+      where: { aggregateId: { eq: teamId }, resourceId: { eq: invitationId } },
+    });
     const now = yield* Clock.currentTimeMillis;
-    const address = offer?.addressId
+    const address = offer?.targetEmail
       ? yield* db.findFirst(addressV1, {
-          where: { id: { eq: offer.addressId }, userId: { eq: userId } },
+          where: {
+            id: { eq: addressId(offer.targetEmail) },
+            userId: { eq: userId },
+          },
         })
       : null;
     if (
@@ -101,7 +102,6 @@ export const respondToInvitationV1 = sdk.makeContract({
         message: 'This invitation is no longer available to you.',
       });
     }
-    const { teamId, invitationId } = offer;
     // Record the recipient from the selected offer before asking Clerk. A later
     // address change must not redirect this response to a different invitation.
     yield* operations.record({
@@ -111,7 +111,7 @@ export const respondToInvitationV1 = sdk.makeContract({
         teamId,
         invitationId,
         action,
-        targetEmail: address?.email ?? null,
+        targetEmail: offer.targetEmail,
         status: address ? 'verifying' : 'pending',
       },
     });

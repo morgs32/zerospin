@@ -9,7 +9,6 @@ import {
   teamInvitationV1,
 } from '../models/teamInvitationV1.ts';
 
-import { publishInvitation } from './publishInvitation.ts';
 import { adminRequired, requireTeamAdmin } from './requireTeamAdmin.ts';
 
 export const revokeInvitationV1 = sdk.makeContract({
@@ -24,7 +23,7 @@ export const revokeInvitationV1 = sdk.makeContract({
     teamAdmin: { model: teamAdminV1, fields: [] },
     teamInvitation: {
       model: teamInvitationV1,
-      fields: ['targetEmail', 'targetUserId', 'role', 'expiresAt', 'status'],
+      fields: ['status'],
     },
   },
   failures: {
@@ -34,10 +33,9 @@ export const revokeInvitationV1 = sdk.makeContract({
   guard: requireTeamAdmin,
   operations: {
     revoke: teamInvitationV1.operations.update,
-    publishInvitation,
   },
   program: Effect.fn('revokeInvitation')(function* (input) {
-    const { aggregateId, db, payload, failures, operations } = input;
+    const { db, payload, failures, operations } = input;
     const { invitationId } = payload;
     const invitation = yield* db.findFirst(teamInvitationV1, {
       where: { id: { eq: invitationId } },
@@ -51,19 +49,6 @@ export const revokeInvitationV1 = sdk.makeContract({
     yield* operations.revoke({
       resourceId: invitationId,
       attributes: { status: 'revoked' },
-    });
-    const { targetEmail, targetUserId, role, expiresAt } = invitation;
-    yield* operations.publishInvitation({
-      payload: {
-        teamId: aggregateId,
-        invitationId,
-        targetEmail,
-        targetUserId,
-        role,
-        expiresAt,
-        status: 'revoked',
-        respondedByUserId: null,
-      },
     });
   }),
 });

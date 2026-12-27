@@ -29,12 +29,14 @@ export function validateDeclarationMetadata(system: ISystem): void {
   ): void => {
     if (actors.has(actor)) return;
     actors.add(actor);
+    const exposedModels =
+      actor.session?.exposedModels ?? actor.publishTo?.exposedModels ?? {};
     validateActorModels({
       actorName: actor.name,
-      exposedModels: actor.session?.exposedModels ?? {},
+      exposedModels,
       canonicalModels: actor.db.models,
     });
-    mapValues(actor.session?.exposedModels ?? {}, (_model, name) => {
+    mapValues(exposedModels, (_model, name) => {
       if (!Object.hasOwn(actor.selections, name)) {
         throw new Error(`Actor ${actor.name} requires selection ${name}`);
       }

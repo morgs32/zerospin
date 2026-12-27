@@ -1,6 +1,6 @@
 import { encodedShapeSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapValues } from 'es-toolkit';
+import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
@@ -16,6 +16,7 @@ import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.t
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 import { AuthoredNameSchema } from './AuthoredNameSchema.ts';
+import { checkSelectionImports } from './checkSelectionImports.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
 const jsonSchema = Schema.Unknown.check(
@@ -48,6 +49,15 @@ export const ActorSpecSchema = Schema.Struct({
       identity: encodedShapeSchema.check(Schema.isMinProperties(1)),
       credentialsJsonSchema: jsonSchema,
       claimsJsonSchema: jsonSchema,
+    }),
+  ),
+  publishTo: Schema.optionalKey(
+    Schema.Struct({
+      serviceName: AuthoredNameSchema,
+      serviceVersion: VersionSchema,
+      exposedModels: Schema.Record(Schema.String, ModelSpecSchema).check(
+        Schema.isMinProperties(1),
+      ),
     }),
   ),
   session: Schema.optionalKey(
@@ -132,6 +142,14 @@ function validProjection(
     resourceFields.every(field =>
       Object.hasOwn(projection.propertiesShape, field),
     ) &&
+    isEqual(
+      Object.keys(projection.attributesShape).sort(),
+      projection.attributes.toSorted(),
+    ) &&
+    isEqual(projection.propertiesShape, {
+      ...pick(projection.propertiesShape, resourceFields),
+      ...projection.attributesShape,
+    }) &&
     projection.attributes.every(field =>
       canonical.attributes.includes(field),
     ) &&
@@ -194,6 +212,19 @@ export function checkActorSpec(
   });
   const all = { ...actor.contracts, ...actor.deprecated.contracts };
   if (
+    actor.publishTo &&
+    (!addressFields.includes('aggregateId') ||
+      actor.name === 'system' ||
+      actor.authentication ||
+      actor.session ||
+      actor.authorize ||
+      actor.identityBindings ||
+      Object.keys(all).length ||
+      actor.guards.length)
+  ) {
+    return 'Publication requires a read-only Aggregate Actor';
+  }
+  if (
     Object.keys(actor.contracts).some(name =>
       Object.hasOwn(actor.deprecated.contracts, name),
     ) ||
@@ -251,13 +282,15 @@ export function checkActorSpec(
       }
     }
   }
+  const exposedModels =
+    actor.session?.exposedModels ?? actor.publishTo?.exposedModels ?? {};
   for (const name of Object.keys(actor.models)) {
     const version = actor.models[name];
     const model = version === undefined ? undefined : models[name]?.[version];
     if (!model || model.modelName !== name || model.version !== version) {
       return 'Actor model is unavailable';
     }
-    const exposed = actor.session?.exposedModels[name];
+    const exposed = exposedModels[name];
     if (exposed && !validProjection(exposed, model)) {
       return 'Actor projection must retain its canonical model facts';
     }
@@ -275,12 +308,13 @@ export function checkActorSpec(
         actor.selections[name]?.modelName !== name ||
         !Object.hasOwn(actor.models, name),
     ) ||
-    Object.keys(actor.session?.exposedModels ?? {}).some(
+    Object.keys(exposedModels).some(
       name => !Object.hasOwn(actor.selections, name),
     )
   ) {
     return 'Invalid Actor selection';
   }
+  if (actor.publishTo) return true;
   if (actor.name === 'system') {
     return actor.authentication ||
       actor.session ||
@@ -405,7 +439,13 @@ export const ReleaseSpecSchema = Schema.Union([
       );
       if (valid !== true) return valid;
     }
-    return true;
+    return 'service' in spec
+      ? checkSelectionImports(
+          spec.service,
+          Object.values(spec.actors),
+          spec.contracts,
+        )
+      : true;
   }),
   Schema.makeFilter(spec =>
     checkExtensionSources(

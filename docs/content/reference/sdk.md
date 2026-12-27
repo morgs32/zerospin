@@ -46,10 +46,10 @@ Call each factory directly with one named object. Pass the stable definition to 
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `defineAggregate` / `defineService`           | `{ name }`                                                                                                                         | Stable owner definition; invalid declaration input throws                                                                                             |
 | `makeAggregate`                               | `{ definition, version, models?, actors, contracts?, external?, layer? }`                                                          | Exact Aggregate release with declared contracts and invocation grants                                                                                 |
-| `makeService`                                 | `{ definition, version, models, actors?, contracts?, external?, layer? }`                                                          | Exact service release owning its models and explicit invocation grants                                                                                |
+| `makeService`                                 | `{ definition, version, models, imports?, actors?, contracts?, external?, layer? }`                                                | Service release with owned models, optional read-only imports and explicit invocation grants                                                          |
 | `defineAggregateActor` / `defineServiceActor` | `{ name }`                                                                                                                         | Stable actor definition                                                                                                                               |
 | `makeIdentity`                                | A record of required fields                                                                                                        | Share these pure fields between contracts, Actors and browser Session definitions.                                                                    |
-| `makeActor`                                   | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Use the definition for the chosen family. Every Actor except `system` requires authentication.                                                        |
+| `makeActor`                                   | `{ definition, version, db, selections, contracts?, deprecated?, authentication?, aggregateApis?, authorize?, guards?, session? }` | Authenticate the Actor unless it is `system` or [publishes to a Service](#aggregate-selection-imports).                                               |
 | `upgradeActor`                                | `{ from, version?, session?, contracts?, deprecated?, selections?, guards?, up?, down?, ... }`                                     | Patch maps by name. The default version is the previous version plus one.                                                                             |
 | `upgradeAggregate` / `upgradeService`         | `{ branchFrom, version, ... }` or `{ rebuildFrom, version, ... }`                                                                  | Inherit the predecessor's definition and patch the release. An Actor entry can supply the Actor directly or `{ actor, selections: db => ({ ... }) }`. |
 | `makeGuard`                                   | `{ models, payload: Schema, failures?, program }`                                                                                  | Reusable Effect check taking `{ db, payload }` that scopes its read capability to the declared models                                                 |
@@ -60,7 +60,7 @@ Register trusted commands on a separately versioned `actors.system` with its own
 
 On authenticated Actors, declare `authentication.identity`, `credentialsSchema`, optional `claimsSchema` and `authenticate`. The result contains `{ identity, claims, expiresAt? }`. Use the same pure identity shape in each Session, including read-only Sessions. Both Session factories derive the client schema from that shape and reject a caller-supplied `claimsSchema`. A protected payload field takes its value from the one identity field with the same reference.
 
-Omit `session` for direct-only grants. Otherwise declare `session.exposedModels` and optional `session.initialize`. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
+Omit `session` for direct-only grants. For a Session declare `session.exposedModels` and optional `session.initialize`. A Session can select zero or more active commands whose projected reads and exact mutations fit its selected models. Its lock identifies the owner, Actor, contracts, identity and protected bindings. Keep policies on the server.
 
 Both families use [`authorize`](/handbook/actors-and-authorization#check-ongoing-actor-access)
 with read-only `db`, verified `identity` and `claims`, and `aggregateApis`.
@@ -83,6 +83,20 @@ declarations with `external` into one execution inventory. Repeated references
 to one canonical object coalesce. A command name must resolve to one contract
 version in that release. External implementations belong only in
 `external`. Session definitions and locks contain the selected Actor capabilities.
+
+## Aggregate selection imports
+
+| Declaration                    | Inputs                                                                                    | Purpose                                                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `server.makeActor`             | `{ definition, version, db, selections, publishTo: { service, version, exposedModels } }` | Publish selected Aggregate rows to one Service release.                      |
+| `sdk.importAggregateSelection` | `{ aggregate, aggregateVersion, actorName, actorVersion, model }`                         | Declare a read-only model for a Service, its Actors, contracts and Sessions. |
+| `server.makeService`           | `imports: { [modelName]: importedModel }`                                                 | Register the imported models alongside the Service’s own `models`.           |
+
+Use the stable `defineService` and `defineAggregate` values for `service` and `aggregate`. Register the publishing Actor on the named Aggregate release. It must be a read-only Aggregate Actor other than `system`. Omit authentication, authorization, Aggregate API bindings, Session, guards and active or deprecated command grants. Declare whole-row selections over canonical models. Limit fields with `makeLimitedModel` in `publishTo.exposedModels`.
+
+Pin the source Actor by name and version and use the same exposed model for the import. The resulting declaration keeps the source model name. The Service's `models` property includes the import for queries. Service contracts can read the import but cannot create, update or delete its rows.
+
+Each imported row has a Service-local `id`. For a command addressed to the source, use `aggregateId` and `resourceId` (the original prefixed row ID). Both attribute names are reserved on the exposed model. See [Team Chatroom’s invitation inbox](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service).
 
 ## Agent command schedules
 

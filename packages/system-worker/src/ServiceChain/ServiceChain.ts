@@ -35,6 +35,7 @@ import { admitRecordedCommandFromServiceChain } from '../commandOperations/admit
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import {
   aggregateCommandProducer,
+  selectionProducer,
   serviceCommandProducer,
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
@@ -852,34 +853,20 @@ export class ServiceChain
       ...position,
     });
 
+  async admitAggregateSelection(props: {
+    source: typeof selectionProducer.schema.Type;
+    position: IRecordedPosition;
+    command: typeof RecordedServiceInputSchema.Type;
+  }) {
+    return this.#admitRecorded(selectionProducer, props);
+  }
+
   async admitFromAggregateChain(props: {
     source: typeof aggregateCommandProducer.schema.Type;
     position: IRecordedPosition;
     command: typeof RecordedServiceInputSchema.Type;
   }) {
-    return runWorkerPromise(
-      Effect.gen({ self: this }, function* () {
-        const { delivery, registered } = yield* prepareRecordedServiceDelivery({
-          chain: this,
-          producer: aggregateCommandProducer,
-          input: props,
-          validateFresh: this.#validateRecordedCommand,
-        });
-        return yield* admitRecordedServiceCommand(
-          this.db,
-          {
-            ...delivery,
-            key: this.key,
-            commitWithRecovery: this.repoAlarms.commitWithRecovery,
-          },
-          registered,
-        ).pipe(
-          Effect.provideService(ServiceVersionChains, {
-            getRepo: getServiceVersionChain,
-          }),
-        );
-      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
-    );
+    return this.#admitRecorded(aggregateCommandProducer, props);
   }
 
   async admitFromServiceChain(props: {
@@ -887,11 +874,25 @@ export class ServiceChain
     position: IRecordedPosition;
     command: typeof RecordedServiceInputSchema.Type;
   }) {
+    return this.#admitRecorded(serviceCommandProducer, props);
+  }
+
+  #admitRecorded<SOURCE extends { systemId: string }>(
+    producer: {
+      schema: Schema.Codec<SOURCE>;
+      address: (source: SOURCE) => string;
+    },
+    props: {
+      source: SOURCE;
+      position: IRecordedPosition;
+      command: typeof RecordedServiceInputSchema.Type;
+    },
+  ) {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const { delivery, registered } = yield* prepareRecordedServiceDelivery({
           chain: this,
-          producer: serviceCommandProducer,
+          producer,
           input: props,
           validateFresh: this.#validateRecordedCommand,
         });

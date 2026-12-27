@@ -4,9 +4,9 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
-import type { IDb } from '../../drizzle/types.ts';
 import { getByKeyOrThrow } from '../../utils/getByKeyOrThrow.ts';
 import { getGraph } from '../getGraph.ts';
+import type { ISelectionDb } from '../makeSelection.ts';
 import { ResourceEnvelopeJsonCodec } from '../ResourceEnvelopeJsonCodec.ts';
 import type { IAnyModels, IEncodedResourceShape } from '../types.ts';
 
@@ -19,7 +19,7 @@ export const readSelectedResources = Effect.fn('readSelectedResources')(
     selections,
     identity,
   }: Omit<Parameters<typeof getGraph>[0], 'identity' | 'db'> & {
-    db: IDb;
+    db: ISelectionDb;
     exposedModels: IAnyModels;
   } & {
     identity?: Parameters<typeof getGraph>[0]['identity'] | undefined;

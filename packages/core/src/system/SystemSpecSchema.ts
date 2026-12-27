@@ -15,11 +15,16 @@ import {
   makeAuthoredNameRegistry,
 } from '../declaration/AuthoredNameSchema.ts';
 import {
+  checkSelectionImports,
+  matchesPublishedModel,
+} from '../declaration/checkSelectionImports.ts';
+import {
   ActorSpecSchema,
   checkActorSpec,
   checkExtensionSources,
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
+import { selectionCommandName } from '../models/importAggregateSelection.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
@@ -390,6 +395,15 @@ function validateOwner(
       const systemVersion = binding?.actors.system;
       const { contractName, contractVersion } = operation;
       if (
+        binding &&
+        'imports' in binding &&
+        Object.keys(binding.imports ?? {}).some(
+          model => selectionCommandName(model) === contractName,
+        )
+      ) {
+        reject('Command operations cannot invoke a selection import');
+      }
+      if (
         systemVersion === undefined ||
         binding?.contracts[contractName] !== contractVersion ||
         destination?.actorVersions.system?.[systemVersion]?.contracts[
@@ -488,6 +502,7 @@ function validateOwner(
         validateContinuation(request.onFailure);
       }
     });
+    const actors: IActor[] = [];
     mapValues(release.actors, (actorVersion, actorName) => {
       const actor = owner.actorVersions[actorName]?.[actorVersion];
       if (actor === undefined) {
@@ -496,7 +511,10 @@ function validateOwner(
         );
         return;
       }
-      mapValues(actor.session?.exposedModels ?? {}, (model, modelName) => {
+      actors.push(actor);
+      const exposedModels =
+        actor.session?.exposedModels ?? actor.publishTo?.exposedModels ?? {};
+      mapValues(exposedModels, (model, modelName) => {
         if (release.models[modelName] !== model.version) {
           reject(
             `Actor ${ownerName}.${actorName} model must match its release binding`,
@@ -516,6 +534,14 @@ function validateOwner(
       );
       validateGrants(actor.contracts, 'Actor grant', false, actor);
     });
+    if ('imports' in release) {
+      const valid = checkSelectionImports(
+        release,
+        actors,
+        owner.contractVersions,
+      );
+      if (valid !== true) reject(valid);
+    }
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
       for (const operation of contract?.operations ?? []) {
@@ -546,12 +572,44 @@ function validateReferences(spec: typeof bodySchema.Type) {
     return 'SystemSpec metadata must contain only JSON values';
   }
   let failure: string | undefined;
+  const paired = new Map<typeof ServiceSpecSchema.Type, Set<string>>();
   mapValues(spec.aggregates, (owner, ownerName) => {
     failure ??= validateOwner(owner, ownerName, spec);
     const firstVersion = Math.min(
       ...Object.values(owner.releases).map(release => release.version),
     );
     mapValues(owner.releases, release => {
+      mapValues(release.actors, (version, actorName) => {
+        const publication =
+          owner.actorVersions[actorName]?.[version]?.publishTo;
+        if (!publication) return;
+        const service = Object.hasOwn(spec.services, publication.serviceName)
+          ? spec.services[publication.serviceName]
+          : undefined;
+        const destination = service?.releases[publication.serviceVersion];
+        if (!service || !destination) {
+          failure ??= 'Actor publication requires a registered Service release';
+          return;
+        }
+        const matched = paired.get(destination) ?? new Set<string>();
+        mapValues(publication.exposedModels, (model, name) => {
+          const source = destination.imports?.[name];
+          const imported = service.modelVersions[name]?.[model.version];
+          if (
+            source?.aggregateName !== ownerName ||
+            source.aggregateVersion !== release.version ||
+            source.actorName !== actorName ||
+            source.actorVersion !== version ||
+            destination.models[name] !== model.version ||
+            !imported ||
+            !matchesPublishedModel(model, imported)
+          ) {
+            failure ??= `Service import ${name} must match its exact Aggregate publication`;
+          }
+          matched.add(name);
+        });
+        paired.set(destination, matched);
+      });
       const predecessor = release.branchFrom ?? release.rebuildFrom;
       if (predecessor === undefined && release.version !== firstVersion) {
         failure ??= `Aggregate ${ownerName}@${release.version} must name a predecessor`;
@@ -579,6 +637,18 @@ function validateReferences(spec: typeof bodySchema.Type) {
       serviceVersions.length === 0 ? undefined : Math.min(...serviceVersions);
     mapValues(owner.releases, release => {
       const predecessor = release.branchFrom ?? release.rebuildFrom;
+      const previous =
+        predecessor === undefined ? undefined : owner.releases[predecessor];
+      mapValues(release.imports ?? {}, (source, name) => {
+        if (paired.get(release)?.has(name)) return;
+        if (
+          !previous ||
+          previous.models[name] !== release.models[name] ||
+          !isEqual(previous.imports?.[name], source)
+        ) {
+          failure ??= `Service import ${name} requires a matching Aggregate publication`;
+        }
+      });
       if (
         predecessor === undefined &&
         release.version !== firstServiceVersion

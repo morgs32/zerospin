@@ -8,9 +8,9 @@ import * as TestClock from 'effect/testing/TestClock';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the example’s own releases and substitute its Clerk provider. */
 import { VerifiedEmailProvider } from '../src/zerospin/contracts/readVerifiedEmailsV1.ts';
-import { directoryInvitationV1 } from '../src/zerospin/models/directoryInvitationV1.ts';
 import { invitationActionV1 } from '../src/zerospin/models/invitationActionV1.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
+import { teamInvitations } from '../src/zerospin/models/teamInvitations.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
@@ -85,7 +85,11 @@ const members = {
   ...team,
   query: teamDb.findMany(membershipV1, { where: { userId: { eq: 'bob' } } }),
 };
-const offers = { ...users, query: usersDb.findMany(directoryInvitationV1) };
+const addresses = {
+  ...users,
+  query: usersDb.findMany(usersV1.models.address),
+};
+const offers = { ...users, query: usersDb.findMany(teamInvitations) };
 const direct = {
   ...invite,
   payload: { ...offer, targetEmail: null, targetUserId: 'bob' },
@@ -96,7 +100,9 @@ const decision = {
   action: 'accept',
   userId: 'bob',
   actionId: 'iva_join',
+  invitationId: offer.invitationId,
 } as const;
+const accept = { ...decision, teamId: 'red' } as const;
 
 const setup = Effect.gen(function* () {
   const emails: string[] = [];
@@ -132,10 +138,14 @@ it.effect(
       const [row] = yield* systemApi.executeServiceQuery(offers);
       assert.isDefined(row);
       expect(row).toMatchObject({
-        teamId: 'red',
-        invitationId: 'inv_offer',
+        aggregateId: 'red',
+        resourceId: 'inv_offer',
+        targetEmail: 'bob@example.org',
         status: 'pending',
       });
+      expect(row).not.toHaveProperty('requestedByUserId');
+      expect(row).not.toHaveProperty('responseActionId');
+      expect(yield* systemApi.executeServiceQuery(addresses)).toEqual([]);
       emails.push('BOB@example.org');
       yield* push(refresh);
       yield* flush();
@@ -143,7 +153,7 @@ it.effect(
         ...responses,
         id: 'cmd_accept',
         pushIndex: 2,
-        payload: { ...decision, directoryId: row.id },
+        payload: accept,
       });
       expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
       expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
@@ -167,7 +177,7 @@ it.effect(
         ...responses,
         id: 'cmd_again',
         pushIndex: 4,
-        payload: { ...decision, directoryId: row.id },
+        payload: accept,
       });
       expect(yield* systemApi.executeServiceQuery(actions)).toHaveLength(1);
     }),
@@ -200,11 +210,8 @@ it.effect(
       const { push, flush, systemApi, emails } = yield* setup;
       yield* push(invite);
       yield* flush();
-      const [row] = yield* systemApi.executeServiceQuery(offers);
-      assert.isDefined(row);
-      const payload = { ...decision, directoryId: row.id };
       const hidden = yield* Effect.exit(
-        push({ ...responses, id: 'cmd_early', pushIndex: 1, payload }),
+        push({ ...responses, id: 'cmd_early', pushIndex: 1, payload: accept }),
       );
       expect(Exit.findErrorOption(hidden)).toMatchObject({
         value: { code: 'invitation-unavailable' },
@@ -213,7 +220,12 @@ it.effect(
       emails.push('bob@example.org');
       yield* push({ ...refresh, pushIndex: 2 });
       yield* flush();
-      yield* push({ ...responses, id: 'cmd_accept', pushIndex: 3, payload });
+      yield* push({
+        ...responses,
+        id: 'cmd_accept',
+        pushIndex: 3,
+        payload: accept,
+      });
       // Clerk loses the address between the account selection and the fresh response check.
       emails.length = 0;
       yield* flush();
@@ -225,7 +237,7 @@ it.effect(
           ...responses,
           id: 'cmd_retry',
           pushIndex: 4,
-          payload: { ...payload, actionId: 'iva_again' },
+          payload: { ...accept, actionId: 'iva_again' },
         }),
       );
       expect(Exit.findErrorOption(retry)).toMatchObject({
@@ -245,13 +257,11 @@ it.effect.each(['revoked', 'expired'] as const)(
       const { push, flush, systemApi } = yield* setup;
       yield* push(direct);
       yield* flush();
-      const [row] = yield* systemApi.executeServiceQuery(offers);
-      assert.isDefined(row);
       yield* push({
         ...responses,
         id: 'cmd_accept',
         pushIndex: 1,
-        payload: { ...decision, directoryId: row.id },
+        payload: accept,
       });
       expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
         { status: 'pending' },
@@ -275,6 +285,33 @@ it.effect.each(['revoked', 'expired'] as const)(
       expect(yield* systemApi.executeServiceQuery(actions)).toMatchObject([
         { status: 'refused' },
       ]);
+      expect(yield* systemApi.executeServiceQuery(offers)).toMatchObject([
+        { status: reason === 'revoked' ? 'revoked' : 'pending' },
+      ]);
+    }),
+);
+
+it.effect(
+  'rejects another account responding with the Team and invitation IDs',
+  () =>
+    Effect.gen(function* () {
+      const { push, flush, systemApi } = yield* setup;
+      yield* push(direct);
+      yield* flush();
+      const denied = yield* Effect.exit(
+        push({
+          ...responses,
+          id: 'cmd_wrong_account',
+          pushIndex: 1,
+          claims: { identity: { userId: 'sam' }, claims: {} },
+          nodeId: 'node_sam',
+          payload: { ...accept, userId: 'sam' },
+        }),
+      );
+      expect(Exit.findErrorOption(denied)).toMatchObject({
+        value: { code: 'invitation-unavailable' },
+      });
+      expect(yield* systemApi.executeServiceQuery(actions)).toEqual([]);
     }),
 );
 
@@ -285,13 +322,11 @@ it.effect(
       const { push, flush, systemApi } = yield* setup;
       yield* push(direct);
       yield* flush();
-      const [row] = yield* systemApi.executeServiceQuery(offers);
-      assert.isDefined(row);
       yield* push({
         ...responses,
         id: 'cmd_decline',
         pushIndex: 1,
-        payload: { ...decision, directoryId: row.id, action: 'decline' },
+        payload: { ...accept, action: 'decline' },
       });
       yield* flush();
       expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
@@ -333,13 +368,13 @@ it.effect('keeps equal invitation IDs from different Teams separate', () =>
     yield* flush();
     const rows = yield* systemApi.executeServiceQuery(offers);
     expect(rows).toHaveLength(2);
-    const blue = rows.find(row => row.teamId === 'blue');
-    assert.isDefined(blue);
+    expect(new Set(rows.map(row => row.id)).size).toBe(2);
+    expect(rows.map(row => row.resourceId)).toEqual(['inv_offer', 'inv_offer']);
     yield* push({
       ...responses,
       id: 'cmd_join_blue',
       pushIndex: 1,
-      payload: { ...decision, directoryId: blue.id },
+      payload: { ...decision, teamId: 'blue' },
     });
     yield* flush();
     expect(yield* systemApi.executeAggregateQuery(members)).toEqual([]);
@@ -359,8 +394,8 @@ it.effect('keeps equal invitation IDs from different Teams separate', () =>
     expect(yield* systemApi.executeAggregateQuery(admins)).toHaveLength(1);
     expect(yield* systemApi.executeServiceQuery(offers)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ teamId: 'red', status: 'pending' }),
-        expect.objectContaining({ teamId: 'blue', status: 'accepted' }),
+        expect.objectContaining({ aggregateId: 'red', status: 'pending' }),
+        expect.objectContaining({ aggregateId: 'blue', status: 'accepted' }),
       ]),
     );
   }),
@@ -385,10 +420,6 @@ it.effect(
         payload: { userId: 'sam' },
       });
       yield* flush();
-      const addresses = {
-        ...users,
-        query: usersDb.findMany(usersV1.models.address),
-      };
       expect(yield* systemApi.executeServiceQuery(addresses)).toMatchObject([
         { email: 'bob@example.org', userId: 'bob', observedAt: 200 },
       ]);
@@ -402,13 +433,11 @@ it.effect(
       const { push, flush, systemApi } = yield* setup;
       yield* push({ ...direct, payload: { ...direct.payload, role: 'admin' } });
       yield* flush();
-      const [row] = yield* systemApi.executeServiceQuery(offers);
-      assert.isDefined(row);
       yield* push({
         ...responses,
         id: 'cmd_join',
         pushIndex: 1,
-        payload: { ...decision, directoryId: row.id },
+        payload: accept,
       });
       yield* flush();
       expect(yield* systemApi.executeAggregateQuery(members)).toHaveLength(1);
@@ -425,7 +454,6 @@ it.effect(
         commandName: 'applyInvitationAction',
         payload: {
           ...decision,
-          invitationId: row.invitationId,
           verifiedEmail: null,
           observedAt: 0,
         },

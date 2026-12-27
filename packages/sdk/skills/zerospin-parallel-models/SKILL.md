@@ -64,7 +64,17 @@ their recorded model operations. External observations become model data only
 through a recorded command continuation; running a provider request is not a
 model write.
 
-For cross-owner facts, an ordinary program or recorded continuation may record
+For a Service index of Aggregate rows, declare an Aggregate Actor with
+`publishTo: { service, version, exposedModels }`. Pin the Aggregate release, Actor
+and limited model with `sdk.importAggregateSelection` in the Service's `imports`.
+Only the publishing release computes this selection. Its first evaluation,
+including replay of another release's commands, records selection changes.
+Enrollment publishes one snapshot at the branch or rebuild checkpoint.
+Reconstructing saved evaluations publishes nothing. The Service materializes
+the frozen changes through its own admitted history. Keep business decisions
+such as accepting an invitation in explicit contracts.
+
+For cross-owner actions, an ordinary program or recorded continuation may record
 `makeCommandOperation({ destination: { service: ownerDefinition, version }, contract })`
 from `@zerospin/sdk` in its named operations. Aggregate destinations use
 `{ aggregate: ownerDefinition, version }` and require `aggregateId` when recording.
@@ -73,8 +83,8 @@ in that destination release of the same System. The
 destination executes its own ordinary command to materialize its models. Original
 source execution freezes the ID-less destination command input. Its receiving Chain assigns the ID on first admission. Browser staging,
 optimistic rebasing and materialization validate descriptions without producing
-outbound work or allocating destination command IDs; source replay only
-materializes source models and never allocates or dispatches destination commands.
+authored outbound work or allocating destination command IDs. Source replay
+never dispatches authored command operations.
 Destination releases replay their own admitted command history. Changing a
 historical derivation does not regenerate downstream commands: changed downstream
 facts require an explicit new source command. An optional command continuation

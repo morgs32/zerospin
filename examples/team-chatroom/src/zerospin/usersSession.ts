@@ -4,9 +4,9 @@ import { refreshInvitationsV1 } from './contracts/refreshInvitationsV1.ts';
 import { respondToInvitationV1 } from './contracts/respondToInvitationV1.ts';
 import { memberIdentity } from './memberIdentity.ts';
 import { addressV1 } from './models/addressV1.ts';
-import { directoryInvitationV1 } from './models/directoryInvitationV1.ts';
 import { emailCheckV1 } from './models/emailCheckV1.ts';
 import { invitationActionV1 } from './models/invitationActionV1.ts';
+import { teamInvitations } from './models/teamInvitations.ts';
 
 export const usersSession = makeServiceSessionDefinition({
   identity: memberIdentity,
@@ -18,7 +18,7 @@ export const usersSession = makeServiceSessionDefinition({
   sessionName: 'users',
   models: {
     address: addressV1,
-    directoryInvitation: directoryInvitationV1,
+    teamInvitation: teamInvitations,
     emailCheck: emailCheckV1,
     invitationAction: invitationActionV1,
   },

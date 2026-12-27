@@ -26,6 +26,7 @@ import {
   isProjectionDescription,
   QueryDbSchema,
 } from '../models/make/makeQueryDbVersion.ts';
+import { isServiceDefinition } from '../service/defineService.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 class ActorRelease {
@@ -60,8 +61,12 @@ const FunctionSchema = Schema.declare(
   (value: unknown): value is (...args: never[]) => unknown =>
     typeof value === 'function',
 );
+const ExposedModelsSchema = Schema.Record(
+  Schema.String,
+  Schema.declare(isModel),
+);
 const SessionSchema = Schema.Struct({
-  exposedModels: Schema.Record(Schema.String, Schema.declare(isModel)),
+  exposedModels: ExposedModelsSchema,
   initialize: Schema.optionalKey(FunctionSchema),
 });
 const ActorFields = {
@@ -81,6 +86,13 @@ const ActorFields = {
 };
 const AggregateProps = Schema.Struct({
   ...ActorFields,
+  publishTo: Schema.optionalKey(
+    Schema.Struct({
+      service: Schema.declare(isServiceDefinition),
+      version: VersionSchema,
+      exposedModels: ExposedModelsSchema.check(Schema.isMinProperties(1)),
+    }),
+  ),
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isAggregateContract)),
   ),
@@ -207,6 +219,21 @@ function captureActor(props: {
     guards,
     capturedSelections,
   });
+  if ('publishTo' in decoded) {
+    if (
+      name === 'system' ||
+      authentication ||
+      session ||
+      authorize ||
+      decoded.aggregateApis ||
+      Object.keys(contracts).length ||
+      Object.keys(deprecated.contracts).length ||
+      Object.keys(guards).length
+    ) {
+      throw new Error('Publication requires a read-only Aggregate Actor');
+    }
+    return captured;
+  }
   if (name === 'system') {
     if (authentication || session || authorize || decoded.aggregateApis) {
       throw new Error(

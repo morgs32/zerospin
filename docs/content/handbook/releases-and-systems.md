@@ -64,12 +64,16 @@ zerospin.config.ts
 src/zerospin/
   system.ts
   teamV1.ts
+  teamV2.ts
   userV1.ts
+  usersV1.ts
 ```
 
 In `system.ts`, import the release values and export
-`const system = makeSystem({ ... })`. Team Chatroom registers `teamV1` as version 1
-of the Team Aggregate and `userV1` as version 1 of the User Aggregate.
+`const system = makeSystem({ ... })`. Team Chatroom registers Team Aggregate
+versions 1 and 2, User Aggregate version 1 and Users Service version 1.
+The [invitation selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service)
+connects Team version 2 to Users version 1.
 
 In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`
 alongside the deployment's `systemId` and Wrangler bindings. Import each

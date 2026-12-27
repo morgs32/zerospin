@@ -6,7 +6,7 @@ order: 5
 
 ## An actor is a capability
 
-A versioned Actor grants commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Reserve `actors.system` for trusted commands. It has its own version, selections, contracts and guards. It never authenticates or opens a Session.
+A versioned Actor selects data and can grant commands on one Aggregate or Service release. Register the Actor in the release’s `actors` map. Reserve `actors.system` for trusted commands. It has its own version, selections, contracts and guards. It never authenticates or opens a Session.
 
 For an authenticated Actor, share a pure identity declaration with the Session and the command payload.
 
@@ -20,7 +20,9 @@ export const moderatorIdentity = makeIdentity({
 
 Using `chatIdentity.userId` for the contract’s `senderUserId` binds that payload key to the verified user on both Actors. Two independently created text fields cannot establish this binding. Each protected field needs exactly one source, even after an upgrade.
 
-Keep canonical models in `db`. Omit `session` for a direct-only Actor. Otherwise choose public models in `session.exposedModels`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
+Keep canonical models in `db`. Omit `session` for a direct-only Actor. For a browser Session, choose public models in `session.exposedModels`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
+
+An Aggregate Actor can [publish selected rows to a Service](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service) with `publishTo`. That Actor has no user identity, Session or command grants. Its selections choose rows for the receiving Service, and `publishTo.exposedModels` limits the fields. A separate authenticated Service Actor decides which rows and fields a signed-in user can see.
 
 ## Authenticate credentials on the server
 

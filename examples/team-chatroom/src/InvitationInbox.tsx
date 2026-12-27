@@ -9,9 +9,9 @@ import {
 } from '@zerospin/react';
 
 import { InvitationRow } from './InvitationRow.tsx';
-import { directoryInvitationV1 } from './zerospin/models/directoryInvitationV1.ts';
 import { emailCheckV1 } from './zerospin/models/emailCheckV1.ts';
 import { invitationActionV1 } from './zerospin/models/invitationActionV1.ts';
+import { teamInvitations } from './zerospin/models/teamInvitations.ts';
 import { usersSession } from './zerospin/usersSession.ts';
 
 const responseLabel = {
@@ -37,7 +37,7 @@ export function InvitationInbox(props: {
   const { data: invitations } = useLiveQuery({
     session,
     query: db =>
-      db.findMany(directoryInvitationV1, { orderBy: { createdAt: 'desc' } }),
+      db.findMany(teamInvitations, { orderBy: { createdAt: 'desc' } }),
   });
   const { data: actions } = useLiveQuery({
     session,
@@ -72,8 +72,8 @@ export function InvitationInbox(props: {
     action,
     invitation: invitations.find(
       offer =>
-        offer.teamId === action.teamId &&
-        offer.invitationId === action.invitationId,
+        offer.aggregateId === action.teamId &&
+        offer.resourceId === action.invitationId,
     ),
   }));
   const offers = invitations.filter(
@@ -110,21 +110,22 @@ export function InvitationInbox(props: {
           <InvitationRow
             key={invitation.id}
             invitation={invitation}
-            title={'Team ' + invitation.teamId}
+            title={'Team ' + invitation.aggregateId}
           >
             <div className="responses">
               {(['accept', 'decline'] as const).map(action => (
                 <Button
                   key={action}
                   className={action === 'decline' ? 'secondary' : ''}
-                  disabled={checking && invitation.addressId !== null}
+                  disabled={checking && invitation.targetEmail !== null}
                   onClick={() => {
                     clearError();
                     stageServiceSessionCommand({
                       session,
                       contractName: 'respondToInvitation',
                       payload: {
-                        directoryId: invitation.id,
+                        teamId: invitation.aggregateId,
+                        invitationId: invitation.resourceId,
                         actionId: makeServiceSessionModelId({
                           session,
                           model: invitationActionV1,

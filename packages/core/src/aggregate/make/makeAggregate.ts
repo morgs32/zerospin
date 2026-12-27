@@ -52,6 +52,7 @@ import {
 } from '../../execution/ownerReleaseLayer.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
+import { getAggregateSelectionImport } from '../../models/importAggregateSelection.ts';
 import { isModel } from '../../models/make/makeModel.ts';
 import type {
   IAnyModels,
@@ -324,6 +325,11 @@ function constructAggregate(
     extensions = {},
   } = decodedRelease;
   const models = { ...decodedRelease.models };
+  mapValues(models, model => {
+    if (getAggregateSelectionImport(model)) {
+      throw new Error('An Aggregate cannot own a Service selection import');
+    }
+  });
   assertValidModels({ models, context: `Aggregate ${name}@${version}` });
   const contracts = assembleOwnerContracts({
     actors,

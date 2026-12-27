@@ -1,6 +1,7 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayRpc';
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import { makeSystemApi } from '@zerospin/sdk/server';
@@ -18,9 +19,13 @@ import {
 } from '../../../../examples/team-chatroom/src/server/attachments.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
+import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { InstanceRouter } from '../../src/InstanceRouter.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
+import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
+import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
+import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
 import { system } from './system.ts';
@@ -172,6 +177,143 @@ it('rejects credentials mixed into trusted facts before sending', async () => {
   });
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it('retries a lost publication acknowledgement and exposes only the recipient’s offer', async () => {
+  const teamId = 'directory';
+  const team = instance.getAggregateApi(teamV2, teamId);
+  const owner = team.actors.system();
+  const userId = 'user_alice';
+  expect(
+    (await Effect.runPromise(owner.addTeamMember({ userId }))).result._tag,
+  ).toBe('Success');
+  expect(
+    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
+      .result._tag,
+  ).toBe('Success');
+  const admin = team.actors.admin(aliceFacts);
+  const admit = ServiceChain.prototype.admitAggregateSelection;
+  const destinations: number[] = [];
+  const delivery = vi
+    .spyOn(ServiceChain.prototype, 'admitAggregateSelection')
+    .mockImplementation(async function (this: ServiceChain, props) {
+      const reply = await admit.call(this, props);
+      if (
+        reply.result._tag === 'Success' &&
+        props.source.aggregateId === teamId
+      ) {
+        destinations.push(reply.result.success.destinationIndex);
+        if (destinations.length === 1) {
+          throw new Error('Lost selection acknowledgement');
+        }
+      }
+      return reply;
+    });
+  const invitationId = 'inv_directory';
+  const offered = await Effect.runPromise(
+    admin.inviteMember({
+      invitationId,
+      targetUserId: 'user_bob',
+      targetEmail: null,
+      role: 'member',
+    }),
+  );
+  expect(offered.result._tag).toBe('Success');
+  await expect.poll(() => destinations.length, { timeout: 12_000 }).toBe(2);
+  expect(destinations[1]).toBe(destinations[0]);
+  const [first] = delivery.mock.calls[0]!;
+  const users = system.services.users.releases[1];
+  const db = makeQueryDbVersion({ models: users.models });
+  const offers = api.executeServiceQuery({
+    serviceName: 'users',
+    serviceVersion: 1,
+    query: db.findMany(users.models.teamInvitation, {
+      where: { aggregateId: { eq: teamId } },
+    }),
+  });
+  await expect
+    .poll(() => Effect.runPromise(offers))
+    .toMatchObject([
+      {
+        resourceId: invitationId,
+        aggregateId: teamId,
+        status: 'pending',
+        targetUserId: 'user_bob',
+      },
+    ]);
+  const [row] = await Effect.runPromise(offers);
+  expect(row).not.toHaveProperty('requestedByUserId');
+  expect(row).not.toHaveProperty('responseActionId');
+  const repo = await Effect.runPromise(
+    getServiceVersionRepo({
+      key: {
+        systemId: getInstanceSystemId(),
+        serviceName: 'users',
+        serviceVersion: 1,
+      },
+    }),
+  );
+  const selection = {
+    actorName: 'account',
+    actorVersion: 1,
+    modelName: 'teamInvitation',
+    id: row!.id,
+  };
+  expect(
+    (
+      await repo.readActorResource({
+        ...selection,
+        projection: { userId: 'user_bob' },
+      })
+    ).result,
+  ).toMatchObject({ _tag: 'Success', success: { id: row!.id } });
+  expect(
+    (
+      await repo.readActorResource({
+        ...selection,
+        projection: { userId: 'user_alice' },
+      })
+    ).result,
+  ).toEqual({ _tag: 'Success', success: null });
+
+  const chain = Effect.runSync(
+    getServiceChain({
+      key: { systemId: getInstanceSystemId(), serviceName: 'users' },
+    }),
+  );
+  const direct = await chain.admitDirectCommand({
+    command: {
+      ...first.command,
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
+    },
+  });
+  expect(direct.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-grant-invalid' },
+  });
+  const forged = await chain.admitAggregateSelection({
+    ...first,
+    source: { ...first.source, aggregateId: 'different' },
+  });
+  expect(forged.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'command-admission-grant-invalid' },
+  });
+  expect(
+    (await chain.getServiceCommand({ serviceIndex: destinations[0]! + 1 }))
+      .result,
+  ).toEqual({ _tag: 'Success', success: null });
+  expect(await Effect.runPromise(offers)).toEqual([row]);
+  expect(
+    (await Effect.runPromise(admin.revokeInvitation({ invitationId }))).result
+      ._tag,
+  ).toBe('Success');
+  await expect
+    .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
+    .toMatchObject([{ id: row!.id, status: 'revoked' }]);
+}, 30_000);
 
 it('serves ready copies only to current members of the addressed Team', async () => {
   for (const [aggregateId, userId] of [
@@ -805,4 +947,56 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
   } finally {
     socket.close();
   }
+});
+
+it('keeps Users available for Team publications even when no invitation is in flight', async () => {
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const release = { serviceName: 'users', serviceVersion: 1 };
+  expect((await catalog.retireRelease(release)).result).toEqual({
+    _tag: 'Success',
+    success: {
+      status: 'blocked',
+      release,
+      blockers: [
+        {
+          status: 'dependency',
+          source: { aggregateName: 'team', aggregateVersion: 2 },
+          caller: 'invitationDirectory.publishTo',
+          binding: 'command',
+          release,
+          contractName: 'importSelection_teamInvitation',
+          contractVersion: 1,
+        },
+      ],
+    },
+  });
+});
+
+it('starts only the publishing release for a dormant Team during initialization', async () => {
+  const aggregateId = 'dormant';
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  for (const aggregateName of ['team', 'user']) {
+    const registration = await catalog.registerAggregate({
+      aggregateName,
+      aggregateId,
+    });
+    expect(registration.result._tag).toBe('Success');
+  }
+
+  // Inspect registrations without opening a Team Session or querying the release.
+  await Effect.runPromise(api.initialize());
+  const registrations = await Effect.runPromise(
+    api.getRepoRegistrations({ repoType: 'AggregateVersionRepo' }),
+  );
+  const repos = registrations.map(({ repoName }) =>
+    Effect.runSync(aggregateVersionRepoNameUtils.parseName(repoName)),
+  );
+  expect(repos.filter(repo => repo.aggregateId === aggregateId)).toEqual([
+    {
+      systemId: getInstanceSystemId(),
+      aggregateId,
+      aggregateName: 'team',
+      aggregateVersion: 2,
+    },
+  ]);
 });

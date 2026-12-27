@@ -32,9 +32,9 @@ The Team’s `AggregateVersionRepo` checks membership and the ready attachment i
 
 ## Invite someone to read Team attachments
 
-An administrator can invite a member or another administrator by user ID or email. Team records the invitation and sends `Users.receiveInvitation` to the shared inbox. Invitations appear in the app and expire after seven days. The example does not send email.
+Sign in as Red and invite Blue by user ID or email. Choose the member or administrator role. Red’s Team records the invitation. Zerospin [publishes the Team’s invitation selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service) to Users. Switch to Blue to see it in the app. Invitations expire after seven days. The example does not send email.
 
-An email invitation can predate the account. When the recipient opens or refreshes the inbox, Users checks the signed-in user’s verified Clerk addresses. Verifying a matching address makes the pending invitation visible without another Team command. Users checks the address again when the recipient responds.
+An email invitation can predate the account. When the recipient opens or refreshes the inbox, Users checks the signed-in user’s verified Clerk addresses. Verifying a matching address makes the pending invitation visible without another Team command. Users checks the address again when the recipient responds. Direct invitations match the signed-in user ID and skip that check.
 
 Only `Team.applyInvitationAction` can grant membership through an invitation. A pending response leaves the private attachment unavailable to a nonmember. Once Team accepts the response, the new member can open the Team and download the attachment. Revoking the invitation before Team applies the response keeps the file private.
 

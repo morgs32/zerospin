@@ -5,7 +5,7 @@ import {
 } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues, omit } from 'es-toolkit';
+import { mapValues, omit, pick } from 'es-toolkit';
 
 import type { IAnyActorRelease } from '../actor/types.ts';
 import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
@@ -18,6 +18,7 @@ import { makeCommandPayloadCodec } from '../contracts/makeCommandPayloadCodec.ts
 import { validateCurrentPayload } from '../contracts/validatePayload.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
 import { protectedKeys } from '../identity/makeIdentity.ts';
+import { selectionImportForCommand } from '../models/importAggregateSelection.ts';
 import type { IInferPayloadInput } from '../models/types.ts';
 import type { ISessionPayload } from '../sessionExecution/bindSessionPayload.ts';
 import type { IApiFailure } from '../utils/getApi/getApi.ts';
@@ -42,8 +43,13 @@ type IAssertedFacts<ACTOR extends IActor> = {
   claims: IExactInput<IFacts<ACTOR>['claims']>;
   expiresAt?: number;
 };
+type IInvocableActorNames<ACTORS extends IActors> = {
+  [K in keyof ACTORS]: ACTORS[K] extends { readonly publishTo: unknown }
+    ? never
+    : K;
+}[keyof ACTORS];
 export type ITrustedActors<ACTORS extends IActors> = {
-  readonly [K in keyof ACTORS]: (
+  readonly [K in IInvocableActorNames<ACTORS>]: (
     ...args: K extends 'system' ? [] : [facts: IAssertedFacts<ACTORS[K]>]
   ) => ICommands<ACTORS[K]>;
 };
@@ -51,7 +57,7 @@ type IWithoutAddress<C> = C extends unknown
   ? Omit<C, 'serviceName' | 'serviceVersion'>
   : never;
 export type ICredentialActors<ACTORS extends IActors> = {
-  readonly [K in Exclude<keyof ACTORS, 'system'>]: (props: {
+  readonly [K in Exclude<IInvocableActorNames<ACTORS>, 'system'>]: (props: {
     credentials: NonNullable<
       ACTORS[K]['authentication']
     >['credentialsSchema']['Type'];
@@ -105,7 +111,10 @@ export function bindActors<ACTORS extends IActors>(
 ): ITrustedActors<ACTORS>;
 export function bindActors(actors: IActors, submit: ISubmit): unknown {
   return mapValues(
-    actors,
+    pick(
+      actors,
+      Object.keys(actors).filter(name => !actors[name]?.publishTo),
+    ),
     actor =>
       (...args: unknown[]) =>
         bindCommands(actor, authority(actor, args), submit, 'SystemApi'),
@@ -120,23 +129,37 @@ export function bindCredentialActors(
   actors: IActors,
   submit: ISubmitCredentials,
 ): unknown {
-  return mapValues(omit(actors, ['system']), actor => (...args: unknown[]) => {
-    const binding = Effect.gen(function* () {
-      const { authentication } = actor;
-      if (!authentication || args.length !== 1) {
-        return yield* makeZerospinError('authentication-credentials-invalid');
-      }
-      // Parse diagnostics can contain the submitted secret. Retain only the encoded value.
-      const encoded = Schema.encodeUnknownOption(
-        Schema.Struct({ credentials: authentication.credentialsSchema }),
-      )(args[0], { onExcessProperty: 'error' });
-      if (encoded._tag === 'None') {
-        return yield* makeZerospinError('authentication-credentials-invalid');
-      }
-      return { actorName: actor.name, credentials: encoded.value.credentials };
-    });
-    return bindCommands(actor, binding, submit, 'ActorApi');
-  });
+  return mapValues(
+    pick(
+      actors,
+      Object.keys(actors).filter(name => actors[name]?.authentication),
+    ),
+    actor =>
+      (...args: unknown[]) => {
+        const binding = Effect.gen(function* () {
+          const { authentication } = actor;
+          if (!authentication || args.length !== 1) {
+            return yield* makeZerospinError(
+              'authentication-credentials-invalid',
+            );
+          }
+          // Parse diagnostics can contain the submitted secret. Retain only the encoded value.
+          const encoded = Schema.encodeUnknownOption(
+            Schema.Struct({ credentials: authentication.credentialsSchema }),
+          )(args[0], { onExcessProperty: 'error' });
+          if (encoded._tag === 'None') {
+            return yield* makeZerospinError(
+              'authentication-credentials-invalid',
+            );
+          }
+          return {
+            actorName: actor.name,
+            credentials: encoded.value.credentials,
+          };
+        });
+        return bindCommands(actor, binding, submit, 'ActorApi');
+      },
+  );
 }
 
 /** Bind active grants locally. Capture each call's input once, even if its Effect runs twice. */
@@ -149,7 +172,16 @@ function bindCommands<A>(
   apiName: 'SystemApi' | 'ActorApi',
 ) {
   const bindingExit = Effect.runSyncExit(binding);
-  return mapValues(actor.contracts, contract => (input: unknown) => {
+  const grants =
+    actor.name === 'system'
+      ? pick(
+          actor.contracts,
+          Object.keys(actor.contracts).filter(
+            name => !selectionImportForCommand(actor.db.models, name),
+          ),
+        )
+      : actor.contracts;
+  return mapValues(grants, contract => (input: unknown) => {
     const prepared = Effect.runSyncExit(
       Effect.gen(function* () {
         const actorInput = yield* bindingExit;
