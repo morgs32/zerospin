@@ -66,6 +66,14 @@ export default defineConfig(({ mode, command }) => {
         ],
       },
     },
+    // The route scanner sees the attachment handler before Start removes its server imports.
+    optimizeDeps: {
+      exclude: [
+        '@zerospin/sdk/server',
+        '@zerospin/core/actor/makeActor',
+        'cloudflare:workers',
+      ],
+    },
     worker: { format: 'es' },
   };
 });

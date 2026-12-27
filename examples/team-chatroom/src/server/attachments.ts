@@ -4,7 +4,7 @@ import * as Effect from 'effect/Effect';
 import type * as Layer from 'effect/Layer';
 
 import { attachments } from '../zerospin/modules/attachments.ts';
-import { teamV1 } from '../zerospin/teamV1.ts';
+import { teamV2 } from '../zerospin/teamV2.ts';
 import { userV1 } from '../zerospin/userV1.ts';
 import { verifyClerkSession } from '../zerospin/verifyClerkSession.ts';
 
@@ -29,7 +29,7 @@ export async function getTeamAttachment(
       url: config.ZEROSPIN_SYSTEM_URL,
       secretKey: config.ZEROSPIN_SECRET_KEY,
     });
-    const team = instance.getAggregateApi(teamV1, params.teamId);
+    const team = instance.getAggregateApi(teamV2, params.teamId);
     const result = await Effect.runPromise(
       team.queries.findMemberAttachment({
         userId,

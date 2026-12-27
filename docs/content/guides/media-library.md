@@ -14,7 +14,7 @@ The app verifies the Clerk session on each GET. With the verified user ID and th
 import { makeSystemApi } from '@zerospin/sdk/server';
 
 const instance = makeSystemApi({ url: instanceUrl, secretKey });
-const teamApi = instance.getAggregateApi(teamV1, params.teamId);
+const teamApi = instance.getAggregateApi(teamV2, params.teamId);
 const result = yield* teamApi.queries.findMemberAttachment({
   userId,
   assetId: params.assetId,
@@ -27,8 +27,16 @@ The Team’s `AggregateVersionRepo` checks membership and the ready attachment i
 
 1. Configure Team Chatroom’s Clerk development instance for `https://team-chatroom.zerospin.localhost`. In the example’s ignored `.env`, set `VITE_CLERK_PUBLISHABLE_KEY` and the server-only `CLERK_SECRET_KEY`. The Team release allows the configured Team Chatroom origin by default.
 2. Start the local API with `pnpm --filter team-chatroom zerospin:dev` and the app with `pnpm --filter team-chatroom dev`. The API uses the shared R2 persistence directory at `.wrangler/public-files`.
-3. Run `pnpm --filter team-chatroom seed` with the development `ZEROSPIN_SECRET_KEY`, and two distinct, existing Clerk user IDs in `TEAM_RED_CLERK_USER_ID` and `TEAM_BLUE_CLERK_USER_ID`. The administrative seed adds the members, stores the sample files and registers both originals on the Red author’s User Aggregate. It sends the welcome message with those asset IDs, then checks that both Team attachments are ready. A failed copy identifies the affected sample file.
+3. Run `pnpm --filter team-chatroom seed` with the development `ZEROSPIN_SECRET_KEY`, and two distinct, existing Clerk user IDs in `TEAM_RED_CLERK_USER_ID` and `TEAM_BLUE_CLERK_USER_ID`. The administrative seed makes each user an administrator of their own Team, stores the sample files and registers both originals on the Red author’s User Aggregate. It sends the welcome message with those asset IDs, then checks that both Team attachments are ready. A failed copy identifies the affected sample file.
 4. With the dedicated development accounts configured, sign in as Red and open the seeded text attachment. Switch to Blue in the same browser and open the same attachment URL to verify the 404. [Red development sign-in](https://team-chatroom.zerospin.localhost/__dev/log-me-in/red) · [Blue development sign-in](https://team-chatroom.zerospin.localhost/__dev/log-me-in/blue)
+
+## Invite someone to read Team attachments
+
+An administrator can invite a member or another administrator by user ID or email. Team records the invitation and sends `Users.receiveInvitation` to the shared inbox. Invitations appear in the app and expire after seven days. The example does not send email.
+
+An email invitation can predate the account. When the recipient opens or refreshes the inbox, Users checks the signed-in user’s verified Clerk addresses. Verifying a matching address makes the pending invitation visible without another Team command. Users checks the address again when the recipient responds.
+
+Only `Team.applyInvitationAction` can grant membership through an invitation. A pending response leaves the private attachment unavailable to a nonmember. Once Team accepts the response, the new member can open the Team and download the attachment. Revoking the invitation before Team applies the response keeps the file private.
 
 ## Send personal uploads to a Team
 

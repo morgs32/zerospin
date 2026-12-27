@@ -316,7 +316,19 @@ const fixturePlacements: Readonly<
   'team-chatroom-http': {
     releases: [
       aggregateRelease('team', 1, './system.ts', 'teamV1'),
+      aggregateRelease(
+        'team',
+        2,
+        '../../../../examples/team-chatroom/src/zerospin/teamV2.ts',
+        'teamV2',
+      ),
       aggregateRelease('user', 1, './system.ts', 'userV1'),
+      serviceRelease(
+        'users',
+        1,
+        '../../../../examples/team-chatroom/src/zerospin/usersV1.ts',
+        'usersV1',
+      ),
     ],
     runner: 'system',
   },

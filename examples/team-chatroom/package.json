@@ -23,6 +23,7 @@
     "@zerospin/media-library": "workspace:*",
     "@zerospin/sdk": "workspace:*",
     "@zerospin/shapes": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6",
     "effect": "4.0.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",

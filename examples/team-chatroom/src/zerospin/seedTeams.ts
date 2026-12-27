@@ -7,7 +7,7 @@ import * as Effect from 'effect/Effect';
 
 import { messageV1 } from './models/messageV1.ts';
 import { attachments as library } from './modules/attachments.ts';
-import { teamV1 } from './teamV1.ts';
+import { teamV2 } from './teamV2.ts';
 import { userV1 } from './userV1.ts';
 
 export const seeds: ISeedProgram = api =>
@@ -23,10 +23,17 @@ export const seeds: ISeedProgram = api =>
       ['red', red],
       ['blue', blue],
     ] as const) {
-      const team = api.getAggregateApi(teamV1, aggregateId);
+      const team = api.getAggregateApi(teamV2, aggregateId);
       const outcome = yield* team.actors.system().addTeamMember({ userId });
       if (outcome.result._tag === 'Failure') {
         return yield* Effect.fail(outcome.result.failure);
+      }
+      const admin = yield* team.actors.system().setTeamAdmin({
+        userId,
+        admin: true,
+      });
+      if (admin.result._tag === 'Failure') {
+        return yield* Effect.fail(admin.result.failure);
       }
     }
     const user = api.getAggregateApi(userV1, red);
@@ -50,7 +57,7 @@ export const seeds: ISeedProgram = api =>
       }
       attachments.push({ assetId });
     }
-    const team = api.getAggregateApi(teamV1, 'red');
+    const team = api.getAggregateApi(teamV2, 'red');
     const messageId = prefixId(messageV1, 'welcome');
     const sent = yield* team.actors.system().sendMessage({
       messageId,

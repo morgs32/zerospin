@@ -10,10 +10,8 @@ export const authentication = {
   identity: memberIdentity,
   credentialsSchema,
   authenticate: ({
-    aggregateId,
     credentials,
   }: {
-    aggregateId: string;
     credentials: typeof credentialsSchema.Type;
   }) =>
     Effect.tryPromise({

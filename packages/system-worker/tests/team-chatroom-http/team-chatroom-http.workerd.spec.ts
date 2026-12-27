@@ -23,7 +23,9 @@ import { InstanceRouter } from '../../src/InstanceRouter.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
-import { teamV1 } from './system.ts';
+import { system } from './system.ts';
+
+const teamV2 = system.aggregates.team.releases[2];
 
 declare global {
   namespace Cloudflare {
@@ -116,7 +118,7 @@ it.each([
   },
 );
 
-const directTeam = instance.getAggregateApi(teamV1, 'uploads');
+const directTeam = instance.getAggregateApi(teamV2, 'uploads');
 const aliceFacts = { identity: { userId: 'user_alice' }, claims: {} };
 const forgedMessage = {
   messageId: 'msg_untrusted',
@@ -178,7 +180,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
   ] as const) {
     const outcome = await Effect.runPromise(
       instance
-        .getAggregateApi(teamV1, aggregateId)
+        .getAggregateApi(teamV2, aggregateId)
         .actors.system()
         .addTeamMember({ userId }),
     );
@@ -194,7 +196,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
     expect(upload.status).toBe(201);
     expect(await upload.json()).toEqual({ assetId });
   }
-  const team = instance.getAggregateApi(teamV1, 'uploads');
+  const team = instance.getAggregateApi(teamV2, 'uploads');
   const member = team.actors.member({
     identity: { userId: 'user_alice' },
     claims: {},
@@ -259,7 +261,7 @@ it('serves ready copies only to current members of the addressed Team', async ()
     AggregateChain.getRepo({
       key: {
         systemId: getInstanceSystemId(),
-        aggregateName: teamV1.name,
+        aggregateName: teamV2.name,
         aggregateId: 'uploads',
       },
     }),
@@ -310,8 +312,8 @@ async function readAfterMembership(aggregateId: string) {
     getAggregateVersionChain({
       key: {
         systemId: getInstanceSystemId(),
-        aggregateName: 'team',
-        aggregateVersion: 1,
+        aggregateName: teamV2.name,
+        aggregateVersion: teamV2.version,
         aggregateId,
       },
     }),
@@ -327,7 +329,7 @@ async function readAfterMembership(aggregateId: string) {
  */
 it('leaves the first HTTP send uncertain and creates no second message on explicit retry', async () => {
   const aggregateId = 'lost-reply';
-  const team = instance.getAggregateApi(teamV1, aggregateId);
+  const team = instance.getAggregateApi(teamV2, aggregateId);
   const joined = await Effect.runPromise(
     team.actors.system().addTeamMember({ userId: 'user_alice' }),
   );
@@ -396,7 +398,7 @@ function holdOwnershipRead(userId: string) {
  */
 it('continues a committed Team copy after the foreground caller disconnects', async () => {
   const aggregateId = 'disconnect';
-  const team = instance.getAggregateApi(teamV1, aggregateId);
+  const team = instance.getAggregateApi(teamV2, aggregateId);
   const userId = 'user_alice';
   const assetId = 'held.txt';
   const messageId = 'msg_disconnect';
@@ -421,14 +423,14 @@ it('continues a committed Team copy after the foreground caller disconnects', as
     kind: 'actor',
     origin: 'system',
     actorName: 'system',
-    actorVersion: 1,
-    aggregateName: 'team',
-    aggregateVersion: 1,
+    actorVersion: teamV2.actors.system.version,
+    aggregateName: teamV2.name,
+    aggregateVersion: teamV2.version,
     aggregateId,
     commandName: 'sendMessage',
     contractVersion: 2,
     payload: Effect.runSync(
-      encodePayload(teamV1.actors.system.contracts.sendMessage, {
+      encodePayload(teamV2.actors.system.contracts.sendMessage, {
         version: 2,
         payload: {
           messageId,
@@ -490,7 +492,7 @@ it('finishes a committed message copy after the sender leaves the Team', async (
   const teamId = 'departure';
   const userId = 'user_alice';
   const assetId = 'before-departure';
-  const team = instance.getAggregateApi(teamV1, teamId);
+  const team = instance.getAggregateApi(teamV2, teamId);
   const joined = await Effect.runPromise(
     team.actors.system().addTeamMember({ userId }),
   );
@@ -565,7 +567,7 @@ it('reports the failed welcome file after foreground continuations and retains t
     );
     const rows = await Effect.runPromise(
       instance
-        .getAggregateApi(teamV1, 'red')
+        .getAggregateApi(teamV2, 'red')
         .queries.welcomeAttachments({ messageId: 'msg_welcome' }),
     );
     expect(rows).toEqual({
@@ -579,8 +581,8 @@ it('reports the failed welcome file after foreground continuations and retains t
       getAggregateVersionChain({
         key: {
           systemId: getInstanceSystemId(),
-          aggregateName: 'team',
-          aggregateVersion: 1,
+          aggregateName: teamV2.name,
+          aggregateVersion: teamV2.version,
           aggregateId: 'red',
         },
       }),
@@ -602,10 +604,10 @@ it('reports the failed welcome file after foreground continuations and retains t
   }
 });
 
-const member = teamV1.actors.member;
+const member = teamV2.actors.member;
 const owner = {
-  aggregateName: 'team',
-  aggregateVersion: 1,
+  aggregateName: teamV2.name,
+  aggregateVersion: teamV2.version,
   actorName: member.name,
   actorVersion: member.version,
 };
@@ -663,7 +665,7 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
   const aggregateId = 'actor-team';
   const membership = await Effect.runPromise(
     instance
-      .getAggregateApi(teamV1, aggregateId)
+      .getAggregateApi(teamV2, aggregateId)
       .actors.system()
       .addTeamMember({ userId: 'user_alice' }),
   );

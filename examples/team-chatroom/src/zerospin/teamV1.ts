@@ -1,4 +1,3 @@
-import { defineAggregate } from '@zerospin/core/aggregate/defineAggregate';
 import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import { prefixId } from '@zerospin/core/models/prefixId';
@@ -11,6 +10,7 @@ import { finishAttachmentV1 } from './contracts/finishAttachmentV1.ts';
 import { membershipV1 } from './models/membershipV1.ts';
 import { messageAttachmentV1 } from './models/messageAttachmentV1.ts';
 import { messageV1 } from './models/messageV1.ts';
+import { team } from './team.ts';
 import { teamSystemActorV1 } from './teamSystemActorV1.ts';
 
 function isAttachmentId(value: string): value is `mat_${string}` {
@@ -28,7 +28,7 @@ const models = {
 };
 
 export const teamV1 = makeAggregate({
-  definition: defineAggregate({ name: 'team' }),
+  definition: team,
   aggregateApiGrants: [
     { aggregateName: 'user', aggregateVersion: 1, methods: ['ownsOriginal'] },
   ],
