@@ -1,10 +1,6 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import {
-  makeZerospinError,
-  prettyUnknownFailure,
-  type IZerospinError,
-} from '@zerospin/error';
+import { makeZerospinError, type IZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { type actorChainDbConfig } from './actorChainDbConfig.js';
@@ -14,6 +10,7 @@ import {
   actorVersionArchiveSize,
   type IActorVersionArchive,
 } from './actorVersionArchive.js';
+import { archiveTransportFailure } from './archiveTransportFailure.js';
 
 type IHead = typeof actorChainDbConfig.schema.historyHeads.$inferSelect;
 export type IVersionPages<SOURCE, COMMAND, PAGE> = {
@@ -29,13 +26,6 @@ export type IVersionPages<SOURCE, COMMAND, PAGE> = {
   >;
   archivePage: (after: number, through: number, limit: number) => PAGE;
 };
-
-function archiveTransportFailure(cause: unknown) {
-  return makeZerospinError({
-    code: 'actor-archive-transport-failed',
-    cause: prettyUnknownFailure(cause),
-  });
-}
 
 export function versionPages<SOURCE, COMMAND, PAGE>(
   props: IVersionPages<SOURCE, COMMAND, PAGE>,
