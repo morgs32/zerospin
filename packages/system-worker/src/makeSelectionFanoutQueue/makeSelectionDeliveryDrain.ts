@@ -7,6 +7,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { withCallerLifetime } from '../SystemApi/makeCallerLifetime.js';
 
 import { subscriptionWhere } from './selectionBindingColumns.js';
 import { selectionDbConfig } from './selectionStorage.js';
@@ -96,7 +97,7 @@ export function makeSelectionDeliveryDrain(props: {
 
   // Read the bound and install the waiter in the same synchronous turn.
   // Cancelling it only detaches the caller. The Repo owns all delivery work.
-  return Effect.fn('SelectionFanout.catchup')((binding: ISelectionBinding) =>
+  const wait = (binding: ISelectionBinding) =>
     Effect.callback<number, unknown>(resume => {
       const row = db
         .select({
@@ -140,6 +141,9 @@ export function makeSelectionDeliveryDrain(props: {
         waiting.delete(resume);
         if (!waiting.size) waiters.delete(subscriberId);
       });
-    }),
+    });
+  return Effect.fn('SelectionFanout.catchup')(
+    (binding: ISelectionBinding, callerLifetime?: ReadableStream<Uint8Array>) =>
+      withCallerLifetime(wait(binding), callerLifetime),
   );
 }

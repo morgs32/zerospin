@@ -96,8 +96,9 @@ export const subscribeAggregateSelection = Effect.fn(
       subscription: IAggregateSelectionSubscription;
     },
 ) {
-  const declared = yield* resolveAggregateSubscription(props);
-  yield* props.commitWithRecovery(enrollSelectionTx(props.db, declared));
+  const { db, commitWithRecovery, ...lookup } = props;
+  const declared = yield* resolveAggregateSubscription(lookup);
+  yield* commitWithRecovery(enrollSelectionTx(db, declared));
 });
 
 export const resolveServiceSubscription = Effect.fn(
@@ -146,6 +147,7 @@ export const subscribeServiceSelection = Effect.fn(
       subscription: IServiceSelectionSubscription;
     },
 ) {
-  const declared = yield* resolveServiceSubscription(props);
-  yield* props.commitWithRecovery(enrollSelectionTx(props.db, declared));
+  const { db, commitWithRecovery, ...lookup } = props;
+  const declared = yield* resolveServiceSubscription(lookup);
+  yield* commitWithRecovery(enrollSelectionTx(db, declared));
 });

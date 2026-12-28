@@ -33,7 +33,8 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       replayCommands: (...args) => worker.replayAggregateCommands(key, ...args),
       subscribeSelection: props =>
         worker.subscribeAggregateSelection(key, props),
-      catchupSelection: props => worker.catchupAggregateSelection(key, props),
+      catchupSelection: (...args) =>
+        worker.catchupAggregateSelection(key, ...args),
       catchupCommands: (...args) =>
         worker.catchupAggregateCommands(key, ...args),
       getReleaseApiMethods: (...args) =>

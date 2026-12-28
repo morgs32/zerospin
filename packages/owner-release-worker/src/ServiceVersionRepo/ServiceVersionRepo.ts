@@ -550,6 +550,7 @@ export class ServiceVersionRepo
 
   async catchupSelection(
     props: Parameters<IServiceVersionRepo['catchupSelection']>[0],
+    callerLifetime?: ReadableStream<Uint8Array>,
   ) {
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       resolveServiceSubscription({
@@ -558,7 +559,9 @@ export class ServiceVersionRepo
         key: this.key,
         getSystemSpec,
       }).pipe(
-        Effect.flatMap(declared => this.#selectionFanout.catchup(declared)),
+        Effect.flatMap(declared =>
+          this.#selectionFanout.catchup(declared, callerLifetime),
+        ),
         makeWorkerRpcEnvelope,
       ),
     );

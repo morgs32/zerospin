@@ -75,6 +75,7 @@ export interface IAggregateVersionRepo {
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   catchupSelection(
     props: IAggregateSelectionSubscription,
+    callerLifetime?: ReadableStream<Uint8Array>,
   ): Promise<IRpcEnvelope<number, IZerospinErrorJson>>;
   catchupCommands(
     index?: number,

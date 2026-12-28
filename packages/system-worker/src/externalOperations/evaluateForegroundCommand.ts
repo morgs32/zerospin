@@ -9,6 +9,7 @@ import * as Effect from 'effect/Effect';
 
 import type { IEvaluatedAggregateOperation } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IEvaluatedServiceOperation } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import { withCallerLifetime } from '../SystemApi/makeCallerLifetime.js';
 
 import type { IInvocationInspection } from './invocationStorage.js';
 
@@ -84,27 +85,8 @@ export function evaluateForegroundCommand<C, E, R, SE, SR>(
       return evaluated.outcome;
     });
 
-  // 2 — Without a disconnect signal the tree runs to completion or failure.
-  // Otherwise release the reader whichever side wins.
-  if (callerLifetime === undefined) return evaluateTree(command);
-  return Effect.acquireUseRelease(
-    Effect.sync(() => callerLifetime.getReader()),
-    reader => {
-      const disconnected = Effect.tryPromise(() => reader.read()).pipe(
-        Effect.repeat({ until: read => read.done === true }),
-        Effect.ignore,
-        Effect.andThen(() =>
-          Effect.fail(makeZerospinError('foreground-caller-disconnected')),
-        ),
-      );
-      return Effect.raceFirst(disconnected, evaluateTree(command));
-    },
-    reader =>
-      Effect.tryPromise(() => reader.cancel()).pipe(
-        Effect.ignore,
-        Effect.ensuring(Effect.sync(() => reader.releaseLock())),
-      ),
-  );
+  // 2 — The caller owns the wait while the Chain retains the work.
+  return withCallerLifetime(evaluateTree(command), callerLifetime);
 }
 
 /** Verify the pinned executor's submission if a competing callback already admitted the child. */
