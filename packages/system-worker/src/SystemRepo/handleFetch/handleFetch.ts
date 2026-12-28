@@ -69,7 +69,7 @@ export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(
     }
 
     yield* Effect.promise(props.activate);
-    // 2 — A later failure requires a fresh ticket, even if the Actor VersionChain
+    // 2 — A later failure requires a fresh ticket, even if the Actor Chain
     // never received this request.
     const admission = yield* consumeSessionWebSocketTicket({
       db,

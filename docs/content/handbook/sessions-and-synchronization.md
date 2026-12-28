@@ -109,7 +109,7 @@ The Standalone executor commits the original outcome with the selected final.
    on first admission. `Admitted` returns that ID for a fresh push or a retry
    of the latest position. `AlreadyAdmitted` covers an earlier position without
    an ID. See [command admission and execution](/handbook/command-lifecycle).
-4. **Receive the selected final.** The [Actor VersionChain](/handbook/selected-views)
+4. **Receive the selected final.** The [Actor Chain](/handbook/selected-views)
    can deliver the selected command before the admission reply. Only the
    originating Node gets its private `pushIndex`. The Node associates the ID
    with the original and retains the final, changes to confirmed resources and
