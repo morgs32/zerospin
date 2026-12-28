@@ -306,6 +306,21 @@ const teamHttpReleases = [
   aggregateRelease('user', 1, join(teamHttp, 'system.ts'), 'userV1'),
   serviceRelease('users', 1, join(chatroom, 'usersV1.ts'), 'usersV1'),
 ];
+const profileFixtures = resolve('examples/team-chatroom/tests/selection');
+const profileReleases = [
+  aggregateRelease(
+    'organization',
+    1,
+    join(profileFixtures, 'organizationV1.ts'),
+    'organization',
+  ),
+  serviceRelease(
+    'users',
+    1,
+    join(profileFixtures, 'profileServiceV1.ts'),
+    'profileService',
+  ),
+];
 const selectionFaults = JSON.stringify(
   join(teamHttp, 'selectionReplyFaults.ts'),
 );
@@ -336,20 +351,7 @@ const fixturePlacements: Readonly<
     runner: { aggregateName: 'team', aggregateVersion: 2 },
   },
   'profile-recovery': {
-    releases: [
-      aggregateRelease(
-        'organization',
-        1,
-        '../../../../../examples/team-chatroom/tests/selection/organizationV1.ts',
-        'organization',
-      ),
-      serviceRelease(
-        'users',
-        1,
-        '../../../../../examples/team-chatroom/tests/selection/profileServiceV1.ts',
-        'profileService',
-      ),
-    ],
+    releases: profileReleases,
     runner: { serviceName: 'users', serviceVersion: 1 },
   },
   'native-system-api': { releases: nativeReleases, runner: 'system' },
@@ -497,23 +499,12 @@ const fixturePlacements: Readonly<
   'repo-lifecycle': { releases: lifecycleReleases, runner: 'system' },
   'selection-readiness': {
     releases: [
-      aggregateRelease(
-        'organization',
-        1,
-        '../../../../../examples/team-chatroom/tests/selection/organizationV1.ts',
-        'organization',
-      ),
+      ...profileReleases,
       aggregateRelease(
         'organization',
         2,
         './organizationV2.ts',
         'organizationV2',
-      ),
-      serviceRelease(
-        'users',
-        1,
-        '../../../../../examples/team-chatroom/tests/selection/profileServiceV1.ts',
-        'profileService',
       ),
     ],
     runner: 'system',
