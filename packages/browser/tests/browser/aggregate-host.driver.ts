@@ -1436,3 +1436,6 @@ export async function restoreServiceDiscovery(
       JSON.stringify(await inspectServiceHost(prepared)),
   };
 }
+
+export { makeCommandHistory } from '@zerospin/browser/commandHistory/makeCommandHistory';
+export { connectedHistory } from '@zerospin/browser/commandHistory/connectedHistory';

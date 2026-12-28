@@ -73,7 +73,7 @@ export function makeSessionDiscovery(
       key: string,
       revision: number,
       storageGeneration: number,
-      page?: unknown,
+      page?: (saved: unknown) => unknown,
       checked?: number,
     ) {
       return discoveryTransaction(
@@ -89,7 +89,7 @@ export function makeSessionDiscovery(
           const store = tx.objectStore('references');
           const cacheKey = 'command-history:' + key;
           if (page === undefined) return readDiscoveryValue(store, cacheKey);
-          store.put(page, cacheKey);
+          store.put(page(await readDiscoveryValue(store, cacheKey)), cacheKey);
           return undefined;
         },
       );

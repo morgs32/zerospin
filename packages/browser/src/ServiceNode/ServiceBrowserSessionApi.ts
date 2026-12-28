@@ -1,7 +1,4 @@
-import {
-  type IHistoryRequest,
-  type IServiceHistoryEntry,
-} from '@zerospin/core/commandHistory/CommandHistorySchema';
+import { type IServiceHistoryEntry } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
 import type { IServiceNodeStream } from '@zerospin/core/Node/types';
 import type {
@@ -17,7 +14,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { decodeHistoryRequest } from '../commandHistory/decodeHistoryRequest.ts';
-import type { IHistoryPage } from '../commandHistory/types.ts';
+import {
+  historyReaders,
+  type IHistorySink,
+} from '../commandHistory/historyStream.ts';
+import type { makeHistoryPageReader } from '../commandHistory/readHistoryPage.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
 import {
@@ -47,7 +48,7 @@ export class ServiceBrowserSessionApi extends RpcTarget {
   #node: ServiceNode;
   #synchronization: Pick<
     ServiceNodeSynchronization,
-    'push' | 'resume' | 'pushProgram' | 'resumeProgram'
+    'push' | 'resume' | 'pushProgram' | 'resumeProgram' | 'history'
   >;
   #deliveryGeneration = 0;
   #beforeDetach: ((lostPort: boolean) => Promise<void>) | undefined;
@@ -61,17 +62,17 @@ export class ServiceBrowserSessionApi extends RpcTarget {
     node: ServiceNode,
     synchronization: Pick<
       ServiceNodeSynchronization,
-      'push' | 'resume' | 'pushProgram' | 'resumeProgram'
+      'push' | 'resume' | 'pushProgram' | 'resumeProgram' | 'history'
     >,
     attachment: ReturnType<typeof makeNodeAttachment>,
     beforeDetach?: (lostPort: boolean) => Promise<void>,
-    private readonly historyPage?: (
-      request: IHistoryRequest,
-      cached: boolean,
-    ) => Promise<IHistoryPage<IServiceHistoryEntry> | null>,
+    private readonly historyPage?: ReturnType<
+      typeof makeHistoryPageReader<IServiceHistoryEntry>
+    >,
   ) {
     super();
     this.#node = node;
+    attachment.own(() => this.#readers.dispose());
     this.#synchronization = synchronization;
     this.#attachment = attachment;
     this.#beforeDetach = beforeDetach;
@@ -83,6 +84,23 @@ export class ServiceBrowserSessionApi extends RpcTarget {
 
   #check() {
     this.#attachment.check();
+  }
+
+  readonly #readers = historyReaders<IServiceHistoryEntry>();
+
+  async subscribeHistory(input: unknown, sink: RpcStub<IHistorySink>) {
+    this.#check();
+    if (!this.historyPage) throw makeZerospinError('node-tab-detached');
+    return this.#readers.subscribe(
+      input,
+      sink,
+      this.historyPage,
+      this.#synchronization.history,
+    );
+  }
+
+  async unsubscribeHistory(id: unknown) {
+    this.#readers.unsubscribe(id);
   }
 
   async readHistorySubmissions() {
@@ -102,7 +120,7 @@ export class ServiceBrowserSessionApi extends RpcTarget {
       input,
       cached,
     );
-    const page = await this.historyPage(request, fromCache);
+    const page = await this.historyPage.read(request, fromCache);
     await this.#attachment.checkSelection();
     if (!page) return null;
     const head = page.commands[0];
@@ -297,6 +315,8 @@ export class ServiceBrowserSessionApi extends RpcTarget {
 }
 export type IServiceBrowserSessionApi = Pick<
   ServiceBrowserSessionApi,
+  | 'subscribeHistory'
+  | 'unsubscribeHistory'
   | 'readHistoryPage'
   | 'readHistorySubmissions'
   | 'snapshot'

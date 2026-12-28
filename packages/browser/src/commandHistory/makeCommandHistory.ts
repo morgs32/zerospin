@@ -80,7 +80,7 @@ export function makeCommandHistory(source: ISource): ICommandHistory {
               previous?.blockedWork !== nodeState?.blockedWork ||
               previous?.authentication !== nodeState?.authentication
             ) {
-              live?.refresh();
+              live?.refreshJournal();
             }
             return;
           }
@@ -137,13 +137,21 @@ function followHistory(props: {
   let refreshRequested = false;
   let requestedBefore: number | undefined;
   let initial = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopStream: (() => void) | undefined;
+  const deliveries: IPage['commands'][number][] = [];
+  let journalRequested = false;
   let hasOlder = false;
   let loading = false;
   let error: Error | null = null;
   let capacity = limit;
   let finals: ICommandHistoryEntry[] = [];
   const local = new Map<string | null, ICommandHistoryEntry>();
+  // Private history can arrive before the Node resolution. Keep only matching
+  // local keys until neither journal can reintroduce the prediction.
+  const published = new Set<string | null>();
+  function resolveLocal(key: string | null) {
+    if (local.delete(key)) published.add(key);
+  }
   function render() {
     if (!active) return;
     const pending = [...local.values()].sort(
@@ -157,7 +165,7 @@ function followHistory(props: {
     const known = new Set(finals.map(historyKey));
     for (const row of rows) {
       const key = historyKey(row);
-      if (known.has(key)) continue;
+      if (known.has(key) || published.has(key)) continue;
       if (!local.has(key) || row.id || row.outcome) local.set(key, row);
     }
   }
@@ -166,8 +174,8 @@ function followHistory(props: {
     remember(staged(ready));
     render();
   }
-  // Publish the window before searching for skipped submissions. Check at
-  // most one additional page per poll, even on the first read of a long history.
+  // Publish first. Continue bounded scans only while an unresolved submission
+  // could still be hiding between the new window and the previous checkpoint.
   let reconciledThrough = 0;
   let scan: { head: number; before: number } | undefined;
   async function reconcile() {
@@ -196,9 +204,9 @@ function followHistory(props: {
       },
       false,
     );
-    if (!active || !page?.commands.length) return;
+    if (!active || !page?.commands.length) return false;
     for (const row of page.commands) {
-      local.delete(historyKey({ stagingOutcome: null, ...row }));
+      resolveLocal(historyKey({ stagingOutcome: null, ...row }));
     }
     scan.before = position(page.commands.at(-1)!);
     if (!page.hasOlder || scan.before <= reconciledThrough) {
@@ -206,11 +214,15 @@ function followHistory(props: {
       scan = undefined;
     }
     render();
+    return scan !== undefined;
   }
   async function install(page: IPage, older: boolean, fromCache: boolean) {
     const pages = [page];
     const head = finals[0];
     const previous = head ? position(head) : 0;
+    if (!older && page.commands[0] && position(page.commands[0]) < previous) {
+      return;
+    }
     // A queued page belongs to the visible tail at click time. Keep the
     // intervening positions until that page joins the window.
     let count = page.commands.length;
@@ -237,13 +249,14 @@ function followHistory(props: {
     }
     if (!active) return;
     // A larger jump cannot join the requested tail within this window.
-    // Serve the user's page first and let the next poll replace the head.
+    // Serve the requested page before retrying the head.
     if (
       !older &&
       requestedBefore !== undefined &&
       tail &&
       position(tail) > previous
     ) {
+      refreshRequested = true;
       return;
     }
     const known = new Map(finals.map(entry => [historyKey(entry), entry]));
@@ -263,7 +276,7 @@ function followHistory(props: {
         const entry = { stagingOutcome: null, ...row };
         const key = historyKey(entry);
         const original = local.get(key) ?? known.get(key);
-        local.delete(key);
+        resolveLocal(key);
         incoming.push({
           ...entry,
           stagingOutcome:
@@ -292,16 +305,71 @@ function followHistory(props: {
     loading = false;
     render();
   }
-  async function read(beforeActorCommandIndex?: number) {
+  function flush() {
+    if (!active || busy) return;
+    for (const row of deliveries.splice(0)) {
+      if (finals[0] && position(row) <= position(finals[0])) continue;
+      error = null;
+      const entry = { stagingOutcome: null, ...row };
+      const key = historyKey(entry);
+      const original = local.get(key);
+      resolveLocal(key);
+      finals.unshift({
+        ...entry,
+        stagingOutcome: original?.stagingOutcome ?? entry.stagingOutcome,
+      });
+      if (finals.length > capacity) {
+        finals.pop();
+        hasOlder = true;
+      }
+      render();
+    }
+  }
+  // A failed registration may have reached the Worker. Release it before
+  // retrying the bounded head read, even when the acknowledgement was lost.
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  function retryHead() {
+    if (!active || !connection.subscribeHistory || retry !== undefined) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      refresh();
+    }, 1000);
+  }
+  function subscribe() {
+    if (!active || stopStream || !connection.subscribeHistory) return;
+    clearTimeout(retry);
+    retry = undefined;
+    stopStream = connection.subscribeHistory(
+      finals[0]?.actorCommandIndex ?? 0,
+      limit,
+      row => {
+        deliveries.push(row);
+        flush();
+      },
+      cause => {
+        if (!active) return;
+        stopStream?.();
+        stopStream = undefined;
+        retryHead();
+        error =
+          cause instanceof Error
+            ? cause
+            : new Error('Command history subscription failed');
+        render();
+      },
+    );
+  }
+  async function read(beforeActorCommandIndex?: number, journalOnly = false) {
     if (!active) return;
     const older = beforeActorCommandIndex !== undefined;
     if (busy) {
       if (older) requestedBefore = beforeActorCommandIndex;
+      else if (journalOnly) journalRequested = true;
       else refreshRequested = true;
       return;
     }
     busy = true;
-    clearTimeout(timer);
+    journalRequested = false;
     loading = initial || older;
     error = null;
     render();
@@ -309,8 +377,17 @@ function followHistory(props: {
       const request = older ? { limit, beforeActorCommandIndex } : { limit };
       const submissions = await connection.readHistorySubmissions();
       if (!active) return;
+      if (published.size) {
+        const pending = new Set(
+          [...submissions, ...staged(ready)].map(historyKey),
+        );
+        for (const key of published) {
+          if (!pending.has(key)) published.delete(key);
+        }
+      }
       remember(submissions);
       render();
+      if (journalOnly && stopStream) return;
       if (initial) {
         initial = false;
         const saved = await connection.readHistoryPage(request, true);
@@ -320,9 +397,10 @@ function followHistory(props: {
       const page = await connection.readHistoryPage(request, false);
       if (active && page) {
         await install(page, older, false);
-        if (active && !older && requestedBefore === undefined) {
-          await reconcile();
-        }
+        if (!older) subscribe();
+      }
+      while (active && requestedBefore === undefined) {
+        if (!(await reconcile())) break;
       }
     } catch (cause) {
       if (!active) return;
@@ -343,6 +421,7 @@ function followHistory(props: {
         publish(empty);
         return;
       }
+      if (!older && !stopStream) retryHead();
       error =
         cause instanceof Error
           ? cause
@@ -351,13 +430,17 @@ function followHistory(props: {
       busy = false;
       loading = false;
       if (active) {
-        timer = setTimeout(refresh, refreshRequested ? 0 : 2000);
-        refreshRequested = false;
+        if (requestedBefore === undefined) flush();
         render();
         if (requestedBefore !== undefined) {
           const cursor = requestedBefore;
           requestedBefore = undefined;
           void read(cursor);
+        } else if (refreshRequested) {
+          refreshRequested = false;
+          refresh();
+        } else if (journalRequested) {
+          void read(undefined, true);
         }
       }
     }
@@ -366,15 +449,19 @@ function followHistory(props: {
     void read();
   }
   const unsubscribe = ready.db.$client.subscribeToTableChanges(tables => {
-    if (tables.has('commands')) readJournal();
+    if (!tables.has('commands')) return;
+    readJournal();
+    if (!connection.subscribeHistory) refresh();
   });
   globalThis.addEventListener('online', refresh);
   function dispose() {
     if (!active) return;
     active = false;
+    clearTimeout(retry);
     local.clear();
     finals = [];
-    clearTimeout(timer);
+    stopStream?.();
+    deliveries.length = 0;
     unsubscribe();
     globalThis.removeEventListener('online', refresh);
   }
@@ -383,7 +470,9 @@ function followHistory(props: {
       readJournal();
       refresh();
     },
-    refresh,
+    refreshJournal() {
+      void read(undefined, true);
+    },
     loadOlder() {
       const last = finals.at(-1);
       if (hasOlder && last && !loading) void read(position(last));

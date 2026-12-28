@@ -440,7 +440,45 @@ export function installServiceRecoveryBackend(
       };
     }
 
-    async getCommandHistory() {
+    async getCommandHistory(input: {
+      args: readonly [{ limit: number; beforeActorCommandIndex?: number }];
+    }) {
+      if (this.claims.identity.organizationId === 'history') {
+        const { limit, beforeActorCommandIndex = 3 } = input.args[0];
+        this.observation.record({
+          type: 'history-page',
+          payload: String(beforeActorCommandIndex),
+        });
+        // The other tab can commit a live row before this captured page returns.
+        await navigator.locks.request('service-history-page', () => undefined);
+        const rows = [2, 1].filter(index => index < beforeActorCommandIndex);
+        const commands = rows.slice(0, limit).map(actorCommandIndex => ({
+          id: 'cmd_page' + actorCommandIndex,
+          commandName: 'increment',
+          contractVersion: 1,
+          actorName: 'member',
+          actorVersion: 1,
+          serviceVersion: 1,
+          serviceIndex: actorCommandIndex,
+          actorCommandIndex,
+          payload: {},
+          sessionId: null,
+          sessionIndex: null,
+          outcome: {
+            phase: 'execution',
+            _tag: 'Success',
+            success: 1,
+            finalizedAt: new Date(100),
+          },
+        }));
+        return {
+          link: null,
+          result: {
+            _tag: 'Success',
+            success: { commands, hasOlder: rows.length > limit },
+          },
+        };
+      }
       return {
         link: null,
         result: { _tag: 'Success', success: { commands: [], hasOlder: false } },

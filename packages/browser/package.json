@@ -94,6 +94,15 @@
   },
   "nx": {
     "targets": {
+      "test:browser": {
+        "dependsOn": [
+          "lib",
+          {
+            "target": "lib",
+            "projects": ["@zerospin/sdk", "@zerospin/media-library"]
+          }
+        ]
+      },
       "lint": {
         "dependsOn": [
           "lib"

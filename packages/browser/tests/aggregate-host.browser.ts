@@ -567,6 +567,7 @@ export function installHostClock(params: URLSearchParams, deadline: number) {
 }
 
 const HostRecoveryMessageSchema = Schema.Struct({
+  afterActorCommandIndex: Schema.optional(Schema.Number),
   type: Schema.String,
   nodeId: Schema.optional(Schema.String),
   aggregateIndex: Schema.optional(Schema.Number),
@@ -645,6 +646,32 @@ export function installHostRecoveryTransport(props: {
       channels.set(label, channel);
       channel.onmessage = message => {
         if (typeof document !== 'undefined') return;
+        if (label.startsWith('plan283-production-stream-')) {
+          if (message.data.type === 'interrupt-cache') {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (value, key) {
+              const result = put.call(this, value, key);
+              if (String(key).startsWith('command-history:')) {
+                IDBObjectStore.prototype.put = put;
+                this.transaction.abort();
+                record(url, { type: 'cache-aborted' });
+              }
+              return result;
+            };
+          }
+          for (const socket of activeSockets) {
+            if (new URL(socket.url).hostname !== label) continue;
+            if (message.data.type === 'drop-socket') socket.close(1006);
+            if (message.data.type === 'historyCommand') {
+              socket.dispatchEvent(
+                new MessageEvent('message', {
+                  data: JSON.stringify(message.data),
+                }),
+              );
+            }
+          }
+          return;
+        }
         const control = Schema.decodeUnknownOption(
           Schema.Struct({
             type: Schema.Literals([
@@ -918,6 +945,16 @@ export function installHostRecoveryTransport(props: {
         url.hostname === 'zerospin.qrk.localhost'
           ? (url.pathname.split('/')[2] ?? '')
           : url.hostname;
+      if (
+        message.type === 'subscribeHistory' ||
+        message.type === 'unsubscribeHistory'
+      ) {
+        record(url, {
+          type: message.type,
+          payload: String(message.afterActorCommandIndex),
+        });
+        return;
+      }
       let response: unknown;
       if (message.type === 'resume') {
         const count = (resumes.get(label) ?? 0) + 1;
@@ -944,6 +981,24 @@ export function installHostRecoveryTransport(props: {
           (mode === 'preserve' && count === 1);
         this.lastResume = message;
         response = reject ? this.checkpointConflict(message) : reply(message);
+        if (label.startsWith('plan283-production-incomplete-')) {
+          const field = label.includes('-hash-')
+            ? 'dispositionChainHash'
+            : label.includes('-outcome-')
+              ? 'outcomeIndex'
+              : message.serviceIndex === undefined
+                ? 'aggregateIndex'
+                : 'serviceIndex';
+          response = {
+            type: 'replay-complete',
+            ...(message.serviceIndex === undefined
+              ? { aggregateIndex: 0 }
+              : { serviceIndex: 0 }),
+            dispositionChainHash: '0'.repeat(64),
+            outcomeIndex: 0,
+            [field]: field === 'dispositionChainHash' ? '1'.repeat(64) : 1,
+          };
+        }
         const missing = unobservedOutcomes.get(label);
         if (
           missing &&
@@ -1027,6 +1082,7 @@ export function installHostRecoveryTransport(props: {
         }
         if (
           (label.startsWith('plan283-production-upgrade-') ||
+            label.startsWith('plan283-production-stream-held-') ||
             label.startsWith('plan283-production-lost-')) &&
           message.command &&
           Array.isArray(response)
@@ -1063,6 +1119,7 @@ export function installHostRecoveryTransport(props: {
           response = [admission];
           record(url, {
             type: 'withheld-outcome',
+            commandId: final.commands[0].id,
             nodeId: message.command.nodeId,
             pushIndex: message.command.pushIndex,
           });
