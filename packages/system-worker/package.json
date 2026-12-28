@@ -212,23 +212,11 @@
       "import": "./src/AggregateVersionArchive/AggregateVersionArchive.ts",
       "default": "./src/AggregateVersionArchive/AggregateVersionArchive.ts"
     },
-    "./AggregateActorVersionChain/AggregateActorVersionChain": {
-      "types": "./dist/AggregateActorVersionChain/AggregateActorVersionChain.d.ts",
-      "workerd": "./src/AggregateActorVersionChain/AggregateActorVersionChain.ts",
-      "import": "./src/AggregateActorVersionChain/AggregateActorVersionChain.ts",
-      "default": "./src/AggregateActorVersionChain/AggregateActorVersionChain.ts"
-    },
     "./AggregateActorVersionRepo/AggregateActorVersionRepo": {
       "types": "./dist/AggregateActorVersionRepo/AggregateActorVersionRepo.d.ts",
       "workerd": "./src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts",
       "import": "./src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts",
       "default": "./src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts"
-    },
-    "./AggregateActorVersionArchive/AggregateActorVersionArchive": {
-      "types": "./dist/AggregateActorVersionArchive/AggregateActorVersionArchive.d.ts",
-      "workerd": "./src/AggregateActorVersionArchive/AggregateActorVersionArchive.ts",
-      "import": "./src/AggregateActorVersionArchive/AggregateActorVersionArchive.ts",
-      "default": "./src/AggregateActorVersionArchive/AggregateActorVersionArchive.ts"
     },
     "./ServiceVersionArchive/ServiceVersionArchive": {
       "types": "./dist/ServiceVersionArchive/ServiceVersionArchive.d.ts",
@@ -236,23 +224,11 @@
       "import": "./src/ServiceVersionArchive/ServiceVersionArchive.ts",
       "default": "./src/ServiceVersionArchive/ServiceVersionArchive.ts"
     },
-    "./ServiceActorVersionChain/ServiceActorVersionChain": {
-      "types": "./dist/ServiceActorVersionChain/ServiceActorVersionChain.d.ts",
-      "workerd": "./src/ServiceActorVersionChain/ServiceActorVersionChain.ts",
-      "import": "./src/ServiceActorVersionChain/ServiceActorVersionChain.ts",
-      "default": "./src/ServiceActorVersionChain/ServiceActorVersionChain.ts"
-    },
     "./ServiceActorVersionRepo/ServiceActorVersionRepo": {
       "types": "./dist/ServiceActorVersionRepo/ServiceActorVersionRepo.d.ts",
       "workerd": "./src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts",
       "import": "./src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts",
       "default": "./src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts"
-    },
-    "./ServiceActorVersionArchive/ServiceActorVersionArchive": {
-      "types": "./dist/ServiceActorVersionArchive/ServiceActorVersionArchive.d.ts",
-      "workerd": "./src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts",
-      "import": "./src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts",
-      "default": "./src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts"
     },
     "./runWorkerInvocation/runWorkerInvocation": {
       "types": "./dist/runWorkerInvocation/runWorkerInvocation.d.ts",

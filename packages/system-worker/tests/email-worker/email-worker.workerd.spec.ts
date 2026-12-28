@@ -47,9 +47,10 @@ async function readMailboxState(aggregateId: string, nextIndex: number) {
   );
   const registrations = [];
   for (const repoType of [
-    'AggregateActorVersionChain',
+    'AggregateActorChain',
     'AggregateActorVersionRepo',
-    'AggregateActorVersionArchive',
+    'AggregateActorCommandArchive',
+    'AggregateActorExposedArchive',
   ] as const) {
     registrations.push(
       ...(await Effect.runPromise(api.getRepoRegistrations({ repoType }))),

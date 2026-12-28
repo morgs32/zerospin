@@ -17,7 +17,7 @@ function isOwnerReleaseFetcher(value: unknown): value is IOwnerReleaseFetcher {
   );
 }
 
-// Serialize the release address only. Callers may hold full commands or spent tickets.
+// Serialize the release address only. Callers may hold full commands.
 export function setOwnerReleaseHeader(
   headers: Headers,
   release: IOwnerRelease,

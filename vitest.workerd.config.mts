@@ -618,10 +618,6 @@ const workerOptions = {
       useSQLite: true,
     },
     AGGREGATE_CHAIN: { className: 'AggregateChain', useSQLite: true },
-    AGGREGATE_ACTOR_VERSION_CHAIN: {
-      className: 'AggregateActorVersionChain',
-      useSQLite: true,
-    },
     AGGREGATE_ACTOR_VERSION_REPO: {
       className: 'AggregateActorVersionRepo',
       useSQLite: true,
@@ -632,10 +628,6 @@ const workerOptions = {
     },
     AGGREGATE_VERSION_CHAIN: {
       className: 'AggregateVersionChain',
-      useSQLite: true,
-    },
-    AGGREGATE_ACTOR_VERSION_ARCHIVE: {
-      className: 'AggregateActorVersionArchive',
       useSQLite: true,
     },
     AGGREGATE_VERSION_ARCHIVE: {
@@ -660,20 +652,12 @@ const workerOptions = {
       className: 'ServiceVersionChain',
       useSQLite: true,
     },
-    SERVICE_ACTOR_VERSION_ARCHIVE: {
-      className: 'ServiceActorVersionArchive',
-      useSQLite: true,
-    },
     SERVICE_VERSION_ARCHIVE: {
       className: 'ServiceVersionArchive',
       useSQLite: true,
     },
     SERVICE_ACTOR_VERSION_REPO: {
       className: 'ServiceActorVersionRepo',
-      useSQLite: true,
-    },
-    SERVICE_ACTOR_VERSION_CHAIN: {
-      className: 'ServiceActorVersionChain',
       useSQLite: true,
     },
   },

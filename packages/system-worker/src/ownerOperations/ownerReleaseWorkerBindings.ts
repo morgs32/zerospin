@@ -2,10 +2,6 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import type { Effect } from 'effect';
 
-import type { AggregateActorVersionArchive } from '../AggregateActorVersionArchive/AggregateActorVersionArchive.js';
-import type { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
-import type { AggregateActorVersionChain } from '../AggregateActorVersionChain/AggregateActorVersionChain.js';
-import type { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import type { AggregateActorVersionRepo } from '../AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 import type { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import type { authenticateAggregate } from '../AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.js';
@@ -18,10 +14,6 @@ import type {
   IAggregateOriginalCommandSubscriber,
   IAggregateVersionRepo,
 } from '../AggregateVersionRepo/types.js';
-import type { ServiceActorVersionArchive } from '../ServiceActorVersionArchive/ServiceActorVersionArchive.js';
-import type { serviceActorVersionArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
-import type { ServiceActorVersionChain } from '../ServiceActorVersionChain/ServiceActorVersionChain.js';
-import type { serviceActorVersionChainNameUtils } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { ServiceActorVersionRepo } from '../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
 import type { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import type { admitService } from '../ServiceApi/admit/admitService/admitService.js';
@@ -143,10 +135,6 @@ export interface IAggregateOperations {
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['inspectPinnedReads']
   >;
-  getAggregateBrowserCommands: IAddressed<
-    typeof aggregateActorVersionChainNameUtils.makeName,
-    AggregateActorVersionChain['getBrowserCommands']
-  >;
   preflightAggregateVersionRepo: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['preflightStorage']
@@ -163,14 +151,6 @@ export interface IAggregateOperations {
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['preflightStorage']
   >;
-  preflightAggregateActorVersionChain: IAddressed<
-    typeof aggregateActorVersionChainNameUtils.makeName,
-    AggregateActorVersionChain['preflightStorage']
-  >;
-  preflightAggregateActorVersionArchive: IAddressed<
-    typeof aggregateActorVersionArchiveNameUtils.makeName,
-    AggregateActorVersionArchive['preflightStorage']
-  >;
   getAggregateVersionRepoTableRows: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['getRepoTableRows']
@@ -186,14 +166,6 @@ export interface IAggregateOperations {
   getAggregateActorVersionRepoTableRows: IAddressed<
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['getRepoTableRows']
-  >;
-  getAggregateActorVersionChainTableRows: IAddressed<
-    typeof aggregateActorVersionChainNameUtils.makeName,
-    AggregateActorVersionChain['getRepoTableRows']
-  >;
-  getAggregateActorVersionArchiveTableRows: IAddressed<
-    typeof aggregateActorVersionArchiveNameUtils.makeName,
-    AggregateActorVersionArchive['getRepoTableRows']
   >;
 }
 
@@ -290,10 +262,6 @@ export interface IServiceOperations {
     typeof serviceActorVersionRepoNameUtils.makeName,
     ServiceActorVersionRepo['inspectPinnedReads']
   >;
-  getServiceBrowserCommands: IAddressed<
-    typeof serviceActorVersionChainNameUtils.makeName,
-    ServiceActorVersionChain['getBrowserCommands']
-  >;
   preflightServiceVersionRepo: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['preflightStorage']
@@ -310,14 +278,6 @@ export interface IServiceOperations {
     typeof serviceActorVersionRepoNameUtils.makeName,
     ServiceActorVersionRepo['preflightStorage']
   >;
-  preflightServiceActorVersionChain: IAddressed<
-    typeof serviceActorVersionChainNameUtils.makeName,
-    ServiceActorVersionChain['preflightStorage']
-  >;
-  preflightServiceActorVersionArchive: IAddressed<
-    typeof serviceActorVersionArchiveNameUtils.makeName,
-    ServiceActorVersionArchive['preflightStorage']
-  >;
   getServiceVersionRepoTableRows: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['getRepoTableRows']
@@ -333,14 +293,6 @@ export interface IServiceOperations {
   getServiceActorVersionRepoTableRows: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,
     ServiceActorVersionRepo['getRepoTableRows']
-  >;
-  getServiceActorVersionChainTableRows: IAddressed<
-    typeof serviceActorVersionChainNameUtils.makeName,
-    ServiceActorVersionChain['getRepoTableRows']
-  >;
-  getServiceActorVersionArchiveTableRows: IAddressed<
-    typeof serviceActorVersionArchiveNameUtils.makeName,
-    ServiceActorVersionArchive['getRepoTableRows']
   >;
 }
 

@@ -1,7 +1,3 @@
-import type { AggregateActorVersionArchive } from '../AggregateActorVersionArchive/AggregateActorVersionArchive.js';
-import { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
-import type { AggregateActorVersionChain } from '../AggregateActorVersionChain/AggregateActorVersionChain.js';
-import { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import type { AggregateActorVersionRepo } from '../AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import type { AggregateVersionArchive } from '../AggregateVersionArchive/AggregateVersionArchive.js';
@@ -9,10 +5,6 @@ import { aggregateVersionArchiveNameUtils } from '../AggregateVersionArchive/agg
 import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVersionChain.js';
 import { aggregateVersionChainNameUtils } from '../AggregateVersionChain/aggregateVersionChainName.js';
 import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
-import type { ServiceActorVersionArchive } from '../ServiceActorVersionArchive/ServiceActorVersionArchive.js';
-import { serviceActorVersionArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
-import type { ServiceActorVersionChain } from '../ServiceActorVersionChain/ServiceActorVersionChain.js';
-import { serviceActorVersionChainNameUtils } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import type { ServiceActorVersionRepo } from '../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import type { ServiceVersionArchive } from '../ServiceVersionArchive/ServiceVersionArchive.js';
@@ -93,38 +85,6 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
   ownerWorker,
 );
 
-export const getAggregateActorVersionChain = bindReleaseRepoNamespace(
-  aggregateActorVersionChainNameUtils,
-  'AGGREGATE_ACTOR_VERSION_CHAIN',
-  (worker, key) =>
-    ({
-      getBrowserCommands: (...args) =>
-        worker.getAggregateBrowserCommands(key, ...args),
-      preflightStorage: () => worker.preflightAggregateActorVersionChain(key),
-      getRepoTableRows: (...args) =>
-        worker.getAggregateActorVersionChainTableRows(key, ...args),
-    }) satisfies Pick<
-      AggregateActorVersionChain,
-      'getBrowserCommands' | 'preflightStorage' | 'getRepoTableRows'
-    >,
-  ownerWorker,
-);
-
-export const getAggregateActorVersionArchive = bindReleaseRepoNamespace(
-  aggregateActorVersionArchiveNameUtils,
-  'AGGREGATE_ACTOR_VERSION_ARCHIVE',
-  (worker, key) =>
-    ({
-      preflightStorage: () => worker.preflightAggregateActorVersionArchive(key),
-      getRepoTableRows: (...args) =>
-        worker.getAggregateActorVersionArchiveTableRows(key, ...args),
-    }) satisfies Pick<
-      AggregateActorVersionArchive,
-      'preflightStorage' | 'getRepoTableRows'
-    >,
-  ownerWorker,
-);
-
 export const getServiceVersionChain = bindReleaseRepoNamespace(
   serviceVersionChainNameUtils,
   'SERVICE_VERSION_CHAIN',
@@ -192,38 +152,6 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
   ownerWorker,
 );
 
-export const getServiceActorVersionChain = bindReleaseRepoNamespace(
-  serviceActorVersionChainNameUtils,
-  'SERVICE_ACTOR_VERSION_CHAIN',
-  (worker, key) =>
-    ({
-      getBrowserCommands: (...args) =>
-        worker.getServiceBrowserCommands(key, ...args),
-      preflightStorage: () => worker.preflightServiceActorVersionChain(key),
-      getRepoTableRows: (...args) =>
-        worker.getServiceActorVersionChainTableRows(key, ...args),
-    }) satisfies Pick<
-      ServiceActorVersionChain,
-      'getBrowserCommands' | 'preflightStorage' | 'getRepoTableRows'
-    >,
-  ownerWorker,
-);
-
-export const getServiceActorVersionArchive = bindReleaseRepoNamespace(
-  serviceActorVersionArchiveNameUtils,
-  'SERVICE_ACTOR_VERSION_ARCHIVE',
-  (worker, key) =>
-    ({
-      preflightStorage: () => worker.preflightServiceActorVersionArchive(key),
-      getRepoTableRows: (...args) =>
-        worker.getServiceActorVersionArchiveTableRows(key, ...args),
-    }) satisfies Pick<
-      ServiceActorVersionArchive,
-      'preflightStorage' | 'getRepoTableRows'
-    >,
-  ownerWorker,
-);
-
 export const getLocalAggregateActorVersionRepo = bindRepoNamespace(
   aggregateActorVersionRepoNameUtils,
   'AGGREGATE_ACTOR_VERSION_REPO',
@@ -239,11 +167,6 @@ export const getLocalAggregateVersionChain = bindRepoNamespace(
   'AGGREGATE_VERSION_CHAIN',
 );
 
-export const getLocalAggregateActorVersionChain = bindRepoNamespace(
-  aggregateActorVersionChainNameUtils,
-  'AGGREGATE_ACTOR_VERSION_CHAIN',
-);
-
 export const getLocalServiceActorVersionRepo = bindRepoNamespace(
   serviceActorVersionRepoNameUtils,
   'SERVICE_ACTOR_VERSION_REPO',
@@ -257,9 +180,4 @@ export const getLocalServiceVersionArchive = bindRepoNamespace(
 export const getLocalServiceVersionChain = bindRepoNamespace(
   serviceVersionChainNameUtils,
   'SERVICE_VERSION_CHAIN',
-);
-
-export const getLocalServiceActorVersionChain = bindRepoNamespace(
-  serviceActorVersionChainNameUtils,
-  'SERVICE_ACTOR_VERSION_CHAIN',
 );

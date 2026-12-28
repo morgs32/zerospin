@@ -1,8 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { PREPARE_AGGREGATE_REPLAY_PATH } from '@zerospin/core/system/ownerReleaseDeployment';
-import { AggregateActorVersionArchive } from '@zerospin/system-worker/AggregateActorVersionArchive/AggregateActorVersionArchive';
-import { AggregateActorVersionChain } from '@zerospin/system-worker/AggregateActorVersionChain/AggregateActorVersionChain';
 import { AggregateActorVersionRepo } from '@zerospin/system-worker/AggregateActorVersionRepo/AggregateActorVersionRepo';
 import { authenticateAggregate } from '@zerospin/system-worker/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate';
 import {
@@ -71,8 +69,6 @@ export function makeAggregateReleaseWorker(
   AggregateVersionChain: typeof AggregateVersionChain;
   AggregateVersionArchive: typeof AggregateVersionArchive;
   AggregateActorVersionRepo: typeof AggregateActorVersionRepo;
-  AggregateActorVersionChain: typeof AggregateActorVersionChain;
-  AggregateActorVersionArchive: typeof AggregateActorVersionArchive;
 } {
   const expectedRelease = {
     aggregateName: release.name,
@@ -393,15 +389,6 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.inspectPinnedReads(...args));
     }
 
-    async getAggregateBrowserCommands(
-      ...[key, ...args]: Parameters<
-        IAggregateOperations['getAggregateBrowserCommands']
-      >
-    ): ReturnType<IAggregateOperations['getAggregateBrowserCommands']> {
-      const repo = this.#getAggregateActorVersionChain(key);
-      return ownerReply(repo.getBrowserCommands(...args));
-    }
-
     async preflightAggregateVersionRepo(
       key: Parameters<typeof AggregateVersionRepo.getRepo>[0]['key'],
     ) {
@@ -427,20 +414,6 @@ export function makeAggregateReleaseWorker(
       key: Parameters<typeof AggregateActorVersionRepo.getRepo>[0]['key'],
     ) {
       const repo = this.#getAggregateActorVersionRepo(key);
-      return ownerReply(repo.preflightStorage());
-    }
-
-    async preflightAggregateActorVersionChain(
-      key: Parameters<typeof AggregateActorVersionChain.getRepo>[0]['key'],
-    ) {
-      const repo = this.#getAggregateActorVersionChain(key);
-      return ownerReply(repo.preflightStorage());
-    }
-
-    async preflightAggregateActorVersionArchive(
-      key: Parameters<typeof AggregateActorVersionArchive.getRepo>[0]['key'],
-    ) {
-      const repo = this.#getAggregateActorVersionArchive(key);
       return ownerReply(repo.preflightStorage());
     }
 
@@ -482,28 +455,6 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.getRepoTableRows(...args));
     }
 
-    async getAggregateActorVersionChainTableRows(
-      ...[key, ...args]: Parameters<
-        IAggregateOperations['getAggregateActorVersionChainTableRows']
-      >
-    ): ReturnType<
-      IAggregateOperations['getAggregateActorVersionChainTableRows']
-    > {
-      const repo = this.#getAggregateActorVersionChain(key);
-      return ownerReply(repo.getRepoTableRows(...args));
-    }
-
-    async getAggregateActorVersionArchiveTableRows(
-      ...[key, ...args]: Parameters<
-        IAggregateOperations['getAggregateActorVersionArchiveTableRows']
-      >
-    ): ReturnType<
-      IAggregateOperations['getAggregateActorVersionArchiveTableRows']
-    > {
-      const repo = this.#getAggregateActorVersionArchive(key);
-      return ownerReply(repo.getRepoTableRows(...args));
-    }
-
     #getAggregateVersionRepo(
       key: Parameters<typeof AggregateVersionRepo.getRepo>[0]['key'],
     ) {
@@ -531,20 +482,6 @@ export function makeAggregateReleaseWorker(
       this.#requireRelease(key);
       return Effect.runSync(AggregateActorVersionRepo.getRepo({ key }));
     }
-
-    #getAggregateActorVersionChain(
-      key: Parameters<typeof AggregateActorVersionChain.getRepo>[0]['key'],
-    ) {
-      this.#requireRelease(key);
-      return Effect.runSync(AggregateActorVersionChain.getRepo({ key }));
-    }
-
-    #getAggregateActorVersionArchive(
-      key: Parameters<typeof AggregateActorVersionArchive.getRepo>[0]['key'],
-    ) {
-      this.#requireRelease(key);
-      return Effect.runSync(AggregateActorVersionArchive.getRepo({ key }));
-    }
   }
   return {
     AggregateReleaseWorker,
@@ -552,7 +489,5 @@ export function makeAggregateReleaseWorker(
     AggregateVersionChain,
     AggregateVersionArchive,
     AggregateActorVersionRepo,
-    AggregateActorVersionChain,
-    AggregateActorVersionArchive,
   };
 }

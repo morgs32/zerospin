@@ -14,8 +14,6 @@ import {
   validateNativeServiceAdmission,
 } from '@zerospin/system-worker/ownerOperations/validateReleaseAdmission';
 import { makeWorkerRpcEnvelope } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
-import { ServiceActorVersionArchive } from '@zerospin/system-worker/ServiceActorVersionArchive/ServiceActorVersionArchive';
-import { ServiceActorVersionChain } from '@zerospin/system-worker/ServiceActorVersionChain/ServiceActorVersionChain';
 import { ServiceActorVersionRepo } from '@zerospin/system-worker/ServiceActorVersionRepo/ServiceActorVersionRepo';
 import { admitService } from '@zerospin/system-worker/ServiceApi/admit/admitService/admitService';
 import {
@@ -77,8 +75,6 @@ export function makeServiceReleaseWorker(
   ServiceVersionChain: typeof ServiceVersionChain;
   ServiceVersionArchive: typeof ServiceVersionArchive;
   ServiceActorVersionRepo: typeof ServiceActorVersionRepo;
-  ServiceActorVersionChain: typeof ServiceActorVersionChain;
-  ServiceActorVersionArchive: typeof ServiceActorVersionArchive;
 } {
   const expectedRelease = {
     serviceName: release.name,
@@ -422,15 +418,6 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.inspectPinnedReads(...args));
     }
 
-    async getServiceBrowserCommands(
-      ...[key, ...args]: Parameters<
-        IServiceOperations['getServiceBrowserCommands']
-      >
-    ): ReturnType<IServiceOperations['getServiceBrowserCommands']> {
-      const repo = await this.#getServiceActorVersionChain(key);
-      return ownerReply(repo.getBrowserCommands(...args));
-    }
-
     async preflightServiceVersionRepo(
       key: Parameters<typeof ServiceVersionRepo.getRepo>[0]['key'],
     ) {
@@ -456,20 +443,6 @@ export function makeServiceReleaseWorker(
       key: Parameters<typeof ServiceActorVersionRepo.getRepo>[0]['key'],
     ) {
       const repo = await this.#getServiceActorVersionRepo(key);
-      return ownerReply(repo.preflightStorage());
-    }
-
-    async preflightServiceActorVersionChain(
-      key: Parameters<typeof ServiceActorVersionChain.getRepo>[0]['key'],
-    ) {
-      const repo = await this.#getServiceActorVersionChain(key);
-      return ownerReply(repo.preflightStorage());
-    }
-
-    async preflightServiceActorVersionArchive(
-      key: Parameters<typeof ServiceActorVersionArchive.getRepo>[0]['key'],
-    ) {
-      const repo = await this.#getServiceActorVersionArchive(key);
       return ownerReply(repo.preflightStorage());
     }
 
@@ -509,26 +482,6 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.getRepoTableRows(...args));
     }
 
-    async getServiceActorVersionChainTableRows(
-      ...[key, ...args]: Parameters<
-        IServiceOperations['getServiceActorVersionChainTableRows']
-      >
-    ): ReturnType<IServiceOperations['getServiceActorVersionChainTableRows']> {
-      const repo = await this.#getServiceActorVersionChain(key);
-      return ownerReply(repo.getRepoTableRows(...args));
-    }
-
-    async getServiceActorVersionArchiveTableRows(
-      ...[key, ...args]: Parameters<
-        IServiceOperations['getServiceActorVersionArchiveTableRows']
-      >
-    ): ReturnType<
-      IServiceOperations['getServiceActorVersionArchiveTableRows']
-    > {
-      const repo = await this.#getServiceActorVersionArchive(key);
-      return ownerReply(repo.getRepoTableRows(...args));
-    }
-
     async #getServiceVersionRepo(
       key: Parameters<typeof ServiceVersionRepo.getRepo>[0]['key'],
     ): Promise<
@@ -560,20 +513,6 @@ export function makeServiceReleaseWorker(
       await this.#requireRelease(key);
       return Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
     }
-
-    async #getServiceActorVersionChain(
-      key: Parameters<typeof ServiceActorVersionChain.getRepo>[0]['key'],
-    ) {
-      await this.#requireRelease(key);
-      return Effect.runSync(ServiceActorVersionChain.getRepo({ key }));
-    }
-
-    async #getServiceActorVersionArchive(
-      key: Parameters<typeof ServiceActorVersionArchive.getRepo>[0]['key'],
-    ) {
-      await this.#requireRelease(key);
-      return Effect.runSync(ServiceActorVersionArchive.getRepo({ key }));
-    }
   }
   return {
     ServiceReleaseWorker,
@@ -586,7 +525,5 @@ export function makeServiceReleaseWorker(
     ServiceVersionChain,
     ServiceVersionArchive,
     ServiceActorVersionRepo,
-    ServiceActorVersionChain,
-    ServiceActorVersionArchive,
   };
 }

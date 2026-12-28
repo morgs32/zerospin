@@ -15,7 +15,6 @@ import {
 } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystemConfig } from '@zerospin/core/system/types';
 import { isZerospinError } from '@zerospin/error';
-import { upgradeActorSession } from '@zerospin/system-worker/ownerOperations/validateNativeActorSession';
 import { runWorkerInvocation } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { deserialize, serialize } from 'capnweb';
@@ -99,7 +98,6 @@ export async function handleOwnerReleaseRequest(
       { status: 503 },
     );
   }
-  if (request.method === 'GET') return upgradeActorSession(request, identity);
   const { pathname } = new URL(request.url);
   if (request.method !== 'POST') return new Response(null, { status: 404 });
   if (pathname !== RUN_OWNER_OPERATION_PATH) {

@@ -152,10 +152,6 @@ export function makeWranglerConfig(
     { name: 'AGGREGATE_VERSION_REPO', class_name: 'AggregateVersionRepo' },
     { name: 'AGGREGATE_VERSION_CHAIN', class_name: 'AggregateVersionChain' },
     {
-      name: 'AGGREGATE_ACTOR_VERSION_ARCHIVE',
-      class_name: 'AggregateActorVersionArchive',
-    },
-    {
       name: 'AGGREGATE_VERSION_ARCHIVE',
       class_name: 'AggregateVersionArchive',
     },
@@ -165,22 +161,10 @@ export function makeWranglerConfig(
     },
     { name: 'SERVICE_VERSION_REPO', class_name: 'ServiceVersionRepo' },
     { name: 'SERVICE_VERSION_CHAIN', class_name: 'ServiceVersionChain' },
-    {
-      name: 'SERVICE_ACTOR_VERSION_ARCHIVE',
-      class_name: 'ServiceActorVersionArchive',
-    },
     { name: 'SERVICE_VERSION_ARCHIVE', class_name: 'ServiceVersionArchive' },
     {
       name: 'SERVICE_ACTOR_VERSION_REPO',
       class_name: 'ServiceActorVersionRepo',
-    },
-    {
-      name: 'AGGREGATE_ACTOR_VERSION_CHAIN',
-      class_name: 'AggregateActorVersionChain',
-    },
-    {
-      name: 'SERVICE_ACTOR_VERSION_CHAIN',
-      class_name: 'ServiceActorVersionChain',
     },
   ];
   const portable = environment === 'production';
@@ -302,8 +286,6 @@ export function getOwnerReleaseDurableObjectClassNames(release: IOwnerRelease) {
     'VersionChain',
     'VersionArchive',
     'ActorVersionRepo',
-    'ActorVersionChain',
-    'ActorVersionArchive',
   ].map(suffix => family + suffix);
 }
 

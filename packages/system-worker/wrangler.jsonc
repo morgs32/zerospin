@@ -37,10 +37,6 @@
         "class_name": "AggregateVersionChain",
       },
       {
-        "name": "AGGREGATE_ACTOR_VERSION_ARCHIVE",
-        "class_name": "AggregateActorVersionArchive",
-      },
-      {
         "name": "AGGREGATE_VERSION_ARCHIVE",
         "class_name": "AggregateVersionArchive",
       },
@@ -55,10 +51,6 @@
       { "name": "SERVICE_AGENT_REPO", "class_name": "ServiceAgentRepo" },
       { "name": "SERVICE_VERSION_CHAIN", "class_name": "ServiceVersionChain" },
       {
-        "name": "SERVICE_ACTOR_VERSION_ARCHIVE",
-        "class_name": "ServiceActorVersionArchive",
-      },
-      {
         "name": "SERVICE_VERSION_ARCHIVE",
         "class_name": "ServiceVersionArchive",
       },
@@ -71,16 +63,8 @@
         "class_name": "AggregateChain",
       },
       {
-        "name": "AGGREGATE_ACTOR_VERSION_CHAIN",
-        "class_name": "AggregateActorVersionChain",
-      },
-      {
         "name": "SERVICE_CHAIN",
         "class_name": "ServiceChain",
-      },
-      {
-        "name": "SERVICE_ACTOR_VERSION_CHAIN",
-        "class_name": "ServiceActorVersionChain",
       },
     ],
   },
@@ -112,10 +96,6 @@
 
     "SystemRepo": { "type": "durable-object", "storage": "sqlite" },
     "AggregateVersionChain": { "type": "durable-object", "storage": "sqlite" },
-    "AggregateActorVersionArchive": {
-      "type": "durable-object",
-      "storage": "sqlite",
-    },
     "AggregateVersionArchive": {
       "type": "durable-object",
       "storage": "sqlite",
@@ -130,25 +110,13 @@
     },
     "ServiceAgentRepo": { "type": "durable-object", "storage": "sqlite" },
     "ServiceVersionChain": { "type": "durable-object", "storage": "sqlite" },
-    "ServiceActorVersionArchive": {
-      "type": "durable-object",
-      "storage": "sqlite",
-    },
     "ServiceVersionArchive": { "type": "durable-object", "storage": "sqlite" },
     "ServiceActorVersionRepo": {
       "type": "durable-object",
       "storage": "sqlite",
     },
     "AggregateChain": { "type": "durable-object", "storage": "sqlite" },
-    "AggregateActorVersionChain": {
-      "type": "durable-object",
-      "storage": "sqlite",
-    },
     "ServiceChain": { "type": "durable-object", "storage": "sqlite" },
-    "ServiceActorVersionChain": {
-      "type": "durable-object",
-      "storage": "sqlite",
-    },
   },
   "observability": {
     "enabled": false,

@@ -1,6 +1,5 @@
 export { AgentEnrollmentWorker } from './projection/AgentEnrollmentWorker.js';
 export { AggregateVersionChain } from './AggregateVersionChain/AggregateVersionChain.js';
-export { AggregateActorVersionArchive } from './AggregateActorVersionArchive/AggregateActorVersionArchive.js';
 export { AggregateVersionArchive } from './AggregateVersionArchive/AggregateVersionArchive.js';
 export { AggregateActorVersionRepo } from './AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 export { AggregateActorChain } from './AggregateActorChain/AggregateActorChain.js';
@@ -10,11 +9,8 @@ export { ServiceActorChain } from './ServiceActorChain/ServiceActorChain.js';
 export { ServiceActorExposedArchive } from './ServiceActorVersionArchive/ServiceActorExposedArchive.js';
 export { ServiceActorCommandArchive } from './ServiceActorCommandArchive/ServiceActorCommandArchive.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
-export { AggregateActorVersionChain } from './AggregateActorVersionChain/AggregateActorVersionChain.js';
-export { ServiceActorVersionChain } from './ServiceActorVersionChain/ServiceActorVersionChain.js';
 export { ServiceChain } from './ServiceChain/ServiceChain.js';
 export { SystemRepo } from './SystemRepo/SystemRepo.js';
 export { ServiceVersionChain } from './ServiceVersionChain/ServiceVersionChain.js';
-export { ServiceActorVersionArchive } from './ServiceActorVersionArchive/ServiceActorVersionArchive.js';
 export { ServiceVersionArchive } from './ServiceVersionArchive/ServiceVersionArchive.js';
 export { ServiceActorVersionRepo } from './ServiceActorVersionRepo/ServiceActorVersionRepo.js';
