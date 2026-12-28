@@ -157,33 +157,31 @@ cursor fails even when the second device has a new producer ID.
    the Actor Chain. It strips caller-supplied Zerospin headers and
    derives the destination and verified identity from the stored admission.
    A failed downstream upgrade requires a fresh ticket. The Chain retains
-   each connection's model names and contract versions. On later messages
-   it checks the selection against that exact Actor release. A historical
-   contract version elsewhere in the System grants no access.
-2. On resume the Chain checks the Node, the public checkpoint and the
-   private `outcomeIndex`. Public history can be current while a private
-   result is missing. Replay advances both cursors and filters each page
-   to the session's selected models.
-3. The Chain rechecks connection authority after asynchronous reads.
-   `AggregateSessionChain` and `ServiceActorChain` check access for
-   each attachment before releasing a replay page or live batch. A replaced
-   socket or changed attachment cannot use another reader's answer. Denial withholds even the older backlog.
-   An unavailable check closes the connection for retry.
-4. In one synchronous turn the Chain checks that the head still matches,
-   sends `replay-complete` and marks the socket live. If 43 arrived during
-   replay at 42, replay covers 43 before the switch. If it arrives after
-   the switch, the live broadcast delivers it.
+   the exact model names and contract versions validated by the release
+   for this Session. The connection lock binds them to both versions.
+2. On resume the Chain verifies the Node, checkpoint hash and private
+   `outcomeIndex`. It captures one exposed head. If the Node has applied
+   resource changes through 42 but missed its own earlier push result,
+   the Chain sends that result with an empty delta. It then replays any
+   later changes through the captured head in bounded pages.
+3. Each replay page requires current access. The Chain rechecks access
+   before going live even when replay was empty. It arms recovery, sends
+   `replay-complete` and marks the connection live in one synchronous turn.
+   If the captured head was 42 and command 43 arrived during replay, the
+   completion still names 42. The first live flush picks up 43.
+4. A live connection tracks `deliveredThrough` and, while a reader
+   subscribes to [private history](/handbook/sessions-and-synchronization#read-private-command-history),
+   `historyDeliveredThrough`. The Chain freezes a bounded batch from either
+   or both streams. One call to the addressed release's `checkSessionAccess`
+   covers that batch. Before sending, the Chain checks the same socket,
+   attachment, lock, subscription and cursors again. A later batch needs
+   its own check.
 
-A failed send leaves history intact for the next
-[session resume](/handbook/sessions-and-synchronization).
-`ServiceActorChain` checks that the socket is open before sending
-a notice and checks again before requesting closure. If a broadcast and
-a message handler both call `disposeConnection`, each call still attempts
-to clear the socket attachment and delete the connection's capability row,
-even if a socket operation throws.
-
-After hibernation, the Chain enumerates surviving sockets before pruning
-absent connections. Failed enumeration leaves the saved capabilities intact.
+The Chain acknowledges producers once their rows are durable. A slow
+access check or failed send affects only that connection. After hibernation
+the alarm compares surviving attachments with retained history. Closing a
+socket discards its progress. A reconnect starts from what the Node applied,
+which can be earlier than what the previous socket sent.
 
 ## From selected history to a Session
 

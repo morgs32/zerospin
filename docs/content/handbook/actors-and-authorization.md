@@ -179,13 +179,14 @@ the selected models and grants. It cannot prove continuing membership.
    `AggregateChain.registerNode` checks current access and binds that Node
    to the Aggregate release, Actor, session and verified claims. Resume
    verifies the same binding before reading history.
-3. `AggregateActorHistory.initializeCheckpoint` records the first imported
+3. `AggregateActorChain.initializeCheckpoint` records the first imported
    position and `dispositionChainHash`. This checkpoint is the earliest
    replay position on every device for this user, Actor and Aggregate
    release. A later snapshot on another device cannot move it.
 4. `SystemRepo` checks the user again when spending the WebSocket ticket.
-   `AggregateSessionChain` checks on resume and before switching to live
-   delivery. Each [snapshot, catch-up page or live batch](/handbook/selected-views)
+   `AggregateActorChain` and `ServiceActorChain` check the addressed
+   release before each replay page, before switching to live delivery
+   and once per nonempty live batch. Each [snapshot, catch-up page or live batch](/handbook/selected-views)
    is fixed before its release check. A delayed result applies only to
    the same socket and attachment.
 
