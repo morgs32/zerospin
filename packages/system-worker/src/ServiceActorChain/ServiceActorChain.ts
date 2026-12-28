@@ -50,26 +50,29 @@ export class ServiceActorChain {
       }) => Effect.Effect<IServiceActorVersionArchive, IZerospinError>;
     },
   ) {
+    const { key, getCommandArchive, getVersionArchive, ...storage } = props;
     const originals = actorCommandHistory({
-      ...props,
+      ...storage,
+      key,
       keySchema: serviceActorChainName.keyCodec,
       commandSchema: ServiceHistoryCommandSchema,
       sourceIndex: command => command.serviceIndex,
-      getArchive: props.getCommandArchive,
+      getArchive: getCommandArchive,
     });
     this.appendOriginalCommand = originals.append;
     this.readPage = originals.readPage;
     this.readTip = originals.readTip;
     const versions = actorVersionHistory({
-      ...props,
+      ...storage,
+      key,
       sourceSchema: Schema.toType(ServiceActorVersionKeySchema),
       genesis: genesisDispositionChainHash,
       commandSchema: ServiceExposedPublicationSchema,
       toRow: toServiceActorRow,
       fromRow: fromServiceActorRow,
-      expectedClaims: serviceResolutionClaims(props.key),
+      expectedClaims: serviceResolutionClaims(key),
       archiveAt: (sourceKey, firstServiceIndex) =>
-        props.getVersionArchive({ key: { ...sourceKey, firstServiceIndex } }),
+        getVersionArchive({ key: { ...sourceKey, firstServiceIndex } }),
       archivePage: (afterServiceIndex, throughServiceIndex, limit) => ({
         afterServiceIndex,
         throughServiceIndex,

@@ -59,6 +59,7 @@ export function actorCommandHistory<
   const {
     db,
     activate,
+    commitWithRecovery,
     key,
     keySchema,
     commandSchema,
@@ -180,7 +181,7 @@ export function actorCommandHistory<
         tx.insert(commands)
           .values(encodeRow({ actorCommandIndex: tip + 1, command }))
           .run();
-      })(db).pipe(props.commitWithRecovery);
+      })(db).pipe(commitWithRecovery);
     },
     effect => effect.pipe(appendGate.withPermits(1)),
   );

@@ -50,26 +50,29 @@ export class AggregateActorChain {
       }) => Effect.Effect<IAggregateActorVersionArchive, IZerospinError>;
     },
   ) {
+    const { key, getCommandArchive, getVersionArchive, ...storage } = props;
     const originals = actorCommandHistory({
-      ...props,
+      ...storage,
+      key,
       keySchema: aggregateActorChainName.keyCodec,
       commandSchema: AggregateHistoryCommandSchema,
       sourceIndex: command => command.aggregateIndex,
-      getArchive: props.getCommandArchive,
+      getArchive: getCommandArchive,
     });
     this.appendOriginalCommand = originals.append;
     this.readPage = originals.readPage;
     this.readTip = originals.readTip;
     const versions = actorVersionHistory({
-      ...props,
+      ...storage,
+      key,
       sourceSchema: Schema.toType(AggregateActorVersionKeySchema),
       genesis: genesisDispositionChainHash,
       commandSchema: AggregateExposedPublicationSchema,
       toRow: toAggregateActorRow,
       fromRow: fromAggregateActorRow,
-      expectedClaims: sessionIdentity(props.key),
+      expectedClaims: sessionIdentity(key),
       archiveAt: (sourceKey, firstAggregateIndex) =>
-        props.getVersionArchive({ key: { ...sourceKey, firstAggregateIndex } }),
+        getVersionArchive({ key: { ...sourceKey, firstAggregateIndex } }),
       archivePage: (afterAggregateIndex, throughAggregateIndex, limit) => ({
         afterAggregateIndex,
         throughAggregateIndex,
