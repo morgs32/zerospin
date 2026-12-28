@@ -34,6 +34,7 @@ export class AggregateActorStorage {
   readonly getResolvedThrough;
   readonly readResolutions;
   readonly appendExposedCommands;
+  readonly readBrowserPage;
   readonly readExposedCommands;
   readonly appendOriginalCommand;
   readonly readPage;
@@ -89,6 +90,7 @@ export class AggregateActorStorage {
     this.getResolvedThrough = versions.getResolvedThrough;
     this.readResolutions = versions.readResolutions;
     this.appendExposedCommands = versions.appendExposedCommands;
+    this.readBrowserPage = versions.readBrowserPage;
     this.readExposedCommands = versions.readExposedCommands;
   }
 }

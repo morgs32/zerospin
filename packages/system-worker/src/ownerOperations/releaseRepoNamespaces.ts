@@ -74,6 +74,8 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
   'AGGREGATE_ACTOR_VERSION_REPO',
   (worker, key) =>
     ({
+      getInitializationStatus: () =>
+        worker.getAggregateActorInitializationStatus(key),
       getSnapshot: (...args) => worker.getAggregateActorSnapshot(key, ...args),
       inspectPinnedReads: (...args) =>
         worker.inspectAggregateActorPinnedReads(key, ...args),
@@ -82,6 +84,7 @@ export const getAggregateActorVersionRepo = bindReleaseRepoNamespace(
         worker.getAggregateActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       AggregateActorVersionRepo,
+      | 'getInitializationStatus'
       | 'getSnapshot'
       | 'inspectPinnedReads'
       | 'preflightStorage'
@@ -170,6 +173,8 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
   'SERVICE_ACTOR_VERSION_REPO',
   (worker, key) =>
     ({
+      getInitializationStatus: () =>
+        worker.getServiceActorInitializationStatus(key),
       getSnapshot: (...args) => worker.getServiceActorSnapshot(key, ...args),
       inspectPinnedReads: (...args) =>
         worker.inspectServiceActorPinnedReads(key, ...args),
@@ -178,6 +183,7 @@ export const getServiceActorVersionRepo = bindReleaseRepoNamespace(
         worker.getServiceActorVersionRepoTableRows(key, ...args),
     }) satisfies Pick<
       ServiceActorVersionRepo,
+      | 'getInitializationStatus'
       | 'getSnapshot'
       | 'inspectPinnedReads'
       | 'preflightStorage'

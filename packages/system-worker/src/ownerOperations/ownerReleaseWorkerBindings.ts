@@ -131,6 +131,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionChainNameUtils.makeName,
     AggregateVersionChain['enrollAgentFromImportedCheckpoint']
   >;
+  getAggregateActorInitializationStatus: IAddressed<
+    typeof aggregateActorVersionRepoNameUtils.makeName,
+    AggregateActorVersionRepo['getInitializationStatus']
+  >;
   getAggregateActorSnapshot: IAddressed<
     typeof aggregateActorVersionRepoNameUtils.makeName,
     AggregateActorVersionRepo['getSnapshot']
@@ -273,6 +277,10 @@ export interface IServiceOperations {
   enrollServiceAgent: IAddressed<
     typeof serviceVersionChainNameUtils.makeName,
     ServiceVersionChain['enrollAgentFromImportedCheckpoint']
+  >;
+  getServiceActorInitializationStatus: IAddressed<
+    typeof serviceActorVersionRepoNameUtils.makeName,
+    ServiceActorVersionRepo['getInitializationStatus']
   >;
   getServiceActorSnapshot: IAddressed<
     typeof serviceActorVersionRepoNameUtils.makeName,

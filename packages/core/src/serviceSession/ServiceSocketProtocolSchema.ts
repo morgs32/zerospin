@@ -1,6 +1,10 @@
 import { PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
+import {
+  HistorySubscriptionSchema,
+  ServiceHistoryEntrySchema,
+} from '../commandHistory/CommandHistorySchema.ts';
 import { ServiceNodePushSchema } from '../contracts/CommandSchema.ts';
 import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
 import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
@@ -19,6 +23,7 @@ export const ServiceDispositionChainHashSchema = Schema.String.check(
 );
 /** Protocol codecs describe transport; canonical service admission owns domain validation. */
 export const ServiceSocketClientMessageSchema = Schema.Union([
+  ...HistorySubscriptionSchema.members,
   Schema.Struct({
     type: Schema.Literal('resume'),
     nodeId: Schema.NonEmptyString,
@@ -32,6 +37,10 @@ export const ServiceSocketClientMessageSchema = Schema.Union([
   }),
 ]);
 export const ServiceSocketServerMessageSchema = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal('historyCommand'),
+    command: ServiceHistoryEntrySchema,
+  }),
   Schema.Struct({
     type: Schema.Literal('commands'),
     commands: Schema.Array(ServiceExposedCommandSchema).check(

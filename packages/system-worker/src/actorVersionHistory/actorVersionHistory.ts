@@ -415,7 +415,47 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
     return commands;
   });
 
+  // Session page reads have no Node binding. Only socket delivery may include a resolution.
+  const readBrowserPage = Effect.fn('ActorChain.readBrowserPage')(
+    function* (input: {
+      sourceKey: SOURCE;
+      afterIndex: number;
+      modelNames: readonly string[];
+    }) {
+      const { sourceKey, afterIndex, modelNames } = input;
+      if (!Schema.is(Schema.Array(Schema.NonEmptyString))(modelNames)) {
+        return yield* makeZerospinError('actor-capability-mismatch');
+      }
+      const { ownerIndex, dispositionChainHash } = yield* load({ sourceKey });
+      const page = yield* readExposedCommands({
+        sourceKey,
+        afterIndex,
+        throughIndex: ownerIndex,
+        limit: maxPublicationPageSize,
+      });
+      const visible = ({ modelName }: { modelName: string }) =>
+        modelNames.includes(modelName);
+      const commands = page.map(command => {
+        const { ownerIndex, id, commandName, dispositionChainHash, delta } =
+          toRow(command);
+        return {
+          ownerIndex,
+          id,
+          commandName,
+          dispositionChainHash,
+          failure: null,
+          delta: {
+            upserted: delta.upserted.filter(visible),
+            deleted: delta.deleted.filter(visible),
+          },
+        };
+      });
+      return { ownerIndex, dispositionChainHash, commands };
+    },
+  );
+
   return {
+    readBrowserPage,
     initializeCheckpoint,
     readHead,
     appendExposedCommands,

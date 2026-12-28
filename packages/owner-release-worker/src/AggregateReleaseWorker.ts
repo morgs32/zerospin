@@ -364,6 +364,17 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
     }
 
+    async getAggregateActorInitializationStatus(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['getAggregateActorInitializationStatus']
+      >
+    ): ReturnType<
+      IAggregateOperations['getAggregateActorInitializationStatus']
+    > {
+      const repo = this.#getAggregateActorVersionRepo(key);
+      return ownerReply(repo.getInitializationStatus(...args));
+    }
+
     async getAggregateActorSnapshot(
       ...[key, ...args]: Parameters<
         IAggregateOperations['getAggregateActorSnapshot']

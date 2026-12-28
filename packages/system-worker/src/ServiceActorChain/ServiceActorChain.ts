@@ -6,10 +6,14 @@ import {
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
-import type {IState} from '../actorSocket/types.js';
-import { serviceActorSocket } from './serviceActorSocket.js';
-import { Server,type Connection,type ConnectionContext,type WSMessage } from 'partyserver';
+import {
+  Server,
+  type Connection,
+  type ConnectionContext,
+  type WSMessage,
+} from 'partyserver';
 
+import type { IState } from '../actorSocket/types.js';
 import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
 import { notifyActorEnrollment } from '../actorVersionHistory/notifyActorEnrollment.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
@@ -34,6 +38,7 @@ import {
   serviceActorChainName,
   type IServiceActorKey,
 } from './serviceActorChainName.js';
+import { serviceActorSocket } from './serviceActorSocket.js';
 import { ServiceActorStorage } from './ServiceActorStorage.js';
 
 export class ServiceActorChain extends makeMigratableDORepo(
@@ -63,36 +68,45 @@ export class ServiceActorChain extends makeMigratableDORepo(
     getVersionArchive: getServiceActorExposedArchive,
   });
 
-  readonly #socket = serviceActorSocket(this.key,{
-    db:this.db, history:this.#history, alarms:this.repoAlarms,
-    getConnection:this.getConnection.bind(this),
-    getConnections:this.getConnections.bind(this),
+  readonly #socket = serviceActorSocket(this.key, {
+    db: this.db,
+    history: this.#history,
+    alarms: this.repoAlarms,
+    getConnection: this.getConnection.bind(this),
+    getConnections: this.getConnections.bind(this),
   });
 
-  override async fetch(request:Request){
+  override async fetch(request: Request) {
     await this.activate();
     return super.fetch(request);
   }
 
-  override async onConnect(connection:Connection<IState>, context:ConnectionContext){
+  override async onConnect(
+    connection: Connection<IState>,
+    context: ConnectionContext,
+  ) {
     await this.activate();
-    return runWorkerPromise(runWorkerInvocation(this.#socket.connect(connection,context.request)));
+    return runWorkerPromise(
+      runWorkerInvocation(this.#socket.connect(connection, context.request)),
+    );
   }
 
-  override async onMessage(connection:Connection<IState>, message:WSMessage){
+  override async onMessage(connection: Connection<IState>, message: WSMessage) {
     await this.activate();
-    return runWorkerPromise(runWorkerInvocation(this.#socket.message(connection,message)));
+    return runWorkerPromise(
+      runWorkerInvocation(this.#socket.message(connection, message)),
+    );
   }
 
-  override async onClose(connection:Connection<IState>){
+  override async onClose(connection: Connection<IState>) {
     await this.activate();
     this.#socket.close(connection);
   }
 
-  override async onError(connection:Connection<IState>){
+  override async onError(connection: Connection<IState>) {
     await this.activate();
     this.#socket.close(connection);
-    connection.close(1011,'service-session-connection-error');
+    connection.close(1011, 'service-session-connection-error');
   }
 
   async notifyReady(input: { sourceKey: IServiceActorVersionKey }) {
@@ -135,7 +149,10 @@ export class ServiceActorChain extends makeMigratableDORepo(
     command: IServiceHistoryCommand;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
-      this.#history.appendOriginalCommand(input).pipe(Effect.tap(()=>Effect.sync(this.#socket.wake)),makeWorkerRpcEnvelope),
+      this.#history.appendOriginalCommand(input).pipe(
+        Effect.tap(() => Effect.sync(this.#socket.wake)),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -164,7 +181,10 @@ export class ServiceActorChain extends makeMigratableDORepo(
     input: Parameters<ServiceActorStorage['appendExposedCommands']>[0],
   ) {
     return runWorkerPromise(
-      this.#history.appendExposedCommands(input).pipe(Effect.tap(()=>Effect.sync(this.#socket.wake)),makeWorkerRpcEnvelope),
+      this.#history.appendExposedCommands(input).pipe(
+        Effect.tap(() => Effect.sync(this.#socket.wake)),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -181,6 +201,19 @@ export class ServiceActorChain extends makeMigratableDORepo(
   ) {
     return runWorkerPromise(
       this.#history.getResolvedThrough(input).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async readBrowserPage(
+    input: Parameters<ServiceActorStorage['readBrowserPage']>[0],
+  ): Promise<
+    IRpcEnvelope<
+      Effect.Success<ReturnType<ServiceActorStorage['readBrowserPage']>>,
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      this.#history.readBrowserPage(input).pipe(makeWorkerRpcEnvelope),
     );
   }
 

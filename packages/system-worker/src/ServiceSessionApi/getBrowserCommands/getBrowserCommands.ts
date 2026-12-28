@@ -1,12 +1,12 @@
 import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
-import { filterServiceBrowserCommand } from '@zerospin/core/serviceSession/filterServiceBrowserCommand';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
-import { ServiceActorVersionChains } from '../../repoServices/ServiceActorVersionChains.js';
+import { getServiceActorChain } from '../../ServiceActorChain/getServiceActorChain.js';
+import type { ServiceActorChain } from '../../ServiceActorChain/ServiceActorChain.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { sessionFailure } from '../../sessionFailure.js';
 import { Initialized } from '../Initialized.js';
@@ -53,36 +53,32 @@ export const getBrowserCommands = rpcMethod({
       ...authResults.serviceSessionLock,
     });
     yield* check;
-    const chains = yield* ServiceActorVersionChains;
-    const chain = yield* chains.getRepo({
-      key: {
-        systemId: authResults.systemId,
-        serviceName: authResults.serviceName,
-        serviceVersion,
-        projection: authResults.projection,
-        actorName: authResults.serviceSessionLock.actorName,
-        actorVersion: authResults.serviceSessionLock.actorVersion,
-      },
-    });
-    return yield* Effect.promise(() =>
-      chain.getBrowserCommands({
-        afterServiceIndex,
-        models: authResults.serviceSessionLock.models,
+    const sourceKey = {
+      systemId: authResults.systemId,
+      serviceName: authResults.serviceName,
+      serviceVersion,
+      actorName: authResults.serviceSessionLock.actorName,
+      actorVersion: authResults.serviceSessionLock.actorVersion,
+      identity: authResults.claims.identity,
+    };
+    const chain: Pick<ServiceActorChain, 'readBrowserPage'> =
+      yield* getServiceActorChain({ key: sourceKey });
+    const page = yield* Effect.promise(() =>
+      chain.readBrowserPage({
+        sourceKey,
+        afterIndex: afterServiceIndex,
+        modelNames: Object.keys(authResults.serviceSessionLock.models),
       }),
-    ).pipe(
-      Effect.flatMap(envelope => readRpcEnvelope(envelope)),
-      Effect.tap(() => check),
-      Effect.map(value => ({
-        serviceIndex: value.serviceIndex,
-        dispositionChainHash: value.dispositionChainHash,
-        commands: value.commands.map(output =>
-          filterServiceBrowserCommand(
-            output,
-            authResults.serviceSessionLock.models,
-          ),
-        ),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    yield* check;
+    return {
+      serviceIndex: page.ownerIndex,
+      dispositionChainHash: page.dispositionChainHash,
+      commands: page.commands.map(({ ownerIndex, ...command }) => ({
+        ...command,
+        serviceIndex: ownerIndex,
       })),
-    );
+    };
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),

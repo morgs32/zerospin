@@ -205,6 +205,19 @@ export class AggregateActorChain extends makeMigratableDORepo(
     );
   }
 
+  async readBrowserPage(
+    input: Parameters<AggregateActorStorage['readBrowserPage']>[0],
+  ): Promise<
+    IRpcEnvelope<
+      Effect.Success<ReturnType<AggregateActorStorage['readBrowserPage']>>,
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      this.#history.readBrowserPage(input).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
   async readExposedCommands(
     input: Parameters<AggregateActorStorage['readExposedCommands']>[0],
   ) {

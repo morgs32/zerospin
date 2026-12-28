@@ -1,6 +1,10 @@
 import { PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
+import {
+  AggregateHistoryEntrySchema,
+  HistorySubscriptionSchema,
+} from '../commandHistory/CommandHistorySchema.ts';
 import { AggregateNodePushSchema } from '../contracts/CommandSchema.ts';
 import { ActorSocketReadinessSchema } from '../Node/ActorSocketReadinessSchema.ts';
 import { NodePushAdmissionSchema } from '../Node/NodePushAdmissionSchema.ts';
@@ -21,6 +25,7 @@ const dispositionChainHash = Schema.String.check(
 
 /** Both aggregate socket implementations use this exact client wire contract. */
 export const AggregateSocketClientMessageSchema = Schema.Union([
+  ...HistorySubscriptionSchema.members,
   Schema.Struct({
     type: Schema.Literal('resume'),
     nodeId: Schema.NonEmptyString,
@@ -36,6 +41,10 @@ export const AggregateSocketClientMessageSchema = Schema.Union([
 
 /** Public execution progress and the private outcome prefix remain independent. */
 export const AggregateSocketServerMessageSchema = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal('historyCommand'),
+    command: AggregateHistoryEntrySchema,
+  }),
   Schema.Struct({
     type: Schema.Literal('commands'),
     commands: Schema.Array(AggregateExposedCommandSchema),

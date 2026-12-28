@@ -395,6 +395,15 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.enrollAgentFromImportedCheckpoint(...args));
     }
 
+    async getServiceActorInitializationStatus(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['getServiceActorInitializationStatus']
+      >
+    ): ReturnType<IServiceOperations['getServiceActorInitializationStatus']> {
+      const repo = await this.#getServiceActorVersionRepo(key);
+      return ownerReply(repo.getInitializationStatus(...args));
+    }
+
     async getServiceActorSnapshot(
       ...[key, ...args]: Parameters<
         IServiceOperations['getServiceActorSnapshot']

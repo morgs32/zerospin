@@ -5,6 +5,15 @@ import * as Schema from 'effect/Schema';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 const position = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0));
+export const HistorySubscriptionSchema = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal('subscribeHistory'),
+    afterActorCommandIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+  Schema.Struct({ type: Schema.Literal('unsubscribeHistory') }),
+]);
+export type IHistorySubscription = typeof HistorySubscriptionSchema.Type;
+
 export const HistoryRequestSchema = Schema.Struct({
   limit: Schema.Number.check(
     Schema.isInt(),

@@ -4,9 +4,10 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { AggregateActorChain } from '../../AggregateActorChain/AggregateActorChain.js';
+import { getAggregateActorChain } from '../../AggregateActorChain/getAggregateActorChain.js';
 import { requireSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
-import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
 import { sessionFailure } from '../../sessionFailure.js';
 import { Initialized } from '../Initialized.js';
 
@@ -45,32 +46,32 @@ export const getBrowserCommands = rpcMethod({
       });
     }
     yield* requireSessionAccess(authResults);
-    const chains = yield* AggregateActorVersionChains;
-    const chain = yield* chains.getRepo({
-      key: {
-        systemId: authResults.systemId,
-        aggregateVersion,
-        aggregateId: authResults.aggregateId,
-        aggregateName: authResults.aggregateName,
-        actorName: authResults.actorName,
-        actorVersion: authResults.actorVersion,
-        projection: authResults.claims.projection,
-      },
-    });
+    const sourceKey = {
+      systemId: authResults.systemId,
+      aggregateVersion,
+      aggregateId: authResults.aggregateId,
+      aggregateName: authResults.aggregateName,
+      actorName: authResults.actorName,
+      actorVersion: authResults.actorVersion,
+      identity: authResults.claims.identity,
+    };
+    const chain: Pick<AggregateActorChain, 'readBrowserPage'> =
+      yield* getAggregateActorChain({ key: sourceKey });
     const page = yield* Effect.promise(() =>
-      chain.getBrowserCommands({
-        afterAggregateIndex,
-        definition: {
-          name: authResults.sessionName,
-          actorName: authResults.actorName,
-          actorVersion: authResults.actorVersion,
-          claims: authResults.claims,
-          modelNames: Object.keys(authResults.aggregateSessionLock.models),
-        },
+      chain.readBrowserPage({
+        sourceKey,
+        afterIndex: afterAggregateIndex,
+        modelNames: Object.keys(authResults.aggregateSessionLock.models),
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     yield* requireSessionAccess(authResults);
-    return { tip: page.tip, commands: page.commands };
+    return {
+      tip: page.ownerIndex,
+      commands: page.commands.map(({ ownerIndex, ...command }) => ({
+        ...command,
+        aggregateIndex: ownerIndex,
+      })),
+    };
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),
