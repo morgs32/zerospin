@@ -60,31 +60,16 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
   }
   function fail(socket: ISocket, error: unknown) {
     if (!attached(socket)) return;
-    if (
-      Schema.is(
-        Schema.Struct({
-          code: Schema.Literal('node-admission-identity-mismatch'),
-        }),
-      )(error)
-    ) {
-      invalid(socket, 'node-identity-mismatch');
-      return;
+    const code = Schema.is(Schema.Struct({ code: Schema.String }))(error)
+      ? error.code
+      : 'session-access-unavailable';
+    if (code === 'node-admission-identity-mismatch') {
+      return invalid(socket, 'node-identity-mismatch');
     }
-    if (
-      Schema.is(
-        Schema.Struct({
-          code: Schema.Literal('node-recovery-checkpoint-invalid'),
-        }),
-      )(error)
-    ) {
-      invalid(socket);
-      return;
-    }
-    const reason =
-      Schema.is(Schema.Struct({ code: Schema.String }))(error) &&
-      isActorSocketAccessReason(error.code)
-        ? error.code
-        : 'session-access-unavailable';
+    if (code === 'node-recovery-checkpoint-invalid') return invalid(socket);
+    const reason = isActorSocketAccessReason(code)
+      ? code
+      : 'session-access-unavailable';
     close(socket, actorSocketAccessCodes[reason], reason);
   }
   function protect(
@@ -197,7 +182,18 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
     );
   }
   function wake() {
-    for (const socket of getConnections<IState>()) start(socket);
+    for (const socket of getConnections<IState>()) {
+      try {
+        start(socket);
+      } catch {
+        // A broken attachment cannot fail the durable append or stop another socket.
+        try {
+          close(socket, 1011, 'session-delivery-unavailable');
+        } catch {
+          /* Already disconnected. */
+        }
+      }
+    }
   }
   alarms.attach({
     readNextWakeAt() {
@@ -292,6 +288,8 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
           }
           const replaying: IReplaying = {
             ...state,
+            // A fresh reference fences a delayed live check even when the new
+            // resume reaches the very same cursors. Other state updates retain it.
             claims: { ...state.claims },
             phase: 'replaying',
             nodeId: request.nodeId,
@@ -299,16 +297,22 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
           socket.setState(replaying);
           const props = delivery(socket, replaying);
           if (!props) return;
-          const registered = yield* options.register(
-            props.sourceKey,
-            replaying,
+          yield* Effect.gen(function* () {
+            const registered = yield* options.register(
+              props.sourceKey,
+              replaying,
+            );
+            if (!props.isCurrent()) return;
+            if (!registered) {
+              invalid(socket, 'node-producer-not-registered');
+              return;
+            }
+            yield* replay({ ...props, state: replaying, resume: request });
+          }).pipe(
+            Effect.catchCause(cause =>
+              props.isCurrent() ? Effect.failCause(cause) : Effect.void,
+            ),
           );
-          if (!props.isCurrent()) return;
-          if (!registered) {
-            invalid(socket, 'node-producer-not-registered');
-            return;
-          }
-          yield* replay({ ...props, state: replaying, resume: request });
           start(socket);
           return;
         }
@@ -338,6 +342,7 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
               if (
                 attached(socket) &&
                 current?.phase === 'live' &&
+                current.claims === state.claims &&
                 current.binding === state.binding
               ) {
                 socket.setState({

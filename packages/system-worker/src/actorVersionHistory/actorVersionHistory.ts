@@ -19,6 +19,7 @@ import {
 import {
   appendActorRow,
   readActorRow,
+  selectedCommand,
   versionFilter,
   type IActorRow,
   type IActorVersion,
@@ -433,23 +434,9 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
         throughIndex: ownerIndex,
         limit: maxPublicationPageSize,
       });
-      const visible = ({ modelName }: { modelName: string }) =>
-        modelNames.includes(modelName);
-      const commands = page.map(command => {
-        const { ownerIndex, id, commandName, dispositionChainHash, delta } =
-          toRow(command);
-        return {
-          ownerIndex,
-          id,
-          commandName,
-          dispositionChainHash,
-          failure: null,
-          delta: {
-            upserted: delta.upserted.filter(visible),
-            deleted: delta.deleted.filter(visible),
-          },
-        };
-      });
+      const commands = page.map(command =>
+        selectedCommand(toRow(command), modelNames),
+      );
       return { ownerIndex, dispositionChainHash, commands };
     },
   );

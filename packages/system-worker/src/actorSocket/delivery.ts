@@ -2,7 +2,10 @@ import { isZerospinError, makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { maxPublicationPageSize as limit } from '../actorVersionHistory/actorPublication.js';
-import type { IActorRow } from '../actorVersionHistory/actorRows.js';
+import {
+  selectedCommand,
+  type IActorRow,
+} from '../actorVersionHistory/actorRows.js';
 
 import type { IDelivery, ILive, IReplaying, IResume } from './types.js';
 
@@ -13,36 +16,20 @@ function browserCommands<K, C>(
   rows: readonly IActorRow[],
 ) {
   const { indexField, state, lock } = props;
-  const visible = ({ modelName }: { modelName: string }) =>
-    lock.modelNames.includes(modelName);
-  return rows.map(
-    ({
-      id,
-      commandName,
-      ownerIndex,
-      dispositionChainHash,
-      delta,
-      commandResolution,
-    }) => {
-      const resolution =
-        commandResolution?.nodeId === state.nodeId &&
-        commandResolution.sessionName === state.sessionName
-          ? commandResolution
-          : null;
-      return {
-        id,
-        commandName,
-        [indexField]: ownerIndex,
-        dispositionChainHash,
-        delta: {
-          upserted: delta.upserted.filter(visible),
-          deleted: delta.deleted.filter(visible),
-        },
-        failure: resolution?.failure ?? null,
-        ...(resolution ? { pushIndex: resolution.pushIndex } : {}),
-      };
-    },
-  );
+  return rows.map(row => {
+    const { ownerIndex, ...command } = selectedCommand(row, lock.modelNames);
+    const resolution = row.commandResolution;
+    const owns =
+      resolution?.nodeId === state.nodeId &&
+      resolution.sessionName === state.sessionName;
+    return {
+      ...command,
+      [indexField]: ownerIndex,
+      ...(owns
+        ? { failure: resolution.failure, pushIndex: resolution.pushIndex }
+        : {}),
+    };
+  });
 }
 
 const selectedPage = Effect.fn('ActorChain.selectedPage')(function* <K, C>(

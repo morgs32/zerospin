@@ -105,3 +105,21 @@ export function readActorRow(
   } = Effect.runSync(commandResolutions.decodeRow(row.resolution));
   return { ...command, commandResolution };
 }
+
+/** Strip the private resolution before exposing a row, even when every model is admitted. */
+export function selectedCommand(row: IActorRow, modelNames: readonly string[]) {
+  const { ownerIndex, id, commandName, dispositionChainHash, delta } = row;
+  const visible = ({ modelName }: { modelName: string }) =>
+    modelNames.includes(modelName);
+  return {
+    ownerIndex,
+    id,
+    commandName,
+    dispositionChainHash,
+    failure: null,
+    delta: {
+      upserted: delta.upserted.filter(visible),
+      deleted: delta.deleted.filter(visible),
+    },
+  };
+}
