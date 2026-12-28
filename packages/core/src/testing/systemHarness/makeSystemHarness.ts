@@ -296,17 +296,27 @@ export function makeSystemHarness(
                     serviceVersion,
                     namespace,
                   } = binding;
-                  const destination =
+                  const consumer =
                     store.kind === 'aggregate'
-                      ? { serviceName, serviceVersion }
-                      : { aggregateName, aggregateVersion, aggregateId };
-                  const actor = (
-                    'serviceName' in destination
-                      ? system.services[serviceName]?.releases[serviceVersion]
-                      : system.aggregates[aggregateName]?.releases[
-                          aggregateVersion
-                        ]
-                  )?.actors.system;
+                      ? {
+                          destination: { serviceName, serviceVersion },
+                          actor:
+                            system.services[serviceName]?.releases[
+                              serviceVersion
+                            ]?.actors.system,
+                        }
+                      : {
+                          destination: {
+                            aggregateName,
+                            aggregateVersion,
+                            aggregateId,
+                          },
+                          actor:
+                            system.aggregates[aggregateName]?.releases[
+                              aggregateVersion
+                            ]?.actors.system,
+                        };
+                  const { destination, actor } = consumer;
                   if (!actor) {
                     return yield* makeZerospinError(
                       'command-admission-grant-invalid',

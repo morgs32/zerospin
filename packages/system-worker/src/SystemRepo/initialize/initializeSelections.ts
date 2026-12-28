@@ -35,17 +35,17 @@ type ISubscription =
 
 /** Enrollment returns once recovery is armed. Cancellation after that releases
  * only the wait, even across the owner Worker boundary. */
-function subscribe<S extends ISubscription>(
+function subscribe<SUBSCRIPTION extends ISubscription>(
   source: {
     subscribeSelection(
-      subscription: S,
+      subscription: SUBSCRIPTION,
     ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
     catchupSelection(
-      subscription: S,
+      subscription: SUBSCRIPTION,
       callerLifetime: ReadableStream<Uint8Array>,
     ): Promise<IRpcEnvelope<number, IZerospinErrorJson>>;
   },
-  subscription: S,
+  subscription: SUBSCRIPTION,
 ) {
   const catchup = Effect.promise(async signal => {
     using lifetime = makeCallerLifetime(signal);

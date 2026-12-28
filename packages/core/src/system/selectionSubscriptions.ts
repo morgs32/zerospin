@@ -164,15 +164,11 @@ export function requireDeclaredSelection(props: {
 export function validateAggregateSelectionBinding(
   props: ISelectionBindingCheck,
 ) {
-  return validateBinding(
-    props,
-    getAggregateSelectionSubscriptions(props.spec, props.key),
-  );
+  const { spec, key } = props;
+  return validateBinding(props, getAggregateSelectionSubscriptions(spec, key));
 }
 
 export function validateServiceSelectionBinding(props: ISelectionBindingCheck) {
-  return validateBinding(
-    props,
-    getServiceSelectionSubscriptions(props.spec, props.key),
-  );
+  const { spec, key } = props;
+  return validateBinding(props, getServiceSelectionSubscriptions(spec, key));
 }

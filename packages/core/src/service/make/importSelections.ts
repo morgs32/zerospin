@@ -33,7 +33,16 @@ export function bindSelectionImports(props: {
   previous: IAnyServiceRelease | undefined;
   inheritedSystem: IAnyServiceRelease['actors'][string] | undefined;
 }) {
-  const { actors, contracts, extensions, imports, models, previous } = props;
+  const {
+    actors,
+    contracts,
+    extensions,
+    imports,
+    models,
+    previous,
+    inheritedSystem,
+    version,
+  } = props;
   mapValues(models, (model, name) => {
     if (isSelectionImport(model)) {
       throw new Error(`Declare imported selection ${name} in Service imports`);
@@ -81,13 +90,13 @@ export function bindSelectionImports(props: {
     actors: {
       ...actors,
       system:
-        props.inheritedSystem ??
+        inheritedSystem ??
         Schema.decodeUnknownSync(ServiceActorReleaseSchema)(
           constructServiceActor(
             'system',
             selectionActorProps({
               system,
-              version: props.version,
+              version,
               imports,
               generated,
             }),

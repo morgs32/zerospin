@@ -9,7 +9,9 @@ export function sessionFailureCode<CODE extends string>(failure: {
     : failure.code;
 }
 
-export function sessionFailure<E extends IZerospinErrorJson>(failure: E) {
+export function sessionFailure<FAILURE extends IZerospinErrorJson>(
+  failure: FAILURE,
+) {
   const code = sessionFailureCode(failure);
   return {
     _tag: 'Failure' as const,
