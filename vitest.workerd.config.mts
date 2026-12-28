@@ -298,6 +298,17 @@ const teamIdentityReleases = [
   aggregateRelease('team', 2, 'teamV2.ts', 'teamV2'),
   aggregateRelease('user', 1, 'userV1.ts', 'userV1'),
 ];
+const teamHttp = resolve('packages/system-worker/tests/team-chatroom-http');
+const chatroom = resolve('examples/team-chatroom/src/zerospin');
+const teamHttpReleases = [
+  aggregateRelease('team', 1, join(teamHttp, 'system.ts'), 'teamV1'),
+  aggregateRelease('team', 2, join(chatroom, 'teamV2.ts'), 'teamV2'),
+  aggregateRelease('user', 1, join(teamHttp, 'system.ts'), 'userV1'),
+  serviceRelease('users', 1, join(chatroom, 'usersV1.ts'), 'usersV1'),
+];
+const selectionFaults = JSON.stringify(
+  join(teamHttp, 'selectionReplyFaults.ts'),
+);
 const fixturePlacements: Readonly<
   Record<string, IFixturePlacement | undefined>
 > = {
@@ -314,23 +325,32 @@ const fixturePlacements: Readonly<
     runner: { aggregateName: 'team', aggregateVersion: 2 },
   },
   'team-chatroom-http': {
+    releases: teamHttpReleases,
+    runner: 'system',
+  },
+  'directory-recovery': {
     releases: [
-      aggregateRelease('team', 1, './system.ts', 'teamV1'),
+      ...teamHttpReleases,
+      serviceRelease('search', 1, './system.ts', 'search'),
+    ],
+    runner: { aggregateName: 'team', aggregateVersion: 2 },
+  },
+  'profile-recovery': {
+    releases: [
       aggregateRelease(
-        'team',
-        2,
-        '../../../../examples/team-chatroom/src/zerospin/teamV2.ts',
-        'teamV2',
+        'organization',
+        1,
+        '../../../../../examples/team-chatroom/tests/selection/organizationV1.ts',
+        'organization',
       ),
-      aggregateRelease('user', 1, './system.ts', 'userV1'),
       serviceRelease(
         'users',
         1,
-        '../../../../examples/team-chatroom/src/zerospin/usersV1.ts',
-        'usersV1',
+        '../../../../../examples/team-chatroom/tests/selection/profileServiceV1.ts',
+        'profileService',
       ),
     ],
-    runner: 'system',
+    runner: { serviceName: 'users', serviceVersion: 1 },
   },
   'native-system-api': { releases: nativeReleases, runner: 'system' },
   'native-system-api-aggregate': {
@@ -1274,20 +1294,26 @@ async function makeFixturePlacement(
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,
         instrumentedAgent
           ? agentFixtureCatalog(ownerReleases, project === 'agent-node-service')
-          : project === 'service-actor-connections'
-            ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
-            : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
-        project === 'agent-node-aggregate'
-          ? aggregateAgentRootFaults()
-          : project === 'aggregate-time-v2'
-            ? ''
-            : `export { AggregateChain } from ${JSON.stringify(resolve(systemWorker))};`,
-        project === 'agent-node-service'
-          ? serviceAgentRootFaults()
-          : project === 'service-actor-connections'
-            ? `export { ActorConnectionTestServiceChain as ServiceChain } from ${JSON.stringify(actorConnectionWorkers)};`
-            : project === 'service-materialization'
-              ? `
+          : project === 'directory-recovery' || project === 'profile-recovery'
+            ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
+            : project === 'service-actor-connections'
+              ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
+              : `export { SystemRepo } from ${JSON.stringify(resolve(systemWorker))};`,
+        project === 'profile-recovery'
+          ? `export { ProfileAggregateChain as AggregateChain } from ${selectionFaults};`
+          : project === 'agent-node-aggregate'
+            ? aggregateAgentRootFaults()
+            : project === 'aggregate-time-v2'
+              ? ''
+              : `export { AggregateChain } from ${JSON.stringify(resolve(systemWorker))};`,
+        project === 'directory-recovery'
+          ? `export { DirectoryServiceChain as ServiceChain } from ${selectionFaults};`
+          : project === 'agent-node-service'
+            ? serviceAgentRootFaults()
+            : project === 'service-actor-connections'
+              ? `export { ActorConnectionTestServiceChain as ServiceChain } from ${JSON.stringify(actorConnectionWorkers)};`
+              : project === 'service-materialization'
+                ? `
                 import { ServiceChain as OwnerChain } from ${JSON.stringify(resolve(systemWorker))};
                 export class ServiceChain extends OwnerChain {
                   async getServiceCommand(props) {
@@ -1296,7 +1322,7 @@ async function makeFixturePlacement(
                   }
                 }
               `
-              : `export { ServiceChain } from ${JSON.stringify(resolve(systemWorker))};`,
+                : `export { ServiceChain } from ${JSON.stringify(resolve(systemWorker))};`,
       ].join('\n'),
     },
     configPath,
@@ -1361,6 +1387,8 @@ async function makeFixturePlacement(
     );
   }
   if (
+    project === 'directory-recovery' ||
+    project === 'profile-recovery' ||
     project === 'service-queries' ||
     project === 'service-replay-historical'
   ) {

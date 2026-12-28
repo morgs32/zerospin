@@ -10,6 +10,7 @@ import { runInDurableObject, SELF } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 // oxlint-disable-next-line eslint/no-restricted-imports -- Invoke Team Chatroom's app routes against its actual release Workers.
@@ -193,24 +194,43 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
     (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
       .result._tag,
   ).toBe('Success');
+  const {
+    team: key,
+    users: subscriber,
+    binding,
+  } = invitationSubscription(teamId);
+  const source = await Effect.runPromise(getAggregateVersionRepo({ key }));
+  const subscription = { subscriber, binding };
+  expect((await source.subscribeSelection(subscription)).result._tag).toBe(
+    'Success',
+  );
+  expect((await source.catchupSelection(subscription)).result).toEqual({
+    _tag: 'Success',
+    success: 0,
+  });
   const admin = team.actors.admin(aliceFacts);
   const admit = ServiceChain.prototype.admitAggregateSelection;
+  const deliveries: Parameters<typeof admit>[0][] = [];
   const destinations: number[] = [];
-  const delivery = vi
-    .spyOn(ServiceChain.prototype, 'admitAggregateSelection')
-    .mockImplementation(async function (this: ServiceChain, props) {
-      const reply = await admit.call(this, props);
-      if (
-        reply.result._tag === 'Success' &&
-        props.source.aggregateId === teamId
-      ) {
-        destinations.push(reply.result.success.destinationIndex);
-        if (destinations.length === 1) {
-          throw new Error('Lost selection acknowledgement');
-        }
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitAggregateSelection',
+  ).mockImplementation(async function (this: ServiceChain, props) {
+    const reply = await admit.call(this, props);
+    if (
+      reply.result._tag === 'Success' &&
+      isEqual(props.binding, binding) &&
+      props.input._tag === 'Delta' &&
+      props.input.sourceIndex === 3
+    ) {
+      deliveries.push(props);
+      destinations.push(reply.result.success.destinationIndex);
+      if (destinations.length === 1) {
+        throw new Error('Lost selection acknowledgement');
       }
-      return reply;
-    });
+    }
+    return reply;
+  });
   const invitationId = 'inv_directory';
   const offered = await Effect.runPromise(
     admin.inviteMember({
@@ -223,7 +243,8 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
   expect(offered.result._tag).toBe('Success');
   await expect.poll(() => destinations.length, { timeout: 12_000 }).toBe(2);
   expect(destinations[1]).toBe(destinations[0]);
-  const [first] = delivery.mock.calls[0]!;
+  const first = deliveries[0]!;
+  expect(deliveries[1]).toEqual(first);
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
   const offers = api.executeServiceQuery({
