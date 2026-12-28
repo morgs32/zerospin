@@ -1237,3 +1237,77 @@ it('AggregateVersionRepo.catchupSelection disconnects one caller while Users adm
     success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
   });
 });
+
+it.each([
+  {
+    reason: 'a different System',
+    source: { systemId: 'sys_other' },
+    declaration: {},
+  },
+  { reason: 'another Team', source: { aggregateId: 'blue' }, declaration: {} },
+  {
+    reason: 'an undeclared namespace',
+    source: {},
+    declaration: { namespace: 'unlisted' },
+  },
+])(
+  'ServiceChain withholds Team assignments for $reason',
+  async ({ source, declaration }) => {
+    const { team, users, binding } = invitationSubscription('assignment-check');
+    const chain = Effect.runSync(getServiceChain({ key: users }));
+    const admitted = await chain.admitAggregateSelection({
+      source: team,
+      binding,
+      input: {
+        _tag: 'Initial',
+        sourceIndex: 0,
+        changes: { upserted: [], deleted: [] },
+      },
+    });
+    if (admitted.result._tag !== 'Success') {
+      throw new Error('Missing Team assignment');
+    }
+    const { id, destinationIndex, sourceIndex } = admitted.result.success;
+    const { result } = await chain.getAggregateSelectionAssignments({
+      source: { ...team, ...source },
+      binding: { ...binding, ...declaration },
+      through: 0,
+    });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'selection-binding-mismatch' },
+    });
+    expect(result).not.toHaveProperty('success');
+    expect(
+      (
+        await chain.getAggregateSelectionAssignments({
+          source: team,
+          binding,
+          through: 0,
+        })
+      ).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: [{ id, destinationIndex, sourceIndex }],
+    });
+  },
+);
+
+it('AggregateChain refuses assignment reads for the undeclared reverse subscription', async () => {
+  const { team, users, binding } = invitationSubscription('reverse-assignment');
+  const chain = Effect.runSync(AggregateChain.getRepo({ key: team }));
+  const { result } = await chain.getServiceSelectionAssignments({
+    source: users,
+    binding,
+    through: 0,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'selection-binding-mismatch' },
+  });
+  expect(result).not.toHaveProperty('success');
+  const assignments = await runInDurableObject(chain, ({ db, schema }) =>
+    db.select().from(schema.selectionAssignments).all(),
+  );
+  expect(assignments).toEqual([]);
+});

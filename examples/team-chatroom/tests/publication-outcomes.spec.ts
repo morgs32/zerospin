@@ -143,126 +143,189 @@ const serviceEvidence = Effect.gen(function* () {
   };
 });
 
+const aggregateEvidence = Effect.gen(function* () {
+  const [binding] = getServiceSelectionSubscriptions(profileSpec, organization);
+  if (!binding) {
+    throw new Error('Missing Organization profiles subscription');
+  }
+  const request = { binding, through: 42 };
+  const assignment = { ...initial, sourceIndex: 43 };
+  const evaluated = {
+    kind: 'actor',
+    origin: 'selection',
+    actorName: 'system',
+    actorVersion: 1,
+    id: initial.id,
+    aggregateIndex: 2,
+    aggregateName: 'organization',
+    aggregateVersion: 1,
+    aggregateId: 'acme',
+    sourceIndex: 43,
+    contractVersion: 1,
+    commandName: 'importSelection_members',
+    outcome: success,
+    operations: [],
+    dispositionChainHash: '0'.repeat(64),
+    payload: yield* encodeSelectionPayload(binding, {
+      _tag: 'Initial',
+      sourceIndex: 43,
+      changes,
+    }),
+  };
+  const getServiceSelectionAssignments = vi.fn(async () => reply([assignment]));
+  const awaitEvaluatedCommand = vi.fn(async () => reply(evaluated));
+  const getByName = vi.fn(() => ({ awaitEvaluatedCommand }));
+  Object.assign(env, {
+    AGGREGATE_CHAIN: {
+      getByName: () => ({ getServiceSelectionAssignments }),
+    },
+    AGGREGATE_VERSION_REPO: { getByName },
+  });
+  return {
+    request,
+    evaluated,
+    getServiceSelectionAssignments,
+    awaitEvaluatedCommand,
+    getByName,
+  };
+});
+
 describe('SystemRepo selection outcomes', () => {
-  it.effect(
-    'refuses an earlier failure even after a later success and checks only the captured prefix',
-    () =>
+  it.effect.each([
+    { through: 0, indices: [2] },
+    { through: 42, indices: [2, 5, 8] },
+  ])(
+    'checks exactly the Users assignments through $through',
+    ({ through, indices }) =>
       Effect.gen(function* () {
         const {
           binding,
-          evaluations,
           awaitEvaluatedCommand,
           getAggregateSelectionAssignments,
           serviceRepo,
         } = yield* serviceEvidence;
-        const earlier = evaluations[1];
-        if (!earlier) throw new Error('Missing evaluation');
-        earlier.outcome = failure;
-        yield* verifyAggregateSelection({ binding, through: 0 });
+        yield* verifyAggregateSelection({ binding, through });
         expect(getAggregateSelectionAssignments).toHaveBeenCalledWith({
           source: team,
           binding,
-          through: 0,
+          through,
         });
         expect(serviceRepo).toHaveBeenCalledWith('svr_chatroom/users/1');
-        expect(awaitEvaluatedCommand.mock.calls).toEqual([
-          [{ serviceIndex: 2 }],
-        ]);
-        const result = yield* Effect.exit(
-          verifyAggregateSelection({ binding, through: 42 }),
+        expect(awaitEvaluatedCommand.mock.calls).toEqual(
+          indices.map(serviceIndex => [{ serviceIndex }]),
         );
-        expect(Exit.findErrorOption(result)).toMatchObject({
-          value: { code: 'selection-outcome-failed' },
-        });
       }),
   );
 
-  it.effect(
-    'requires a complete, ordered prefix and the exact Service evaluation for every assignment',
-    () =>
+  it.effect('refuses a failed Users delta even after a later success', () =>
+    Effect.gen(function* () {
+      const { binding, evaluations } = yield* serviceEvidence;
+      evaluations[1]!.outcome = failure;
+      const result = yield* Effect.exit(
+        verifyAggregateSelection({ binding, through: 42 }),
+      );
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: { code: 'selection-outcome-failed' },
+      });
+    }),
+  );
+
+  it.effect.each([
+    { name: 'no assignments', rows: [] },
+    { name: 'missing snapshot', rows: [delta, later] },
+    { name: 'missing sparse delta', rows: [initial, later] },
+    { name: 'missing final delta', rows: [initial, delta] },
+  ])('refuses an incomplete Users prefix with $name', ({ rows }) =>
+    Effect.gen(function* () {
+      const { binding, getAggregateSelectionAssignments } =
+        yield* serviceEvidence;
+      getAggregateSelectionAssignments.mockResolvedValueOnce(reply(rows));
+      const result = yield* Effect.exit(
+        verifyAggregateSelection({ binding, through: 42 }),
+      );
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: { code: 'selection-outcome-missing' },
+      });
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: 'non-positive destination',
+      rows: [{ ...initial, destinationIndex: 0 }, delta],
+    },
+    {
+      name: 'repeated destination',
+      rows: [initial, { ...delta, destinationIndex: 2 }],
+    },
+    { name: 'delta beyond capture', rows: [initial, delta, later] },
+  ])('refuses a Users assignment with a $name', ({ rows }) =>
+    Effect.gen(function* () {
+      const { binding, getAggregateSelectionAssignments } =
+        yield* serviceEvidence;
+      getAggregateSelectionAssignments.mockResolvedValueOnce(reply(rows));
+      const result = yield* Effect.exit(
+        verifyAggregateSelection({ binding, through: 40 }),
+      );
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: { code: 'selection-outcome-mismatch' },
+      });
+    }),
+  );
+
+  it.effect.each([
+    { name: 'Service', patch: { serviceName: 'search' } },
+    { name: 'release', patch: { serviceVersion: 2 } },
+    { name: 'destination index', patch: { serviceIndex: 3 } },
+    { name: 'command ID', patch: { id: 'cmd_other' } },
+    { name: 'command kind', patch: { kind: 'agent' } },
+    { name: 'source position', patch: { sourceIndex: 1 } },
+    { name: 'namespace', patch: { commandName: 'importSelection_other' } },
+    { name: 'origin', patch: { origin: 'recorded' } },
+    { name: 'contract', patch: { contractVersion: 2 } },
+    { name: 'Actor', patch: { actorName: 'admin' } },
+  ])('refuses a Users evaluation with a different $name', ({ patch }) =>
+    Effect.gen(function* () {
+      const { binding, evaluations, awaitEvaluatedCommand } =
+        yield* serviceEvidence;
+      awaitEvaluatedCommand.mockResolvedValueOnce(
+        reply({ ...evaluations[0], ...patch }),
+      );
+      const result = yield* Effect.exit(
+        verifyAggregateSelection({ binding, through: 0 }),
+      );
+      expect(Exit.findErrorOption(result)).toMatchObject({
+        value: { code: 'selection-outcome-mismatch' },
+      });
+    }),
+  );
+
+  it.effect.each([
+    { name: 'binding', aggregateId: 'blue', sourceIndex: 0 },
+    { name: 'source position', aggregateId: 'red', sourceIndex: 1 },
+  ])(
+    'refuses a retained payload with a different $name',
+    ({ aggregateId, sourceIndex }) =>
       Effect.gen(function* () {
-        const {
-          binding,
-          evaluations,
-          getAggregateSelectionAssignments,
-          awaitEvaluatedCommand,
-        } = yield* serviceEvidence;
-        const request = { binding, through: 42 };
-        yield* verifyAggregateSelection(request);
-        expect(awaitEvaluatedCommand.mock.calls).toEqual([
-          [{ serviceIndex: 2 }],
-          [{ serviceIndex: 5 }],
-          [{ serviceIndex: 8 }],
-        ]);
-        for (const { name, rows } of [
-          { name: 'no assignments', rows: [] },
-          { name: 'missing snapshot', rows: [delta, later] },
-          { name: 'missing sparse delta', rows: [initial, later] },
-          { name: 'missing final delta', rows: [initial, delta] },
-        ]) {
-          getAggregateSelectionAssignments.mockResolvedValueOnce(reply(rows));
-          const result = yield* Effect.exit(verifyAggregateSelection(request));
-          expect(Exit.findErrorOption(result), name).toMatchObject({
-            value: { code: 'selection-outcome-missing' },
-          });
-        }
-        for (const { name, rows } of [
+        const { binding, evaluations, awaitEvaluatedCommand } =
+          yield* serviceEvidence;
+        const payload = yield* encodeSelectionPayload(
+          { ...binding, aggregateId },
           {
-            name: 'non-positive destination',
-            rows: [{ ...initial, destinationIndex: 0 }, delta],
+            _tag: 'Initial',
+            sourceIndex,
+            changes,
           },
-          {
-            name: 'repeated destination',
-            rows: [initial, { ...delta, destinationIndex: 2 }],
-          },
-          { name: 'delta beyond capture', rows: [initial, delta, later] },
-        ]) {
-          getAggregateSelectionAssignments.mockResolvedValueOnce(reply(rows));
-          const result = yield* Effect.exit(
-            verifyAggregateSelection({ binding, through: 40 }),
-          );
-          expect(Exit.findErrorOption(result), name).toMatchObject({
-            value: { code: 'selection-outcome-mismatch' },
-          });
-        }
-        const input = { _tag: 'Initial', sourceIndex: 0, changes } as const;
-        for (const [name, patch] of [
-          ['Service', { serviceName: 'search' }],
-          ['release', { serviceVersion: 2 }],
-          ['destination index', { serviceIndex: 3 }],
-          ['command id', { id: 'cmd_other' }],
-          ['source position', { sourceIndex: 1 }],
-          ['namespace', { commandName: 'importSelection_other' }],
-          ['origin', { origin: 'recorded' }],
-          ['contract', { contractVersion: 2 }],
-          ['actor', { actorName: 'admin' }],
-          [
-            'binding',
-            {
-              payload: yield* encodeSelectionPayload(
-                { ...binding, aggregateId: 'blue' },
-                input,
-              ),
-            },
-          ],
-          [
-            'payload source position',
-            {
-              payload: yield* encodeSelectionPayload(binding, {
-                ...input,
-                sourceIndex: 1,
-              }),
-            },
-          ],
-        ] as const) {
-          awaitEvaluatedCommand.mockResolvedValueOnce(
-            reply({ ...evaluations[0], ...patch }),
-          );
-          const result = yield* Effect.exit(verifyAggregateSelection(request));
-          expect(Exit.findErrorOption(result), name).toMatchObject({
-            value: { code: 'selection-outcome-mismatch' },
-          });
-        }
+        );
+        awaitEvaluatedCommand.mockResolvedValueOnce(
+          reply({ ...evaluations[0], payload }),
+        );
+        const result = yield* Effect.exit(
+          verifyAggregateSelection({ binding, through: 0 }),
+        );
+        expect(Exit.findErrorOption(result)).toMatchObject({
+          value: { code: 'selection-outcome-mismatch' },
+        });
       }),
   );
 
@@ -270,48 +333,12 @@ describe('SystemRepo selection outcomes', () => {
     'checks an initial snapshot above the captured bound on the exact Organization release',
     () =>
       Effect.gen(function* () {
-        const [binding] = getServiceSelectionSubscriptions(
-          profileSpec,
-          organization,
-        );
-        if (!binding) {
-          throw new Error('Missing Organization profiles subscription');
-        }
-        const request = { binding, through: 42 };
-        const assignment = { ...initial, sourceIndex: 43 };
-        const evaluated = {
-          kind: 'actor',
-          origin: 'selection',
-          actorName: 'system',
-          actorVersion: 1,
-          id: initial.id,
-          aggregateIndex: 2,
-          aggregateName: 'organization',
-          aggregateVersion: 1,
-          aggregateId: 'acme',
-          sourceIndex: 43,
-          contractVersion: 1,
-          commandName: 'importSelection_members',
-          outcome: success,
-          operations: [],
-          dispositionChainHash: '0'.repeat(64),
-          payload: yield* encodeSelectionPayload(binding, {
-            _tag: 'Initial',
-            sourceIndex: 43,
-            changes,
-          }),
-        };
-        const getServiceSelectionAssignments = vi.fn(async () =>
-          reply([assignment]),
-        );
-        const awaitEvaluatedCommand = vi.fn(async () => reply(evaluated));
-        const getByName = vi.fn(() => ({ awaitEvaluatedCommand }));
-        Object.assign(env, {
-          AGGREGATE_CHAIN: {
-            getByName: () => ({ getServiceSelectionAssignments }),
-          },
-          AGGREGATE_VERSION_REPO: { getByName },
-        });
+        const {
+          request,
+          getServiceSelectionAssignments,
+          getByName,
+          awaitEvaluatedCommand,
+        } = yield* aggregateEvidence;
         yield* verifyServiceSelection(request);
         expect(getServiceSelectionAssignments).toHaveBeenCalledWith({
           ...request,
@@ -323,41 +350,66 @@ describe('SystemRepo selection outcomes', () => {
         expect(awaitEvaluatedCommand).toHaveBeenCalledWith({
           aggregateIndex: 2,
         });
-        for (const { name, patch, code = 'selection-outcome-mismatch' } of [
-          { name: 'Organization', patch: { aggregateId: 'beacon' } },
-          { name: 'Aggregate', patch: { aggregateName: 'team' } },
-          { name: 'release', patch: { aggregateVersion: 2 } },
-          { name: 'destination index', patch: { aggregateIndex: 3 } },
-          {
-            name: 'missing outcome',
-            patch: { outcome: null },
-            code: 'selection-outcome-missing',
-          },
-          {
-            name: 'failed initial',
-            patch: { outcome: failure },
-            code: 'selection-outcome-failed',
-          },
-        ]) {
-          awaitEvaluatedCommand.mockResolvedValueOnce(
-            reply({ ...evaluated, ...patch }),
-          );
-          const result = yield* Effect.exit(verifyServiceSelection(request));
-          expect(Exit.findErrorOption(result), name).toMatchObject({
-            value: { code },
-          });
-        }
-        for (const [error, code] of [
-          ['aggregate-committed-result-missing', 'selection-outcome-missing'],
-          ['aggregate-command-identity-mismatch', 'selection-outcome-mismatch'],
-          ['release-unavailable', 'release-unavailable'],
-        ]) {
-          awaitEvaluatedCommand.mockResolvedValueOnce(reply(undefined, error));
-          const result = yield* Effect.exit(verifyServiceSelection(request));
-          expect(Exit.findErrorOption(result), error).toMatchObject({
-            value: { code },
-          });
-        }
+      }),
+  );
+
+  it.effect.each([
+    { name: 'another Organization', patch: { aggregateId: 'beacon' } },
+    { name: 'another Aggregate', patch: { aggregateName: 'team' } },
+    { name: 'another release', patch: { aggregateVersion: 2 } },
+    { name: 'another destination index', patch: { aggregateIndex: 3 } },
+    {
+      name: 'a missing outcome',
+      patch: { outcome: null },
+      code: 'selection-outcome-missing',
+    },
+    {
+      name: 'a failed initial input',
+      patch: { outcome: failure },
+      code: 'selection-outcome-failed',
+    },
+  ])(
+    'refuses Organization evidence for $name',
+    ({ patch, code = 'selection-outcome-mismatch' }) =>
+      Effect.gen(function* () {
+        const { request, evaluated, awaitEvaluatedCommand } =
+          yield* aggregateEvidence;
+        awaitEvaluatedCommand.mockResolvedValueOnce(
+          reply({ ...evaluated, ...patch }),
+        );
+        const result = yield* Effect.exit(verifyServiceSelection(request));
+        expect(Exit.findErrorOption(result)).toMatchObject({ value: { code } });
+      }),
+  );
+
+  it.effect.each([
+    {
+      error: 'aggregate-committed-result-missing',
+      code: 'selection-outcome-missing',
+    },
+    {
+      error: 'aggregate-command-identity-mismatch',
+      code: 'selection-outcome-mismatch',
+    },
+    { error: 'release-unavailable', code: 'release-unavailable' },
+  ])('reports $code when the Organization returns $error', ({ error, code }) =>
+    Effect.gen(function* () {
+      const { request, awaitEvaluatedCommand } = yield* aggregateEvidence;
+      awaitEvaluatedCommand.mockResolvedValueOnce(reply(undefined, error));
+      const result = yield* Effect.exit(verifyServiceSelection(request));
+      expect(Exit.findErrorOption(result)).toMatchObject({ value: { code } });
+    }),
+  );
+
+  it.effect(
+    'preserves a disconnect while awaiting the Organization outcome',
+    () =>
+      Effect.gen(function* () {
+        const { request, awaitEvaluatedCommand } = yield* aggregateEvidence;
+        const disconnect = new Error('Organization disconnected');
+        awaitEvaluatedCommand.mockRejectedValueOnce(disconnect);
+        const result = yield* Effect.exit(verifyServiceSelection(request));
+        expect(Exit.findDefect(result)).toMatchObject({ success: disconnect });
       }),
   );
 });
