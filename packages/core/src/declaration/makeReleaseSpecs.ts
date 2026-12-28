@@ -112,6 +112,7 @@ export function makeServiceSpec(
     aggregateVersion: source.aggregateVersion,
     actorName: source.actorName,
     actorVersion: source.actorVersion,
+    namespace: source.namespace,
   }));
   return {
     ...(Object.keys(imports).length ? { imports } : {}),

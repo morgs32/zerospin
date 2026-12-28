@@ -187,9 +187,9 @@ export function upgradeActor<
           ACCESS
         >
       >;
-  } & (ACTOR extends { readonly publishTo: IActorPublication }
+  } & (ACTOR extends { readonly publication: IActorPublication }
       ? {
-          publishTo?: IActorPublication;
+          publication?: IActorPublication;
           up?: never;
           down?: never;
           authentication?: never;
@@ -200,7 +200,7 @@ export function upgradeActor<
           deprecated?: never;
           guards?: never;
         }
-      : { publishTo?: never }) &
+      : { publication?: never }) &
     (Exclude<keyof ACTOR['guards'], keyof GUARDS> extends never
       ? unknown
       : Effect.Success<IPreviousAuthorization<ACTOR>> extends void
@@ -240,9 +240,9 @@ export function upgradeActor<
   CHANGES extends { authorize: unknown }
     ? DEPENDENCIES
     : NonNullable<ACTOR['aggregateApis']>,
-  CHANGES extends { readonly publishTo: infer P extends IActorPublication }
+  CHANGES extends { readonly publication: infer P extends IActorPublication }
     ? P
-    : ACTOR extends { readonly publishTo: infer P extends IActorPublication }
+    : ACTOR extends { readonly publication: infer P extends IActorPublication }
       ? P
       : undefined
 >;
@@ -255,7 +255,7 @@ const PatchSchema = Schema.Record(Schema.String, Schema.Unknown);
 const ActorChangesSchema = Schema.Struct({
   version: Schema.optionalKey(Schema.Number),
   db: Schema.optionalKey(Schema.Unknown),
-  publishTo: Schema.optionalKey(Schema.Unknown),
+  publication: Schema.optionalKey(Schema.Unknown),
   session: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -325,12 +325,12 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
   } = Schema.decodeUnknownSync(ActorChangesSchema, {
     onExcessProperty: 'error',
   })(changes);
-  if ('publishTo' in fields && !actor.publishTo) {
+  if ('publication' in fields && !actor.publication) {
     throw new Error('Only a publishing Actor can change its publication');
   }
   if ((up || down) && !actor.authentication) {
     throw new Error(
-      actor.publishTo
+      actor.publication
         ? 'Publishing Actor has no facts to adapt'
         : 'System Actor has no facts to adapt',
     );
@@ -388,7 +388,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     ...(actor.aggregateApis && !('authorize' in fields)
       ? { aggregateApis: actor.aggregateApis }
       : {}),
-    ...(actor.publishTo ? { publishTo: actor.publishTo } : {}),
+    ...(actor.publication ? { publication: actor.publication } : {}),
     ...(nextSession ? { session: nextSession } : {}),
     ...fields,
     selections: patchRecord<unknown>(actor.selections, selections),

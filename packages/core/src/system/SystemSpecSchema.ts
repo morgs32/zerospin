@@ -16,6 +16,7 @@ import {
 } from '../declaration/AuthoredNameSchema.ts';
 import {
   checkSelectionImports,
+  matchesPublishedAggregateModel,
   matchesPublishedModel,
 } from '../declaration/checkSelectionImports.ts';
 import {
@@ -513,7 +514,7 @@ function validateOwner(
       }
       actors.push(actor);
       const exposedModels =
-        actor.session?.exposedModels ?? actor.publishTo?.exposedModels ?? {};
+        actor.session?.exposedModels ?? actor.publication?.exposedModels ?? {};
       mapValues(exposedModels, (model, modelName) => {
         if (release.models[modelName] !== model.version) {
           reject(
@@ -565,6 +566,39 @@ function validateOwner(
   return failure;
 }
 
+function matchesPublication(props: {
+  consumer: IRelease;
+  owner: IOwner;
+  name: string;
+  source: NonNullable<IRelease['imports']>[string];
+  publisher: IOwner | undefined;
+  version: number;
+  matchesModel: typeof matchesPublishedAggregateModel;
+}) {
+  const { consumer, owner, name, source, publisher, version, matchesModel } =
+    props;
+  const { actorName, actorVersion } = source;
+  const release = publisher?.releases[version];
+  const actor = publisher?.actorVersions[actorName]?.[actorVersion];
+  const exposed = actor?.publication?.exposedModels;
+  const model = exposed?.[name];
+  const imported = model && owner.modelVersions[name]?.[model.version];
+  return (
+    release?.actors[actorName] === actorVersion &&
+    exposed &&
+    model &&
+    imported &&
+    consumer.models[name] === model.version &&
+    matchesModel(model, imported) &&
+    Object.keys(exposed).every(key =>
+      isEqual(consumer.imports?.[key], source),
+    ) &&
+    Object.values(consumer.imports ?? {}).every(
+      pin => pin.namespace !== source.namespace || isEqual(pin, source),
+    )
+  );
+}
+
 function validateReferences(spec: typeof bodySchema.Type) {
   const names = checkDistinctAuthoredNames(spec);
   if (names !== true) return names;
@@ -572,43 +606,26 @@ function validateReferences(spec: typeof bodySchema.Type) {
     return 'SystemSpec metadata must contain only JSON values';
   }
   let failure: string | undefined;
-  const paired = new Map<typeof ServiceSpecSchema.Type, Set<string>>();
   mapValues(spec.aggregates, (owner, ownerName) => {
     failure ??= validateOwner(owner, ownerName, spec);
     const firstVersion = Math.min(
       ...Object.values(owner.releases).map(release => release.version),
     );
     mapValues(owner.releases, release => {
-      mapValues(release.actors, (version, actorName) => {
-        const publication =
-          owner.actorVersions[actorName]?.[version]?.publishTo;
-        if (!publication) return;
-        const service = Object.hasOwn(spec.services, publication.serviceName)
-          ? spec.services[publication.serviceName]
-          : undefined;
-        const destination = service?.releases[publication.serviceVersion];
-        if (!service || !destination) {
-          failure ??= 'Actor publication requires a registered Service release';
-          return;
+      mapValues(release.imports ?? {}, (source, name) => {
+        if (
+          !matchesPublication({
+            consumer: release,
+            owner,
+            name,
+            source,
+            publisher: spec.services[source.serviceName],
+            version: source.serviceVersion,
+            matchesModel: matchesPublishedModel,
+          })
+        ) {
+          failure ??= `Aggregate import ${name} must match its exact Service publication`;
         }
-        const matched = paired.get(destination) ?? new Set<string>();
-        mapValues(publication.exposedModels, (model, name) => {
-          const source = destination.imports?.[name];
-          const imported = service.modelVersions[name]?.[model.version];
-          if (
-            source?.aggregateName !== ownerName ||
-            source.aggregateVersion !== release.version ||
-            source.actorName !== actorName ||
-            source.actorVersion !== version ||
-            destination.models[name] !== model.version ||
-            !imported ||
-            !matchesPublishedModel(model, imported)
-          ) {
-            failure ??= `Service import ${name} must match its exact Aggregate publication`;
-          }
-          matched.add(name);
-        });
-        paired.set(destination, matched);
       });
       const predecessor = release.branchFrom ?? release.rebuildFrom;
       if (predecessor === undefined && release.version !== firstVersion) {
@@ -637,16 +654,19 @@ function validateReferences(spec: typeof bodySchema.Type) {
       serviceVersions.length === 0 ? undefined : Math.min(...serviceVersions);
     mapValues(owner.releases, release => {
       const predecessor = release.branchFrom ?? release.rebuildFrom;
-      const previous =
-        predecessor === undefined ? undefined : owner.releases[predecessor];
       mapValues(release.imports ?? {}, (source, name) => {
-        if (paired.get(release)?.has(name)) return;
         if (
-          !previous ||
-          previous.models[name] !== release.models[name] ||
-          !isEqual(previous.imports?.[name], source)
+          !matchesPublication({
+            consumer: release,
+            owner,
+            name,
+            source,
+            publisher: spec.aggregates[source.aggregateName],
+            version: source.aggregateVersion,
+            matchesModel: matchesPublishedAggregateModel,
+          })
         ) {
-          failure ??= `Service import ${name} requires a matching Aggregate publication`;
+          failure ??= `Service import ${name} must match its exact Aggregate publication`;
         }
       });
       if (

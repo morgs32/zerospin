@@ -30,7 +30,7 @@ export function validateDeclarationMetadata(system: ISystem): void {
     if (actors.has(actor)) return;
     actors.add(actor);
     const exposedModels =
-      actor.session?.exposedModels ?? actor.publishTo?.exposedModels ?? {};
+      actor.session?.exposedModels ?? actor.publication?.exposedModels ?? {};
     validateActorModels({
       actorName: actor.name,
       exposedModels,

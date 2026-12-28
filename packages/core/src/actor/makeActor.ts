@@ -81,7 +81,7 @@ export function makeActor<
     definition: DEFINITION;
     version: VERSION;
     db: DB;
-    publishTo?: PUBLICATION;
+    publication?: PUBLICATION;
     selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS &
       IValidActorContracts<NoInfer<CONTRACTS>, DB['models']>;
@@ -101,16 +101,14 @@ export function makeActor<
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS | keyof DEPRECATED>, never>;
   } & (DEFINITION['name'] extends 'system'
-    ? IUnauthenticated & { publishTo?: never }
+    ? IUnauthenticated & { publication?: never }
     : PUBLICATION extends IActorPublication
-      ? DEFINITION extends AggregateActorDefinition
-        ? IUnauthenticated & {
-            publishTo: PUBLICATION;
-            contracts?: never;
-            deprecated?: never;
-            guards?: never;
-          }
-        : never
+      ? IUnauthenticated & {
+          publication: PUBLICATION;
+          contracts?: never;
+          deprecated?: never;
+          guards?: never;
+        }
       : {
           authentication: IAuthentication<
             IAddress<K>,

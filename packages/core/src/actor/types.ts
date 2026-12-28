@@ -31,11 +31,8 @@ import type {
   ISelection,
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../models/types.ts';
-import type { IServiceDefinition } from '../service/defineService.ts';
 
 export type IActorPublication = {
-  readonly service: IServiceDefinition;
-  readonly version: number;
   readonly exposedModels: IAnyModels;
 };
 
@@ -113,7 +110,7 @@ export type IActorRelease<
     CONTRACTS[keyof CONTRACTS]
   >;
 } & (PUBLICATION extends IActorPublication
-  ? { readonly publishTo: PUBLICATION }
+  ? { readonly publication: PUBLICATION }
   : NAME extends 'system'
     ? {}
     : {
@@ -163,7 +160,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly deprecated: { readonly contracts: IActorContracts<K> };
   readonly guards: Readonly<Record<string, IAnyOwnerGuard | undefined>>;
   readonly __contractRequirements?: unknown;
-  readonly publishTo?: K extends 'aggregate' ? IActorPublication : never;
+  readonly publication?: IActorPublication;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,

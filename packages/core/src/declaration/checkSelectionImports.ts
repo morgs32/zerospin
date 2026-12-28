@@ -1,6 +1,7 @@
 import { encodeShape, primitives } from '@zerospin/shapes';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
+import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import {
   selectionCommandName,
@@ -12,15 +13,23 @@ import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IActorSpec } from './ReleaseSpecSchemas.ts';
 
 /** Importing flattens Aggregate-local relationships and adds the original row address. */
-export function matchesPublishedModel(
+export function matchesPublishedAggregateModel(
   source: IModelSpec,
   imported: IModelSpec,
 ) {
-  const { abbreviation, attributesShape, propertiesShape } = source;
   const address = encodeShape({
     aggregateId: primitives.text(),
-    resourceId: primitives.id({ abbreviation }),
+    resourceId: primitives.id({ abbreviation: source.abbreviation }),
   });
+  return matchesPublishedModel(source, imported, address);
+}
+
+export function matchesPublishedModel(
+  source: IModelSpec,
+  imported: IModelSpec,
+  address: ReturnType<typeof encodeShape> = {},
+) {
+  const { abbreviation, attributesShape, propertiesShape } = source;
   const framework = pick(propertiesShape, [
     'id',
     'modelName',
@@ -49,25 +58,30 @@ export function matchesPublishedModel(
 
 /** A Service's only writer for each imported model is its generated System grant. */
 export function checkSelectionImports(
-  service: IServiceSpec,
+  release: IServiceSpec | IAggregateSpec,
   actors: readonly IActorSpec[],
   contracts: Readonly<
     Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
   >,
 ) {
-  const { imports } = service;
+  const { imports } = release;
   if (!imports) return true;
   const system = actors.find(actor => actor.name === 'system');
   for (const name of Object.keys(imports)) {
-    const version = service.models[name];
+    const pin = imports[name];
+    if (!pin || !Object.hasOwn(release.models, name)) {
+      return 'Unknown selection import';
+    }
+    if ('serviceName' in pin) continue;
+    const version = release.models[name];
     const command = selectionCommandName(name);
     const contract = contracts[command]?.[1];
     if (
       version === undefined ||
       system?.contracts[command] !== 1 ||
-      service.contracts[command] !== 1 ||
+      release.contracts[command] !== 1 ||
       system.guards.includes(command) ||
-      service.extensions?.[command] ||
+      release.extensions?.[command] ||
       actors.some(
         actor =>
           actor !== system &&
@@ -90,21 +104,22 @@ export function checkSelectionImports(
       return `Service import ${name} requires its generated System grant`;
     }
   }
-  for (const command of Object.keys(service.contracts)) {
-    const version = service.contracts[command];
+  for (const command of Object.keys(release.contracts)) {
+    const version = release.contracts[command];
     const contract =
       version === undefined ? undefined : contracts[command]?.[version];
     for (const operation of contract?.operations ?? []) {
       if (
         'model' in operation &&
         Object.hasOwn(imports, operation.model.modelName) &&
-        selectionCommandName(operation.model.modelName) !== command
+        ('serviceName' in imports[operation.model.modelName]! ||
+          selectionCommandName(operation.model.modelName) !== command)
       ) {
         return 'Imported selections are read-only';
       }
     }
   }
-  for (const extension of Object.values(service.extensions ?? {})) {
+  for (const extension of Object.values(release.extensions ?? {})) {
     if (
       extension.operations.some(
         operation =>

@@ -11,7 +11,6 @@ import {
 import { defineServiceContract } from '../../contracts/defineServiceContract.ts';
 import { makeContract } from '../../contracts/make/makeContract.ts';
 import { modelOperationDefinitions } from '../../contracts/modelOperationDefinitions.ts';
-import { getOperationLeaves } from '../../contracts/operationSchema.ts';
 import type {
   IAnyContracts,
   IServiceContracts,
@@ -22,6 +21,10 @@ import {
   selectionPayload,
 } from '../../models/importAggregateSelection.ts';
 import { makeQueryDbVersion } from '../../models/make/makeQueryDbVersion.ts';
+import {
+  isSelectionImport,
+  assertNoSelectionWrites,
+} from '../../models/makeSelectionImport.ts';
 import { prefixId } from '../../models/prefixId.ts';
 import { ResourceEnvelopeJsonCodec } from '../../models/ResourceEnvelopeJsonCodec.ts';
 import type { IAnyModels, IModel } from '../../models/types.ts';
@@ -98,25 +101,11 @@ export function bindSelectionImports(props: {
 }) {
   const { actors, contracts, extensions, imports, models, previous } = props;
   mapValues(models, (model, name) => {
-    if (getAggregateSelectionImport(model)) {
+    if (isSelectionImport(model)) {
       throw new Error(`Declare imported selection ${name} in Service imports`);
     }
   });
-  for (const declaration of [
-    ...Object.values(contracts),
-    ...Object.values(extensions),
-  ]) {
-    for (const operation of getOperationLeaves(declaration.operations)) {
-      if (
-        'model' in operation &&
-        getAggregateSelectionImport(operation.model)
-      ) {
-        throw new Error(
-          `Imported selection ${operation.model.modelName} is read-only`,
-        );
-      }
-    }
-  }
+  assertNoSelectionWrites({ imports, contracts, extensions });
   if (!Object.keys(imports).length) return { models, actors, contracts };
 
   const system = actors.system;

@@ -168,7 +168,7 @@ function projectDeclarationSection(
             version: actor.version,
             models: Object.values(
               actor.session?.exposedModels ??
-                actor.publishTo?.exposedModels ??
+                actor.publication?.exposedModels ??
                 {},
             ),
             contracts: actor.contracts,

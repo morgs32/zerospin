@@ -6,40 +6,72 @@ import {
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
 import { selectionCommandName } from '@zerospin/core/models/importAggregateSelection';
+import {
+  getAggregateSelectionSubscriptions,
+  validateAggregateSelectionBinding,
+} from '@zerospin/core/system/selectionSubscriptions';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the Team’s own publication and grants. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationDirectoryV1 } from '../src/zerospin/actors/invitationDirectoryV1.ts';
+import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { publishedInvitationV1 } from '../src/zerospin/models/publishedInvitationV1.ts';
+import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
+import { team } from '../src/zerospin/team.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { users } from '../src/zerospin/users.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 describe('Team invitation publication', () => {
-  const { name, version, db, selections, publishTo } = invitationDirectoryV1;
-  const publication = { version, db, selections, publishTo };
+  const { name, version, db, selections, publication } = invitationDirectoryV1;
+  const declaration = { version, db, selections, publication };
+  const key = {
+    systemId: 'sys_chatroom',
+    aggregateName: 'team',
+    aggregateVersion: 2,
+    aggregateId: 'acme',
+    serviceName: 'users',
+    serviceVersion: 1,
+  };
 
-  it('preserves the pinned Service and limited projection through Actor upgrades', () => {
+  it('shares a directory across independent consumers without pinning either on the Actor', () => {
     const next = server.upgradeActor({ from: invitationDirectoryV1 });
-    expect(next.publishTo.service).toBe(users);
-    expect(next.publishTo.version).toBe(1);
-    expect(next.publishTo.exposedModels.teamInvitation).toBe(
+    expect(next.publication.exposedModels.teamInvitation).toBe(
       publishedInvitationV1,
     );
     expect(next).not.toHaveProperty('authentication');
     expect(next).not.toHaveProperty('session');
     expect(next.contracts).toEqual({});
-    const repinned = server.upgradeActor({
-      from: next,
-      publishTo: { ...publishTo, version: 2 },
+    const search = server.makeService({
+      definition: sdk.defineService({ name: 'search' }),
+      version: 1,
+      models: {},
+      imports: { teamInvitation: usersV1.models.teamInvitation },
     });
-    expect(repinned.publishTo.version).toBe(2);
+    const spec = server.makeSystemSpec({
+      system: server.makeSystem({
+        ...system,
+        services: { ...system.services, search: { releases: { 1: search } } },
+      }),
+    });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    const bindings = getAggregateSelectionSubscriptions(spec, key);
+    expect(bindings).toEqual(
+      ['search', 'users'].map(serviceName => ({
+        ...key,
+        serviceName,
+        actorName: name,
+        actorVersion: 1,
+        namespace: 'teamInvitations',
+      })),
+    );
   });
 
   it('keeps publication and generated grants out of the direct and credential APIs', () => {
@@ -70,25 +102,25 @@ describe('Team invitation publication', () => {
     ['deprecated grants', { deprecated: { contracts: adminV1.contracts } }],
   ] as const)('refuses publication with %s', (_, fields) => {
     expect(() =>
-      constructAggregateActor(name, { ...publication, ...fields }),
-    ).toThrow('Publication requires a read-only Aggregate Actor');
+      constructAggregateActor(name, { ...declaration, ...fields }),
+    ).toThrow('Publication requires a read-only Actor');
   });
 
-  it('refuses publications from System and Service Actors', () => {
-    expect(() => constructAggregateActor('system', publication)).toThrow(
-      'Publication requires a read-only Aggregate Actor',
+  it('refuses publications from both System Actors', () => {
+    expect(() => constructAggregateActor('system', declaration)).toThrow(
+      'Publication requires a read-only Actor',
     );
-    expect(() => constructServiceActor(name, publication)).toThrow(/publishTo/);
+    expect(() => constructServiceActor('system', declaration)).toThrow(
+      'Publication requires a read-only Actor',
+    );
   });
 
   it('keeps the portable release limited to the published invitation fields', () => {
     const spec = makeReleaseSpec(teamV2);
     const actor = spec.actors[name];
-    assert(actor?.publishTo);
+    assert(actor?.publication);
     expect(Schema.is(ReleaseSpecSchema)(spec)).toBe(true);
-    expect(actor.publishTo).toMatchObject({
-      serviceName: 'users',
-      serviceVersion: 1,
+    expect(actor.publication).toMatchObject({
       exposedModels: {
         teamInvitation: {
           attributes: Object.keys(publishedInvitationV1.attributes).sort(),
@@ -99,7 +131,7 @@ describe('Team invitation publication', () => {
       { session: { exposedModels: {}, initialize: false } },
       { contracts: { inviteMember: 1 } },
       { selections: {} },
-      { publishTo: { ...actor.publishTo, exposedModels: {} } },
+      { publication: { ...actor.publication, exposedModels: {} } },
     ]) {
       expect(
         Schema.is(ReleaseSpecSchema)({
@@ -110,31 +142,135 @@ describe('Team invitation publication', () => {
     }
   });
 
-  it('requires the exact Service declaration and a matching import in each direction', () => {
-    const sameName = server.makeService({
-      definition: sdk.defineService({ name: 'users' }),
+  it('requires a complete import from the exact published release and namespace', () => {
+    const models = {
+      teamInvitation: teamInvitationV1,
+      membership: membershipV1,
+    };
+    const directoryDb = sdk.makeQueryDbVersion({ models });
+    const directory = server.makeActor({
+      definition: server.defineAggregateActor({ name: 'directory' }),
       version: 1,
-      models: {},
+      db: directoryDb,
+      selections: {
+        teamInvitation: directoryDb.findMany(teamInvitationV1),
+        membership: directoryDb.findMany(membershipV1),
+      },
+      publication: {
+        exposedModels: {
+          teamInvitation: publishedInvitationV1,
+          membership: membershipV1,
+        },
+      },
+    });
+    const source = server.makeAggregate({
+      definition: team,
+      version: 2,
+      actors: { directory },
+      models,
+    });
+    const pin = {
+      aggregate: team,
+      aggregateVersion: 2,
+      actorName: 'directory',
+      actorVersion: 1,
+      namespace: 'offers',
+    };
+    const teamInvitation = sdk.importAggregateSelection({
+      ...pin,
+      model: publishedInvitationV1,
+    });
+    const membership = sdk.importAggregateSelection({
+      ...pin,
+      model: membershipV1,
+    });
+    const consumer = { definition: users, version: 1, models: {} } as const;
+    const aggregates = { team: { releases: { 2: source } } };
+    const partial = server.makeService({
+      ...consumer,
+      imports: { teamInvitation },
     });
     expect(() =>
       server.makeSystem({
-        ...system,
-        services: { users: { releases: { 1: sameName } } },
+        name: 'chatroom',
+        aggregates,
+        services: { users: { releases: { 1: partial } } },
       }),
-    ).toThrow('requires the exact registered Service users@1');
-    const withoutImport = server.makeService({
-      definition: users,
-      version: 1,
-      models: {},
+    ).toThrow('Import offers must include the whole directory selection');
+    const next = server.upgradeAggregate({ branchFrom: source, version: 3 });
+    const split = server.makeService({
+      ...consumer,
+      imports: {
+        teamInvitation,
+        membership: sdk.importAggregateSelection({
+          ...pin,
+          aggregateVersion: 3,
+          model: membershipV1,
+        }),
+      },
     });
     expect(() =>
       server.makeSystem({
-        ...system,
-        services: { users: { releases: { 1: withoutImport } } },
+        name: 'chatroom',
+        aggregates: { team: { releases: { 2: source, 3: next } } },
+        services: { users: { releases: { 1: split } } },
       }),
-    ).toThrow('must import the exact team@2.invitationDirectory@1 selection');
+    ).toThrow('Conflicting selection namespace offers');
+    const complete = server.makeService({
+      ...consumer,
+      imports: { teamInvitation, membership },
+    });
+    const spec = server.makeSystemSpec({
+      system: server.makeSystem({
+        name: 'chatroom',
+        aggregates,
+        services: { users: { releases: { 1: complete } } },
+      }),
+    });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    expect(getAggregateSelectionSubscriptions(spec, key)).toHaveLength(1);
+    const imported = spec.services.users?.releases[1]?.imports?.membership;
+    assert(imported);
+    Object.assign(imported, { namespace: 'members' });
+    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
+      'must match its exact Aggregate publication',
+    );
+  });
+
+  it.effect.each([
+    { field: 'System', patch: { systemId: 'sys_other' } },
+    { field: 'Aggregate', patch: { aggregateName: 'other' } },
+    { field: 'Aggregate release', patch: { aggregateVersion: 1 } },
+    { field: 'Aggregate instance', patch: { aggregateId: 'beacon' } },
+    { field: 'Service', patch: { serviceName: 'search' } },
+    { field: 'Service release', patch: { serviceVersion: 2 } },
+    { field: 'Actor', patch: { actorName: 'admin' } },
+    { field: 'Actor release', patch: { actorVersion: 2 } },
+    { field: 'namespace', patch: { namespace: 'other' } },
+    { field: 'model', patch: { modelName: 'teamInvitation' } },
+  ] as const)('refuses a changed $field binding before delivery', ({ patch }) =>
+    Effect.gen(function* () {
+      const spec = server.makeSystemSpec({ system });
+      const [binding] = getAggregateSelectionSubscriptions(spec, key);
+      assert(binding);
+      const error = yield* Effect.flip(
+        validateAggregateSelectionBinding({
+          spec,
+          key,
+          binding: { ...binding, ...patch },
+        }),
+      );
+      expect(error.code).toBe(
+        'modelName' in patch
+          ? 'selection-binding-invalid'
+          : 'selection-binding-mismatch',
+      );
+    }),
+  );
+
+  it('refuses a consumer without its registered Aggregate source', () => {
     expect(() => server.makeSystem({ ...system, aggregates: {} })).toThrow(
-      'import teamInvitation requires a matching Aggregate publication',
+      'Service import teamInvitation requires the exact registered Aggregate team@2',
     );
   });
 
@@ -156,33 +292,33 @@ describe('Team invitation publication', () => {
       expect(inherited).toEqual(releases?.[1]?.imports?.teamInvitation);
       const decode = Schema.decodeUnknownSync(SystemSpecSchema);
       expect(() => decode(spec)).not.toThrow();
+      expect(
+        getAggregateSelectionSubscriptions(spec, key).map(
+          item => item.serviceVersion,
+        ),
+      ).toEqual([1]);
       Object.assign(inherited, { aggregateVersion: 1 });
       expect(() => decode(spec)).toThrow(
-        'Service import teamInvitation requires a matching Aggregate publication',
+        'Service import teamInvitation must match its exact Aggregate publication',
       );
     },
   );
 
-  it('rejects another Team release publishing to the same pinned Users import', () => {
+  it('leaves a new Team release unsubscribed until a consumer pins it', () => {
     const teamV3 = server.upgradeAggregate({ branchFrom: teamV2, version: 3 });
-    expect(() =>
-      server.makeSystem({
+    const spec = server.makeSystemSpec({
+      system: server.makeSystem({
         ...system,
         aggregates: {
           ...system.aggregates,
           team: { releases: { ...system.aggregates.team.releases, 3: teamV3 } },
         },
       }),
-    ).toThrow('must import the exact team@3.invitationDirectory@1 selection');
-    const spec = server.makeSystemSpec({ system });
-    const releases = spec.aggregates.team?.releases;
-    assert(releases);
-    const next = makeReleaseSpec(teamV3);
-    assert('aggregate' in next);
-    Object.assign(releases, { 3: next.aggregate });
-    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-      'Service import teamInvitation must match its exact Aggregate publication',
-    );
+    });
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
+    expect(
+      getAggregateSelectionSubscriptions(spec, { ...key, aggregateVersion: 3 }),
+    ).toEqual([]);
   });
 
   it('rejects a portable Service pin or model that differs from the publication', () => {

@@ -46,22 +46,35 @@ export const capturePublications = Effect.fn('capturePublications')(
 
     // The harness has a single System. This release pins one version of
     // each Actor and this execution already pins its Aggregate instance.
-    const subscriptions = getAggregateSelectionSubscriptions(
-      makeSystemSpec({ system }),
-      {
-        systemId: system.name,
-        aggregateName: release.name,
-        aggregateVersion: release.version,
-        aggregateId,
-      },
-    );
-    const publications = [];
+    const spec = makeSystemSpec({ system });
+    const key = {
+      systemId: system.name,
+      aggregateName: release.name,
+      aggregateVersion: release.version,
+      aggregateId,
+    };
+    const subscriptions = getAggregateSelectionSubscriptions(spec, key);
+    const publications: {
+      subscribers: typeof subscriptions;
+      read: ReturnType<typeof readActorSelection>;
+      before: Effect.Success<ReturnType<typeof readActorSelection>>;
+    }[] = [];
     for (const subscribers of Object.values(
       groupBy(subscriptions, binding => binding.actorName),
     )) {
       const binding = subscribers[0];
       if (!binding) continue;
-      const read = readActorSelection({ db, release, binding });
+      const read = readActorSelection({
+        db,
+        release,
+        binding,
+        spec,
+        key: {
+          ...key,
+          serviceName: binding.serviceName,
+          serviceVersion: binding.serviceVersion,
+        },
+      });
       publications.push({
         subscribers,
         read,

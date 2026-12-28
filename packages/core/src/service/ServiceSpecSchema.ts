@@ -20,6 +20,7 @@ export const ServiceSpecSchema = Schema.Struct({
         aggregateVersion: VersionSchema,
         actorName: Schema.NonEmptyString,
         actorVersion: VersionSchema,
+        namespace: Schema.NonEmptyString,
       }),
     ),
   ),

@@ -1,10 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { readActorSelection } from '@zerospin/core/models/reads/readActorSelection';
-import {
-  getServiceSelectionSubscriptions,
-  validateServiceSelectionBinding,
-} from '@zerospin/core/system/selectionSubscriptions';
+import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import * as sdk from '@zerospin/sdk';
@@ -109,22 +106,26 @@ it.effect(
           serviceVersion: 1,
         };
         const [declared] = getServiceSelectionSubscriptions(spec, key);
-        const binding = yield* validateServiceSelectionBinding({
-          spec,
-          key,
-          binding: declared,
-        });
-        const rows = yield* readActorSelection({ db: store, release, binding });
+        const read = { db: store, release, spec, key };
+        const rows = yield* readActorSelection({ ...read, binding: declared });
         expect(rows).toMatchObject([{ id: `pro_${username}`, username }]);
         expect(rows[0]).not.toHaveProperty('organizationId');
-        const forged = {
-          ...binding,
-          aggregateId: aggregateId === 'acme' ? 'beacon' : 'acme',
-        };
-        const error = yield* Effect.flip(
-          validateServiceSelectionBinding({ spec, key, binding: forged }),
-        );
-        expect(error.code).toBe('selection-binding-mismatch');
+        for (const patch of [
+          { systemId: 'other' },
+          { aggregateName: 'team' },
+          { aggregateVersion: 2 },
+          { aggregateId: aggregateId === 'acme' ? 'beacon' : 'acme' },
+          { serviceName: 'search' },
+          { serviceVersion: 2 },
+          { actorName: 'other' },
+          { actorVersion: 2 },
+          { namespace: 'private' },
+        ]) {
+          const error = yield* Effect.flip(
+            readActorSelection({ ...read, binding: { ...declared, ...patch } }),
+          );
+          expect(error.code).toBe('selection-binding-mismatch');
+        }
       }
     }),
 );

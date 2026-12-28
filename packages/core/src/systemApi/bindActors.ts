@@ -44,7 +44,7 @@ type IAssertedFacts<ACTOR extends IActor> = {
   expiresAt?: number;
 };
 type IInvocableActorNames<ACTORS extends IActors> = {
-  [K in keyof ACTORS]: ACTORS[K] extends { readonly publishTo: unknown }
+  [K in keyof ACTORS]: ACTORS[K] extends { readonly publication: unknown }
     ? never
     : K;
 }[keyof ACTORS];
@@ -113,7 +113,7 @@ export function bindActors(actors: IActors, submit: ISubmit): unknown {
   return mapValues(
     pick(
       actors,
-      Object.keys(actors).filter(name => !actors[name]?.publishTo),
+      Object.keys(actors).filter(name => !actors[name]?.publication),
     ),
     actor =>
       (...args: unknown[]) =>

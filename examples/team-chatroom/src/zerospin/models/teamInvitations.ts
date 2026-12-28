@@ -8,6 +8,7 @@ export const teamInvitations = sdk.importAggregateSelection({
   aggregate: team,
   aggregateVersion: 2,
   actorName: 'invitationDirectory',
+  namespace: 'teamInvitations',
   actorVersion: 1,
   model: publishedInvitationV1,
 });
