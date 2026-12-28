@@ -362,6 +362,12 @@
       "import": "./src/AggregateVersionRepo/materializeCommandTx.ts",
       "default": "./src/AggregateVersionRepo/materializeCommandTx.ts"
     },
+    "./makeSelectionFanoutQueue/makeSelectionFanoutQueue": {
+      "types": "./dist/makeSelectionFanoutQueue/makeSelectionFanoutQueue.d.ts",
+      "workerd": "./src/makeSelectionFanoutQueue/makeSelectionFanoutQueue.ts",
+      "import": "./src/makeSelectionFanoutQueue/makeSelectionFanoutQueue.ts",
+      "default": "./src/makeSelectionFanoutQueue/makeSelectionFanoutQueue.ts"
+    },
     "./makeSelectionFanoutQueue/selectionStorage": {
       "types": "./dist/makeSelectionFanoutQueue/selectionStorage.d.ts",
       "workerd": "./src/makeSelectionFanoutQueue/selectionStorage.ts",

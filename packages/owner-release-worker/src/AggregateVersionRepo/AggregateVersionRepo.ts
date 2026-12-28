@@ -50,6 +50,7 @@ import {
   type IOutboxSubscriberCapability,
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { subscribeAggregateSelection } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import {
   getAggregateVersionChain,
@@ -65,6 +66,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
+import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { makePinnedReads } from '@zerospin/system-worker/SystemRepo/releaseUse/makePinnedReads';
 import {
   authoredReleaseRepoRuntime,
@@ -380,6 +382,23 @@ export class AggregateVersionRepo
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
       const aggregateRelease = this.#getRelease();
+      makeSelectionFanoutQueue({
+        db: this.db,
+        release: aggregateRelease,
+        admit: delivery =>
+          Effect.gen({ self: this }, function* () {
+            const { binding } = delivery;
+            const chain = yield* getServiceChain({
+              key: {
+                systemId: this.key.systemId,
+                serviceName: binding.serviceName,
+              },
+            });
+            return yield* Effect.promise(() =>
+              chain.admitAggregateSelection({ source: this.key, ...delivery }),
+            ).pipe(Effect.flatMap(readRpcEnvelope));
+          }),
+      }).register(this.recoveryRegistry);
       if (
         aggregateRelease.branchFrom !== undefined ||
         aggregateRelease.rebuildFrom !== undefined

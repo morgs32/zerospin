@@ -12,6 +12,7 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
+import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
 import {
   makeServiceContinuationAcknowledgementSchema,
@@ -36,6 +37,7 @@ import {
   type IOutboxSubscriberCapability,
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { subscribeServiceSelection } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import {
   getLocalServiceVersionChain,
@@ -95,6 +97,10 @@ import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
 import { serviceVersionRepoMigratableDORepoConfig } from './serviceVersionRepoMigratableDORepoConfig.js';
 
+const getAggregateChain = bindRepoNamespace(
+  aggregateChainNameUtils,
+  'AGGREGATE_CHAIN',
+);
 const getServiceChain = bindRepoNamespace(
   serviceChainNameUtils,
   'SERVICE_CHAIN',
@@ -200,6 +206,24 @@ export class ServiceVersionRepo
   readonly #execution = Semaphore.makeUnsafe(1);
 
   override onRepoStartup() {
+    makeSelectionFanoutQueue({
+      db: this.db,
+      release: this.#getRelease(),
+      admit: delivery =>
+        Effect.gen({ self: this }, function* () {
+          const { binding } = delivery;
+          const chain = yield* getAggregateChain({
+            key: {
+              systemId: this.key.systemId,
+              aggregateName: binding.aggregateName,
+              aggregateId: binding.aggregateId,
+            },
+          });
+          return yield* Effect.promise(() =>
+            chain.admitServiceSelection({ source: this.key, ...delivery }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    }).register(this.recoveryRegistry);
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
     );
