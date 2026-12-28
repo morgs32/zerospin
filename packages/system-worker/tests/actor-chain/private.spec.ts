@@ -85,6 +85,7 @@ describe('Private command history', () => {
           },
           () => {},
         );
+        let loseReply = false;
         const open = () =>
           new ServiceActorStorage({
             key,
@@ -96,8 +97,14 @@ describe('Private command history', () => {
             getCommandArchive: ({ key }) => {
               const archive = archives.get(key.firstActorCommandIndex)!;
               return Effect.succeed({
-                append: input =>
-                  Effect.runPromise(makeRpcEnvelope(archive.append(input))),
+                append: async input => {
+                  const reply = await Effect.runPromise(
+                    makeRpcEnvelope(archive.append(input)),
+                  );
+                  if (loseReply)
+                    throw new Error('Archive committed before disconnect');
+                  return reply;
+                },
                 readPage: input =>
                   Effect.runPromise(makeRpcEnvelope(archive.readPage(input))),
               });
@@ -146,7 +153,14 @@ describe('Private command history', () => {
             serviceVersion: 2,
           },
         };
-        // Archive 257 now accepts its first row, then local retirement rolls back.
+        // The Archive can commit before its caller learns about the append.
+        loseReply = true;
+        expect(
+          yield* Effect.flip(history.appendOriginalCommand(last)),
+        ).toMatchObject({ code: 'actor-archive-transport-failed' });
+        expect(history.readTip()).toBe(356);
+        loseReply = false;
+        // A retry can still fail locally after Archive acknowledgement.
         db.run(
           sql`CREATE TRIGGER reject_append AFTER INSERT ON commands BEGIN SELECT RAISE(ABORT, 'stop'); END`,
         );

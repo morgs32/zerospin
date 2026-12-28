@@ -14,6 +14,7 @@ import type * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
+import { archiveTransportFailure } from '../actorVersionHistory/archiveTransportFailure.js';
 import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
 
 import {
@@ -81,9 +82,11 @@ export function actorCommandHistory<
     limit: number,
   ) {
     const archive = yield* archiveAt(through);
-    const rows = yield* Effect.promise(() =>
-      archive.readPage({ beforeActorCommandIndex: through + 1, limit }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    const rows = yield* Effect.tryPromise({
+      try: () =>
+        archive.readPage({ beforeActorCommandIndex: through + 1, limit }),
+      catch: archiveTransportFailure,
+    }).pipe(Effect.flatMap(readRpcEnvelope));
     if (
       !rows.length ||
       rows.some(
@@ -166,9 +169,10 @@ export function actorCommandHistory<
       if (retire > 0) {
         const row = readRow(db, commandSchema, retire);
         const archive = yield* archiveAt(retire);
-        yield* Effect.promise(() =>
-          archive.append({ sourceKey: key, ...row }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
+        yield* Effect.tryPromise({
+          try: () => archive.append({ sourceKey: key, ...row }),
+          catch: archiveTransportFailure,
+        }).pipe(Effect.flatMap(readRpcEnvelope));
       }
 
       // 3 — A replay after this commit finds the exact command at the tip.

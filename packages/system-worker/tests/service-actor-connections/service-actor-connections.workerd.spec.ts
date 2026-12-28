@@ -566,7 +566,7 @@ it('acknowledges an exposed append and freezes the batch while the addressed rel
     });
   const first = {
     serviceIndex: 1,
-    id: 'cmd_append_1',
+    id: 'cmd_append_1' as const,
     commandName: 'probeCapability',
     dispositionChainHash: '1'.repeat(64),
     delta: { upserted: [], deleted: [] },
