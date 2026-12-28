@@ -1,38 +1,38 @@
 import { assert, describe, expect, it } from '@effect/vitest';
-import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import {
-  selectionCommandName,
-  selectionPayload,
-} from '@zerospin/core/models/importAggregateSelection';
+import { selectionCommandName } from '@zerospin/core/models/importAggregateSelection';
+import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
+import { makeQueryDbVersion } from '@zerospin/sdk';
 import {
+  defineAggregateActor,
+  makeActor,
   makeSystem,
   makeSystemSpec,
+  upgradeAggregate,
   upgradeService,
 } from '@zerospin/sdk/server';
+import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
-import * as Schema from 'effect/Schema';
 import { afterAll } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the Team release with the production replay transaction. */
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
-import {
-  completeAggregateBranch,
-  publicationDbConfig,
-} from '../../../packages/system-worker/src/AggregateVersionRepo/selectionPublications.ts';
 import { selectionProducer } from '../../../packages/system-worker/src/commandOperations/recordedCommandProducer.ts';
 import {
-  importBranchPage,
-  readBranchImport,
-} from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
+  enrollSelectionTx,
+  selectionDbConfig,
+} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import { prepareRecordedServiceDelivery } from '../../../packages/system-worker/src/ServiceChain/prepareRecordedServiceDelivery.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
+import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
+import { publishedInvitationV1 } from '../src/zerospin/models/publishedInvitationV1.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
@@ -42,14 +42,22 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
 const models: IAnyModels = teamV2.models;
-const { selectionPublications } = publicationDbConfig.schema;
+const { selections, pendingChanges } = selectionDbConfig.schema;
+const invitations = {
+  systemId: system.name,
+  aggregateName: 'team',
+  aggregateVersion: 2,
+  aggregateId: 'red',
+  serviceName: 'users',
+  serviceVersion: 1,
+  actorName: 'invitationDirectory',
+  actorVersion: 1,
+  namespace: 'teamInvitations',
+};
 const openEmpty = openHarnessDb(
   makeResourceDbConfig({
     models,
-    otherTables: {
-      ...aggregateVersionRepoDbConfig.tables,
-      ...publicationDbConfig.tables,
-    },
+    otherTables: aggregateVersionRepoDbConfig.tables,
   }),
 );
 const offer = {
@@ -124,7 +132,7 @@ describe('Invitation publication during replay', () => {
       }),
   );
   it.effect(
-    'publishes the inherited branch checkpoint when the import is acknowledged',
+    'reads the inherited branch rows at enrollment without storing an initial snapshot',
     () =>
       Effect.gen(function* () {
         const db = yield* openEmpty;
@@ -155,47 +163,70 @@ describe('Invitation publication during replay', () => {
           aggregateVersionRepoDbConfig.schema.materializationHead
             .aggregateIndex,
         );
-        expect(readBranchImport(db).acknowledged).toBe(false);
-        expect(db.select().from(selectionPublications).all()).toEqual([]);
-        yield* completeAggregateBranch(
-          db,
-          teamV2,
-          { systemId: 'sys_test', aggregateId: 'red' },
-          checkpoint.caughtUpThrough,
-        ).pipe(
-          Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
-        );
-        expect(readBranchImport(db).acknowledged).toBe(true);
-        const pending = db.select().from(selectionPublications).all();
-        expect(pending).toMatchObject([
-          { sourceIndex: 7, modelName: 'teamInvitation' },
-        ]);
+        yield* enrollSelectionTx(db, invitations);
+        const selection = db.select().from(selections).get();
+        assert.isDefined(selection);
         expect(
-          yield* Schema.decodeUnknownEffect(
-            makeCommandPayloadCodec(selectionPayload),
-          )(pending[0]!.payload),
-        ).toMatchObject({
-          aggregateId: 'red',
-          upserted: [{ id: offer.id, status: 'pending' }],
-        });
+          yield* readEnrolledSelection({ db, release: teamV2, selection }),
+        ).toMatchObject([{ id: offer.id, status: 'pending' }]);
+        expect(db.select().from(pendingChanges).all()).toEqual([]);
       }),
   );
   it.effect(
-    'publishes only the completed rebuild snapshot and restores retained commands without republishing',
+    'retains a shared multi-model delta on first replay and never republishes a restored evaluation',
     () =>
       Effect.gen(function* () {
+        const directoryDb = makeQueryDbVersion({
+          models: {
+            teamInvitation: teamInvitationV1,
+            membership: membershipV1,
+          },
+        });
+        const member = directoryDb.config.relations.membership.table;
+        const directory = makeActor({
+          definition: defineAggregateActor({ name: 'directory' }),
+          version: 1,
+          db: directoryDb,
+          publication: {
+            exposedModels: {
+              teamInvitation: publishedInvitationV1,
+              membership: membershipV1,
+            },
+          },
+          selections: {
+            teamInvitation: directoryDb.findMany(teamInvitationV1, {
+              where: {
+                RAW: row =>
+                  sql`${row.targetUserId} not in (select ${member.userId} from ${member})`,
+              },
+            }),
+            membership: directoryDb.findMany(membershipV1),
+          },
+        });
+        const release = upgradeAggregate({
+          rebuildFrom: teamV2,
+          version: 3,
+          actors: { directory },
+        });
         const db = yield* openTeam;
+        const binding = {
+          ...invitations,
+          aggregateVersion: 3,
+          actorName: 'directory',
+          namespace: 'directory',
+        };
+        yield* enrollSelectionTx(db, binding);
+        yield* enrollSelectionTx(db, { ...binding, serviceName: 'search' });
         const team = {
           aggregateName: 'team',
           aggregateVersion: 2,
           aggregateId: 'red',
         };
         const replay = {
-          key: { ...team, systemId: system.name },
-          aggregateRelease: teamV2,
+          key: { ...team, aggregateVersion: 3, systemId: system.name },
+          aggregateRelease: release,
           commitWithRecovery: identity,
           mode: 'replay',
-          rebuildThrough: 2,
           retainedCommand: null,
         } as const;
         const actor = {
@@ -206,42 +237,82 @@ describe('Invitation publication during replay', () => {
           actorVersion: 2,
           contractVersion: 1,
         } as const;
-        const decline = yield* materializeCommandTx(db, {
+        const accept = {
           ...replay,
           row: {
             ...actor,
-            id: 'cmd_decline',
+            id: 'cmd_accept',
             aggregateIndex: 1,
             commandName: 'applyInvitationAction',
             payload: JSON.stringify({
               invitationId: 'inv_offer',
-              actionId: 'iva_decline',
+              actionId: 'iva_accept',
               userId: 'bob',
-              action: 'decline',
+              action: 'accept',
               verifiedEmail: null,
               observedAt: 1,
             }),
             outcome: {
-              result: { _tag: 'Success', success: 'declined' },
+              result: { _tag: 'Success', success: 'accepted' },
               finalizedAt: new Date(1),
             },
           },
+        } as const;
+        db.run(sql`CREATE TRIGGER abort_replay BEFORE INSERT ON aggregateVersionChainOutbox
+          BEGIN SELECT RAISE(ABORT, 'abort replay'); END`);
+        const aborted = yield* Effect.exit(materializeCommandTx(db, accept));
+        expect(aborted).toMatchObject({
+          _tag: 'Failure',
+          cause: {
+            reasons: [
+              {
+                defect: {
+                  cause: { message: expect.stringContaining('abort replay') },
+                },
+              },
+            ],
+          },
         });
-        assert.isDefined(decline);
         expect(
           db.select().from(teamInvitationV1.drizzleSchema).get(),
-        ).toMatchObject({ status: 'declined' });
-        expect(db.select().from(selectionPublications).all()).toEqual([]);
+        ).toMatchObject({ status: 'pending' });
+        expect(db.select().from(membershipV1.drizzleSchema).all()).toEqual([]);
+        expect(
+          db
+            .select()
+            .from(aggregateVersionRepoDbConfig.schema.materializationHead)
+            .all(),
+        ).toEqual([]);
+        expect(db.select().from(selections).all()).toMatchObject([{ tip: 0 }]);
+        expect(db.select().from(pendingChanges).all()).toEqual([]);
+        db.run(sql`DROP TRIGGER abort_replay`);
 
-        // The checkpoint includes invitations changed by earlier commands.
+        const first = yield* materializeCommandTx(db, accept);
+        assert.isDefined(first);
+        expect(first.outcome.result._tag).toBe('Success');
+        const original = db.select().from(pendingChanges).all();
+        expect(original).toHaveLength(1);
+        expect(
+          yield* selectionDbConfig.tables.pendingChanges.decodeRow(
+            original[0]!,
+          ),
+        ).toMatchObject({
+          sourceIndex: 1,
+          previousSourceIndex: 0,
+          changes: {
+            upserted: [{ modelName: 'membership', id: 'mem_bob' }],
+            deleted: [{ modelName: 'teamInvitation', id: 'inv_offer' }],
+          },
+        });
         const last = yield* materializeCommandTx(db, {
           ...replay,
           row: {
             ...actor,
-            id: 'cmd_member',
+            id: 'cmd_remove',
             aggregateIndex: 2,
-            commandName: 'addTeamMember',
-            payload: JSON.stringify({ userId: 'alice' }),
+            commandName: 'removeTeamMember',
+            contractVersion: 2,
+            payload: JSON.stringify({ userId: 'bob' }),
             outcome: {
               result: { _tag: 'Success', success: null },
               finalizedAt: new Date(2),
@@ -249,23 +320,34 @@ describe('Invitation publication during replay', () => {
           },
         });
         assert.isDefined(last);
-        const pending = db.select().from(selectionPublications).all();
-        expect(pending).toMatchObject([
-          { sourceIndex: 2, modelName: 'teamInvitation' },
-        ]);
-        const [publication] = pending;
-        assert.isDefined(publication);
-        const payload = yield* Schema.decodeUnknownEffect(
-          makeCommandPayloadCodec(selectionPayload),
-        )(publication.payload);
-        expect(payload).toMatchObject({
-          aggregateId: 'red',
-          upserted: [{ id: 'inv_offer', status: 'declined' }],
-          deleted: [],
+        const pending = db
+          .select()
+          .from(pendingChanges)
+          .orderBy(pendingChanges.sourceIndex)
+          .all();
+        expect(pending).toHaveLength(2);
+        expect(pending[0]).toEqual(original[0]);
+        // Removing only the membership brings the unchanged invitation back.
+        expect(
+          yield* selectionDbConfig.tables.pendingChanges.decodeRow(pending[1]!),
+        ).toMatchObject({
+          sourceIndex: 2,
+          previousSourceIndex: 1,
+          changes: {
+            upserted: [
+              {
+                modelName: 'teamInvitation',
+                id: 'inv_offer',
+                status: 'accepted',
+              },
+            ],
+            deleted: [{ modelName: 'membership', id: 'mem_bob' }],
+          },
         });
 
         const restored = yield* openTeam;
-        for (const retainedCommand of [decline, last]) {
+        yield* enrollSelectionTx(restored, binding);
+        for (const retainedCommand of [first, last]) {
           yield* materializeCommandTx(restored, {
             ...replay,
             row: retainedCommand,
@@ -274,8 +356,8 @@ describe('Invitation publication during replay', () => {
         }
         expect(
           restored.select().from(teamInvitationV1.drizzleSchema).get(),
-        ).toMatchObject({ status: 'declined' });
-        expect(restored.select().from(selectionPublications).all()).toEqual([]);
+        ).toMatchObject({ status: 'accepted' });
+        expect(restored.select().from(pendingChanges).all()).toEqual([]);
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),

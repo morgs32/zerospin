@@ -52,7 +52,6 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
     execution: Semaphore.Semaphore;
     commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
     source: 'pull' | 'push' | 'predecessor';
-    rebuildThrough?: number | undefined;
     prepareReplayPayload?: IPrepareReplayPayload | undefined;
   }) {
     const {
@@ -186,7 +185,6 @@ export const replayCommand = Effect.fn('AggregateVersionRepo.replayCommand')(
         aggregateRelease,
         key,
         mode: 'replay',
-        rebuildThrough: props.rebuildThrough,
         retainedCommand,
         preparedReplayPayload,
       }).pipe(Effect.provideContext(context)),

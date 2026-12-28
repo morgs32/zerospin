@@ -2,18 +2,16 @@ import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
-import { capturePublications } from '@zerospin/core/models/reads/capturePublications';
 import type { IAnyModels } from '@zerospin/core/models/types';
-import { System } from '@zerospin/core/system/System';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import type { IAdmittedAggregateCommand } from '../AggregateChain/types.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { captureSelectionChanges } from '../makeSelectionFanoutQueue/captureSelectionChanges.js';
 
 import type { aggregateVersionRepoDbConfig } from './aggregateVersionRepoDbConfig.js';
-import { retainPublications } from './selectionPublications.js';
 import { executeAggregateCommandTx } from './utils/executeAggregateCommandTx.js';
 import { makeEvaluatedAggregateCommand } from './utils/makeEvaluatedAggregateCommand.js';
 import { readAggregateCommandTx } from './utils/readAggregateCommandTx.js';
@@ -52,7 +50,6 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
         }
       | {
           mode: 'replay';
-          rebuildThrough?: number | undefined;
           originalActorClaims?: never;
           retainedCommand: IEvaluatedAggregateCommand | null;
           preparedReplayPayload?: IPreparedAggregateReplayPayload | undefined;
@@ -83,20 +80,11 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
 
     // 2 — An access refusal still occupies this position. Bypass the program
     // and retain a failure with no operations.
-    // A rebuilding release publishes the completed snapshot at enrollment,
-    // without exposing each intermediate state of its predecessor.
-    const rebuildThrough = mode === 'replay' ? props.rebuildThrough : undefined;
-    const publish =
-      rebuildThrough === undefined || row.aggregateIndex === rebuildThrough
-        ? yield* capturePublications({
-            system: yield* System,
-            systemId: key.systemId,
-            db: tx,
-            release: aggregateRelease,
-            aggregateId: key.aggregateId,
-            snapshot: rebuildThrough !== undefined,
-          })
-        : undefined;
+    const retainChanges = yield* captureSelectionChanges({
+      tx,
+      release: aggregateRelease,
+      sourceIndex: row.aggregateIndex,
+    });
     const execution = denied
       ? {
           kind: 'failure' as const,
@@ -117,9 +105,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       commandContext,
       execution,
     );
-    if (publish) {
-      yield* retainPublications(tx, row.aggregateIndex, yield* publish);
-    }
+    yield* retainChanges;
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );

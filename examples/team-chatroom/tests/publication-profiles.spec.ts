@@ -2,83 +2,24 @@ import { describe, expect, it } from '@effect/vitest';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import { readActorSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
-import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
-import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
+
+import {
+  profile,
+  profileService as release,
+  profileSpec as spec,
+} from './selectionFixtures.ts';
 
 describe('Organization profile subscriptions', () => {
-  const definition = sdk.defineModel({
-    name: 'profile',
-    abbreviation: 'pro',
-  });
-  const profile = sdk.makeModel({
-    definition,
-    version: 1,
-    indexes: [],
-    attributes: {
-      organizationId: sdk.primitives.text(),
-      username: sdk.primitives.text(),
-    },
-  });
-  const exposed = sdk.makeLimitedModel({
-    definition,
-    version: 1,
-    indexes: [],
-    attributes: { username: profile.attributes.username },
-  });
-  const models = { profile };
-  const db = sdk.makeQueryDbVersion({ models });
-  const memberProfiles = server.makeActor({
-    definition: server.defineServiceActor({ name: 'memberProfiles' }),
-    version: 1,
-    db,
-    publication: { exposedModels: { profile: exposed } },
-    selections: {
-      profile: db.findMany(profile, {
-        where: { organizationId: { eq: sql.placeholder('aggregateId') } },
-      }),
-    },
-  });
-  const users = sdk.defineService({ name: 'users' });
-  const release = server.makeService({
-    definition: users,
-    version: 1,
-    models,
-    actors: { memberProfiles },
-  });
-  const organization = server.makeAggregate({
-    definition: sdk.defineAggregate({ name: 'organization' }),
-    version: 1,
-    actors: {},
-    imports: {
-      profile: sdk.importServiceSelection({
-        service: users,
-        serviceVersion: 1,
-        actorName: 'memberProfiles',
-        actorVersion: 1,
-        namespace: 'members',
-        model: exposed,
-      }),
-    },
-  });
-  const system = server.makeSystem({
-    name: 'chatroom',
-    aggregates: { organization: { releases: { 1: organization } } },
-    services: { users: { releases: { 1: release } } },
-  });
-  const spec = Schema.decodeUnknownSync(SystemSpecSchema)(
-    server.makeSystemSpec({ system }),
-    { onExcessProperty: 'error' },
-  );
   it.effect(
     'binds the Users profile selection to each verified Organization ID',
     () =>
       Effect.gen(function* () {
-        const store = yield* openHarnessDb(makeResourceDbConfig({ models }));
+        const store = yield* openHarnessDb(
+          makeResourceDbConfig({ models: { profile } }),
+        );
         const members = [
           ['acme', 'alice'],
           ['beacon', 'bob'],
@@ -140,7 +81,9 @@ describe('Organization profile subscriptions', () => {
         serviceVersion: 1,
       };
       const [binding] = getServiceSelectionSubscriptions(spec, key);
-      const store = yield* openHarnessDb(makeResourceDbConfig({ models }));
+      const store = yield* openHarnessDb(
+        makeResourceDbConfig({ models: { profile } }),
+      );
       const error = yield* Effect.flip(
         readActorSelection({
           db: store,
