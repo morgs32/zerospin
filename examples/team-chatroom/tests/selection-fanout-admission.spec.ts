@@ -3,6 +3,7 @@ import { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
+import type { IDbConfig } from '@zerospin/core/drizzle/types';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import {
   selectionCommandPayload,
@@ -28,9 +29,47 @@ import { system } from '../src/zerospin/system.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 import { profileSpec } from './selectionFixtures.ts';
 
-const storage = Effect.acquireRelease(Effect.promise(openMemory), client =>
-  Effect.sync(() => client.sqlite3.close(client.db)),
-);
+const SQLITE_DESERIALIZE_FREEONCLOSE = 1;
+const SQLITE_DESERIALIZE_RESIZEABLE = 2;
+
+// Replace both the WASM instance and the connection, retaining only SQLite's image.
+function openStorage<CONFIG extends IDbConfig>(config: CONFIG) {
+  return Effect.gen(function* () {
+    let client = yield* Effect.promise(openMemory);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => client.sqlite3.close(client.db)),
+    );
+    const store = {
+      db: makeSqliteDrizzle(client, config),
+      reopen: Effect.promise(async () => {
+        const bytes = client.sqlite3.serialize(client.db, 'main');
+        const fresh = await openMemory();
+        client.sqlite3.close(client.db);
+        client = fresh;
+        const result = client.sqlite3.deserialize(
+          client.db,
+          'main',
+          bytes,
+          bytes.length,
+          bytes.length,
+          SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE,
+        );
+        if (result !== 0) throw new Error('Could not reopen Chain database');
+        store.db = makeSqliteDrizzle(client, config);
+      }),
+    };
+    yield* provisionDb({ db: store.db, definition: config.definition });
+    return store;
+  });
+}
+
+type IOffer = {
+  input: ISelectionInput;
+  binding?: ISelectionBinding;
+  sourceSystemId?: string;
+  commitWithRecovery?: IRecoveryRegistry['commitWithRecovery'];
+};
+
 const localHistory = {
   getRepo: () => Effect.die('unexpected compacted history'),
 };
@@ -52,30 +91,36 @@ const openUsers = Effect.gen(function* () {
     namespace: 'teamInvitations',
   };
   const registered = makeSystemSpec({ system });
-  const client = yield* storage;
-  const open = () => makeSqliteDrizzle(client, serviceChainDbConfig);
-  const db = open();
-  yield* provisionDb({ db, definition: serviceChainDbConfig.definition });
+  const store = yield* openStorage(serviceChainDbConfig);
+  const { commands, selectionAssignments } = serviceChainDbConfig.schema;
   return {
     binding,
     modelName: 'teamInvitation',
-    admit(
-      input: ISelectionInput,
-      offered: ISelectionBinding = binding,
-      commitWithRecovery: IRecoveryRegistry['commitWithRecovery'] = identity,
-    ) {
+    reopen: store.reopen,
+    assignments: () => store.db.select().from(selectionAssignments).all(),
+    admit(offer: IOffer) {
+      const {
+        input,
+        binding: offered = binding,
+        sourceSystemId = source.systemId,
+        commitWithRecovery = identity,
+      } = offer;
       return admitAggregateSelection({
-        db: open(),
+        db: store.db,
         key,
         registered,
         commitWithRecovery,
-        delivery: { source, binding: offered, input },
+        delivery: {
+          source: { ...source, systemId: sourceSystemId },
+          binding: offered,
+          input,
+        },
       }).pipe(Effect.provideService(ServiceVersionChains, localHistory));
     },
     history: () =>
-      db
+      store.db
         .select()
-        .from(serviceChainDbConfig.schema.commands)
+        .from(commands)
         .all()
         .map(row => readServiceCommandOccurrence(row, key)),
   };
@@ -100,11 +145,10 @@ const openOrganization = Effect.gen(function* () {
     actorVersion: 1,
     namespace: 'members',
   };
-  const client = yield* storage;
-  const open = () => makeSqliteDrizzle(client, aggregateChainDbConfig);
-  const db = open();
-  yield* provisionDb({ db, definition: aggregateChainDbConfig.definition });
-  db.insert(aggregateChainDbConfig.schema.commandProgress)
+  const store = yield* openStorage(aggregateChainDbConfig);
+  const { commands, selectionAssignments } = aggregateChainDbConfig.schema;
+  store.db
+    .insert(aggregateChainDbConfig.schema.commandProgress)
     .values({
       singleton: 1,
       aggregateName: key.aggregateName,
@@ -117,23 +161,31 @@ const openOrganization = Effect.gen(function* () {
   return {
     binding,
     modelName: 'profile',
-    admit(
-      input: ISelectionInput,
-      offered: ISelectionBinding = binding,
-      commitWithRecovery: IRecoveryRegistry['commitWithRecovery'] = identity,
-    ) {
+    reopen: store.reopen,
+    assignments: () => store.db.select().from(selectionAssignments).all(),
+    admit(offer: IOffer) {
+      const {
+        input,
+        binding: offered = binding,
+        sourceSystemId = source.systemId,
+        commitWithRecovery = identity,
+      } = offer;
       return admitServiceSelection({
-        db: open(),
+        db: store.db,
         key,
         registered: profileSpec,
         commitWithRecovery,
-        delivery: { source, binding: offered, input },
+        delivery: {
+          source: { ...source, systemId: sourceSystemId },
+          binding: offered,
+          input,
+        },
       }).pipe(Effect.provideService(AggregateVersionChains, localHistory));
     },
     history: () =>
-      db
+      store.db
         .select()
-        .from(aggregateChainDbConfig.schema.commands)
+        .from(commands)
         .all()
         .map(row => readAdmittedAggregateCommand(row, key)),
   };
@@ -152,26 +204,41 @@ describe.each([
     () =>
       Effect.gen(function* () {
         const { admit, binding, history, modelName } = yield* open;
-        const first = yield* admit(initial);
+        const committed = yield* Deferred.make<void>();
+        const inFlight = yield* Effect.forkChild(
+          admit({
+            input: initial,
+            commitWithRecovery: transaction =>
+              transaction.pipe(
+                Effect.andThen(Deferred.succeed(committed, undefined)),
+                Effect.andThen(Effect.never),
+              ),
+          }),
+        );
+        yield* Deferred.await(committed);
+        yield* Fiber.interrupt(inFlight);
+        const [original] = history();
+        expect(original).toMatchObject({ sourceIndex: 42 });
+        const first = yield* admit({ input: later });
         expect(first).toMatchObject({
+          id: original?.id,
           binding,
           sourceIndex: 42,
           destinationIndex: 1,
         });
-        expect(yield* admit(later)).toEqual(first);
         const delta = {
           _tag: 'Delta',
           sourceIndex: 43,
           previousSourceIndex: 42,
           changes: { upserted: [], deleted: [{ modelName, id: 'one' }] },
         } as const;
-        const next = yield* admit(delta);
+        const next = yield* admit({ input: delta });
         expect(next).toMatchObject({
           binding,
           sourceIndex: 43,
           destinationIndex: 2,
         });
-        expect(yield* admit(delta)).toEqual(next);
+        expect(yield* admit({ input: delta })).toEqual(next);
         expect(history()).toMatchObject([
           { id: first.id, origin: 'selection', sourceIndex: 42 },
           { id: next.id, origin: 'selection', sourceIndex: 43 },
@@ -187,15 +254,17 @@ describe.each([
         const paused = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
         const delayed = yield* Effect.forkChild(
-          admit(initial, binding, transaction =>
-            Deferred.succeed(paused, undefined).pipe(
-              Effect.andThen(Deferred.await(resume)),
-              Effect.andThen(transaction),
-            ),
-          ),
+          admit({
+            input: initial,
+            commitWithRecovery: transaction =>
+              Deferred.succeed(paused, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(transaction),
+              ),
+          }),
         );
         yield* Deferred.await(paused);
-        const first = yield* admit(later);
+        const first = yield* admit({ input: later });
         expect(first).toMatchObject({
           binding,
           sourceIndex: 43,
@@ -211,8 +280,9 @@ describe.each([
     'retains the empty input at zero through sparse advances and refuses invalid retries',
     () =>
       Effect.gen(function* () {
-        const { admit, binding, history, modelName } = yield* open;
-        const zero = yield* admit({ ...initial, sourceIndex: 0 });
+        const { admit, binding, history, modelName, reopen, assignments } =
+          yield* open;
+        const zero = yield* admit({ input: { ...initial, sourceIndex: 0 } });
         expect(zero).toMatchObject({
           binding,
           sourceIndex: 0,
@@ -224,7 +294,15 @@ describe.each([
           previousSourceIndex: 0,
           changes: { upserted: [], deleted: [{ modelName, id: 'one' }] },
         } as const;
-        const next = yield* admit(delta);
+        const next = yield* admit({ input: delta });
+        const retained = assignments();
+        expect(retained).toMatchObject([
+          { id: zero.id, sourceIndex: 0, destinationIndex: 1 },
+          { id: next.id, sourceIndex: 40, destinationIndex: 2 },
+        ]);
+        yield* reopen;
+        expect(yield* admit({ input: later })).toEqual(zero);
+        expect(assignments()).toEqual(retained);
         const before = history();
         expect(before).toMatchObject([
           { id: zero.id, origin: 'selection', sourceIndex: 0 },
@@ -243,54 +321,92 @@ describe.each([
             operationIndex: 0,
           }),
         ).toBe(false);
-        for (const { input, offered, code } of [
+        const successor = {
+          ...delta,
+          sourceIndex: 42,
+          previousSourceIndex: 40,
+        };
+        const wrongVersion = {
+          modelName,
+          id: 'one',
+          version: 2,
+          createdAt: new Date(0),
+          updatedAt: new Date(0),
+        };
+        for (const { name, offer, code } of [
           {
-            input: initial,
-            offered: { ...binding, aggregateId: 'beacon' },
+            name: 'foreign source System',
+            offer: { input: initial, sourceSystemId: 'other' },
             code: 'selection-binding-mismatch',
           },
           {
-            input: delta,
-            offered: { ...binding, namespace: 'other' },
+            name: 'copied initial binding',
+            offer: {
+              input: initial,
+              binding: { ...binding, aggregateId: 'beacon' },
+            },
             code: 'selection-binding-mismatch',
           },
           {
-            input: {
-              ...delta,
-              sourceIndex: 42,
-              previousSourceIndex: 40,
-              changes: {
-                upserted: [],
-                deleted: [{ modelName: 'private', id: 'one' }],
+            name: 'different delta namespace',
+            offer: {
+              input: delta,
+              binding: { ...binding, namespace: 'other' },
+            },
+            code: 'selection-binding-mismatch',
+          },
+          {
+            name: 'upsert at an unexposed model version',
+            offer: {
+              input: {
+                ...successor,
+                changes: { upserted: [wrongVersion], deleted: [] },
               },
             },
-            offered: binding,
             code: 'selection-binding-mismatch',
           },
           {
-            input: { ...delta, sourceIndex: 42, previousSourceIndex: 41 },
-            offered: binding,
+            name: 'unexposed deletion',
+            offer: {
+              input: {
+                ...successor,
+                changes: {
+                  upserted: [],
+                  deleted: [{ modelName: 'private', id: 'one' }],
+                },
+              },
+            },
+            code: 'selection-binding-mismatch',
+          },
+          {
+            name: 'missing predecessor',
+            offer: { input: { ...successor, previousSourceIndex: 41 } },
             code: 'selection-predecessor-mismatch',
           },
           {
-            input: {
-              ...delta,
-              changes: { upserted: [], deleted: [{ modelName, id: 'two' }] },
+            name: 'conflicting retry',
+            offer: {
+              input: {
+                ...delta,
+                changes: {
+                  upserted: [],
+                  deleted: [{ modelName, id: 'two' }],
+                },
+              },
             },
-            offered: binding,
             code: 'selection-delta-conflict',
           },
         ]) {
-          const refusal = yield* Effect.exit(admit(input, offered));
-          expect(Exit.findErrorOption(refusal)).toMatchObject({
+          const refusal = yield* Effect.exit<unknown, unknown, never>(
+            admit(offer),
+          );
+          expect(Exit.findErrorOption(refusal), name).toMatchObject({
             value: { code },
           });
-          expect(history()).toEqual(before);
+          expect(history(), name).toEqual(before);
+          expect(assignments(), name).toEqual(retained);
         }
-        expect(yield* admit(later)).toEqual(zero);
-        expect(
-          yield* admit({ ...delta, sourceIndex: 42, previousSourceIndex: 40 }),
-        ).toMatchObject({
+        expect(yield* admit({ input: successor })).toMatchObject({
           binding,
           sourceIndex: 42,
           destinationIndex: 3,
