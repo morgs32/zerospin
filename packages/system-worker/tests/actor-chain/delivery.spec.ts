@@ -460,8 +460,9 @@ describe('Actor Chain Session delivery', () => {
         const broken = {
           ...delivery.connection,
           send(data: string) {
-            if (JSON.parse(data).type === 'historyCommand')
+            if (JSON.parse(data).type === 'historyCommand') {
               throw new Error('disconnected');
+            }
             delivery.connection.send(data);
           },
         };
