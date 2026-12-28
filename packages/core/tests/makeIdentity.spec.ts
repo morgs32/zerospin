@@ -96,6 +96,99 @@ describe('makeIdentity', () => {
     ).toBe(false);
   });
 
+  const userId = modelId({ model: { name: 'user', abbreviation: 'usr' } });
+  const login = {
+    identity: makeIdentity({ ...renamed, userId }),
+    credentialsSchema: Schema.String,
+    authenticate: () => Effect.die('unused'),
+  };
+  const policy = () => Effect.void;
+  const protectedMember = makeActor({
+    definition: defineAggregateActor({ name: 'member' }),
+    version: 1,
+    db: member.db,
+    selections: {},
+    authentication: login,
+    contracts: { send },
+    authorize: policy,
+    session: { exposedModels: {}, initialize: policy },
+    guards: { send: policy },
+  });
+
+  it('inherits authorization, initialization and guards with a model ID identity', () => {
+    const next = upgradeActor({ from: protectedMember });
+    expect(next.authorize).toBe(policy);
+    expect(next.session.initialize).toBe(policy);
+    expect(next.guards.send).toBe(policy);
+    const accepts = Schema.is(next.claimsSchema.fields.identity);
+    expect(accepts({ chatUserId: 'alice', userId: 'usr_alice' })).toBe(true);
+    expect(accepts({ chatUserId: 'alice', userId: 'org_alice' })).toBe(false);
+  });
+
+  const changedLogin = {
+    from: protectedMember,
+    authentication: {
+      ...login,
+      identity: makeIdentity({
+        ...renamed,
+        userId: modelId({
+          model: { name: 'organization', abbreviation: 'org' },
+        }),
+      }),
+    },
+  };
+  const authorize = () => Effect.void;
+  const session = { initialize: () => Effect.void };
+  const guards = { send: () => Effect.void };
+  it.each([
+    {
+      inherited: 'authorize',
+      // @ts-expect-error The original authorizer expects usr_ IDs.
+      upgrade: () => upgradeActor({ ...changedLogin, session, guards }),
+    },
+    {
+      inherited: 'session.initialize',
+      // @ts-expect-error The original initializer expects usr_ IDs.
+      upgrade: () => upgradeActor({ ...changedLogin, authorize, guards }),
+    },
+    {
+      inherited: 'guards.send',
+      // @ts-expect-error The original guard expects usr_ IDs.
+      upgrade: () => upgradeActor({ ...changedLogin, authorize, session }),
+    },
+  ])(
+    'rejects a changed model ID prefix for inherited $inherited',
+    ({ upgrade }) => {
+      expect(upgrade).toThrow(
+        'Inherited Actor policy requires its original identity field userId',
+      );
+    },
+  );
+
+  it('accepts the changed model ID after replacing all three policies', () => {
+    const next = upgradeActor({ ...changedLogin, authorize, session, guards });
+    expect(next.authorize).toBe(authorize);
+  });
+
+  it('preserves authored claims checks even when the decoded type is unchanged', () => {
+    const claims = Schema.Struct({ role: Schema.String });
+    const actor = upgradeActor({
+      from: protectedMember,
+      authentication: {
+        ...login,
+        claimsSchema: claims.check(
+          Schema.makeFilter(({ role }) => role !== ''),
+        ),
+      },
+    });
+    expect(() =>
+      upgradeActor({
+        from: actor,
+        authentication: { ...login, claimsSchema: claims },
+      }),
+    ).toThrow('Inherited Actor policy requires its original claims checks');
+  });
+
   it('requires a deprecation step before removing an active grant', () => {
     expect(() =>
       // @ts-expect-error Only a previously deprecated grant may be removed.

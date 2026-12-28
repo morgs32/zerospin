@@ -73,6 +73,12 @@ releases in `aggregateApis` beside the policy to infer their read methods, input
 and results. `upgradeActor` inherits the policy and its pins together. When
 replacing the policy, declare the pins it needs.
 
+`upgradeActor` keeps omitted `authorize`, `session.initialize` and guard
+callbacks when the upgraded identity and claims still supply their inputs.
+For example, keeping the same `modelId` prefix preserves the identity field.
+If you change the prefix or remove a required claim, replace the affected
+callbacks. You can also remove a guard or the entire Session with `null`.
+
 Selections can bind declared string identity fields with Drizzle placeholders. An Aggregate Actor can also use `sql.placeholder('aggregateId')`. Declare a selection for each shared read and mutation, including private models and deprecated grants. Use `db.findMany(model)` for all rows.
 
 Do not read “selection” as write authorization. Exposing a cart query does not grant permission to mutate any cart ID. See [actors and authorization](/handbook/actors-and-authorization), [the aggregate actor](https://github.com/morgs32/zerospin/blob/main/examples/shopping/src/zerospin/aggregates/user/actors/userActorV1.ts).

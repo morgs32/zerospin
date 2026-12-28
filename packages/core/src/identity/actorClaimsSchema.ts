@@ -5,6 +5,7 @@ import { isEqual, mapValues } from 'es-toolkit';
 
 import { emptyObjectCheck } from '../utils/emptyObjectCheck.ts';
 
+import type { AuthenticationPolicySchema } from './AuthenticationPolicySchema.ts';
 import { IdentityBindingsSchema } from './IdentityBindingsSchema.ts';
 import type { IIdentityShape } from './makeIdentity.ts';
 import type { IClaimsSchema } from './types.ts';
@@ -77,15 +78,22 @@ export function selectionFields(
   return Schema.Struct(fields);
 }
 
-function isStruct(schema: Schema.Top): schema is IClaimsSchema {
-  return 'fields' in schema && schema.ast._tag === 'Objects';
-}
-
-/** An inherited callback must still receive each decoded field with its original meaning. */
-export function assertInheritedActorClaims(
-  previous: IClaimsSchema,
-  next: IClaimsSchema,
+// Compiling a model ID creates a fresh prefix check. Compare the declared
+// identity fields before compilation so equal IDs keep their meaning.
+export function assertInheritedActorPolicy(
+  before: typeof AuthenticationPolicySchema.Type,
+  after: typeof AuthenticationPolicySchema.Type,
 ): void {
+  mapValues(before.identity, (field, name) => {
+    if (!isEqual(field, after.identity[name])) {
+      throw new Error(
+        `Inherited Actor policy requires its original identity field ${name}`,
+      );
+    }
+  });
+  const previous = before.claimsSchema;
+  if (!previous || previous === after.claimsSchema) return;
+  const next: IClaimsSchema = after.claimsSchema ?? Schema.Struct({});
   if (
     previous.ast.checks !== undefined &&
     !isEqual(previous.ast.checks, next.ast.checks)
@@ -94,27 +102,15 @@ export function assertInheritedActorClaims(
       'Inherited Actor policy requires its original claims checks',
     );
   }
-  for (const name of Object.keys(previous.fields)) {
-    const before = previous.fields[name];
-    const after = next.fields[name];
+  mapValues(previous.fields, (field, name) => {
+    const replacement = next.fields[name];
     if (
-      before &&
-      after &&
-      (name === 'identity' || name === 'claims') &&
-      isStruct(before) &&
-      isStruct(after)
-    ) {
-      assertInheritedActorClaims(before, after);
-      continue;
-    }
-    if (
-      before === undefined ||
-      after === undefined ||
-      !isEqual(SchemaAST.toType(before.ast), SchemaAST.toType(after.ast))
+      replacement === undefined ||
+      !isEqual(SchemaAST.toType(field.ast), SchemaAST.toType(replacement.ast))
     ) {
       throw new Error(
         `Inherited Actor policy requires its original claim ${name}`,
       );
     }
-  }
+  });
 }

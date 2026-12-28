@@ -68,6 +68,8 @@ export function makeActor<
   R = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const DEPENDENCIES extends IAggregateApiDependencies = {},
+  AUTHORIZE = unknown,
+  INITIALIZE = unknown,
 >(
   props: {
     definition: DEFINITION;
@@ -105,23 +107,20 @@ export function makeActor<
           EXTRA,
           IDENTITY
         >;
-        authorize?: IAuthorization<
-          K,
-          DB['models'],
-          IDENTITY,
-          EXTRA['Type'],
-          ACCESS,
-          R,
-          DEPENDENCIES
-        >;
-        session?: {
-          exposedModels: MODELS;
-          initialize?: IInitialization<
+        authorize?: AUTHORIZE &
+          IAuthorization<
             K,
             DB['models'],
             IDENTITY,
-            EXTRA['Type']
+            EXTRA['Type'],
+            ACCESS,
+            R,
+            DEPENDENCIES
           >;
+        session?: {
+          exposedModels: MODELS;
+          initialize?: INITIALIZE &
+            IInitialization<K, DB['models'], IDENTITY, EXTRA['Type']>;
         };
         aggregateApis?: DEPENDENCIES;
       }),
@@ -141,7 +140,9 @@ export function makeActor<
     EXTRA,
     ACCESS,
     R,
-    DEPENDENCIES
+    DEPENDENCIES,
+    | (unknown extends AUTHORIZE ? never : 'authorize')
+    | (unknown extends INITIALIZE ? never : 'initialize')
   >
 >;
 export function makeActor(input: { definition: IDefinition }): unknown {

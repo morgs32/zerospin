@@ -93,6 +93,29 @@ type IUpdatedGrants<ACTOR extends IActor, CONTRACTS, DEPRECATED> = Omit<
   keyof IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>
 >;
 
+// Default authorization and a Session without an initializer impose no
+// requirements on a later Actor's identity or claims.
+type IRequiredPolicyChanges<
+  ACTOR extends IActor,
+  IDENTITY extends IIdentityShape,
+  CLAIMS extends IClaimsSchema,
+> = ACTOR['name'] extends 'system'
+  ? unknown
+  : [IDENTITY, CLAIMS['Type']] extends [
+        ILogin<ACTOR>['identity'],
+        NonNullable<ILogin<ACTOR>['claimsSchema']>['Type'],
+      ]
+    ? unknown
+    : ('authorize' extends ACTOR['__authoredPolicies']
+        ? { authorize: unknown }
+        : unknown) &
+        ('initialize' extends ACTOR['__authoredPolicies']
+          ? { session: null | { initialize: unknown } }
+          : unknown) &
+        (keyof ACTOR['guards'] extends never
+          ? unknown
+          : { guards: Record<keyof ACTOR['guards'], unknown> });
+
 export function upgradeActor<
   const ACTOR extends IActor,
   const VERSION extends number = Sum<ACTOR['version'], 1>,
@@ -115,7 +138,7 @@ export function upgradeActor<
     ? NonNullable<ILogin<ACTOR>['claimsSchema']>
     : EXTRA,
 >(
-  props: CHANGES & {
+  props: { [K in keyof CHANGES]: CHANGES[K] } & {
     from: ACTOR;
     version?: VERSION;
     db?: DB;
@@ -186,7 +209,8 @@ export function upgradeActor<
           ACCESS
         >
       >;
-  } & (Exclude<keyof ACTOR['guards'], keyof GUARDS> extends never
+  } & NoInfer<IRequiredPolicyChanges<ACTOR, IDENTITY, CLAIMS>> &
+    (Exclude<keyof ACTOR['guards'], keyof GUARDS> extends never
       ? unknown
       : Effect.Success<IPreviousAuthorization<ACTOR>> extends void
         ? unknown
@@ -224,7 +248,15 @@ export function upgradeActor<
   R,
   CHANGES extends { authorize: unknown }
     ? DEPENDENCIES
-    : NonNullable<ACTOR['aggregateApis']>
+    : NonNullable<ACTOR['aggregateApis']>,
+  | Exclude<
+      NonNullable<ACTOR['__authoredPolicies']>,
+      CHANGES extends { session: null } ? 'initialize' : never
+    >
+  | (CHANGES extends { authorize: unknown } ? 'authorize' : never)
+  | (CHANGES extends { session: { initialize: unknown } }
+      ? 'initialize'
+      : never)
 >;
 export function upgradeActor(props: { from: IActor }): unknown {
   const { from, ...changes } = props;
