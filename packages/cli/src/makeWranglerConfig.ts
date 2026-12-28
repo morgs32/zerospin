@@ -322,9 +322,13 @@ export function makeOwnerReleaseWranglerConfig(props: {
       class_name,
     }),
   );
+  const actorChain =
+    'aggregateName' in release
+      ? 'AGGREGATE_ACTOR_CHAIN'
+      : 'SERVICE_ACTOR_CHAIN';
   const rootBindings = stable.durable_objects.bindings
     .filter(binding =>
-      ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN'].includes(
+      ['SYSTEM_REPO', 'AGGREGATE_CHAIN', 'SERVICE_CHAIN', actorChain].includes(
         binding.name,
       ),
     )

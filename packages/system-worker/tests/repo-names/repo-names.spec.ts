@@ -138,15 +138,20 @@ describe('Worker bindings', () => {
       class_name: classes[name]!,
     }));
   }
-  const roots = namespaces({
+  const shared = namespaces({
     SYSTEM_REPO: 'SystemRepo',
     AGGREGATE_CHAIN: 'AggregateChain',
     SERVICE_CHAIN: 'ServiceChain',
-    AGGREGATE_ACTOR_CHAIN: 'AggregateActorChain',
-    AGGREGATE_ACTOR_COMMAND_ARCHIVE: 'AggregateActorCommandArchive',
-    SERVICE_ACTOR_CHAIN: 'ServiceActorChain',
-    SERVICE_ACTOR_COMMAND_ARCHIVE: 'ServiceActorCommandArchive',
   });
+  const roots = [
+    ...shared,
+    ...namespaces({
+      AGGREGATE_ACTOR_CHAIN: 'AggregateActorChain',
+      AGGREGATE_ACTOR_COMMAND_ARCHIVE: 'AggregateActorCommandArchive',
+      SERVICE_ACTOR_CHAIN: 'ServiceActorChain',
+      SERVICE_ACTOR_COMMAND_ARCHIVE: 'ServiceActorCommandArchive',
+    }),
+  ];
   const aggregate = namespaces({
     AGGREGATE_VERSION_REPO: 'AggregateVersionRepo',
     AGGREGATE_VERSION_CHAIN: 'AggregateVersionChain',
@@ -176,7 +181,7 @@ describe('Worker bindings', () => {
     ...aggregateAgents,
     ...serviceAgents,
   ];
-  const remote = roots.map(binding => ({
+  const remote = shared.map(binding => ({
     ...binding,
     script_name: 'test--bindings-zerospin',
   }));
@@ -252,11 +257,19 @@ describe('Worker bindings', () => {
       main: 'owner.js',
       application: undefined,
     });
+    const actorChain =
+      'aggregateName' in release
+        ? { name: 'AGGREGATE_ACTOR_CHAIN', class_name: 'AggregateActorChain' }
+        : { name: 'SERVICE_ACTOR_CHAIN', class_name: 'ServiceActorChain' };
     expect(owner.durable_objects.bindings).toHaveLength(
-      local.length + remote.length,
+      local.length + remote.length + 1,
     );
     expect(owner.durable_objects.bindings).toEqual(
-      expect.arrayContaining([...local, ...remote]),
+      expect.arrayContaining([
+        ...local,
+        ...remote,
+        { ...actorChain, script_name: stable.name },
+      ]),
     );
     expect(Object.keys(owner.exports).sort()).toEqual(
       local.map(binding => binding.class_name).sort(),
