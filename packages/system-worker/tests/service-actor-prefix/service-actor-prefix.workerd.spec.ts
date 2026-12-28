@@ -145,7 +145,12 @@ beforeEach(async () => {
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
   repo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key)),
+    Effect.runSync(
+      serviceActorVersionRepoNameUtils.makeName({
+        ...key,
+        identity: claims.identity,
+      }),
+    ),
   );
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   await runDurableObjectAlarm(repo);

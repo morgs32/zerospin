@@ -13,6 +13,7 @@ import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
+import type { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import {
@@ -154,15 +155,19 @@ afterEach(async () => {
   await reset();
 });
 
-const published = (sourceKey: typeof actorKey) =>
-  Effect.runSync(getServiceActorChain({ key: sourceKey }))
-    .readExposedCommands({
+async function published(sourceKey: typeof actorKey) {
+  const chain: Pick<ServiceActorChain, 'readExposedCommands'> = Effect.runSync(
+    getServiceActorChain({ key: sourceKey }),
+  );
+  return (
+    await chain.readExposedCommands({
       sourceKey,
       afterIndex: 0,
       throughIndex: 1,
       limit: 1,
     })
-    .then(reply => reply.result);
+  ).result;
+}
 
 it('sends the private resolution only to the issuing Actor projection with its original identity', async () => {
   const history = historyFor(1);

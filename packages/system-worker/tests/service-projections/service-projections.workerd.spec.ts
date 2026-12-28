@@ -62,11 +62,15 @@ function actorProjection() {
   const projection = env.SERVICE_ACTOR_VERSION_REPO.getByName(
     Effect.runSync(serviceActorVersionRepoNameUtils.makeName(actorKey)),
   );
+  const selectedHistory: Pick<
+    ServiceActorChain,
+    'readExposedCommands' | 'getCheckpoint' | 'initializeCheckpoint'
+  > = env.SERVICE_ACTOR_CHAIN.getByName(
+    Effect.runSync(serviceActorChainNameUtils.makeName(actorKey)),
+  );
   return {
     projection,
-    selectedHistory: env.SERVICE_ACTOR_CHAIN.getByName(
-      Effect.runSync(serviceActorChainNameUtils.makeName(actorKey)),
-    ),
+    selectedHistory,
     subscriber: () => projection.actorVersionRepoFanoutSubscriber(release),
   };
 }

@@ -181,7 +181,12 @@ let systemRepo: ReturnType<
   typeof env.ACTOR_CONNECTION_TEST_SYSTEM_REPO.getByName
 >;
 let repo: ReturnType<typeof env.SERVICE_ACTOR_VERSION_REPO.getByName>;
-const repoName = Effect.runSync(serviceActorVersionRepoNameUtils.makeName(key));
+const repoName = Effect.runSync(
+  serviceActorVersionRepoNameUtils.makeName({
+    ...key,
+    identity: claims.identity,
+  }),
+);
 
 function readLocks() {
   return runInDurableObject(chain, ({ db, schema }) =>
@@ -1088,7 +1093,12 @@ it('authenticates a notes-only Service Session and restores its socket without t
   expect(response.status).toBe(101);
   const connection = observe(response);
   const authenticatedRepo = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-    Effect.runSync(serviceActorVersionRepoNameUtils.makeName(authenticatedKey)),
+    Effect.runSync(
+      serviceActorVersionRepoNameUtils.makeName({
+        ...authenticatedKey,
+        identity: authenticatedClaims.identity,
+      }),
+    ),
   );
   await expect.poll(() => connection.frames[0]?.type).toBe('initializing');
   await runDurableObjectAlarm(authenticatedRepo);
@@ -2411,7 +2421,7 @@ it('rejects nonportable authenticated facts before a ticket or Service position 
   });
 });
 
-it('shares a Service projection by organization while checking every employee before release', async () => {
+it('keeps separate Service projections for employees in the same organization', async () => {
   const api = serviceApi();
   const openEmployeeSocket = async (ticket: string) =>
     observe(
@@ -2452,9 +2462,14 @@ it('shares a Service projection by organization while checking every employee be
     };
     expect(fetch.mock.contexts.at(-1)).toMatchObject({ key: address });
     const view = env.SERVICE_ACTOR_VERSION_REPO.getByName(
-      Effect.runSync(serviceActorVersionRepoNameUtils.makeName(address)),
+      Effect.runSync(
+        serviceActorVersionRepoNameUtils.makeName({
+          ...address,
+          identity: result.success.claims.identity,
+        }),
+      ),
     );
-    if (employee !== 'bob') await runDurableObjectAlarm(view);
+    await runDurableObjectAlarm(view);
     await expect.poll(() => socket.frames.at(-1)?.type).toBe('ready');
     socket.socket.send(
       JSON.stringify({ ...resume, nodeId: 'node_' + employee }),
@@ -2468,7 +2483,7 @@ it('shares a Service projection by organization while checking every employee be
       address,
     });
   }
-  expect(new Set(fetch.mock.contexts).size).toBe(2);
+  expect(new Set(fetch.mock.contexts).size).toBe(3);
   const [alice, bob] = readers;
   if (!alice || !bob) expect.fail('Missing employees');
   alice.socket.socket.send(
