@@ -1,6 +1,6 @@
 import { ServiceSessionSnapshotSchema } from '@zerospin/core/serviceSession/ServiceSessionWireSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { mapParseError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceActorVersionRepos } from '../../repoServices/ServiceActorVersionRepos.js';
+import { verifyServiceNode } from '../../ServiceChain/verifyServiceNode.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { sessionFailure } from '../../sessionFailure.js';
 import { serviceSessionIdentity } from '../../sessionIdentity.js';
@@ -38,6 +39,19 @@ export const getSnapshot = rpcMethod({
       ...session.serviceSessionLock,
     });
     yield* check;
+    if (nodeId !== null) {
+      yield* verifyServiceNode({
+        ...session,
+        ...session.serviceSessionLock,
+        nodeId,
+      }).pipe(
+        Effect.mapError(error =>
+          error.code === 'node-admission-identity-mismatch'
+            ? makeZerospinError('node-recovery-caller-mismatch')
+            : error,
+        ),
+      );
+    }
     const view = yield* (yield* ServiceActorVersionRepos).getRepo({
       key: {
         systemId: session.systemId,
