@@ -5,8 +5,6 @@ import type {
 import type { AggregateActorChain } from '../../AggregateActorChain/AggregateActorChain.js';
 import type { AggregateActorCommandArchive } from '../../AggregateActorCommandArchive/AggregateActorCommandArchive.js';
 import type { AggregateActorExposedArchive } from '../../AggregateActorVersionArchive/AggregateActorExposedArchive.js';
-import type { AggregateActorVersionArchive } from '../../AggregateActorVersionArchive/AggregateActorVersionArchive.js';
-import type { AggregateActorVersionChain } from '../../AggregateActorVersionChain/AggregateActorVersionChain.js';
 import type { AggregateActorVersionRepo } from '../../AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 import type { AggregateChain } from '../../AggregateChain/AggregateChain.js';
 import type { AggregateVersionArchive } from '../../AggregateVersionArchive/AggregateVersionArchive.js';
@@ -15,8 +13,6 @@ import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js'
 import type { ServiceActorChain } from '../../ServiceActorChain/ServiceActorChain.js';
 import type { ServiceActorCommandArchive } from '../../ServiceActorCommandArchive/ServiceActorCommandArchive.js';
 import type { ServiceActorExposedArchive } from '../../ServiceActorVersionArchive/ServiceActorExposedArchive.js';
-import type { ServiceActorVersionArchive } from '../../ServiceActorVersionArchive/ServiceActorVersionArchive.js';
-import type { ServiceActorVersionChain } from '../../ServiceActorVersionChain/ServiceActorVersionChain.js';
 import type { ServiceActorVersionRepo } from '../../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
 import type { ServiceChain } from '../../ServiceChain/ServiceChain.js';
 import type { ServiceVersionArchive } from '../../ServiceVersionArchive/ServiceVersionArchive.js';
@@ -88,9 +84,6 @@ declare global {
       AGGREGATE_VERSION_CHAIN: DurableObjectNamespace<
         Rpc.DurableObjectBranded & AggregateVersionChain
       >;
-      AGGREGATE_ACTOR_VERSION_ARCHIVE: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & AggregateActorVersionArchive
-      >;
       AGGREGATE_VERSION_ARCHIVE: DurableObjectNamespace<
         Rpc.DurableObjectBranded & AggregateVersionArchive
       >;
@@ -99,9 +92,6 @@ declare global {
       >;
       SERVICE_VERSION_CHAIN: DurableObjectNamespace<
         Rpc.DurableObjectBranded & ServiceVersionChain
-      >;
-      SERVICE_ACTOR_VERSION_ARCHIVE: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & ServiceActorVersionArchive
       >;
       SERVICE_VERSION_ARCHIVE: DurableObjectNamespace<
         Rpc.DurableObjectBranded & ServiceVersionArchive
@@ -133,14 +123,8 @@ declare global {
       AGGREGATE_CHAIN: DurableObjectNamespace<
         Rpc.DurableObjectBranded & AggregateChain
       >;
-      AGGREGATE_ACTOR_VERSION_CHAIN: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & AggregateActorVersionChain
-      >;
       SERVICE_CHAIN: DurableObjectNamespace<
         Rpc.DurableObjectBranded & ServiceChain
-      >;
-      SERVICE_ACTOR_VERSION_CHAIN: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & ServiceActorVersionChain
       >;
     }
   }

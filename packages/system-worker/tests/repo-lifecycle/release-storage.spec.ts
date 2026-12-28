@@ -9,13 +9,9 @@ import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 
 import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import {
-  getAggregateActorVersionArchive,
-  getAggregateActorVersionChain,
   getAggregateActorVersionRepo,
   getAggregateVersionArchive,
   getAggregateVersionChain,
-  getServiceActorVersionArchive,
-  getServiceActorVersionChain,
   getServiceActorVersionRepo,
   getServiceVersionArchive,
   getServiceVersionChain,
@@ -56,14 +52,14 @@ const reservations = { serviceName: 'reservations', serviceVersion: 1 };
 const systemId = 'sys_instance';
 const aggregate = { ...account, systemId, aggregateId: 'acc_one' };
 const service = { ...reservations, systemId };
-const actor = { actorVersion: 2, projection: { userId: 'alice' } };
+const actor = { actorVersion: 2, identity: { userId: 'alice' } };
 const viewer = { ...aggregate, ...actor, actorName: 'viewer' };
 const operator = { ...service, ...actor, actorName: 'operator' };
-const projection = JSON.stringify(actor.projection);
+const identity = JSON.stringify(actor.identity);
 const aggregatePath = 'sys_instance/acc_one/account/1';
 const servicePath = 'sys_instance/reservations/1';
-const viewerPath = `${aggregatePath}/viewer/2/${projection}`;
-const operatorPath = `${servicePath}/operator/2/${projection}`;
+const viewerPath = `${aggregatePath}/viewer/2/${identity}`;
+const operatorPath = `${servicePath}/operator/2/${identity}`;
 
 beforeEach(() => {
   Object.assign(env, {
@@ -109,29 +105,8 @@ describe('Pinned release storage', () => {
     [
       account,
       'AGGREGATE_ACTOR_VERSION_REPO',
-      getAggregateActorVersionRepo({
-        key: {
-          ...aggregate,
-          actorName: 'viewer',
-          actorVersion: actor.actorVersion,
-          identity: actor.projection,
-        },
-      }),
+      getAggregateActorVersionRepo({ key: viewer }),
       `aavr_${viewerPath}`,
-    ],
-    [
-      account,
-      'AGGREGATE_ACTOR_VERSION_CHAIN',
-      getAggregateActorVersionChain({ key: viewer }),
-      `aavc_${viewerPath}`,
-    ],
-    [
-      account,
-      'AGGREGATE_ACTOR_VERSION_ARCHIVE',
-      getAggregateActorVersionArchive({
-        key: { ...viewer, firstAggregateIndex: 9 },
-      }),
-      `aava_${viewerPath}/9`,
     ],
     [
       reservations,
@@ -154,29 +129,8 @@ describe('Pinned release storage', () => {
     [
       reservations,
       'SERVICE_ACTOR_VERSION_REPO',
-      getServiceActorVersionRepo({
-        key: {
-          ...service,
-          actorName: 'operator',
-          actorVersion: actor.actorVersion,
-          identity: actor.projection,
-        },
-      }),
+      getServiceActorVersionRepo({ key: operator }),
       `savr_${operatorPath}`,
-    ],
-    [
-      reservations,
-      'SERVICE_ACTOR_VERSION_CHAIN',
-      getServiceActorVersionChain({ key: operator }),
-      `savc_${operatorPath}`,
-    ],
-    [
-      reservations,
-      'SERVICE_ACTOR_VERSION_ARCHIVE',
-      getServiceActorVersionArchive({
-        key: { ...operator, firstServiceIndex: 9 },
-      }),
-      `sava_${operatorPath}/9`,
     ],
   ] as const)(
     'preflights %s %s through the pinned release',

@@ -19,10 +19,7 @@ import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActor
 import { aggregateActorCommandArchiveNameUtils } from '../AggregateActorCommandArchive/aggregateActorCommandArchiveName.js';
 import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
 import { aggregateActorArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
-import { aggregateActorVersionArchiveDbConfig } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveDbConfig.js';
-import { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
 import { getAggregateActorExposedArchive } from '../AggregateActorVersionArchive/getAggregateActorExposedArchive.js';
-import { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateAgentRepoDbConfig } from '../AggregateAgentRepo/aggregateAgentRepoDbConfig.js';
 import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
@@ -30,7 +27,6 @@ import { aggregateChainDbConfig } from '../AggregateChain/aggregateChainDbConfig
 import { aggregateChainNameUtils } from '../AggregateChain/aggregateChainName.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjection/aggregateProjectionDbConfig.js';
-import { aggregateSessionChainDbConfig } from '../aggregateSessionChain/aggregateSessionChainDbConfig.js';
 import { aggregateVersionArchiveDbConfig } from '../AggregateVersionArchive/aggregateVersionArchiveDbConfig.js';
 import { aggregateVersionArchiveNameUtils } from '../AggregateVersionArchive/aggregateVersionArchiveName.js';
 import { aggregateVersionChainDbConfig } from '../AggregateVersionChain/aggregateVersionChainDbConfig.js';
@@ -40,13 +36,9 @@ import { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregate
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import type { IRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 import {
-  getAggregateActorVersionArchive,
-  getAggregateActorVersionChain,
   getAggregateActorVersionRepo,
   getAggregateVersionArchive,
   getAggregateVersionChain,
-  getServiceActorVersionArchive,
-  getServiceActorVersionChain,
   getServiceActorVersionRepo,
   getServiceVersionArchive,
   getServiceVersionChain,
@@ -57,10 +49,6 @@ import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/get
 import { serviceActorCommandArchiveNameUtils } from '../ServiceActorCommandArchive/serviceActorCommandArchiveName.js';
 import { getServiceActorExposedArchive } from '../ServiceActorVersionArchive/getServiceActorExposedArchive.js';
 import { serviceActorArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorArchive.js';
-import { serviceActorVersionArchiveDbConfig } from '../ServiceActorVersionArchive/serviceActorVersionArchiveDbConfig.js';
-import { serviceActorVersionArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
-import { serviceActorVersionChainDbConfig } from '../ServiceActorVersionChain/serviceActorVersionChainDbConfig.js';
-import { serviceActorVersionChainNameUtils } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { serviceAgentRepoDbConfig } from '../ServiceAgentRepo/serviceAgentRepoDbConfig.js';
 import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';
@@ -137,16 +125,6 @@ export const releaseRepoLayouts = {
     getRepo: getAggregateActorVersionRepo,
     includesModels: true,
   }),
-  AggregateActorVersionChain: layout({
-    names: aggregateActorVersionChainNameUtils,
-    config: aggregateSessionChainDbConfig,
-    getRepo: getAggregateActorVersionChain,
-  }),
-  AggregateActorVersionArchive: layout({
-    names: aggregateActorVersionArchiveNameUtils,
-    config: aggregateActorVersionArchiveDbConfig,
-    getRepo: getAggregateActorVersionArchive,
-  }),
   AggregateAgentRepo: layout({
     names: aggregateAgentRepoMigratableDORepoConfig.nameUtils,
     config: aggregateAgentRepoDbConfig,
@@ -172,16 +150,6 @@ export const releaseRepoLayouts = {
     config: serviceProjectionDbConfig,
     getRepo: getServiceActorVersionRepo,
     includesModels: true,
-  }),
-  ServiceActorVersionChain: layout({
-    names: serviceActorVersionChainNameUtils,
-    config: serviceActorVersionChainDbConfig,
-    getRepo: getServiceActorVersionChain,
-  }),
-  ServiceActorVersionArchive: layout({
-    names: serviceActorVersionArchiveNameUtils,
-    config: serviceActorVersionArchiveDbConfig,
-    getRepo: getServiceActorVersionArchive,
   }),
   ServiceAgentRepo: layout({
     names: serviceAgentRepoMigratableDORepoConfig.nameUtils,

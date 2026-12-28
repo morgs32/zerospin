@@ -41,8 +41,11 @@ import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
+import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.ts';
+import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
+import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import type { IHostedCatalogCommit } from '../../src/hostedDeploymentAttempt.ts';
@@ -55,9 +58,10 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
-import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
-import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
-import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
+import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
+import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
+import { serviceActorArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorArchive.ts';
+import { ServiceActorExposedArchive } from '../../src/ServiceActorVersionArchive/ServiceActorExposedArchive.ts';
 import { serviceAgentRepoDbConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
@@ -2319,92 +2323,85 @@ it('requires an idle Chain inspection to release a Chain registration', async ()
   expect(inspect).toHaveBeenCalledTimes(1);
 });
 
-serviceTest(
-  'dispatches the PartyServer Actor alarm once after schema and activation',
-  async () => {
-    const systemRepo = env.SYSTEM_REPO.getByName('system');
-    expect(
-      (
-        await systemRepo.registerSystemSpec({
-          spec: makeSystemSpec({ system }),
-        })
-      ).result._tag,
-    ).toBe('Success');
+it('dispatches the PartyServer Actor alarm once after schema and activation', async () => {
+  const systemRepo = env.SYSTEM_REPO.getByName('system');
+  expect(
+    (
+      await systemRepo.registerSystemSpec({
+        spec: makeSystemSpec({ system }),
+      })
+    ).result._tag,
+  ).toBe('Success');
 
-    const partyEvents: string[] = [];
-    const partyActivation = ServiceActorVersionChain.prototype.onRepoStartup;
-    vi.spyOn(
-      ServiceActorVersionChain.prototype,
-      'onRepoStartup',
-    ).mockImplementation(function (this: ServiceActorVersionChain) {
+  const partyEvents: string[] = [];
+  const partyActivation = ServiceActorChain.prototype.onRepoStartup;
+  vi.spyOn(ServiceActorChain.prototype, 'onRepoStartup').mockImplementation(
+    function (this: ServiceActorChain) {
       return Effect.sync(() => {
         expect(
           this.db.select().from(this.schema.connectionLocks).all(),
         ).toEqual([]);
         partyEvents.push('activation');
       }).pipe(Effect.andThen(partyActivation.call(this)));
-    });
-    const partyStart = ServiceActorVersionChain.prototype.onStart;
-    vi.spyOn(ServiceActorVersionChain.prototype, 'onStart').mockImplementation(
-      function (this: ServiceActorVersionChain, props) {
-        expect(partyEvents).toEqual(['activation']);
-        partyEvents.push('start');
-        return partyStart.call(this, props);
-      },
-    );
-    const partyAlarm = ServiceActorVersionChain.prototype.onAlarm;
-    vi.spyOn(ServiceActorVersionChain.prototype, 'onAlarm').mockImplementation(
-      async function (this: ServiceActorVersionChain) {
-        expect(partyEvents).toEqual(['activation', 'start']);
-        partyEvents.push('alarm');
-        await partyAlarm.call(this);
-      },
-    );
-    const chainName = Effect.runSync(
-      serviceActorVersionChainNameUtils.makeName({
-        systemId,
-        serviceName: 'reservations',
-        serviceVersion: 1,
-        actorName: 'operator',
-        actorVersion: 1,
-        projection: {},
-      }),
-    );
-    const chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(chainName);
-    await runInDurableObject(chain, (_, { storage }) =>
-      storage.setAlarm(Date.now() + 60_000),
-    );
-    expect(partyEvents).toEqual([]);
-    expect(await runDurableObjectAlarm(chain)).toBe(true);
-    expect((await chain.awaitStartup()).result._tag).toBe('Success');
-    expect(partyEvents).toEqual(['activation', 'start', 'alarm']);
+    },
+  );
+  const partyStart = ServiceActorChain.prototype.onStart;
+  vi.spyOn(ServiceActorChain.prototype, 'onStart').mockImplementation(
+    function (this: ServiceActorChain, props) {
+      expect(partyEvents).toEqual(['activation']);
+      partyEvents.push('start');
+      return partyStart.call(this, props);
+    },
+  );
+  const partyAlarm = ServiceActorChain.prototype.onAlarm;
+  vi.spyOn(ServiceActorChain.prototype, 'onAlarm').mockImplementation(
+    async function (this: ServiceActorChain) {
+      expect(partyEvents).toEqual(['activation', 'start']);
+      partyEvents.push('alarm');
+      await partyAlarm.call(this);
+    },
+  );
+  const chainName = Effect.runSync(
+    serviceActorChainNameUtils.makeName({
+      systemId,
+      serviceName: 'reservations',
+      actorName: 'operator',
+      identity: { userId: 'alice' },
+    }),
+  );
+  const chain = env.SERVICE_ACTOR_CHAIN.getByName(chainName);
+  await runInDurableObject(chain, (_, { storage }) =>
+    storage.setAlarm(Date.now() + 60_000),
+  );
+  expect(partyEvents).toEqual([]);
+  expect(await runDurableObjectAlarm(chain)).toBe(true);
+  expect((await chain.awaitStartup()).result._tag).toBe('Success');
+  expect(partyEvents).toEqual(['activation', 'start', 'alarm']);
 
-    expect(
-      (
-        await systemRepo.getRepoRegistrations({
-          repoType: 'ServiceActorVersionChain',
-        })
-      ).result,
-    ).toEqual({
-      _tag: 'Success',
-      success: expect.arrayContaining([
-        {
-          repoType: 'ServiceActorVersionChain',
-          repoName: chainName,
-          tableNames: [
-            'initialCheckpoint',
-            'historyHead',
-            'archives',
-            'archiveFanoutSubscribers',
-            'exposedCommands',
-            'commandResolutions',
-            'connectionLocks',
-          ],
-        },
-      ]),
-    });
-  },
-);
+  expect(
+    (
+      await systemRepo.getRepoRegistrations({
+        repoType: 'ServiceActorChain',
+      })
+    ).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: expect.arrayContaining([
+      {
+        repoType: 'ServiceActorChain',
+        repoName: chainName,
+        tableNames: [
+          'commands',
+          'exposedCommands',
+          'commandResolutions',
+          'resolutionPositions',
+          'historyHeads',
+          'connectionLocks',
+        ],
+      },
+    ]),
+  });
+});
 
 // Leave the registration current so only inspection of the physical Repo
 // can detect the tables absent from the previous layout.
@@ -2420,6 +2417,37 @@ const missingAssignments = {
     /Database tables differ from their declaration: expected .*selectionAssignments.*found /,
 };
 const physicalLayouts = [
+  {
+    test: it,
+    layout: 'AggregateActorChain versioned history',
+    binding: 'AGGREGATE_ACTOR_CHAIN',
+    name: `aac_${systemId}/acc_layout/account/viewer/{"userId":"alice"}`,
+    Repo: AggregateActorChain,
+    change: 'DROP TABLE historyHeads',
+    conflict:
+      /Database tables differ from their declaration: expected .*historyHeads.*found /,
+  },
+  {
+    test: it,
+    layout: 'ServiceActorExposedArchive version pair',
+    binding: 'SERVICE_ACTOR_EXPOSED_ARCHIVE',
+    name: `sava_${systemId}/reservations/1/operator/1/{"userId":"alice"}/1`,
+    Repo: ServiceActorExposedArchive,
+    change:
+      'ALTER TABLE exposedCommands RENAME COLUMN ownerVersion TO previousVersion',
+    conflict: /column "ownerVersion" differs/,
+  },
+  {
+    test: aggregateTest,
+    layout: 'AggregateVersionChain Actor subscribers',
+    binding: 'AGGREGATE_VERSION_CHAIN',
+    name: `avc_${systemId}/acc_layout/account/1`,
+    Repo: AggregateVersionChain,
+    change:
+      'ALTER TABLE actorVersionRepoFanoutSubscribers RENAME TO actorVersionChainFanoutSubscribers',
+    conflict:
+      /Database tables differ from their declaration: expected .*actorVersionRepoFanoutSubscribers.*found .*actorVersionChainFanoutSubscribers/,
+  },
   {
     test: aggregateTest,
     layout: 'AggregateVersionRepo selection queue',
@@ -2639,7 +2667,7 @@ it.each([
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'actor-projections-v2');
+        storage.kv.put(storageKey, 'actor-command-history-v1');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -2659,7 +2687,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported actor-projections-v2.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported actor-command-history-v1.`,
             ),
           }),
         },
@@ -2968,15 +2996,15 @@ it.each(['registered Aggregate', 'retained Actor archive'])(
       } else {
         storage.sql.exec(
           'INSERT INTO repos(repoType, repoName, tableNames) VALUES (?, ?, ?)',
-          'ServiceActorVersionArchive',
+          'ServiceActorExposedArchive',
           Effect.runSync(
-            serviceActorVersionArchiveNameUtils.makeName({
+            serviceActorArchiveNameUtils.makeName({
               systemId,
               serviceName: 'reservations',
               serviceVersion: 1,
               actorName: 'operator',
               actorVersion: 1,
-              projection: {},
+              identity: { userId: 'alice' },
               firstServiceIndex: 1,
             }),
           ),
@@ -3355,21 +3383,21 @@ it('inspects a cold ordinary SystemRepo without provisioning or activating it', 
 });
 
 it.each(['compatible', 'incompatible'])(
-  'checks %s storage registered after physical inspection before writing the catalog',
+  'checks %s Actor Chain storage registered after physical inspection before writing the catalog',
   async layout => {
     // Keep the serving catalog's recovery alarm outside the write measurement.
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     const repo = await openCatalog(emptySpec);
     clock.mockRestore();
-    const repoName = `ac_${systemId}/acc_during/account`;
-    const chain = env.AGGREGATE_CHAIN.getByName(repoName);
+    const repoName = `sac_${systemId}/reservations/operator/{"userId":"alice"}`;
+    const chain = env.SERVICE_ACTOR_CHAIN.getByName(repoName);
     if (layout === 'incompatible') {
       await runInDurableObject(chain, (_, state) => {
         state.storage.sql.exec('CREATE TABLE commands (previousAccess TEXT)');
       });
     }
-    const startup = vi.spyOn(AggregateChain.prototype, 'onRepoStartup');
-    const inspect = vi.spyOn(AggregateChain.prototype, 'preflightStorage');
+    const startup = vi.spyOn(ServiceActorChain.prototype, 'onRepoStartup');
+    const inspect = vi.spyOn(ServiceActorChain.prototype, 'preflightStorage');
     await runInDurableObject(repo, async (instance, state) => {
       const guard = state.blockConcurrencyWhile.bind(state);
       let changed: ReturnType<typeof readPreflightState> | undefined;
@@ -3377,10 +3405,10 @@ it.each(['compatible', 'incompatible'])(
         callback => {
           state.storage.sql.exec(
             'INSERT INTO repos(repoType, repoName, tableNames) VALUES (?, ?, ?)',
-            'AggregateChain',
+            'ServiceActorChain',
             repoName,
             JSON.stringify(
-              Object.values(aggregateChainDbConfig.schema).map(getTableName),
+              Object.values(actorChainDbConfig.schema).map(getTableName),
             ),
           );
           changed = readPreflightState(state.storage);
@@ -3427,14 +3455,34 @@ it('attests an unmarked Service-only catalog without changing its Aggregate stor
 
 it.each([
   {
-    fault: 'Aggregate Actor address keyed by user',
+    fault: 'retired Aggregate Actor CommandChain',
+    repoType: 'AggregateActorCommandChain',
+    name: `aacc_${systemId}/acc_A/account/viewer/{"userId":"alice"}`,
+    tables: ['commands'],
+  },
+  {
+    fault: 'retired Service Actor VersionChain',
+    repoType: 'ServiceActorVersionChain',
+    name: `savc_${systemId}/reservations/1/operator/1/{}`,
+    tables: [
+      'initialCheckpoint',
+      'historyHead',
+      'archives',
+      'archiveFanoutSubscribers',
+      'exposedCommands',
+      'commandResolutions',
+      'connectionLocks',
+    ],
+  },
+  {
+    fault: 'retired Aggregate Actor VersionArchive',
     repoType: 'AggregateActorVersionArchive',
-    name: `aava_${systemId}/acc_A/account/1/viewer/1/alice/1`,
+    name: `aava_${systemId}/acc_A/account/1/viewer/1/{}/1`,
     tables: ['exposedCommands', 'commandResolutions'],
   },
   {
-    fault: 'Service Actor address keyed by user',
-    repoType: 'ServiceActorVersionArchive',
+    fault: 'Service Actor archive keyed by user instead of full identity',
+    repoType: 'ServiceActorExposedArchive',
     name: `sava_${systemId}/reservations/1/operator/1/alice/1`,
     tables: ['exposedCommands', 'commandResolutions'],
   },
