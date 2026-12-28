@@ -148,8 +148,10 @@ describe('Worker bindings', () => {
     ...namespaces({
       AGGREGATE_ACTOR_CHAIN: 'AggregateActorChain',
       AGGREGATE_ACTOR_COMMAND_ARCHIVE: 'AggregateActorCommandArchive',
+      AGGREGATE_ACTOR_EXPOSED_ARCHIVE: 'AggregateActorExposedArchive',
       SERVICE_ACTOR_CHAIN: 'ServiceActorChain',
       SERVICE_ACTOR_COMMAND_ARCHIVE: 'ServiceActorCommandArchive',
+      SERVICE_ACTOR_EXPOSED_ARCHIVE: 'ServiceActorExposedArchive',
     }),
   ];
   const aggregate = namespaces({

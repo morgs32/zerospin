@@ -4,8 +4,10 @@ export { AggregateActorVersionArchive } from './AggregateActorVersionArchive/Agg
 export { AggregateVersionArchive } from './AggregateVersionArchive/AggregateVersionArchive.js';
 export { AggregateActorVersionRepo } from './AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 export { AggregateActorChain } from './AggregateActorChain/AggregateActorChain.js';
+export { AggregateActorExposedArchive } from './AggregateActorVersionArchive/AggregateActorExposedArchive.js';
 export { AggregateActorCommandArchive } from './AggregateActorCommandArchive/AggregateActorCommandArchive.js';
 export { ServiceActorChain } from './ServiceActorChain/ServiceActorChain.js';
+export { ServiceActorExposedArchive } from './ServiceActorVersionArchive/ServiceActorExposedArchive.js';
 export { ServiceActorCommandArchive } from './ServiceActorCommandArchive/ServiceActorCommandArchive.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { AggregateActorVersionChain } from './AggregateActorVersionChain/AggregateActorVersionChain.js';

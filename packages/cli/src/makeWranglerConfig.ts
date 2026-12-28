@@ -108,12 +108,20 @@ export const systemWorkerBindings = [
     class_name: 'AggregateActorCommandArchive',
   },
   {
+    name: 'AGGREGATE_ACTOR_EXPOSED_ARCHIVE',
+    class_name: 'AggregateActorExposedArchive',
+  },
+  {
     name: 'SERVICE_ACTOR_CHAIN',
     class_name: 'ServiceActorChain',
   },
   {
     name: 'SERVICE_ACTOR_COMMAND_ARCHIVE',
     class_name: 'ServiceActorCommandArchive',
+  },
+  {
+    name: 'SERVICE_ACTOR_EXPOSED_ARCHIVE',
+    class_name: 'ServiceActorExposedArchive',
   },
 ];
 

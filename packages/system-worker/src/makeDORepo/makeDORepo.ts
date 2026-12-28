@@ -374,8 +374,10 @@ export function makeDORepo<
                     (repoType === 'AggregateChain' ||
                       repoType === 'ServiceChain' ||
                       repoType === 'AggregateActorChain' ||
+                      repoType === 'AggregateActorExposedArchive' ||
                       repoType === 'AggregateActorCommandArchive' ||
                       repoType === 'ServiceActorChain' ||
+                      repoType === 'ServiceActorExposedArchive' ||
                       repoType === 'ServiceActorCommandArchive')
                   ? (yield* getSystemSpec()).hash
                   : 'getSystemSpecHash' in props

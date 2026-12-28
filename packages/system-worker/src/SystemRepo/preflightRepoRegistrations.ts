@@ -13,12 +13,15 @@ import * as Schema from 'effect/Schema';
 
 import { actorCommandHistoryDbConfig } from '../actorCommandHistory/actorCommandHistoryDbConfig.js';
 import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
+import { actorVersionArchiveDbConfig } from '../actorVersionHistory/actorVersionArchive.js';
 import { aggregateActorChainNameUtils } from '../AggregateActorChain/aggregateActorChainName.js';
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import { aggregateActorCommandArchiveNameUtils } from '../AggregateActorCommandArchive/aggregateActorCommandArchiveName.js';
 import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
+import { aggregateActorArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
 import { aggregateActorVersionArchiveDbConfig } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveDbConfig.js';
 import { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
+import { getAggregateActorExposedArchive } from '../AggregateActorVersionArchive/getAggregateActorExposedArchive.js';
 import { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateAgentRepoDbConfig } from '../AggregateAgentRepo/aggregateAgentRepoDbConfig.js';
@@ -52,6 +55,8 @@ import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.
 import { serviceActorChainNameUtils } from '../ServiceActorChain/serviceActorChainName.js';
 import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
 import { serviceActorCommandArchiveNameUtils } from '../ServiceActorCommandArchive/serviceActorCommandArchiveName.js';
+import { getServiceActorExposedArchive } from '../ServiceActorVersionArchive/getServiceActorExposedArchive.js';
+import { serviceActorArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorArchive.js';
 import { serviceActorVersionArchiveDbConfig } from '../ServiceActorVersionArchive/serviceActorVersionArchiveDbConfig.js';
 import { serviceActorVersionArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
 import { serviceActorVersionChainDbConfig } from '../ServiceActorVersionChain/serviceActorVersionChainDbConfig.js';
@@ -195,6 +200,11 @@ const layouts = {
     config: actorCommandHistoryDbConfig,
     getRepo: getAggregateActorCommandArchive,
   }),
+  AggregateActorExposedArchive: layout({
+    names: aggregateActorArchiveNameUtils,
+    config: actorVersionArchiveDbConfig,
+    getRepo: getAggregateActorExposedArchive,
+  }),
   ServiceActorChain: layout({
     names: serviceActorChainNameUtils,
     config: actorChainDbConfig,
@@ -204,6 +214,11 @@ const layouts = {
     names: serviceActorCommandArchiveNameUtils,
     config: actorCommandHistoryDbConfig,
     getRepo: getServiceActorCommandArchive,
+  }),
+  ServiceActorExposedArchive: layout({
+    names: serviceActorArchiveNameUtils,
+    config: actorVersionArchiveDbConfig,
+    getRepo: getServiceActorExposedArchive,
   }),
 
   AggregateChain: layout({
