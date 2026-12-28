@@ -28,7 +28,6 @@ function* executableReleaseDependencies(
   specs: readonly ISystemSpec[],
   kv: SyncKvStorage,
 ): Generator<IExecutableReleaseDependency> {
-  const seen = new Set<string>();
   for (const spec of specs) {
     const sources: IOwnerRelease[] = [];
     mapValues(spec.aggregates, (owner, aggregateName) =>
@@ -41,10 +40,10 @@ function* executableReleaseDependencies(
         sources.push({ serviceName, serviceVersion: version }),
       ),
     );
+    // An unchanged publisher can gain subscribers in a later catalog.
+    // Deduplicate the resulting blockers only after visiting every snapshot.
     for (const source of sources) {
       const key = ownerReleaseKey(source);
-      if (seen.has(key)) continue;
-      seen.add(key);
       if (isReleaseRetired(kv, source)) continue;
       for (const dependency of getReleaseDependencies(spec, source)) {
         // Same-release work is covered by its Chain and active read registrations.

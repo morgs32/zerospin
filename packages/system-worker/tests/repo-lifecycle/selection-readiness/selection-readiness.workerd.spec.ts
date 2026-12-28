@@ -554,6 +554,29 @@ it('resolves an omitted Organization subscription through the pinned Users issue
       ).toMatchObject({ outcome: 'activated' });
     });
 
+    expect(
+      (
+        await repo.registerAggregate({
+          aggregateName: 'organization',
+          aggregateId: 'acme',
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect(
+      Array.from(
+        state.storage.kv.list({ prefix: 'pending-selection-enrollment/' }),
+        ([, binding]) => binding,
+      ),
+    ).toEqual([
+      {
+        ...acme,
+        ...users,
+        actorName: 'memberProfiles',
+        actorVersion: 1,
+        namespace: 'members',
+      },
+    ]);
+
     const hosted = { ...env, ZEROSPIN_SYSTEM_ID: systemId };
     Reflect.set(hosted, 'ZEROSPIN_VERSION_METADATA', { id: versionId });
     Reflect.set(hosted, 'ZEROSPIN_HOSTED_REGISTRATION', {
@@ -609,6 +632,31 @@ it('resolves an omitted Organization subscription through the pinned Users issue
       _tag: 'Failure',
       failure: { code: 'system-spec-invalid' },
     });
+  });
+});
+
+it('does not enqueue an Organization enrollment once its publishing Service retires', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    expect((await repo.retireRelease(users)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release: users },
+    });
+    expect(
+      (
+        await repo.registerAggregate({
+          aggregateName: 'organization',
+          aggregateId: 'acme',
+        })
+      ).result._tag,
+    ).toBe('Success');
+    expect(
+      Array.from(storage.kv.list({ prefix: 'pending-selection-enrollment/' })),
+    ).toEqual([]);
   });
 });
 

@@ -29,6 +29,8 @@ import { systemRepoDbConfig } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { organizationV1 } from '../native-system-api/organizationV1.ts';
 import { reservationsV1 } from '../native-system-api/reservationsV1.ts';
+import { system as directory } from '../team-chatroom-http/directory-recovery/system.ts';
+import { system as chatroom } from '../team-chatroom-http/system.ts';
 
 import { accountV1 } from './accountV1.ts';
 import { bookingsV1 } from './bookingsV1.ts';
@@ -71,6 +73,73 @@ const blockedByBooking = {
 afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
+});
+
+it('enrolls a new Team once for each executable Service even when the catalog omits Search', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const aggregate = { aggregateName: 'team', aggregateId: 'new-team' };
+  const binding = {
+    systemId: getInstanceSystemId(),
+    ...aggregate,
+    aggregateVersion: 2,
+    serviceVersion: 1,
+    actorName: 'invitationDirectory',
+    actorVersion: 1,
+    namespace: 'teamInvitations',
+  };
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    // Inspect the durable work before the registration alarm can deliver it.
+    const setAlarm = storage.setAlarm.bind(storage);
+    vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
+      setAlarm(Date.UTC(2100, 0)),
+    );
+    for (const system of [directory, chatroom]) {
+      const spec = makeSystemSpec({ system });
+      expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+        'Success',
+      );
+    }
+    expect((await repo.registerAggregate(aggregate)).result._tag).toBe(
+      'Success',
+    );
+    const pending = storage.kv.list({
+      prefix: 'pending-selection-enrollment/',
+    });
+    expect(Array.from(pending, ([, value]) => value)).toEqual([
+      { ...binding, serviceName: 'search' },
+      { ...binding, serviceName: 'users' },
+    ]);
+  });
+});
+
+it('keeps Search pinned when a later catalog adds it to an unchanged Team publication', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  const search = { serviceName: 'search', serviceVersion: 1 };
+  const team = { aggregateName: 'team', aggregateVersion: 2 };
+  for (const system of [chatroom, directory, chatroom]) {
+    const spec = makeSystemSpec({ system });
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+  }
+  expect((await catalog.retireRelease(search)).result).toEqual({
+    _tag: 'Success',
+    success: {
+      status: 'blocked',
+      release: search,
+      blockers: [
+        {
+          status: 'dependency',
+          source: team,
+          caller: 'invitationDirectory.teamInvitations',
+          binding: 'command',
+          release: search,
+          contractName: 'importSelection_teamInvitations',
+          contractVersion: 1,
+        },
+      ],
+    },
+  });
 });
 
 it('observes a new extension committed during Chain inspection and keeps its pin until the caller retires', async () => {

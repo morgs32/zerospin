@@ -2,6 +2,7 @@ import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
 import type { IAggregateId } from '@zerospin/core/models/types';
+import type { IOwnerRelease } from '@zerospin/core/system/ownerReleaseDeployment';
 import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
@@ -10,18 +11,29 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
 import { hasAggregate } from '../hasAggregate/hasAggregate.js';
 import {
   subscribeAggregateSelection,
   subscribeServiceSelection,
 } from '../initialize/initializeSelections.js';
+import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
+import { isReleaseRetired } from '../retireRelease/retiredRelease.js';
+import { selectionReadinessKey } from '../selectionReadiness.js';
 import { systemRepoDbConfig } from '../systemRepoDbConfig.js';
 
 const enrollmentPrefix = 'pending-selection-enrollment/';
 const aggregatePrefix = enrollmentPrefix + 'aggregate/';
 const servicePrefix = enrollmentPrefix + 'service/';
+
+function hasRetiredRelease(kv: SyncKvStorage, binding: ISelectionBinding) {
+  const { aggregateName, aggregateVersion, serviceName, serviceVersion } =
+    binding;
+  return (
+    isReleaseRetired(kv, { aggregateName, aggregateVersion }) ||
+    isReleaseRetired(kv, { serviceName, serviceVersion })
+  );
+}
 
 const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
   tx: ITx<typeof systemRepoDbConfig>,
@@ -30,11 +42,10 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
     aggregateId: IAggregateId;
     kv: SyncKvStorage;
     hash: string | undefined;
-    publications: ISelectionBinding[];
-    imports: ISelectionBinding[];
+    enrollments: ReadonlyMap<string, ISelectionBinding>;
   },
 ) {
-  const { aggregateName, aggregateId, kv, hash, publications, imports } = props;
+  const { aggregateName, aggregateId, kv, hash, enrollments } = props;
   // Arming the alarm can yield to a deployment. Recompute the bindings if
   // that deployment took its catalog snapshot before this instance existed.
   if (readCurrentSystemSpecHash(tx) !== hash) return false;
@@ -45,11 +56,8 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
     .returning()
     .get();
   if (inserted) {
-    for (const binding of publications) {
-      kv.put(aggregatePrefix + JSON.stringify(binding), binding);
-    }
-    for (const binding of imports) {
-      kv.put(servicePrefix + JSON.stringify(binding), binding);
+    for (const [key, binding] of enrollments) {
+      if (!hasRetiredRelease(kv, binding)) kv.put(key, binding);
     }
   }
   return true;
@@ -69,10 +77,15 @@ export const registerAggregate = Effect.fn('SystemRepo.registerAggregate')(
     const { db, kv, systemId, aggregateName, aggregateId, commitWithRecovery } =
       props;
     while (!(yield* hasAggregate({ db, aggregateName, aggregateId }))) {
-      const spec = yield* getAcceptedSystemSpec({ db, selection: undefined });
-      const publications: ISelectionBinding[] = [];
-      const imports: ISelectionBinding[] = [];
-      if (spec) {
+      // Previously ready consumers remain executable after omission. Only
+      // the current catalog may start work for a still-pending consumer.
+      const hash = readCurrentSystemSpecHash(db);
+      const { retained } = yield* readAcceptedSystemSpecs(db);
+      const enrollments = new Map<string, ISelectionBinding>();
+      for (const spec of retained) {
+        const include = (consumer: IOwnerRelease) =>
+          spec.hash === hash ||
+          kv.get(selectionReadinessKey(consumer)) !== 'pending';
         const releases = spec.aggregates[aggregateName]?.releases ?? {};
         for (const { version } of Object.values(releases)) {
           const key = {
@@ -81,22 +94,32 @@ export const registerAggregate = Effect.fn('SystemRepo.registerAggregate')(
             aggregateId,
             aggregateVersion: version,
           };
-          publications.push(...getAggregateSelectionSubscriptions(spec, key));
-          imports.push(...getServiceSelectionSubscriptions(spec, key));
+          for (const binding of getAggregateSelectionSubscriptions(spec, key)) {
+            const { serviceName, serviceVersion } = binding;
+            if (include({ serviceName, serviceVersion })) {
+              enrollments.set(
+                aggregatePrefix + JSON.stringify(binding),
+                binding,
+              );
+            }
+          }
+          if (include(key)) {
+            for (const binding of getServiceSelectionSubscriptions(spec, key)) {
+              enrollments.set(servicePrefix + JSON.stringify(binding), binding);
+            }
+          }
         }
       }
       const commit = registerAggregateTx(db, {
         aggregateName,
         aggregateId,
         kv,
-        hash: spec?.hash,
-        publications,
-        imports,
+        hash,
+        enrollments,
       });
-      const registration =
-        publications.length || imports.length
-          ? commitWithRecovery(commit)
-          : commit;
+      const registration = enrollments.size
+        ? commitWithRecovery(commit)
+        : commit;
       if (yield* registration) return;
     }
   },
