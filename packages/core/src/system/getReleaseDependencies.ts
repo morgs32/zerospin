@@ -4,6 +4,7 @@ import type { IContractSpec } from '../contracts/types.ts';
 import { selectionCommandName } from '../models/importAggregateSelection.ts';
 
 import type { IOwnerRelease } from './ownerReleaseDeployment.ts';
+import { getAggregateSelectionConsumers } from './selectionSubscriptions.ts';
 import type { ISystemSpec } from './types.ts';
 
 export type IReleaseDependency =
@@ -58,17 +59,23 @@ export function getReleaseDependencies(
       });
     }
   }
-  mapValues(declared.actors, (actorVersion, actorName) => {
-    const actor = owner.actorVersions[actorName]![actorVersion]!;
-    // The Actor can publish again even when its delivery queue is empty.
-    if (actor.publishTo) {
-      const { serviceName, serviceVersion, exposedModels } = actor.publishTo;
+  // Even with no pending changes, the next write can reach every subscriber.
+  if ('aggregateName' in source) {
+    for (const {
+      actorName,
+      actorVersion,
+      serviceName,
+      serviceVersion,
+      namespace,
+    } of getAggregateSelectionConsumers(spec, source)) {
+      const publication =
+        owner.actorVersions[actorName]?.[actorVersion]?.publication;
       const release = { serviceName, serviceVersion };
       const { declared: service } = getDeclaredOwnerRelease(spec, release);
-      for (const modelName of Object.keys(exposedModels)) {
+      for (const modelName of Object.keys(publication?.exposedModels ?? {})) {
         const contractName = selectionCommandName(modelName);
         dependencies.push({
-          caller: `${actorName}.publishTo`,
+          caller: `${actorName}.${namespace}`,
           binding: 'command',
           release,
           contractName,
@@ -76,6 +83,9 @@ export function getReleaseDependencies(
         });
       }
     }
+  }
+  mapValues(declared.actors, (actorVersion, actorName) => {
+    const actor = owner.actorVersions[actorName]![actorVersion]!;
     if (!actor.authorize) return;
     mapValues(actor.authorize.aggregateApis, (release, alias) => {
       const { declared: provider } = getDeclaredOwnerRelease(spec, release);

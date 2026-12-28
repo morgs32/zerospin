@@ -26,7 +26,6 @@ import {
   isProjectionDescription,
   QueryDbSchema,
 } from '../models/make/makeQueryDbVersion.ts';
-import { isServiceDefinition } from '../service/defineService.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
 class ActorRelease {
@@ -83,16 +82,14 @@ const ActorFields = {
   aggregateApis: Schema.optionalKey(
     Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
   ),
-};
-const AggregateProps = Schema.Struct({
-  ...ActorFields,
-  publishTo: Schema.optionalKey(
+  publication: Schema.optionalKey(
     Schema.Struct({
-      service: Schema.declare(isServiceDefinition),
-      version: VersionSchema,
       exposedModels: ExposedModelsSchema.check(Schema.isMinProperties(1)),
     }),
   ),
+};
+const AggregateProps = Schema.Struct({
+  ...ActorFields,
   contracts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.declare(isAggregateContract)),
   ),
@@ -163,7 +160,7 @@ export function constructServiceActor(
     ),
     decoded,
     previous,
-    address: {},
+    address: decoded.publication ? { aggregateId: Schema.String } : {},
     makeClaims: actorIdentityClaims,
   });
 }
@@ -219,7 +216,7 @@ function captureActor(props: {
     guards,
     capturedSelections,
   });
-  if ('publishTo' in decoded) {
+  if (decoded.publication) {
     if (
       name === 'system' ||
       authentication ||
@@ -230,7 +227,7 @@ function captureActor(props: {
       Object.keys(deprecated.contracts).length ||
       Object.keys(guards).length
     ) {
-      throw new Error('Publication requires a read-only Aggregate Actor');
+      throw new Error('Publication requires a read-only Actor');
     }
     return captured;
   }

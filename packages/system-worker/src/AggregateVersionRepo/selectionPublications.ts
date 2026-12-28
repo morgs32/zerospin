@@ -6,6 +6,7 @@ import {
   capturePublications,
   type ISelectionPublication,
 } from '@zerospin/core/models/reads/capturePublications';
+import { System } from '@zerospin/core/system/System';
 import { mapParseError } from '@zerospin/error';
 import { makeTable, primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
@@ -34,7 +35,7 @@ export const publicationDbConfig = makeDbConfig({
 const { selectionPublications } = publicationDbConfig.schema;
 
 export function publicationTables(release: IAnyAggregateRelease) {
-  return Object.values(release.actors).some(actor => actor.publishTo)
+  return Object.values(release.actors).some(actor => actor.publication)
     ? publicationDbConfig.tables
     : {};
 }
@@ -51,6 +52,8 @@ export const retainPublications = Effect.fn(
       sourceIndex,
       change.actorName,
       change.modelName,
+      change.command.serviceName,
+      change.command.serviceVersion,
     ]);
     const { command, ...actor } = change;
     const row = yield* publicationDbConfig.tables.selectionPublications
@@ -82,6 +85,7 @@ export const completeAggregateBranch = makeTx(
 ) {
   if (sourceIndex > 0) {
     const snapshot = yield* capturePublications({
+      system: yield* System,
       db: tx,
       release,
       aggregateId,

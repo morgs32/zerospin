@@ -51,10 +51,8 @@ export const ActorSpecSchema = Schema.Struct({
       claimsJsonSchema: jsonSchema,
     }),
   ),
-  publishTo: Schema.optionalKey(
+  publication: Schema.optionalKey(
     Schema.Struct({
-      serviceName: AuthoredNameSchema,
-      serviceVersion: VersionSchema,
       exposedModels: Schema.Record(Schema.String, ModelSpecSchema).check(
         Schema.isMinProperties(1),
       ),
@@ -197,6 +195,7 @@ export function checkActorSpec(
   addressFields: readonly string[],
 ) {
   const fields = new Set(addressFields);
+  if (actor.publication) fields.add('aggregateId');
   const identity = actor.authentication?.identity;
   if (
     fields.has('aggregateId') &&
@@ -212,9 +211,8 @@ export function checkActorSpec(
   });
   const all = { ...actor.contracts, ...actor.deprecated.contracts };
   if (
-    actor.publishTo &&
-    (!addressFields.includes('aggregateId') ||
-      actor.name === 'system' ||
+    actor.publication &&
+    (actor.name === 'system' ||
       actor.authentication ||
       actor.session ||
       actor.authorize ||
@@ -222,7 +220,7 @@ export function checkActorSpec(
       Object.keys(all).length ||
       actor.guards.length)
   ) {
-    return 'Publication requires a read-only Aggregate Actor';
+    return 'Publication requires a read-only Actor';
   }
   if (
     Object.keys(actor.contracts).some(name =>
@@ -283,7 +281,7 @@ export function checkActorSpec(
     }
   }
   const exposedModels =
-    actor.session?.exposedModels ?? actor.publishTo?.exposedModels ?? {};
+    actor.session?.exposedModels ?? actor.publication?.exposedModels ?? {};
   for (const name of Object.keys(actor.models)) {
     const version = actor.models[name];
     const model = version === undefined ? undefined : models[name]?.[version];
@@ -314,7 +312,7 @@ export function checkActorSpec(
   ) {
     return 'Invalid Actor selection';
   }
-  if (actor.publishTo) return true;
+  if (actor.publication) return true;
   if (actor.name === 'system') {
     return actor.authentication ||
       actor.session ||
@@ -439,13 +437,11 @@ export const ReleaseSpecSchema = Schema.Union([
       );
       if (valid !== true) return valid;
     }
-    return 'service' in spec
-      ? checkSelectionImports(
-          spec.service,
-          Object.values(spec.actors),
-          spec.contracts,
-        )
-      : true;
+    return checkSelectionImports(
+      release,
+      Object.values(spec.actors),
+      spec.contracts,
+    );
   }),
   Schema.makeFilter(spec =>
     checkExtensionSources(

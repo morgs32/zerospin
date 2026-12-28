@@ -428,9 +428,17 @@ function spec(
   return { ...body, hash: hashSystemSpec(body) };
 }
 
-// Use owner declarations with no cross-release dependencies in either family.
-const dispatcher = original.services.dispatcher!;
-const account = original.aggregates.account!;
+// Only declarations without selection bindings can stand in for either family.
+function unboundRelease(
+  owner: ISystemSpec['aggregates'][string] | ISystemSpec['services'][string],
+) {
+  const { imports, ...release } = owner.releases[1]!;
+  if (imports) throw new Error('Expected a release without selection imports');
+  return { ...owner, releases: { 1: release } };
+}
+
+const dispatcher = unboundRelease(original.services.dispatcher!);
+const account = unboundRelease(original.aggregates.account!);
 const empty = spec({}, {});
 
 it.each([

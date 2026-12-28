@@ -20,6 +20,7 @@ describe('Team invitation selection imports', () => {
     aggregate,
     aggregateVersion: 2,
     actorName: 'directory',
+    namespace: 'invitations',
     actorVersion: 1,
     model: sdk.makeLimitedModel(source),
   };
@@ -51,6 +52,7 @@ describe('Team invitation selection imports', () => {
         aggregateName: 'team',
         aggregateVersion: 2,
         actorName: 'directory',
+        namespace: 'invitations',
         actorVersion: 1,
       },
     });
@@ -195,7 +197,7 @@ describe('Team invitation selection imports', () => {
   });
 
   it.effect(
-    'publishes only rows in the selection and retracts them until they re-enter',
+    'publishes only selected fields to Users and Search and retracts rows from both',
     () =>
       Effect.gen(function* () {
         const local = sdk.makeModel({
@@ -245,9 +247,7 @@ describe('Team invitation selection imports', () => {
               where: { visible: { eq: true } },
             }),
           },
-          publishTo: {
-            service: service.definition,
-            version: service.version,
+          publication: {
             exposedModels: { invitation: publication.model },
           },
         });
@@ -258,10 +258,17 @@ describe('Team invitation selection imports', () => {
           actors: { system: systemActor, directory },
         });
         const users = server.makeService(service);
+        const search = server.makeService({
+          ...service,
+          definition: sdk.defineService({ name: 'search' }),
+        });
         const system = server.makeSystem({
           name: 'chatroom',
           aggregates: { team: { releases: { 2: team } } },
-          services: { users: { releases: { 1: users } } },
+          services: {
+            users: { releases: { 1: users } },
+            search: { releases: { 1: search } },
+          },
         });
         const harness = yield* makeSystemHarness({ system });
         const query = sdk
@@ -296,6 +303,12 @@ describe('Team invitation selection imports', () => {
             serviceVersion: 1,
             query,
           });
+          const indexed = yield* harness.systemApi.executeServiceQuery({
+            serviceName: 'search',
+            serviceVersion: 1,
+            query,
+          });
+          expect(indexed, id).toEqual(offers);
           if (!visible) {
             expect(offers, id).toEqual([]);
             continue;

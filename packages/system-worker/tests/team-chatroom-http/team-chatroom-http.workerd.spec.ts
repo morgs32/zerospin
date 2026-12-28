@@ -961,7 +961,7 @@ it('keeps Users available for Team publications even when no invitation is in fl
         {
           status: 'dependency',
           source: { aggregateName: 'team', aggregateVersion: 2 },
-          caller: 'invitationDirectory.publishTo',
+          caller: 'invitationDirectory.teamInvitations',
           binding: 'command',
           release,
           contractName: 'importSelection_teamInvitation',

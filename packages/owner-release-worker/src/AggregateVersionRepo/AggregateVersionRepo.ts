@@ -385,7 +385,7 @@ export class AggregateVersionRepo
       const aggregateRelease = this.#getRelease();
       // A stalled Service must not hold back an unrelated publication.
       for (const actor of Object.values(aggregateRelease.actors)) {
-        if (actor.publishTo) {
+        if (actor.publication) {
           registerPublicationDelivery(
             actor.name,
             this.recoveryRegistry,

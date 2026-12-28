@@ -84,7 +84,7 @@ const initializeAggregateReleases = Effect.fn(
               const version = release.actors[name];
               return (
                 version !== undefined &&
-                aggregate.actorVersions[name]?.[version]?.publishTo
+                aggregate.actorVersions[name]?.[version]?.publication
               );
             }),
         );

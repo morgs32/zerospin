@@ -1,6 +1,6 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues } from 'es-toolkit';
+import { mapValues, omit, pickBy } from 'es-toolkit';
 
 import { AggregateActorReleaseSchema } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
@@ -19,6 +19,7 @@ import type {
 import { assembleOwnerContracts } from '../../declaration/assembleOwnerContracts.ts';
 import { AuthoredNameSchema } from '../../declaration/AuthoredNameSchema.ts';
 import {
+  patchRecord,
   type IExistingRemovals,
   type IPatch,
   type IPatched,
@@ -52,8 +53,12 @@ import {
 } from '../../execution/ownerReleaseLayer.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
-import { getAggregateSelectionImport } from '../../models/importAggregateSelection.ts';
+import { getServiceSelectionImport } from '../../models/importServiceSelection.ts';
 import { isModel } from '../../models/make/makeModel.ts';
+import {
+  assertNoSelectionWrites,
+  isSelectionImport,
+} from '../../models/makeSelectionImport.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
@@ -77,6 +82,10 @@ const CanonicalContractSchema = Schema.declare(
     isAggregateContract(input),
 );
 
+type ISelectionModels = Readonly<
+  Record<string, IModel & { readonly operations: never }>
+>;
+
 const AggregateReleasePropsSchema = Schema.Struct({
   aggregateApiGrants: Schema.optionalKey(Schema.Array(AggregateApiGrantSchema)),
   api: Schema.optionalKey(ReleaseApiSchema),
@@ -88,6 +97,9 @@ const AggregateReleasePropsSchema = Schema.Struct({
   branchFrom: Schema.optionalKey(AggregateReleaseSchema),
   rebuildFrom: Schema.optionalKey(AggregateReleaseSchema),
   models: Schema.optionalKey(
+    Schema.Record(Schema.String, CanonicalModelSchema),
+  ),
+  imports: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalModelSchema),
   ),
   external: Schema.optionalKey(
@@ -116,7 +128,8 @@ export function makeAggregate<
   const EXTENSIONS extends Readonly<
     Record<string, IAggregateContractExtension>
   > = {},
-  const API extends IReleaseApi<NoInfer<MODELS>> = {},
+  const IMPORTS extends ISelectionModels = {},
+  const API extends IReleaseApi<NoInfer<MODELS & IMPORTS>> = {},
   const LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
 >(
   props: {
@@ -126,9 +139,10 @@ export function makeAggregate<
     rebuildFrom?: never;
     version: VERSION;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    api?: IReleaseApiDefinition<MODELS, API>;
+    api?: IReleaseApiDefinition<MODELS & IMPORTS, API>;
     contracts?: CONTRACTS;
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
+    imports?: IMPORTS & IAssertValidModels<NoInfer<IMPORTS>>;
     external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
@@ -138,7 +152,9 @@ export function makeAggregate<
         name: K;
         capturedSelections: {
           [M in keyof ACTORS[K]['capturedSelections']]: {
-            model: M extends keyof MODELS ? MODELS[M] : never;
+            model: M extends keyof (MODELS & IMPORTS)
+              ? (MODELS & IMPORTS)[M]
+              : never;
           };
         };
       };
@@ -158,7 +174,7 @@ export function makeAggregate<
   >,
 ): IAggregateRelease<
   NAME,
-  MODELS,
+  MODELS & IMPORTS,
   ACTORS,
   VERSION,
   IGrantedContracts<
@@ -191,6 +207,7 @@ export function upgradeAggregate<
   const BRANCH extends IAnyAggregateRelease = never,
   const REBUILD extends IAnyAggregateRelease = never,
   const MODELS extends IPatch<IAnyModels> = {},
+  const IMPORTS extends IPatch<ISelectionModels> = {},
   const BINDINGS extends IAnyAggregateRelease['actors'] = {},
   const ACTORS extends IActorChanges<IAnyAggregateRelease['actors'][string]> =
     {},
@@ -203,7 +220,10 @@ export function upgradeAggregate<
     FROM,
     ACTORS
   >,
-  NEXT_MODELS extends IAnyModels = IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
+  NEXT_MODELS extends IAnyModels = IPatched<
+    IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
+    IMPORTS
+  >,
   NEXT_EXTERNAL extends IAggregateContracts = IPatched<
     FROM['external'],
     EXTERNAL
@@ -229,6 +249,7 @@ export function upgradeAggregate<
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
+    imports?: IMPORTS & IExistingRemovals<FROM['models'], IMPORTS>;
     // Infer the guard inputs before TypeScript contextually types selection callbacks.
     actors?: ACTORS & {
       [K in keyof BINDINGS]: { actor: BINDINGS[K] } | BINDINGS[K] | null;
@@ -274,15 +295,31 @@ export function upgradeAggregate<
   NEXT_EXTENSIONS
 >;
 export function upgradeAggregate(
-  props: IPredecessor<IAnyAggregateRelease>,
+  props: IPredecessor<IAnyAggregateRelease> & { imports?: unknown },
 ): unknown {
   const from = Schema.decodeUnknownSync(AggregateReleaseSchema)(
     predecessor(props),
   );
-  const { branchFrom, rebuildFrom, ...changes } = props;
-  const inherited = upgradeRelease(from, changes, AggregateActorReleaseSchema);
+  const { branchFrom, rebuildFrom, imports: patch, ...changes } = props;
+  const previousImports = pickBy(from.models, isSelectionImport);
+  const imports = patchRecord(
+    previousImports,
+    Schema.decodeUnknownSync(
+      Schema.Record(Schema.String, Schema.NullOr(CanonicalModelSchema)),
+    )(patch ?? {}),
+  );
+  const inherited = upgradeRelease(
+    { ...from, models: omit(from.models, Object.keys(previousImports)) },
+    changes,
+    AggregateActorReleaseSchema,
+  );
+  // An Actor's query database may also reference an imported model.
+  mapValues(imports, (model, name) => {
+    if (inherited.models[name] === model) delete inherited.models[name];
+  });
   return constructAggregate(from.definition, {
     ...inherited,
+    imports,
     ...(branchFrom === undefined ? { rebuildFrom } : { branchFrom }),
   });
 }
@@ -320,14 +357,28 @@ function constructAggregate(
     branchFrom,
     rebuildFrom,
     actors,
+    models: owned = {},
+    imports = {},
     contracts: declaredContracts = {},
     external = {},
     extensions = {},
   } = decodedRelease;
-  const models = { ...decodedRelease.models };
-  mapValues(models, model => {
-    if (getAggregateSelectionImport(model)) {
-      throw new Error('An Aggregate cannot own a Service selection import');
+  const models = { ...owned, ...imports };
+  mapValues(owned, (model, key) => {
+    if (isSelectionImport(model)) {
+      throw new Error(
+        `An Aggregate cannot own imported selection ${key}. Declare it in Aggregate imports`,
+      );
+    }
+  });
+  mapValues(imports, (model, key) => {
+    if (!getServiceSelectionImport(model) || key !== model.modelName) {
+      throw new Error(
+        `Aggregate import ${key} must name its imported Service selection`,
+      );
+    }
+    if (Object.hasOwn(owned, key)) {
+      throw new Error(`Aggregate import ${key} conflicts with an owned model`);
     }
   });
   assertValidModels({ models, context: `Aggregate ${name}@${version}` });
@@ -336,6 +387,7 @@ function constructAggregate(
     declaredContracts,
     external,
   });
+  assertNoSelectionWrites({ imports, contracts, extensions });
   validateContractExtensions(extensions, contracts, models);
   const externalGrants: IAggregateContracts = Object.assign(
     Object.create(null),

@@ -15,6 +15,10 @@ import {
   getAggregateSelectionImport,
   type IAggregateSelectionImport,
 } from '../models/importAggregateSelection.ts';
+import {
+  getServiceSelectionImport,
+  type IServiceSelectionImport,
+} from '../models/importServiceSelection.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
@@ -57,7 +61,20 @@ type IAgentSpecDeclaration = {
 export function makeAggregateSpec(
   release: IAggregateSpecDeclaration,
 ): IAggregateSpec {
+  const sources: Record<string, IServiceSelectionImport> = Object.create(null);
+  mapValues(release.models, (model, key) => {
+    const source = getServiceSelectionImport(model);
+    if (source) sources[key] = source;
+  });
+  const imports = projectSortedRecord(sources, source => ({
+    serviceName: source.service.name,
+    serviceVersion: source.serviceVersion,
+    actorName: source.actorName,
+    actorVersion: source.actorVersion,
+    namespace: source.namespace,
+  }));
   return {
+    ...(Object.keys(imports).length ? { imports } : {}),
     ...projectReleaseApi(release),
     name: release.name,
     version: release.version,
@@ -95,6 +112,7 @@ export function makeServiceSpec(
     aggregateVersion: source.aggregateVersion,
     actorName: source.actorName,
     actorVersion: source.actorVersion,
+    namespace: source.namespace,
   }));
   return {
     ...(Object.keys(imports).length ? { imports } : {}),
