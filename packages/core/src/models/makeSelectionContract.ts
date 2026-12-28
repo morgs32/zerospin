@@ -26,9 +26,9 @@ export type ISelectionModel = {
 
 function hasModelPrefix(
   model: IModel,
-  id: string,
+  id: unknown,
 ): id is IInferIdFromAbbreviation {
-  return id.startsWith(`${model.abbreviation}_`);
+  return typeof id === 'string' && id.startsWith(`${model.abbreviation}_`);
 }
 
 /** A namespace owns one System command. All recorded model operations
@@ -38,6 +38,7 @@ export function makeSelectionContract<
 >(props: {
   definition: DEFINITION;
   selection: Record<string, ISelectionModel>;
+  initialWhere: (aggregateId: string) => { aggregateId?: { eq: string } };
   address: (
     model: IModel,
     id: IInferIdFromAbbreviation,
@@ -47,7 +48,7 @@ export function makeSelectionContract<
     fields: Record<string, string>;
   };
 }) {
-  const { definition, selection, address } = props;
+  const { definition, selection, initialWhere, address } = props;
   const operations: ISelectionOperations = Object.create(null);
   const models = mapValues(selection, ({ model }, name) => {
     const definitions = modelOperationDefinitions(model);
@@ -66,6 +67,12 @@ export function makeSelectionContract<
       const { db, payload, operations } = input;
       const { aggregateId } = payload.binding;
       const { upserted, deleted } = payload.input.changes;
+      // A branch may already contain rows from a different subscription.
+      // Initial replaces the entire binding, even for models with no rows.
+      const retained =
+        payload.input._tag === 'Initial'
+          ? mapValues(selection, () => new Set<string>())
+          : undefined;
       for (const { id, modelName } of deleted) {
         const entry = selection[modelName];
         if (!entry || !hasModelPrefix(entry.model, id)) {
@@ -73,6 +80,7 @@ export function makeSelectionContract<
             'projection-projected-resource-invalid',
           );
         }
+        if (retained) continue;
         const { model } = entry;
         const { resourceId } = address(model, id, aggregateId);
         if (yield* db.findFirst(model, { where: { id: { eq: resourceId } } })) {
@@ -102,6 +110,7 @@ export function makeSelectionContract<
           }),
         );
         const { resourceId, fields } = address(model, id, aggregateId);
+        retained?.[modelName]!.add(resourceId);
         const attributes = {
           ...pick(decoded, Object.keys(exposed.attributes)),
           ...fields,
@@ -115,6 +124,24 @@ export function makeSelectionContract<
           !isEqual(pick(current, Object.keys(model.attributes)), attributes)
         ) {
           yield* operations[`update_${modelName}`]!({ resourceId, attributes });
+        }
+      }
+      if (!retained) return;
+      for (const { model } of Object.values(selection)) {
+        const rows = yield* db.findMany(model, {
+          where: initialWhere(aggregateId),
+          columns: { id: true },
+          orderBy: { id: 'asc' },
+        });
+        for (const { id } of rows) {
+          if (!hasModelPrefix(model, id)) {
+            return yield* makeZerospinError(
+              'projection-projected-resource-invalid',
+            );
+          }
+          if (!retained[model.modelName]!.has(id)) {
+            yield* operations[`remove_${model.modelName}`]!({ resourceId: id });
+          }
         }
       }
     }),

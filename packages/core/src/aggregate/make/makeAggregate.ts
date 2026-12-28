@@ -59,6 +59,7 @@ import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
 import {
   groupSelectionImports,
+  inheritedSelectionContract,
   selectionActorProps,
 } from '../../models/groupSelectionImports.ts';
 import { getServiceSelectionImport } from '../../models/importServiceSelection.ts';
@@ -428,24 +429,21 @@ function constructAggregate(
     extensions,
     getSource: getServiceSelectionImport,
   });
-  const generated = mapValues(groups, (selection, command) => {
-    const inherited =
-      previous &&
-      Object.values(selection).every(
-        ({ model }) => previous.models[model.modelName] === model,
-      )
-        ? previous.actors.system?.contracts[command]
-        : undefined;
-    return (
-      inherited ??
+  const generated = mapValues(
+    groups,
+    (selection, command) =>
+      inheritedSelectionContract(
+        previous?.actors.system?.contracts[command],
+        selection,
+      ) ??
       makeSelectionContract({
         definition: defineAggregateContract(command),
         selection,
         // Each Aggregate has its own tables, so the Service row ID is already unique.
+        initialWhere: () => ({}),
         address: (_model, resourceId) => ({ resourceId, fields: {} }),
-      })
-    );
-  });
+      }),
+  );
   const actors = { ...declaredActors };
   if (Object.keys(imports).length) {
     const original = previous && declarations.get(previous);
