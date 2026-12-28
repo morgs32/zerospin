@@ -7,7 +7,7 @@ import type { IZerospinError } from '@zerospin/error';
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { actorCommandChain } from '../actorCommandHistory/actorCommandChain.js';
+import { actorCommandHistory } from '../actorCommandHistory/actorCommandHistory.js';
 import {
   actorVersionHistory,
   type IActorStorage,
@@ -43,14 +43,14 @@ export class ServiceActorChain {
     props: IActorStorage & {
       key: IServiceActorKey;
       getCommandArchive: Parameters<
-        typeof actorCommandChain<IServiceActorKey, IServiceHistoryCommand>
+        typeof actorCommandHistory<IServiceActorKey, IServiceHistoryCommand>
       >[0]['getArchive'];
       getVersionArchive: (props: {
         key: IServiceActorVersionArchiveKey;
       }) => Effect.Effect<IServiceActorVersionArchive, IZerospinError>;
     },
   ) {
-    const originals = actorCommandChain({
+    const originals = actorCommandHistory({
       ...props,
       keySchema: serviceActorChainName.keyCodec,
       commandSchema: ServiceHistoryCommandSchema,

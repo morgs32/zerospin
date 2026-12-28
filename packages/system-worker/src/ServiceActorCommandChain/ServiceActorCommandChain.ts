@@ -8,7 +8,7 @@ import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject } from 'cloudflare:workers';
 
-import { actorCommandChain } from '../actorCommandHistory/actorCommandChain.js';
+import { actorCommandHistory } from '../actorCommandHistory/actorCommandHistory.js';
 import { actorCommandHistoryDbConfig } from '../actorCommandHistory/actorCommandHistoryDbConfig.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
@@ -44,7 +44,7 @@ export class ServiceActorCommandChain extends makeMigratableDORepo(
     }),
   },
 ) {
-  readonly #history = actorCommandChain({
+  readonly #history = actorCommandHistory({
     db: this.db,
     commitWithRecovery: this.repoAlarms.commitWithRecovery,
     activate: this.activate,

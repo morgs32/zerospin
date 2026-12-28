@@ -41,7 +41,7 @@ interface IArchive<KEY, COMMAND> {
 }
 
 /** Both families retain their own sparse owner index and share this dense private sequence. */
-export function actorCommandChain<
+export function actorCommandHistory<
   KEY extends { actorName: string },
   COMMAND extends IHistoryCommand,
 >(props: {
@@ -75,7 +75,7 @@ export function actorCommandChain<
       },
     });
 
-  const readArchive = Effect.fn('ActorCommandChain.readArchive')(function* (
+  const readArchive = Effect.fn('ActorChain.readArchive')(function* (
     through: number,
     limit: number,
   ) {
@@ -99,36 +99,36 @@ export function actorCommandChain<
   // A delayed duplicate can outlive the reply to its retry. The sparse owner
   // indices increase with the dense positions, so even a relocated command can
   // be verified without keeping a second index or scanning the full history.
-  const checkEarlierDelivery = Effect.fn(
-    'ActorCommandChain.checkEarlierDelivery',
-  )(function* (command: COMMAND, tip: number) {
-    let low = 1;
-    let high = tip - 1;
-    while (low <= high) {
-      const index = low + Math.floor((high - low) / 2);
-      const row =
-        index > tip - recentCommands
-          ? readRow(db, commandSchema, index)
-          : (yield* readArchive(index, 1))[0]!;
-      if (sourceIndex(row.command) < sourceIndex(command)) {
-        low = index + 1;
-      } else if (sourceIndex(row.command) > sourceIndex(command)) {
-        high = index - 1;
-      } else if (isEqual(row.command, command)) {
-        return;
-      } else {
-        break;
+  const checkEarlierDelivery = Effect.fn('ActorChain.checkEarlierDelivery')(
+    function* (command: COMMAND, tip: number) {
+      let low = 1;
+      let high = tip - 1;
+      while (low <= high) {
+        const index = low + Math.floor((high - low) / 2);
+        const row =
+          index > tip - recentCommands
+            ? readRow(db, commandSchema, index)
+            : (yield* readArchive(index, 1))[0]!;
+        if (sourceIndex(row.command) < sourceIndex(command)) {
+          low = index + 1;
+        } else if (sourceIndex(row.command) > sourceIndex(command)) {
+          high = index - 1;
+        } else if (isEqual(row.command, command)) {
+          return;
+        } else {
+          break;
+        }
       }
-    }
-    return yield* makeZerospinError('actor-command-conflict');
-  });
+      return yield* makeZerospinError('actor-command-conflict');
+    },
+  );
 
   /*
    * 1. Verify the only source and check its last durable delivery.
    * 2. Copy the oldest row before advancing the window.
    * 3. Publish the next position and retire the copied row together.
    */
-  const append = Effect.fn('ActorCommandChain.append')(
+  const append = Effect.fn('ActorChain.appendOriginalCommand')(
     function* (input: { sourceKey: KEY; command: COMMAND }) {
       // 1 — The owner retries its oldest pending command until acknowledged.
       // Gaps in sourceIndex belong to other Actors or identities.
@@ -171,7 +171,7 @@ export function actorCommandChain<
       }
 
       // 3 — A replay after this commit finds the exact command at the tip.
-      yield* makeTx('ActorCommandChain.appendTx')(function* (tx: ITx) {
+      yield* makeTx('ActorChain.appendOriginalCommandTx')(function* (tx: ITx) {
         if (retire > 0) {
           tx.delete(commands)
             .where(eq(commands.actorCommandIndex, retire))
@@ -185,7 +185,7 @@ export function actorCommandChain<
     effect => effect.pipe(appendGate.withPermits(1)),
   );
 
-  const readPage = Effect.fn('ActorCommandChain.readPage')(function* (
+  const readPage = Effect.fn('ActorChain.readPage')(function* (
     input: IHistoryRequest,
   ) {
     const { beforeActorCommandIndex, limit } =
