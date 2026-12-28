@@ -22,6 +22,10 @@ import type { IServiceApiRead } from '../../contracts/serviceApiDependencies.ts'
 import { makeOwnerReleaseLayerProvider } from '../../execution/provideReleaseLayer.ts';
 import type { ReadDescription } from '../../models/make/makeQueryDbVersion.ts';
 import { executeQuerySelection } from '../../models/reads/executeQuerySelection.ts';
+import {
+  selectionCommandName,
+  type ISelectionInput,
+} from '../../models/selectionInput.ts';
 import { System } from '../../system/System.ts';
 import type { ISystem } from '../../system/types.ts';
 import { bindActors } from '../../systemApi/bindActors.ts';
@@ -78,10 +82,10 @@ export function makeSystemHarness(
     const provideReleaseLayer = makeOwnerReleaseLayerProvider(
       yield* Effect.scope,
     );
-    const stores = yield* makeHarnessStores(system);
+    const queue: IQueuedHarnessWork[] = [];
+    const stores = yield* makeHarnessStores({ system, queue });
     const agents = yield* makeHarnessAgents(system);
     const flushing = yield* Semaphore.make(1);
-    const queue: IQueuedHarnessWork[] = [];
     let flushExecutions: number | null = null;
 
     const countExecution = (invocation: string) =>
@@ -221,7 +225,10 @@ export function makeSystemHarness(
             makeZerospinError('system-harness-command-invalid'),
           ),
         );
-        if (command.kind === 'actor' && command.origin === 'recorded') {
+        if (
+          command.kind === 'actor' &&
+          (command.origin === 'recorded' || command.origin === 'selection')
+        ) {
           return yield* makeZerospinError('system-harness-command-forbidden');
         }
         const execution = yield* executor.execute(command, 'push');
@@ -278,6 +285,56 @@ export function makeSystemHarness(
                     countExecution,
                     provideReleaseLayer,
                   });
+                } else if (work.kind === 'selection') {
+                  const { subscription, changes, sourceIndex, store } = work;
+                  const { binding, acknowledgedIndex } = subscription;
+                  const {
+                    aggregateName,
+                    aggregateVersion,
+                    aggregateId,
+                    serviceName,
+                    serviceVersion,
+                    namespace,
+                  } = binding;
+                  const destination =
+                    store.kind === 'aggregate'
+                      ? { serviceName, serviceVersion }
+                      : { aggregateName, aggregateVersion, aggregateId };
+                  const actor = (
+                    'serviceName' in destination
+                      ? system.services[serviceName]?.releases[serviceVersion]
+                      : system.aggregates[aggregateName]?.releases[
+                          aggregateVersion
+                        ]
+                  )?.actors.system;
+                  if (!actor) {
+                    return yield* makeZerospinError(
+                      'command-admission-grant-invalid',
+                    );
+                  }
+                  const input: ISelectionInput =
+                    acknowledgedIndex === null
+                      ? { _tag: 'Initial', sourceIndex, changes }
+                      : {
+                          _tag: 'Delta',
+                          sourceIndex,
+                          previousSourceIndex: acknowledgedIndex,
+                          changes,
+                        };
+                  work.destinationId ??= executor.assignCommandId(destination);
+                  yield* executor.execute({
+                    ...destination,
+                    id: work.destinationId,
+                    kind: 'actor',
+                    origin: 'selection',
+                    actorName: 'system',
+                    actorVersion: actor.version,
+                    commandName: selectionCommandName(namespace),
+                    contractVersion: 1,
+                    sourceIndex,
+                    payload: { binding, input },
+                  });
+                  subscription.acknowledgedIndex = sourceIndex;
                 } else if (work.kind === 'command') {
                   const input = work.command.command;
                   const actor = (

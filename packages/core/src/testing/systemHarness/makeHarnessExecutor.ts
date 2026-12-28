@@ -203,7 +203,6 @@ export function makeHarnessExecutor(props: {
           store.release,
           Effect.exit(
             executeHarnessCommand({
-              system,
               store,
               command,
               principal: { ...principal, actorAccess },

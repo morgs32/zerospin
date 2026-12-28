@@ -458,6 +458,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
       release: aggregateRelease,
       aggregateId: owner.aggregateId,
       chainAddress: JSON.stringify([owner.aggregateName, owner.aggregateId]),
+      subscriptions: [],
       db,
     } as const;
   });
@@ -506,7 +507,6 @@ describe('Tic-Tac-Toe board and computer move', () => {
           command,
         });
         const refused = yield* executeHarnessCommand({
-          system,
           store,
           principal,
           command,
@@ -530,7 +530,6 @@ describe('Tic-Tac-Toe board and computer move', () => {
         command,
       });
       const applied = yield* executeHarnessCommand({
-        system,
         store,
         principal,
         command,

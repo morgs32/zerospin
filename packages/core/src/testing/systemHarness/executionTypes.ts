@@ -1,6 +1,7 @@
 import type { Schema, Semaphore } from 'effect';
 
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
+import type { IActorDelta } from '../../aggregateSession/types.ts';
 import type { IExternalOperationPosition } from '../../contracts/CommandSchema.ts';
 import type { IExternalContractDefinition } from '../../contracts/externalContract.ts';
 import type { IRecordedCommand } from '../../contracts/RecordedCommandSchema.ts';
@@ -11,6 +12,7 @@ import type {
   IContractRelease,
 } from '../../contracts/types.ts';
 import type { IDb } from '../../drizzle/types.ts';
+import type { ISelectionBinding } from '../../models/selectionBinding.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
 
 import type { ISystemHarnessCommand } from './types.ts';
@@ -26,16 +28,33 @@ export type IHarnessOwner =
       release: IAnyServiceRelease;
     }>;
 
+export type IHarnessSubscription = {
+  binding: ISelectionBinding;
+  acknowledgedIndex: number | null;
+};
+
 export type IHarnessStore = IHarnessOwner &
-  Readonly<{ db: IDb; chainAddress: string }>;
+  Readonly<{
+    db: IDb;
+    chainAddress: string;
+    subscriptions: readonly IHarnessSubscription[];
+  }>;
 
 export type IHarnessOwnerStore = IHarnessStore &
   Readonly<{
+    subscriptions: IHarnessSubscription[];
     execution: Semaphore.Semaphore;
     agentProgress: Map<string, { admitted: number; enqueued: number }>;
   }>;
 
 export type IHarnessWork =
+  | {
+      readonly kind: 'selection';
+      readonly store: IHarnessStore;
+      readonly subscription: IHarnessSubscription;
+      readonly changes: IActorDelta;
+      destinationId?: ICommand['id'];
+    }
   | {
       readonly kind: 'command';
       readonly operationIndex: number;
