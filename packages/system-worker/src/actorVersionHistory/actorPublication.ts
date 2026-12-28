@@ -63,8 +63,9 @@ export const readLocalActorPage = Effect.fn('readLocalActorPage')(function* <
   let bytes = 0;
   for (let i = after + 1; i <= through && commands.length < limit; i++) {
     const row = readActorRow(db, version, i);
-    if (!row)
+    if (!row) {
       return yield* makeZerospinError('projection-history-command-missing');
+    }
     // Read one publication at a time, allowing a single oversized command to progress.
     const command = fromRow(row);
     bytes += new TextEncoder().encode(JSON.stringify(command)).byteLength;
