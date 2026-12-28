@@ -12,6 +12,18 @@ export const AggregateSpecSchema = Schema.Struct({
   version: VersionSchema,
   branchFrom: Schema.optionalKey(VersionSchema),
   rebuildFrom: Schema.optionalKey(VersionSchema),
+  imports: Schema.optionalKey(
+    Schema.Record(
+      Schema.NonEmptyString,
+      Schema.Struct({
+        serviceName: AuthoredNameSchema,
+        serviceVersion: VersionSchema,
+        actorName: Schema.NonEmptyString,
+        actorVersion: VersionSchema,
+        namespace: Schema.NonEmptyString,
+      }),
+    ),
+  ),
   apiMethods: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   models: Schema.Record(Schema.String, VersionSchema),
   contracts: Schema.Record(Schema.String, VersionSchema),

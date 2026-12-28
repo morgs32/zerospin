@@ -154,7 +154,7 @@ function projectDeclarationSection(
       }
     }),
   );
-  Object.values(releases).forEach(release => {
+  Object.values<IOwner['releases'][number]>(releases).forEach(release => {
     mapValues(release.actors, (version, actorName) => {
       const actor = actorVersions[actorName]?.[version];
       if (actor === undefined) {
