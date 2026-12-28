@@ -90,7 +90,11 @@ import {
 } from './preflightAcceptedSystemSpec.js';
 import { preflightRegisteredStorage } from './preflightRegisteredStorage.js';
 import { preflightRepoRegistrations } from './preflightRepoRegistrations.js';
-import { registerAggregate } from './registerAggregate/registerAggregate.js';
+import {
+  enrollRegisteredSelections,
+  hasPendingSelectionEnrollment,
+  registerAggregate,
+} from './registerAggregate/registerAggregate.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
@@ -419,6 +423,11 @@ export class SystemRepo extends SystemRepoBase {
         kv: this.ctx.storage.kv,
       }),
       () => hasPendingAgentSubscriptionCleanup(this.db),
+    );
+    this.recoveryRegistry.register(
+      'enrollRegisteredSelections',
+      enrollRegisteredSelections(this.ctx.storage.kv),
+      () => hasPendingSelectionEnrollment(this.ctx.storage.kv),
     );
     this.recoveryRegistry.register(
       'initializeOwners',
@@ -1361,7 +1370,14 @@ export class SystemRepo extends SystemRepoBase {
             }),
           );
         yield* Effect.promise(this.activate);
-        yield* registerAggregate(this.db, { aggregateName, aggregateId });
+        yield* registerAggregate({
+          db: this.db,
+          kv: this.ctx.storage.kv,
+          systemId: this.key.systemId,
+          aggregateName,
+          aggregateId,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
