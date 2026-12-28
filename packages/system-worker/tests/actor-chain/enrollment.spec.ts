@@ -13,11 +13,10 @@ import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggre
 import { makeActorEnrollment } from '../../src/projection/makeActorEnrollment.js';
 import { enrollActorFromImportedCheckpoint } from '../../src/resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.js';
-import { reservationV1 as reservation } from '../declarations/models/reservationV1.js';
+import { reservationV1 } from '../declarations/models/reservationV1.js';
 
-const models = { reservation };
 const dbConfig = makeResourceDbConfig({
-  models,
+  models: { reservation: reservationV1 },
   otherTables: aggregateProjectionDbConfig.tables,
 });
 const { materializationHead, exposedCommandOutbox } =
@@ -86,7 +85,7 @@ it.effect(
         const enrollment = makeActorEnrollment({
           db,
           indexColumn: materializationHead.aggregateIndex,
-          models: Effect.succeed(models),
+          models: Effect.succeed({ reservation: reservationV1 }),
           actor: sourceKey,
           recoveryRegistry: {
             commitWithRecovery: effect => effect,
@@ -139,7 +138,7 @@ it.effect(
       const first = activate();
       yield* first.start();
       yield* first.recover;
-      const rows = () => db.select().from(reservation.drizzleSchema).all();
+      const rows = () => db.select().from(reservationV1.drizzleSchema).all();
       expect(rows()).toEqual([]);
       expect(yield* Effect.exit(first.requireReady())).toMatchObject({
         cause: { reasons: [{ error: { code: 'actor-initializing' } }] },

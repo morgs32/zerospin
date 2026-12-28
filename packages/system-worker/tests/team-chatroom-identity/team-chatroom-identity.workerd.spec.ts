@@ -1843,10 +1843,10 @@ it.each([false, true])(
   'keeps original room history across divergent releases (Bob interleaved: %s)',
   async interleaved => {
     const aggregateId = interleaved ? 'mixed' : 'solo';
-    const a = await openRoomReader(aggregateId, 1, 'node_a', 'alice');
-    expect(a.snapshot.aggregateIndex).toBe(0);
-    let b: typeof a | undefined;
-    let bob: typeof a | undefined;
+    const aliceV1 = await openRoomReader(aggregateId, 1, 'node_a', 'alice');
+    expect(aliceV1.snapshot.aggregateIndex).toBe(0);
+    let aliceV2: typeof aliceV1 | undefined;
+    let bob: typeof aliceV1 | undefined;
     const steps = [
       { node: 'a', pushIndex: 1, body: 'one' },
       { node: 'a', pushIndex: 2, body: '' },
@@ -1857,17 +1857,17 @@ it.each([false, true])(
     ];
     for (const [index, { node, pushIndex, body }] of steps.entries()) {
       if (index === 3) {
-        b = await openRoomReader(aggregateId, 2, 'node_b', 'alice');
-        expect(b.snapshot).toMatchObject({
+        aliceV2 = await openRoomReader(aggregateId, 2, 'node_b', 'alice');
+        expect(aliceV2.snapshot).toMatchObject({
           aggregateIndex: 3,
           resources: [{ id: 'msg_1' }, { id: 'msg_3' }],
         });
-        await expect.poll(b.history).toEqual(a.history());
+        await expect.poll(aliceV2.history).toEqual(aliceV1.history());
         if (interleaved) {
           bob = await openRoomReader(aggregateId, 1, 'node_bob', 'bob');
         }
       }
-      const writer = node === 'a' ? a : node === 'b' ? b : bob;
+      const writer = node === 'a' ? aliceV1 : node === 'b' ? aliceV2 : bob;
       if (!writer) expect.fail('Missing reader ' + node);
       const aggregateIndex = index + 1;
       writer.socket.send(
@@ -1889,15 +1889,17 @@ it.each([false, true])(
         }),
       );
       await expect
-        .poll(() => a.exposed().at(-1)?.aggregateIndex, { timeout: 10000 })
+        .poll(() => aliceV1.exposed().at(-1)?.aggregateIndex, {
+          timeout: 10000,
+        })
         .toBe(aggregateIndex);
       await expect
         .poll(() => writer.history().at(-1)?.aggregateIndex)
         .toBe(aggregateIndex);
     }
-    if (!b) expect.fail('Missing v2 reader');
-    await expect.poll(b.history).toEqual(a.history());
-    const originals = a.history();
+    if (!aliceV2) expect.fail('Missing v2 reader');
+    await expect.poll(aliceV2.history).toEqual(aliceV1.history());
+    const originals = aliceV1.history();
     expect(
       originals.map(row => [
         row.actorCommandIndex,
@@ -1962,7 +1964,7 @@ it.each([false, true])(
       })),
     );
 
-    for (const reader of [a, b, bob]) {
+    for (const reader of [aliceV1, aliceV2, bob]) {
       if (!reader) continue;
       const { session, snapshot, producer } = reader;
       const { result } = await session.getCommandHistory({
@@ -1981,7 +1983,7 @@ it.each([false, true])(
       const expected = [];
       for (const [index, { node, pushIndex }] of steps.entries()) {
         const { id, aggregateIndex } = commands[index]!;
-        const failed = index === 1 || (reader !== b && node === 'b');
+        const failed = index === 1 || (reader !== aliceV2 && node === 'b');
         hash = sha256(
           JSON.stringify([
             hash,
@@ -2017,7 +2019,7 @@ it.each([false, true])(
       expect(await readTeamSnapshot(session, producer.nodeId)).toMatchObject({
         aggregateIndex: steps.length,
         dispositionChainHash: hash,
-        resolvedThrough: reader === a ? 4 : 1,
+        resolvedThrough: reader === aliceV1 ? 4 : 1,
       });
     }
   },

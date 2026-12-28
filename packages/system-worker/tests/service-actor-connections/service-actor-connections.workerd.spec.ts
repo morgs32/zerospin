@@ -39,7 +39,7 @@ import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import { genesisDispositionChainHash } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import * as workerConfiguration from '../../src/workerConfiguration/workerConfiguration.ts';
-import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
+import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 
 import type { ActorConnectionTestSystemRepo } from './actorConnectionTestWorkers.ts';
@@ -83,7 +83,7 @@ const locks = ([1, 2] as const).map(version => {
     sessionName: 'viewer',
     claimsSchema: actor.claimsSchema,
     contracts: { probeCapability: actor.contracts.probeCapability },
-    models: { reservation },
+    models: { reservation: reservationV1 },
     modelNames: ['reservation'],
   });
 });
@@ -2131,7 +2131,7 @@ async function reservationReader(
     actorVersion: actor.version,
     identity: actor.authentication.identity,
     claimsSchema: actor.claimsSchema,
-    models: { reservation },
+    models: { reservation: reservationV1 },
     modelNames: ['reservation'],
     contracts: actor.contracts,
   });
@@ -2194,8 +2194,8 @@ it.each([false, true])(
   async interleave => {
     routeServiceHttp();
     const alice = 'rsv_alice';
-    const a = await reservationReader(1, 'node_a', alice);
-    expect(a.snapshot).toMatchObject({ ...genesis, resources: [] });
+    const aliceV1 = await reservationReader(1, 'node_a', alice);
+    expect(aliceV1.snapshot).toMatchObject({ ...genesis, resources: [] });
     const bob = interleave
       ? await reservationReader(1, 'node_bob', 'rsv_bob')
       : undefined;
@@ -2209,20 +2209,20 @@ it.each([false, true])(
     ] as const;
     const commands = [];
     const refusal = { code: 'reservation-create-refused' };
-    let b: typeof a | undefined;
-    const readers = bob ? [a, bob] : [a];
+    let aliceV2: typeof aliceV1 | undefined;
+    const readers = bob ? [aliceV1, bob] : [aliceV1];
     for (const [
       index,
       [node, commandName, expiresAt, pushIndex],
     ] of steps.entries()) {
       if (index === 3) {
-        b = await reservationReader(2, 'node_b', alice);
-        expect(b.snapshot).toMatchObject({
+        aliceV2 = await reservationReader(2, 'node_b', alice);
+        expect(aliceV2.snapshot).toMatchObject({
           serviceIndex: 3,
           resolvedThrough: 0,
           resources: [{ id: alice, expiresAt: 3 }],
         });
-        readers.push(b);
+        readers.push(aliceV2);
       }
       for (const { client, address, snapshot } of readers) {
         if (snapshot.serviceIndex !== index) continue;
@@ -2249,7 +2249,7 @@ it.each([false, true])(
           }),
         );
       }
-      const reader = { a, b, bob }[node];
+      const reader = { a: aliceV1, b: aliceV2, bob }[node];
       if (!reader) expect.fail('Missing Session');
       const payload = { reservationId: reader.reservationId, expiresAt };
       const command = {
@@ -2383,3 +2383,66 @@ it.each([false, true])(
     }
   },
 );
+
+it('keeps v2 live when v1 cannot authorize delivery on the same Service Actor Chain', async () => {
+  routeServiceHttp();
+  const reservationId = 'rsv_alice';
+  const aliceV1 = await reservationReader(1, 'node_a', reservationId);
+  const aliceV2 = await reservationReader(2, 'node_b', reservationId);
+  for (const { client, address } of [aliceV1, aliceV2]) {
+    client.socket.send(JSON.stringify({ ...resume, nodeId: address.nodeId }));
+    await expect.poll(() => client.frames.at(-1)?.type).toBe('replay-complete');
+    client.socket.send(
+      JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+    );
+  }
+  // The test runner hosts v1. The v2 Worker checks its own policy.
+  vi.spyOn(
+    ServiceVersionRepo.prototype,
+    'checkSessionAccess',
+  ).mockResolvedValue(
+    await Effect.runPromise(
+      makeWorkerRpcEnvelope(makeZerospinError('owner-release-not-ready')),
+    ),
+  );
+  const { client, address } = aliceV2;
+  client.socket.send(
+    JSON.stringify({
+      type: 'pushServiceCommand',
+      command: {
+        ...address,
+        kind: 'actor',
+        commandName: 'createReservation',
+        contractVersion: 1,
+        sessionId: 'sesn_b',
+        sessionIndex: 1,
+        pushIndex: 1,
+        payload: JSON.stringify({ reservationId, expiresAt: 1 }),
+      },
+    }),
+  );
+  await expect.poll(() => aliceV1.client.closeCode).toBe(1011);
+  expect(aliceV1.client.closeReason).toBe('session-access-unavailable');
+  expect(aliceV1.client.frames.at(-1)?.type).toBe('replay-complete');
+  await expect
+    .poll(() => delivered(client))
+    .toMatchObject([
+      {
+        serviceIndex: 1,
+        pushIndex: 1,
+        delta: { upserted: [{ id: reservationId }] },
+      },
+    ]);
+  await expect
+    .poll(() => client.frames.filter(frame => frame.type === 'historyCommand'))
+    .toMatchObject([
+      {
+        command: {
+          actorCommandIndex: 1,
+          serviceVersion: 2,
+          outcome: { _tag: 'Success' },
+        },
+      },
+    ]);
+  expect(client.socket.readyState).toBe(WebSocket.OPEN);
+});

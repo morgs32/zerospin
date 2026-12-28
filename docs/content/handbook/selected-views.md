@@ -159,8 +159,9 @@ cursor fails even when the second device has a new producer ID.
    A failed downstream upgrade requires a fresh ticket. The Chain retains
    the exact model names and contract versions validated by the release
    for this Session. The connection lock binds them to both versions.
-   A first browser ticket can precede Node registration. The Chain checks
-   any Node ID bound to the ticket and requires the registered Node on resume.
+   A first browser ticket can precede Node registration. On resume the Chain
+   checks any Node ID bound to the ticket and verifies any existing producer
+   binding. A production Service Node can bind on its first push.
 2. On resume the Chain verifies the Node, checkpoint hash and private
    `outcomeIndex`. It captures one exposed head. If the Node has applied
    resource changes through 42 but missed its own earlier push result,
