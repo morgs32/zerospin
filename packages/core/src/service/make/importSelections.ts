@@ -9,6 +9,7 @@ import { defineServiceContract } from '../../contracts/defineServiceContract.ts'
 import type { IAnyContracts } from '../../contracts/types.ts';
 import {
   groupSelectionImports,
+  inheritedSelectionContract,
   selectionActorProps,
 } from '../../models/groupSelectionImports.ts';
 import { getAggregateSelectionImport } from '../../models/importAggregateSelection.ts';
@@ -54,20 +55,18 @@ export function bindSelectionImports(props: {
     extensions,
     getSource: getAggregateSelectionImport,
   });
-  const generated = mapValues(groups, (selection, command) => {
-    const inherited =
-      previous &&
-      Object.values(selection).every(
-        ({ model }) => previous.models[model.modelName] === model,
-      )
-        ? previous.actors.system?.contracts[command]
-        : undefined;
-    return (
-      inherited ??
+  const generated = mapValues(
+    groups,
+    (selection, command) =>
+      inheritedSelectionContract(
+        previous?.actors.system?.contracts[command],
+        selection,
+      ) ??
       makeSelectionContract({
         definition: defineServiceContract(command),
         selection,
         // Identical IDs from two different Aggregates must never overlap.
+        initialWhere: aggregateId => ({ aggregateId: { eq: aggregateId } }),
         address: (model, id, aggregateId) => ({
           resourceId: prefixId(
             model,
@@ -75,9 +74,8 @@ export function bindSelectionImports(props: {
           ),
           fields: { aggregateId, resourceId: id },
         }),
-      })
-    );
-  });
+      }),
+  );
   return {
     models: { ...models, ...imports },
     actors: {

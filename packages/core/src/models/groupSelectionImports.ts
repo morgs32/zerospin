@@ -56,6 +56,20 @@ export function groupSelectionImports(props: {
   return groups;
 }
 
+/** Reuse the canonical grant only while every imported model is unchanged. */
+export function inheritedSelectionContract<
+  CONTRACT extends IAnyContracts[string],
+>(contract: CONTRACT | undefined, selection: Record<string, ISelectionModel>) {
+  if (!contract) return undefined;
+  const models = Object.values(selection);
+  return Object.keys(contract.models).length === models.length &&
+    models.every(
+      ({ model }) => contract.models[model.modelName]?.model === model,
+    )
+    ? contract
+    : undefined;
+}
+
 /** Preserve authored grants and add unrestricted access to the imported rows. */
 export function selectionActorProps(props: {
   system:
