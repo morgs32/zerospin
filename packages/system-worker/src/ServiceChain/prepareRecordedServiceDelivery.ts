@@ -1,7 +1,5 @@
 import { RecordedServiceInputSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import { selectionCommandName } from '@zerospin/core/models/importAggregateSelection';
-import { getAggregateSelectionConsumers } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -10,7 +8,6 @@ import * as Schema from 'effect/Schema';
 import {
   deliveryPositionSchema,
   readRecordedPosition,
-  selectionProducer,
 } from '../commandOperations/recordedCommandProducer.js';
 
 import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -74,28 +71,5 @@ export const prepareRecordedServiceDelivery = Effect.fn(
           hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),
         ),
       );
-  if (registered && Schema.is(selectionProducer.schema)(source)) {
-    // A successor Service can replay its predecessor's imports. Only the
-    // Service release pinned by the Actor receives fresh publications.
-    const declared = getAggregateSelectionConsumers(registered, source).some(
-      subscription =>
-        subscription.actorName === source.actorName &&
-        subscription.actorVersion === source.actorVersion &&
-        subscription.serviceName === command.serviceName &&
-        subscription.serviceVersion === command.serviceVersion,
-    );
-    const publication =
-      registered.aggregates[source.aggregateName]?.actorVersions[
-        source.actorName
-      ]?.[source.actorVersion]?.publication;
-    if (
-      !declared ||
-      !publication ||
-      !Object.hasOwn(publication.exposedModels, source.modelName) ||
-      command.commandName !== selectionCommandName(source.modelName)
-    ) {
-      return yield* makeZerospinError('service-command-producer-mismatch');
-    }
-  }
   return { delivery: { source: address, position, command }, registered };
 });

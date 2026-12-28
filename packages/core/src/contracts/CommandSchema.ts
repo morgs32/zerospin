@@ -7,6 +7,7 @@ import * as Tuple from 'effect/Tuple';
 
 import { ActorAccessSchema } from '../actor/ActorAccessSchema.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
+import { selectionPosition } from '../models/selectionInput.ts';
 
 import { CommandOutcomeSchema } from './CommandOutcomeSchema.ts';
 import type {
@@ -96,6 +97,11 @@ const RecordedDestinationSchema = Schema.Struct({
   source: Schema.NonEmptyString,
   ...operationPosition,
 });
+const SelectionCommandSchema = Schema.Struct({
+  ...systemActor,
+  origin: Schema.Literal('selection'),
+  sourceIndex: selectionPosition,
+});
 export const AgentCommandSchema = Schema.Struct({
   ...commandFields,
   kind: Schema.Literal('agent'),
@@ -132,6 +138,7 @@ export const CommandSchema = Schema.Union([
   DirectActorCommandSchema,
   TrustedCommandSchema,
   RecordedDestinationSchema,
+  SelectionCommandSchema,
   AgentCommandSchema,
   CommandContinuationSchema,
   ExternalContinuationSchema,

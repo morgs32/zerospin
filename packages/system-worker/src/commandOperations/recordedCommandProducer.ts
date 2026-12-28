@@ -1,4 +1,3 @@
-import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
@@ -27,29 +26,6 @@ const AggregateProducerSchema = Schema.Struct({
   aggregateName: Schema.NonEmptyString,
   aggregateId: Schema.NonEmptyString,
 });
-const SelectionProducerSchema = Schema.Struct({
-  ...AggregateProducerSchema.fields,
-  aggregateVersion: VersionSchema,
-  actorName: Schema.NonEmptyString,
-  actorVersion: VersionSchema,
-  modelName: Schema.NonEmptyString,
-});
-
-// Each projection advances independently of authored operations at the same index.
-export const selectionProducer = {
-  schema: SelectionProducerSchema,
-  address: (source: typeof SelectionProducerSchema.Type) =>
-    JSON.stringify([
-      source.systemId,
-      source.aggregateName,
-      source.aggregateId,
-      source.aggregateVersion,
-      source.actorName,
-      source.actorVersion,
-      source.modelName,
-    ]),
-};
-
 const ServiceProducerSchema = Schema.Struct({
   systemId: Schema.NonEmptyString,
   serviceName: Schema.NonEmptyString,

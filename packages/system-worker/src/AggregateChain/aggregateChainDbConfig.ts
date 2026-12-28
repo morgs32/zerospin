@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema';
 
 import { agentNodeProducerDbConfig } from '../agentNodeProducer/agentNodeProducerDbConfig.js';
 import { recordedCommandProducerDbConfig } from '../commandOperations/recordedCommandProducer.js';
+import { selectionAssignmentDbConfig } from '../commandOperations/selectionAssignments.js';
 import { commandProvenanceShape } from '../commandProvenance.js';
 
 export const aggregateChainDbConfig = makeDbConfig({
@@ -72,6 +73,7 @@ export const aggregateChainDbConfig = makeDbConfig({
       ],
     }),
     ...recordedCommandProducerDbConfig.tables,
+    ...selectionAssignmentDbConfig.tables,
     commandOperationOutbox: makeTable({
       name: 'commandOperationOutbox',
       shape: {

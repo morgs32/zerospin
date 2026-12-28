@@ -1,10 +1,15 @@
 import { describe, expect, it } from '@effect/vitest';
+import { CommandSchema } from '@zerospin/core/contracts/CommandSchema';
+import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import { makeSqliteDrizzle } from '@zerospin/core/drizzle/make/makeSqliteDrizzle';
 import { provisionDb } from '@zerospin/core/drizzle/provisionDb/provisionDb';
 import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
-import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
+import {
+  selectionCommandPayload,
+  type ISelectionInput,
+} from '@zerospin/core/models/selectionInput';
 import { makeSystemSpec } from '@zerospin/sdk/server';
-import { Deferred, Effect, Exit, Fiber } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Schema } from 'effect';
 import { identity } from 'effect/Function';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise production Chain admission and retained command reads. */
@@ -225,6 +230,19 @@ describe.each([
           { id: zero.id, origin: 'selection', sourceIndex: 0 },
           { id: next.id, origin: 'selection', sourceIndex: 40 },
         ]);
+        expect(
+          yield* Schema.decodeUnknownEffect(
+            makeCommandPayloadCodec(selectionCommandPayload),
+          )(before[0]?.payload),
+        ).toEqual({ binding, input: { ...initial, sourceIndex: 0 } });
+        expect(
+          Schema.is(CommandSchema)({
+            ...before[0],
+            origin: 'recorded',
+            source: 'ordinary',
+            operationIndex: 0,
+          }),
+        ).toBe(false);
         for (const { input, offered, code } of [
           {
             input: initial,
@@ -234,6 +252,19 @@ describe.each([
           {
             input: delta,
             offered: { ...binding, namespace: 'other' },
+            code: 'selection-binding-mismatch',
+          },
+          {
+            input: {
+              ...delta,
+              sourceIndex: 42,
+              previousSourceIndex: 40,
+              changes: {
+                upserted: [],
+                deleted: [{ modelName: 'private', id: 'one' }],
+              },
+            },
+            offered: binding,
             code: 'selection-binding-mismatch',
           },
           {

@@ -1,10 +1,7 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
-import {
-  selectionCommandName,
-  selectionPayload,
-} from '@zerospin/core/models/importAggregateSelection';
+import { selectionPayload } from '@zerospin/core/models/importAggregateSelection';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
@@ -26,12 +23,12 @@ import {
   completeAggregateBranch,
   publicationDbConfig,
 } from '../../../packages/system-worker/src/AggregateVersionRepo/selectionPublications.ts';
-import { selectionProducer } from '../../../packages/system-worker/src/commandOperations/recordedCommandProducer.ts';
+import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
 import {
   importBranchPage,
   readBranchImport,
 } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
-import { prepareRecordedServiceDelivery } from '../../../packages/system-worker/src/ServiceChain/prepareRecordedServiceDelivery.ts';
+import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
@@ -87,38 +84,48 @@ describe('Invitation publication during replay', () => {
         });
         const db = yield* openHarnessDb(serviceChainDbConfig);
         const systemId = 'chatroom';
-        const modelName = 'teamInvitation';
+        const source = {
+          systemId,
+          aggregateName: 'team',
+          aggregateVersion: 2,
+          aggregateId: 'red',
+        };
         const error = yield* Effect.flip(
-          prepareRecordedServiceDelivery({
-            chain: { db, key: { systemId }, activate: () => Promise.resolve() },
-            producer: selectionProducer,
-            input: {
-              source: {
-                systemId,
-                aggregateName: 'team',
-                aggregateVersion: 2,
-                aggregateId: 'red',
+          admitAggregateSelection({
+            db,
+            key: { systemId, serviceName: 'users' },
+            registered: spec,
+            commitWithRecovery: identity,
+            delivery: {
+              source,
+              binding: {
+                ...source,
                 actorName: 'invitationDirectory',
                 actorVersion: 1,
-                modelName,
-              },
-              position: { sourceIndex: 1, operationIndex: 0 },
-              command: {
+                namespace: 'teamInvitations',
                 serviceName: 'users',
                 serviceVersion: 2,
-                commandName: selectionCommandName(modelName),
-                contractVersion: 1,
-                payload: '{}',
+              },
+              input: {
+                _tag: 'Initial',
+                sourceIndex: 0,
+                changes: { upserted: [], deleted: [] },
               },
             },
-            validateFresh: () => Effect.succeed(spec),
-          }),
+          }).pipe(
+            Effect.provideService(ServiceVersionChains, {
+              getRepo: () => Effect.die('Unexpected history read'),
+            }),
+          ),
         );
-        expect(error.code).toBe('service-command-producer-mismatch');
+        expect(error.code).toBe('selection-binding-mismatch');
+        expect(
+          db.select().from(serviceChainDbConfig.schema.commands).all(),
+        ).toEqual([]);
         expect(
           db
             .select()
-            .from(serviceChainDbConfig.schema.recordedCommandCheckpoints)
+            .from(serviceChainDbConfig.schema.selectionAssignments)
             .all(),
         ).toEqual([]);
       }),
