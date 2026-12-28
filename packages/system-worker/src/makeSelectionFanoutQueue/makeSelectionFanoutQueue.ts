@@ -68,7 +68,7 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   }
   const { acknowledgedIndex, selectionId } = subscription;
   if (acknowledgedIndex !== null) {
-    if (acknowledgedIndex === selection.tip) return acknowledgedIndex;
+    if (acknowledgedIndex === selection.tip) return { acknowledgedIndex };
     const row = tx
       .select()
       .from(pendingChanges)
@@ -224,7 +224,7 @@ export function makeSelectionFanoutQueue(props: {
       subscriberId,
       release: getRelease(),
     });
-    if (typeof delivery === 'number') return delivery;
+    if ('acknowledgedIndex' in delivery) return delivery.acknowledgedIndex;
     const assignment = yield* Schema.decodeUnknownEffect(AssignmentSchema)(
       yield* admit(delivery),
       { onExcessProperty: 'error' },
