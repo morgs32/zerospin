@@ -66,25 +66,24 @@ const provision = makeProvisionedInMemorySqljsDb({
   dbConfig: actorChainDbConfig,
 });
 const activate = async () => {};
-const local = Effect.map(
-  provision,
-  db =>
-    new AggregateActorChain({
-      db,
-      key,
-      activate,
-      commitWithRecovery: effect => effect,
-      getVersionArchive: unexpectedArchive,
-      getCommandArchive: unexpectedArchive,
-    }),
-);
+const local = Effect.map(provision, db => ({
+  db,
+  chain: new AggregateActorChain({
+    db,
+    key,
+    activate,
+    commitWithRecovery: effect => effect,
+    getVersionArchive: unexpectedArchive,
+    getCommandArchive: unexpectedArchive,
+  }),
+}));
 const bob = { ...v1, identity: { id: 'bob' } };
 const range = { sourceKey: v1, afterIndex: 3, throughIndex: 4, limit: 2 };
 
 describe('AggregateActorChain', () => {
   it.effect('isolates checkpoints across releases and identities', () =>
     Effect.gen(function* () {
-      const chain = yield* local;
+      const { chain } = yield* local;
       yield* chain.initializeCheckpoint({ sourceKey: v1, checkpoint });
       yield* chain.initializeCheckpoint({
         sourceKey: v2,
@@ -126,15 +125,7 @@ describe('AggregateActorChain', () => {
     'rolls back rows and resolutions when the release head fails, then retains both streams',
     () =>
       Effect.gen(function* () {
-        const db = yield* provision;
-        const chain = new AggregateActorChain({
-          db,
-          key,
-          activate,
-          commitWithRecovery: effect => effect,
-          getCommandArchive: unexpectedArchive,
-          getVersionArchive: unexpectedArchive,
-        });
+        const { db, chain } = yield* local;
         yield* chain.initializeCheckpoint({ sourceKey: v1, checkpoint });
         const delivery = { sourceKey: v1, commands: [fourth] };
         db.run(
@@ -196,7 +187,7 @@ describe('AggregateActorChain', () => {
   for (const { name, commands, code } of contradictions) {
     it.effect('rejects ' + name + ' without advancing the release head', () =>
       Effect.gen(function* () {
-        const chain = yield* local;
+        const { chain } = yield* local;
         yield* chain.initializeCheckpoint({ sourceKey: v1, checkpoint });
         const result = yield* Effect.exit(
           chain.appendExposedCommands({ sourceKey: v1, commands }),

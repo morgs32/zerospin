@@ -65,6 +65,62 @@ describe('Original Session resolution ownership', () => {
           claims: { identity, aggregateId: 'red' },
           failure: null,
         });
+        const failure = {
+          _tag: 'ZerospinError',
+          code: 'denied',
+          message: 'declined',
+          status: null,
+          extra: null,
+        } as const;
+        const outcome = {
+          result: { _tag: 'Failure', failure },
+          finalizedAt: new Date(2),
+        } as const;
+        expect(
+          serviceCommandResolution({
+            key: service,
+            command: { ...mail, outcome },
+          }),
+        ).toEqual({ ...recipient, claims: { identity }, failure });
+        expect(
+          aggregateCommandResolution({
+            key: aggregate,
+            command: { ...team, outcome },
+          }),
+        ).toEqual({
+          ...recipient,
+          claims: { identity, aggregateId: 'red' },
+          failure,
+        });
+        expect(
+          serviceCommandResolution({
+            key: { ...service, serviceName: 'calendar' },
+            command: mail,
+          }),
+        ).toBeNull();
+        expect(
+          aggregateCommandResolution({
+            key: { ...aggregate, aggregateName: 'office' },
+            command: team,
+          }),
+        ).toBeNull();
+        const agent = {
+          kind: 'agent',
+          agentName: 'notify',
+          agentVersion: 1,
+        } as const;
+        expect(
+          serviceCommandResolution({
+            key: service,
+            command: { ...mail, ...agent },
+          }),
+        ).toBeNull();
+        expect(
+          aggregateCommandResolution({
+            key: aggregate,
+            command: { ...team, ...agent },
+          }),
+        ).toBeNull();
         const direct = {
           origin: 'direct',
           claims: { identity, claims: {} },
