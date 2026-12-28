@@ -64,15 +64,13 @@ their recorded model operations. External observations become model data only
 through a recorded command continuation; running a provider request is not a
 model write.
 
-For a Service index of Aggregate rows, declare an Aggregate Actor with
-`publishTo: { service, version, exposedModels }`. Pin the Aggregate release, Actor
-and limited model with `sdk.importAggregateSelection` in the Service's `imports`.
-Only the publishing release computes this selection. Its first evaluation,
-including replay of another release's commands, records selection changes.
-Enrollment publishes one snapshot at the branch or rebuild checkpoint.
-Reconstructing saved evaluations publishes nothing. The Service materializes
-the frozen changes through its own admitted history. Keep business decisions
-such as accepting an invitation in explicit contracts.
+Declare a read-only Actor with `publication: { exposedModels }`. Each consuming
+release pins the source release and Actor. Import all exposed models in one
+namespace with `sdk.importAggregateSelection` on a Service or
+`sdk.importServiceSelection` on an Aggregate. The framework binds the subscribing
+Aggregate ID for Service selections. Keep imports read-only. The consuming
+release executes or replays admitted inputs from its own Chain. Keep business
+decisions such as accepting an invitation in explicit contracts.
 
 For cross-owner actions, an ordinary program or recorded continuation may record
 `makeCommandOperation({ destination: { service: ownerDefinition, version }, contract })`

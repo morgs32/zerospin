@@ -66,16 +66,14 @@ export const invitationDirectoryV1 = server.makeActor({
   definition: server.defineAggregateActor({ name: 'invitationDirectory' }),
   version: 1,
   db,
-  publishTo: {
-    service: users,
-    version: 1,
+  publication: {
     exposedModels: { teamInvitation: publishedInvitationV1 },
   },
   selections: { teamInvitation: db.findMany(teamInvitationV1) },
 });
 ```
 
-Users pins the source and imports the same limited declaration. This module uses the shared SDK so the browser can query the imported model.
+Users pins the source and imports the same limited declaration. Another Service can subscribe independently by importing the same selection. Each consumer groups all models exposed by the Actor under one namespace. This module uses the shared SDK so the browser can query the imported model.
 
 ```ts title="src/zerospin/models/teamInvitations.ts"
 export const teamInvitations = sdk.importAggregateSelection({
@@ -83,6 +81,7 @@ export const teamInvitations = sdk.importAggregateSelection({
   aggregateVersion: 2,
   actorName: 'invitationDirectory',
   actorVersion: 1,
+  namespace: 'teamInvitations',
   model: publishedInvitationV1,
 });
 ```
@@ -95,7 +94,7 @@ The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-
 
 Publication is asynchronous, so an invitation can remain visible briefly after revocation. `Users.respondToInvitation` takes the original Team and invitation IDs and obtains fresh verification for email recipients. `Team.applyInvitationAction` checks the recipient, current status and expiry before granting access. `Users.finishInvitationAction` records the Team’s decision for that attempt, including refusals that leave the invitation unchanged.
 
-See the [SDK reference](/reference/sdk#aggregate-selection-imports) for declaration rules and [try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example.
+See the [SDK reference](/reference/sdk#actor-selection-imports) for declaration rules and [try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example.
 
 ## Keep commands inside their owner
 

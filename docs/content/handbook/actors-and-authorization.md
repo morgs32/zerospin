@@ -22,7 +22,7 @@ Using `chatIdentity.userId` for the contract’s `senderUserId` binds that paylo
 
 Keep canonical models in `db`. Omit `session` for a direct-only Actor. For a browser Session, choose public models in `session.exposedModels`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
-An Aggregate Actor can [publish selected rows to a Service](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service) with `publishTo`. That Actor has no user identity, Session or command grants. Its selections choose rows for the receiving Service, and `publishTo.exposedModels` limits the fields. A separate authenticated Service Actor decides which rows and fields a signed-in user can see.
+A publishing Actor uses `publication.exposedModels` to limit the fields subscribers can read. It has no user credentials, Session or command grants. When a Service [imports an Aggregate selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service), its authenticated Actors decide which imported fields and rows a signed-in user can see. In the other direction, a Service Actor can select rows by the subscribing Aggregate’s verified ID. For example, `Users.memberProfiles` can limit each Organization to its own profiles.
 
 ## Authenticate credentials on the server
 
