@@ -319,8 +319,20 @@ function followHistory(props: {
       render();
     }
   }
+  // A failed registration may have reached the Worker. Release it before
+  // retrying the bounded head read, even when the acknowledgement was lost.
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  function retryHead() {
+    if (!active || !connection.subscribeHistory || retry !== undefined) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      refresh();
+    }, 1000);
+  }
   function subscribe() {
     if (!active || stopStream || !connection.subscribeHistory) return;
+    clearTimeout(retry);
+    retry = undefined;
     stopStream = connection.subscribeHistory(
       finals[0]?.actorCommandIndex ?? 0,
       limit,
@@ -329,6 +341,10 @@ function followHistory(props: {
         flush();
       },
       cause => {
+        if (!active) return;
+        stopStream?.();
+        stopStream = undefined;
+        retryHead();
         error =
           cause instanceof Error
             ? cause
@@ -367,8 +383,8 @@ function followHistory(props: {
       const page = await connection.readHistoryPage(request, false);
       if (active && page) {
         await install(page, older, false);
+        if (!older) subscribe();
       }
-      subscribe();
       while (active && requestedBefore === undefined) {
         if (!(await reconcile())) break;
       }
@@ -391,7 +407,7 @@ function followHistory(props: {
         publish(empty);
         return;
       }
-      subscribe();
+      if (!older && !stopStream) retryHead();
       error =
         cause instanceof Error
           ? cause
@@ -427,6 +443,7 @@ function followHistory(props: {
   function dispose() {
     if (!active) return;
     active = false;
+    clearTimeout(retry);
     local.clear();
     finals = [];
     stopStream?.();

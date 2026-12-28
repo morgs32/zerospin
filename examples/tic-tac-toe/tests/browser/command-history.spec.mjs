@@ -193,3 +193,45 @@ for (const [family, open] of [
     }
   }, 45000);
 }
+
+for (const fault of ['page', 'subscription']) {
+  test(`an interrupted ${fault} retries from a bounded history head`, async () => {
+    await using view = await openHostPage();
+    const observed = await view.evaluate(`(async () => {
+      const cursors = [];
+      const limits = [];
+      const registered = Promise.withResolvers();
+      const attachment = {
+        async readHistorySubmissions(){ return [] },
+        async readHistoryPage({limit}, cached){
+          if(cached) return null;
+          limits.push(limit);
+          if('${fault}' === 'page' && limits.length === 1) throw new Error('lost page');
+          return { commands: [{id:'cmd_head',actorCommandIndex:500,sessionId:null,sessionIndex:null}],hasOlder:true };
+        },
+        async subscribeHistory({through}){
+          cursors.push(through);
+          if('${fault}' === 'subscription' && cursors.length === 1) throw new Error('lost registration');
+          registered.resolve();
+        },
+        async unsubscribeHistory(){}
+      };
+      const initialized = { db: {$client: {subscribeToTableChanges: () => () => {}}},sessionId:'reader' };
+      const reader = driver.makeCommandHistory({
+        store: {getState:()=>({status:'ready', initialized}),subscribe:()=>()=>{}},
+        connection:()=>driver.connectedHistory(()=>attachment),
+        staged:()=>[]
+      }).open({limit:1});
+      const stop = reader.subscribe(()=>{});
+      try {
+        await registered.promise;
+        return {cursors,limits,failed:!!reader.getSnapshot().error};
+      } finally {stop()}
+    })()`);
+    expect(observed).toEqual({
+      cursors: fault === 'page' ? [500] : [500, 500],
+      limits: [1, 1],
+      failed: false,
+    });
+  }, 15000);
+}
