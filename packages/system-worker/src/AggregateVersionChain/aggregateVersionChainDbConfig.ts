@@ -34,13 +34,13 @@ export const aggregateVersionChainDbConfig = makeDbConfig({
       name: 'actorVersionChainFanoutSubscribers',
       shape: {
         actorName: primitives.text(),
-        projectionKey: primitives.text(),
+        identityKey: primitives.text(),
         acknowledgedAggregateIndex: primitives.integer(),
       },
       indexes: [
         {
           name: 'actor_version_chain_fanout_subscriber_identity',
-          columns: ['actorName', 'projectionKey'],
+          columns: ['actorName', 'identityKey'],
           unique: true,
         },
       ],

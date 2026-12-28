@@ -84,13 +84,13 @@ function classifyActorInstallError(error: unknown): IAnyError {
 }
 
 /** Recovery owns one page per alarm. Only the local transaction publishes that page's cursor. */
-export function makeActorEnrollment<R>(props: {
+export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
   db: IDb;
   indexColumn: AnySQLiteColumn<{ data: number }>;
   recoveryRegistry: IRecoveryRegistry<R>;
   storage: Pick<DurableObjectStorage, 'sync'>;
   models: Effect.Effect<IAnyModels, IEnrollmentError, R>;
-  actor: IEnrollingActor;
+  actor: KEY;
   ownerRepo: Effect.Effect<
     {
       readPage(
@@ -102,11 +102,15 @@ export function makeActorEnrollment<R>(props: {
   >;
   actorChain: Effect.Effect<
     {
-      initializeCheckpoint(
-        checkpoint: IResourceBranchCheckpoint,
-      ): IEnrollmentRpc<void>;
-      notifyReady(): IEnrollmentRpc<void>;
-      notifyInitializationFailed(props: { code: string }): IEnrollmentRpc<void>;
+      initializeCheckpoint(input: {
+        sourceKey: KEY;
+        checkpoint: IResourceBranchCheckpoint;
+      }): IEnrollmentRpc<void>;
+      notifyReady(input: { sourceKey: KEY }): IEnrollmentRpc<void>;
+      notifyInitializationFailed(props: {
+        sourceKey: KEY;
+        code: string;
+      }): IEnrollmentRpc<void>;
     },
     IEnrollmentError,
     R
@@ -222,16 +226,16 @@ export function makeActorEnrollment<R>(props: {
 
     // 2 — Use the same inclusive position even if more commands have since arrived.
     const history = yield* props.actorChain;
-    yield* Effect.promise(() => history.initializeCheckpoint(checkpoint)).pipe(
-      Effect.flatMap(readRpcEnvelope),
-    );
+    yield* Effect.promise(() =>
+      history.initializeCheckpoint({ sourceKey: props.actor, checkpoint }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
     const source = yield* props.versionChain;
-    const { actorName, actorVersion, projection } = props.actor;
+    const { actorName, actorVersion, identity } = props.actor;
     yield* Effect.promise(() =>
       source.enrollActorFromImportedCheckpoint({
         actorName,
         actorVersion,
-        projection,
+        identity,
         checkpoint,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
@@ -258,8 +262,11 @@ export function makeActorEnrollment<R>(props: {
       const history = yield* props.actorChain;
       yield* Effect.promise(() =>
         status.status === 'failed'
-          ? history.notifyInitializationFailed({ code: status.code })
-          : history.notifyReady(),
+          ? history.notifyInitializationFailed({
+              sourceKey: props.actor,
+              code: status.code,
+            })
+          : history.notifyReady({ sourceKey: props.actor }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
       db.update(actorEnrollment).set({ notified: true }).run();
     }),

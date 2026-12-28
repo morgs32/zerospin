@@ -7,11 +7,11 @@ import { env } from 'cloudflare:workers';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
-import { getLocalServiceActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import { matchesProjection } from '../projection/actorProjection.js';
 import { validateServiceSessionLock } from '../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
-import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
+import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
+import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 
 import { readServiceResources } from './readServiceResources.js';
@@ -36,11 +36,11 @@ export const captureServiceSnapshot = Effect.fn(
   'ServiceProjection.captureSnapshot',
 )(function* (props: {
   db: IDb;
-  key: IServiceProjectionKey;
+  key: IServiceActorVersionKey;
   request: IServiceSnapshotRequest;
   publishThrough: (serviceIndex: number) => Effect.Effect<void, unknown>;
 }) {
-  // 1 — Check the exact Session lock independently of the shared projection.
+  // 1 — Check the exact Session lock independently of the Repo identity.
   const { key, db, request, publishThrough } = props;
   if (
     request.serviceSessionLock.actorName !== key.actorName ||
@@ -55,7 +55,7 @@ export const captureServiceSnapshot = Effect.fn(
     sessionName: request.sessionName,
     serviceSessionLock: request.serviceSessionLock,
   });
-  if (!matchesProjection(key.projection, request.claims.identity)) {
+  if (!isEqual(key.identity, request.claims.identity)) {
     return yield* makeZerospinError('projection-state-identity-mismatch');
   }
   if (!admitted.actor.claimsSchema) {
@@ -90,7 +90,7 @@ export const captureServiceSnapshot = Effect.fn(
         tx,
         admitted.serviceRelease,
         admitted.actor,
-        key.projection,
+        key.identity,
       )).filter(resource =>
         Object.hasOwn(admitted.serviceSessionLock.models, resource.modelName),
       );
@@ -107,31 +107,30 @@ export const captureServiceSnapshot = Effect.fn(
       }),
     ),
   );
-  const history = yield* getLocalServiceActorVersionChain({ key });
+  const history = yield* getServiceActorChain({ key });
   const published = yield* Effect.promise(() =>
-    history.getCheckpoint({ serviceIndex: captured.serviceIndex }),
+    history.getCheckpoint({ sourceKey: key, index: captured.serviceIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   if (
-    published.serviceIndex !== captured.serviceIndex ||
+    published.ownerIndex !== captured.serviceIndex ||
     published.dispositionChainHash !== captured.dispositionChainHash
   ) {
     return yield* makeZerospinError('projection-history-checkpoint-conflict');
   }
 
   // 4 — Only consecutive pushes for this Session and its full verified identity count.
-  const resolvedThrough = yield* Effect.promise(() =>
-    history.getResolvedThrough({
-      owner: {
-        actorName: key.actorName,
-        actorVersion: key.actorVersion,
-        nodeId: request.nodeId,
-        claims,
-        sessionName: request.sessionName,
-      },
-      afterOutcomeIndex: 0,
-      throughServiceIndex: captured.serviceIndex,
-    }),
-  ).pipe(Effect.flatMap(readRpcEnvelope));
+  const { nodeId } = request;
+  const resolvedThrough =
+    nodeId === null
+      ? 0
+      : yield* Effect.promise(() =>
+          history.getResolvedThrough({
+            sourceKey: key,
+            nodeId,
+            sessionName: request.sessionName,
+            throughIndex: captured.serviceIndex,
+          }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
   return {
     environment: env.ZEROSPIN_ENVIRONMENT,
     ...captured,

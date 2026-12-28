@@ -3,8 +3,8 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
-import type { IAggregateProjectionKey } from '../resolveAggregateProjectionView.js';
 
 import { applyEvaluatedCommandsTx } from './applyEvaluatedCommandsTx.js';
 
@@ -14,7 +14,7 @@ export const applyEvaluatedCommands = Effect.fn(
 )(function* (props: {
   rows: readonly IEvaluatedAggregateCommand[];
   db: IDb;
-  key: IAggregateProjectionKey;
+  key: IAggregateActorVersionKey;
 }) {
   const { key, db, rows } = props;
 

@@ -9,6 +9,7 @@ import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
+import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import { applyEvaluatedCommands } from '../aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommands.js';
 import { evaluatedCommandsFanoutSubscriber } from '../aggregateProjection/evaluatedCommandsFanoutSubscriber/evaluatedCommandsFanoutSubscriber.js';
 import { getSnapshot } from '../aggregateProjection/getSnapshot/getSnapshot.js';
@@ -24,17 +25,13 @@ import type { AggregateVersionChain } from '../AggregateVersionChain/AggregateVe
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import {
-  getLocalAggregateActorVersionChain,
-  getLocalAggregateVersionChain,
-} from '../ownerOperations/releaseRepoNamespaces.js';
+import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
-import { AggregateProjectionReposLive } from '../repoServices/AggregateProjectionReposLive.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
@@ -107,7 +104,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     }),
     actor: this.key,
     ownerRepo: getAggregateVersionRepo({ key: this.key }),
-    actorChain: getLocalAggregateActorVersionChain({ key: this.key }),
+    actorChain: getAggregateActorChain({ key: this.key }),
     versionChain: getLocalAggregateVersionChain({ key: this.key }),
   });
 
@@ -165,7 +162,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
               }),
             ),
           ),
-      }).pipe(Effect.provide(AggregateProjectionReposLive)),
+      }),
     );
     if (Exit.isSuccess(exit)) {
       return exit.value;
@@ -194,7 +191,6 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
                 this.#exposedCommandOutbox.drain(aggregateIndex),
             }),
           ),
-          Effect.provide(AggregateProjectionReposLive),
           effect => makeWorkerRpcEnvelope(effect),
         ),
       ),

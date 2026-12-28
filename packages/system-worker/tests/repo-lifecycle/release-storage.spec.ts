@@ -109,7 +109,14 @@ describe('Pinned release storage', () => {
     [
       account,
       'AGGREGATE_ACTOR_VERSION_REPO',
-      getAggregateActorVersionRepo({ key: viewer }),
+      getAggregateActorVersionRepo({
+        key: {
+          ...aggregate,
+          actorName: 'viewer',
+          actorVersion: actor.actorVersion,
+          identity: actor.projection,
+        },
+      }),
       `aavr_${viewerPath}`,
     ],
     [
@@ -147,7 +154,14 @@ describe('Pinned release storage', () => {
     [
       reservations,
       'SERVICE_ACTOR_VERSION_REPO',
-      getServiceActorVersionRepo({ key: operator }),
+      getServiceActorVersionRepo({
+        key: {
+          ...service,
+          actorName: 'operator',
+          actorVersion: actor.actorVersion,
+          identity: actor.projection,
+        },
+      }),
       `savr_${operatorPath}`,
     ],
     [

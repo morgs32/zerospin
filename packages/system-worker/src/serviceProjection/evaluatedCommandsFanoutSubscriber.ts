@@ -10,7 +10,7 @@ import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
 import { makeFanoutSubscriber } from '../makeFanoutSubscriber/makeFanoutSubscriber.js';
 import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IWorkerRpcEncoder } from '../runWorkerInvocation/runWorkerInvocation.js';
-import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
+import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 import type { ServiceVersionChain } from '../ServiceVersionChain/ServiceVersionChain.js';
 
@@ -21,7 +21,7 @@ const methodName = 'ServiceProjection.evaluatedCommandsFanoutSubscriber';
 /** Bind the source identity, actual durable cursor, and owner's receiving procedure. */
 export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
   db: IDb;
-  key: IServiceProjectionKey;
+  key: IServiceActorVersionKey;
   sourceKey: Parameters<typeof ServiceVersionChain.getRepo>[0]['key'];
   RpcTarget: typeof RpcTarget;
   managedRuntime: ManagedRuntime.ManagedRuntime<NoInfer<R>, unknown>;

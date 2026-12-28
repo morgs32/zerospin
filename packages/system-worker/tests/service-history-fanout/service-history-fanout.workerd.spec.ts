@@ -40,7 +40,7 @@ const actor = {
   ...release,
   actorName: 'operator',
   actorVersion: 1,
-  projection: {},
+  identity: { userId: 'one' },
 };
 const actorFor = (actorName: string) =>
   env.SERVICE_ACTOR_VERSION_REPO.getByName(
@@ -205,7 +205,7 @@ it('restricts the Instance router to the bound release', async () => {
 const enrollment = {
   actorName: 'operator',
   actorVersion: 1,
-  projection: {},
+  identity: { userId: 'one' },
   checkpoint: { caughtUpThrough: 246, dispositionChainHash: 'a'.repeat(64) },
 };
 it.each([
@@ -223,11 +223,11 @@ it.each([
   });
   expect(await cursors()).toEqual([]);
 });
-it('refuses private-only fields in both subscription paths without writing a cursor', async () => {
-  const projection = { employee: 'extra' };
+it('refuses undeclared identity fields in both subscription paths without writing a cursor', async () => {
+  const identity = { employee: 'extra' };
   const imported = await history.enrollActorFromImportedCheckpoint({
     ...enrollment,
-    projection,
+    identity,
   });
   expect(imported.result).toMatchObject({
     _tag: 'Failure',
@@ -236,7 +236,7 @@ it('refuses private-only fields in both subscription paths without writing a cur
   using fanout = await history.actorVersionRepoFanout;
   const subscribed = await fanout.subscribe({
     ...actor,
-    projection,
+    identity,
     currentIndex: 0,
   });
   expect(subscribed.result).toMatchObject({
@@ -273,7 +273,9 @@ it('enrolls an imported actor ahead of publication without advancing the publish
     const { actorVersionRepoFanoutSubscribers, historyHead } = instance.schema;
     expect(
       instance.db.select().from(actorVersionRepoFanoutSubscribers).all(),
-    ).toMatchObject([{ projectionKey: '{}', acknowledgedServiceIndex: 246 }]);
+    ).toMatchObject([
+      { identityKey: '{"userId":"one"}', acknowledgedServiceIndex: 246 },
+    ]);
     const head = instance.db.select().from(historyHead).get();
     expect(head?.serviceIndex).toBe(0);
   });
@@ -362,8 +364,16 @@ it('retains history while subscribers acknowledge independently and a committed 
     healthyReply.resolve();
   }
   const held = [
-    { actorName: 'auditor', projectionKey: '{}', acknowledgedServiceIndex: 1 },
-    { actorName: 'operator', projectionKey: '{}', acknowledgedServiceIndex: 0 },
+    {
+      actorName: 'auditor',
+      identityKey: '{"userId":"one"}',
+      acknowledgedServiceIndex: 1,
+    },
+    {
+      actorName: 'operator',
+      identityKey: '{"userId":"one"}',
+      acknowledgedServiceIndex: 0,
+    },
   ];
   await expect.poll(cursors).toEqual(held);
   expect(await projection(slow)).toMatchObject({
@@ -664,7 +674,7 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
     (
       await history.enrollActorFromImportedCheckpoint({
         actorName: 'auditor',
-        projection: {},
+        identity: { userId: 'one' },
         actorVersion: 1,
         checkpoint,
       })

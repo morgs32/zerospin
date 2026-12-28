@@ -1,4 +1,3 @@
-import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
@@ -37,9 +36,8 @@ import {
   getLocalServiceVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
-  decodeProjection,
-  encodeProjection,
-  ProjectionValues,
+  decodeSubscriberIdentity,
+  encodeSubscriberIdentity,
 } from '../projection/actorProjection.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
 import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
@@ -47,7 +45,10 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
+import {
+  ServiceActorVersionKeySchema,
+  type IServiceActorVersionKey,
+} from '../ServiceActorVersionArchive/serviceActorArchive.js';
 import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {
@@ -129,7 +130,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
 
   readonly #actorVersionRepoFanout: IFanoutQueue<
     'actorVersionRepoFanout',
-    IServiceProjectionKey,
+    IServiceActorVersionKey,
     IEvaluatedServiceCommand,
     IServiceHistoryError
   > = makeFanoutQueue({
@@ -146,12 +147,11 @@ export class ServiceVersionChain extends makeMigratableDORepo(
     subscriberTable: this.schema.actorVersionRepoFanoutSubscribers,
     subscriberIdentityColumns: {
       actorName: this.schema.actorVersionRepoFanoutSubscribers.actorName,
-      projectionKey:
-        this.schema.actorVersionRepoFanoutSubscribers.projectionKey,
+      identityKey: this.schema.actorVersionRepoFanoutSubscribers.identityKey,
     },
     subscriberIndexColumn:
       this.schema.actorVersionRepoFanoutSubscribers.acknowledgedServiceIndex,
-    subscriberIdentityFromKey: ({ actorName, actorVersion, projection }) =>
+    subscriberIdentityFromKey: ({ actorName, actorVersion, identity }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
         if (actor.version !== actorVersion) {
@@ -160,33 +160,26 @@ export class ServiceVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.serviceName}@${this.key.serviceVersion}`,
           });
         }
-        const projectionKey = yield* encodeProjection({
+        const identityKey = yield* encodeSubscriberIdentity({
           actor,
-          projection,
+          identity,
         }).pipe(
           Effect.mapError(() => makeZerospinError('repo-key-encode-failed')),
         );
-        return { actorName, projectionKey };
+        return { actorName, identityKey };
       }),
-    subscriberKeyFromIdentity: ({ actorName, projectionKey }) =>
+    subscriberKeyFromIdentity: ({ actorName, identityKey }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
-        const projection = yield* decodeProjection(projectionKey);
+        const identity = yield* decodeSubscriberIdentity(identityKey);
         return {
           ...this.key,
           actorName,
           actorVersion: actor.version,
-          projection,
+          identity,
         };
       }),
-    subscriberKeySchema: Schema.Struct({
-      systemId: Schema.String,
-      serviceName: Schema.String,
-      serviceVersion: VersionSchema,
-      actorName: Schema.String,
-      actorVersion: VersionSchema,
-      projection: ProjectionValues,
-    }),
+    subscriberKeySchema: Schema.toType(ServiceActorVersionKeySchema),
     readTip: () => readTip(this.db),
     readPage: page => this.#readPage(page),
     openReceiver: (key, source) =>
@@ -207,14 +200,10 @@ export class ServiceVersionChain extends makeMigratableDORepo(
         enrollment: props,
         resolveActor: actorName => this.#resolveFanoutActor(actorName),
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
-        insertSubscriber: (
-          actorName,
-          projectionKey,
-          acknowledgedServiceIndex,
-        ) =>
+        insertSubscriber: (actorName, identityKey, acknowledgedServiceIndex) =>
           this.db
             .insert(this.schema.actorVersionRepoFanoutSubscribers)
-            .values({ actorName, projectionKey, acknowledgedServiceIndex })
+            .values({ actorName, identityKey, acknowledgedServiceIndex })
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -223,7 +212,7 @@ export class ServiceVersionChain extends makeMigratableDORepo(
 
   get actorVersionRepoFanout(): IFanoutQueue<
     'actorVersionRepoFanout',
-    IServiceProjectionKey,
+    IServiceActorVersionKey,
     IEvaluatedServiceCommand,
     IServiceHistoryError
   > {

@@ -446,7 +446,7 @@ describe('Repo names and integer revisions', () => {
         const key = {
           ...version,
           ...actor,
-          projection: { userId },
+          identity: { userId },
           aggregateId,
         };
         const name = yield* aggregateActors.makeName(key);
@@ -457,7 +457,7 @@ describe('Repo names and integer revisions', () => {
       }),
   );
   it.effect(
-    'canonicalizes composite Service projections and keeps unfiltered views distinct',
+    'canonicalizes composite Service identities independently of selection bindings',
     () =>
       Effect.gen(function* () {
         const key = { ...service, serviceVersion: 3, ...actor };
@@ -465,20 +465,20 @@ describe('Repo names and integer revisions', () => {
         const department = 'team:1';
         const name = yield* serviceActors.makeName({
           ...key,
-          projection: { organization, department },
+          identity: { organization, department },
         });
         expect(
           yield* serviceActors.makeName({
             ...key,
-            projection: { department, organization },
+            identity: { department, organization },
           }),
         ).toBe(name);
         expect(yield* serviceActors.parseName(name)).toEqual({
           ...key,
-          projection: { department, organization },
+          identity: { department, organization },
         });
         expect(
-          yield* serviceActors.makeName({ ...key, projection: {} }),
+          yield* serviceActors.makeName({ ...key, identity: {} }),
         ).not.toBe(name);
       }),
   );
@@ -488,7 +488,7 @@ describe('Repo names and integer revisions', () => {
         ...service,
         serviceVersion: 3,
         ...actor,
-        projection: { userId },
+        identity: { userId },
       };
       const name = yield* serviceActors.makeName(key);
       expect(name).toMatch(/^savr_sys_one\/promotion\/3\/reader\/2\//);

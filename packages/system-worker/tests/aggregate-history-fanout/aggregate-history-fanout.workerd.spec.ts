@@ -124,13 +124,22 @@ function viewer(aggregateId: string) {
     projection: {},
     identityBindings: {},
   };
-  const key = { ...versionKey(aggregateId), ...actor, projection: {} };
+  const key = {
+    ...versionKey(aggregateId),
+    ...actor,
+    identity: claims.identity,
+  };
   const repoName = Effect.runSync(
     aggregateActorVersionRepoNameUtils.makeName(key),
   );
   const repo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(repoName);
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(aggregateActorVersionChainNameUtils.makeName(key)),
+    Effect.runSync(
+      aggregateActorVersionChainNameUtils.makeName({
+        ...key,
+        projection: claims.projection,
+      }),
+    ),
   );
   const browserHistory: Pick<AggregateActorVersionChain, 'getBrowserCommands'> =
     history;
@@ -1097,7 +1106,7 @@ function actorCursors({ db, schema }: AggregateVersionChain) {
   return db
     .select()
     .from(table)
-    .orderBy(table.actorName, table.projectionKey)
+    .orderBy(table.actorName, table.identityKey)
     .all();
 }
 
@@ -1111,7 +1120,7 @@ it.each([
   ...otherOwners.map(
     change => [change, 'fanout-subscriber-owner-mismatch'] as const,
   ),
-  [{ projection: { organization: 'extra' } }, 'repo-key-encode-failed'],
+  [{ identity: { organization: 'extra' } }, 'repo-key-encode-failed'],
   [{ actorName: 'unknown' }, 'actor-version-unsupported'],
   [{ actorName: 'system' }, 'actor-version-unsupported'],
   [{ actorVersion: 2 }, 'actor-version-unsupported'],
@@ -1147,7 +1156,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   }));
   const importedActor = {
     actorName: 'viewer',
-    projection: {},
+    identity: { userId: 'one' },
     actorVersion: 1,
     checkpoint: {
       caughtUpThrough: 1,
@@ -1169,7 +1178,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
       expect(actorCursors(instance)).toEqual([
         {
           actorName: 'viewer',
-          projectionKey: '{}',
+          identityKey: '{"userId":"one"}',
           acknowledgedAggregateIndex: 1,
         },
       ]);
@@ -1184,7 +1193,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
         const { result } = await instance.actorVersionChainFanout.subscribe({
           ...owner,
           actorName,
-          projection: {},
+          identity: { userId: 'one' },
           actorVersion: 1,
           currentIndex,
         });
@@ -1197,10 +1206,14 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   expect(enrolled).toEqual([
     {
       actorName: 'auditor',
-      projectionKey: '{}',
+      identityKey: '{"userId":"one"}',
       acknowledgedAggregateIndex: 0,
     },
-    { actorName: 'viewer', projectionKey: '{}', acknowledgedAggregateIndex: 2 },
+    {
+      actorName: 'viewer',
+      identityKey: '{"userId":"one"}',
+      acknowledgedAggregateIndex: 2,
+    },
   ]);
 
   await evictDurableObject(history);
@@ -1215,7 +1228,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
       const { result } = await instance.actorVersionChainFanout.subscribe({
         ...owner,
         actorName: 'auditor',
-        projection: {},
+        identity: { userId: 'one' },
         actorVersion: 1,
         currentIndex: 3,
       });
@@ -1228,10 +1241,14 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
   expect(reconstructed.after).toEqual([
     {
       actorName: 'auditor',
-      projectionKey: '{}',
+      identityKey: '{"userId":"one"}',
       acknowledgedAggregateIndex: 3,
     },
-    { actorName: 'viewer', projectionKey: '{}', acknowledgedAggregateIndex: 2 },
+    {
+      actorName: 'viewer',
+      identityKey: '{"userId":"one"}',
+      acknowledgedAggregateIndex: 2,
+    },
   ]);
 });
 
@@ -1844,7 +1861,13 @@ it.each([
   [{ actorVersion: 2 }, ownerMismatch],
   [{ claims: { aggregateId: 'acc_other', userId: 'one' } }, identityMismatch],
   [
-    { claims: { aggregateId: 'acc_snapshot', userId: 'two' } },
+    {
+      claims: {
+        aggregateId: 'acc_snapshot',
+        identity: { userId: 'two' },
+        projection: {},
+      },
+    },
     identityMismatch,
   ],
 ] as const)('withholds the Actor snapshot for %j', async (changed, code) => {

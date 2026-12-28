@@ -2474,12 +2474,12 @@ const physicalLayouts = [
   {
     test: serviceTest,
     layout: 'ServiceVersionChain subscriber cursors',
-    conflict: /column "projectionKey" differs/,
+    conflict: /column "identityKey" differs/,
     binding: 'SERVICE_VERSION_CHAIN',
     name: `svc_${systemId}/reservations/1`,
     Repo: ServiceVersionChain,
     change:
-      'ALTER TABLE actorVersionRepoFanoutSubscribers RENAME COLUMN projectionKey TO userId',
+      'ALTER TABLE actorVersionRepoFanoutSubscribers RENAME COLUMN identityKey TO userId',
   },
 ] as const;
 

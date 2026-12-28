@@ -14,10 +14,9 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getLocalServiceActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
-import { ServiceProjectionReposLive } from '../repoServices/ServiceProjectionReposLive.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
-import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
+import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
+import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
 
 import {
   serviceProjectionDbConfig,
@@ -34,7 +33,7 @@ export type IExposedCommandOutbox = IWorkerOutboxQueue<
 /** Publish complete selected output independently of resource application and delete only after durable acknowledgement. */
 export function makeExposedCommandOutbox<R>(props: {
   db: IDb;
-  key: IServiceProjectionKey;
+  key: IServiceActorVersionKey;
   RpcTarget: typeof RpcTarget;
   managedRuntime: ManagedRuntime.ManagedRuntime<R, unknown>;
   recoveryRegistry: IRecoveryRegistry;
@@ -76,13 +75,13 @@ export function makeExposedCommandOutbox<R>(props: {
       IZerospinError
     > =>
       Effect.gen(function* () {
-        const chain = yield* getLocalServiceActorVersionChain({
+        const chain = yield* getServiceActorChain({
           key,
         });
         return {
           receive: (commands: readonly IServiceExposedPublication[]) =>
             chain.appendExposedCommands({ sourceKey: key, commands }),
         };
-      }).pipe(Effect.provide(ServiceProjectionReposLive)),
+      }),
   });
 }

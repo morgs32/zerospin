@@ -47,13 +47,13 @@ export const serviceVersionChainDbConfig = makeDbConfig({
       name: 'actorVersionRepoFanoutSubscribers',
       shape: {
         actorName: primitives.text(),
-        projectionKey: primitives.text(),
+        identityKey: primitives.text(),
         acknowledgedServiceIndex: primitives.integer(),
       },
       indexes: [
         {
           name: 'actor_version_repo_fanout_subscriber_identity',
-          columns: ['actorName', 'projectionKey'],
+          columns: ['actorName', 'identityKey'],
           unique: true,
         },
       ],

@@ -2,23 +2,20 @@ import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
-import { sessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
+import { aggregateCommandResolution } from '../../actorVersionHistory/commandResolution.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
 import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
-import { matchesProjection } from '../../projection/actorProjection.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
-import {
-  resolveAggregateProjectionView,
-  type IAggregateProjectionKey,
-} from '../resolveAggregateProjectionView.js';
+import { resolveAggregateProjectionView } from '../resolveAggregateProjectionView.js';
 
 import { prepareEvaluatedCommandForReplay } from './prepareEvaluatedCommandForReplay.js';
 
@@ -39,7 +36,7 @@ export const applyEvaluatedCommandsTx = makeTx(
   props: {
     rows: readonly IEvaluatedAggregateCommand[];
     aggregateRelease: IAnyAggregateRelease;
-    key: IAggregateProjectionKey;
+    key: IAggregateActorVersionKey;
   },
 ) {
   const { rows, aggregateRelease, key } = props;
@@ -117,23 +114,10 @@ export const applyEvaluatedCommandsTx = makeTx(
       dispositionChainHash: nextDispositionChainHash,
     };
     const publication = { ...checkpoint, id, commandName, delta };
-    const commandResolution =
-      evaluatedCommand.kind === 'actor' &&
-      evaluatedCommand.origin === 'session' &&
-      evaluatedCommand.aggregateVersion === key.aggregateVersion &&
-      evaluatedCommand.actorName === key.actorName &&
-      evaluatedCommand.actorVersion === key.actorVersion &&
-      matchesProjection(key.projection, evaluatedCommand.claims.identity) &&
-      evaluatedCommand.claims.aggregateId === key.aggregateId
-        ? {
-            nodeId: evaluatedCommand.nodeId,
-            pushIndex: evaluatedCommand.pushIndex,
-            sessionName: evaluatedCommand.sessionName,
-            claims: sessionIdentity(evaluatedCommand.claims),
-            failure:
-              outcome.result._tag === 'Failure' ? outcome.result.failure : null,
-          }
-        : null;
+    const commandResolution = aggregateCommandResolution({
+      key,
+      command: evaluatedCommand,
+    });
     const row = yield* tables.exposedCommandOutbox
       .encodeRow({ ...publication, commandResolution })
       .pipe(Effect.orDie);

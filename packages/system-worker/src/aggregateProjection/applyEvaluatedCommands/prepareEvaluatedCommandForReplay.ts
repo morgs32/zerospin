@@ -4,11 +4,11 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Schema from 'effect/Schema';
 
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
 import {
   EvaluatedAggregateCommandSchema,
   type IEvaluatedAggregateCommand,
 } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
-import type { IAggregateProjectionKey } from '../resolveAggregateProjectionView.js';
 
 /** Decode the source-owned release output and bind portable model operations to that release. */
 export const prepareEvaluatedCommandForReplay = makeFn(
@@ -16,7 +16,7 @@ export const prepareEvaluatedCommandForReplay = makeFn(
 )(function* (props: {
   input: IEvaluatedAggregateCommand;
   aggregateRelease: IAnyAggregateRelease;
-  key: IAggregateProjectionKey;
+  key: IAggregateActorVersionKey;
 }) {
   const { aggregateRelease, key, input } = props;
   const evaluatedCommand = yield* Schema.decodeUnknownEffect(

@@ -4,7 +4,7 @@ import * as Schema from 'effect/Schema';
 
 import type { IRecoveryRegistry } from '../../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import {
-  encodeProjection,
+  encodeSubscriberIdentity,
   type IProjectionActor,
 } from '../../projection/actorProjection.js';
 import { ImportedActorEnrollment } from '../ImportedActorEnrollment.js';
@@ -19,12 +19,12 @@ export const enrollActorFromImportedCheckpoint = Effect.fn(
   ): Effect.Effect<IProjectionActor & { version: number }, E>;
   insertSubscriber(
     actorName: string,
-    projectionKey: string,
+    identityKey: string,
     acknowledgedIndex: number,
   ): void;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
 }) {
-  const { actorName, projection, actorVersion, checkpoint } =
+  const { actorName, identity, actorVersion, checkpoint } =
     yield* Schema.decodeUnknownEffect(ImportedActorEnrollment)(
       props.enrollment,
     ).pipe(
@@ -37,12 +37,8 @@ export const enrollActorFromImportedCheckpoint = Effect.fn(
   if (actor.version !== actorVersion) {
     return yield* makeZerospinError('actor-version-unsupported');
   }
-  const projectionKey = yield* encodeProjection({ actor, projection });
+  const identityKey = yield* encodeSubscriberIdentity({ actor, identity });
   yield* Effect.sync(() =>
-    props.insertSubscriber(
-      actorName,
-      projectionKey,
-      checkpoint.caughtUpThrough,
-    ),
+    props.insertSubscriber(actorName, identityKey, checkpoint.caughtUpThrough),
   ).pipe(props.commitWithRecovery);
 });

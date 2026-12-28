@@ -39,7 +39,7 @@ const actorKey = {
   ...sourceKey,
   actorName: 'operator',
   actorVersion: 1,
-  projection: {},
+  identity: { userId: 'one' },
 };
 const outcome = {
   result: { _tag: 'Success', success: null },
@@ -123,7 +123,7 @@ const subscribers = (history: ReturnType<typeof historyFor>) =>
     return db
       .select()
       .from(table)
-      .orderBy(table.actorName, table.projectionKey)
+      .orderBy(table.actorName, table.identityKey)
       .all();
   });
 
@@ -175,6 +175,7 @@ it('sends the private resolution only to the issuing Actor projection with its o
   };
   const members = [
     { key: actorKey, expected: resolution },
+    { key: { ...actorKey, identity: { userId: 'two' } }, expected: null },
     { key: { ...actorKey, actorName: 'auditor' }, expected: null },
   ];
   for (const { key } of members) await startActor(key);
@@ -184,8 +185,21 @@ it('sends the private resolution only to the issuing Actor projection with its o
     ),
   );
   expect(await subscribers(history)).toEqual([
-    { actorName: 'auditor', projectionKey: '{}', acknowledgedServiceIndex: 1 },
-    { actorName: 'operator', projectionKey: '{}', acknowledgedServiceIndex: 1 },
+    {
+      actorName: 'auditor',
+      identityKey: '{"userId":"one"}',
+      acknowledgedServiceIndex: 1,
+    },
+    {
+      actorName: 'operator',
+      identityKey: '{"userId":"one"}',
+      acknowledgedServiceIndex: 1,
+    },
+    {
+      actorName: 'operator',
+      identityKey: '{"userId":"two"}',
+      acknowledgedServiceIndex: 1,
+    },
   ]);
   for (const { key, expected } of members) {
     const view = await projection(actorFor(key));
@@ -347,7 +361,7 @@ it.each([
     const pending = [
       {
         actorName: 'operator',
-        projectionKey: '{}',
+        identityKey: '{"userId":"one"}',
         acknowledgedServiceIndex: 0,
       },
     ];
@@ -411,7 +425,7 @@ it.each([
       .toEqual([
         {
           actorName: 'operator',
-          projectionKey: '{}',
+          identityKey: '{"userId":"one"}',
           acknowledgedServiceIndex: 1,
         },
       ]);

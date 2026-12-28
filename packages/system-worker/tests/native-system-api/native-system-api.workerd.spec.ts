@@ -183,7 +183,7 @@ const viewerKey = () => ({
   systemId: getInstanceSystemId(),
   ...viewerAddress,
   aggregateId: viewerClaims.aggregateId,
-  projection: {},
+  identity: viewerClaims.identity,
 });
 const operator = system.services.reservations.releases[1].actors.operator;
 const operatorAddress = {
@@ -2264,7 +2264,7 @@ describeHolder?.('Account holder access', () => {
   };
   const holder = () => {
     const systemId = getInstanceSystemId();
-    const key = { systemId, ...definition, aggregateId, projection: {} };
+    const key = { systemId, ...definition, aggregateId, identity: { userId } };
 
     const projection = Effect.runSync(
       AggregateActorVersionRepo.getRepo({ key }),
@@ -2785,7 +2785,7 @@ aggregateTest(
       systemId: getInstanceSystemId(),
       ...viewerAddress,
       aggregateId: 'acc_import',
-      projection: {},
+      identity: viewerClaims.identity,
     };
     const source = aggregateChain(key.aggregateId);
     const change = {
@@ -3185,7 +3185,7 @@ serviceTest(
       systemId: getInstanceSystemId(),
       ...reservations,
       ...operatorAddress,
-      projection: {},
+      identity: operatorClaims.identity,
     };
     const projection = Effect.runSync(ServiceActorVersionRepo.getRepo({ key }));
     await projection.awaitStartup();

@@ -56,7 +56,7 @@ export const getSnapshot = rpcMethod({
         aggregateName: authResults.aggregateName,
         actorName: authResults.actorName,
         actorVersion: authResults.actorVersion,
-        projection: authResults.claims.projection,
+        identity: authResults.claims.identity,
       },
     });
 

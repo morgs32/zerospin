@@ -6,12 +6,14 @@ import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import { pick } from 'es-toolkit';
 
+import { bindProjection } from '../projection/actorProjection.js';
+
 export const readServiceResources = Effect.fn('readServiceResources')(
   function* (
     db: IDb,
     serviceRelease: IAnyServiceRelease,
     actor: IAnyServiceActorRelease,
-    projection: Readonly<Record<string, string>>,
+    identity: Readonly<Record<string, unknown>>,
   ) {
     if (!actor.session) {
       return yield* makeZerospinError('actor-capability-mismatch');
@@ -22,7 +24,7 @@ export const readServiceResources = Effect.fn('readServiceResources')(
       models: serviceRelease.models,
       exposedModels,
       selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
-      identity: projection,
+      identity: yield* bindProjection({ actor, identity }),
     });
   },
 );

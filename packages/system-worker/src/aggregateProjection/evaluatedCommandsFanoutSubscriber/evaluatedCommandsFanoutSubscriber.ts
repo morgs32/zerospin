@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
 import type { AggregateVersionChain } from '../../AggregateVersionChain/AggregateVersionChain.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import type { IFanoutDelivery } from '../../makeFanoutQueue/makeFanoutQueue.js';
@@ -13,14 +14,13 @@ import { makeFanoutSubscriber } from '../../makeFanoutSubscriber/makeFanoutSubsc
 import { getLocalAggregateVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
 import type { IWorkerRpcEncoder } from '../../runWorkerInvocation/runWorkerInvocation.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
-import type { IAggregateProjectionKey } from '../resolveAggregateProjectionView.js';
 
 const methodName = 'AggregateProjection.evaluatedCommandsFanoutSubscriber';
 
 /** Bind the source identity, actual durable cursor, and owner's receiving procedure. */
 export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
   db: IDb;
-  key: Extract<IAggregateProjectionKey, { actorName: string }>;
+  key: IAggregateActorVersionKey;
   sourceKey: Parameters<typeof AggregateVersionChain.getRepo>[0]['key'];
   RpcTarget: typeof RpcTarget;
   managedRuntime: ManagedRuntime.ManagedRuntime<NoInfer<R>, unknown>;

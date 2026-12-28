@@ -10,14 +10,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { getAggregateActorChain } from '../../AggregateActorChain/getAggregateActorChain.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import { getLocalAggregateActorVersionChain } from '../../ownerOperations/releaseRepoNamespaces.js';
-import { matchesProjection } from '../../projection/actorProjection.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
-import {
-  resolveAggregateProjectionView,
-  type IAggregateProjectionKey,
-} from '../resolveAggregateProjectionView.js';
+import { resolveAggregateProjectionView } from '../resolveAggregateProjectionView.js';
 import type { IAggregateActorProjectionSnapshotRequest } from '../types.js';
 
 import { readSelectedResourcesAndCheckpoint } from './readSelectedResourcesAndCheckpoint.js';
@@ -33,7 +30,7 @@ type ISnapshotProps = {
  * An Aggregate Actor snapshot joins selected rows and private Node progress
  * at a single committed projection position.
  *
- * 1. Check the requested Actor, Aggregate address and exposed identity fields.
+ * 1. Check the requested Actor, Aggregate address and full verified identity.
  * 2. Capture the selected resources and checkpoint together.
  * 3. Publish through the capture and verify its retained hash.
  * 4. Bound private results by the same position.
@@ -41,11 +38,11 @@ type ISnapshotProps = {
 export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
   function* (
     props: ISnapshotProps & {
-      key: Extract<IAggregateProjectionKey, { actorName: string }>;
+      key: IAggregateActorVersionKey;
       requested: IAggregateActorProjectionSnapshotRequest;
     },
   ) {
-    // 1 — The Repo key fixes the projection. The full identity binds private results.
+    // 1 — The same verified identity owns selected rows and private results.
     const { db, key, requested, publishExposedCommandsThrough } = props;
     if (
       requested.aggregateId !== key.aggregateId ||
@@ -76,8 +73,7 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
     });
     if (
       !('claims' in requested) ||
-      !isEqual(requested.claims.projection, key.projection) ||
-      !matchesProjection(key.projection, requested.claims.identity) ||
+      !isEqual(requested.claims.identity, key.identity) ||
       requested.claims.aggregateId !== key.aggregateId
     ) {
       return yield* makeZerospinError('projection-state-identity-mismatch');
@@ -110,15 +106,19 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
         }),
       ),
     );
-    const history = yield* getLocalAggregateActorVersionChain({
+    const history = yield* getAggregateActorChain({
       key,
     });
     const publishedCheckpoint = yield* Effect.promise(() =>
-      history.getCheckpoint({ aggregateIndex: checkpoint.aggregateIndex }),
+      history.getCheckpoint({
+        sourceKey: key,
+        index: checkpoint.aggregateIndex,
+      }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     if (
+      publishedCheckpoint.ownerIndex !== checkpoint.aggregateIndex ||
       publishedCheckpoint.dispositionChainHash !==
-      checkpoint.dispositionChainHash
+        checkpoint.dispositionChainHash
     ) {
       return yield* makeZerospinError('projection-history-checkpoint-conflict');
     }
@@ -132,10 +132,8 @@ export const getSnapshot = Effect.fn('AggregateProjection.getSnapshot')(
             history.getResolvedThrough({
               nodeId,
               sessionName: requested.sessionName,
-              actorName: requested.actorName,
-              actorVersion: requested.actorVersion,
-              claims: requested.claims,
-              throughAggregateIndex: checkpoint.aggregateIndex,
+              sourceKey: key,
+              throughIndex: checkpoint.aggregateIndex,
             }),
           ).pipe(Effect.flatMap(readRpcEnvelope));
     return yield* Schema.decodeUnknownEffect(

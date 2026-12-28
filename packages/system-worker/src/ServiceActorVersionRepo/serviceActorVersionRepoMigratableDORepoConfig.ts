@@ -5,7 +5,7 @@ import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
-import { validateProjection } from '../projection/actorProjection.js';
+import { validateActorIdentity } from '../projection/actorProjection.js';
 import { serviceProjectionDbConfig } from '../serviceProjection/serviceProjectionDbConfig.js';
 
 import { serviceActorVersionRepoName } from './serviceActorVersionRepoName.js';
@@ -27,7 +27,7 @@ export const serviceActorVersionRepoMigratableDORepoConfig =
         { [serviceRelease.version]: serviceRelease },
         key,
       );
-      yield* validateProjection({ actor, projection: key.projection });
+      yield* validateActorIdentity({ actor, identity: key.identity });
       // Selection RAW SQL can read canonical tables without a complete declared dependency graph.
       return makeResourceDbConfig({
         models: serviceRelease.models,

@@ -1,10 +1,13 @@
 import type { IAnyAggregateActorRelease } from '@zerospin/core/aggregateActor/types';
 import type { IAnyServiceActorRelease } from '@zerospin/core/serviceActor/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as SchemaTransformation from 'effect/SchemaTransformation';
-import { isEqual, pick } from 'es-toolkit';
+import { pick } from 'es-toolkit';
+
+import { actorCommandIdentity } from '../actorCommandHistory/actorCommandIdentity.js';
 
 export const ProjectionValues = Schema.Record(Schema.String, Schema.String);
 
@@ -13,7 +16,7 @@ export type IProjectionActor = Pick<
   'capturedSelections' | 'session' | 'authentication'
 >;
 
-/** Only exposed queries partition the view. The Aggregate address already binds aggregateId. */
+/** Only exposed queries need identity bindings. The Aggregate address already binds aggregateId. */
 export const bindProjection = Effect.fn('bindProjection')(function* (props: {
   actor: IProjectionActor;
   identity: Readonly<Record<string, unknown>>;
@@ -45,7 +48,6 @@ export const bindProjection = Effect.fn('bindProjection')(function* (props: {
   return projection;
 });
 
-// Worker names and durable subscriber cursors must agree even after an RPC reorders fields.
 export const ProjectionKey = Schema.fromJsonString(ProjectionValues).pipe(
   Schema.decodeTo(
     ProjectionValues,
@@ -56,41 +58,50 @@ export const ProjectionKey = Schema.fromJsonString(ProjectionValues).pipe(
   ),
 );
 
-type IProjectionProps = {
-  actor: IProjectionActor;
-  projection: typeof ProjectionValues.Type;
-};
+/** The entire verified identity owns the subscriber. Bind selections separately in the release. */
+export const validateActorIdentity = Effect.fn('validateActorIdentity')(
+  function* ({
+    actor,
+    identity,
+  }: {
+    actor: IProjectionActor;
+    identity: typeof actorCommandIdentity.Type;
+  }) {
+    if (
+      !actor.session ||
+      !actor.authentication ||
+      Object.keys(actor.authentication.identity).length !==
+        Object.keys(identity).length
+    ) {
+      return yield* makeZerospinError('actor-capability-mismatch');
+    }
+    yield* Schema.decodeUnknownEffect(
+      makeShapeCodecs(actor.authentication.identity).portableCompleteCodec,
+    )(identity, { onExcessProperty: 'error' }).pipe(
+      Effect.mapError(() => makeZerospinError('actor-capability-mismatch')),
+    );
+  },
+);
 
-export const validateProjection = Effect.fn('validateProjection')(function* (
-  props: IProjectionProps,
-) {
-  const { actor, projection } = props;
-  if (
-    !actor.session ||
-    !isEqual(yield* bindProjection({ actor, identity: projection }), projection)
-  ) {
-    return yield* makeZerospinError('actor-capability-mismatch');
-  }
-});
+export const encodeSubscriberIdentity = Effect.fn('encodeSubscriberIdentity')(
+  function* (props: Parameters<typeof validateActorIdentity>[0]) {
+    yield* validateActorIdentity(props);
+    return yield* Schema.encodeEffect(actorCommandIdentity)(
+      props.identity,
+    ).pipe(
+      mapParseError({
+        code: 'repo-key-encode-failed',
+        prefix: 'Invalid Actor identity',
+      }),
+    );
+  },
+);
 
-export const encodeProjection = Effect.fn('encodeProjection')(function* (
-  props: IProjectionProps,
-) {
-  const { projection } = props;
-  yield* validateProjection(props);
-  return yield* Schema.encodeEffect(ProjectionKey)(projection).pipe(
-    mapParseError({
-      code: 'repo-key-encode-failed',
-      prefix: 'Invalid Actor projection',
-    }),
-  );
-});
-
-export const decodeProjection = (projectionKey: string) =>
-  Schema.decodeUnknownEffect(ProjectionKey)(projectionKey).pipe(
+export const decodeSubscriberIdentity = (identityKey: string) =>
+  Schema.decodeUnknownEffect(actorCommandIdentity)(identityKey).pipe(
     mapParseError({
       code: 'repo-key-decode-failed',
-      prefix: 'Invalid stored Actor projection',
+      prefix: 'Invalid stored Actor identity',
     }),
   );
 

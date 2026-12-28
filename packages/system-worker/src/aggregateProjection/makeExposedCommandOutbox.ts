@@ -10,6 +10,8 @@ import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 
+import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
+import type { IAggregateActorVersionKey } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
 import {
   AggregateExposedPublicationSchema,
   type IAggregateExposedPublication,
@@ -19,11 +21,9 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { getLocalAggregateActorVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
 
 import { aggregateProjectionDbConfig } from './aggregateProjectionDbConfig.js';
-import type { IAggregateProjectionKey } from './resolveAggregateProjectionView.js';
 
 export type IExposedCommandOutbox = IWorkerOutboxQueue<
   'exposedCommandOutbox',
@@ -35,7 +35,7 @@ export type IExposedCommandOutbox = IWorkerOutboxQueue<
 /** Each projection publication is self-contained and deleted only after its exact history Chain commits it. */
 export function makeExposedCommandOutbox<R>(props: {
   db: IDb;
-  key: IAggregateProjectionKey;
+  key: IAggregateActorVersionKey;
   RpcTarget: typeof RpcTarget;
   managedRuntime: ManagedRuntime.ManagedRuntime<R, unknown>;
   recoveryRegistry: IRecoveryRegistry;
@@ -69,7 +69,7 @@ export function makeExposedCommandOutbox<R>(props: {
       IZerospinError
     > =>
       Effect.gen(function* () {
-        const chain = yield* getLocalAggregateActorVersionChain({
+        const chain = yield* getAggregateActorChain({
           key,
         });
         return {

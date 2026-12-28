@@ -3,7 +3,7 @@ import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import * as Effect from 'effect/Effect';
 
-import type { IServiceProjectionKey } from '../ServiceActorVersionChain/serviceActorVersionChainName.js';
+import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { applyEvaluatedCommandsTx } from './applyEvaluatedCommandsTx.js';
@@ -14,7 +14,7 @@ export const applyEvaluatedCommands = Effect.fn(
 )(function* (props: {
   rows: readonly IEvaluatedServiceCommand[];
   db: IDb;
-  key: IServiceProjectionKey;
+  key: IServiceActorVersionKey;
 }) {
   const { key, db, rows } = props;
   const system = yield* System;

@@ -511,7 +511,7 @@ describe('Actor selections during command execution', () => {
           aggregateRelease: account,
           key: {
             ...key,
-            projection: { userId: 'alice' },
+            identity: { userId: 'alice' },
             actorName: 'member',
             actorVersion: 1,
           },
@@ -598,7 +598,7 @@ describe('Actor selections during command execution', () => {
           serviceRelease: hosting,
           key: {
             ...key,
-            projection: { userId: 'alice' },
+            identity: { userId: 'alice' },
             actorName: 'member',
             actorVersion: 1,
           },
@@ -619,7 +619,7 @@ describe('Actor selections during command execution', () => {
   );
 
   it.effect(
-    'binds only exposed Aggregate placeholders from each verified employee',
+    'isolates employees with equal selections and resolves only the originating employee',
     () =>
       Effect.gen(function* () {
         const [alice, bob, carol] = yield* Effect.all(
@@ -650,18 +650,18 @@ describe('Actor selections during command execution', () => {
         yield* seed({ db, admin: aggregateAddress.aggregateId });
         const views = yield* Effect.forEach(
           [
-            alice.projection,
-            bob.projection,
-            carol.projection,
-            { ...alice.projection, department: 'other' },
+            alice.identity,
+            bob.identity,
+            carol.identity,
+            { ...alice.identity, department: 'other' },
           ],
-          projection =>
+          identity =>
             Effect.gen(function* () {
               const name = yield* aggregateActorVersionRepoNameUtils.makeName({
                 ...aggregateExecution.key,
                 actorName: 'employee',
                 actorVersion: 1,
-                projection,
+                identity,
               });
               const key =
                 yield* aggregateActorVersionRepoNameUtils.parseName(name);
@@ -672,7 +672,7 @@ describe('Actor selections during command execution', () => {
               return { name, ids: (yield* read(db)).map(row => row.id) };
             }),
         );
-        expect(new Set(views.map(view => view.name)).size).toBe(3);
+        expect(new Set(views.map(view => view.name)).size).toBe(4);
         expect(views.map(view => view.ids)).toEqual([
           ['rep_one'],
           ['rep_one'],
@@ -701,7 +701,7 @@ describe('Actor selections during command execution', () => {
           },
         });
         if (!command) expect.fail('Missing evaluation');
-        for (const reader of [alice, carol]) {
+        for (const reader of [alice, bob, carol]) {
           const view = yield* openHarnessDb(
             makeResourceDbConfig({
               models: aggregateModels,
@@ -716,7 +716,7 @@ describe('Actor selections during command execution', () => {
               ...aggregateExecution.key,
               actorName: 'employee',
               actorVersion: 1,
-              projection: reader.projection,
+              identity: reader.identity,
             },
           });
           const row = view

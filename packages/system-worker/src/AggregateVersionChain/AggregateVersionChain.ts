@@ -1,4 +1,3 @@
-import { VersionSchema } from '@zerospin/core/declaration/VersionSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
@@ -22,8 +21,11 @@ import {
   type AgentSubscription,
   type ImportedAgentEnrollment,
 } from '../agentSubscriptions/agentSubscriptions.js';
+import {
+  AggregateActorVersionKeySchema,
+  type IAggregateActorVersionKey,
+} from '../AggregateActorVersionArchive/aggregateActorArchive.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import {
   makeFanoutQueue,
   type IFanoutDelivery,
@@ -37,9 +39,8 @@ import {
   getLocalAggregateVersionArchive,
 } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
-  decodeProjection,
-  encodeProjection,
-  ProjectionValues,
+  decodeSubscriberIdentity,
+  encodeSubscriberIdentity,
 } from '../projection/actorProjection.js';
 import { enrollActorFromImportedCheckpoint } from '../resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
 import type { ImportedActorEnrollment } from '../resourceBranch/ImportedActorEnrollment.js';
@@ -111,7 +112,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
 
   readonly #actorVersionChainFanout: IFanoutQueue<
     'actorVersionChainFanout',
-    IAggregateProjectionKey,
+    IAggregateActorVersionKey,
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
   > = makeFanoutQueue({
@@ -128,12 +129,11 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     subscriberTable: this.schema.actorVersionChainFanoutSubscribers,
     subscriberIdentityColumns: {
       actorName: this.schema.actorVersionChainFanoutSubscribers.actorName,
-      projectionKey:
-        this.schema.actorVersionChainFanoutSubscribers.projectionKey,
+      identityKey: this.schema.actorVersionChainFanoutSubscribers.identityKey,
     },
     subscriberIndexColumn:
       this.schema.actorVersionChainFanoutSubscribers.acknowledgedAggregateIndex,
-    subscriberIdentityFromKey: ({ actorName, actorVersion, projection }) =>
+    subscriberIdentityFromKey: ({ actorName, actorVersion, identity }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
         if (actor.version !== actorVersion) {
@@ -142,34 +142,26 @@ export class AggregateVersionChain extends makeMigratableDORepo(
             message: `Unsupported actor ${actorName}@${actorVersion} in ${this.key.aggregateName}@${this.key.aggregateVersion}`,
           });
         }
-        const projectionKey = yield* encodeProjection({
+        const identityKey = yield* encodeSubscriberIdentity({
           actor,
-          projection,
+          identity,
         }).pipe(
           Effect.mapError(() => makeZerospinError('repo-key-encode-failed')),
         );
-        return { actorName, projectionKey };
+        return { actorName, identityKey };
       }),
-    subscriberKeyFromIdentity: ({ actorName, projectionKey }) =>
+    subscriberKeyFromIdentity: ({ actorName, identityKey }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
-        const projection = yield* decodeProjection(projectionKey);
+        const identity = yield* decodeSubscriberIdentity(identityKey);
         return {
           ...this.key,
           actorName,
           actorVersion: actor.version,
-          projection,
+          identity,
         };
       }),
-    subscriberKeySchema: Schema.Struct({
-      systemId: Schema.String,
-      aggregateId: Schema.String,
-      aggregateName: Schema.String,
-      aggregateVersion: VersionSchema,
-      actorName: Schema.String,
-      actorVersion: VersionSchema,
-      projection: ProjectionValues,
-    }),
+    subscriberKeySchema: Schema.toType(AggregateActorVersionKeySchema),
     readTip: () => this.#readHead()?.aggregateIndex ?? 0,
     readPage: page => this.#readPage(page),
     openReceiver: (key, source) =>
@@ -192,12 +184,12 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
         insertSubscriber: (
           actorName,
-          projectionKey,
+          identityKey,
           acknowledgedAggregateIndex,
         ) =>
           this.db
             .insert(this.schema.actorVersionChainFanoutSubscribers)
-            .values({ actorName, projectionKey, acknowledgedAggregateIndex })
+            .values({ actorName, identityKey, acknowledgedAggregateIndex })
             .onConflictDoNothing()
             .run(),
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
@@ -206,7 +198,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
 
   get actorVersionChainFanout(): IFanoutQueue<
     'actorVersionChainFanout',
-    IAggregateProjectionKey,
+    IAggregateActorVersionKey,
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
   > {

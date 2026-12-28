@@ -11,21 +11,18 @@ import * as Exit from 'effect/Exit';
 
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import {
-  getLocalServiceActorVersionChain,
-  getLocalServiceVersionChain,
-} from '../ownerOperations/releaseRepoNamespaces.js';
+import { getLocalServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
 } from '../projection/makeActorEnrollment.js';
 import { receiveProjectionPage } from '../projection/receiveProjectionPage.js';
-import { ServiceProjectionReposLive } from '../repoServices/ServiceProjectionReposLive.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
+import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
 import { applyEvaluatedCommands } from '../serviceProjection/applyEvaluatedCommands.js';
 import {
   captureServiceSnapshot,
@@ -107,7 +104,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     }),
     actor: this.key,
     ownerRepo: getServiceVersionRepo({ key: this.key }),
-    actorChain: getLocalServiceActorVersionChain({ key: this.key }),
+    actorChain: getServiceActorChain({ key: this.key }),
     versionChain: getLocalServiceVersionChain({ key: this.key }),
   });
 
@@ -165,7 +162,7 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
               }),
             ),
           ),
-      }).pipe(Effect.provide(ServiceProjectionReposLive)),
+      }),
     );
     if (Exit.isSuccess(exit)) {
       return exit.value;
@@ -194,7 +191,6 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
                 this.#exposedCommandOutbox.drain(serviceIndex),
             }),
           ),
-          Effect.provide(ServiceProjectionReposLive),
           effect => makeWorkerRpcEnvelope(effect),
         ),
       ),
