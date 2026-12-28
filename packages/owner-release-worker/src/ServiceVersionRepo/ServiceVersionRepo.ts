@@ -536,11 +536,9 @@ export class ServiceVersionRepo
   async subscribeSelection(
     props: Parameters<IServiceVersionRepo['subscribeSelection']>[0],
   ) {
-    const { subscriber, binding } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeServiceSelection({
-        subscriber,
-        binding,
+        subscription: props,
         activate: this.activate,
         key: this.key,
         db: this.db,
@@ -553,11 +551,9 @@ export class ServiceVersionRepo
   async catchupSelection(
     props: Parameters<IServiceVersionRepo['catchupSelection']>[0],
   ) {
-    const { subscriber, binding } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       resolveServiceSubscription({
-        subscriber,
-        binding,
+        subscription: props,
         activate: this.activate,
         key: this.key,
         getSystemSpec,

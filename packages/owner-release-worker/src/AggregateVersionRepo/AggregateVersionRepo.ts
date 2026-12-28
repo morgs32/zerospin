@@ -561,11 +561,9 @@ export class AggregateVersionRepo
   async subscribeSelection(
     props: Parameters<IAggregateVersionRepo['subscribeSelection']>[0],
   ) {
-    const { subscriber, binding } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeAggregateSelection({
-        subscriber,
-        binding,
+        subscription: props,
         activate: this.activate,
         key: this.key,
         db: this.db,
@@ -578,11 +576,9 @@ export class AggregateVersionRepo
   async catchupSelection(
     props: Parameters<IAggregateVersionRepo['catchupSelection']>[0],
   ) {
-    const { subscriber, binding } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       resolveAggregateSubscription({
-        subscriber,
-        binding,
+        subscription: props,
         activate: this.activate,
         key: this.key,
         getSystemSpec,

@@ -1,13 +1,11 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { SelectionBindingSchema } from '@zerospin/core/models/selectionBinding';
 import {
-  SelectionBindingSchema,
-  type ISelectionBinding,
-} from '@zerospin/core/models/selectionBinding';
-import {
-  validateAggregateSelectionBinding,
-  validateServiceSelectionBinding,
+  getAggregateSelectionSubscriptions,
+  getServiceSelectionSubscriptions,
+  requireDeclaredSelection,
 } from '@zerospin/core/system/selectionSubscriptions';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
@@ -32,14 +30,17 @@ const AggregateAddress = Schema.Struct({
 });
 const ServiceAddress = Schema.Struct({ systemId, serviceName, serviceVersion });
 
-export type IAggregateSelectionSubscription = {
-  subscriber: typeof ServiceAddress.Type;
-  binding: ISelectionBinding;
-};
-export type IServiceSelectionSubscription = {
-  subscriber: typeof AggregateAddress.Type;
-  binding: ISelectionBinding;
-};
+// Neither enrollment nor catch-up accepts a caller-selected position.
+const AggregateSubscription = Schema.Struct({
+  subscriber: ServiceAddress,
+  binding: SelectionBindingSchema,
+});
+const ServiceSubscription = Schema.Struct({
+  subscriber: AggregateAddress,
+  binding: SelectionBindingSchema,
+});
+export type IAggregateSelectionSubscription = typeof AggregateSubscription.Type;
+export type IServiceSelectionSubscription = typeof ServiceSubscription.Type;
 type ISubscriptionLookup = {
   getSystemSpec: typeof getSystemSpec;
   activate: () => Promise<void>;
@@ -54,14 +55,21 @@ type IEnrollment = {
 export const resolveAggregateSubscription = Effect.fn(
   'AggregateVersionRepo.resolveSubscription',
 )(function* (
-  props: ISubscriptionLookup &
-    IAggregateSelectionSubscription & { key: typeof AggregateAddress.Type },
+  props: ISubscriptionLookup & {
+    key: typeof AggregateAddress.Type;
+    subscription: IAggregateSelectionSubscription;
+  },
 ) {
-  const { key, subscriber, binding, getSystemSpec, activate } = props;
-  if (
-    !Schema.is(ServiceAddress)(subscriber) ||
-    subscriber.systemId !== key.systemId
-  ) {
+  const { key, subscription, getSystemSpec, activate } = props;
+  const { subscriber, binding } = yield* Schema.decodeUnknownEffect(
+    AggregateSubscription,
+  )(subscription, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'selection-binding-invalid',
+      prefix: 'Invalid Aggregate selection subscription',
+    }),
+  );
+  if (subscriber.systemId !== key.systemId) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
   const { serviceName, serviceVersion } = subscriber;
@@ -69,10 +77,11 @@ export const resolveAggregateSubscription = Effect.fn(
     serviceName,
     serviceVersion,
   });
-  const declared = yield* validateAggregateSelectionBinding({
-    spec,
-    key: { ...key, serviceName, serviceVersion },
+  const address = { ...key, serviceName, serviceVersion };
+  const declared = yield* requireDeclaredSelection({
+    key: address,
     binding,
+    subscriptions: getAggregateSelectionSubscriptions(spec, address),
   });
   yield* Effect.promise(activate);
   return declared;
@@ -82,8 +91,10 @@ export const subscribeAggregateSelection = Effect.fn(
   'AggregateVersionRepo.subscribeSelection',
 )(function* (
   props: ISubscriptionLookup &
-    IEnrollment &
-    IAggregateSelectionSubscription & { key: typeof AggregateAddress.Type },
+    IEnrollment & {
+      key: typeof AggregateAddress.Type;
+      subscription: IAggregateSelectionSubscription;
+    },
 ) {
   const declared = yield* resolveAggregateSubscription(props);
   yield* props.commitWithRecovery(enrollSelectionTx(props.db, declared));
@@ -92,14 +103,21 @@ export const subscribeAggregateSelection = Effect.fn(
 export const resolveServiceSubscription = Effect.fn(
   'ServiceVersionRepo.resolveSubscription',
 )(function* (
-  props: ISubscriptionLookup &
-    IServiceSelectionSubscription & { key: typeof ServiceAddress.Type },
+  props: ISubscriptionLookup & {
+    key: typeof ServiceAddress.Type;
+    subscription: IServiceSelectionSubscription;
+  },
 ) {
-  const { key, subscriber, binding, getSystemSpec, activate } = props;
-  if (
-    !Schema.is(AggregateAddress)(subscriber) ||
-    subscriber.systemId !== key.systemId
-  ) {
+  const { key, subscription, getSystemSpec, activate } = props;
+  const { subscriber, binding } = yield* Schema.decodeUnknownEffect(
+    ServiceSubscription,
+  )(subscription, { onExcessProperty: 'error' }).pipe(
+    mapParseError({
+      code: 'selection-binding-invalid',
+      prefix: 'Invalid Service selection subscription',
+    }),
+  );
+  if (subscriber.systemId !== key.systemId) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
   // SystemRepo supplies the verified Aggregate address separately from the
@@ -109,10 +127,11 @@ export const resolveServiceSubscription = Effect.fn(
     aggregateName,
     aggregateVersion,
   });
-  const declared = yield* validateServiceSelectionBinding({
-    spec,
-    key: { ...key, aggregateName, aggregateVersion, aggregateId },
+  const address = { ...key, aggregateName, aggregateVersion, aggregateId };
+  const declared = yield* requireDeclaredSelection({
+    key: address,
     binding,
+    subscriptions: getServiceSelectionSubscriptions(spec, address),
   });
   yield* Effect.promise(activate);
   return declared;
@@ -122,8 +141,10 @@ export const subscribeServiceSelection = Effect.fn(
   'ServiceVersionRepo.subscribeSelection',
 )(function* (
   props: ISubscriptionLookup &
-    IEnrollment &
-    IServiceSelectionSubscription & { key: typeof ServiceAddress.Type },
+    IEnrollment & {
+      key: typeof ServiceAddress.Type;
+      subscription: IServiceSelectionSubscription;
+    },
 ) {
   const declared = yield* resolveServiceSubscription(props);
   yield* props.commitWithRecovery(enrollSelectionTx(props.db, declared));
