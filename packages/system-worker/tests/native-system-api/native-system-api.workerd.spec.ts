@@ -4,7 +4,6 @@ import { makeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
@@ -25,11 +24,7 @@ import {
 } from '@zerospin/owner-release-worker/AggregateVersionRepo/authorizeAggregateSession/authorizeAggregateSession';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeSystemApi } from '@zerospin/sdk/server';
-import {
-  encodeShape,
-  makeDrizzleSchemaFromTable,
-  primitives,
-} from '@zerospin/shapes';
+import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { newHttpBatchRpcResponse, RpcTarget, serialize } from 'capnweb';
 import {
@@ -48,15 +43,16 @@ import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 
-import { AggregateActorHistory } from '../../src/AggregateActorVersionChain/AggregateActorHistory.ts';
-import { AggregateActorVersionChain } from '../../src/AggregateActorVersionChain/AggregateActorVersionChain.ts';
+import * as delivery from '../../src/actorSocket/delivery.ts';
+import type { IState } from '../../src/actorSocket/types.ts';
+import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
+import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
 import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { appendAggregateCommand } from '../../src/AggregateChain/appendAggregateCommand.ts';
+import * as access from '../../src/AggregateChain/requireSessionAccess.ts';
 import { genesisDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
-import { AggregateSessionChain } from '../../src/aggregateSessionChain/AggregateSessionChain.ts';
-import type { IAggregateSessionConnectionState } from '../../src/aggregateSessionChain/connectionState.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import * as aggregateRepos from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
@@ -68,6 +64,7 @@ import { callActorRelease } from '../../src/ownerOperations/callActorRelease.ts'
 import { callOwnerRelease } from '../../src/ownerOperations/callOwnerRelease.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
 import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
@@ -962,62 +959,55 @@ describeSystem?.('Native typed SystemApi', () => {
     );
   });
 
-  it('routes a spent socket admission via private fetch with only the issued Actor destination', async () => {
-    const fetch = vi.fn(async (_request: Request) => new Response('forwarded'));
+  it('routes the Service upgrade directly to the verified Actor identity', async () => {
     const systemId = getInstanceSystemId();
-    const response = await withEnv(
-      {
-        ...env,
-        ZEROSPIN_HOSTED_INSTANCE_ROUTING: { fetch },
-      },
-      () =>
-        Effect.runPromise(
-          forwardSessionSocket({
-            request: new Request(
-              'https://system.test/ws-service-session-commands?ticket=spent',
-              {
-                headers: {
-                  Upgrade: 'websocket',
-                  'x-zerospin-owner-release': 'forged',
-                  'x-zerospin-actor-chain': 'forged',
-                },
-              },
-            ),
-            systemId,
-            admission: {
-              ...release,
-              kind: 'serviceActor',
-              projection: {},
-              nodeId: null,
-              claims: { identity: { userId: 'reader' }, claims: {} },
-              serviceSessionLock: {
-                ...release,
-                identity: encodeShape(
-                  makeIdentity({ userId: primitives.text() }),
-                ),
-                identityBindings: {},
-                actorName: 'viewer',
-                actorVersion: 1,
-                sessionName: 'view',
-                models: {},
-                contracts: {},
-              },
+    const admission = {
+      ...release,
+      kind: 'serviceActor' as const,
+      projection: {},
+      nodeId: null,
+      claims: operatorClaims,
+      serviceSessionLock: operatorLock,
+    };
+    const fetch = vi
+      .spyOn(ServiceActorChain.prototype, 'fetch')
+      .mockImplementation(async function (
+        this: ServiceActorChain,
+        request: Request,
+      ) {
+        expect(this.key).toEqual({
+          systemId,
+          serviceName: release.serviceName,
+          actorName: operator.name,
+          identity: operatorClaims.identity,
+        });
+        expect(new URL(request.url).search).toBe('');
+        expect(
+          JSON.parse(request.headers.get('x-zerospin-admission')!),
+        ).toEqual(admission);
+        expect(request.headers.has('x-zerospin-owner-release')).toBe(false);
+        expect(request.headers.has('x-zerospin-actor-chain')).toBe(false);
+        return new Response('forwarded');
+      });
+    const response = await Effect.runPromise(
+      forwardSessionSocket({
+        request: new Request(
+          'https://system.test/ws-service-session-commands?ticket=spent',
+          {
+            headers: {
+              Upgrade: 'websocket',
+              'x-zerospin-owner-release': 'forged',
+              'x-zerospin-actor-chain': 'forged',
+              'x-zerospin-admission': 'forged',
             },
-          }),
+          },
         ),
+        systemId,
+        admission,
+      }),
     );
-    if (!(response instanceof Response)) {
-      throw new Error('Missing socket response');
-    }
     expect(await response.text()).toBe('forwarded');
-    const forwarded = fetch.mock.calls[0]![0];
-    expect(new URL(forwarded.url).search).toBe('');
-    expect(forwarded.headers.get('x-zerospin-owner-release')).toBe(
-      JSON.stringify(release),
-    );
-    expect(
-      decodeURIComponent(forwarded.headers.get('x-zerospin-actor-chain')!),
-    ).toContain(systemId + '/reservations/1/viewer/1/');
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   const request = {
@@ -2201,26 +2191,37 @@ describeSystem?.('Native typed SystemApi', () => {
   );
 });
 
-function pauseAccessCheck() {
+// Pause the Actor Chain's access check, after AggregateChain verifies Node ownership.
+function pauseAccessCheck(refuse = false) {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  vi.spyOn(
-    AggregateVersionRepo.prototype,
-    'checkSessionAccess',
-  ).mockImplementationOnce(async () => {
-    started.resolve();
-    await release.promise;
-    return {
-      result: { _tag: 'Success', success: null },
-      telemetry: emptyTelemetryBatch(),
-    };
-  });
+  const authorize = access.requireSessionAccess;
+  vi.spyOn(access, 'requireSessionAccess').mockImplementationOnce(props =>
+    Effect.promise(() => {
+      started.resolve();
+      return release.promise;
+    }).pipe(
+      Effect.andThen(() =>
+        refuse
+          ? Effect.fail(makeZerospinError('session-access-revoked'))
+          : authorize(props),
+      ),
+    ),
+  );
   return { started: started.promise, release: release.resolve };
 }
-const describeHolder = isWorkerdProject('native-system-api-aggregate')
-  ? describe
-  : undefined;
+const describeHolder = isWorkerdProject('native-system-api-service')
+  ? undefined
+  : describe;
 describeHolder?.('Account holder access', () => {
+  beforeEach(async () => {
+    if (isWorkerdProject('native-system-api')) {
+      expect(
+        (await env.SYSTEM_REPO.getByName('system').registerSystemSpec({ spec }))
+          .result._tag,
+      ).toBe('Success');
+    }
+  });
   const aggregateId = 'acc_access';
   const userId = 'arv_carol';
   const actor = system.aggregates.account.releases[1].actors.holder;
@@ -2262,32 +2263,20 @@ describeHolder?.('Account holder access', () => {
       expiresAt: 1,
     }),
   };
-  const holder = () => {
-    const systemId = getInstanceSystemId();
-    const key = { systemId, ...definition, aggregateId, identity: { userId } };
-
-    const projection = Effect.runSync(
-      AggregateActorVersionRepo.getRepo({ key }),
-    );
-    const history = Effect.runSync(
-      AggregateActorVersionChain.getRepo({
-        key: { systemId, ...definition, aggregateId, projection: {} },
-      }),
-    );
-    const owner = accountRepo(aggregateId);
-    return {
-      projection,
-      history,
-      owner,
-      source: aggregateChain(aggregateId),
-      systemRepo: env.NATIVE_TEST_SYSTEM_REPO.getByName('system'),
-    };
-  };
+  const holderKey = () => ({
+    systemId: getInstanceSystemId(),
+    ...definition,
+    aggregateId,
+    identity: { userId },
+  });
   const credentials = { aggregateId, credentials: { userId } };
   const api = () =>
     new AggregateApi({ systemName: system.name, ...definition });
-  it('leaves the Actor unenrolled until a grant on a different release', async () => {
-    const { source, projection } = holder();
+  aggregateTest('waits for a cross-release grant to enroll', async () => {
+    const source = aggregateChain(aggregateId);
+    const projection = Effect.runSync(
+      AggregateActorVersionRepo.getRepo({ key: holderKey() }),
+    );
     const identity = await api().authenticate(credentials);
     const enrollment = vi.spyOn(
       AggregateActorVersionRepo.prototype,
@@ -2328,6 +2317,9 @@ describeHolder?.('Account holder access', () => {
     session: Awaited<ReturnType<IIdentity['openSession']>>,
   ) {
     const nodeId = 'node_holder';
+    await expect
+      .poll(async () => (await session.getSnapshot(snapshot(nodeId))).result)
+      .toMatchObject({ success: { aggregateIndex: 1 } });
     const { result } = await session.getSnapshot(snapshot(nodeId));
     if (result._tag === 'Failure') throw result.failure;
     const { aggregateIndex, dispositionChainHash } = result.success;
@@ -2339,36 +2331,23 @@ describeHolder?.('Account holder access', () => {
       dispositionChainHash,
     };
   }
-  it('withholds the Aggregate checkpoint if access closes during resume', async () => {
-    const { systemRepo, projection, source } = holder();
+  systemTest('withholds the checkpoint on an access outage', async () => {
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const source = aggregateChain(aggregateId);
     const identity = await api().authenticate(credentials);
     await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
     const session = await identity.openSession(request);
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
     const resume = await readHolderCheckpoint(session);
     const held = await connectActorSocket(
       systemRepo,
       await session.createWebSocketTicket(ticketRequest),
     );
-    const unavailableReply = await Effect.runPromise(pendingReleaseReply);
-    const checkpoint = AggregateActorHistory.prototype.getCheckpoint;
-    vi.spyOn(
-      AggregateActorHistory.prototype,
-      'getCheckpoint',
-    ).mockImplementationOnce(function (this: AggregateActorHistory, index) {
-      vi.spyOn(
-        AggregateVersionRepo.prototype,
-        'checkSessionAccess',
-      ).mockResolvedValue(unavailableReply);
-      return checkpoint.call(this, index);
-    });
+    vi.spyOn(access, 'requireSessionAccess').mockReturnValue(
+      Effect.fail(makeZerospinError('session-access-unavailable')),
+    );
     held.socket.send(
       JSON.stringify({
         ...resume,
@@ -2384,19 +2363,18 @@ describeHolder?.('Account holder access', () => {
     );
   });
 
-  it('ignores a stale refusal after the user changes during resume', async () => {
-    const { systemRepo, owner, history, projection, source } = holder();
+  systemTest('ignores a refusal for a replaced user', async () => {
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const source = aggregateChain(aggregateId);
+    const history = Effect.runSync(
+      getAggregateActorChain({ key: holderKey() }),
+    );
     const identity = await api().authenticate(credentials);
     await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
     const first = await identity.openSession(request);
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
     const checkpoint = await readHolderCheckpoint(first);
     expect(checkpoint.aggregateIndex).toBe(1);
     const resume = JSON.stringify(checkpoint);
@@ -2406,23 +2384,19 @@ describeHolder?.('Account holder access', () => {
       await secondSession.createWebSocketTicket(ticketRequest),
     );
     const resumeSettled = Promise.withResolvers<void>();
-    const dispatch = AggregateActorVersionChain.prototype.onMessage;
-    vi.spyOn(
-      AggregateActorVersionChain.prototype,
-      'onMessage',
-    ).mockImplementationOnce(
-      async function (this: AggregateActorVersionChain, connection, message) {
+    const dispatch = AggregateActorChain.prototype.onMessage;
+    vi.spyOn(AggregateActorChain.prototype, 'onMessage').mockImplementationOnce(
+      async function (this: AggregateActorChain, connection, message) {
         await dispatch.call(this, connection, message);
         resumeSettled.resolve();
       },
     );
 
-    const check = pauseAccessCheck();
+    const check = pauseAccessCheck(true);
     replaced.socket.send(resume);
-    await runInDurableObject(owner, () => check.started);
+    await runInDurableObject(history, () => check.started);
     await runInDurableObject(history, instance => {
-      const [connection] =
-        instance.getConnections<IAggregateSessionConnectionState>();
+      const [connection] = instance.getConnections<IState>();
       const state = connection?.state;
       if (!connection || state?.phase !== 'replaying') {
         expect.fail('Expected paused resume');
@@ -2432,14 +2406,18 @@ describeHolder?.('Account holder access', () => {
         claims: { ...state.claims, identity: { userId: 'arv_other' } },
       });
     });
-    await runInDurableObject(owner, () => check.release());
+    await runInDurableObject(history, () => check.release());
     await runInDurableObject(history, () => resumeSettled.promise);
     expect(replaced.closed).toEqual([]);
     expect(replaced.frames.at(-1)?.type).toBe('ready');
     replaced.socket.close();
   });
-  it('allows retry after failed replay during open and resume', async () => {
-    const { systemRepo, projection, source } = holder();
+  aggregateTest('retries open and resume after replay fails', async () => {
+    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
+    const source = aggregateChain(aggregateId);
+    const projection = Effect.runSync(
+      AggregateActorVersionRepo.getRepo({ key: holderKey() }),
+    );
     const identity = await api().authenticate(credentials);
     await source.admitDirectCommand({ command: grant });
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
@@ -2495,219 +2473,203 @@ describeHolder?.('Account holder access', () => {
 
     socket.close();
   });
-  it('rechecks a fixed snapshot and waiting replay across revocation and regrant', async () => {
-    const { systemRepo, source, history, owner, projection } = holder();
-
-    const identity = await api().authenticate(credentials);
-    await source.admitDirectCommand({ command: grant });
-    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
-      'Success',
-    );
-    const first = await identity.openSession(request);
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
-    const checkpoint = await readHolderCheckpoint(first);
-    expect(checkpoint.aggregateIndex).toBe(1);
-    const resume = JSON.stringify(checkpoint);
-    const issued = (await first.createWebSocketTicket(ticketRequest)).result;
-    if (issued._tag !== 'Success') {
-      expect.fail('Expected Actor access');
-    }
-
-    const { socket, frames, closed } = await connectActorSocket(
-      systemRepo,
-      await first.createWebSocketTicket(ticketRequest),
-    );
-    socket.send(resume);
-    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
-    const lagging = await connectActorSocket(
-      systemRepo,
-      await first.createWebSocketTicket(ticketRequest),
-    );
-    // Pause one replay at its checkpoint while the live socket resumes.
-    const checkpointRequested = Promise.withResolvers<void>();
-    const releaseCheckpoint = Promise.withResolvers<void>();
-    const releaseSnapshot = Promise.withResolvers<void>();
-
-    const getCheckpoint = AggregateActorHistory.prototype.getCheckpoint;
-    const pending = vi
-      .spyOn(AggregateActorHistory.prototype, 'getCheckpoint')
-      .mockImplementationOnce(function (this: AggregateActorHistory, index) {
-        return Effect.promise(() => {
-          checkpointRequested.resolve();
-          return releaseCheckpoint.promise;
-        }).pipe(Effect.andThen(getCheckpoint.call(this, index)));
-      });
-
-    let check: ReturnType<typeof pauseAccessCheck> | undefined;
-    try {
-      lagging.socket.send(resume);
-      await runInDurableObject(history, () => checkpointRequested.promise);
-      // Hold the previous live attachment's refusal across a fresh resume.
-      const deliverySettled = Promise.withResolvers<void>();
-      const deliver = AggregateSessionChain.prototype.deliverToConnection;
-      vi.spyOn(
-        AggregateSessionChain.prototype,
-        'deliverToConnection',
-      ).mockImplementationOnce(function (this: AggregateSessionChain, ...args) {
-        deliver.call(this, ...args);
-        deliverySettled.resolve();
-      });
-
-      check = pauseAccessCheck();
-      await source.admitDirectCommand({
-        command: {
-          ...change,
-          payload: JSON.stringify({
-            reservationId: 'arv_earlier',
-            action: 'create',
-            expiresAt: 2,
-          }),
-        },
-      });
-      expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+  systemTest(
+    'rechecks snapshots and replay on revocation',
+    async () => {
+      const systemRepo = env.SYSTEM_REPO.getByName('system');
+      const source = aggregateChain(aggregateId);
+      const history = Effect.runSync(
+        getAggregateActorChain({ key: holderKey() }),
+      );
+      const identity = await api().authenticate(credentials);
+      await source.admitDirectCommand({ command: grant });
+      expect((await source.executeCommandsThrough(1)).result._tag).toBe(
         'Success',
       );
-      await runInDurableObject(owner, () => check?.started);
+      const first = await identity.openSession(request);
+      const checkpoint = await readHolderCheckpoint(first);
+      expect(checkpoint.aggregateIndex).toBe(1);
+      const resume = JSON.stringify(checkpoint);
+      const issued = (await first.createWebSocketTicket(ticketRequest)).result;
+      if (issued._tag !== 'Success') {
+        expect.fail('Expected Actor access');
+      }
+
+      const { socket, frames, closed } = await connectActorSocket(
+        systemRepo,
+        await first.createWebSocketTicket(ticketRequest),
+      );
       socket.send(resume);
-      await expect
-        .poll(() => frames.at(-1))
-        .toMatchObject({
-          type: 'replay-complete',
-          aggregateIndex: 2,
-        });
-      await runInDurableObject(owner, () => check?.release());
-      await runInDurableObject(history, () => deliverySettled.promise);
-      await runInDurableObject(history, instance => {
-        expect(
-          Array.from(
-            instance.getConnections<IAggregateSessionConnectionState>(),
-          ).some(connection => connection.state?.phase === 'live'),
-        ).toBe(true);
-      });
-      expect(closed).toEqual([]);
-
-      // Revoke after the snapshot is fixed but before its access check.
-      const getSnapshot = AggregateActorVersionRepo.prototype.getSnapshot;
-      const snapshotCaptured = Promise.withResolvers<void>();
-      vi.spyOn(
-        AggregateActorVersionRepo.prototype,
-        'getSnapshot',
-      ).mockImplementationOnce(
-        async function (this: AggregateActorVersionRepo, props) {
-          const result = await getSnapshot.call(this, props);
-          snapshotCaptured.resolve();
-          await releaseSnapshot.promise;
-          return result;
-        },
+      await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+      const lagging = await connectActorSocket(
+        systemRepo,
+        await first.createWebSocketTicket(ticketRequest),
       );
-
-      const checkedSnapshot = first.getSnapshot(snapshot('node_holder'));
-      await runInDurableObject(projection, () => snapshotCaptured.promise);
-      await source.admitDirectCommand({
-        command: {
-          ...change,
-          aggregateVersion: 2,
-          actorVersion: accountSystemVersion,
-          payload: JSON.stringify({
-            reservationId: 'arv_carol',
-            action: 'delete',
-            expiresAt: 0,
-          }),
-        },
-      });
-      expect((await source.executeCommandsThrough(3)).result._tag).toBe(
-        'Success',
-      );
-      expect(
-        (await first.createWebSocketTicket(ticketRequest)).result,
-      ).toMatchObject(denied);
-      await runInDurableObject(projection, () => releaseSnapshot.resolve());
-      expect((await checkedSnapshot).result).toMatchObject(denied);
-      await runInDurableObject(history, () => releaseCheckpoint.resolve());
-      await expect.poll(() => lagging.closed.at(0)).toEqual(revokedSocket);
-      await expect.poll(() => closed.at(0)).toEqual(revokedSocket);
-      const refused = await systemRepo.fetch(
-        new Request(
-          `https://tickets.example/ws-aggregate-session-commands?ticket=${issued.success.ticket}`,
-          { headers: { Upgrade: 'websocket' } },
-        ),
-      );
-      expect(refused.status).toBe(401);
-      const revoked = await identity.openSession(request);
-      expect(
-        (await revoked.createWebSocketTicket(ticketRequest)).result,
-      ).toMatchObject(denied);
-      await source.admitDirectCommand({
-        command: {
-          ...change,
-          aggregateVersion: 2,
-          actorVersion: accountSystemVersion,
-          payload: JSON.stringify({
-            reservationId: 'arv_during',
-            action: 'create',
-            expiresAt: 4,
-          }),
-        },
-      });
-
-      expect(
-        (await source.admitDirectCommand({ command: grant })).result._tag,
-      ).toBe('Success');
-      expect((await source.executeCommandsThrough(5)).result._tag).toBe(
-        'Success',
-      );
-      // Both a retained capability and a new open see restored access.
-      const fresh = await identity.openSession(request);
-      expect(
-        (await first.createWebSocketTicket(ticketRequest)).result._tag,
-      ).toBe('Success');
-      await expect
-        .poll(
-          async () =>
-            (
-              await fresh.getBrowserCommands({
-                args: [{ aggregateVersion: 1, afterAggregateIndex: 2 }],
-                traceContext: null,
-              })
-            ).result,
-        )
-        .toMatchObject({
-          success: {
-            tip: 5,
-            commands: [
-              { aggregateIndex: 3 },
-              { aggregateIndex: 4 },
-              { aggregateIndex: 5 },
-            ],
+      const replay = pauseAccessCheck();
+      const releaseSnapshot = Promise.withResolvers<void>();
+      let check: ReturnType<typeof pauseAccessCheck> | undefined;
+      try {
+        lagging.socket.send(resume);
+        await runInDurableObject(history, () => replay.started);
+        // Hold the previous live attachment's refusal across a fresh resume.
+        const deliverySettled = Promise.withResolvers<void>();
+        const flush = delivery.flush;
+        vi.spyOn(delivery, 'flush').mockImplementationOnce(props =>
+          flush(props).pipe(
+            Effect.ensuring(Effect.sync(() => deliverySettled.resolve())),
+          ),
+        );
+        check = pauseAccessCheck(true);
+        await source.admitDirectCommand({
+          command: {
+            ...change,
+            payload: JSON.stringify({
+              reservationId: 'arv_earlier',
+              action: 'create',
+              expiresAt: 2,
+            }),
           },
         });
-    } finally {
-      await runInDurableObject(projection, () => releaseSnapshot.resolve());
-      await runInDurableObject(owner, () => check?.release());
-      await runInDurableObject(history, () => releaseCheckpoint.resolve());
-      pending.mockRestore();
-    }
+        expect((await source.executeCommandsThrough(2)).result._tag).toBe(
+          'Success',
+        );
+        await runInDurableObject(history, () => check?.started);
+        socket.send(resume);
+        await expect
+          .poll(() => frames.at(-1))
+          .toMatchObject({
+            type: 'replay-complete',
+            aggregateIndex: 2,
+          });
+        await runInDurableObject(history, () => check?.release());
+        await runInDurableObject(history, () => deliverySettled.promise);
+        await runInDurableObject(history, instance => {
+          expect(
+            Array.from(instance.getConnections<IState>()).some(
+              connection => connection.state?.phase === 'live',
+            ),
+          ).toBe(true);
+        });
+        expect(closed).toEqual([]);
 
-    expect(
-      frames.flatMap(frame =>
-        frame.type === 'commands'
-          ? frame.commands.map(command => command.aggregateIndex)
-          : [],
-      ),
-    ).toEqual([2]);
-    expect(lagging.frames.filter(frame => frame.type === 'commands')).toEqual(
-      [],
-    );
-  }, 20_000);
+        // Revoke after the snapshot is fixed but before its access check.
+        const register = AggregateChain.prototype.registerNode;
+        const snapshotCaptured = Promise.withResolvers<void>();
+        vi.spyOn(
+          AggregateChain.prototype,
+          'registerNode',
+        ).mockImplementationOnce(async function (this: AggregateChain, props) {
+          snapshotCaptured.resolve();
+          await releaseSnapshot.promise;
+          return register.call(this, props);
+        });
+        const checkedSnapshot = first.getSnapshot(snapshot('node_holder'));
+        await runInDurableObject(source, () => snapshotCaptured.promise);
+        await source.admitDirectCommand({
+          command: {
+            ...change,
+            aggregateVersion: 2,
+            actorVersion: accountSystemVersion,
+            payload: JSON.stringify({
+              reservationId: 'arv_carol',
+              action: 'delete',
+              expiresAt: 0,
+            }),
+          },
+        });
+        expect((await source.executeCommandsThrough(3)).result._tag).toBe(
+          'Success',
+        );
+        expect(
+          (await first.createWebSocketTicket(ticketRequest)).result,
+        ).toMatchObject(denied);
+        await runInDurableObject(source, () => releaseSnapshot.resolve());
+        expect((await checkedSnapshot).result).toMatchObject(denied);
+        await runInDurableObject(history, () => replay.release());
+        await expect.poll(() => lagging.closed.at(0)).toEqual(revokedSocket);
+        await expect.poll(() => closed.at(0)).toEqual(revokedSocket);
+        const refused = await systemRepo.fetch(
+          new Request(
+            `https://tickets.example/ws-aggregate-session-commands?ticket=${issued.success.ticket}`,
+            { headers: { Upgrade: 'websocket' } },
+          ),
+        );
+        expect(refused.status).toBe(401);
+        const revoked = await identity.openSession(request);
+        expect(
+          (await revoked.createWebSocketTicket(ticketRequest)).result,
+        ).toMatchObject(denied);
+        await source.admitDirectCommand({
+          command: {
+            ...change,
+            aggregateVersion: 2,
+            actorVersion: accountSystemVersion,
+            payload: JSON.stringify({
+              reservationId: 'arv_during',
+              action: 'create',
+              expiresAt: 4,
+            }),
+          },
+        });
+
+        expect(
+          (await source.admitDirectCommand({ command: grant })).result._tag,
+        ).toBe('Success');
+        expect((await source.executeCommandsThrough(5)).result._tag).toBe(
+          'Success',
+        );
+        // Both a retained capability and a new open see restored access.
+        const fresh = await identity.openSession(request);
+        expect(
+          (await first.createWebSocketTicket(ticketRequest)).result._tag,
+        ).toBe('Success');
+        await expect
+          .poll(
+            async () =>
+              (
+                await fresh.getBrowserCommands({
+                  args: [{ aggregateVersion: 1, afterAggregateIndex: 2 }],
+                  traceContext: null,
+                })
+              ).result,
+          )
+          .toMatchObject({
+            success: {
+              tip: 5,
+              commands: [
+                { aggregateIndex: 3 },
+                { aggregateIndex: 4 },
+                { aggregateIndex: 5 },
+              ],
+            },
+          });
+      } finally {
+        await runInDurableObject(source, () => releaseSnapshot.resolve());
+        await runInDurableObject(history, () => check?.release());
+        await runInDurableObject(history, () => replay.release());
+      }
+
+      expect(
+        frames.flatMap(frame =>
+          frame.type === 'commands'
+            ? frame.commands.map(command => command.aggregateIndex)
+            : [],
+        ),
+      ).toEqual([2]);
+      expect(lagging.frames.filter(frame => frame.type === 'commands')).toEqual(
+        [],
+      );
+    },
+    20_000,
+  );
 });
-aggregateTest(
+systemTest(
   'forwards retained Aggregate Actor admissions once with only their trusted headers',
   async () => {
-    const systemRepo = env.NATIVE_TEST_SYSTEM_REPO.getByName('system');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
     const actorClaims = {
       aggregateId: 'acc_forwarded',
       identity: { userId: '雪/../viewer' },
@@ -2717,8 +2679,8 @@ aggregateTest(
     };
     const path = '/ws-aggregate-session-commands';
     const forwarded: { key: object; request: Request }[] = [];
-    vi.spyOn(AggregateActorVersionChain.prototype, 'fetch').mockImplementation(
-      async function (this: AggregateActorVersionChain, request: Request) {
+    vi.spyOn(AggregateActorChain.prototype, 'fetch').mockImplementation(
+      async function (this: AggregateActorChain, request: Request) {
         forwarded.push({ key: this.key, request });
         return new Response('Aggregate Actor forwarded', { status: 200 });
       },
@@ -2738,6 +2700,7 @@ aggregateTest(
     const request = new Request(url, {
       headers: {
         Upgrade: 'websocket',
+        'x-zerospin-admission': 'forged',
         'x-zerospin-origin': 'caller-origin',
         'x-zerospin-claims': 'caller-claims',
         'x-zerospin-producer': 'caller-node',
@@ -2754,9 +2717,10 @@ aggregateTest(
 
     expect(received.key).toEqual({
       systemId: getInstanceSystemId(),
-      ...viewerAddress,
+      aggregateName: account.aggregateName,
+      actorName: viewer.name,
       aggregateId: actorClaims.aggregateId,
-      projection: {},
+      identity: actorClaims.identity,
     });
     const forwardedUrl = new URL(received.request.url);
     expect(forwardedUrl.pathname).toBe(path);
@@ -2770,13 +2734,18 @@ aggregateTest(
         ),
       ),
     ).toEqual({
-      'x-zerospin-claims': expect.any(String),
-      'x-zerospin-producer': 'null',
-      'x-zerospin-aggregate-session-lock': JSON.stringify(viewerLock),
+      'x-zerospin-admission': expect.any(String),
     });
     expect(
-      JSON.parse(received.request.headers.get('x-zerospin-claims')!),
-    ).toEqual(actorClaims);
+      JSON.parse(received.request.headers.get('x-zerospin-admission')!),
+    ).toEqual({
+      ...account,
+      kind: 'aggregateActor',
+      aggregateId: actorClaims.aggregateId,
+      claims: actorClaims,
+      nodeId: null,
+      aggregateSessionLock: viewerLock,
+    });
     expect((await systemRepo.fetch(new Request(request))).status).toBe(401);
     expect(forwarded).toHaveLength(1);
   },
@@ -3223,35 +3192,41 @@ serviceTest(
   },
 );
 
-const viewerSocketKey = () => ({
-  systemId: getInstanceSystemId(),
-  ...viewerAddress,
-  aggregateId: viewerClaims.aggregateId,
-  projection: viewerClaims.projection,
-});
-function viewerHistory() {
-  return Effect.runSync(
-    AggregateActorVersionChain.getRepo({ key: viewerSocketKey() }),
-  );
-}
-
-aggregateTest(
-  'reveals private failure and progress only to the original Node and complete claims',
+systemTest(
+  'reveals private failure and progress only on the original Node socket',
   async () => {
-    const history = viewerHistory();
-    const initial = await history.initializeCheckpoint({
-      caughtUpThrough: 0,
-      dispositionChainHash: genesisDispositionChainHash(),
-    });
-    expect(initial.result._tag).toBe('Success');
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    const verified = await viewerApi().authenticate(viewerIdentity);
+    const session = await verified.openSession(viewerRequest);
+    const sourceKey = viewerKey();
+    const history = Effect.runSync(getAggregateActorChain({ key: sourceKey }));
     const nodeId = 'node_private';
-    const claims = { ...viewerClaims, claims: { department: 'finance' } };
-    const sessionName = 'reader';
+    const otherNode = 'node_other';
+
+    for (const device of [nodeId, otherNode]) {
+      await expect
+        .poll(async () => (await session.getSnapshot(snapshot(device))).result)
+        .toMatchObject({ success: { aggregateIndex: 0 } });
+    }
+    const own = await connectActorSocket(
+      systemRepo,
+      await session.createWebSocketTicket(ticketRequest),
+    );
+    const other = await connectActorSocket(
+      systemRepo,
+      await session.createWebSocketTicket(ticketRequest),
+    );
     const commandResolution = {
       nodeId,
       pushIndex: 1,
-      sessionName,
-      claims: { aggregateId: claims.aggregateId, identity: claims.identity },
+      sessionName: viewerRequest.sessionName,
+      claims: {
+        aggregateId: sourceKey.aggregateId,
+        identity: sourceKey.identity,
+      },
       failure: {
         _tag: 'ZerospinError' as const,
         code: 'fixture-private-completion',
@@ -3261,7 +3236,7 @@ aggregateTest(
       },
     };
     const result = await history.appendExposedCommands({
-      sourceKey: viewerSocketKey(),
+      sourceKey,
       commands: [
         {
           id: 'cmd_private_completion',
@@ -3274,69 +3249,87 @@ aggregateTest(
       ],
     });
     expect(result.result._tag).toBe('Success');
-    const actor = {
-      actorName: viewer.name,
-      actorVersion: viewer.version,
-      claims,
+    const resume = {
+      type: 'resume',
+      aggregateIndex: 0,
+      dispositionChainHash: genesisDispositionChainHash(),
+      outcomeIndex: 0,
     };
-    const recovery = {
-      nodeId,
-      ...actor,
-      sessionName,
-      throughAggregateIndex: 1,
-    };
-    expect((await history.getResolvedThrough(recovery)).result).toEqual({
-      _tag: 'Success',
-      success: 1,
+    own.socket.send(JSON.stringify({ ...resume, nodeId }));
+    other.socket.send(JSON.stringify({ ...resume, nodeId: otherNode }));
+    await expect
+      .poll(() => own.frames.at(-1))
+      .toMatchObject({
+        type: 'replay-complete',
+        aggregateIndex: 1,
+        outcomeIndex: 1,
+      });
+    await expect
+      .poll(() => other.frames.at(-1))
+      .toMatchObject({
+        type: 'replay-complete',
+        aggregateIndex: 1,
+        outcomeIndex: 0,
+      });
+    expect(own.frames.at(-2)).toMatchObject({
+      type: 'commands',
+      commands: [
+        { failure: { code: 'fixture-private-completion' }, pushIndex: 1 },
+      ],
     });
-    const wrongClaims = { ...claims, identity: { userId: 'other' } };
+    expect(other.frames.at(-2)).toMatchObject({
+      type: 'commands',
+      commands: [{ failure: null }],
+    });
+    expect(other.frames.at(-2)).not.toHaveProperty('commands.0.pushIndex');
+    // Neither a second device nor another identity can inherit this Node's progress.
+    other.socket.send(
+      JSON.stringify({
+        ...resume,
+        nodeId: otherNode,
+        aggregateIndex: 1,
+        dispositionChainHash: '1'.repeat(64),
+        outcomeIndex: 1,
+      }),
+    );
+    await expect
+      .poll(() => other.closed.at(0))
+      .toEqual({ code: 4003, reason: 'state-required' });
+    expect(other.frames.at(-1)).toEqual({
+      type: 'state-required',
+      reason: 'connection-state-invalid',
+    });
     expect(
-      (await history.getResolvedThrough({ ...recovery, claims: wrongClaims }))
-        .result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'node-recovery-caller-mismatch' },
+      other.frames.filter(frame => frame.type === 'commands'),
+    ).toHaveLength(1);
+    const changed = await viewerApi().authenticate({
+      ...viewerIdentity,
+      credentials: { userId: 'other' },
     });
-    const definition = { ...actor, name: sessionName, modelNames: [] };
-    const replay = {
-      afterAggregateIndex: 0,
-      afterPushIndex: 0,
-      nodeId,
-      definition,
-    };
-    await runInDurableObject(history, async instance => {
-      const own = await instance.getBrowserCommands(replay);
-      expect(own.result).toMatchObject({
-        _tag: 'Success',
-        success: {
-          commands: [{ failure: { code: 'fixture-private-completion' } }],
-          pushThrough: 1,
-        },
-      });
-      const other = await instance.getBrowserCommands({
-        ...replay,
-        nodeId: 'node_other',
-      });
-      expect(other.result).toMatchObject({
-        _tag: 'Success',
-        success: { commands: [{ failure: null }], pushThrough: 0 },
-      });
-      const changed = await instance.getBrowserCommands({
-        ...replay,
-        definition: { ...definition, claims: wrongClaims },
-      });
-      expect(changed.result).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'node-recovery-caller-mismatch' },
-      });
-      expect(changed.result).not.toHaveProperty('success');
+    const outsider = await changed.openSession(viewerRequest);
+    await expect
+      .poll(async () => (await outsider.getSnapshot(snapshot(nodeId))).result)
+      .toMatchObject({ failure: { code: 'node-admission-identity-mismatch' } });
+    const refused = await connectActorSocket(
+      systemRepo,
+      await outsider.createWebSocketTicket(ticketRequest),
+    );
+    refused.socket.send(JSON.stringify({ ...resume, nodeId }));
+    await expect
+      .poll(() => refused.closed.at(0))
+      .toEqual({ code: 4003, reason: 'state-required' });
+    expect(refused.frames.at(-1)).toEqual({
+      type: 'state-required',
+      reason: 'node-identity-mismatch',
     });
+    expect(refused.frames.some(frame => frame.type === 'commands')).toBe(false);
+    own.socket.close();
   },
 );
 
 const socketMismatch = 'aggregate-session-command-identity-mismatch';
 
-aggregateTest.each([
+systemTest.each([
   ['Aggregate ID', { aggregateId: 'other' }, socketMismatch],
   ['Aggregate name', { aggregateName: 'other' }, socketMismatch],
   ['Aggregate version', { aggregateVersion: 2 }, socketMismatch],
@@ -3353,32 +3346,19 @@ aggregateTest.each([
 ] as const)(
   'refuses an Aggregate socket push before admission for %s',
   async (_, changed, code) => {
-    const projection = Effect.runSync(
-      AggregateActorVersionRepo.getRepo({ key: viewerKey() }),
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
     );
-    await projection.awaitStartup();
-    await runDurableObjectAlarm(projection);
-    await expect
-      .poll(async () => (await projection.getInitializationStatus()).result)
-      .toMatchObject({ success: { status: 'ready' } });
     const nodeId = 'node_socket';
     const verified = await viewerApi().authenticate(viewerIdentity);
     const session = await verified.openSession(viewerRequest);
-    expect((await session.getSnapshot(snapshot(nodeId))).result._tag).toBe(
-      'Success',
-    );
-    const history = viewerHistory();
-    const { socket, frames } = await observeSocket(
-      await history.fetch(
-        new Request('https://actor.example/observe', {
-          headers: {
-            Upgrade: 'websocket',
-            'x-zerospin-claims': JSON.stringify(viewerClaims),
-            'x-zerospin-producer': JSON.stringify(nodeId),
-            'x-zerospin-aggregate-session-lock': JSON.stringify(viewerLock),
-          },
-        }),
-      ),
+    await expect
+      .poll(async () => (await session.getSnapshot(snapshot(nodeId))).result)
+      .toMatchObject({ success: { aggregateIndex: 0 } });
+    const { socket, frames } = await connectActorSocket(
+      systemRepo,
+      await session.createWebSocketTicket(ticketRequest),
     );
     const checkpoint = {
       aggregateIndex: 0,
