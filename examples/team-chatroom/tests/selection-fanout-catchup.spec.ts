@@ -218,6 +218,74 @@ describe('Bounded selection catch-up', () => {
       }),
   );
 
+  it.effect(
+    'releases saturated slots when one Search Chain never replies to its subscriptions',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { alarms, recoveryRegistry, wakeAt } = yield* openSelectionAlarms;
+        const search = [1, 2, 3, 4].map(serviceVersion => ({
+          ...users,
+          serviceName: 'search',
+          serviceVersion,
+        }));
+        for (const binding of [...search, users]) {
+          yield* alarms.commitWithRecovery(enrollSelectionTx(db, binding));
+        }
+        const full = yield* Deferred.make<void>();
+        const observed: string[] = [];
+        let active = 0;
+        const queue = makeSelectionFanoutQueue({
+          db,
+          getRelease: () => teamV2,
+          recoveryRegistry,
+          admit: ({ binding, input }) =>
+            Effect.gen(function* () {
+              observed.push(binding.serviceName);
+              if (binding.serviceName === 'search') {
+                active++;
+                if (active === 4) yield* Deferred.succeed(full, undefined);
+                return yield* Effect.never.pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      active--;
+                    }),
+                  ),
+                );
+              }
+              return {
+                binding,
+                id: 'cmd_initial',
+                destinationIndex: 1,
+                sourceIndex: input.sourceIndex,
+              };
+            }),
+        });
+        const [first] = search;
+        const stalled = yield* Effect.forkChild(
+          Effect.exit(queue.catchup(first!)),
+        );
+        yield* Deferred.await(full);
+        const healthy = yield* Effect.forkChild(queue.catchup(users));
+        yield* alarms.run();
+        yield* TestClock.adjust('30 seconds');
+        expect(observed).toEqual([
+          'search',
+          'search',
+          'search',
+          'search',
+          'users',
+        ]);
+        expect(active).toBe(0);
+        expect(yield* Fiber.join(healthy)).toBe(0);
+        expect(Exit.findErrorOption(yield* Fiber.join(stalled))).toMatchObject({
+          value: { code: 'selection-admission-timeout' },
+        });
+        expect(queue.due()).toHaveLength(4);
+        expect(wakeAt()).not.toBeNull();
+      }),
+  );
+
   // 1. Fail Search while Users succeeds.
   // 2. Dispatch the alarm and request catch-up just before cooldown ends.
   // 3. Let the alarm retry Search without a caller.

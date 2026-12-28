@@ -225,8 +225,18 @@ export function makeSelectionFanoutQueue(props: {
       release: getRelease(),
     });
     if ('acknowledgedIndex' in delivery) return delivery.acknowledgedIndex;
+    // One stalled Chain can occupy every slot through different subscriptions.
+    // Treat a missing reply like a lost reply. The durable assignment makes
+    // retry safe even if the Chain commits after this local deadline.
+    const reply = yield* admit(delivery).pipe(
+      Effect.timeoutOrElse({
+        duration: '30 seconds',
+        orElse: () =>
+          Effect.fail(makeZerospinError('selection-admission-timeout')),
+      }),
+    );
     const assignment = yield* Schema.decodeUnknownEffect(AssignmentSchema)(
-      yield* admit(delivery),
+      reply,
       { onExcessProperty: 'error' },
     ).pipe(
       mapParseError({

@@ -111,7 +111,7 @@ One queue per source VersionRepo serves all its subscriptions. The sender closes
 
 The source acknowledges the admitted position and deletes pending deltas in one transaction. Each selection retains everything above its lowest subscriber acknowledgement, using the enrollment position for subscribers still awaiting an initial reply. A lagging subscriber can keep a delta available without blocking another subscriber’s progress.
 
-The Repo alarm and `catchupSelection({ subscriber, binding })` use the same bounded sender. Each subscription has at most one delivery in flight. A failed delivery cools down independently and stays visible to the alarm. Cancelling a wait leaves durable work intact.
+The Repo alarm and `catchupSelection({ subscriber, binding })` use the same bounded sender. Each subscription has at most one delivery in flight. If a Chain does not reply within 30 seconds, the sender frees the slot and leaves the unacknowledged input due for retry. A failed delivery cools down independently and stays visible to the alarm. Cancelling a wait leaves durable work intact.
 
 The source checks the binding and captures the selection tip once per call. It returns that bound when the subscription has a non-null acknowledgement at or beyond it. At zero the subscriber still needs an initial admission. A first admission at 43 covers a wait through 42, and a new change at 43 cannot extend a wait already captured at 42.
 
