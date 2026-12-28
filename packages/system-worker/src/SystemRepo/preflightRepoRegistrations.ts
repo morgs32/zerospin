@@ -12,10 +12,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { actorCommandHistoryDbConfig } from '../actorCommandHistory/actorCommandHistoryDbConfig.js';
+import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
+import { aggregateActorChainNameUtils } from '../AggregateActorChain/aggregateActorChainName.js';
+import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import { aggregateActorCommandArchiveNameUtils } from '../AggregateActorCommandArchive/aggregateActorCommandArchiveName.js';
 import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
-import { aggregateActorCommandChainNameUtils } from '../AggregateActorCommandChain/aggregateActorCommandChainName.js';
-import { getAggregateActorCommandChain } from '../AggregateActorCommandChain/getAggregateActorCommandChain.js';
 import { aggregateActorVersionArchiveDbConfig } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveDbConfig.js';
 import { aggregateActorVersionArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
 import { aggregateActorVersionChainNameUtils } from '../AggregateActorVersionChain/aggregateActorVersionChainName.js';
@@ -47,10 +48,10 @@ import {
   getServiceVersionArchive,
   getServiceVersionChain,
 } from '../ownerOperations/releaseRepoNamespaces.js';
+import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
+import { serviceActorChainNameUtils } from '../ServiceActorChain/serviceActorChainName.js';
 import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
 import { serviceActorCommandArchiveNameUtils } from '../ServiceActorCommandArchive/serviceActorCommandArchiveName.js';
-import { getServiceActorCommandChain } from '../ServiceActorCommandChain/getServiceActorCommandChain.js';
-import { serviceActorCommandChainNameUtils } from '../ServiceActorCommandChain/serviceActorCommandChainName.js';
 import { serviceActorVersionArchiveDbConfig } from '../ServiceActorVersionArchive/serviceActorVersionArchiveDbConfig.js';
 import { serviceActorVersionArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
 import { serviceActorVersionChainDbConfig } from '../ServiceActorVersionChain/serviceActorVersionChainDbConfig.js';
@@ -184,20 +185,20 @@ export const releaseRepoLayouts = {
 };
 const layouts = {
   ...releaseRepoLayouts,
-  AggregateActorCommandChain: layout({
-    names: aggregateActorCommandChainNameUtils,
-    config: actorCommandHistoryDbConfig,
-    getRepo: getAggregateActorCommandChain,
+  AggregateActorChain: layout({
+    names: aggregateActorChainNameUtils,
+    config: actorChainDbConfig,
+    getRepo: getAggregateActorChain,
   }),
   AggregateActorCommandArchive: layout({
     names: aggregateActorCommandArchiveNameUtils,
     config: actorCommandHistoryDbConfig,
     getRepo: getAggregateActorCommandArchive,
   }),
-  ServiceActorCommandChain: layout({
-    names: serviceActorCommandChainNameUtils,
-    config: actorCommandHistoryDbConfig,
-    getRepo: getServiceActorCommandChain,
+  ServiceActorChain: layout({
+    names: serviceActorChainNameUtils,
+    config: actorChainDbConfig,
+    getRepo: getServiceActorChain,
   }),
   ServiceActorCommandArchive: layout({
     names: serviceActorCommandArchiveNameUtils,

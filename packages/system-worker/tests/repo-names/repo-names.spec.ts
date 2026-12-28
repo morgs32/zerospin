@@ -142,6 +142,10 @@ describe('Worker bindings', () => {
     SYSTEM_REPO: 'SystemRepo',
     AGGREGATE_CHAIN: 'AggregateChain',
     SERVICE_CHAIN: 'ServiceChain',
+    AGGREGATE_ACTOR_CHAIN: 'AggregateActorChain',
+    AGGREGATE_ACTOR_COMMAND_ARCHIVE: 'AggregateActorCommandArchive',
+    SERVICE_ACTOR_CHAIN: 'ServiceActorChain',
+    SERVICE_ACTOR_COMMAND_ARCHIVE: 'ServiceActorCommandArchive',
   });
   const aggregate = namespaces({
     AGGREGATE_VERSION_REPO: 'AggregateVersionRepo',

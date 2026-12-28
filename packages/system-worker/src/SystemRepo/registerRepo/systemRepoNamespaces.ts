@@ -2,8 +2,8 @@ import type {
   IAggregateAgentRepoRpc,
   IServiceAgentRepoRpc,
 } from '../../agentRepo/agentRepoBindings.js';
+import type { AggregateActorChain } from '../../AggregateActorChain/AggregateActorChain.js';
 import type { AggregateActorCommandArchive } from '../../AggregateActorCommandArchive/AggregateActorCommandArchive.js';
-import type { AggregateActorCommandChain } from '../../AggregateActorCommandChain/AggregateActorCommandChain.js';
 import type { AggregateActorVersionArchive } from '../../AggregateActorVersionArchive/AggregateActorVersionArchive.js';
 import type { AggregateActorVersionChain } from '../../AggregateActorVersionChain/AggregateActorVersionChain.js';
 import type { AggregateActorVersionRepo } from '../../AggregateActorVersionRepo/AggregateActorVersionRepo.js';
@@ -11,8 +11,8 @@ import type { AggregateChain } from '../../AggregateChain/AggregateChain.js';
 import type { AggregateVersionArchive } from '../../AggregateVersionArchive/AggregateVersionArchive.js';
 import type { AggregateVersionChain } from '../../AggregateVersionChain/AggregateVersionChain.js';
 import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js';
+import type { ServiceActorChain } from '../../ServiceActorChain/ServiceActorChain.js';
 import type { ServiceActorCommandArchive } from '../../ServiceActorCommandArchive/ServiceActorCommandArchive.js';
-import type { ServiceActorCommandChain } from '../../ServiceActorCommandChain/ServiceActorCommandChain.js';
 import type { ServiceActorVersionArchive } from '../../ServiceActorVersionArchive/ServiceActorVersionArchive.js';
 import type { ServiceActorVersionChain } from '../../ServiceActorVersionChain/ServiceActorVersionChain.js';
 import type { ServiceActorVersionRepo } from '../../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
@@ -110,14 +110,14 @@ declare global {
       SERVICE_VERSION_REPO: DurableObjectNamespace<
         Rpc.DurableObjectBranded & IServiceVersionRepo
       >;
-      AGGREGATE_ACTOR_COMMAND_CHAIN: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & AggregateActorCommandChain
+      AGGREGATE_ACTOR_CHAIN: DurableObjectNamespace<
+        Rpc.DurableObjectBranded & AggregateActorChain
       >;
       AGGREGATE_ACTOR_COMMAND_ARCHIVE: DurableObjectNamespace<
         Rpc.DurableObjectBranded & AggregateActorCommandArchive
       >;
-      SERVICE_ACTOR_COMMAND_CHAIN: DurableObjectNamespace<
-        Rpc.DurableObjectBranded & ServiceActorCommandChain
+      SERVICE_ACTOR_CHAIN: DurableObjectNamespace<
+        Rpc.DurableObjectBranded & ServiceActorChain
       >;
       SERVICE_ACTOR_COMMAND_ARCHIVE: DurableObjectNamespace<
         Rpc.DurableObjectBranded & ServiceActorCommandArchive

@@ -1,94 +1,79 @@
 import {
   ServiceHistoryCommandSchema,
+  type IHistoryRequest,
   type IServiceHistoryCommand,
+  type IServiceHistoryEntry,
 } from '@zerospin/core/commandHistory/CommandHistorySchema';
-import { serviceResolutionClaims } from '@zerospin/core/serviceSession/serviceResolutionClaims';
-import type { IZerospinError } from '@zerospin/error';
-import type * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
+import type { IZerospinErrorJson } from '@zerospin/error';
+import type { IRpcEnvelope } from '@zerospin/logger';
+import { DurableObject } from 'cloudflare:workers';
 
 import { actorCommandHistory } from '../actorCommandHistory/actorCommandHistory.js';
+import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
+import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
+import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import {
-  actorVersionHistory,
-  type IActorStorage,
-} from '../actorVersionHistory/actorVersionHistory.js';
+  makeWorkerRpcEnvelope,
+  runWorkerInvocation,
+} from '../runWorkerInvocation/runWorkerInvocation.js';
+import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
 import {
-  fromServiceActorRow,
-  ServiceActorVersionKeySchema,
-  toServiceActorRow,
-  type IServiceActorVersionArchive,
-  type IServiceActorVersionArchiveKey,
-} from '../ServiceActorVersionArchive/serviceActorArchive.js';
-import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
-import { ServiceExposedPublicationSchema } from '../serviceProjection/serviceExposedPublication.js';
+  frameworkWorkerRuntime,
+  readExecutingSystemSpec,
+  runWorkerPromise,
+} from '../workerConfiguration/workerConfiguration.js';
 
 import {
   serviceActorChainName,
   type IServiceActorKey,
 } from './serviceActorChainName.js';
 
-export class ServiceActorChain {
-  readonly initializeCheckpoint;
-  readonly readHead;
-  readonly getCheckpoint;
-  readonly getResolvedThrough;
-  readonly readResolutions;
-  readonly appendExposedCommands;
-  readonly readExposedCommands;
-  readonly appendOriginalCommand;
-  readonly readPage;
-  readonly readTip;
+export class ServiceActorChain extends makeMigratableDORepo(
+  DurableObject<Cloudflare.Env>,
+  {
+    repoType: 'ServiceActorChain',
+    namespaceBinding: 'SERVICE_ACTOR_CHAIN',
+    getSystemSpecHash: () => readExecutingSystemSpec().hash,
+    managedRuntime: frameworkWorkerRuntime,
+    runInvocation: runWorkerInvocation,
+    encodeRpcOutcome: makeWorkerRpcEnvelope,
+    migratableDORepoConfig: makeMigratableDORepoConfig({
+      migrations: [],
+      ...serviceActorChainName,
+      dbConfig: actorChainDbConfig,
+    }),
+  },
+) {
+  readonly #history = actorCommandHistory({
+    db: this.db,
+    commitWithRecovery: this.repoAlarms.commitWithRecovery,
+    activate: this.activate,
+    key: this.key,
+    keySchema: serviceActorChainName.keyCodec,
+    commandSchema: ServiceHistoryCommandSchema,
+    sourceIndex: command => command.serviceIndex,
+    getArchive: getServiceActorCommandArchive,
+  });
 
-  constructor(
-    props: IActorStorage & {
-      key: IServiceActorKey;
-      getCommandArchive: Parameters<
-        typeof actorCommandHistory<IServiceActorKey, IServiceHistoryCommand>
-      >[0]['getArchive'];
-      getVersionArchive: (props: {
-        key: IServiceActorVersionArchiveKey;
-      }) => Effect.Effect<IServiceActorVersionArchive, IZerospinError>;
-    },
-  ) {
-    const { key, getCommandArchive, getVersionArchive, ...storage } = props;
-    const originals = actorCommandHistory({
-      ...storage,
-      key,
-      keySchema: serviceActorChainName.keyCodec,
-      commandSchema: ServiceHistoryCommandSchema,
-      sourceIndex: command => command.serviceIndex,
-      getArchive: getCommandArchive,
-    });
-    this.appendOriginalCommand = originals.append;
-    this.readPage = originals.readPage;
-    this.readTip = originals.readTip;
-    const versions = actorVersionHistory({
-      ...storage,
-      key,
-      sourceSchema: Schema.toType(ServiceActorVersionKeySchema),
-      genesis: genesisDispositionChainHash,
-      commandSchema: ServiceExposedPublicationSchema,
-      toRow: toServiceActorRow,
-      fromRow: fromServiceActorRow,
-      expectedClaims: serviceResolutionClaims(key),
-      archiveAt: (sourceKey, firstServiceIndex) =>
-        getVersionArchive({ key: { ...sourceKey, firstServiceIndex } }),
-      archivePage: (afterServiceIndex, throughServiceIndex, limit) => ({
-        afterServiceIndex,
-        throughServiceIndex,
-        limit,
-      }),
-      split: ({ serviceVersion, actorVersion, ...key }) => ({
-        key,
-        version: { ownerVersion: serviceVersion, actorVersion },
-      }),
-    });
-    this.initializeCheckpoint = versions.initializeCheckpoint;
-    this.readHead = versions.readHead;
-    this.getCheckpoint = versions.getCheckpoint;
-    this.getResolvedThrough = versions.getResolvedThrough;
-    this.readResolutions = versions.readResolutions;
-    this.appendExposedCommands = versions.appendExposedCommands;
-    this.readExposedCommands = versions.readExposedCommands;
+  async appendOriginalCommand(input: {
+    sourceKey: IServiceActorKey;
+    command: IServiceHistoryCommand;
+  }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      this.#history.append(input).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async readPage(
+    input: IHistoryRequest,
+  ): Promise<
+    IRpcEnvelope<
+      { commands: readonly IServiceHistoryEntry[]; hasOlder: boolean },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      this.#history.readPage(input).pipe(makeWorkerRpcEnvelope),
+    );
   }
 }

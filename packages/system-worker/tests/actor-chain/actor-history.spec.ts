@@ -7,7 +7,7 @@ import * as Exit from 'effect/Exit';
 
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
 import { actorVersionArchiveDbConfig } from '../../src/actorVersionHistory/actorVersionArchive.js';
-import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.js';
+import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.js';
 import { aggregateActorArchive } from '../../src/AggregateActorVersionArchive/aggregateActorArchive.js';
 
 const identity = { id: 'alice' };
@@ -68,7 +68,7 @@ const provision = makeProvisionedInMemorySqljsDb({
 const activate = async () => {};
 const local = Effect.map(provision, db => ({
   db,
-  chain: new AggregateActorChain({
+  chain: new AggregateActorStorage({
     db,
     key,
     activate,
@@ -80,7 +80,7 @@ const local = Effect.map(provision, db => ({
 const bob = { ...v1, identity: { id: 'bob' } };
 const range = { sourceKey: v1, afterIndex: 3, throughIndex: 4, limit: 2 };
 
-describe('AggregateActorChain', () => {
+describe('AggregateActorStorage', () => {
   it.effect('isolates checkpoints across releases and identities', () =>
     Effect.gen(function* () {
       const { chain } = yield* local;
@@ -219,7 +219,7 @@ describe('AggregateActorChain', () => {
         let interrupted = false;
         let lookups = 0;
         const reopen = () =>
-          new AggregateActorChain({
+          new AggregateActorStorage({
             db,
             key,
             activate,

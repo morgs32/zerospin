@@ -7,16 +7,16 @@
   "durable_objects": {
     "bindings": [
       {
-        "name": "AGGREGATE_ACTOR_COMMAND_CHAIN",
-        "class_name": "AggregateActorCommandChain",
+        "name": "AGGREGATE_ACTOR_CHAIN",
+        "class_name": "AggregateActorChain",
       },
       {
         "name": "AGGREGATE_ACTOR_COMMAND_ARCHIVE",
         "class_name": "AggregateActorCommandArchive",
       },
       {
-        "name": "SERVICE_ACTOR_COMMAND_CHAIN",
-        "class_name": "ServiceActorCommandChain",
+        "name": "SERVICE_ACTOR_CHAIN",
+        "class_name": "ServiceActorChain",
       },
       {
         "name": "SERVICE_ACTOR_COMMAND_ARCHIVE",
@@ -77,7 +77,7 @@
     ],
   },
   "exports": {
-    "AggregateActorCommandChain": {
+    "AggregateActorChain": {
       "type": "durable-object",
       "storage": "sqlite",
     },
@@ -85,7 +85,7 @@
       "type": "durable-object",
       "storage": "sqlite",
     },
-    "ServiceActorCommandChain": {
+    "ServiceActorChain": {
       "type": "durable-object",
       "storage": "sqlite",
     },

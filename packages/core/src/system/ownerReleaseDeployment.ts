@@ -7,7 +7,7 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
 /** Owner Chains retain pending private deliveries and Session commands retain their originating positions. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-command-history-v1';
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-chain-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

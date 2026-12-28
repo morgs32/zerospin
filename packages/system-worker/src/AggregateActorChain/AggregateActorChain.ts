@@ -1,94 +1,79 @@
 import {
   AggregateHistoryCommandSchema,
   type IAggregateHistoryCommand,
+  type IAggregateHistoryEntry,
+  type IHistoryRequest,
 } from '@zerospin/core/commandHistory/CommandHistorySchema';
-import { sessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
-import type { IZerospinError } from '@zerospin/error';
-import type * as Effect from 'effect/Effect';
-import * as Schema from 'effect/Schema';
+import type { IZerospinErrorJson } from '@zerospin/error';
+import type { IRpcEnvelope } from '@zerospin/logger';
+import { DurableObject } from 'cloudflare:workers';
 
 import { actorCommandHistory } from '../actorCommandHistory/actorCommandHistory.js';
+import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
+import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
+import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
+import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import {
-  actorVersionHistory,
-  type IActorStorage,
-} from '../actorVersionHistory/actorVersionHistory.js';
+  makeWorkerRpcEnvelope,
+  runWorkerInvocation,
+} from '../runWorkerInvocation/runWorkerInvocation.js';
 import {
-  AggregateActorVersionKeySchema,
-  fromAggregateActorRow,
-  toAggregateActorRow,
-  type IAggregateActorVersionArchive,
-  type IAggregateActorVersionArchiveKey,
-} from '../AggregateActorVersionArchive/aggregateActorArchive.js';
-import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import { AggregateExposedPublicationSchema } from '../aggregateSessionChain/aggregateExposedPublication.js';
+  frameworkWorkerRuntime,
+  readExecutingSystemSpec,
+  runWorkerPromise,
+} from '../workerConfiguration/workerConfiguration.js';
 
 import {
   aggregateActorChainName,
   type IAggregateActorKey,
 } from './aggregateActorChainName.js';
 
-export class AggregateActorChain {
-  readonly initializeCheckpoint;
-  readonly readHead;
-  readonly getCheckpoint;
-  readonly getResolvedThrough;
-  readonly readResolutions;
-  readonly appendExposedCommands;
-  readonly readExposedCommands;
-  readonly appendOriginalCommand;
-  readonly readPage;
-  readonly readTip;
+export class AggregateActorChain extends makeMigratableDORepo(
+  DurableObject<Cloudflare.Env>,
+  {
+    repoType: 'AggregateActorChain',
+    namespaceBinding: 'AGGREGATE_ACTOR_CHAIN',
+    getSystemSpecHash: () => readExecutingSystemSpec().hash,
+    managedRuntime: frameworkWorkerRuntime,
+    runInvocation: runWorkerInvocation,
+    encodeRpcOutcome: makeWorkerRpcEnvelope,
+    migratableDORepoConfig: makeMigratableDORepoConfig({
+      migrations: [],
+      ...aggregateActorChainName,
+      dbConfig: actorChainDbConfig,
+    }),
+  },
+) {
+  readonly #history = actorCommandHistory({
+    db: this.db,
+    commitWithRecovery: this.repoAlarms.commitWithRecovery,
+    activate: this.activate,
+    key: this.key,
+    keySchema: aggregateActorChainName.keyCodec,
+    commandSchema: AggregateHistoryCommandSchema,
+    sourceIndex: command => command.aggregateIndex,
+    getArchive: getAggregateActorCommandArchive,
+  });
 
-  constructor(
-    props: IActorStorage & {
-      key: IAggregateActorKey;
-      getCommandArchive: Parameters<
-        typeof actorCommandHistory<IAggregateActorKey, IAggregateHistoryCommand>
-      >[0]['getArchive'];
-      getVersionArchive: (props: {
-        key: IAggregateActorVersionArchiveKey;
-      }) => Effect.Effect<IAggregateActorVersionArchive, IZerospinError>;
-    },
-  ) {
-    const { key, getCommandArchive, getVersionArchive, ...storage } = props;
-    const originals = actorCommandHistory({
-      ...storage,
-      key,
-      keySchema: aggregateActorChainName.keyCodec,
-      commandSchema: AggregateHistoryCommandSchema,
-      sourceIndex: command => command.aggregateIndex,
-      getArchive: getCommandArchive,
-    });
-    this.appendOriginalCommand = originals.append;
-    this.readPage = originals.readPage;
-    this.readTip = originals.readTip;
-    const versions = actorVersionHistory({
-      ...storage,
-      key,
-      sourceSchema: Schema.toType(AggregateActorVersionKeySchema),
-      genesis: genesisDispositionChainHash,
-      commandSchema: AggregateExposedPublicationSchema,
-      toRow: toAggregateActorRow,
-      fromRow: fromAggregateActorRow,
-      expectedClaims: sessionIdentity(key),
-      archiveAt: (sourceKey, firstAggregateIndex) =>
-        getVersionArchive({ key: { ...sourceKey, firstAggregateIndex } }),
-      archivePage: (afterAggregateIndex, throughAggregateIndex, limit) => ({
-        afterAggregateIndex,
-        throughAggregateIndex,
-        limit,
-      }),
-      split: ({ aggregateVersion, actorVersion, ...key }) => ({
-        key,
-        version: { ownerVersion: aggregateVersion, actorVersion },
-      }),
-    });
-    this.initializeCheckpoint = versions.initializeCheckpoint;
-    this.readHead = versions.readHead;
-    this.getCheckpoint = versions.getCheckpoint;
-    this.getResolvedThrough = versions.getResolvedThrough;
-    this.readResolutions = versions.readResolutions;
-    this.appendExposedCommands = versions.appendExposedCommands;
-    this.readExposedCommands = versions.readExposedCommands;
+  async appendOriginalCommand(input: {
+    sourceKey: IAggregateActorKey;
+    command: IAggregateHistoryCommand;
+  }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      this.#history.append(input).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async readPage(
+    input: IHistoryRequest,
+  ): Promise<
+    IRpcEnvelope<
+      { commands: readonly IAggregateHistoryEntry[]; hasOlder: boolean },
+      IZerospinErrorJson
+    >
+  > {
+    return runWorkerPromise(
+      this.#history.readPage(input).pipe(makeWorkerRpcEnvelope),
+    );
   }
 }

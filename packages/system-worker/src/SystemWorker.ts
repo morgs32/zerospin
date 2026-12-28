@@ -15,9 +15,9 @@ if (!env.ZEROSPIN_SECRET_KEY || !env.ZEROSPIN_PUBLISHABLE_KEY) {
 }
 
 export { InstanceRouter } from './InstanceRouter.js';
-export { AggregateActorCommandChain } from './AggregateActorCommandChain/AggregateActorCommandChain.js';
+export { AggregateActorChain } from './AggregateActorChain/AggregateActorChain.js';
 export { AggregateActorCommandArchive } from './AggregateActorCommandArchive/AggregateActorCommandArchive.js';
-export { ServiceActorCommandChain } from './ServiceActorCommandChain/ServiceActorCommandChain.js';
+export { ServiceActorChain } from './ServiceActorChain/ServiceActorChain.js';
 export { ServiceActorCommandArchive } from './ServiceActorCommandArchive/ServiceActorCommandArchive.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { ServiceChain } from './ServiceChain/ServiceChain.js';

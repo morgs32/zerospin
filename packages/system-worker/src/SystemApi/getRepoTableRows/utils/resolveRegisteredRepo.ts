@@ -3,10 +3,10 @@ import { makeFn } from '@zerospin/logger';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
+import { aggregateActorChainNameUtils } from '../../../AggregateActorChain/aggregateActorChainName.js';
+import { getAggregateActorChain } from '../../../AggregateActorChain/getAggregateActorChain.js';
 import { aggregateActorCommandArchiveNameUtils } from '../../../AggregateActorCommandArchive/aggregateActorCommandArchiveName.js';
 import { getAggregateActorCommandArchive } from '../../../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
-import { aggregateActorCommandChainNameUtils } from '../../../AggregateActorCommandChain/aggregateActorCommandChainName.js';
-import { getAggregateActorCommandChain } from '../../../AggregateActorCommandChain/getAggregateActorCommandChain.js';
 import { aggregateActorVersionArchiveNameUtils } from '../../../AggregateActorVersionArchive/aggregateActorVersionArchiveName.js';
 import { aggregateActorVersionChainNameUtils } from '../../../AggregateActorVersionChain/aggregateActorVersionChainName.js';
 import { aggregateActorVersionRepoNameUtils } from '../../../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
@@ -36,10 +36,10 @@ import { ServiceChains } from '../../../repoServices/ServiceChains.js';
 import { ServiceVersionArchives } from '../../../repoServices/ServiceVersionArchives.js';
 import { ServiceVersionChains } from '../../../repoServices/ServiceVersionChains.js';
 import { ServiceVersionRepos } from '../../../repoServices/ServiceVersionRepos.js';
+import { getServiceActorChain } from '../../../ServiceActorChain/getServiceActorChain.js';
+import { serviceActorChainNameUtils } from '../../../ServiceActorChain/serviceActorChainName.js';
 import { getServiceActorCommandArchive } from '../../../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
 import { serviceActorCommandArchiveNameUtils } from '../../../ServiceActorCommandArchive/serviceActorCommandArchiveName.js';
-import { getServiceActorCommandChain } from '../../../ServiceActorCommandChain/getServiceActorCommandChain.js';
-import { serviceActorCommandChainNameUtils } from '../../../ServiceActorCommandChain/serviceActorCommandChainName.js';
 import { serviceActorVersionArchiveNameUtils } from '../../../ServiceActorVersionArchive/serviceActorVersionArchiveName.js';
 import { serviceActorVersionChainNameUtils } from '../../../ServiceActorVersionChain/serviceActorVersionChainName.js';
 import { serviceActorVersionRepoNameUtils } from '../../../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
@@ -93,10 +93,10 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
           serviceAgentRepoMigratableDORepoConfig.nameUtils,
           yield* ServiceAgentRepos,
         );
-      case 'AggregateActorCommandChain':
-        return yield* getAggregateActorCommandChain({
+      case 'AggregateActorChain':
+        return yield* getAggregateActorChain({
           key: {
-            ...(yield* aggregateActorCommandChainNameUtils.parseName(repoName)),
+            ...(yield* aggregateActorChainNameUtils.parseName(repoName)),
             systemId,
           },
         });
@@ -109,10 +109,10 @@ export const resolveRegisteredRepo = makeFn('SystemApi.resolveRegisteredRepo')(
             systemId,
           },
         });
-      case 'ServiceActorCommandChain':
-        return yield* getServiceActorCommandChain({
+      case 'ServiceActorChain':
+        return yield* getServiceActorChain({
           key: {
-            ...(yield* serviceActorCommandChainNameUtils.parseName(repoName)),
+            ...(yield* serviceActorChainNameUtils.parseName(repoName)),
             systemId,
           },
         });

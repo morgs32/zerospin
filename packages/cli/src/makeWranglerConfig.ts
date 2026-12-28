@@ -100,16 +100,16 @@ export const systemWorkerBindings = [
   { name: 'AGGREGATE_CHAIN', class_name: 'AggregateChain' },
   { name: 'SERVICE_CHAIN', class_name: 'ServiceChain' },
   {
-    name: 'AGGREGATE_ACTOR_COMMAND_CHAIN',
-    class_name: 'AggregateActorCommandChain',
+    name: 'AGGREGATE_ACTOR_CHAIN',
+    class_name: 'AggregateActorChain',
   },
   {
     name: 'AGGREGATE_ACTOR_COMMAND_ARCHIVE',
     class_name: 'AggregateActorCommandArchive',
   },
   {
-    name: 'SERVICE_ACTOR_COMMAND_CHAIN',
-    class_name: 'ServiceActorCommandChain',
+    name: 'SERVICE_ACTOR_CHAIN',
+    class_name: 'ServiceActorChain',
   },
   {
     name: 'SERVICE_ACTOR_COMMAND_ARCHIVE',

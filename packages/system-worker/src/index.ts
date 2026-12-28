@@ -3,9 +3,9 @@ export { AggregateVersionChain } from './AggregateVersionChain/AggregateVersionC
 export { AggregateActorVersionArchive } from './AggregateActorVersionArchive/AggregateActorVersionArchive.js';
 export { AggregateVersionArchive } from './AggregateVersionArchive/AggregateVersionArchive.js';
 export { AggregateActorVersionRepo } from './AggregateActorVersionRepo/AggregateActorVersionRepo.js';
-export { AggregateActorCommandChain } from './AggregateActorCommandChain/AggregateActorCommandChain.js';
+export { AggregateActorChain } from './AggregateActorChain/AggregateActorChain.js';
 export { AggregateActorCommandArchive } from './AggregateActorCommandArchive/AggregateActorCommandArchive.js';
-export { ServiceActorCommandChain } from './ServiceActorCommandChain/ServiceActorCommandChain.js';
+export { ServiceActorChain } from './ServiceActorChain/ServiceActorChain.js';
 export { ServiceActorCommandArchive } from './ServiceActorCommandArchive/ServiceActorCommandArchive.js';
 export { AggregateChain } from './AggregateChain/AggregateChain.js';
 export { AggregateActorVersionChain } from './AggregateActorVersionChain/AggregateActorVersionChain.js';
