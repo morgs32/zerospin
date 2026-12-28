@@ -1,6 +1,5 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import {
   getServiceSelectionSubscriptions,
   requireDeclaredSelection,
@@ -14,6 +13,8 @@ import {
   checkSelectionRetry,
   encodeSelectionPayload,
   matchesPublication,
+  resolveSelectionGrant,
+  type ServiceSelectionAssignmentsSchema,
   type ServiceSelectionDeliverySchema,
 } from '../commandOperations/selectionDelivery.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
@@ -32,27 +33,41 @@ type IAdmission = {
 
 // Admission and assignment reads both recheck the source and Chain addresses
 // against the consuming release's accepted declaration.
-export function requireServiceSelection(
+export const requireServiceSelection = Effect.fn(
+  'AggregateChain.requireServiceSelection',
+)(function* (
   props: Omit<IAdmission, 'delivery'> & {
-    delivery: Pick<IAdmission['delivery'], 'source' | 'binding'>;
+    delivery:
+      | IAdmission['delivery']
+      | typeof ServiceSelectionAssignmentsSchema.Type;
   },
 ) {
   const { delivery, key, registered } = props;
   const { source } = delivery;
   if (source.systemId !== key.systemId) {
-    return Effect.fail(makeZerospinError('selection-binding-mismatch'));
+    return yield* makeZerospinError('selection-binding-mismatch');
   }
   const address = {
     ...source,
     ...key,
     aggregateVersion: delivery.binding.aggregateVersion,
   };
-  return requireDeclaredSelection({
+  const binding = yield* requireDeclaredSelection({
     key: address,
     subscriptions: getServiceSelectionSubscriptions(registered, address),
     binding: delivery.binding,
   });
-}
+  if ('input' in delivery) {
+    const actor =
+      registered.services[binding.serviceName]?.actorVersions[
+        binding.actorName
+      ]?.[binding.actorVersion];
+    if (!matchesPublication(actor, delivery.input)) {
+      return yield* makeZerospinError('selection-binding-mismatch');
+    }
+  }
+  return binding;
+});
 
 // Racing offers serialize here after recovery is armed.
 const admitServiceSelectionTx = makeTx(
@@ -61,28 +76,15 @@ const admitServiceSelectionTx = makeTx(
   const { delivery, registered } = props;
   const { input } = delivery;
   const binding = yield* requireServiceSelection(props);
-  const actor =
-    registered.services[binding.serviceName]?.actorVersions[
-      binding.actorName
-    ]?.[binding.actorVersion];
-  if (!matchesPublication(actor, input)) {
-    return yield* makeZerospinError('selection-binding-mismatch');
-  }
   const prior = yield* readSelectionPosition({ tx, binding, input });
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
   const { aggregateName, aggregateVersion, aggregateId } = binding;
-  const consumer = registered.aggregates[aggregateName];
-  const release = consumer?.releases[aggregateVersion];
-  const actorVersion = release?.actors.system;
-  const commandName = selectionCommandName(binding.namespace);
-  if (
-    actorVersion === undefined ||
-    release?.contracts[commandName] !== 1 ||
-    consumer?.actorVersions.system?.[actorVersion]?.contracts[commandName] !== 1
-  ) {
-    return yield* makeZerospinError('command-admission-grant-invalid');
-  }
+  const { actorVersion, commandName } = yield* resolveSelectionGrant({
+    consumer: registered.aggregates[aggregateName],
+    version: aggregateVersion,
+    namespace: binding.namespace,
+  });
   const payload = yield* encodeSelectionPayload(binding, input);
   enrollPinnedAggregatePredecessors(
     tx,

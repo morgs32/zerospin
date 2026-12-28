@@ -1339,21 +1339,32 @@ it.each([
   },
 );
 
-it('AggregateChain refuses assignment reads for the undeclared reverse subscription', async () => {
+it('AggregateChain refuses an undeclared reverse subscription without registering the Team', async () => {
   const { team, users, binding } = invitationSubscription('reverse-assignment');
   const chain = Effect.runSync(AggregateChain.getRepo({ key: team }));
-  const { result } = await chain.getServiceSelectionAssignments({
-    source: users,
-    binding,
-    through: 0,
-  });
-  expect(result).toMatchObject({
+  const request = { source: users, binding };
+  const refusal = {
     _tag: 'Failure',
     failure: { code: 'selection-binding-mismatch' },
+  };
+  const read = await chain.getServiceSelectionAssignments({
+    ...request,
+    through: 0,
   });
-  expect(result).not.toHaveProperty('success');
-  const assignments = await runInDurableObject(chain, ({ db, schema }) =>
-    db.select().from(schema.selectionAssignments).all(),
-  );
-  expect(assignments).toEqual([]);
+  expect(read.result).toMatchObject(refusal);
+  expect(read.result).not.toHaveProperty('success');
+  const admission = await chain.admitServiceSelection({
+    ...request,
+    input: {
+      _tag: 'Initial',
+      sourceIndex: 0,
+      changes: { upserted: [], deleted: [] },
+    },
+  });
+  expect(admission.result).toMatchObject(refusal);
+  const catalog = exports.SystemRepo.getByName('system');
+  expect((await catalog.hasAggregate(team)).result).toEqual({
+    _tag: 'Success',
+    success: false,
+  });
 });

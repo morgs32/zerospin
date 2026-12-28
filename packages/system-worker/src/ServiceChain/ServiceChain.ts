@@ -861,6 +861,28 @@ export class ServiceChain
       ...position,
     });
 
+  // Starting a cold ServiceChain registers it and enrolls its releases.
+  // Verify the declaration first for both assignment reads and admission.
+  #openAggregateSelection(
+    delivery:
+      | typeof AggregateSelectionAssignmentsSchema.Type
+      | typeof AggregateSelectionDeliverySchema.Type,
+  ) {
+    return Effect.gen({ self: this }, function* () {
+      const registered = yield* getEmittingSystemSpec({
+        serviceName: this.key.serviceName,
+        serviceVersion: delivery.binding.serviceVersion,
+      });
+      const binding = yield* requireAggregateSelection({
+        delivery,
+        registered,
+        key: this.key,
+      });
+      yield* Effect.promise(this.activate);
+      return { binding, registered };
+    });
+  }
+
   async getAggregateSelectionAssignments(
     props: typeof AggregateSelectionAssignmentsSchema.Type,
   ) {
@@ -874,16 +896,7 @@ export class ServiceChain
             prefix: 'Invalid Aggregate selection assignment request',
           }),
         );
-        yield* Effect.promise(this.activate);
-        const registered = yield* getEmittingSystemSpec({
-          serviceName: this.key.serviceName,
-          serviceVersion: request.binding.serviceVersion,
-        });
-        const binding = yield* requireAggregateSelection({
-          delivery: request,
-          registered,
-          key: this.key,
-        });
+        const { binding } = yield* this.#openAggregateSelection(request);
         return readSelectionAssignments({
           db: this.db,
           binding,
@@ -908,13 +921,9 @@ export class ServiceChain
             prefix: 'Invalid Aggregate selection delivery',
           }),
         );
-        const { serviceVersion } = delivery.binding;
-        yield* Effect.promise(this.activate);
-        yield* this.#releaseWork.admission(serviceVersion);
-        const registered = yield* getEmittingSystemSpec({
-          serviceName: this.key.serviceName,
-          serviceVersion,
-        });
+        const { binding, registered } =
+          yield* this.#openAggregateSelection(delivery);
+        yield* this.#releaseWork.admission(binding.serviceVersion);
         return yield* admitAggregateSelection({
           delivery,
           registered,
