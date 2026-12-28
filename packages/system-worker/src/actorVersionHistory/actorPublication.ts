@@ -50,6 +50,21 @@ export const decodeActorPublications = Effect.fn('decodeActorPublications')(
   },
 );
 
+// Permit one oversized command so every nonempty range makes progress.
+export function publicationPage<COMMAND>() {
+  const commands: COMMAND[] = [];
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  function include(command: COMMAND) {
+    const size = encoder.encode(JSON.stringify(command)).byteLength;
+    if (commands.length && bytes + size > pageBytes) return false;
+    commands.push(command);
+    bytes += size;
+    return true;
+  }
+  return { commands, include };
+}
+
 export const readLocalActorPage = Effect.fn('readLocalActorPage')(function* <
   COMMAND,
 >(props: {
@@ -61,18 +76,14 @@ export const readLocalActorPage = Effect.fn('readLocalActorPage')(function* <
   fromRow: (row: IActorRow) => COMMAND;
 }) {
   const { db, version, after, through, limit, fromRow } = props;
-  const commands: COMMAND[] = [];
-  let bytes = 0;
+  const { commands, include } = publicationPage<COMMAND>();
   for (let i = after + 1; i <= through && commands.length < limit; i++) {
     const row = readActorRow(db, version, i);
     if (!row) {
       return yield* makeZerospinError('projection-history-command-missing');
     }
-    // Read one publication at a time, allowing a single oversized command to progress.
     const command = fromRow(row);
-    bytes += new TextEncoder().encode(JSON.stringify(command)).byteLength;
-    if (commands.length && bytes > pageBytes) break;
-    commands.push(command);
+    if (!include(command)) break;
   }
   return commands;
 });

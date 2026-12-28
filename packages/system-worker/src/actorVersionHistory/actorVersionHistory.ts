@@ -7,7 +7,6 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
-import { pageBytes } from '../actorCommandHistory/actorCommandStorage.js';
 import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
 import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
 
@@ -15,6 +14,7 @@ import { actorChainDbConfig } from './actorChainDbConfig.js';
 import {
   decodeActorPublications,
   maxPublicationPageSize,
+  publicationPage,
 } from './actorPublication.js';
 import {
   appendActorRow,
@@ -283,8 +283,7 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
       ) {
         return yield* makeZerospinError('session-replay-cursor-invalid');
       }
-      const commands: COMMAND[] = [];
-      let bytes = 0;
+      const { commands, include } = publicationPage<COMMAND>();
       while (
         afterIndex + commands.length < throughIndex &&
         commands.length < limit
@@ -297,9 +296,7 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
           limit: limit - commands.length,
         });
         for (const command of next) {
-          bytes += new TextEncoder().encode(JSON.stringify(command)).byteLength;
-          if (commands.length && bytes > pageBytes) return commands;
-          commands.push(command);
+          if (!include(command)) return commands;
         }
       }
       return commands;
@@ -394,8 +391,7 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
       throughIndex,
       limit,
     });
-    const commands: COMMAND[] = [];
-    let bytes = 0;
+    const { commands, include } = publicationPage<COMMAND>();
     for (const { ownerIndex } of positions) {
       const rows = yield* page({
         sourceKey,
@@ -414,9 +410,7 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
       ) {
         return yield* makeZerospinError('node-outcome-gap');
       }
-      bytes += new TextEncoder().encode(JSON.stringify(command)).byteLength;
-      if (commands.length && bytes > pageBytes) break;
-      commands.push(command);
+      if (!include(command)) break;
     }
     return commands;
   });
