@@ -19,6 +19,7 @@ import { getAggregateVersionRepo } from '../../../src/AggregateVersionRepo/getAg
 import { getNativeSystemApi } from '../../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getSystemSpec } from '../../../src/getSystemSpec/getSystemSpec.ts';
 import { resolveServiceSubscription } from '../../../src/makeSelectionFanoutQueue/selectionEnrollment.ts';
+import { getServiceChain } from '../../../src/ServiceChain/getServiceChain.ts';
 import { getServiceVersionRepo } from '../../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { SystemRepo } from '../../../src/SystemRepo/SystemRepo.ts';
 import {
@@ -650,5 +651,24 @@ it('refuses a retained Organization import missing its namespace before changing
       _tag: 'Success',
       success: spec,
     });
+  });
+  const chain = Effect.runSync(
+    getServiceChain({ key: { systemId, ...users } }),
+  );
+  const saved = await chain.executeDirectCommand({
+    command: {
+      ...users,
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
+      commandName: 'saveProfile',
+      contractVersion: 1,
+      payload: JSON.stringify({ organizationId: 'acme', username: 'Alice' }),
+    },
+  });
+  expect(saved.result).toMatchObject({
+    _tag: 'Success',
+    success: { result: { _tag: 'Success' } },
   });
 });

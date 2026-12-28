@@ -2562,6 +2562,28 @@ for (const fixture of physicalLayouts) {
       expect(startup).not.toHaveBeenCalled();
       expect(readRepoStorage(state.storage)).toEqual(before);
     });
+    // The serving release can still execute on an unaffected instance.
+    const aggregate = { aggregateName: 'account', aggregateId: 'acc_serving' };
+    const chain = Effect.runSync(
+      AggregateChain.getRepo({ key: { systemId, ...aggregate } }),
+    );
+    const executed = await chain.executeDirectCommand({
+      command: {
+        ...aggregate,
+        aggregateVersion: 1,
+        kind: 'actor',
+        actorName: 'system',
+        actorVersion: 1,
+        origin: 'system',
+        commandName: 'receiveCommand',
+        contractVersion: 1,
+        payload: '{}',
+      },
+    });
+    expect(executed.result).toMatchObject({
+      _tag: 'Success',
+      success: { result: { _tag: 'Success' } },
+    });
   });
 }
 
