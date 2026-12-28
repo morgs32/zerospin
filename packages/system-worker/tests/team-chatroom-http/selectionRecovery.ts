@@ -40,13 +40,29 @@ export async function evictArmedSource(source: DurableObjectStub) {
   return { before, after: await deferAlarms(source) };
 }
 
+// Repo inspection has no SQL ordering guarantee. Compare queue state in
+// enrollment order and admitted commands in destination order.
+const orderBy = {
+  selections: 'selectionId',
+  subscriptions: 'subscriberId',
+  selectionAssignments: 'destinationIndex',
+  pendingChanges: 'sourceIndex',
+  profile: undefined,
+  teamInvitation: undefined,
+};
+
 export async function rows(
   repo: Pick<IServiceVersionRepo, 'getRepoTableRows'>,
-  tableName: string,
+  tableName: keyof typeof orderBy,
 ) {
   const { result } = await repo.getRepoTableRows({ tableName });
   if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
-  return result.success.rows;
+  const column = orderBy[tableName];
+  return column
+    ? result.success.rows.toSorted(
+        (a, b) => Number(a[column]) - Number(b[column]),
+      )
+    : result.success.rows;
 }
 
 export async function recordedReply(key: string) {
