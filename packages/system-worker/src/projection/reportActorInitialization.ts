@@ -2,8 +2,10 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 import type { Connection } from 'partyserver';
 
+import { actorCommandIdentity } from '../actorCommandHistory/actorCommandIdentity.js';
 import type { IAggregateSessionConnectionState } from '../aggregateSessionChain/connectionState.js';
 import { runWorkerInvocation } from '../runWorkerInvocation/runWorkerInvocation.js';
 import type { IServiceConnectionState } from '../ServiceActorVersionChain/connectionState.js';
@@ -48,7 +50,7 @@ export function observeActorInitialization<
 >(props: {
   connection: Connection<State>;
   ctx: Pick<DurableObjectState, 'waitUntil'>;
-  repo: Effect.Effect<
+  getRepo: (identity: typeof actorCommandIdentity.Type) => Effect.Effect<
     {
       getInitializationStatus(): Promise<
         IRpcEnvelope<IActorInitializationStatus, IZerospinErrorJson>
@@ -59,11 +61,15 @@ export function observeActorInitialization<
   report: (status: IActorInitializationStatus) => void;
 }) {
   return Effect.sync(() => {
-    const { connection, ctx, repo, report } = props;
-    if (connection.state?.phase !== 'initializing') return;
+    const { connection, ctx, getRepo, report } = props;
+    const state = connection.state;
+    if (state?.phase !== 'initializing') return;
     report({ status: 'initializing' });
     const read = Effect.gen(function* () {
-      const actorRepo = yield* repo;
+      const identity = yield* Schema.decodeUnknownEffect(
+        Schema.toType(actorCommandIdentity),
+      )(state.claims.identity);
+      const actorRepo = yield* getRepo(identity);
       const status = yield* Effect.promise(() =>
         actorRepo.getInitializationStatus(),
       ).pipe(Effect.flatMap(readRpcEnvelope));

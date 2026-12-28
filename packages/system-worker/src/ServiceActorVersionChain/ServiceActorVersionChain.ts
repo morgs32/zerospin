@@ -229,7 +229,10 @@ export class ServiceActorVersionChain extends makeMigratableDORepo(
             observeActorInitialization({
               connection,
               ctx: this.ctx,
-              repo: getLocalServiceActorVersionRepo({ key: this.key }),
+              getRepo: identity =>
+                getLocalServiceActorVersionRepo({
+                  key: { ...this.key, identity },
+                }),
               report: status => this.#reportInitialization(connection, status),
             }),
           ),

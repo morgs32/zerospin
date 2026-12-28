@@ -163,7 +163,10 @@ export class AggregateActorVersionChain extends makeMigratableDORepo(
             observeActorInitialization({
               connection,
               ctx: this.ctx,
-              repo: getLocalAggregateActorVersionRepo({ key: this.key }),
+              getRepo: identity =>
+                getLocalAggregateActorVersionRepo({
+                  key: { ...this.key, identity },
+                }),
               report: status => this.#reportInitialization(connection, status),
             }),
           ),

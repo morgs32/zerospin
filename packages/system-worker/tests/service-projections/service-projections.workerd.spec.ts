@@ -124,7 +124,7 @@ test('a direct-only system command allocates no Actor projection or subscription
     [],
   );
   expect(await listDurableObjectIds(env.SERVICE_ACTOR_CHAIN)).toEqual([]);
-  expect(await listDurableObjectIds(env.SERVICE_ACTOR_VERSION_ARCHIVE)).toEqual(
+  expect(await listDurableObjectIds(env.SERVICE_ACTOR_EXPOSED_ARCHIVE)).toEqual(
     [],
   );
 });
@@ -294,12 +294,10 @@ test(`Actor projection commits resources, checkpoint and pending selected public
         limit: 2,
       })
     ).result;
-  await expect
-    .poll(published)
-    .toMatchObject({
-      _tag: 'Success',
-      success: [{ id: command.id, ...checkpoint }],
-    });
+  await expect.poll(published).toMatchObject({
+    _tag: 'Success',
+    success: [{ id: command.id, ...checkpoint }],
+  });
   expect(await readProjection()).toEqual(pending);
 
   expect(

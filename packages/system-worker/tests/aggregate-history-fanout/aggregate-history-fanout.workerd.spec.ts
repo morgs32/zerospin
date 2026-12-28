@@ -134,13 +134,13 @@ function viewer(aggregateId: string, userId = 'one') {
     aggregateActorVersionRepoNameUtils.makeName(key),
   );
   const repo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(repoName);
+  const socketKey = {
+    ...versionKey(aggregateId),
+    ...actor,
+    projection: claims.projection,
+  };
   const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(
-      aggregateActorVersionChainNameUtils.makeName({
-        ...key,
-        projection: claims.projection,
-      }),
-    ),
+    Effect.runSync(aggregateActorVersionChainNameUtils.makeName(socketKey)),
   );
   const browserHistory: Pick<AggregateActorVersionChain, 'getBrowserCommands'> =
     history;
@@ -172,6 +172,7 @@ function viewer(aggregateId: string, userId = 'one') {
     key,
     claims,
     repoName,
+    socketKey,
     repo,
     history,
     browserHistory,
@@ -1279,7 +1280,7 @@ const startReplay = {
   dispositionChainHash: genesis.dispositionChainHash,
 };
 function actorArchive(
-  key: ReturnType<typeof viewer>['key'],
+  key: ReturnType<typeof viewer>['socketKey'],
   firstAggregateIndex: number,
 ) {
   return env.AGGREGATE_ACTOR_VERSION_ARCHIVE.getByName(
@@ -1301,7 +1302,7 @@ it.each([
   'refuses a publication from %j before writing Actor history',
   async changed => {
     await registerAccount();
-    const { key, history, browserHistory } = viewer('acc_guard');
+    const { socketKey: key, history, browserHistory } = viewer('acc_guard');
     const archive = actorArchive(key, 1);
     expect((await history.initializeCheckpoint(genesis)).result._tag).toBe(
       'Success',
@@ -1341,7 +1342,7 @@ it.each([
 it('archives Aggregate Actor public/private pairs and recovers both cursors after rollover and eviction', async () => {
   await registerAccount();
   const {
-    key: sourceKey,
+    socketKey: sourceKey,
     claims: viewerClaims,
     history,
     browserHistory,
@@ -1637,7 +1638,7 @@ it('archives Aggregate Actor public/private pairs and recovers both cursors afte
 it('bounds Aggregate Actor unarchived backlog while accepting exact retries at capacity', async () => {
   await registerAccount();
   const {
-    key: sourceKey,
+    socketKey: sourceKey,
     claims,
     history,
     browserHistory,
@@ -1747,7 +1748,7 @@ it('bounds Aggregate Actor unarchived backlog while accepting exact retries at c
 it('withholds Aggregate private replay when retained capabilities disappear during an Archive read', async () => {
   await registerAccount();
   const {
-    key: sourceKey,
+    socketKey: sourceKey,
     claims,
     history,
     repo,
@@ -1988,11 +1989,12 @@ it('bounds real Actor projection publications, including empty deltas, and drain
     };
   });
   const { exposedCommandOutbox } = aggregateProjectionDbConfig.schema;
+  const other = Effect.runSync(
+    getAggregateActorChain({ key: { ...key, identity: { userId: 'other' } } }),
+  );
   const publication = vi
     .spyOn(env.AGGREGATE_ACTOR_CHAIN, 'getByName')
-    .mockImplementation(() => {
-      throw new Error('Actor publication unavailable');
-    });
+    .mockReturnValue(other);
   const subscriber = await repo.actorVersionChainFanoutSubscriber(key);
   const oversized = await subscriber.receive({ rows: commands, lastIndex: 65 });
   expect(oversized.result).toMatchObject({
@@ -2068,7 +2070,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
 it('keeps cold Actor history available under the actual retired System while refusing retained and new socket disclosure', async () => {
   const systemRepo = await registerAccount();
   const {
-    key,
+    socketKey: key,
     claims,
     history,
     repo,

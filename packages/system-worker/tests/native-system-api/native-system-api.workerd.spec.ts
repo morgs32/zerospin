@@ -2269,7 +2269,11 @@ describeHolder?.('Account holder access', () => {
     const projection = Effect.runSync(
       AggregateActorVersionRepo.getRepo({ key }),
     );
-    const history = Effect.runSync(AggregateActorVersionChain.getRepo({ key }));
+    const history = Effect.runSync(
+      AggregateActorVersionChain.getRepo({
+        key: { systemId, ...definition, aggregateId, projection: {} },
+      }),
+    );
     const owner = accountRepo(aggregateId);
     return {
       projection,
@@ -3219,9 +3223,15 @@ serviceTest(
   },
 );
 
+const viewerSocketKey = () => ({
+  systemId: getInstanceSystemId(),
+  ...viewerAddress,
+  aggregateId: viewerClaims.aggregateId,
+  projection: viewerClaims.projection,
+});
 function viewerHistory() {
   return Effect.runSync(
-    AggregateActorVersionChain.getRepo({ key: viewerKey() }),
+    AggregateActorVersionChain.getRepo({ key: viewerSocketKey() }),
   );
 }
 
@@ -3251,7 +3261,7 @@ aggregateTest(
       },
     };
     const result = await history.appendExposedCommands({
-      sourceKey: viewerKey(),
+      sourceKey: viewerSocketKey(),
       commands: [
         {
           id: 'cmd_private_completion',

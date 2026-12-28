@@ -11,28 +11,34 @@ the selected rows before and after the command to discover that difference.
 
 ## Who owns the view
 
-An Actor projection belongs to a System, owner release and Actor release.
-An Aggregate also includes its `aggregateId`. Within that scope,
-`bindProjection` takes only the stable string identity fields referenced
-by selections for exposed models. If a selection uses `organization` and
-`department`, two employees in the same department of the same organization
-share selected rows. A change to either field selects another projection.
-With no identity placeholders, all authorized readers share one view.
+The System Worker routes an Actor Chain by `systemId`, the owner address,
+`actorName` and the full verified `claims.identity`. An Aggregate address
+includes `aggregateName` and `aggregateId`. A Service address uses
+`serviceName`. The release Worker adds the owner version and `actorVersion`
+to address an Actor VersionRepo. That pair also identifies a selected
+history within the Actor Chain.
 
-A private selection can use `employee` without splitting that view.
-The owner evaluates private selections during command execution. Claims
-and authorization results never partition the projection. An Actor without
-a Session, including `system`, runs directly on the owner without enrolling
-a projection, creating a snapshot or retaining synchronized history.
+Alice’s two devices share one Repo for the same version pair. Renewing
+credentials or changing policy claims leaves that Repo unchanged. Bob has
+a separate Repo and Chain even when both employees select the same rows.
+For example, `bindProjection` might supply only `organization` and
+`department` to an exposed query. The verified `employee` field still
+distinguishes the two identities.
+
+A direct command can add an original to private Actor history without
+enrolling a Session projection. Once enrolled, the owner VersionChain
+continues to deliver evaluated commands to that identity’s Repo throughout
+the active release, including while every device is offline. These deliveries
+need no socket access checks.
 
 [Agent projections](/handbook/checkpointed-agent-initialization#keep-deadlines-in-sync)
 derive their fields from command schedules on committed rows.
 
-| Responsibility                            | Aggregate                    | Service                    |
-| ----------------------------------------- | ---------------------------- | -------------------------- |
-| Publish evaluated commands                | `AggregateVersionChain`      | `ServiceVersionChain`      |
-| Materialize the Actor view                | `AggregateActorVersionRepo`  | `ServiceActorVersionRepo`  |
-| Retain selected history and serve sockets | `AggregateActorVersionChain` | `ServiceActorVersionChain` |
+| Responsibility                            | Aggregate                   | Service                   |
+| ----------------------------------------- | --------------------------- | ------------------------- |
+| Publish evaluated commands                | `AggregateVersionChain`     | `ServiceVersionChain`     |
+| Materialize the Actor view                | `AggregateActorVersionRepo` | `ServiceActorVersionRepo` |
+| Retain selected history and serve sockets | `AggregateActorChain`       | `ServiceActorChain`       |
 
 The owner release Worker hosts the Actor projection so it can run authored
 queries and codecs in the same transaction as the row changes. The Repo
@@ -57,14 +63,17 @@ can require the row to be visible before a command proceeds.
 On first activation, `makeActorEnrollment` imports pages from the same
 owner release's VersionRepo. Each page commits staged changes and its
 cursor together. Only the last page installs the resources and the inclusive
-checkpoint. If that checkpoint is 41, the Actor VersionChain can resume at
+checkpoint. If that checkpoint is 41, the Actor Chain can resume at
 41 and the owner VersionChain owes the projection evaluated commands
 starting at 42. The owner can have committed resources through 41 while
 publication is still at 40. First enrollment can use 41 because the
 import already includes its changes.
 
-The projection initializes that first history checkpoint and calls
-`enrollActorFromImportedCheckpoint` before recording readiness. An alarm
+The Actor VersionRepo calls `initializeCheckpoint({ sourceKey, checkpoint })`
+on its Actor Chain, then `enrollActorFromImportedCheckpoint` on the owner
+VersionChain at that same boundary. Only then can a Session read the
+snapshot. The import creates no exposed commands before or at the first
+checkpoint and republishes no originals. An alarm
 resumes interrupted work, including the final notification to waiting
 sockets. A conflicting first checkpoint or invalid imported resource leaves
 the projection in a failed state. On a later cold start, a ready Actor Repo
@@ -82,9 +91,10 @@ publishes pending output before catching up through a captured position.
    the changed resources, the checkpoint and one complete pending publication
    for each fresh position. The subscriber reply lets the owner VersionChain
    advance this projection's acknowledgement.
-3. **Publish selected history.** The projection outbox calls
-   `appendExposedCommands` on its own VersionChain outside the transaction.
-   The Actor VersionChain commits the fresh contiguous positions with their
+3. **Publish selected history.** The Actor VersionRepo drains
+   `exposedCommandOutbox` by calling `appendExposedCommands` on
+   `AggregateActorChain` or `ServiceActorChain` outside the transaction.
+   The Actor Chain commits the fresh contiguous positions with their
    private resolutions. Its acknowledgement lets the projection delete
    those outbox rows. Live delivery follows the history commit.
 
@@ -100,17 +110,19 @@ resources and progress unchanged. A second refusal leaves retry to the source.
 
 ## Recover a private result
 
-Only the originating Actor projection retains a private `commandResolution`.
+Only the originating release and Actor identity publish a private
+`commandResolution` for a Session command. Direct commands and replay
+on another release publish no resolution.
 Delivery checks the full verified identity, Session name and Node ID before
 returning the push index or failure. Two employees who share rows keep
 separate results. Renewing policy claims preserves the same identity’s
 private progress.
 
 The first insert fixes the public record and the presence or absence of
-the private resolution. After checking the source and shape, the Actor
-VersionChain acknowledges already covered positions from its logical head.
-A lost reply therefore repeats the frozen publication without a second
-broadcast or a new selection query.
+the private resolution. If the reply is lost, the Repo retries the same
+frozen publication without running a new selection query. The Actor Chain
+checks covered positions against retained rows, including archived rows.
+It acknowledges an exact retry and rejects a contradiction.
 
 An Actor Archive stores both parts together. Physical append checks repeated
 pairs for equality. Only an Archive acknowledgement permits removal of the
@@ -125,7 +137,8 @@ connections still need current authority.
 read the committed selected resources and checkpoint together. Suppose the
 Repo captures 42 while publication is still at 41. It drains through 42 and
 verifies the hash retained **at 42**, even if publication reaches 43 during
-that call. The returned resources still describe 42. Snapshot capture does
+that call. The request carries the versioned Repo key so the Actor Chain
+checks the correct history. The returned resources still describe 42. Snapshot capture does
 not force another owner execution or catch-up.
 
 For a Node, `getResolvedThrough` checks every private resolution through
@@ -141,7 +154,7 @@ cursor fails even when the second device has a new producer ID.
 
 1. The authorized session requests a single-use WebSocket ticket.
    `SystemRepo` spends a matching ticket before forwarding the upgrade to
-   the Actor VersionChain. It strips caller-supplied Zerospin headers and
+   the Actor Chain. It strips caller-supplied Zerospin headers and
    derives the destination and verified identity from the stored admission.
    A failed downstream upgrade requires a fresh ticket. The Chain retains
    each connection's model names and contract versions. On later messages
@@ -152,7 +165,7 @@ cursor fails even when the second device has a new producer ID.
    result is missing. Replay advances both cursors and filters each page
    to the session's selected models.
 3. The Chain rechecks connection authority after asynchronous reads.
-   `AggregateSessionChain` and `ServiceActorVersionChain` check access for
+   `AggregateSessionChain` and `ServiceActorChain` check access for
    each attachment before releasing a replay page or live batch. A replaced
    socket or changed attachment cannot use another reader's answer. Denial withholds even the older backlog.
    An unavailable check closes the connection for retry.
@@ -163,7 +176,7 @@ cursor fails even when the second device has a new producer ID.
 
 A failed send leaves history intact for the next
 [session resume](/handbook/sessions-and-synchronization).
-`ServiceActorVersionChain` checks that the socket is open before sending
+`ServiceActorChain` checks that the socket is open before sending
 a notice and checks again before requesting closure. If a broadcast and
 a message handler both call `disposeConnection`, each call still attempts
 to clear the socket attachment and delete the connection's capability row,
@@ -174,7 +187,7 @@ absent connections. Failed enumeration leaves the saved capabilities intact.
 
 ## From selected history to a Session
 
-The Actor VersionChain sends selected commands to AggregateNode or
+The Actor Chain sends selected commands to AggregateNode or
 ServiceNode. Each call to `receiveCommand` retains the batch, applies only
 fresh selected changes and advances the checkpoint in one transaction.
 An older final can fill a private gap without applying its rows again or
