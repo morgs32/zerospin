@@ -6,6 +6,7 @@ import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
 import { defineService } from '@zerospin/sdk';
 import { makeService, makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
+import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { eq } from 'drizzle-orm';
 import { Deferred, Effect, Exit, Fiber, Layer } from 'effect';
 import { identity } from 'effect/Function';
@@ -14,7 +15,6 @@ import { afterAll } from 'vitest';
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the source transactions using the Team Chatroom release. */
 import { aggregateVersionRepoDbConfig } from '../../../packages/system-worker/src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { materializeCommandTx } from '../../../packages/system-worker/src/AggregateVersionRepo/materializeCommandTx.ts';
-import { makeSelectionFanoutQueue } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/makeSelectionFanoutQueue.ts';
 import {
   enrollSelectionTx,
   selectionDbConfig,
@@ -134,9 +134,10 @@ describe('Whole Actor selection delivery', () => {
         });
         const registered = makeSystemSpec({
           system: makeSystem({
-            ...system,
+            name: system.name,
+            aggregates: system.aggregates,
             services: {
-              ...system.services,
+              users: system.services.users,
               search: { releases: { 1: search } },
             },
           }),
@@ -311,6 +312,82 @@ describe('Whole Actor selection delivery', () => {
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
       ),
   );
+  const invalid = 'selection-acknowledgement-invalid';
+  const mismatch = 'selection-acknowledgement-mismatch';
+  for (const [name, acknowledgedIndex, reply, code, concurrentProgress] of [
+    ['a malformed assignment', null, { destinationIndex: 0 }, invalid],
+    [
+      'an initial position before enrollment',
+      null,
+      { sourceIndex: 39 },
+      mismatch,
+    ],
+    ['an initial position beyond the tip', null, { sourceIndex: 43 }, mismatch],
+    ['an unretained initial position', null, { sourceIndex: 41 }, mismatch],
+    ['a different delta position', 40, { sourceIndex: 41 }, mismatch],
+    ['a delta after progress changed in flight', 40, {}, mismatch, 42],
+    ['an initial after progress changed in flight', null, {}, mismatch, 40],
+  ] as const) {
+    it.effect(
+      `refuses ${name} without advancing or deleting pending changes`,
+      () =>
+        Effect.gen(function* () {
+          const db = yield* openTeam;
+          yield* enrollSelectionTx(db, users);
+          db.update(selections).set({ tip: 42 }).run();
+          const before = db
+            .update(subscriptions)
+            .set({ enrolledAt: 40, acknowledgedIndex })
+            .returning()
+            .get()!;
+          db.insert(pendingChanges)
+            .values(
+              yield* selectionDbConfig.tables.pendingChanges.encodeRow({
+                selectionId: before.selectionId,
+                sourceIndex: 42,
+                previousSourceIndex: 40,
+                changes: {
+                  upserted: [],
+                  deleted: [{ modelName: 'teamInvitation', id: 'inv_old' }],
+                },
+              }),
+            )
+            .run();
+          const pending = db.select().from(pendingChanges).all();
+          const queue = makeSelectionFanoutQueue({
+            db,
+            release: teamV2,
+            admit: ({ binding, input }) => {
+              if (concurrentProgress !== undefined) {
+                db.update(subscriptions)
+                  .set({ acknowledgedIndex: concurrentProgress })
+                  .run();
+              }
+              return Effect.succeed({
+                binding,
+                id: 'cmd_admission',
+                destinationIndex: 1,
+                sourceIndex: input.sourceIndex,
+                ...reply,
+              });
+            },
+          });
+          const refused = yield* Effect.exit(
+            queue.deliver(before.subscriberId),
+          );
+          expect(Exit.findErrorOption(refused)).toMatchObject({
+            value: { code },
+          });
+          expect(db.select().from(subscriptions).all()).toEqual([
+            {
+              ...before,
+              acknowledgedIndex: concurrentProgress ?? acknowledgedIndex,
+            },
+          ]);
+          expect(db.select().from(pendingChanges).all()).toEqual(pending);
+        }),
+    );
+  }
   it.effect(
     'isolates the Acme and Beacon queues, accepts a sparse predecessor and refuses a missing one',
     () =>
