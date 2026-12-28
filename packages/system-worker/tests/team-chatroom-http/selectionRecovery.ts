@@ -19,12 +19,14 @@ export async function initializeSelectionSystem(system: ISystem) {
   return spec;
 }
 
+export const deferredAlarm = Date.UTC(2100, 0);
+
 // Keep the real alarm across eviction. A missing alarm still fails runDurableObjectAlarm.
 export async function deferAlarms(source: DurableObjectStub) {
   return runInDurableObject(source, (_, { storage }) => {
     const setAlarm = storage.setAlarm.bind(storage);
     vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
-      setAlarm(Date.UTC(2100, 0)),
+      setAlarm(deferredAlarm),
     );
     return storage.getAlarm();
   });
@@ -34,9 +36,8 @@ export async function evictArmedSource(source: DurableObjectStub) {
   const before = await runInDurableObject(source, (_, { storage }) =>
     storage.getAlarm(),
   );
-  expect(before).not.toBeNull();
   await evictDurableObject(source);
-  expect(await deferAlarms(source)).toBe(before);
+  return { before, after: await deferAlarms(source) };
 }
 
 export async function rows(

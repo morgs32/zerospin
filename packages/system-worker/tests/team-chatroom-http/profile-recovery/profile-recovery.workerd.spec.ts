@@ -1,6 +1,6 @@
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
-import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
+import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -12,6 +12,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   decodeSelection,
   deferAlarms,
+  deferredAlarm,
   evictArmedSource,
   initializeSelectionSystem,
   recordedReply,
@@ -22,6 +23,13 @@ import { system } from './system.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
+/*
+ * 1. Initialize Beacon at zero and enroll Acme.
+ * 2. Commit separate profiles at 41 and 42 before either delivery.
+ * 3. Lose Acme’s initial reply at 42 while Beacon acknowledges 41.
+ * 4. Change only Acme at 43 and lose the delta reply after recovering 42.
+ * 5. Retry 43 and verify both Organizations’ independent progress.
+ */
 it('recovers each Organization’s own profiles without advancing the other subscription', async () => {
   const spec = await initializeSelectionSystem(system);
   const systemId = getInstanceSystemId();
@@ -38,9 +46,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
       aggregateId,
     };
     const binding = getServiceSelectionSubscriptions(spec, subscriber)[0]!;
-    const chain = env.AGGREGATE_CHAIN.getByName(
-      Effect.runSync(aggregateChainNameUtils.makeName(subscriber)),
-    );
+    const chain = Effect.runSync(AggregateChain.getRepo({ key: subscriber }));
     const repo = await Effect.runPromise(
       getAggregateVersionRepo({ key: subscriber }),
     );
@@ -63,11 +69,14 @@ it('recovers each Organization’s own profiles without advancing the other subs
   };
   const beacon = await organization('beacon');
   const acme = await organization('acme');
+
+  // 1 — Leave Acme awaiting its first admission.
+  const armed = { before: deferredAlarm, after: deferredAlarm };
   await deferAlarms(source);
   expect(
     (await source.subscribeSelection(beacon.subscription)).result._tag,
   ).toBe('Success');
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect
     .poll(subscriptions)
@@ -76,7 +85,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
     'Success',
   );
 
-  // Defer delivery until Acme first has a profile. Beacon's last change is at 41.
+  // 2 — Earlier writes belong to neither Organization and must leave both tips at zero.
   const save = {
     ...users,
     kind: 'actor',
@@ -123,9 +132,11 @@ it('recovers each Organization’s own profiles without advancing the other subs
     { sourceIndex: 42, previousSourceIndex: 0 },
   ]);
   expect(await acme.assignments()).toEqual([]);
+
+  // 3 — Only Beacon should acknowledge its profile after this alarm.
   const initial = 'users/acme/Initial/42';
   await env.BUCKET.put(initial + '/lose', '');
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   const beaconAck = { ...beacon.binding, acknowledgedIndex: 41 };
   await expect
@@ -195,6 +206,8 @@ it('recovers each Organization’s own profiles without advancing the other subs
       },
     });
   const first = await acme.command(1);
+
+  // 4 — The new initial offer must recover 42 before Acme can admit the delta at 43.
   const amber = { ...alice, username: 'Amber' };
   const changed = await usersChain.executeDirectCommand({
     command: {
@@ -218,10 +231,9 @@ it('recovers each Organization’s own profiles without advancing the other subs
   expect(await acme.profiles()).toMatchObject([alice]);
   expect(await beacon.profiles()).toMatchObject([blair]);
 
-  // Recover 42 from the newer offer. Only Acme's unacknowledged delta remains.
   const delta = 'users/acme/Delta/43';
   await env.BUCKET.put(delta + '/lose', '');
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect.poll(() => env.BUCKET.head(delta + '/lose')).toBeNull();
   expect(await recordedReply('users/acme/Initial/43/replied')).toMatchObject({
@@ -258,7 +270,8 @@ it('recovers each Organization’s own profiles without advancing the other subs
   expect(await beacon.profiles()).toMatchObject([blair]);
   const second = await acme.command(2);
 
-  await evictArmedSource(source);
+  // 5 — Recover the delta without sending another input to Beacon.
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect
     .poll(subscriptions)

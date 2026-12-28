@@ -182,7 +182,14 @@ it('rejects credentials mixed into trusted facts before sending', async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('retries a lost publication acknowledgement and exposes only the recipient’s offer', async () => {
+/*
+ * 1. Enroll Users before any invitations exist.
+ * 2. Drop the first invitation delta reply and compare both attempts.
+ * 3. Check recipient visibility and refuse forged commands.
+ * 4. Verify that revocation still reaches Users.
+ */
+it('retries a lost selection acknowledgement and exposes only the recipient’s offer', async () => {
+  // 1 — Finish initialization so the fault only affects the invitation delta.
   const teamId = 'directory';
   const team = instance.getAggregateApi(teamV2, teamId);
   const owner = team.actors.system();
@@ -208,10 +215,14 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
     _tag: 'Success',
     success: 0,
   });
+
+  // 2 — ServiceChain commits the assignment before its first reply is lost.
   const admin = team.actors.admin(aliceFacts);
   const admit = ServiceChain.prototype.admitAggregateSelection;
-  const deliveries: Parameters<typeof admit>[0][] = [];
-  const destinations: number[] = [];
+  const attempts: {
+    props: Parameters<typeof admit>[0];
+    destinationIndex: number;
+  }[] = [];
   vi.spyOn(
     ServiceChain.prototype,
     'admitAggregateSelection',
@@ -223,9 +234,11 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
       props.input._tag === 'Delta' &&
       props.input.sourceIndex === 3
     ) {
-      deliveries.push(props);
-      destinations.push(reply.result.success.destinationIndex);
-      if (destinations.length === 1) {
+      attempts.push({
+        props,
+        destinationIndex: reply.result.success.destinationIndex,
+      });
+      if (attempts.length === 1) {
         throw new Error('Lost selection acknowledgement');
       }
     }
@@ -241,10 +254,11 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
     }),
   );
   expect(offered.result._tag).toBe('Success');
-  await expect.poll(() => destinations.length, { timeout: 12_000 }).toBe(2);
-  expect(destinations[1]).toBe(destinations[0]);
-  const first = deliveries[0]!;
-  expect(deliveries[1]).toEqual(first);
+  await expect.poll(() => attempts.length, { timeout: 12_000 }).toBe(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+
+  // 3 — Only Bob can see this offer. Forged admissions must leave it unchanged.
+  const { props: first, destinationIndex } = attempts[0]!;
   const users = system.services.users.releases[1];
   const db = makeQueryDbVersion({ models: users.models });
   const offers = api.executeServiceQuery({
@@ -305,7 +319,7 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
     }),
   );
   const { result } = await chain.getServiceCommand({
-    serviceIndex: destinations[0]!,
+    serviceIndex: destinationIndex,
   });
   if (
     result._tag !== 'Success' ||
@@ -342,10 +356,12 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
     failure: { code: 'selection-binding-mismatch' },
   });
   expect(
-    (await chain.getServiceCommand({ serviceIndex: destinations[0]! + 1 }))
+    (await chain.getServiceCommand({ serviceIndex: destinationIndex + 1 }))
       .result,
   ).toEqual({ _tag: 'Success', success: null });
   expect(await Effect.runPromise(offers)).toEqual([row]);
+
+  // 4 — A later authorized change still reaches the same offer.
   expect(
     (await Effect.runPromise(admin.revokeInvitation({ invitationId }))).result
       ._tag,
