@@ -101,8 +101,9 @@ describe('Private command history', () => {
                   const reply = await Effect.runPromise(
                     makeRpcEnvelope(archive.append(input)),
                   );
-                  if (loseReply)
+                  if (loseReply) {
                     throw new Error('Archive committed before disconnect');
+                  }
                   return reply;
                 },
                 readPage: input =>
