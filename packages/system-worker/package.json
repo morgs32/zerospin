@@ -290,6 +290,12 @@
       "import": "./src/AggregateChain/aggregateChainName.ts",
       "default": "./src/AggregateChain/aggregateChainName.ts"
     },
+    "./AggregateChain/getAggregateChain": {
+      "types": "./dist/AggregateChain/getAggregateChain.d.ts",
+      "workerd": "./src/AggregateChain/getAggregateChain.ts",
+      "import": "./src/AggregateChain/getAggregateChain.ts",
+      "default": "./src/AggregateChain/getAggregateChain.ts"
+    },
     "./AggregateChain/types": {
       "types": "./dist/AggregateChain/types.d.ts",
       "workerd": "./src/AggregateChain/types.ts",

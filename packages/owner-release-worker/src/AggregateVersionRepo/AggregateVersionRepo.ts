@@ -13,7 +13,7 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
-import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
+import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
 import type { IAdmittedAggregateCommand } from '@zerospin/system-worker/AggregateChain/types';
 import {
   decodeAggregateEvaluatedCommandRow,
@@ -32,7 +32,6 @@ import {
   makeAggregateContinuationAcknowledgementSchema,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
-import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
   type IFanoutDelivery,
   type IFanoutEnrollmentError,
@@ -105,11 +104,6 @@ import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
-
-const getAggregateChain = bindRepoNamespace(
-  aggregateChainNameUtils,
-  'AGGREGATE_CHAIN',
-);
 
 const aggregateVersionRepoMigratableDORepoConfig = makeMigratableDORepoConfig({
   migrations: [],
@@ -219,10 +213,7 @@ export class AggregateVersionRepo
       name.startsWith(OWNER_RELEASE_BINDING_PREFIX),
     )
       ? async (request, signal) => {
-          const name = Effect.runSync(
-            aggregateChainNameUtils.makeName(request),
-          );
-          const chain = this.env.AGGREGATE_CHAIN.getByName(name);
+          const chain = Effect.runSync(getAggregateChain({ key: request }));
           signal.throwIfAborted();
           return Effect.runPromise(
             readRpcEnvelope(await chain.prepareAggregateReplayAdapter(request)),

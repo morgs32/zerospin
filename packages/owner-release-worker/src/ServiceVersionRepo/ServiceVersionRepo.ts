@@ -12,7 +12,7 @@ import {
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import { type IRpcEnvelope } from '@zerospin/logger';
-import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
+import { getAggregateChain } from '@zerospin/system-worker/AggregateChain/getAggregateChain';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
 import {
   makeServiceContinuationAcknowledgementSchema,
@@ -20,7 +20,6 @@ import {
   ServiceInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
-import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
   type IFanoutDelivery,
   type IFanoutEnrollmentError,
@@ -54,7 +53,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
-import { serviceChainNameUtils } from '@zerospin/system-worker/ServiceChain/serviceChainName';
+import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import '@zerospin/system-worker/SystemRepo/registerRepo/systemRepoNamespaces';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import { readServiceResources } from '@zerospin/system-worker/serviceProjection/readServiceResources';
@@ -99,15 +98,6 @@ import { readServiceMaterializationHead } from './readServiceMaterializationHead
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
 import { serviceVersionRepoMigratableDORepoConfig } from './serviceVersionRepoMigratableDORepoConfig.js';
-
-const getAggregateChain = bindRepoNamespace(
-  aggregateChainNameUtils,
-  'AGGREGATE_CHAIN',
-);
-const getServiceChain = bindRepoNamespace(
-  serviceChainNameUtils,
-  'SERVICE_CHAIN',
-);
 
 type IOriginalCommandSubscriber = IOutboxSubscriberCapability<
   'executeCommand',
