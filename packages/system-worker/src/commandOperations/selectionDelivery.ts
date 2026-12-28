@@ -6,11 +6,13 @@ import {
   type ISelectionBinding,
 } from '@zerospin/core/models/selectionBinding';
 import {
+  selectionCommandName,
   selectionCommandPayload,
   SelectionInputSchema,
   SelectionPositionSchema,
   type ISelectionInput,
 } from '@zerospin/core/models/selectionInput';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -58,6 +60,29 @@ export function matchesPublication(
     upserted.every(row => exposed[row.modelName]?.version === row.version) &&
     deleted.every(row => Object.hasOwn(exposed, row.modelName))
   );
+}
+
+// Only a fresh admission needs the consuming release's generated System grant.
+export function resolveSelectionGrant(props: {
+  consumer:
+    | ISystemSpec['aggregates'][string]
+    | ISystemSpec['services'][string]
+    | undefined;
+  version: number;
+  namespace: string;
+}) {
+  const { consumer, version, namespace } = props;
+  const release = consumer?.releases[version];
+  const actorVersion = release?.actors.system;
+  const commandName = selectionCommandName(namespace);
+  if (
+    actorVersion === undefined ||
+    release?.contracts[commandName] !== 1 ||
+    consumer?.actorVersions.system?.[actorVersion]?.contracts[commandName] !== 1
+  ) {
+    return Effect.fail(makeZerospinError('command-admission-grant-invalid'));
+  }
+  return Effect.succeed({ actorVersion, commandName });
 }
 
 export function encodeSelectionPayload(
