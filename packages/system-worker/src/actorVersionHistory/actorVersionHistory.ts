@@ -1,0 +1,404 @@
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { and, lte } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+import * as Semaphore from 'effect/Semaphore';
+import { isEqual } from 'es-toolkit';
+
+import { pageBytes } from '../actorCommandHistory/actorCommandStorage.js';
+import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
+import { ImportedResourceCheckpointSchema } from '../resourceBranch/ImportedActorEnrollment.js';
+
+import { actorChainDbConfig } from './actorChainDbConfig.js';
+import {
+  decodeActorPublications,
+  maxPublicationPageSize,
+} from './actorPublication.js';
+import {
+  appendActorRow,
+  readActorRow,
+  versionFilter,
+  type IActorRow,
+  type IActorVersion,
+} from './actorRows.js';
+import {
+  missingPositions,
+  recordResolutionPosition,
+  resolvedThrough,
+  type IResolutionOwner,
+} from './nodeResolutions.js';
+import { versionPages, type IVersionPages } from './versionPages.js';
+
+const { historyHeads, commandResolutions, exposedCommands } =
+  actorChainDbConfig.schema;
+type ICheckpoint = typeof ImportedResourceCheckpointSchema.Type;
+
+export type IActorStorage = {
+  db: IDb;
+  activate: () => Promise<void>;
+  commitWithRecovery: IRepoAlarms<never>['commitWithRecovery'];
+};
+
+const initialize = makeTx('ActorChain.initializeCheckpoint')(function* (
+  tx: ITx,
+  version: IActorVersion,
+  checkpoint: ICheckpoint,
+) {
+  const existing = tx
+    .select()
+    .from(historyHeads)
+    .where(versionFilter(historyHeads, version))
+    .get();
+  const { caughtUpThrough, dispositionChainHash } = checkpoint;
+  if (existing) {
+    if (
+      existing.initialIndex !== caughtUpThrough ||
+      existing.initialDispositionChainHash !== dispositionChainHash
+    ) {
+      return yield* makeZerospinError('actor-initial-checkpoint-conflict');
+    }
+    return;
+  }
+  tx.insert(historyHeads)
+    .values({
+      ...version,
+      initialIndex: caughtUpThrough,
+      initialDispositionChainHash: dispositionChainHash,
+      ownerIndex: caughtUpThrough,
+      dispositionChainHash,
+      archivedThrough: caughtUpThrough,
+    })
+    .run();
+});
+
+const retain = makeTx('ActorChain.retainSelected')(function* (
+  tx: ITx,
+  version: IActorVersion,
+  rows: readonly IActorRow[],
+  archivedThrough: number,
+) {
+  // Delete only acknowledged rows. A failed write keeps the complete local
+  // prefix so a retry can repeat the identical Archive append.
+  for (const table of [commandResolutions, exposedCommands]) {
+    tx.delete(table)
+      .where(
+        and(
+          versionFilter(table, version),
+          lte(table.ownerIndex, archivedThrough),
+        ),
+      )
+      .run();
+  }
+  for (const row of rows) {
+    yield* recordResolutionPosition(tx, version, row);
+    yield* appendActorRow(tx, version, row);
+  }
+  const last = rows.at(-1)!;
+  tx.update(historyHeads)
+    .set({
+      ownerIndex: last.ownerIndex,
+      dispositionChainHash: last.dispositionChainHash,
+      archivedThrough,
+    })
+    .where(versionFilter(historyHeads, version))
+    .run();
+});
+
+export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
+  props: IActorStorage &
+    IVersionPages<SOURCE, COMMAND, PAGE> & {
+      key: KEY;
+      sourceSchema: Schema.Schema<SOURCE>;
+      commandSchema: Schema.Schema<COMMAND>;
+      expectedClaims: Readonly<Record<string, unknown>>;
+      split: (source: SOURCE) => { key: KEY; version: IActorVersion };
+      genesis: () => string;
+    },
+) {
+  const { db, activate, commitWithRecovery } = props;
+  const { page, relocate } = versionPages(props);
+  function parseSource(sourceKey: SOURCE) {
+    if (
+      Schema.decodeUnknownResult(Schema.toType(props.sourceSchema), {
+        onExcessProperty: 'error',
+      })(sourceKey)._tag === 'Failure'
+    ) {
+      return;
+    }
+    const { key, version } = props.split(sourceKey);
+    return isEqual(key, props.key) ? version : undefined;
+  }
+  function readHead(sourceKey: SOURCE) {
+    const version = parseSource(sourceKey);
+    return version
+      ? db
+          .select()
+          .from(historyHeads)
+          .where(versionFilter(historyHeads, version))
+          .get()
+      : undefined;
+  }
+  const initializeCheckpoint = Effect.fn('ActorChain.initialize')(
+    function* (input: { sourceKey: SOURCE; checkpoint: ICheckpoint }) {
+      const version = parseSource(input.sourceKey);
+      if (!version) {
+        return yield* makeZerospinError('projection-history-source-mismatch');
+      }
+      const checkpoint = yield* Schema.decodeUnknownEffect(
+        ImportedResourceCheckpointSchema,
+      )(input.checkpoint, { onExcessProperty: 'error' }).pipe(
+        mapParseError({
+          code: 'actor-initial-checkpoint-conflict',
+          prefix: 'Invalid first actor checkpoint',
+        }),
+      );
+      if (
+        checkpoint.caughtUpThrough === 0 &&
+        checkpoint.dispositionChainHash !== props.genesis()
+      ) {
+        return yield* makeZerospinError('actor-initial-checkpoint-conflict');
+      }
+      yield* Effect.promise(activate);
+      yield* initialize(db, version, checkpoint).pipe(commitWithRecovery);
+    },
+  );
+
+  const load = Effect.fn('ActorChain.loadVersion')(function* (
+    sourceKey: SOURCE,
+  ) {
+    const version = parseSource(sourceKey);
+    if (!version) {
+      return yield* makeZerospinError('projection-history-source-mismatch');
+    }
+    yield* Effect.promise(activate);
+    const head = db
+      .select()
+      .from(historyHeads)
+      .where(versionFilter(historyHeads, version))
+      .get();
+    if (!head) {
+      return yield* makeZerospinError('actor-initial-checkpoint-missing');
+    }
+    return head;
+  });
+
+  const gates = new Map<string, Semaphore.Semaphore>();
+  const appendExposedCommands = Effect.fn('ActorChain.appendExposedCommands')(
+    function* (input: { sourceKey: SOURCE; commands: readonly COMMAND[] }) {
+      const { sourceKey } = input;
+      const rows = yield* decodeActorPublications(
+        props.commandSchema,
+        props.expectedClaims,
+        input.commands,
+        props.toRow,
+      );
+      const first = rows[0]!.ownerIndex;
+      const { ownerVersion, actorVersion } = yield* load(sourceKey);
+      const version = { ownerVersion, actorVersion };
+      const id = JSON.stringify([ownerVersion, actorVersion]);
+      const gate = gates.get(id) ?? Semaphore.makeUnsafe(1);
+      gates.set(id, gate);
+      yield* Effect.gen(function* () {
+        const head = readHead(sourceKey)!;
+        if (first <= head.initialIndex || first > head.ownerIndex + 1) {
+          return yield* makeZerospinError('exposed-command-index-gap');
+        }
+        let covered = 0;
+        const through = Math.min(head.ownerIndex, rows.at(-1)!.ownerIndex);
+        while (first + covered <= through) {
+          const existing = yield* page(
+            sourceKey,
+            head,
+            first + covered - 1,
+            through,
+            rows.length - covered,
+          );
+          for (const command of existing) {
+            if (!isEqual(props.toRow(command), rows[covered])) {
+              return yield* makeZerospinError('exposed-command-conflict');
+            }
+            covered++;
+          }
+        }
+        if (covered === rows.length) return;
+        // The owning Chain issues monotonic UUIDv7 command IDs. The local
+        // tip therefore rules out reuse even after an older range moves.
+        let previousId =
+          head.ownerIndex === head.initialIndex
+            ? undefined
+            : readActorRow(db, version, head.ownerIndex)?.id;
+        if (head.ownerIndex !== head.initialIndex && previousId === undefined) {
+          return yield* makeZerospinError('projection-history-command-missing');
+        }
+        for (const row of rows.slice(covered)) {
+          if (previousId !== undefined && row.id <= previousId) {
+            return yield* makeZerospinError('exposed-command-conflict');
+          }
+          previousId = row.id;
+        }
+        const archivedThrough = yield* relocate(sourceKey, head);
+        yield* retain(db, version, rows.slice(covered), archivedThrough).pipe(
+          commitWithRecovery,
+        );
+      }).pipe(gate.withPermits(1));
+    },
+  );
+
+  const readExposedCommands = Effect.fn('ActorChain.readExposedCommands')(
+    function* (input: {
+      sourceKey: SOURCE;
+      afterIndex: number;
+      throughIndex: number;
+      limit: number;
+    }) {
+      const { sourceKey, afterIndex, throughIndex, limit } = input;
+      const head = yield* load(sourceKey);
+      if (
+        !Number.isSafeInteger(afterIndex) ||
+        !Number.isSafeInteger(throughIndex) ||
+        afterIndex < head.initialIndex ||
+        throughIndex < afterIndex ||
+        throughIndex > head.ownerIndex ||
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > maxPublicationPageSize
+      ) {
+        return yield* makeZerospinError('session-replay-cursor-invalid');
+      }
+      const commands: COMMAND[] = [];
+      let bytes = 0;
+      while (
+        afterIndex + commands.length < throughIndex &&
+        commands.length < limit
+      ) {
+        const next = yield* page(
+          sourceKey,
+          readHead(sourceKey)!,
+          afterIndex + commands.length,
+          throughIndex,
+          limit - commands.length,
+        );
+        for (const command of next) {
+          bytes += new TextEncoder().encode(JSON.stringify(command)).byteLength;
+          if (commands.length && bytes > pageBytes) return commands;
+          commands.push(command);
+        }
+      }
+      return commands;
+    },
+  );
+
+  const getCheckpoint = Effect.fn('ActorChain.getCheckpoint')(
+    function* (input: { sourceKey: SOURCE; index: number }) {
+      const { sourceKey, index } = input;
+      const head = yield* load(sourceKey);
+      if (
+        !Number.isSafeInteger(index) ||
+        index < head.initialIndex ||
+        index > head.ownerIndex
+      ) {
+        return yield* makeZerospinError(
+          'projection-history-checkpoint-invalid',
+        );
+      }
+      if (index === head.initialIndex) {
+        return {
+          ownerIndex: index,
+          dispositionChainHash: head.initialDispositionChainHash,
+        };
+      }
+      const commands = yield* page(
+        sourceKey,
+        readHead(sourceKey)!,
+        index - 1,
+        index,
+        1,
+      );
+      return {
+        ownerIndex: index,
+        dispositionChainHash: props.toRow(commands[0]!).dispositionChainHash,
+      };
+    },
+  );
+
+  type IBound = IResolutionOwner & { sourceKey: SOURCE; throughIndex: number };
+  const getResolvedThrough = Effect.fn('ActorChain.getResolvedThrough')(
+    function* (input: IBound) {
+      const head = yield* load(input.sourceKey);
+      if (
+        !Number.isSafeInteger(input.throughIndex) ||
+        input.throughIndex < head.initialIndex ||
+        input.throughIndex > head.ownerIndex ||
+        typeof input.nodeId !== 'string' ||
+        !input.nodeId ||
+        typeof input.sessionName !== 'string' ||
+        !input.sessionName
+      ) {
+        return yield* makeZerospinError('node-recovery-checkpoint-invalid');
+      }
+      return yield* resolvedThrough(db, head, input, input.throughIndex);
+    },
+  );
+
+  const readResolutions = Effect.fn('ActorChain.readResolutions')(function* (
+    input: IBound & { afterPushIndex: number; limit: number },
+  ) {
+    const { sourceKey, throughIndex, afterPushIndex, limit } = input;
+    const resolved = yield* getResolvedThrough(input);
+    if (
+      !Number.isSafeInteger(afterPushIndex) ||
+      afterPushIndex < 0 ||
+      afterPushIndex > resolved ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > maxPublicationPageSize
+    ) {
+      return yield* makeZerospinError('session-replay-cursor-invalid');
+    }
+    const positions = missingPositions(
+      db,
+      readHead(sourceKey)!,
+      input,
+      afterPushIndex,
+      throughIndex,
+      limit,
+    );
+    const commands: COMMAND[] = [];
+    let bytes = 0;
+    for (const { ownerIndex } of positions) {
+      const rows = yield* page(
+        sourceKey,
+        readHead(sourceKey)!,
+        ownerIndex - 1,
+        ownerIndex,
+        1,
+      );
+      const command = rows[0]!;
+      const resolution = props.toRow(command).commandResolution;
+      if (
+        !resolution ||
+        resolution.nodeId !== input.nodeId ||
+        resolution.sessionName !== input.sessionName ||
+        resolution.pushIndex !== afterPushIndex + commands.length + 1
+      ) {
+        return yield* makeZerospinError('node-outcome-gap');
+      }
+      bytes += new TextEncoder().encode(JSON.stringify(command)).byteLength;
+      if (commands.length && bytes > pageBytes) break;
+      commands.push(command);
+    }
+    return commands;
+  });
+
+  return {
+    initializeCheckpoint,
+    readHead,
+    appendExposedCommands,
+    readExposedCommands,
+    getCheckpoint,
+    getResolvedThrough,
+    readResolutions,
+  };
+}
