@@ -18,6 +18,7 @@ import {
   ServiceExternalContinuationSchema,
   ServiceInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
+import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
   type IFanoutDelivery,
@@ -35,6 +36,7 @@ import {
   type IOutboxSubscriberCapability,
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { subscribeServiceSelection } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import {
   getLocalServiceVersionChain,
   getServiceVersionChain,
@@ -500,6 +502,22 @@ export class ServiceVersionRepo
   ) {
     await this.activate();
     return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
+  }
+
+  async subscribeSelection(
+    props: Parameters<IServiceVersionRepo['subscribeSelection']>[0],
+  ) {
+    await this.activate();
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      subscribeServiceSelection({
+        subscriber: props.subscriber,
+        binding: props.binding,
+        key: this.key,
+        db: this.db,
+        getSystemSpec,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
   }
 
   async catchupCommands(index?: number) {

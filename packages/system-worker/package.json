@@ -188,6 +188,12 @@
       "import": "./src/ServiceVersionRepo/serviceVersionRepoName.ts",
       "default": "./src/ServiceVersionRepo/serviceVersionRepoName.ts"
     },
+    "./getSystemSpec/getSystemSpec": {
+      "types": "./dist/getSystemSpec/getSystemSpec.d.ts",
+      "workerd": "./src/getSystemSpec/getSystemSpec.ts",
+      "import": "./src/getSystemSpec/getSystemSpec.ts",
+      "default": "./src/getSystemSpec/getSystemSpec.ts"
+    },
     "./ownerOperations/ownerReleaseWorkerBindings": {
       "types": "./dist/ownerOperations/ownerReleaseWorkerBindings.d.ts",
       "workerd": "./src/ownerOperations/ownerReleaseWorkerBindings.ts",

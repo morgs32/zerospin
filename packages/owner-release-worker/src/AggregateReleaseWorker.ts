@@ -281,6 +281,15 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.replayCommands(...args));
     }
 
+    async subscribeAggregateSelection(
+      ...[key, ...args]: Parameters<
+        IAggregateOperations['subscribeAggregateSelection']
+      >
+    ): ReturnType<IAggregateOperations['subscribeAggregateSelection']> {
+      const repo = this.#getAggregateVersionRepo(key);
+      return ownerReply(repo.subscribeSelection(...args));
+    }
+
     async catchupAggregateCommands(
       ...[key, ...args]: Parameters<
         IAggregateOperations['catchupAggregateCommands']

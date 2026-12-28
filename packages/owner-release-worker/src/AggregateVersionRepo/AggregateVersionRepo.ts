@@ -23,7 +23,6 @@ import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateV
 import { aggregateVersionRepoName } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoName';
 import { getAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/getAggregateVersionRepo';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
-import { publicationTables } from '@zerospin/system-worker/AggregateVersionRepo/selectionPublications';
 import type { IAggregateVersionRepo } from '@zerospin/system-worker/AggregateVersionRepo/types';
 import { executeSystemAggregateCommand } from '@zerospin/system-worker/executeSystemAggregateCommand/executeSystemAggregateCommand';
 import { makeInvocationRunner } from '@zerospin/system-worker/externalOperations/invocationRunner';
@@ -32,6 +31,7 @@ import {
   AggregateInvocation,
   makeAggregateContinuationAcknowledgementSchema,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
+import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
 import { bindRepoNamespace } from '@zerospin/system-worker/makeDORepo/bindRepoNamespace';
 import {
   type IFanoutDelivery,
@@ -50,6 +50,7 @@ import {
   type IOutboxSubscriberCapability,
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { subscribeAggregateSelection } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import {
   getAggregateVersionChain,
   getLocalAggregateVersionChain,
@@ -96,7 +97,6 @@ import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQ
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
 import { readPage } from './readPage.js';
-import { registerPublicationDelivery } from './registerPublicationDelivery.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
 import { replayCommandsFanoutSubscriber } from './replayCommandsFanoutSubscriber/replayCommandsFanoutSubscriber.js';
@@ -125,10 +125,7 @@ const aggregateVersionRepoMigratableDORepoConfig = makeMigratableDORepoConfig({
       recordKind: 'listed versions',
     });
     return makeResourceDbConfig({
-      otherTables: {
-        ...aggregateVersionRepoDbConfig.tables,
-        ...publicationTables(aggregateRelease),
-      },
+      otherTables: aggregateVersionRepoDbConfig.tables,
       models: aggregateRelease.models,
     });
   }),
@@ -383,17 +380,6 @@ export class AggregateVersionRepo
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
       const aggregateRelease = this.#getRelease();
-      // A stalled Service must not hold back an unrelated publication.
-      for (const actor of Object.values(aggregateRelease.actors)) {
-        if (actor.publication) {
-          registerPublicationDelivery(
-            actor.name,
-            this.recoveryRegistry,
-            this.db,
-            this.key,
-          );
-        }
-      }
       if (
         aggregateRelease.branchFrom !== undefined ||
         aggregateRelease.rebuildFrom !== undefined
@@ -546,6 +532,22 @@ export class AggregateVersionRepo
   ) {
     await this.activate();
     return this.replayCommandsFanoutSubscriber(this.key).receive(delivery);
+  }
+
+  async subscribeSelection(
+    props: Parameters<IAggregateVersionRepo['subscribeSelection']>[0],
+  ) {
+    await this.activate();
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      subscribeAggregateSelection({
+        subscriber: props.subscriber,
+        binding: props.binding,
+        key: this.key,
+        db: this.db,
+        getSystemSpec,
+        commitWithRecovery: this.repoAlarms.commitWithRecovery,
+      }).pipe(makeWorkerRpcEnvelope),
+    );
   }
 
   async catchupCommands(index?: number) {

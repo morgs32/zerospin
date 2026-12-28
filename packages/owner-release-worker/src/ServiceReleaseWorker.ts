@@ -307,6 +307,15 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.replayCommands(...args));
     }
 
+    async subscribeServiceSelection(
+      ...[key, ...args]: Parameters<
+        IServiceOperations['subscribeServiceSelection']
+      >
+    ): ReturnType<IServiceOperations['subscribeServiceSelection']> {
+      const repo = await this.#getServiceVersionRepo(key);
+      return ownerReply(repo.subscribeSelection(...args));
+    }
+
     async catchupServiceCommands(
       ...[key, ...args]: Parameters<
         IServiceOperations['catchupServiceCommands']

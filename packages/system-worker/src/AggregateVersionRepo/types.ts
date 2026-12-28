@@ -20,6 +20,7 @@ import type {
   IInvocationInspection,
 } from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
+import type { IAggregateSelectionSubscription } from '../makeSelectionFanoutQueue/selectionEnrollment.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
@@ -68,6 +69,9 @@ export interface IAggregateVersionRepo {
   ): ReturnType<IReleaseApiMethods[string]>;
   replayCommands(
     delivery: IFanoutDelivery<IAdmittedAggregateCommand>,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  subscribeSelection(
+    props: IAggregateSelectionSubscription,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   catchupCommands(
     index?: number,

@@ -95,6 +95,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['replayCommands']
   >;
+  subscribeAggregateSelection: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['subscribeSelection']
+  >;
   catchupAggregateCommands: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['catchupCommands']
@@ -233,6 +237,10 @@ export interface IServiceOperations {
   replayServiceCommands: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['replayCommands']
+  >;
+  subscribeServiceSelection: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['subscribeSelection']
   >;
   catchupServiceCommands: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,

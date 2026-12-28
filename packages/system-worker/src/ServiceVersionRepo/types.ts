@@ -18,6 +18,7 @@ import type {
   ServiceInvocation,
 } from '../externalOperations/invocationStorage.js';
 import type { IFanoutDelivery } from '../makeFanoutQueue/makeFanoutQueue.js';
+import type { IServiceSelectionSubscription } from '../makeSelectionFanoutQueue/selectionEnrollment.js';
 import type {
   IResourceBranchCursor,
   IResourceBranchPage,
@@ -77,6 +78,9 @@ export interface IServiceVersionRepo {
   ): ReturnType<IReleaseApiMethods[string]>;
   replayCommands(
     delivery: IFanoutDelivery<IServiceCommandOccurrence>,
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  subscribeSelection(
+    props: IServiceSelectionSubscription,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   catchupCommands(
     index?: number,
