@@ -74,8 +74,7 @@ export const resolveAggregateSubscription = Effect.fn(
   }
   const { serviceName, serviceVersion } = subscriber;
   const spec = yield* getSystemSpec(key.systemId, {
-    serviceName,
-    serviceVersion,
+    subscriber: { serviceName, serviceVersion },
   });
   const address = { ...key, serviceName, serviceVersion };
   const declared = yield* requireDeclaredSelection({
@@ -125,8 +124,7 @@ export const resolveServiceSubscription = Effect.fn(
   // offered binding. A copied binding cannot choose another Organization.
   const { aggregateName, aggregateVersion, aggregateId } = subscriber;
   const spec = yield* getSystemSpec(key.systemId, {
-    aggregateName,
-    aggregateVersion,
+    subscriber: { aggregateName, aggregateVersion },
   });
   const address = { ...key, aggregateName, aggregateVersion, aggregateId };
   const declared = yield* requireDeclaredSelection({

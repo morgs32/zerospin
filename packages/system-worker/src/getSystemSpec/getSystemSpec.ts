@@ -102,20 +102,35 @@ export const getSystemSpec = makeFn('SystemWorker.getSystemSpec', {
   root: true,
 })((
   systemId?: string,
-  release?: IOwnerRelease,
+  selection?: IOwnerRelease | { subscriber: IOwnerRelease },
 ): Effect.Effect<ISystemSpec, IAnyError> => {
   const issuer = env.ZEROSPIN_HOSTED_REGISTRATION;
+  const subscription = selection !== undefined && 'subscriber' in selection;
+  const release = subscription ? selection.subscriber : selection;
+  if (
+    issuer &&
+    subscription &&
+    (!systemId || systemId !== env.ZEROSPIN_SYSTEM_ID)
+  ) {
+    return Effect.fail(makeZerospinError('repo-system-id-mismatch'));
+  }
   if (
     issuer ||
     env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
     release !== undefined ||
     (systemId !== undefined && env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
   ) {
-    return readCatalogSystemSpec(() =>
-      issuer
-        ? issuer.getAcceptedSystemSpec(env.ZEROSPIN_VERSION_METADATA?.id ?? '')
-        : env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(release),
-    ).pipe(
+    return readCatalogSystemSpec(() => {
+      if (!issuer) {
+        return env.SYSTEM_REPO.getByName('system').getAcceptedSystemSpec(
+          release,
+        );
+      }
+      const versionId = env.ZEROSPIN_VERSION_METADATA?.id ?? '';
+      return subscription
+        ? issuer.getAcceptedSystemSpec(versionId, selection.subscriber)
+        : issuer.getAcceptedSystemSpec(versionId);
+    }).pipe(
       Effect.flatMap(spec => {
         if (spec !== null) return Effect.succeed(spec);
         const owner =

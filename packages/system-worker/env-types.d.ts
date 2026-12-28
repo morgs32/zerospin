@@ -43,6 +43,7 @@ declare namespace Cloudflare {
       >;
       getAcceptedSystemSpec(
         versionId: string,
+        subscriber?: import('@zerospin/core/system/ownerReleaseDeployment').IOwnerRelease,
       ): ReturnType<
         import('./src/InstanceWorker.js').default['getHostedSystemSpec']
       >;
