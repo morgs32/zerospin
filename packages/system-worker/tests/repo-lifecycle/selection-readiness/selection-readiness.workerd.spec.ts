@@ -1,6 +1,9 @@
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
-import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  getOwnerReleaseBindingName,
+  type IOwnerRelease,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
@@ -13,6 +16,8 @@ import { AggregateChain } from '../../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateVersionRepo } from '../../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { getNativeSystemApi } from '../../../src/getNativeSystemApi/getNativeSystemApi.ts';
+import { getSystemSpec } from '../../../src/getSystemSpec/getSystemSpec.ts';
+import { resolveServiceSubscription } from '../../../src/makeSelectionFanoutQueue/selectionEnrollment.ts';
 import { getServiceVersionRepo } from '../../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { SystemRepo } from '../../../src/SystemRepo/SystemRepo.ts';
 import {
@@ -509,5 +514,95 @@ it('replays the initial input before opening a new Organization on a branch', as
     ).toMatchObject([
       { aggregateVersion: 1, sourceIndex: 0, destinationIndex: 1 },
     ]);
+  });
+});
+
+it('resolves an omitted Organization subscription through the pinned Users issuer', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, routing } = hostedFixture(state);
+    await repo.awaitStartup();
+    const usersOnly = makeSystemSpec({ system: { ...system, aggregates: {} } });
+    const later = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
+    const usersPin = pins.find(pin => pin.release === users)!;
+    const { release, buildSha256, installationId, versionId } = usersPin;
+    const scope = { release, buildSha256, installationId };
+    await withEnv(routing, async () => {
+      await repo.hostedDeployment(credential, begin);
+      expect(await repo.hostedDeployment(credential, commit)).toMatchObject({
+        outcome: 'activated',
+      });
+      await repo.hostedDeployment(credential, {
+        action: 'begin',
+        ...later,
+        expectedServingOrder: 1,
+        expectedCatalogOrder: 1,
+        spec: usersOnly,
+        modules: [{ release, buildSha256 }],
+      });
+      expect(
+        await repo.hostedDeployment(credential, {
+          action: 'commit',
+          ...later,
+          pins: [usersPin],
+        }),
+      ).toMatchObject({ outcome: 'activated' });
+    });
+
+    const hosted = { ...env, ZEROSPIN_SYSTEM_ID: systemId };
+    Reflect.set(hosted, 'ZEROSPIN_VERSION_METADATA', { id: versionId });
+    Reflect.set(hosted, 'ZEROSPIN_HOSTED_REGISTRATION', {
+      getAcceptedSystemSpec(version: string, subscriber?: IOwnerRelease) {
+        return repo.getHostedSystemSpec(credential, scope, version, subscriber);
+      },
+    });
+    await withEnv(hosted, async () => {
+      const current = await Effect.runPromise(getSystemSpec());
+      expect(current.hash).toBe(usersOnly.hash);
+      const executing = await Effect.runPromise(getSystemSpec(systemId, users));
+      expect(executing.hash).toBe(usersOnly.hash);
+      const [binding] = getServiceSelectionSubscriptions(spec, acme);
+      if (!binding) expect.fail('Missing Organization subscription');
+      const accepted = await Effect.runPromise(
+        resolveServiceSubscription({
+          key: { systemId, ...users },
+          subscription: { subscriber: acme, binding },
+          activate: async () => {},
+          getSystemSpec,
+        }),
+      );
+      expect(accepted).toEqual(binding);
+      const foreign = await Effect.runPromiseExit(
+        getSystemSpec('sys_other', { subscriber: organization }),
+      );
+      expect(Exit.findErrorOption(foreign)).toMatchObject({
+        value: { code: 'repo-system-id-mismatch' },
+      });
+    });
+
+    const denied = {
+      _tag: 'Failure',
+      failure: { code: 'system-spec-not-accepted' },
+    };
+    // The branch consumes replay and has no direct subscription of its own.
+    expect(
+      (await repo.getHostedSystemSpec(credential, scope, versionId, branch))
+        .result,
+    ).toMatchObject(denied);
+    expect(
+      (await repo.getHostedSystemSpec(credential, scope, 'stale', organization))
+        .result,
+    ).toMatchObject(denied);
+    expect(
+      (
+        await repo.getHostedSystemSpec(credential, scope, versionId, {
+          ...organization,
+          systemId,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-invalid' },
+    });
   });
 });

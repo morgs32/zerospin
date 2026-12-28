@@ -1241,6 +1241,7 @@ export class SystemRepo extends SystemRepoBase {
     credential: string,
     scope: unknown,
     versionId: unknown,
+    subscriber?: unknown,
   ) {
     if (
       !this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
@@ -1254,7 +1255,7 @@ export class SystemRepo extends SystemRepoBase {
           db: this.db,
           kv: this.ctx.storage.kv,
           activate: this.activate,
-          input: { scope, versionId },
+          input: { scope, versionId, subscriber },
         }),
       ),
     );

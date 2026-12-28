@@ -1,4 +1,7 @@
-import { SYSTEM_WORKER_STORAGE_LAYOUT } from '@zerospin/core/system/ownerReleaseDeployment';
+import {
+  SYSTEM_WORKER_STORAGE_LAYOUT,
+  type IOwnerRelease,
+} from '@zerospin/core/system/ownerReleaseDeployment';
 import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { env } from 'cloudflare:workers';
 
@@ -138,13 +141,18 @@ export default class InstanceWorker extends SystemWorker {
     );
   }
 
-  getHostedSystemSpec(scope: IHostedReleaseScope, versionId: string) {
+  getHostedSystemSpec(
+    scope: IHostedReleaseScope,
+    versionId: string,
+    subscriber?: IOwnerRelease,
+  ) {
     const credential = this.env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
     if (!credential) throw new Error('Missing hosted registration issuer');
     return this.env.SYSTEM_REPO.getByName('system').getHostedSystemSpec(
       credential,
       scope,
       versionId,
+      subscriber,
     );
   }
 
