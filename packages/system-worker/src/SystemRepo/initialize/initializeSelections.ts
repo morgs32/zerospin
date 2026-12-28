@@ -114,8 +114,9 @@ function consumingVersions(
         !Object.values(current.imports ?? {}).some(source =>
           isEqual(source, declaration),
         )
-      )
+      ) {
         return [];
+      }
       const predecessor: number | undefined =
         current.branchFrom ?? current.rebuildFrom;
       current = predecessor === undefined ? undefined : releases[predecessor];
@@ -123,6 +124,26 @@ function consumingVersions(
     return current ? [release.version] : [];
   });
 }
+
+const initializeAggregateSelection = Effect.fn(
+  'SystemRepo.initializeAggregateSelection',
+)(function* (props: { system: ISystemSpec; binding: ISelectionBinding }) {
+  const { system, binding } = props;
+  const { catchup } = yield* subscribeAggregateSelection(binding);
+  const through = yield* catchup;
+  const services = system.services[binding.serviceName]!.releases;
+  for (const serviceVersion of consumingVersions(
+    services,
+    binding.serviceVersion,
+    binding.namespace,
+  )) {
+    yield* verifyAggregateSelection({
+      binding,
+      through,
+      serviceVersion,
+    });
+  }
+});
 
 const initializeServiceSelection = Effect.fn(
   'SystemRepo.initializeServiceSelection',
@@ -176,23 +197,7 @@ export function initializeInstanceSelections(
     [
       Effect.forEach(
         publications,
-        binding =>
-          Effect.gen(function* () {
-            const { catchup } = yield* subscribeAggregateSelection(binding);
-            const through = yield* catchup;
-            const services = system.services[binding.serviceName]!.releases;
-            for (const serviceVersion of consumingVersions(
-              services,
-              binding.serviceVersion,
-              binding.namespace,
-            )) {
-              yield* verifyAggregateSelection({
-                binding,
-                through,
-                serviceVersion,
-              });
-            }
-          }),
+        binding => initializeAggregateSelection({ system, binding }),
         {
           concurrency: 8,
           discard: true,

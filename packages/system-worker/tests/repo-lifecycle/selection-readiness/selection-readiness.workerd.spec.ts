@@ -4,8 +4,8 @@ import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDe
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
-import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import { afterEach, expect, it, vi } from 'vitest';
 
 /* oxlint-disable eslint/no-restricted-imports -- Same-package Worker classes, one extra level under repo-lifecycle. */
@@ -156,21 +156,18 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     // 2 — Catalog availability is needed for admission, while public access is closed.
     try {
       await expect.poll(() => admitted).toBe(true);
-      for (const operation of [read, write]) {
-        const exit = await Effect.runPromiseExit(operation);
-        if (exit._tag !== 'Failure')
-          expect.fail('Application accessed an uninitialized subscription');
-        expect(Cause.squash(exit.cause)).toMatchObject({
-          code: 'owner-release-not-ready',
-        });
-      }
+      const refused = { value: { code: 'owner-release-not-ready' } };
       expect(
-        (await chain.getRepoTableRows({ tableName: 'commandProgress' })).result,
-      ).toMatchObject({
-        success: {
-          rows: [{ admittedThroughIndex: 1, finalizedThroughIndex: 0 }],
-        },
-      });
+        Exit.findErrorOption(await Effect.runPromiseExit(read)),
+      ).toMatchObject(refused);
+      expect(
+        Exit.findErrorOption(await Effect.runPromiseExit(write)),
+      ).toMatchObject(refused);
+      expect(
+        await runInDurableObject(chain, ({ db, schema }) =>
+          db.select().from(schema.commandProgress).get(),
+        ),
+      ).toMatchObject({ admittedThroughIndex: 1, finalizedThroughIndex: 0 });
       expect(
         (await repo.getExecutableOwnerSpec(organization, 'acme')).result,
       ).toMatchObject(blocked);
@@ -287,7 +284,7 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
  * 2. Let delivery finish and hold the release's evaluation reply.
  * 3. Change only the evidence or attempt and check that access stays closed.
  */
-it.each(['missing', 'failed', 'superseded'] as const)(
+it.each(['missing', 'failed', 'replay-failed', 'superseded'] as const)(
   'keeps the Organization closed when the awaited result is %s',
   async fault => {
     const catalog = exports.SystemRepo.getByName('system');
@@ -301,50 +298,64 @@ it.each(['missing', 'failed', 'superseded'] as const)(
       expect(
         await withEnv(routing, () => repo.hostedDeployment(credential, begin)),
       ).toMatchObject({ status: 'ready' });
-      const owner = await Effect.runPromise(
+      const successor = { ...acme, ...branch };
+      const branchName = Effect.runSync(
+        aggregateVersionRepoNameUtils.makeName(successor),
+      );
+      const original = await Effect.runPromise(
         getAggregateVersionRepo({ key: acme }),
+      );
+      const replay = await Effect.runPromise(
+        getAggregateVersionRepo({ key: successor }),
       );
       const started = Promise.withResolvers<void>();
       const open = Promise.withResolvers<void>();
       const awaiting = Promise.withResolvers<void>();
       const confirm = Promise.withResolvers<void>();
       Reflect.set(routing, 'AGGREGATE_VERSION_REPO', {
-        getByName: () => ({
-          async awaitStartup() {
-            started.resolve();
-            await open.promise;
-            return owner.awaitStartup();
-          },
-          async awaitEvaluatedCommand(position: { aggregateIndex: number }) {
-            awaiting.resolve();
-            await confirm.promise;
-            const reply = await owner.awaitEvaluatedCommand(position);
-            if (reply.result._tag === 'Failure' || fault === 'superseded') {
-              return reply;
-            }
-            const evaluated = reply.result.success;
-            const outcome =
-              fault === 'missing'
-                ? undefined
-                : {
-                    ...evaluated.outcome,
-                    result: {
-                      _tag: 'Failure',
-                      failure: {
-                        _tag: 'ZerospinError',
-                        code: 'fixture-refused',
-                        message: 'fixture refused',
-                        status: null,
-                        extra: null,
+        getByName: (name: string) => {
+          const owner = name === branchName ? replay : original;
+          return {
+            async awaitStartup() {
+              started.resolve();
+              await open.promise;
+              return owner.awaitStartup();
+            },
+            async awaitEvaluatedCommand(position: { aggregateIndex: number }) {
+              awaiting.resolve();
+              await confirm.promise;
+              const reply = await owner.awaitEvaluatedCommand(position);
+              if (
+                reply.result._tag === 'Failure' ||
+                fault === 'superseded' ||
+                (fault === 'replay-failed' && owner === original)
+              ) {
+                return reply;
+              }
+              const evaluated = reply.result.success;
+              const outcome =
+                fault === 'missing'
+                  ? undefined
+                  : {
+                      ...evaluated.outcome,
+                      result: {
+                        _tag: 'Failure',
+                        failure: {
+                          _tag: 'ZerospinError',
+                          code: 'fixture-refused',
+                          message: 'fixture refused',
+                          status: null,
+                          extra: null,
+                        },
                       },
-                    },
-                  };
-            return {
-              ...reply,
-              result: { _tag: 'Success', success: { ...evaluated, outcome } },
-            };
-          },
-        }),
+                    };
+              return {
+                ...reply,
+                result: { _tag: 'Success', success: { ...evaluated, outcome } },
+              };
+            },
+          };
+        },
       });
       const deployment = withEnv(routing, () =>
         repo.hostedDeployment(credential, commit),
@@ -414,11 +425,17 @@ it.each(['missing', 'failed', 'superseded'] as const)(
       } else {
         expect(await deployment).toMatchObject({
           outcome: 'failed',
-          reason: 'selection-outcome-' + fault,
+          reason:
+            fault === 'missing'
+              ? 'selection-outcome-missing'
+              : 'selection-outcome-failed',
         });
       }
       expect(
         (await repo.getExecutableOwnerSpec(organization, 'acme')).result,
+      ).toMatchObject(blocked);
+      expect(
+        (await repo.getExecutableOwnerSpec(branch, 'acme')).result,
       ).toMatchObject(blocked);
     });
   },
@@ -486,12 +503,11 @@ it('replays the initial input before opening a new Organization on a branch', as
         ._tag,
     ).toBe('Success');
     expect(
-      (await chain.getRepoTableRows({ tableName: 'selectionAssignments' }))
-        .result,
-    ).toMatchObject({
-      success: {
-        rows: [{ aggregateVersion: 1, sourceIndex: 0, destinationIndex: 1 }],
-      },
-    });
+      await runInDurableObject(chain, ({ db, schema }) =>
+        db.select().from(schema.selectionAssignments).all(),
+      ),
+    ).toMatchObject([
+      { aggregateVersion: 1, sourceIndex: 0, destinationIndex: 1 },
+    ]);
   });
 });

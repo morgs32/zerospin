@@ -192,11 +192,12 @@ const aggregateEvidence = Effect.gen(function* () {
 
 describe('SystemRepo selection outcomes', () => {
   it.effect.each([
-    { through: 0, indices: [2] },
-    { through: 42, indices: [2, 5, 8] },
+    { through: 0, serviceVersion: 1, indices: [2] },
+    { through: 42, serviceVersion: 1, indices: [2, 5, 8] },
+    { through: 42, serviceVersion: 2, indices: [2, 5, 8] },
   ])(
-    'checks exactly the Users assignments through $through',
-    ({ through, indices }) =>
+    'checks the original assignments on Users v$serviceVersion through $through',
+    ({ through, serviceVersion, indices }) =>
       Effect.gen(function* () {
         const {
           binding,
@@ -204,13 +205,15 @@ describe('SystemRepo selection outcomes', () => {
           getAggregateSelectionAssignments,
           serviceRepo,
         } = yield* serviceEvidence;
-        yield* verifyAggregateSelection({ binding, through });
+        yield* verifyAggregateSelection({ binding, through, serviceVersion });
         expect(getAggregateSelectionAssignments).toHaveBeenCalledWith({
           source: team,
           binding,
           through,
         });
-        expect(serviceRepo).toHaveBeenCalledWith('svr_chatroom/users/1');
+        expect(serviceRepo).toHaveBeenCalledWith(
+          'svr_chatroom/users/' + serviceVersion,
+        );
         expect(awaitEvaluatedCommand.mock.calls).toEqual(
           indices.map(serviceIndex => [{ serviceIndex }]),
         );
