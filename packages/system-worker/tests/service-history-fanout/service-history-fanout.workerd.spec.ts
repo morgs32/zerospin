@@ -223,28 +223,30 @@ it.each([
   });
   expect(await cursors()).toEqual([]);
 });
-it('refuses undeclared identity fields in both subscription paths without writing a cursor', async () => {
-  const identity = { employee: 'extra' };
-  const imported = await history.enrollActorFromImportedCheckpoint({
-    ...enrollment,
-    identity,
-  });
-  expect(imported.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'actor-capability-mismatch' },
-  });
-  using fanout = await history.actorVersionRepoFanout;
-  const subscribed = await fanout.subscribe({
-    ...actor,
-    identity,
-    currentIndex: 0,
-  });
-  expect(subscribed.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'repo-key-encode-failed' },
-  });
-  expect(await cursors()).toEqual([]);
-});
+it.each([{ userId: 'one', employee: 'extra' }, {}, { employee: 'extra' }])(
+  'refuses an invalid identity %j in both subscription paths without writing a cursor',
+  async identity => {
+    const imported = await history.enrollActorFromImportedCheckpoint({
+      ...enrollment,
+      identity,
+    });
+    expect(imported.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'actor-capability-mismatch' },
+    });
+    using fanout = await history.actorVersionRepoFanout;
+    const subscribed = await fanout.subscribe({
+      ...actor,
+      identity,
+      currentIndex: 0,
+    });
+    expect(subscribed.result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'repo-key-encode-failed' },
+    });
+    expect(await cursors()).toEqual([]);
+  },
+);
 
 it.each([
   { caughtUpThrough: -1 },

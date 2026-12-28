@@ -128,9 +128,7 @@ test('a direct-only system command allocates no Actor projection or subscription
     [],
   );
   expect(await listDurableObjectIds(env.SERVICE_ACTOR_CHAIN)).toEqual([]);
-  expect(await listDurableObjectIds(env.SERVICE_ACTOR_EXPOSED_ARCHIVE)).toEqual(
-    [],
-  );
+  expect(env.SERVICE_ACTOR_EXPOSED_ARCHIVE).toBeUndefined();
 });
 
 test(`Actor projection commits resources, checkpoint and pending selected publication together at finalizedAt`, async () => {
@@ -563,4 +561,13 @@ it('constructs AggregateSessionApi with snapshot access and no administrative Se
   });
   expect('executeServiceQuery' in api).toBe(false);
   expect(typeof api.getSnapshot).toBe('function');
+});
+
+it('rejects a malformed initialization failure before notifying waiting sockets', async () => {
+  const chain = env.SERVICE_ACTOR_CHAIN.getByName(
+    Effect.runSync(serviceActorChainNameUtils.makeName(actorKey)),
+  );
+  expect((await chain.notifyInitializationFailed({ sourceKey: actorKey, code: '' })).result).toMatchObject({
+    _tag: 'Failure', failure: { code: 'actor-initialization-status-invalid' },
+  });
 });

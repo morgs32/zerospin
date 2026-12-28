@@ -19,6 +19,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
+import { aggregateActorChainNameUtils } from '../../src/AggregateActorChain/aggregateActorChainName.ts';
 import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
 import { AggregateActorVersionArchive } from '../../src/AggregateActorVersionArchive/AggregateActorVersionArchive.ts';
 import { aggregateActorVersionArchiveNameUtils } from '../../src/AggregateActorVersionArchive/aggregateActorVersionArchiveName.ts';
@@ -1990,11 +1991,17 @@ it('bounds real Actor projection publications, including empty deltas, and drain
   });
   const { exposedCommandOutbox } = aggregateProjectionDbConfig.schema;
   const other = Effect.runSync(
-    getAggregateActorChain({ key: { ...key, identity: { userId: 'other' } } }),
+    aggregateActorChainNameUtils.makeName({
+      ...key,
+      identity: { userId: 'other' },
+    }),
+  );
+  const getByName = env.AGGREGATE_ACTOR_CHAIN.getByName.bind(
+    env.AGGREGATE_ACTOR_CHAIN,
   );
   const publication = vi
     .spyOn(env.AGGREGATE_ACTOR_CHAIN, 'getByName')
-    .mockReturnValue(other);
+    .mockImplementation(() => getByName(other));
   const subscriber = await repo.actorVersionChainFanoutSubscriber(key);
   const oversized = await subscriber.receive({ rows: commands, lastIndex: 65 });
   expect(oversized.result).toMatchObject({

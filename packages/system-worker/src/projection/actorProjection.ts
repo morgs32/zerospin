@@ -78,7 +78,10 @@ export const validateActorIdentity = Effect.fn('validateActorIdentity')(
     yield* Schema.decodeUnknownEffect(
       makeShapeCodecs(actor.authentication.identity).portableCompleteCodec,
     )(identity, { onExcessProperty: 'error' }).pipe(
-      Effect.mapError(() => makeZerospinError('actor-capability-mismatch')),
+      mapParseError({
+        code: 'actor-capability-mismatch',
+        prefix: 'Invalid Actor identity',
+      }),
     );
   },
 );
