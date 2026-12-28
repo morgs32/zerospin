@@ -84,8 +84,9 @@ export function historyStream<ROW extends { actorCommandIndex: number }>() {
   };
 }
 
-const subscription = Schema.Struct({
-  id: Schema.NonEmptyString,
+const HistoryReaderIdSchema = Schema.NonEmptyString;
+const HistorySubscriptionRequestSchema = Schema.Struct({
+  id: HistoryReaderIdSchema,
   through: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
 });
@@ -98,7 +99,9 @@ export function historyReaders<ROW extends IRow>() {
       page: ReturnType<typeof makeHistoryPageReader<ROW>>,
       stream: ReturnType<typeof historyStream<ROW>>,
     ) {
-      const decoded = Schema.decodeUnknownEffect(subscription)(input, {
+      const decoded = Schema.decodeUnknownEffect(
+        HistorySubscriptionRequestSchema,
+      )(input, {
         onExcessProperty: 'error',
       }).pipe(
         mapParseError({
@@ -124,7 +127,15 @@ export function historyReaders<ROW extends IRow>() {
       };
       releases.set(id, release);
     },
-    unsubscribe(id: string) {
+    unsubscribe(input: unknown) {
+      const id = Effect.runSync(
+        Schema.decodeUnknownEffect(HistoryReaderIdSchema)(input).pipe(
+          mapParseError({
+            code: 'actor-command-page-invalid',
+            prefix: 'Invalid command history reader ID',
+          }),
+        ),
+      );
       releases.get(id)?.();
     },
     dispose() {

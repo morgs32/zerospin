@@ -182,14 +182,65 @@ for (const [family, open] of [
   ['Aggregate', 'driver.openAggregateCounter(url,"alice",false)'],
   ['Service', 'driver.openServiceCounter(url,"alice","red",false)'],
 ]) {
-  test(`${family} rejects an inconsistent replay checkpoint before going live`, async () => {
-    await using view = await openHostPage();
-    for (const field of ['position', 'hash', 'outcome']) {
+  for (const field of ['position', 'hash', 'outcome']) {
+    test(`${family} rejects an inconsistent replay ${field} before going live`, async () => {
+      await using view = await openHostPage();
       const status = await view.evaluate(`(async()=>{
         const url="https://plan283-production-incomplete-${field}-"+crypto.randomUUID()+".invalid";
         return ${open}.then(async ({session})=>{ await session.dispose(); return 'ready'; },error=>error.code);
       })()`);
       expect(status).toBe('node-replay-incomplete');
-    }
-  }, 45000);
+    }, 45000);
+  }
 }
+
+test('evicting a private final before its Node resolution cannot restore a pending submission', async () => {
+  await using view = await openHostPage();
+  await view.evaluate(`(async()=>{
+    const url="https://plan283-production-stream-held-"+crypto.randomUUID()+".invalid";
+    globalThis.trace=driver.observeHostRecovery(url);
+    globalThis.channel=new BroadcastChannel("zerospin-plan283:"+new URL(url).hostname);
+    globalThis.client=await driver.openServiceCounter(url,"alice","history",false);
+    globalThis.reader=client.session.commandHistory.open({limit:1});
+    globalThis.stop=reader.subscribe(()=>{});
+    await trace.waitFor(()=>trace.events.some(e=>e.type==='subscribeHistory'));
+  })()`);
+  try {
+    await view.evaluate(
+      'void client.stage({session:client.session,contractName:"increment",payload:{}})',
+    );
+    await view.evaluate(`(async()=>{
+      await trace.waitFor(()=>trace.events.some(e=>e.type==='withheld-outcome'));
+      const {commandId}=trace.events.find(e=>e.type==='withheld-outcome');
+      trace.close();
+      const [pending,{stagingOutcome,...sample}]=reader.getSnapshot().data;
+      channel.postMessage({type:'historyCommand',command:{
+        ...sample,id:commandId,serviceIndex:3,actorCommandIndex:3,
+        sessionId:pending.sessionId,sessionIndex:pending.sessionIndex,
+      }});
+      channel.postMessage({type:'historyCommand',command:{
+        ...sample,id:'cmd_other',serviceIndex:4,actorCommandIndex:4,
+      }});
+      await new Promise((resolve,reject)=>{
+        const deadline=setTimeout(()=>reject(new Error(JSON.stringify({events:trace.events,data:reader.getSnapshot()}))),4000);
+        const off=reader.subscribe(()=>{
+          if(reader.getSnapshot().data.some(entry=>entry.actorCommandIndex===4)){clearTimeout(deadline);off();resolve()}
+        });
+      });
+    })()`);
+    await view.evaluate(
+      'void client.stage({session:client.session,contractName:"increment",payload:{}})',
+    );
+    await view.evaluate('client.waitForRetention(2)');
+    expect(
+      await view.evaluate(
+        'reader.getSnapshot().data.map(row=>[row.sessionIndex,row.actorCommandIndex])',
+      ),
+    ).toEqual([
+      [2, null],
+      [null, 4],
+    ]);
+  } finally {
+    await view.evaluate('(channel.close(),stop(),client.session.dispose())');
+  }
+}, 45000);

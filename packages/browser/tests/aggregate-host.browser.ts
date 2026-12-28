@@ -1082,6 +1082,7 @@ export function installHostRecoveryTransport(props: {
         }
         if (
           (label.startsWith('plan283-production-upgrade-') ||
+            label.startsWith('plan283-production-stream-held-') ||
             label.startsWith('plan283-production-lost-')) &&
           message.command &&
           Array.isArray(response)
@@ -1118,6 +1119,7 @@ export function installHostRecoveryTransport(props: {
           response = [admission];
           record(url, {
             type: 'withheld-outcome',
+            commandId: final.commands[0].id,
             nodeId: message.command.nodeId,
             pushIndex: message.command.pushIndex,
           });

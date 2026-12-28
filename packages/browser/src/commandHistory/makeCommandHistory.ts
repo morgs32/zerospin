@@ -146,6 +146,12 @@ function followHistory(props: {
   let capacity = limit;
   let finals: ICommandHistoryEntry[] = [];
   const local = new Map<string | null, ICommandHistoryEntry>();
+  // Private history can arrive before the Node resolution. Keep only matching
+  // local keys until neither journal can reintroduce the prediction.
+  const published = new Set<string | null>();
+  function resolveLocal(key: string | null) {
+    if (local.delete(key)) published.add(key);
+  }
   function render() {
     if (!active) return;
     const pending = [...local.values()].sort(
@@ -159,7 +165,7 @@ function followHistory(props: {
     const known = new Set(finals.map(historyKey));
     for (const row of rows) {
       const key = historyKey(row);
-      if (known.has(key)) continue;
+      if (known.has(key) || published.has(key)) continue;
       if (!local.has(key) || row.id || row.outcome) local.set(key, row);
     }
   }
@@ -200,7 +206,7 @@ function followHistory(props: {
     );
     if (!active || !page?.commands.length) return false;
     for (const row of page.commands) {
-      local.delete(historyKey({ stagingOutcome: null, ...row }));
+      resolveLocal(historyKey({ stagingOutcome: null, ...row }));
     }
     scan.before = position(page.commands.at(-1)!);
     if (!page.hasOlder || scan.before <= reconciledThrough) {
@@ -270,7 +276,7 @@ function followHistory(props: {
         const entry = { stagingOutcome: null, ...row };
         const key = historyKey(entry);
         const original = local.get(key) ?? known.get(key);
-        local.delete(key);
+        resolveLocal(key);
         incoming.push({
           ...entry,
           stagingOutcome:
@@ -307,7 +313,7 @@ function followHistory(props: {
       const entry = { stagingOutcome: null, ...row };
       const key = historyKey(entry);
       const original = local.get(key);
-      local.delete(key);
+      resolveLocal(key);
       finals.unshift({
         ...entry,
         stagingOutcome: original?.stagingOutcome ?? entry.stagingOutcome,
@@ -355,6 +361,14 @@ function followHistory(props: {
       const request = older ? { limit, beforeActorCommandIndex } : { limit };
       const submissions = await connection.readHistorySubmissions();
       if (!active) return;
+      if (published.size) {
+        const pending = new Set(
+          [...submissions, ...staged(ready)].map(historyKey),
+        );
+        for (const key of published) {
+          if (!pending.has(key)) published.delete(key);
+        }
+      }
       remember(submissions);
       render();
       if (journalOnly && stopStream) return;

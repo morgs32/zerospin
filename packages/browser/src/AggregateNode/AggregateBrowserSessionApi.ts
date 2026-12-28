@@ -98,7 +98,7 @@ export class AggregateBrowserSessionApi extends RpcTarget {
     );
   }
 
-  async unsubscribeHistory(id: string) {
+  async unsubscribeHistory(id: unknown) {
     this.#readers.unsubscribe(id);
   }
 

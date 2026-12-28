@@ -99,7 +99,7 @@ export class ServiceBrowserSessionApi extends RpcTarget {
     );
   }
 
-  async unsubscribeHistory(id: string) {
+  async unsubscribeHistory(id: unknown) {
     this.#readers.unsubscribe(id);
   }
 
