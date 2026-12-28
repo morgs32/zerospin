@@ -20,12 +20,15 @@ import {
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
+import { getAggregateVersionRepo } from '../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { InstanceRouter } from '../../src/InstanceRouter.ts';
 import { getAggregateVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
+import { makeCallerLifetime } from '../../src/SystemApi/makeCallerLifetime.ts';
+import { SystemRepo } from '../../src/SystemRepo/SystemRepo.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
 import { system } from './system.ts';
@@ -1015,4 +1018,156 @@ it('starts only the publishing release for a dormant Team during initialization'
       aggregateVersion: 2,
     },
   ]);
+});
+
+function invitationSubscription(aggregateId: string) {
+  const systemId = getInstanceSystemId();
+  const team = {
+    systemId,
+    aggregateId,
+    aggregateName: 'team',
+    aggregateVersion: 2,
+  };
+  const users = { systemId, serviceName: 'users', serviceVersion: 1 };
+  const binding = {
+    ...team,
+    ...users,
+    actorName: 'invitationDirectory',
+    actorVersion: 1,
+    namespace: 'teamInvitations',
+  };
+  return { team, users, binding };
+}
+
+const refusedCatchups = [
+  {
+    reason: 'a caller-supplied through field',
+    systemId: getInstanceSystemId(),
+    extra: { through: 0 },
+    code: 'selection-binding-invalid',
+  },
+  {
+    reason: 'a cross-System subscriber',
+    systemId: 'sys_other',
+    extra: {},
+    code: 'selection-binding-mismatch',
+  },
+];
+
+it.each(refusedCatchups)(
+  'AggregateVersionRepo.catchupSelection rejects $reason before activating the Team',
+  async ({ systemId, extra, code }) => {
+    const { team, users, binding } = invitationSubscription('refused-' + code);
+    const repo = await Effect.runPromise(
+      getAggregateVersionRepo({ key: team }),
+    );
+    const delivery = vi.spyOn(
+      ServiceChain.prototype,
+      'admitAggregateSelection',
+    );
+    const { result } = await repo.catchupSelection({
+      subscriber: { ...users, systemId },
+      binding,
+      ...extra,
+    });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    expect(delivery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ source: team }),
+    );
+    const registrations = await Effect.runPromise(
+      api.getRepoRegistrations({ repoType: 'AggregateVersionRepo' }),
+    );
+    expect(registrations.map(row => row.repoName)).not.toContain(
+      Effect.runSync(aggregateVersionRepoNameUtils.makeName(team)),
+    );
+  },
+);
+
+it.each(refusedCatchups)(
+  'ServiceVersionRepo.catchupSelection rejects $reason before looking up the Team',
+  async ({ systemId, extra, code }) => {
+    const { team, users, binding } = invitationSubscription(
+      'subscriber-' + code,
+    );
+    const repo = await Effect.runPromise(getServiceVersionRepo({ key: users }));
+    // Users is already running and this Team has no reverse import.
+    const lookup = vi.spyOn(SystemRepo.prototype, 'getAcceptedSystemSpec');
+    const delivery = vi.spyOn(
+      AggregateChain.prototype,
+      'admitServiceSelection',
+    );
+    const { result } = await repo.catchupSelection({
+      subscriber: { ...team, systemId },
+      binding,
+      ...extra,
+    });
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    expect(lookup).not.toHaveBeenCalledWith({
+      aggregateName: team.aggregateName,
+      aggregateVersion: team.aggregateVersion,
+    });
+    expect(delivery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ binding }),
+    );
+    expect(
+      (await repo.getRepoTableRows({ tableName: 'subscriptions' })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { rows: [] },
+    });
+  },
+);
+
+it('AggregateVersionRepo.catchupSelection disconnects one caller while Users admits the empty selection once', async () => {
+  const { team, users, binding } = invitationSubscription('empty-directory');
+  const repo = await Effect.runPromise(getAggregateVersionRepo({ key: team }));
+  const subscription = { subscriber: users, binding };
+  const admit = ServiceChain.prototype.admitAggregateSelection;
+  const release = Promise.withResolvers<void>();
+  const offers: Parameters<typeof admit>[0][] = [];
+  vi.spyOn(
+    ServiceChain.prototype,
+    'admitAggregateSelection',
+  ).mockImplementation(async function (this: ServiceChain, props) {
+    if (props.source.aggregateId === team.aggregateId) {
+      offers.push(props);
+      await release.promise;
+    }
+    return admit.call(this, props);
+  });
+  const controller = new AbortController();
+  using caller = makeCallerLifetime(controller.signal);
+  const enrollment = await repo.subscribeSelection(subscription);
+  expect(enrollment.result._tag).toBe('Success');
+  const disconnected = repo.catchupSelection(subscription, caller.stream);
+  const remaining = repo.catchupSelection(subscription);
+  const first = Promise.race([disconnected, remaining]);
+  try {
+    await expect.poll(() => offers).toHaveLength(1);
+    controller.abort();
+    expect((await first).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'foreground-caller-disconnected' },
+    });
+  } finally {
+    release.resolve();
+  }
+  expect((await remaining).result).toEqual({ _tag: 'Success', success: 0 });
+  expect(offers).toEqual([
+    {
+      source: team,
+      binding,
+      input: {
+        _tag: 'Initial',
+        sourceIndex: 0,
+        changes: { upserted: [], deleted: [] },
+      },
+    },
+  ]);
+  expect(
+    (await repo.getRepoTableRows({ tableName: 'subscriptions' })).result,
+  ).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
+  });
 });
