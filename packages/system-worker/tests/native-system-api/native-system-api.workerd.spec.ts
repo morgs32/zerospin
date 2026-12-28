@@ -2192,22 +2192,25 @@ describeSystem?.('Native typed SystemApi', () => {
 });
 
 // Pause the Actor Chain's access check, after AggregateChain verifies Node ownership.
-function pauseAccessCheck(refuse = false) {
+function pauseAccessCheck(reply: 'refuse' | 'grant' | 'recheck' = 'recheck') {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const authorize = access.requireSessionAccess;
-  vi.spyOn(access, 'requireSessionAccess').mockImplementationOnce(props =>
-    Effect.promise(() => {
-      started.resolve();
-      return release.promise;
-    }).pipe(
+  const wait = Effect.promise(() => {
+    started.resolve();
+    return release.promise;
+  });
+  vi.spyOn(access, 'requireSessionAccess').mockImplementationOnce(props => {
+    // A successful decision can become stale in transit back to the Chain.
+    if (reply === 'grant') return authorize(props).pipe(Effect.tap(() => wait));
+    return wait.pipe(
       Effect.andThen(() =>
-        refuse
+        reply === 'refuse'
           ? Effect.fail(makeZerospinError('session-access-revoked'))
           : authorize(props),
       ),
-    ),
-  );
+    );
+  });
   return { started: started.promise, release: release.resolve };
 }
 const describeHolder = isWorkerdProject('native-system-api-service')
@@ -2392,7 +2395,7 @@ describeHolder?.('Account holder access', () => {
       },
     );
 
-    const check = pauseAccessCheck(true);
+    const check = pauseAccessCheck('refuse');
     replaced.socket.send(resume);
     await runInDurableObject(history, () => check.started);
     await runInDurableObject(history, instance => {
@@ -2519,7 +2522,7 @@ describeHolder?.('Account holder access', () => {
             Effect.ensuring(Effect.sync(() => deliverySettled.resolve())),
           ),
         );
-        check = pauseAccessCheck(true);
+        check = pauseAccessCheck('refuse');
         await source.admitDirectCommand({
           command: {
             ...change,
@@ -3189,6 +3192,140 @@ serviceTest(
         'ServiceVersionRepo.authorizeServiceSession',
       ]),
     );
+  },
+);
+
+systemTest.each(['resubscribe', 'delete lock', 'expire'] as const)(
+  'revalidates a held history delivery when the viewer changes state (%s)',
+  async change => {
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    const verified = await viewerApi().authenticate(viewerIdentity);
+    const session = await verified.openSession(viewerRequest);
+    const nodeId = 'node_history';
+    await expect
+      .poll(async () => (await session.getSnapshot(snapshot(nodeId))).result)
+      .toMatchObject({ success: { aggregateIndex: 0 } });
+    const expiresAt = Date.now() + 60_000;
+    const { result } = await systemRepo.createSessionWebSocketTicket({
+      admission: {
+        ...account,
+        aggregateId: viewerClaims.aggregateId,
+        kind: 'aggregateActor',
+        claims: { ...viewerClaims, expiresAt },
+        nodeId,
+        aggregateSessionLock: viewerLock,
+      },
+    });
+    if (result._tag === 'Failure') throw result.failure;
+    const { socket, frames, closed } = await connectActorSocket(systemRepo, {
+      result: { _tag: 'Success', success: { ticket: result.success } },
+    });
+    socket.send(
+      JSON.stringify({
+        type: 'resume',
+        nodeId,
+        aggregateIndex: 0,
+        outcomeIndex: 0,
+        dispositionChainHash: genesisDispositionChainHash(),
+      }),
+    );
+    await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+    frames.length = 0;
+    const sourceKey = {
+      systemId: getInstanceSystemId(),
+      aggregateName: account.aggregateName,
+      actorName: viewer.name,
+      aggregateId: viewerClaims.aggregateId,
+      identity: viewerClaims.identity,
+    };
+    const history = Effect.runSync(getAggregateActorChain({ key: sourceKey }));
+    const cursor = () =>
+      runInDurableObject(history, instance => {
+        const [connection] = instance.getConnections<IState>();
+        const state = connection?.state;
+        return state?.phase === 'live'
+          ? state.historyDeliveredThrough
+          : undefined;
+      });
+    const subscribe = JSON.stringify({
+      type: 'subscribeHistory',
+      afterActorCommandIndex: 0,
+    });
+    socket.send(subscribe);
+    await expect.poll(cursor).toBe(0);
+
+    const check = pauseAccessCheck(
+      change === 'resubscribe' ? 'refuse' : 'grant',
+    );
+    const command = {
+      actorName: viewer.name,
+      actorVersion: viewer.version,
+      aggregateVersion: account.aggregateVersion,
+      aggregateIndex: 1,
+      id: 'cmd_held_history',
+      commandName: 'changeAggregateReservation',
+      contractVersion: 1,
+      payload: null,
+      sessionId: null,
+      sessionIndex: null,
+      outcome: {
+        phase: 'execution',
+        _tag: 'Success',
+        success: null,
+        finalizedAt: new Date(0),
+      },
+    } as const;
+    try {
+      expect(
+        (await history.appendOriginalCommand({ sourceKey, command })).result
+          ._tag,
+      ).toBe('Success');
+      await runInDurableObject(history, () => check.started);
+      if (change === 'resubscribe') {
+        socket.send(JSON.stringify({ type: 'unsubscribeHistory' }));
+        await expect.poll(cursor).toBe(null);
+        socket.send(subscribe);
+        await expect.poll(cursor).toBe(0);
+      } else if (change === 'delete lock') {
+        await runInDurableObject(history, instance => {
+          instance.db.delete(instance.schema.connectionLocks).run();
+        });
+      } else {
+        vi.spyOn(Date, 'now').mockReturnValue(expiresAt);
+      }
+      expect(frames).toEqual([]);
+    } finally {
+      await runInDurableObject(history, () => check.release());
+    }
+    if (change === 'resubscribe') {
+      await expect
+        .poll(() => frames)
+        .toEqual([
+          {
+            type: 'historyCommand',
+            command: { ...command, actorCommandIndex: 1 },
+          },
+        ]);
+      expect(access.requireSessionAccess).toHaveBeenCalledTimes(2);
+      expect(await cursor()).toBe(1);
+      expect(closed).toEqual([]);
+      socket.close();
+    } else if (change === 'delete lock') {
+      await expect
+        .poll(() => closed.at(0))
+        .toEqual({ code: 4003, reason: 'state-required' });
+      expect(frames).toEqual([
+        { type: 'state-required', reason: 'connection-state-invalid' },
+      ]);
+    } else {
+      await expect
+        .poll(() => closed.at(0))
+        .toEqual({ code: 4001, reason: 'session-access-expired' });
+      expect(frames).toEqual([]);
+    }
   },
 );
 
