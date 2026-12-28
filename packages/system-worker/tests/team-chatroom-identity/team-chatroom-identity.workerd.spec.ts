@@ -3,6 +3,7 @@ import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/m
 import { validateAggregateSessionPayload } from '@zerospin/core/aggregateSession/prepareAggregateSessionCommand';
 import { encodePayload } from '@zerospin/core/contracts/encodePayload';
 import { System } from '@zerospin/core/system/System';
+import { sha256 } from '@zerospin/core/utils/sha256';
 import { makeZerospinError } from '@zerospin/error';
 import {
   authorizeAggregateSession,
@@ -28,8 +29,11 @@ import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerIn
 import { SystemApi } from '../../src/SystemApi/SystemApi.ts';
 import { getInstanceSystemId } from '../../src/workerConfiguration/getInstanceSystemId.ts';
 
+import { postV1 } from './contracts/postV1.ts';
 import { sendMessageV2 } from './contracts/sendMessageV2.ts';
+import { chatIdentity } from './identities.ts';
 import { memberTeamSession } from './memberTeamSession.ts';
+import { messageV1 } from './models/messageV1.ts';
 import { moderatorTeamSession } from './moderatorTeamSession.ts';
 import { stagedPayloads } from './stagedPayloads.ts';
 import config, { system } from './system.ts';
@@ -1755,3 +1759,266 @@ it('assigns dense private positions once and pages over a relocated prefix', asy
     expect((await archive.readPage({ limit: 4 })).result).toEqual(page.result);
   }
 }, 30000);
+
+async function openRoomReader(
+  aggregateId: string,
+  aggregateVersion: number,
+  nodeId: string,
+  userId: string,
+) {
+  const owner = {
+    aggregateName: 'room',
+    aggregateVersion,
+    actorName: 'writer',
+    actorVersion: 1,
+  };
+  const actor = new AggregateApi({ systemName: system.name, ...owner });
+  const access = await actor.authenticate({
+    aggregateId,
+    credentials: { userId },
+  });
+  const sessionName = 'writeRoom';
+  const session = await access.openSession({
+    sessionName,
+    aggregateSessionLock: makeAggregateSessionLock({
+      ...owner,
+      sessionName,
+      identity: chatIdentity,
+      claimsSchema: Schema.Struct({}),
+      modelNames: ['message'],
+      models: { message: messageV1 },
+      contracts: { post: postV1 },
+    }),
+  });
+  const snapshot = await readTeamSnapshot(session, nodeId);
+  const { result } = await session.createWebSocketTicket({
+    args: [],
+    traceContext: null,
+  });
+  if (result._tag === 'Failure') expect.fail(result.failure.message);
+  const connection = await openTeamSocket(result.success.ticket);
+  onTestFinished(() => connection.socket.close());
+  const { aggregateIndex, dispositionChainHash, resolvedThrough, claims } =
+    snapshot;
+  connection.socket.send(
+    JSON.stringify({
+      type: 'resume',
+      nodeId,
+      aggregateIndex,
+      dispositionChainHash,
+      outcomeIndex: resolvedThrough,
+    }),
+  );
+  await vi.waitUntil(
+    () => connection.frames.some(frame => frame.type === 'replay-complete'),
+    10000,
+  );
+  connection.socket.send(
+    JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+  );
+  return {
+    socket: connection.socket,
+    snapshot,
+    session,
+    producer: {
+      ...owner,
+      aggregateId,
+      nodeId,
+      claims,
+      sessionName,
+      sessionId: 'sesn_' + nodeId,
+    },
+    history: () =>
+      connection.frames.flatMap(frame =>
+        frame.type === 'historyCommand' ? [frame.command] : [],
+      ),
+    exposed: () =>
+      connection.frames.flatMap(frame =>
+        frame.type === 'commands' ? frame.commands : [],
+      ),
+  };
+}
+
+it.each([false, true])(
+  'keeps original room history across divergent releases (Bob interleaved: %s)',
+  async interleaved => {
+    const aggregateId = interleaved ? 'mixed' : 'solo';
+    const a = await openRoomReader(aggregateId, 1, 'node_a', 'alice');
+    expect(a.snapshot.aggregateIndex).toBe(0);
+    let b: typeof a | undefined;
+    let bob: typeof a | undefined;
+    const steps = [
+      { node: 'a', pushIndex: 1, body: 'one' },
+      { node: 'a', pushIndex: 2, body: '' },
+      { node: 'a', pushIndex: 3, body: 'three' },
+      ...(interleaved ? [{ node: 'bob', pushIndex: 1, body: 'four' }] : []),
+      { node: 'b', pushIndex: 1, body: 'also long' },
+      { node: 'a', pushIndex: 4, body: 'five' },
+    ];
+    for (const [index, { node, pushIndex, body }] of steps.entries()) {
+      if (index === 3) {
+        b = await openRoomReader(aggregateId, 2, 'node_b', 'alice');
+        expect(b.snapshot).toMatchObject({
+          aggregateIndex: 3,
+          resources: [{ id: 'msg_1' }, { id: 'msg_3' }],
+        });
+        await expect.poll(b.history).toEqual(a.history());
+        if (interleaved) {
+          bob = await openRoomReader(aggregateId, 1, 'node_bob', 'bob');
+        }
+      }
+      const writer = node === 'a' ? a : node === 'b' ? b : bob;
+      if (!writer) expect.fail('Missing reader ' + node);
+      const aggregateIndex = index + 1;
+      writer.socket.send(
+        JSON.stringify({
+          type: 'pushAggregateCommand',
+          command: {
+            ...writer.producer,
+            pushIndex,
+            sessionIndex: pushIndex,
+            kind: 'actor',
+            commandName: 'post',
+            contractVersion: 1,
+            payload: JSON.stringify({
+              messageId: 'msg_' + aggregateIndex,
+              senderUserId: node === 'bob' ? 'bob' : 'alice',
+              body,
+            }),
+          },
+        }),
+      );
+      await expect
+        .poll(() => a.exposed().at(-1)?.aggregateIndex, { timeout: 10000 })
+        .toBe(aggregateIndex);
+      await expect
+        .poll(() => writer.history().at(-1)?.aggregateIndex)
+        .toBe(aggregateIndex);
+    }
+    if (!b) expect.fail('Missing v2 reader');
+    await expect.poll(b.history).toEqual(a.history());
+    const originals = a.history();
+    expect(
+      originals.map(row => [
+        row.actorCommandIndex,
+        row.aggregateIndex,
+        row.aggregateVersion,
+        row.sessionId,
+        row.sessionIndex,
+        row.outcome._tag,
+      ]),
+    ).toEqual([
+      [1, 1, 1, 'sesn_node_a', 1, 'Success'],
+      [2, 2, 1, 'sesn_node_a', 2, 'Failure'],
+      [3, 3, 1, 'sesn_node_a', 3, 'Success'],
+      [4, interleaved ? 5 : 4, 2, 'sesn_node_b', 1, 'Success'],
+      [5, interleaved ? 6 : 5, 1, 'sesn_node_a', 4, 'Success'],
+    ]);
+    expect(originals[1]?.outcome).toMatchObject({
+      failure: { code: 'empty-message' },
+    });
+    const v1 = await Effect.runPromise(
+      getAggregateVersionChain({
+        key: {
+          systemId,
+          aggregateName: 'room',
+          aggregateId,
+          aggregateVersion: 1,
+        },
+      }),
+    );
+    const fourth = originals[3]!;
+    expect(
+      (await v1.getEvaluatedCommand({ aggregateIndex: fourth.aggregateIndex }))
+        .result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: {
+        id: fourth.id,
+        outcome: {
+          result: { _tag: 'Failure', failure: { code: 'message-too-long' } },
+        },
+      },
+    });
+    if (bob) {
+      expect(bob.history()).toMatchObject([
+        {
+          actorCommandIndex: 1,
+          aggregateIndex: 4,
+          payload: { senderUserId: 'bob' },
+          outcome: { _tag: 'Success' },
+        },
+      ]);
+    }
+    const commands = [...originals, ...(bob?.history() ?? [])].sort(
+      (x, y) => x.aggregateIndex - y.aggregateIndex,
+    );
+    expect(new Set(commands.map(row => row.id)).size).toBe(steps.length);
+    expect(commands.map(row => row.payload)).toEqual(
+      steps.map(({ node, body }, index) => ({
+        messageId: 'msg_' + (index + 1),
+        senderUserId: node === 'bob' ? 'bob' : 'alice',
+        body,
+      })),
+    );
+
+    for (const reader of [a, b, bob]) {
+      if (!reader) continue;
+      const { session, snapshot, producer } = reader;
+      const { result } = await session.getCommandHistory({
+        args: [{ limit: 10 }],
+        traceContext: null,
+      });
+      expect(result).toEqual({
+        _tag: 'Success',
+        success: { commands: reader.history().reverse(), hasOlder: false },
+      });
+      await expect
+        .poll(() => reader.exposed().at(-1)?.aggregateIndex)
+        .toBe(steps.length);
+
+      let hash = sha256('zerospin.aggregate.disposition.v1');
+      const expected = [];
+      for (const [index, { node, pushIndex }] of steps.entries()) {
+        const { id, aggregateIndex } = commands[index]!;
+        const failed = index === 1 || (reader !== b && node === 'b');
+        hash = sha256(
+          JSON.stringify([
+            hash,
+            aggregateIndex,
+            id,
+            failed ? 'Failure' : 'Success',
+          ]),
+        );
+        if (aggregateIndex === snapshot.aggregateIndex) {
+          expect(snapshot.dispositionChainHash).toBe(hash);
+        }
+        if (aggregateIndex <= snapshot.aggregateIndex) continue;
+        const own = producer.nodeId === 'node_' + node;
+        expected.push({
+          id,
+          aggregateIndex,
+          dispositionChainHash: hash,
+          pushIndex: own ? pushIndex : undefined,
+          failure: failed && own ? 'empty-message' : null,
+          delta: {
+            upserted: failed ? [] : [{ id: 'msg_' + aggregateIndex }],
+            deleted: [],
+          },
+        });
+      }
+      expect(
+        reader.exposed().map(row => ({
+          ...row,
+          pushIndex: row.pushIndex,
+          failure: row.failure?.code ?? null,
+        })),
+      ).toMatchObject(expected);
+      expect(await readTeamSnapshot(session, producer.nodeId)).toMatchObject({
+        aggregateIndex: steps.length,
+        dispositionChainHash: hash,
+        resolvedThrough: reader === a ? 4 : 1,
+      });
+    }
+  },
+);

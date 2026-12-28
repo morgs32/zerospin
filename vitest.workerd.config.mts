@@ -305,6 +305,8 @@ const aggregateAgentReleases = [
   aggregateRelease('agent-account', 2, 'agentAccountV2.ts', 'agentAccountV2'),
 ];
 const teamIdentityReleases = [
+  aggregateRelease('room', 1, 'roomV1.ts', 'roomV1'),
+  aggregateRelease('room', 2, 'roomV2.ts', 'roomV2'),
   aggregateRelease('team', 2, 'teamV2.ts', 'teamV2'),
   aggregateRelease('user', 1, 'userV1.ts', 'userV1'),
 ];
