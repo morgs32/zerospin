@@ -188,7 +188,7 @@ the selected models and grants. It cannot prove continuing membership.
    release before each replay page, before switching to live delivery
    and once per nonempty live batch. Each [snapshot, catch-up page or live batch](/handbook/selected-views)
    is fixed before its release check. A delayed result applies only to
-   the same socket, attachment, lock and delivery cursors. Closing a
+   the same socket, attachment, lock and delivery cursors. Closing the last
    history reader during the check invalidates that batch. A subsequent
    flush can still deliver selected changes on the open Session.
 
