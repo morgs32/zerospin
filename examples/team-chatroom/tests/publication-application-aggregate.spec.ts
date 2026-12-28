@@ -4,11 +4,7 @@ import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import {
-  makeSystem,
-  makeSystemSpec,
-  upgradeAggregate,
-} from '@zerospin/sdk/server';
+import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
@@ -24,13 +20,15 @@ import { AggregateVersionChains } from '../../../packages/system-worker/src/repo
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { organization } from './selection/organizationV1.ts';
+import { rebuiltOrganizationV2 } from './selection/rebuiltOrganizationV2.ts';
 import { profileSystem } from './selectionFixtures.ts';
 
-const rebuilt = upgradeAggregate({ rebuildFrom: organization, version: 2 });
 const system = makeSystem({
   name: profileSystem.name,
   services: profileSystem.services,
-  aggregates: { organization: { releases: { 1: organization, 2: rebuilt } } },
+  aggregates: {
+    organization: { releases: { 1: organization, 2: rebuiltOrganizationV2 } },
+  },
 });
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
@@ -138,7 +136,7 @@ describe('Organization profile history', () => {
           expect(executed.outcome.result._tag).toBe('Success');
           const evaluated = yield* materializeCommandTx(replay, {
             key: { ...key, aggregateVersion: 2 },
-            aggregateRelease: rebuilt,
+            aggregateRelease: rebuiltOrganizationV2,
             mode: 'replay',
             commitWithRecovery: identity,
             row: executed,

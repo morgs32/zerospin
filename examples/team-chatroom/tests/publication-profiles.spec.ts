@@ -3,10 +3,11 @@ import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/m
 import { readActorSelection } from '@zerospin/core/models/reads/readActorSelection';
 import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 
 import { profileService as release } from './selection/profileServiceV1.ts';
+import { profileServiceV2 } from './selection/profileServiceV2.ts';
 import { profile } from './selection/profileV1.ts';
 import { profileSpec as spec } from './selectionFixtures.ts';
 
@@ -82,7 +83,7 @@ describe('Organization profile subscriptions', () => {
       const store = yield* openHarnessDb(
         makeResourceDbConfig({ models: { profile } }),
       );
-      const error = yield* Effect.flip(
+      const refused = yield* Effect.exit(
         readActorSelection({
           db: store,
           spec,
@@ -90,11 +91,13 @@ describe('Organization profile subscriptions', () => {
           binding: { ...binding, ...row.patch },
           release:
             'wrongRelease' in row && row.wrongRelease
-              ? server.upgradeService({ branchFrom: release, version: 2 })
+              ? profileServiceV2
               : release,
         }),
       );
-      expect(error.code).toBe('selection-binding-mismatch');
+      expect(Exit.findErrorOption(refused)).toMatchObject({
+        value: { code: 'selection-binding-mismatch' },
+      });
     }),
   );
 });

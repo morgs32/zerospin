@@ -4,12 +4,7 @@ import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import {
-  makeAggregate,
-  makeSystem,
-  makeSystemSpec,
-  upgradeService,
-} from '@zerospin/sdk/server';
+import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
@@ -25,26 +20,17 @@ import { admitDirectServiceCommandTx } from '../../../packages/system-worker/src
 import { readServiceCommandOccurrence } from '../../../packages/system-worker/src/ServiceChain/readServiceCommandOccurrence.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
-import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
-import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
-import { team } from '../src/zerospin/team.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { membership, teamInvitation } from './selection/directoryImports.ts';
+import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryUsers } from './selection/directoryUsersV1.ts';
-import { directory } from './selection/directoryV1.ts';
+import { directoryUsersV2 } from './selection/directoryUsersV2.ts';
 
-const publisher = makeAggregate({
-  definition: team,
-  version: 2,
-  actors: { directory },
-  models: { membership: membershipV1, teamInvitation: teamInvitationV1 },
-});
-const branch = upgradeService({ branchFrom: directoryUsers, version: 2 });
 const system = makeSystem({
   name: 'chatroom',
-  aggregates: { team: { releases: { 2: publisher } } },
-  services: { users: { releases: { 1: directoryUsers, 2: branch } } },
+  aggregates: { team: { releases: { 2: directoryTeamV2 } } },
+  services: { users: { releases: { 1: directoryUsers, 2: directoryUsersV2 } } },
 });
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
@@ -178,7 +164,7 @@ describe('Users directory history', () => {
           if (row.serviceIndex === 1) {
             importBranchPage(
               inherited,
-              branch.models,
+              directoryUsersV2.models,
               null,
               readPage(original, directoryUsers, null),
               serviceVersionRepoDbConfig.schema.materializationHead
@@ -211,7 +197,7 @@ describe('Users directory history', () => {
             row,
             retainedCommand: null,
             commitWithRecovery: identity,
-            serviceRelease: branch,
+            serviceRelease: directoryUsersV2,
           });
           assert.isDefined(replayed);
           if (row.serviceIndex === 2) {

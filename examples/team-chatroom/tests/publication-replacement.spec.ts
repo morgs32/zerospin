@@ -8,7 +8,6 @@ import {
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import { identity } from 'effect/Function';
@@ -23,63 +22,25 @@ import { materializeCommandTx as materializeAggregate } from '../../../packages/
 import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
 import { importBranchPage } from '../../../packages/system-worker/src/resourceBranch/importBranchPage.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
-import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
-import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
-import { team } from '../src/zerospin/team.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { membership, teamInvitation } from './selection/directoryImports.ts';
-import { directory } from './selection/directoryV1.ts';
-import { exposed } from './selection/exposedProfileV1.ts';
+import { membership } from './selection/directoryImports.ts';
+import { directorySearchV1 } from './selection/directorySearchV1.ts';
+import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { organization } from './selection/organizationV1.ts';
-import { profileService, users } from './selection/profileServiceV1.ts';
+import { organizationV2 } from './selection/organizationV2.ts';
+import { profileService } from './selection/profileServiceV1.ts';
+import { profileServiceV2 } from './selection/profileServiceV2.ts';
 
-const nextProfiles = server.upgradeService({
-  branchFrom: profileService,
-  version: 2,
-});
-const profile = sdk.importServiceSelection({
-  service: users,
-  serviceVersion: 2,
-  actorName: 'memberProfiles',
-  actorVersion: 1,
-  namespace: 'newMembers',
-  model: exposed,
-});
-const branch = server.upgradeAggregate({
-  branchFrom: organization,
-  version: 2,
-  imports: { profile },
-  actors: {
-    system: server.makeActor({
-      definition: server.defineAggregateActor({ name: 'system' }),
-      version: 2,
-      db: sdk.makeQueryDbVersion({ models: {} }),
-      selections: {},
-    }),
-  },
-});
-const publisher = server.makeAggregate({
-  definition: team,
-  version: 2,
-  actors: { directory },
-  models: { membership: membershipV1, teamInvitation: teamInvitationV1 },
-});
-const search = server.makeService({
-  definition: sdk.defineService({ name: 'search' }),
-  version: 1,
-  models: {},
-  imports: { membership, teamInvitation },
-});
 const system = server.makeSystem({
   name: 'chatroom',
   aggregates: {
-    organization: { releases: { 1: organization, 2: branch } },
-    team: { releases: { 2: publisher } },
+    organization: { releases: { 1: organization, 2: organizationV2 } },
+    team: { releases: { 2: directoryTeamV2 } },
   },
   services: {
-    users: { releases: { 1: profileService, 2: nextProfiles } },
-    search: { releases: { 1: search } },
+    users: { releases: { 1: profileService, 2: profileServiceV2 } },
+    search: { releases: { 1: directorySearchV1 } },
   },
 });
 const spec = server.makeSystemSpec({ system });
@@ -101,7 +62,7 @@ describe('Replacing imported rows with an Initial selection', () => {
     'clears a profile copied from a predecessor when the new Service publication is empty',
     () =>
       Effect.gen(function* () {
-        const models: IAnyModels = branch.models;
+        const models: IAnyModels = organizationV2.models;
         const open = openHarnessDb(
           makeResourceDbConfig({
             models,
@@ -110,7 +71,7 @@ describe('Replacing imported rows with an Initial selection', () => {
         );
         const original = yield* open;
         const inherited = yield* open;
-        for (const release of [organization, branch]) {
+        for (const release of [organization, organizationV2]) {
           const key = {
             systemId: system.name,
             aggregateName: 'organization',
@@ -153,26 +114,32 @@ describe('Replacing imported rows with an Initial selection', () => {
           if (previous) {
             importBranchPage(
               inherited,
-              branch.models,
+              organizationV2.models,
               null,
               readPage(original, organization, null),
               aggregateVersionRepoDbConfig.schema.materializationHead
                 .aggregateIndex,
             );
             expect(
-              inherited.select().from(profile.drizzleSchema).all(),
+              inherited
+                .select()
+                .from(organizationV2.models.profile.drizzleSchema)
+                .all(),
             ).toMatchObject([{ id: 'pro_alice' }]);
           }
         }
-        expect(inherited.select().from(profile.drizzleSchema).all()).toEqual(
-          [],
-        );
+        expect(
+          inherited
+            .select()
+            .from(organizationV2.models.profile.drizzleSchema)
+            .all(),
+        ).toEqual([]);
       }).pipe(Effect.provide(runtime)),
   );
 
   it.effect('replaces just the publishing Team in a shared Service table', () =>
     Effect.gen(function* () {
-      const models: IAnyModels = search.models;
+      const models: IAnyModels = directorySearchV1.models;
       const db = yield* openHarnessDb(
         makeResourceDbConfig({
           models,
@@ -208,7 +175,7 @@ describe('Replacing imported rows with an Initial selection', () => {
       };
       const result = yield* materializeService(db, {
         key,
-        serviceRelease: search,
+        serviceRelease: directorySearchV1,
         mode: 'original',
         commitWithRecovery: identity,
         row: {

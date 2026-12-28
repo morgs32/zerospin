@@ -7,14 +7,7 @@ import { users } from './profileServiceV1.ts';
 export const organization = server.makeAggregate({
   definition: sdk.defineAggregate({ name: 'organization' }),
   version: 1,
-  actors: {
-    system: server.makeActor({
-      definition: server.defineAggregateActor({ name: 'system' }),
-      version: 1,
-      db: sdk.makeQueryDbVersion({ models: {} }),
-      selections: {},
-    }),
-  },
+  actors: {},
   imports: {
     profile: sdk.importServiceSelection({
       service: users,
