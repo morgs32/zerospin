@@ -250,21 +250,28 @@ changes fixed storage or its compatibility is unknown.
 
 ### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `actor-projections-v2`.
-Chains, release publication queues and VersionChains retain the Actor
-decision for each authenticated original. Actor projection addresses and
-subscriber cursors must also use the selected projection key. The earlier
-`actor-execution-access-v1` marker cannot establish both requirements.
-Incompatible Actor layouts require empty affected backend storage.
+The SystemWorker requires the fixed layout `actor-selection-fanout-v1`.
+Both `AggregateVersionRepo` and `ServiceVersionRepo` store selection tips,
+subscriptions and pending changes. Both `AggregateChain` and `ServiceChain`
+retain `selectionAssignments` so a retry can recover the original admitted
+command. The earlier `actor-projections-v2` layout lacks these guarantees.
+Check the retained owner declarations even when no Chain has opened yet.
+An owner can open its first Chain during the rollout.
+
+The new layout also requires the Actor decision for each authenticated
+original and the selected projection key for Actor addresses and subscriber
+cursors. If preflight reports `system-worker-storage-layout-incompatible`,
+keep the serving release and its data in place. This cutover requires empty
+affected backend storage. A reset requires separate approval.
 [Connected browser upgrades](/reference/browser#connected-browser-storage-upgrades)
 run separately under the Node lease. Incompatible Native layouts require
 empty affected storage.
 
 `SystemRepo.preflightDeployment` checks retained declarations, registered
-Aggregates, Repo addresses and fixed table names even when an owner has
-yet to open its first Chain. It reads the SystemRepo schema and migration
-ledger and returns the layout with the catalog. The serving Worker calls
-`preflightStorage` on each registered owner Repo through the local namespace
+Aggregates, Repo addresses and fixed table names. It reads the SystemRepo
+schema and migration ledger and returns the layout with the catalog.
+The serving Worker calls `preflightStorage` on each registered owner Repo
+through the local namespace
 or its pinned release Worker. The call checks the physical columns, indexes,
 migration ledger and required source tables without registering or starting
 the Repo. A cold Repo repeats these checks under its activation guard before

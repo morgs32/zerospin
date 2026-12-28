@@ -1,3 +1,9 @@
+## Unreleased
+
+An Actor can publish a whole selection to multiple subscribers. Declare `publication.exposedModels` and import every exposed model under one namespace with `importAggregateSelection` or `importServiceSelection`. The consuming Chain admits the complete initial selection once and orders subsequent changes for replay.
+
+Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `actor-selection-fanout-v1`. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
+
 ## 1.0.0-alpha.30
 
 Use the `make*` and `upgrade*` factories for declarations. Move trusted command grants into a versioned `actors.system` Actor. For authenticated Actors, declare identity with `makeIdentity`, share it with the Session, and omit identity-bound payload fields when calling commands. Replace `sessionAccess` with `authorize` and use `ActorAccessDenied` for an explicit refusal.

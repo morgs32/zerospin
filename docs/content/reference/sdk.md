@@ -99,7 +99,7 @@ Use the stable definition from `defineAggregate` or `defineService` and pin the 
 
 A Service gives each imported Aggregate row a local `id`. Its `aggregateId` and `resourceId` identify the source instance and original prefixed row ID. Reserve those attribute names on the exposed Aggregate model. See [Team Chatroom’s invitation inbox](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service).
 
-An Aggregate importing a Service selection retains the original row ID. Zerospin supplies the consuming instance’s verified Aggregate ID to `sql.placeholder('aggregateId')` in the Service Actor’s selection. Omit the instance ID from the import declaration.
+An Aggregate importing a Service selection retains the original row ID. Zerospin supplies the consuming instance’s verified Aggregate ID to `sql.placeholder('aggregateId')` in the Service Actor’s selection. Omit the instance ID from the import declaration. See [the Organization profile example](/handbook/aggregates-and-services#import-a-service-selection-into-an-aggregate).
 
 ## Agent command schedules
 

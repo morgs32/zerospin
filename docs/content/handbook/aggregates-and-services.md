@@ -73,7 +73,7 @@ export const invitationDirectoryV1 = server.makeActor({
 });
 ```
 
-Users pins the source and imports the same limited declaration. Another Service can subscribe independently by importing the same selection. Each consumer groups all models exposed by the Actor under one namespace. This module uses the shared SDK so the browser can query the imported model.
+Users pins the source and imports the same limited declaration. Each consumer groups every model exposed by the Actor under one namespace. This module uses the shared SDK so the browser can query the imported model.
 
 ```ts title="src/zerospin/models/teamInvitations.ts"
 export const teamInvitations = sdk.importAggregateSelection({
@@ -95,6 +95,35 @@ The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-
 Publication is asynchronous, so an invitation can remain visible briefly after revocation. `Users.respondToInvitation` takes the original Team and invitation IDs and obtains fresh verification for email recipients. `Team.applyInvitationAction` checks the recipient, current status and expiry before granting access. `Users.finishInvitationAction` records the Team’s decision for that attempt, including refusals that leave the invitation unchanged.
 
 See the [SDK reference](/reference/sdk#actor-selection-imports) for declaration rules and [try the invitation flow](/guides/media-library#invite-someone-to-read-team-attachments) in the example.
+
+## Import a Service selection into an Aggregate
+
+Suppose the Users Service owns profiles and each Organization should see only its members. In the Service Actor’s `selections` map, filter profiles by the Organization ID. Zerospin supplies the subscribing Aggregate’s verified ID for `aggregateId`.
+
+```ts
+const selections = {
+  profile: db.findMany(profile, {
+    where: { organizationId: { eq: sql.placeholder('aggregateId') } },
+  }),
+};
+```
+
+Register this Actor as `memberProfiles` and expose `exposedProfile` under `publication.exposedModels.profile`. Use the same limited model in the Organization release’s `imports` map.
+
+```ts
+const imports = {
+  profile: sdk.importServiceSelection({
+    service: users,
+    serviceVersion: 1,
+    actorName: 'memberProfiles',
+    actorVersion: 1,
+    namespace: 'members',
+    model: exposedProfile,
+  }),
+};
+```
+
+Acme and Beacon use this same declaration. Each instance receives only the profiles selected for its own ID. [Hosted initialization](/handbook/system-runtime#when-the-application-can-use-a-selection) checks the admitted commands’ outcomes for that instance before opening application access.
 
 ## Keep commands inside their owner
 
