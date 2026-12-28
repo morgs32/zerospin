@@ -4,10 +4,7 @@ import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSele
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { makeQueryDbVersion } from '@zerospin/sdk';
 import {
-  defineAggregateActor,
-  makeActor,
   makeSystem,
   makeSystemSpec,
   upgradeAggregate,
@@ -32,12 +29,13 @@ import { importBranchPage } from '../../../packages/system-worker/src/resourceBr
 import { admitAggregateSelection } from '../../../packages/system-worker/src/ServiceChain/admitAggregateSelection.ts';
 import { serviceChainDbConfig } from '../../../packages/system-worker/src/ServiceChain/serviceChainDbConfig.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
-import { publishedInvitationV1 } from '../src/zerospin/models/publishedInvitationV1.ts';
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
+
+import { directory } from './selection/directoryV1.ts';
 
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
@@ -188,33 +186,6 @@ describe('Invitation publication during replay', () => {
     'retains a shared multi-model delta on first replay and never republishes a restored evaluation',
     () =>
       Effect.gen(function* () {
-        const directoryDb = makeQueryDbVersion({
-          models: {
-            teamInvitation: teamInvitationV1,
-            membership: membershipV1,
-          },
-        });
-        const member = directoryDb.config.relations.membership.table;
-        const directory = makeActor({
-          definition: defineAggregateActor({ name: 'directory' }),
-          version: 1,
-          db: directoryDb,
-          publication: {
-            exposedModels: {
-              teamInvitation: publishedInvitationV1,
-              membership: membershipV1,
-            },
-          },
-          selections: {
-            teamInvitation: directoryDb.findMany(teamInvitationV1, {
-              where: {
-                RAW: row =>
-                  sql`${row.targetUserId} not in (select ${member.userId} from ${member})`,
-              },
-            }),
-            membership: directoryDb.findMany(membershipV1),
-          },
-        });
         const release = upgradeAggregate({
           rebuildFrom: teamV2,
           version: 3,
@@ -359,6 +330,7 @@ describe('Invitation publication during replay', () => {
 
         const restored = yield* openTeam;
         yield* enrollSelectionTx(restored, binding);
+        const tips = restored.select().from(selections).all();
         for (const retainedCommand of [first, last]) {
           yield* materializeCommandTx(restored, {
             ...replay,
@@ -369,6 +341,7 @@ describe('Invitation publication during replay', () => {
         expect(
           restored.select().from(teamInvitationV1.drizzleSchema).get(),
         ).toMatchObject({ status: 'accepted' });
+        expect(restored.select().from(selections).all()).toEqual(tips);
         expect(restored.select().from(pendingChanges).all()).toEqual([]);
       }).pipe(
         Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),

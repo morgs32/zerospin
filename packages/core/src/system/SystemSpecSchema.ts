@@ -25,8 +25,8 @@ import {
   checkExtensionSources,
 } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
-import { selectionCommandName } from '../models/importAggregateSelection.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
+import { selectionCommandName } from '../models/selectionInput.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 const modelVersions = Schema.Record(
@@ -398,8 +398,8 @@ function validateOwner(
       if (
         binding &&
         'imports' in binding &&
-        Object.keys(binding.imports ?? {}).some(
-          model => selectionCommandName(model) === contractName,
+        Object.values(binding.imports ?? {}).some(
+          source => selectionCommandName(source.namespace) === contractName,
         )
       ) {
         reject('Command operations cannot invoke a selection import');

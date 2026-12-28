@@ -1,10 +1,13 @@
 import { mapValues } from 'es-toolkit';
 
 import type { IContractSpec } from '../contracts/types.ts';
-import { selectionCommandName } from '../models/importAggregateSelection.ts';
+import { selectionCommandName } from '../models/selectionInput.ts';
 
 import type { IOwnerRelease } from './ownerReleaseDeployment.ts';
-import { getAggregateSelectionConsumers } from './selectionSubscriptions.ts';
+import {
+  getAggregateSelectionConsumers,
+  getServiceSelectionConsumers,
+} from './selectionSubscriptions.ts';
 import type { ISystemSpec } from './types.ts';
 
 export type IReleaseDependency =
@@ -59,30 +62,33 @@ export function getReleaseDependencies(
       });
     }
   }
-  // Even with no pending changes, the next write can reach every subscriber.
-  if ('aggregateName' in source) {
-    for (const {
-      actorName,
-      actorVersion,
-      serviceName,
-      serviceVersion,
-      namespace,
-    } of getAggregateSelectionConsumers(spec, source)) {
-      const publication =
-        owner.actorVersions[actorName]?.[actorVersion]?.publication;
-      const release = { serviceName, serviceVersion };
-      const { declared: service } = getDeclaredOwnerRelease(spec, release);
-      for (const modelName of Object.keys(publication?.exposedModels ?? {})) {
-        const contractName = selectionCommandName(modelName);
-        dependencies.push({
-          caller: `${actorName}.${namespace}`,
-          binding: 'command',
-          release,
-          contractName,
-          contractVersion: service.contracts[contractName]!,
-        });
-      }
-    }
+  // Each namespace can emit one command, even if no delta is pending today.
+  const subscribers =
+    'aggregateName' in source
+      ? getAggregateSelectionConsumers(spec, source).map(
+          ({ actorName, namespace, serviceName, serviceVersion }) => ({
+            actorName,
+            namespace,
+            release: { serviceName, serviceVersion },
+          }),
+        )
+      : getServiceSelectionConsumers(spec, source).map(
+          ({ actorName, namespace, aggregateName, aggregateVersion }) => ({
+            actorName,
+            namespace,
+            release: { aggregateName, aggregateVersion },
+          }),
+        );
+  for (const { actorName, namespace, release } of subscribers) {
+    const { declared: consumer } = getDeclaredOwnerRelease(spec, release);
+    const contractName = selectionCommandName(namespace);
+    dependencies.push({
+      caller: `${actorName}.${namespace}`,
+      binding: 'command',
+      release,
+      contractName,
+      contractVersion: consumer.contracts[contractName]!,
+    });
   }
   mapValues(declared.actors, (actorVersion, actorName) => {
     const actor = owner.actorVersions[actorName]![actorVersion]!;

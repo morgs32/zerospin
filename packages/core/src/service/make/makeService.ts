@@ -53,8 +53,8 @@ import {
 } from '../../execution/ownerReleaseLayer.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
-import { selectionCommandName } from '../../models/importAggregateSelection.ts';
 import { isModel } from '../../models/make/makeModel.ts';
+import { isSelectionCommand } from '../../models/selectionInput.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
@@ -311,7 +311,9 @@ export function upgradeService(
           ...declaration,
           contracts: omit(
             from.contracts,
-            Object.keys(declaration.imports).map(selectionCommandName),
+            Object.keys(from.contracts).filter(name =>
+              isSelectionCommand(declaration.imports, name),
+            ),
           ),
         }
       : from,

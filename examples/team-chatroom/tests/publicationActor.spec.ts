@@ -5,7 +5,8 @@ import {
 } from '@zerospin/core/actor/constructActor';
 import { makeReleaseSpec } from '@zerospin/core/declaration/makeReleaseSpec';
 import { ReleaseSpecSchema } from '@zerospin/core/declaration/ReleaseSpecSchemas';
-import { selectionCommandName } from '@zerospin/core/models/importAggregateSelection';
+import { selectionCommandName } from '@zerospin/core/models/selectionInput';
+import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import {
   getAggregateSelectionSubscriptions,
   validateAggregateSelectionBinding,
@@ -87,7 +88,7 @@ describe('Team invitation publication', () => {
     const service = direct.getServiceApi(usersV1);
     const systemActor = Reflect.get(service.actors, 'system');
     expect(systemActor?.()).not.toHaveProperty(
-      selectionCommandName('teamInvitation'),
+      selectionCommandName('teamInvitations'),
     );
     expect(credential.getServiceApi(usersV1).actors).not.toHaveProperty(
       'system',
@@ -229,6 +230,23 @@ describe('Team invitation publication', () => {
     });
     expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
     expect(getAggregateSelectionSubscriptions(spec, key)).toHaveLength(1);
+    expect(spec.services.users?.releases[1]?.contracts).toEqual({
+      importSelection_offers: 1,
+    });
+    expect(
+      getReleaseDependencies(spec, {
+        aggregateName: 'team',
+        aggregateVersion: 2,
+      }),
+    ).toEqual([
+      {
+        caller: 'directory.offers',
+        binding: 'command',
+        release: { serviceName: 'users', serviceVersion: 1 },
+        contractName: 'importSelection_offers',
+        contractVersion: 1,
+      },
+    ]);
     const imported = spec.services.users?.releases[1]?.imports?.membership;
     assert(imported);
     Object.assign(imported, { namespace: 'members' });
@@ -353,7 +371,7 @@ describe('Team invitation publication', () => {
           family: 'service',
           destinationName: 'users',
           destinationVersion: 1,
-          contractName: selectionCommandName('teamInvitation'),
+          contractName: selectionCommandName('teamInvitations'),
           contractVersion: 1,
           payloadJsonSchema: {},
         },

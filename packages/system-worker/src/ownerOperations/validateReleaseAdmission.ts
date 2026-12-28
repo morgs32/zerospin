@@ -10,7 +10,7 @@ import {
 } from '@zerospin/core/contracts/CommandSchema';
 import { directActorFacts } from '@zerospin/core/identity/actorClaimsSchema';
 import { validateIdentityPayload } from '@zerospin/core/identity/validateIdentityPayload';
-import { selectionImportForCommand } from '@zerospin/core/models/importAggregateSelection';
+import { isSelectionCommand } from '@zerospin/core/models/selectionInput';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
 import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -74,6 +74,9 @@ export const validateNativeAggregateAdmission = Effect.fn(
     contract.external !== undefined
   ) {
     return yield* makeZerospinError('aggregate-chain-command-invalid');
+  }
+  if (release && isSelectionCommand(release.models, command.commandName)) {
+    return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (!matchesAgentInvocation(command, contract.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
@@ -139,10 +142,7 @@ export const validateNativeServiceAdmission = Effect.fn(
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   // Selection commands can only originate from a verified subscription.
-  if (
-    release &&
-    selectionImportForCommand(release.models, command.commandName)
-  ) {
+  if (release && isSelectionCommand(release.models, command.commandName)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   const payload = yield* checkAdmission({ command, contract });

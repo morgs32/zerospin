@@ -1,92 +1,25 @@
-import { mapParseError } from '@zerospin/error';
-import type { IShape } from '@zerospin/shapes';
-import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapValues, pick } from 'es-toolkit';
+import { mapValues } from 'es-toolkit';
 
 import {
   constructServiceActor,
   ServiceActorReleaseSchema,
 } from '../../actor/constructActor.ts';
 import { defineServiceContract } from '../../contracts/defineServiceContract.ts';
-import { makeContract } from '../../contracts/make/makeContract.ts';
-import { modelOperationDefinitions } from '../../contracts/modelOperationDefinitions.ts';
-import type {
-  IAnyContracts,
-  IServiceContracts,
-} from '../../contracts/types.ts';
+import type { IAnyContracts } from '../../contracts/types.ts';
 import {
-  getAggregateSelectionImport,
-  selectionCommandName,
-  selectionPayload,
-} from '../../models/importAggregateSelection.ts';
-import { makeQueryDbVersion } from '../../models/make/makeQueryDbVersion.ts';
+  groupSelectionImports,
+  selectionActorProps,
+} from '../../models/groupSelectionImports.ts';
+import { getAggregateSelectionImport } from '../../models/importAggregateSelection.ts';
+import { makeSelectionContract } from '../../models/makeSelectionContract.ts';
 import {
-  isSelectionImport,
   assertNoSelectionWrites,
+  isSelectionImport,
 } from '../../models/makeSelectionImport.ts';
 import { prefixId } from '../../models/prefixId.ts';
-import { ResourceEnvelopeJsonCodec } from '../../models/ResourceEnvelopeJsonCodec.ts';
-import type { IAnyModels, IModel } from '../../models/types.ts';
+import type { IAnyModels } from '../../models/types.ts';
 import type { IAnyServiceRelease } from '../types.ts';
-
-function makeSelectionContract(model: IModel<IShape>, source: IModel) {
-  const commandName = selectionCommandName(model.modelName);
-  const definitions = modelOperationDefinitions(model);
-  const decode = Schema.decodeUnknownEffect(source.resourceJsonCodec, {
-    onExcessProperty: 'error',
-  });
-  const fields = Object.keys(model.attributes);
-  const sourceFields = Object.keys(source.attributes);
-  return makeContract({
-    definition: defineServiceContract(commandName),
-    version: 1,
-    payload: selectionPayload,
-    models: { [model.modelName]: { model, fields } },
-    operations: {
-      create: definitions.create,
-      update: definitions.update,
-      remove: definitions.delete,
-    },
-    program: Effect.fn(commandName)(function* ({ db, payload, operations }) {
-      const { aggregateId, upserted, deleted } = payload;
-      // Length-delimited keys keep the same local ID in distinct Aggregates independent.
-      const key = (id: string) =>
-        prefixId(model, `${aggregateId.length}:${aggregateId}${id}`);
-      for (const id of deleted) {
-        const resourceId = key(id);
-        if (yield* db.findFirst(model, { where: { id: { eq: resourceId } } })) {
-          yield* operations.remove({ resourceId });
-        }
-      }
-      for (const resource of upserted) {
-        const decoded = yield* Schema.encodeEffect(ResourceEnvelopeJsonCodec)(
-          resource,
-        ).pipe(
-          Effect.flatMap(row => decode(row)),
-          mapParseError({
-            code: 'projection-projected-resource-invalid',
-            prefix: 'Invalid published resource',
-          }),
-        );
-        const attributes = {
-          ...pick(decoded, sourceFields),
-          aggregateId,
-          resourceId: resource.id,
-        };
-        const resourceId = key(resource.id);
-        const current = yield* db.findFirst(model, {
-          where: { id: { eq: resourceId } },
-        });
-        if (!current) {
-          yield* operations.create({ resourceId, attributes });
-        } else if (!isEqual(pick(current, fields), attributes)) {
-          yield* operations.update({ resourceId, attributes });
-        }
-      }
-    }),
-  });
-}
 
 /** Compile grants after author validation so only the framework can bind import operations. */
 export function bindSelectionImports(props: {
@@ -109,43 +42,41 @@ export function bindSelectionImports(props: {
   if (!Object.keys(imports).length) return { models, actors, contracts };
 
   const system = actors.system;
-  const generated: Record<string, IServiceContracts[string]> =
-    Object.create(null);
-  mapValues(imports, (model, name) => {
-    const source = getAggregateSelectionImport(model);
-    if (!source || name !== model.modelName) {
-      throw new Error(
-        `Service import ${name} must name its imported Aggregate selection`,
-      );
-    }
+  mapValues(imports, (_, name) => {
     if (Object.hasOwn(models, name)) {
       throw new Error(`Service import ${name} conflicts with an owned model`);
     }
-    if (system && Object.hasOwn(system.db.models, name)) {
-      const selection = system.selections[name];
-      if (
-        system.db.models[name] !== model ||
-        (selection && Object.keys(selection.options).length)
-      ) {
-        throw new Error(
-          `Service import ${name} requires an unrestricted System selection`,
-        );
-      }
-    }
-    const command = selectionCommandName(name);
-    if (
-      Object.hasOwn(contracts, command) ||
-      Object.hasOwn(extensions, command) ||
-      Object.hasOwn(system?.guards ?? {}, command)
-    ) {
-      throw new Error(`Service import reserves command ${command}`);
-    }
+  });
+  const groups = groupSelectionImports({
+    imports,
+    system,
+    contracts,
+    extensions,
+    getSource: getAggregateSelectionImport,
+  });
+  const generated = mapValues(groups, (selection, command) => {
     const inherited =
-      previous?.models[name] === model
+      previous &&
+      Object.values(selection).every(
+        ({ model }) => previous.models[model.modelName] === model,
+      )
         ? previous.actors.system?.contracts[command]
         : undefined;
-    generated[command] =
-      inherited ?? makeSelectionContract(model, source.model);
+    return (
+      inherited ??
+      makeSelectionContract({
+        definition: defineServiceContract(command),
+        selection,
+        // Identical IDs from two different Aggregates must never overlap.
+        address: (model, id, aggregateId) => ({
+          resourceId: prefixId(
+            model,
+            `${aggregateId.length}:${aggregateId}${id}`,
+          ),
+          fields: { aggregateId, resourceId: id },
+        }),
+      })
+    );
   });
   return {
     models: { ...models, ...imports },
@@ -153,35 +84,19 @@ export function bindSelectionImports(props: {
       ...actors,
       system:
         props.inheritedSystem ??
-        makeSelectionActor(system, props.version, imports, generated),
+        Schema.decodeUnknownSync(ServiceActorReleaseSchema)(
+          constructServiceActor(
+            'system',
+            selectionActorProps({
+              system,
+              version: props.version,
+              imports,
+              generated,
+            }),
+            system,
+          ),
+        ),
     },
     contracts: { ...contracts, ...generated },
   };
-}
-
-function makeSelectionActor(
-  system: IAnyServiceRelease['actors'][string] | undefined,
-  version: number,
-  imports: IAnyModels,
-  generated: IServiceContracts,
-) {
-  const db = makeQueryDbVersion({
-    models: { ...system?.db.models, ...imports },
-  });
-  const actor = constructServiceActor(
-    'system',
-    {
-      version: system?.version ?? version,
-      db,
-      selections: {
-        ...mapValues(imports, model => db.findMany(model)),
-        ...system?.selections,
-      },
-      contracts: { ...system?.contracts, ...generated },
-      guards: system?.guards ?? {},
-      deprecated: system?.deprecated ?? { contracts: {} },
-    },
-    system,
-  );
-  return Schema.decodeUnknownSync(ServiceActorReleaseSchema)(actor);
 }

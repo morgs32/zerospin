@@ -12,8 +12,7 @@ import {
   selectionImportFields,
   type IImportedAttributes,
 } from './makeSelectionImport.ts';
-import { ResourceEnvelopeJsonCodec } from './ResourceEnvelopeJsonCodec.ts';
-import type { IAnyModels, IModel } from './types.ts';
+import type { IModel } from './types.ts';
 
 export type IAggregateSelectionImport<MODEL extends IModel = IModel> =
   Readonly<{
@@ -30,28 +29,6 @@ const imports = new WeakMap<IModel, IAggregateSelectionImport>();
 export function getAggregateSelectionImport(model: IModel) {
   return imports.get(model);
 }
-
-const selectionCommandPrefix = 'importSelection_';
-export function selectionCommandName(modelName: string) {
-  return `${selectionCommandPrefix}${modelName}`;
-}
-
-export function selectionImportForCommand(
-  models: IAnyModels,
-  commandName: string,
-) {
-  if (!commandName.startsWith(selectionCommandPrefix)) return;
-  const model = models[commandName.slice(selectionCommandPrefix.length)];
-  return model && getAggregateSelectionImport(model);
-}
-
-export const selectionPayload = {
-  aggregateId: primitives.text(),
-  upserted: primitives.json({
-    schema: Schema.Array(ResourceEnvelopeJsonCodec),
-  }),
-  deleted: primitives.json({ schema: Schema.Array(Schema.String) }),
-};
 
 type IAggregateImportAttributes<MODEL extends IModel> =
   IImportedAttributes<MODEL> & {

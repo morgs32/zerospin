@@ -30,8 +30,9 @@ import { validateContractModels } from '../../declaration/validateActorContracts
 import { makeTx } from '../../drizzle/make/makeTx.ts';
 import type { ITx } from '../../drizzle/types.ts';
 import { validateIdentityPayload } from '../../identity/validateIdentityPayload.ts';
-import { selectionImportForCommand } from '../../models/importAggregateSelection.ts';
-import { capturePublications } from '../../models/reads/capturePublications.ts';
+import { makeSelectedResourceDelta } from '../../models/reads/makeSelectedResourceDelta.ts';
+import { readEnrolledSelection } from '../../models/reads/readActorSelection.ts';
+import { isSelectionCommand } from '../../models/selectionInput.ts';
 import { isSoleAsyncSuspension } from '../../sessionExecution/isSoleAsyncSuspension.ts';
 import type { ISystem } from '../../system/types.ts';
 import { getByKeyOrThrow } from '../../utils/getByKeyOrThrow.ts';
@@ -68,9 +69,8 @@ export const resolveHarnessPrincipal = Effect.fn(
       message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
     });
   if (
-    store.kind === 'service' &&
-    selectionImportForCommand(store.release.models, command.commandName) &&
-    !(command.kind === 'actor' && command.origin === 'recorded')
+    isSelectionCommand(store.release.models, command.commandName) !==
+    (command.kind === 'actor' && command.origin === 'selection')
   ) {
     return yield* forbidden();
   }
@@ -259,10 +259,9 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
     store: IHarnessStore;
     command: ISystemHarnessCommand;
     principal: IHarnessPrincipal;
-    system: ISystem;
   },
 ) {
-  const { store, command, principal, system } = props;
+  const { store, command, principal } = props;
   const evaluated = yield* Effect.gen(function* (): Effect.fn.Return<
     Effect.Success<
       ReturnType<typeof evaluateAggregate | typeof evaluateService>
@@ -291,17 +290,16 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
   });
   const appliedAt = new Date(yield* Clock.currentTimeMillis);
   const work = [...prepared.work];
-  const publish =
-    store.kind === 'aggregate'
-      ? yield* capturePublications({
-          db: tx,
-          system,
-          systemId: 'harness',
-          release: store.release,
-          aggregateId: store.aggregateId,
-        })
-      : undefined;
-  let operationIndex = evaluated.operations.length;
+  const graphs = yield* Effect.forEach(store.subscriptions, subscription =>
+    Effect.gen(function* () {
+      const read = readEnrolledSelection({
+        db: tx,
+        release: store.release,
+        selection: subscription.binding,
+      });
+      return { subscription, read, before: yield* read };
+    }),
+  );
   const shared = {
     db: tx,
     selection: evaluated.selection,
@@ -345,16 +343,13 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
       yield* applyOperationTx({ tx, operation, appliedAt });
     }
     work.push(...extensionOutput.work);
-    operationIndex += operations.length;
   }
-  if (publish) {
-    for (const { command: input } of yield* publish) {
-      work.push({
-        kind: 'command',
-        store,
-        operationIndex: operationIndex++,
-        command: { type: 'service', command: input },
-      });
+  // Extensions can change membership indirectly. Freeze each whole input
+  // before leaving the same transaction as the model operations.
+  for (const { subscription, read, before } of graphs) {
+    const changes = makeSelectedResourceDelta({ before, after: yield* read });
+    if (changes.upserted.length || changes.deleted.length) {
+      work.push({ kind: 'selection', store, subscription, changes });
     }
   }
   return {

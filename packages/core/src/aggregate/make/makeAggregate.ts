@@ -1,12 +1,16 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues, omit, pickBy } from 'es-toolkit';
+import { mapValues, omit } from 'es-toolkit';
 
-import { AggregateActorReleaseSchema } from '../../actor/constructActor.ts';
+import {
+  AggregateActorReleaseSchema,
+  constructAggregateActor,
+} from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
-import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
+import { defineAggregateContract } from '../../contracts/defineAggregateContract.ts';
 import '@zerospin/server-only';
 
+import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   isAggregateContractExtension,
   type IAggregateContractExtension,
@@ -53,12 +57,18 @@ import {
 } from '../../execution/ownerReleaseLayer.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
+import {
+  groupSelectionImports,
+  selectionActorProps,
+} from '../../models/groupSelectionImports.ts';
 import { getServiceSelectionImport } from '../../models/importServiceSelection.ts';
 import { isModel } from '../../models/make/makeModel.ts';
+import { makeSelectionContract } from '../../models/makeSelectionContract.ts';
 import {
   assertNoSelectionWrites,
   isSelectionImport,
 } from '../../models/makeSelectionImport.ts';
+import { isSelectionCommand } from '../../models/selectionInput.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
@@ -73,6 +83,16 @@ import {
   AggregateReleaseSchema,
 } from '../AggregateReleaseSchema.ts';
 import type { IAggregateRelease, IAnyAggregateRelease } from '../types.ts';
+
+// Patch authored declarations independently of the generated import grants.
+const declarations = new WeakMap<
+  AggregateRelease,
+  {
+    models: IAnyModels;
+    imports: IAnyModels;
+    actors: IAnyAggregateRelease['actors'];
+  }
+>();
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
@@ -301,15 +321,26 @@ export function upgradeAggregate(
     predecessor(props),
   );
   const { branchFrom, rebuildFrom, imports: patch, ...changes } = props;
-  const previousImports = pickBy(from.models, isSelectionImport);
+  const declaration = declarations.get(from);
   const imports = patchRecord(
-    previousImports,
+    declaration?.imports ?? {},
     Schema.decodeUnknownSync(
       Schema.Record(Schema.String, Schema.NullOr(CanonicalModelSchema)),
     )(patch ?? {}),
   );
   const inherited = upgradeRelease(
-    { ...from, models: omit(from.models, Object.keys(previousImports)) },
+    declaration
+      ? {
+          ...from,
+          ...declaration,
+          contracts: omit(
+            from.contracts,
+            Object.keys(from.contracts).filter(name =>
+              isSelectionCommand(declaration.imports, name),
+            ),
+          ),
+        }
+      : from,
     changes,
     AggregateActorReleaseSchema,
   );
@@ -356,7 +387,7 @@ function constructAggregate(
     layer,
     branchFrom,
     rebuildFrom,
-    actors,
+    actors: declaredActors,
     models: owned = {},
     imports = {},
     contracts: declaredContracts = {},
@@ -382,12 +413,62 @@ function constructAggregate(
     }
   });
   assertValidModels({ models, context: `Aggregate ${name}@${version}` });
-  const contracts = assembleOwnerContracts({
-    actors,
+  const declared = assembleOwnerContracts({
+    actors: declaredActors,
     declaredContracts,
     external,
   });
-  assertNoSelectionWrites({ imports, contracts, extensions });
+  assertNoSelectionWrites({ imports, contracts: declared, extensions });
+  const previous = branchFrom ?? rebuildFrom;
+  const system = declaredActors.system;
+  const groups = groupSelectionImports({
+    imports,
+    system,
+    contracts: declared,
+    extensions,
+    getSource: getServiceSelectionImport,
+  });
+  const generated = mapValues(groups, (selection, command) => {
+    const inherited =
+      previous &&
+      Object.values(selection).every(
+        ({ model }) => previous.models[model.modelName] === model,
+      )
+        ? previous.actors.system?.contracts[command]
+        : undefined;
+    return (
+      inherited ??
+      makeSelectionContract({
+        definition: defineAggregateContract(command),
+        selection,
+        // Each Aggregate has its own tables, so the Service row ID is already unique.
+        address: (_model, resourceId) => ({ resourceId, fields: {} }),
+      })
+    );
+  });
+  const actors = { ...declaredActors };
+  if (Object.keys(imports).length) {
+    const original = previous && declarations.get(previous);
+    const inherited =
+      original &&
+      original.actors.system === system &&
+      Object.keys(original.imports).length === Object.keys(imports).length &&
+      Object.values(imports).every(
+        model => original.imports[model.modelName] === model,
+      )
+        ? previous?.actors.system
+        : undefined;
+    actors.system =
+      inherited ??
+      Schema.decodeUnknownSync(AggregateActorReleaseSchema)(
+        constructAggregateActor(
+          'system',
+          selectionActorProps({ system, version, imports, generated }),
+          system,
+        ),
+      );
+  }
+  const contracts = { ...declared, ...generated };
   validateContractExtensions(extensions, contracts, models);
   const externalGrants: IAggregateContracts = Object.assign(
     Object.create(null),
@@ -410,5 +491,12 @@ function constructAggregate(
   };
   validateReleaseContinuations(fields, declaredContracts);
   const aggregateRelease = Object.assign(new AggregateRelease(), fields);
+  if (Object.keys(imports).length) {
+    declarations.set(aggregateRelease, {
+      models: owned,
+      imports,
+      actors: declaredActors,
+    });
+  }
   return aggregateRelease;
 }

@@ -980,7 +980,7 @@ it('keeps Users available for Team publications even when no invitation is in fl
           caller: 'invitationDirectory.teamInvitations',
           binding: 'command',
           release,
-          contractName: 'importSelection_teamInvitation',
+          contractName: 'importSelection_teamInvitations',
           contractVersion: 1,
         },
       ],

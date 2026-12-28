@@ -227,7 +227,7 @@ describe('Receipt delivery', () => {
         const queue: IQueuedHarnessWork[] = [];
         const executor = makeHarnessExecutor({
           system,
-          stores: yield* makeHarnessStores(system),
+          stores: yield* makeHarnessStores({ system, queue }),
           agents: yield* makeHarnessAgents(system),
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),
           queue,
@@ -1086,13 +1086,13 @@ describe('Receipt continuations', () => {
           ...receiptsSystem,
           services: { receipts: { releases: { 1: owner } } },
         });
-        const stores = yield* makeHarnessStores(system);
+        const queue: IQueuedHarnessWork[] = [];
+        const stores = yield* makeHarnessStores({ system, queue });
         const store = yield* stores.forService(address);
         const countExecution = vi.fn((_name: string) => Effect.void);
         const provideReleaseLayer = makeOwnerReleaseLayerProvider(
           yield* Effect.scope,
         );
-        const queue: IQueuedHarnessWork[] = [];
         const executor = makeHarnessExecutor({
           system,
           readAggregateApi: () => Effect.die('Unexpected Aggregate read'),

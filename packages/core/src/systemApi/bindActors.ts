@@ -18,7 +18,7 @@ import { makeCommandPayloadCodec } from '../contracts/makeCommandPayloadCodec.ts
 import { validateCurrentPayload } from '../contracts/validatePayload.ts';
 import { directActorFacts } from '../identity/actorClaimsSchema.ts';
 import { protectedKeys } from '../identity/makeIdentity.ts';
-import { selectionImportForCommand } from '../models/importAggregateSelection.ts';
+import { isSelectionCommand } from '../models/selectionInput.ts';
 import type { IInferPayloadInput } from '../models/types.ts';
 import type { ISessionPayload } from '../sessionExecution/bindSessionPayload.ts';
 import type { IApiFailure } from '../utils/getApi/getApi.ts';
@@ -177,7 +177,7 @@ function bindCommands<A>(
       ? pick(
           actor.contracts,
           Object.keys(actor.contracts).filter(
-            name => !selectionImportForCommand(actor.db.models, name),
+            name => !isSelectionCommand(actor.db.models, name),
           ),
         )
       : actor.contracts;
