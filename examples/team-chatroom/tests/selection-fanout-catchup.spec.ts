@@ -218,6 +218,9 @@ describe('Bounded selection catch-up', () => {
       }),
   );
 
+  // 1. Fill all four delivery slots with stalled Search subscriptions.
+  // 2. Request Users catch-up and run the alarm while Search is waiting.
+  // 3. Let Search time out so Users can advance.
   it.effect(
     'releases saturated slots when one Search Chain never replies to its subscriptions',
     () =>
@@ -261,13 +264,19 @@ describe('Bounded selection catch-up', () => {
               };
             }),
         });
+
+        // 1 — Wait until all four Search deliveries are in flight.
         const [first] = search;
         const stalled = yield* Effect.forkChild(
           Effect.exit(queue.catchup(first!)),
         );
         yield* Deferred.await(full);
+
+        // 2 — Users and the alarm share the same saturated queue.
         const healthy = yield* Effect.forkChild(queue.catchup(users));
         yield* alarms.run();
+
+        // 3 — Timing out releases the slots and leaves Search due for retry.
         yield* TestClock.adjust('30 seconds');
         expect(observed).toEqual([
           'search',
