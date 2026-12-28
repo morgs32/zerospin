@@ -537,11 +537,12 @@ export class AggregateVersionRepo
   async subscribeSelection(
     props: Parameters<IAggregateVersionRepo['subscribeSelection']>[0],
   ) {
-    await this.activate();
+    const { subscriber, binding } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeAggregateSelection({
-        subscriber: props.subscriber,
-        binding: props.binding,
+        subscriber,
+        binding,
+        activate: this.activate,
         key: this.key,
         db: this.db,
         getSystemSpec,

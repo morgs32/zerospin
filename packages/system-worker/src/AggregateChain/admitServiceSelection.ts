@@ -1,7 +1,10 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import { selectionCommandName } from '@zerospin/core/models/importAggregateSelection';
-import { validateServiceSelectionBinding } from '@zerospin/core/system/selectionSubscriptions';
+import {
+  getServiceSelectionSubscriptions,
+  requireDeclaredSelection,
+} from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -37,13 +40,14 @@ const admitServiceSelectionTx = makeTx(
   if (source.systemId !== key.systemId) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
-  const binding = yield* validateServiceSelectionBinding({
-    spec: registered,
-    key: {
-      ...source,
-      ...key,
-      aggregateVersion: delivery.binding.aggregateVersion,
-    },
+  const address = {
+    ...source,
+    ...key,
+    aggregateVersion: delivery.binding.aggregateVersion,
+  };
+  const binding = yield* requireDeclaredSelection({
+    key: address,
+    subscriptions: getServiceSelectionSubscriptions(registered, address),
     binding: delivery.binding,
   });
   const actor =
@@ -53,7 +57,7 @@ const admitServiceSelectionTx = makeTx(
   if (!matchesPublication(actor, input)) {
     return yield* makeZerospinError('selection-binding-mismatch');
   }
-  const prior = yield* readSelectionPosition(tx, binding, input);
+  const prior = yield* readSelectionPosition({ tx, binding, input });
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
   const { aggregateName, aggregateVersion, aggregateId } = binding;

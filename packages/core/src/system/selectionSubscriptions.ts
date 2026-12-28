@@ -111,18 +111,29 @@ function validateBinding(
       code: 'selection-binding-invalid',
       prefix: 'Invalid Actor selection binding',
     }),
-    Effect.flatMap(input => {
-      const declared = subscriptions.find(
-        candidate =>
-          candidate.serviceName === key.serviceName &&
-          candidate.serviceVersion === key.serviceVersion &&
-          isEqual(candidate, input),
-      );
-      return declared
-        ? Effect.succeed(declared)
-        : Effect.fail(makeZerospinError('selection-binding-mismatch'));
-    }),
+    Effect.flatMap(input =>
+      requireDeclaredSelection({ key, binding: input, subscriptions }),
+    ),
   );
+}
+
+// Delivery RPCs have already decoded the entire input. Recheck only the
+// declaration and addresses in the synchronous Chain admission transaction.
+export function requireDeclaredSelection(props: {
+  key: ISelectionBindingCheck['key'];
+  binding: ISelectionBinding;
+  subscriptions: readonly ISelectionBinding[];
+}) {
+  const { key, binding, subscriptions } = props;
+  const declared = subscriptions.find(
+    candidate =>
+      candidate.serviceName === key.serviceName &&
+      candidate.serviceVersion === key.serviceVersion &&
+      isEqual(candidate, binding),
+  );
+  return declared
+    ? Effect.succeed(declared)
+    : Effect.fail(makeZerospinError('selection-binding-mismatch'));
 }
 
 export function validateAggregateSelectionBinding(

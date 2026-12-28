@@ -8,8 +8,8 @@ import { and, asc, desc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import {
-  selectionBindingShape,
   selectionBindingColumns,
+  selectionBindingShape,
   subscriptionWhere,
 } from '../makeSelectionFanoutQueue/selectionBindingColumns.js';
 
@@ -41,7 +41,12 @@ const table = selectionAssignmentDbConfig.schema.selectionAssignments;
 /** The first admitted input wins even when a later offer carries a newer
  * snapshot. Only deltas are keyed by the offered position. */
 export const readSelectionPosition = Effect.fn('readSelectionPosition')(
-  function* (tx: ITx, binding: ISelectionBinding, input: ISelectionInput) {
+  function* (props: {
+    tx: ITx;
+    binding: ISelectionBinding;
+    input: ISelectionInput;
+  }) {
+    const { tx, binding, input } = props;
     const where = subscriptionWhere(table, binding);
     const { destinationIndex, sourceIndex, id } = table;
     const assignments = () =>

@@ -42,6 +42,7 @@ export type IServiceSelectionSubscription = {
 };
 type IEnrollment = {
   getSystemSpec: typeof getSystemSpec;
+  activate: () => Promise<void>;
   db: IDb;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
 };
@@ -54,8 +55,15 @@ export const subscribeAggregateSelection = Effect.fn(
   props: IEnrollment &
     IAggregateSelectionSubscription & { key: typeof AggregateAddress.Type },
 ) {
-  const { key, subscriber, binding, getSystemSpec, db, commitWithRecovery } =
-    props;
+  const {
+    key,
+    subscriber,
+    binding,
+    getSystemSpec,
+    activate,
+    db,
+    commitWithRecovery,
+  } = props;
   if (
     !Schema.is(ServiceAddress)(subscriber) ||
     subscriber.systemId !== key.systemId
@@ -72,6 +80,7 @@ export const subscribeAggregateSelection = Effect.fn(
     key: { ...key, serviceName, serviceVersion },
     binding,
   });
+  yield* Effect.promise(activate);
   yield* commitWithRecovery(enrollSelectionTx(db, declared));
 });
 
@@ -81,8 +90,15 @@ export const subscribeServiceSelection = Effect.fn(
   props: IEnrollment &
     IServiceSelectionSubscription & { key: typeof ServiceAddress.Type },
 ) {
-  const { key, subscriber, binding, getSystemSpec, db, commitWithRecovery } =
-    props;
+  const {
+    key,
+    subscriber,
+    binding,
+    getSystemSpec,
+    activate,
+    db,
+    commitWithRecovery,
+  } = props;
   if (
     !Schema.is(AggregateAddress)(subscriber) ||
     subscriber.systemId !== key.systemId
@@ -101,5 +117,6 @@ export const subscribeServiceSelection = Effect.fn(
     key: { ...key, aggregateName, aggregateVersion, aggregateId },
     binding,
   });
+  yield* Effect.promise(activate);
   yield* commitWithRecovery(enrollSelectionTx(db, declared));
 });

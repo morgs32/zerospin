@@ -6,11 +6,9 @@ import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessD
 import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 
-import {
-  profile,
-  profileService as release,
-  profileSpec as spec,
-} from './selectionFixtures.ts';
+import { profileService as release } from './selection/profileServiceV1.ts';
+import { profile } from './selection/profileV1.ts';
+import { profileSpec as spec } from './selectionFixtures.ts';
 
 describe('Organization profile subscriptions', () => {
   it.effect(

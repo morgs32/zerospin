@@ -17,11 +17,8 @@ import {
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 
-import {
-  profileService,
-  profileSpec,
-  profileSystem,
-} from './selectionFixtures.ts';
+import { profileService } from './selection/profileServiceV1.ts';
+import { profileSpec, profileSystem } from './selectionFixtures.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 const { managedRuntime } = makeConfig({ system: profileSystem });

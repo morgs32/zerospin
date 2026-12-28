@@ -31,7 +31,7 @@ export const ServiceSelectionDeliverySchema = Schema.Struct({
   source: Schema.toType(serviceVersionRepoName.keyCodec),
 });
 
-const payload = makeCommandPayloadCodec(selectionCommandPayload);
+const SelectionPayload = makeCommandPayloadCodec(selectionCommandPayload);
 
 export function matchesPublication(
   actor: IActorSpec | undefined,
@@ -50,7 +50,7 @@ export function encodeSelectionPayload(
   binding: ISelectionBinding,
   input: ISelectionInput,
 ) {
-  return Schema.encodeEffect(payload)({ binding, input }).pipe(
+  return Schema.encodeEffect(SelectionPayload)({ binding, input }).pipe(
     mapParseError({
       code: 'encode-command-payload-failed',
       prefix: 'Invalid selection input',
@@ -78,7 +78,7 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
     ) {
       return yield* makeZerospinError('selection-delta-conflict');
     }
-    const original = yield* Schema.decodeUnknownEffect(payload)(
+    const original = yield* Schema.decodeUnknownEffect(SelectionPayload)(
       retained.payload,
       { onExcessProperty: 'error' },
     ).pipe(

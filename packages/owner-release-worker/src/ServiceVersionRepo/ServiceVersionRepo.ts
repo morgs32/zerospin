@@ -507,11 +507,12 @@ export class ServiceVersionRepo
   async subscribeSelection(
     props: Parameters<IServiceVersionRepo['subscribeSelection']>[0],
   ) {
-    await this.activate();
+    const { subscriber, binding } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeServiceSelection({
-        subscriber: props.subscriber,
-        binding: props.binding,
+        subscriber,
+        binding,
+        activate: this.activate,
         key: this.key,
         db: this.db,
         getSystemSpec,

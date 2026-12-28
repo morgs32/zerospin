@@ -5,19 +5,19 @@ import { ActorDeltaSchema } from './ActorDeltaSchema.ts';
 import { SelectionBindingSchema } from './selectionBinding.ts';
 
 // A never-changed selection still needs an explicit initial admission at zero.
-export const selectionPosition = Schema.Int.check(
+export const SelectionPositionSchema = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
 );
 export const SelectionInputSchema = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('Initial'),
-    sourceIndex: selectionPosition,
+    sourceIndex: SelectionPositionSchema,
     changes: ActorDeltaSchema,
   }),
   Schema.Struct({
     _tag: Schema.Literal('Delta'),
-    sourceIndex: selectionPosition,
-    previousSourceIndex: selectionPosition,
+    sourceIndex: SelectionPositionSchema,
+    previousSourceIndex: SelectionPositionSchema,
     changes: ActorDeltaSchema,
   }).check(
     Schema.makeFilter(input => input.sourceIndex > input.previousSourceIndex),

@@ -15,6 +15,7 @@ import {
 } from '@zerospin/sdk/server';
 import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import { identity } from 'effect/Function';
 import * as Layer from 'effect/Layer';
 import { afterAll } from 'vitest';
@@ -100,7 +101,7 @@ describe('Invitation publication during replay', () => {
           aggregateVersion: 2,
           aggregateId: 'red',
         };
-        const error = yield* Effect.flip(
+        const refusal = yield* Effect.exit(
           admitAggregateSelection({
             db,
             key: { systemId, serviceName: 'users' },
@@ -128,7 +129,9 @@ describe('Invitation publication during replay', () => {
             }),
           ),
         );
-        expect(error.code).toBe('selection-binding-mismatch');
+        expect(Exit.findErrorOption(refusal)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
         expect(
           db.select().from(serviceChainDbConfig.schema.commands).all(),
         ).toEqual([]);
