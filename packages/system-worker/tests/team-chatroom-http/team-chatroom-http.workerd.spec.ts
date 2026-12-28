@@ -280,9 +280,25 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
       key: { systemId: getInstanceSystemId(), serviceName: 'users' },
     }),
   );
+  const { result } = await chain.getServiceCommand({
+    serviceIndex: destinations[0]!,
+  });
+  if (
+    result._tag !== 'Success' ||
+    !result.success ||
+    result.success.payload === null
+  ) {
+    throw new Error('Missing selection input');
+  }
+  const { commandName, contractVersion, payload, serviceName, serviceVersion } =
+    result.success;
   const direct = await chain.admitDirectCommand({
     command: {
-      ...first.command,
+      commandName,
+      contractVersion,
+      payload,
+      serviceName,
+      serviceVersion,
       kind: 'actor',
       origin: 'system',
       actorName: 'system',
@@ -299,7 +315,7 @@ it('retries a lost publication acknowledgement and exposes only the recipient’
   });
   expect(forged.result).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'command-admission-grant-invalid' },
+    failure: { code: 'selection-binding-mismatch' },
   });
   expect(
     (await chain.getServiceCommand({ serviceIndex: destinations[0]! + 1 }))

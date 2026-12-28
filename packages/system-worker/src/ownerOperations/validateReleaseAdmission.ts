@@ -24,7 +24,6 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { checkAdmission } from '../checkAdmission.js';
-import { selectionProducer } from '../commandOperations/recordedCommandProducer.js';
 import { getAcceptedAgentSpec } from '../getSystemSpec/getSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
@@ -132,7 +131,6 @@ export const validateNativeServiceAdmission = Effect.fn(
 )(function* (
   command: typeof ServiceAdmissionInputSchema.Type,
   system: ISystem,
-  systemId: string = getInstanceSystemId(),
 ) {
   const { serviceName, serviceVersion } = command;
   const release = system.services[serviceName]?.releases[serviceVersion];
@@ -140,30 +138,14 @@ export const validateNativeServiceAdmission = Effect.fn(
   if (!matchesAgentInvocation(command, contract?.agentResource)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
-  const payload = yield* checkAdmission({ command, contract });
-  // System authority alone cannot write a selection. Bind the decoded row
-  // address to the exact publishing release and Actor, including on retries.
-  const imported =
-    release && selectionImportForCommand(release.models, command.commandName);
+  // Selection commands can only originate from a verified subscription.
   if (
-    imported &&
-    (command.kind !== 'actor' ||
-      command.origin !== 'recorded' ||
-      command.operationIndex !== 0 ||
-      typeof payload.aggregateId !== 'string' ||
-      command.source !==
-        selectionProducer.address({
-          systemId,
-          aggregateName: imported.aggregate.name,
-          aggregateVersion: imported.aggregateVersion,
-          actorName: imported.actorName,
-          actorVersion: imported.actorVersion,
-          modelName: imported.model.modelName,
-          aggregateId: payload.aggregateId,
-        }))
+    release &&
+    selectionImportForCommand(release.models, command.commandName)
   ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
+  const payload = yield* checkAdmission({ command, contract });
   if (command.kind === 'actor') {
     const actor = release?.actors[command.actorName];
     if (

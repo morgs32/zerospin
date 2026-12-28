@@ -51,6 +51,7 @@ import {
   readRecordedPosition,
   serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
+import { ServiceSelectionDeliverySchema } from '../commandOperations/selectionDelivery.js';
 import { AggregateExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import {
@@ -64,6 +65,7 @@ import {
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import { ownerReleaseFetch } from '../ownerOperations/ownerReleaseFetch.js';
 import { getAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
@@ -108,6 +110,7 @@ import {
 import { admitFromAggregateNode } from './admitFromAggregateNode/admitFromAggregateNode.js';
 import { validateAggregateSubmission } from './admitFromAggregateNode/validateAggregateSubmission.js';
 import { admitRecordedAggregateCommand } from './admitRecordedAggregateCommand.js';
+import { admitServiceSelection } from './admitServiceSelection.js';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratableDORepoConfig.js';
 import { compactAggregateHistory } from './compactAggregateHistory.js';
@@ -996,6 +999,43 @@ export class AggregateChain
         ),
       );
     });
+  }
+
+  async admitServiceSelection(
+    props: typeof ServiceSelectionDeliverySchema.Type,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const delivery = yield* Schema.decodeUnknownEffect(
+          ServiceSelectionDeliverySchema,
+        )(props, {
+          onExcessProperty: 'error',
+        }).pipe(
+          mapParseError({
+            code: 'selection-delivery-invalid',
+            prefix: 'Invalid Service selection delivery',
+          }),
+        );
+        const { aggregateVersion } = delivery.binding;
+        yield* Effect.promise(this.activate);
+        yield* this.#releaseWork.admission(aggregateVersion);
+        const registered = yield* getEmittingSystemSpec({
+          aggregateName: this.key.aggregateName,
+          aggregateVersion,
+        });
+        return yield* admitServiceSelection({
+          delivery,
+          registered,
+          key: this.key,
+          db: this.db,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        }).pipe(
+          Effect.provideService(AggregateVersionChains, {
+            getRepo: getAggregateVersionChain,
+          }),
+        );
+      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+    );
   }
 
   async admitFromAggregateChain(props: {

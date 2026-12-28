@@ -35,10 +35,10 @@ import { admitRecordedCommandFromServiceChain } from '../commandOperations/admit
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import {
   aggregateCommandProducer,
-  selectionProducer,
   serviceCommandProducer,
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
+import { AggregateSelectionDeliverySchema } from '../commandOperations/selectionDelivery.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
@@ -99,6 +99,7 @@ import {
 } from '../workerConfiguration/workerConfiguration.js';
 
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
+import { admitAggregateSelection } from './admitAggregateSelection.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectServiceCommandTx } from './admitDirectServiceCommandTx.js';
 import {
@@ -853,12 +854,41 @@ export class ServiceChain
       ...position,
     });
 
-  async admitAggregateSelection(props: {
-    source: typeof selectionProducer.schema.Type;
-    position: IRecordedPosition;
-    command: typeof RecordedServiceInputSchema.Type;
-  }) {
-    return this.#admitRecorded(selectionProducer, props);
+  async admitAggregateSelection(
+    props: typeof AggregateSelectionDeliverySchema.Type,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const delivery = yield* Schema.decodeUnknownEffect(
+          AggregateSelectionDeliverySchema,
+        )(props, {
+          onExcessProperty: 'error',
+        }).pipe(
+          mapParseError({
+            code: 'selection-delivery-invalid',
+            prefix: 'Invalid Aggregate selection delivery',
+          }),
+        );
+        const { serviceVersion } = delivery.binding;
+        yield* Effect.promise(this.activate);
+        yield* this.#releaseWork.admission(serviceVersion);
+        const registered = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
+          serviceVersion,
+        });
+        return yield* admitAggregateSelection({
+          delivery,
+          registered,
+          key: this.key,
+          db: this.db,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        }).pipe(
+          Effect.provideService(ServiceVersionChains, {
+            getRepo: getServiceVersionChain,
+          }),
+        );
+      }).pipe(Effect.scoped, effect => makeWorkerRpcEnvelope(effect)),
+    );
   }
 
   async admitFromAggregateChain(props: {

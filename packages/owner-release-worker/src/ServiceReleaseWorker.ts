@@ -206,11 +206,7 @@ export function makeServiceReleaseWorker(
             yield* Effect.promise(() =>
               this.#requireRelease({ ...decoded, systemId }),
             );
-            yield* validateNativeServiceAdmission(
-              decoded,
-              runtime.system,
-              systemId,
-            );
+            yield* validateNativeServiceAdmission(decoded, runtime.system);
           }),
         ),
       );
