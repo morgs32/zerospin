@@ -851,6 +851,26 @@ function bindNamespaces(
   );
 }
 
+// Mirror the deployment grants. Only the System Worker can open Actor Archives.
+function bindSystemRepos(scriptName: string, release?: IOwnerRelease) {
+  const actorChain =
+    release === undefined
+      ? undefined
+      : 'aggregateName' in release
+        ? 'AggregateActorChain'
+        : 'ServiceActorChain';
+  return bindNamespaces(
+    selectNamespaces(
+      name =>
+        name === 'SystemRepo' ||
+        name === 'AggregateChain' ||
+        name === 'ServiceChain' ||
+        name === actorChain,
+    ),
+    scriptName,
+  );
+}
+
 function runnerName(project: string) {
   return 'vitest-plugin-runner-workerd_' + project;
 }
@@ -1031,7 +1051,7 @@ async function makeFixturePlacement(
           bindings,
           durableObjects: {
             ...agentNamespaces,
-            ...bindNamespaces(rootNamespaces, systemName),
+            ...bindSystemRepos(systemName),
             // Fault injection and manual alarm ticks are test-only operations.
             ...(project === 'agent-node-service'
               ? {
@@ -1137,7 +1157,7 @@ async function makeFixturePlacement(
                 workerOptions.durableObjects.SERVICE_VERSION_REPO,
             }
           : {}),
-        ...bindNamespaces(rootNamespaces, systemName),
+        ...bindSystemRepos(systemName, owner.release),
         ...(agentName === undefined
           ? {}
           : bindNamespaces(agentNamespaces, agentName)),
@@ -1791,7 +1811,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
         ZEROSPIN_SYSTEM_SPEC_HASH: specHash,
       },
       durableObjects: {
-        ...bindNamespaces(rootNamespaces, stable),
+        ...bindSystemRepos(stable, release),
         ...bindNamespaces(agentNamespaces, agent),
         ...selectNamespaces(className => classes.has(className)),
       },
@@ -1875,7 +1895,7 @@ async function pinnedAggregateWorkers(configPath: string, project: string) {
           },
           durableObjects: {
             ...agentNamespaces,
-            ...bindNamespaces(rootNamespaces, stable),
+            ...bindSystemRepos(stable),
           },
           r2Buckets: { BUCKET: bucket },
         },
@@ -1948,7 +1968,7 @@ async function pinnedServiceWorkers(configPath: string, project: string) {
       ZEROSPIN_SYSTEM_SPEC_HASH: specHash,
     },
     durableObjects: {
-      ...bindNamespaces(rootNamespaces, stable),
+      ...bindSystemRepos(stable, release),
       ...ownedNamespaces,
     },
     serviceBindings: {
