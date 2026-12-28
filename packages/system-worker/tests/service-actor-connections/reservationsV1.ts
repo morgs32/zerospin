@@ -8,6 +8,7 @@ import { reservationService } from '../declarations/services/reservationService.
 import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 
 import { authenticatedViewerV1 } from './authenticatedViewerV1.ts';
+import { bookerV1 } from './bookerV1.ts';
 import { employeeV1 } from './employeeV1.ts';
 import { reservationsSystemActorV1 } from './reservationsSystemActorV1.ts';
 
@@ -16,6 +17,7 @@ export const reservationsV1 = makeService({
   version: 1,
   models: { reservation: reservationV1, reservationNote: reservationNoteV1 },
   actors: {
+    booker: bookerV1,
     employee: employeeV1,
     system: reservationsSystemActorV1,
     capabilityViewer: capabilityViewerV1,

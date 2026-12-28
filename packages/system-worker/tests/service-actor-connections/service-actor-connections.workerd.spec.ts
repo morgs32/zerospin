@@ -1,4 +1,5 @@
 import { it } from '@effect/vitest';
+import { hashDispositionChain } from '@zerospin/core/contracts/dispositionChainHash';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import {
@@ -2113,3 +2114,272 @@ it('keeps separate Service projections for employees in the same organization', 
     );
   }
 });
+
+async function reservationReader(
+  serviceVersion: 1 | 2,
+  nodeId: string,
+  reservationId: string,
+) {
+  const actor =
+    system.services.reservations.releases[serviceVersion].actors.booker;
+  const serviceSessionLock = makeServiceSessionLock({
+    ...release,
+    serviceVersion,
+    kind: 'service',
+    sessionName: 'bookings',
+    actorName: actor.name,
+    actorVersion: actor.version,
+    identity: actor.authentication.identity,
+    claimsSchema: actor.claimsSchema,
+    models: { reservation },
+    modelNames: ['reservation'],
+    contracts: actor.contracts,
+  });
+  const authorize = (
+    gateway: ReturnType<typeof newSyncRpcSession<GatewayApi>>,
+  ) =>
+    gateway
+      .service({
+        publishableKey: 'pk_dev',
+        systemName: system.name,
+        name: release.serviceName,
+        version: serviceVersion,
+      })
+      .admit({
+        actorName: actor.name,
+        actorVersion: actor.version,
+        credentials: reservationId,
+      })
+      .authorize({ sessionName: 'bookings', serviceSessionLock });
+  using ticket = newSyncRpcSession<GatewayApi>(url);
+  const { result } = await authorize(ticket).createWebSocketTicket({
+    args: [{ serviceVersion }],
+    traceContext: null,
+  });
+  if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
+  const client = observe(
+    await systemRepo.fetch(
+      new Request(
+        `https://system/ws-service-session-commands?ticket=${result.success.ticket}`,
+        { headers: { Upgrade: 'websocket' } },
+      ),
+    ),
+  );
+  await expect
+    .poll(() => client.frames.at(-1)?.type, { timeout: 6000 })
+    .toBe('ready');
+  using read = newSyncRpcSession<GatewayApi>(url);
+  const snapshot = (await authorize(read).getSnapshot(snapshotRequest)).result;
+  if (snapshot._tag === 'Failure') expect.fail(JSON.stringify(snapshot));
+  const address = {
+    ...release,
+    serviceVersion,
+    actorName: actor.name,
+    actorVersion: actor.version,
+    claims: result.success.claims,
+    sessionName: 'bookings',
+    nodeId,
+  };
+  return {
+    client,
+    authorize,
+    address,
+    reservationId,
+    snapshot: snapshot.success,
+  };
+}
+
+it.each([false, true])(
+  'shares original reservation history across releases with Bob interleaved: %s',
+  async interleave => {
+    routeServiceHttp();
+    const alice = 'rsv_alice';
+    const a = await reservationReader(1, 'node_a', alice);
+    expect(a.snapshot).toMatchObject({ ...genesis, resources: [] });
+    const bob = interleave
+      ? await reservationReader(1, 'node_bob', 'rsv_bob')
+      : undefined;
+    const steps = [
+      ['a', 'createReservation', 1, 1],
+      ['a', 'createReservation', -2, 2],
+      ['a', 'extendReservation', 3, 3],
+      ...(bob ? [['bob', 'createReservation', 9, 1] as const] : []),
+      ['b', 'extendReservation', 10, 1],
+      ['a', 'extendReservation', 5, 4],
+    ] as const;
+    const commands = [];
+    const refusal = { code: 'reservation-create-refused' };
+    let b: typeof a | undefined;
+    const readers = bob ? [a, bob] : [a];
+    for (const [
+      index,
+      [node, commandName, expiresAt, pushIndex],
+    ] of steps.entries()) {
+      if (index === 3) {
+        b = await reservationReader(2, 'node_b', alice);
+        expect(b.snapshot).toMatchObject({
+          serviceIndex: 3,
+          resolvedThrough: 0,
+          resources: [{ id: alice, expiresAt: 3 }],
+        });
+        readers.push(b);
+      }
+      for (const { client, address, snapshot } of readers) {
+        if (snapshot.serviceIndex !== index) continue;
+        const { serviceIndex, dispositionChainHash } = snapshot;
+        client.socket.send(
+          JSON.stringify({
+            ...resume,
+            nodeId: address.nodeId,
+            serviceIndex,
+            dispositionChainHash,
+          }),
+        );
+        await expect
+          .poll(() => client.frames.at(-1))
+          .toMatchObject({
+            type: 'replay-complete',
+            serviceIndex,
+            dispositionChainHash,
+          });
+        client.socket.send(
+          JSON.stringify({
+            type: 'subscribeHistory',
+            afterActorCommandIndex: 0,
+          }),
+        );
+      }
+      const reader = { a, b, bob }[node];
+      if (!reader) expect.fail('Missing Session');
+      const payload = { reservationId: reader.reservationId, expiresAt };
+      const command = {
+        ...reader.address,
+        kind: 'actor',
+        commandName,
+        contractVersion: reader.address.serviceVersion,
+        sessionId: 'sesn_' + node,
+        sessionIndex: pushIndex,
+        pushIndex,
+        payload: JSON.stringify(payload),
+      };
+      reader.client.socket.send(
+        JSON.stringify({ type: 'pushServiceCommand', command }),
+      );
+      const serviceIndex = index + 1;
+      await expect
+        .poll(() => delivered(reader.client).at(-1)?.serviceIndex)
+        .toBe(serviceIndex);
+      const admission = reader.client.frames.find(
+        frame =>
+          frame.type === 'serviceCommandAdmission' &&
+          frame.pushIndex === pushIndex,
+      );
+      if (
+        admission?.type !== 'serviceCommandAdmission' ||
+        admission.admission._tag !== 'Admitted'
+      ) {
+        expect.fail('Missing admission');
+      }
+      commands.push({
+        id: admission.admission.id,
+        serviceIndex,
+        serviceVersion: command.serviceVersion,
+        contractVersion: command.contractVersion,
+        commandName,
+        sessionId: command.sessionId,
+        sessionIndex: pushIndex,
+        payload,
+        outcome:
+          serviceIndex === 2
+            ? { _tag: 'Failure', failure: refusal }
+            : { _tag: 'Success' },
+      });
+    }
+
+    for (const reader of readers) {
+      const { client, address, snapshot, authorize, reservationId } = reader;
+      const { serviceVersion } = address;
+      const history = () =>
+        client.frames.flatMap(frame =>
+          frame.type === 'historyCommand' ? [frame.command] : [],
+        );
+      const originals = commands
+        .filter(command => command.payload.reservationId === reservationId)
+        .map((command, index) => ({
+          ...command,
+          actorCommandIndex: index + 1,
+        }));
+      await expect.poll(history).toMatchObject(originals);
+      await expect
+        .poll(() => delivered(client).at(-1)?.serviceIndex)
+        .toBe(steps.length);
+      using gateway = newSyncRpcSession<GatewayApi>(url);
+      const session = authorize(gateway);
+      const [page, replay] = await Promise.all([
+        session.getCommandHistory({
+          args: [{ limit: 10 }],
+          traceContext: null,
+        }),
+        session.getBrowserCommands({
+          args: [{ serviceVersion, afterServiceIndex: snapshot.serviceIndex }],
+          traceContext: null,
+        }),
+      ]);
+      expect(page.result).toEqual({
+        _tag: 'Success',
+        success: { hasOlder: false, commands: history().reverse() },
+      });
+      let hash = genesis.dispositionChainHash;
+      const expected = [];
+      for (const command of commands) {
+        const { serviceIndex, id, payload } = command;
+        // v1 refuses the long extension that v2 accepted.
+        const failed =
+          command.outcome._tag === 'Failure' ||
+          (command.serviceVersion === 2 && serviceVersion === 1);
+        hash = await hashDispositionChain(
+          JSON.stringify([
+            hash,
+            serviceIndex,
+            id,
+            failed ? 'Failure' : 'Success',
+          ]),
+        );
+        if (serviceIndex === snapshot.serviceIndex) {
+          expect(snapshot.dispositionChainHash).toBe(hash);
+        }
+        if (serviceIndex <= snapshot.serviceIndex) continue;
+        const selected = payload.reservationId === reservationId;
+        const own = selected && command.serviceVersion === serviceVersion;
+        expected.push({
+          serviceIndex,
+          id,
+          dispositionChainHash: hash,
+          delta: {
+            deleted: [],
+            upserted:
+              failed || !selected
+                ? []
+                : [{ id: reservationId, expiresAt: payload.expiresAt }],
+          },
+          pushIndex: own ? command.sessionIndex : undefined,
+          failure: own && serviceIndex === 2 ? refusal : null,
+        });
+      }
+      expect(
+        delivered(client).map(row => ({ ...row, pushIndex: row.pushIndex })),
+      ).toMatchObject(expected);
+      expect(replay.result).toMatchObject({
+        _tag: 'Success',
+        success: {
+          serviceIndex: steps.length,
+          dispositionChainHash: hash,
+          commands: expected.map(({ pushIndex: _pushIndex, ...row }) => ({
+            ...row,
+            failure: null,
+          })),
+        },
+      });
+    }
+  },
+);
