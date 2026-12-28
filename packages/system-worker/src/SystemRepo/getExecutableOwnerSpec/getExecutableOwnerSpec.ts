@@ -25,16 +25,18 @@ export const getExecutableOwnerSpec = makeFn(
     return yield* makeZerospinError('owner-release-retired');
   }
   const readiness = kv.get(selectionReadinessKey(release));
-  if (readiness === 'pending')
-    {return yield* makeZerospinError('owner-release-not-ready');}
+  if (readiness === 'pending') {
+    return yield* makeZerospinError('owner-release-not-ready');
+  }
   const spec = yield* getAcceptedSystemSpec({ db, selection: release });
   if (
     !spec ||
     readiness !== 'ready' ||
     !('aggregateName' in release) ||
     aggregateId === undefined
-  )
-    {return spec;}
+  ) {
+    return spec;
+  }
 
   // A release can already be ready when a new Organization is created.
   // Initialize only that instance, without reopening any existing grant.
@@ -49,8 +51,9 @@ export const getExecutableOwnerSpec = makeFn(
     concurrency: 8,
     discard: true,
   });
-  if (isReleaseRetired(kv, release))
-    {return yield* makeZerospinError('owner-release-retired');}
+  if (isReleaseRetired(kv, release)) {
+    return yield* makeZerospinError('owner-release-retired');
+  }
   kv.put(key, 'ready');
   return spec;
 });

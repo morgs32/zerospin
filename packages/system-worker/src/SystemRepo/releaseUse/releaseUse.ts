@@ -70,14 +70,16 @@ export const resolveReleaseUseOwner = Effect.fn(
       key.aggregateName !== release.aggregateName ||
       ('aggregateVersion' in key &&
         key.aggregateVersion !== release.aggregateVersion)
-    )
-      {return;}
+    ) {
+      return;
+    }
   } else if (
     !('serviceName' in release) ||
     key.serviceName !== release.serviceName ||
     ('serviceVersion' in key && key.serviceVersion !== release.serviceVersion)
-  )
-    {return;}
+  ) {
+    return;
+  }
   return key;
 });
 

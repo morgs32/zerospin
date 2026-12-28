@@ -1175,9 +1175,19 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Look up the accepted declaration for fresh use of one exact owner release. */
-  async getExecutableOwnerSpec(input: IOwnerRelease, aggregateId?: string): Promise<IRpcEnvelope<ISystemSpec | null, IZerospinErrorJson>> {
+  async getExecutableOwnerSpec(
+    input: IOwnerRelease,
+    aggregateId?: string,
+  ): Promise<IRpcEnvelope<ISystemSpec | null, IZerospinErrorJson>> {
     return runWorkerPromise(
       decodeOwnerRelease(input).pipe(
+        Effect.filterOrFail(
+          release =>
+            aggregateId === undefined ||
+            ('aggregateName' in release &&
+              Schema.is(Schema.NonEmptyString)(aggregateId)),
+          () => makeZerospinError('owner-release-invalid'),
+        ),
         Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(release =>
           getExecutableOwnerSpec({
