@@ -259,9 +259,10 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
     store: IHarnessStore;
     command: ISystemHarnessCommand;
     principal: IHarnessPrincipal;
+    system: ISystem;
   },
 ) {
-  const { store, command, principal } = props;
+  const { store, command, principal, system } = props;
   const evaluated = yield* Effect.gen(function* (): Effect.fn.Return<
     Effect.Success<
       ReturnType<typeof evaluateAggregate | typeof evaluateService>
@@ -294,6 +295,7 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
     store.kind === 'aggregate'
       ? yield* capturePublications({
           db: tx,
+          system,
           release: store.release,
           aggregateId: store.aggregateId,
         })
