@@ -108,17 +108,9 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
       commitWithRecovery: alarms.commitWithRecovery,
       isCurrent: () => {
         const current = connection.state;
-        if (
-          !attached(connection) ||
-          !current ||
-          current.phase !== state.phase ||
-          current.binding !== state.binding ||
-          current.claims !== state.claims ||
-          !('nodeId' in current) ||
-          current.nodeId !== state.nodeId
-        ) {
-          return false;
-        }
+        // Every replacement invalidates a pending grant, including an unsubscribe
+        // followed by a new subscription at exactly the previous position.
+        if (!attached(connection) || current !== state) return false;
         if (!locks.read(connection.id, current)) {
           invalid(connection);
           return false;
@@ -130,12 +122,7 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
           close(connection, 4001, 'session-access-expired');
           return false;
         }
-        return (
-          state.phase !== 'live' ||
-          (current.phase === 'live' &&
-            current.deliveredThrough === state.deliveredThrough &&
-            current.historyDeliveredThrough === state.historyDeliveredThrough)
-        );
+        return true;
       },
     };
   }
@@ -219,11 +206,7 @@ export function makeActorSocket<K, C, P>(options: ISocketOptions<K, C, P>) {
           return;
         }
         locks.prune(new Set(Array.from(getConnections(), s => s.id)));
-        const state = yield* locks.install(
-          socket.id,
-          admitted.admission,
-          admitted.lock,
-        );
+        const state = yield* locks.install({ id: socket.id, ...admitted });
         socket.setState(state);
         function report(
           status: Effect.Success<ReturnType<typeof options.status>>,

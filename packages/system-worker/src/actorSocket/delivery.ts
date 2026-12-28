@@ -32,11 +32,15 @@ function browserCommands<K, C>(
   });
 }
 
-const selectedPage = Effect.fn('ActorChain.selectedPage')(function* <K, C>(
-  props: ISession<K, C>,
-  afterIndex: number,
-  head: { ownerIndex: number; dispositionChainHash: string },
-) {
+const selectedPage = Effect.fn('ActorChain.selectedPage')(function* <K, C>({
+  props,
+  afterIndex,
+  head,
+}: {
+  props: ISession<K, C>;
+  afterIndex: number;
+  head: { ownerIndex: number; dispositionChainHash: string };
+}) {
   const { history, sourceKey, toRow } = props;
   const throughIndex = head.ownerIndex;
   const rows = (yield* history.readExposedCommands({
@@ -154,7 +158,7 @@ export const replay = Effect.fn('ActorChain.replay')(function* <K, C>(
 
   let afterIndex = resume.ownerIndex;
   while (afterIndex < head.ownerIndex) {
-    const commands = yield* selectedPage(props, afterIndex, head);
+    const commands = yield* selectedPage({ props, afterIndex, head });
     for (const command of commands) {
       if (command.pushIndex === undefined) continue;
       if (command.pushIndex !== outcomeIndex + 1) {
@@ -197,11 +201,15 @@ export const replay = Effect.fn('ActorChain.replay')(function* <K, C>(
   );
 });
 
-const privatePage = Effect.fn('ActorChain.privatePage')(function* <K, C>(
-  props: IDelivery<K, C>,
-  after: number,
-  through: number,
-) {
+const privatePage = Effect.fn('ActorChain.privatePage')(function* <K, C>({
+  props,
+  after,
+  through,
+}: {
+  props: IDelivery<K, C>;
+  after: number;
+  through: number;
+}) {
   const { history } = props;
   const count = Math.min(through - after, limit);
   let { commands } = yield* history.readPage({
@@ -246,11 +254,15 @@ export const flush = Effect.fn('ActorChain.flush')(function* <K, C>(
   }
   const commands =
     deliveredThrough < head.ownerIndex
-      ? yield* selectedPage(props, deliveredThrough, head)
+      ? yield* selectedPage({ props, afterIndex: deliveredThrough, head })
       : [];
   const originals =
     historyDeliveredThrough !== null && historyDeliveredThrough < tip
-      ? yield* privatePage(props, historyDeliveredThrough, tip)
+      ? yield* privatePage({
+          props,
+          after: historyDeliveredThrough,
+          through: tip,
+        })
       : [];
   if ((!commands.length && !originals.length) || !isCurrent()) return;
   yield* authorize();

@@ -149,7 +149,7 @@ export function aggregateSocket(
       Effect.gen(function* () {
         yield* requireActiveActor(sourceKey);
         const result = yield* encodeRpcOutcome(
-          admitPush(sourceKey, state, lock, command),
+          admitPush({ key: sourceKey, state, lock, command }),
         );
         const { pushIndex } = command;
         if (result._tag === 'Success') {
@@ -172,12 +172,17 @@ export function aggregateSocket(
   };
 }
 
-const admitPush = Effect.fn('AggregateActorChain.admitPush')(function* (
-  key: IAggregateActorVersionKey,
-  state: ILive,
-  lock: ILock,
-  command: IPush,
-) {
+const admitPush = Effect.fn('AggregateActorChain.admitPush')(function* ({
+  key,
+  state,
+  lock,
+  command,
+}: {
+  key: IAggregateActorVersionKey;
+  state: ILive;
+  lock: ILock;
+  command: IPush;
+}) {
   const { claims } = state;
   if (
     !Schema.is(AggregateActorFactsSchema)(claims) ||

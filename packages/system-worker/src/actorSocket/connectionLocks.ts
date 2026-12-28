@@ -29,11 +29,15 @@ export function connectionLocks(db: IDb) {
   function remove(id: string) {
     db.delete(table).where(eq(table.connectionId, id)).run();
   }
-  const install = Effect.fn('ActorChain.installLock')(function* (
-    id: string,
-    admission: IAdmission,
-    lock: ILock,
-  ) {
+  const install = Effect.fn('ActorChain.installLock')(function* ({
+    id,
+    admission,
+    lock,
+  }: {
+    id: string;
+    admission: IAdmission;
+    lock: ILock;
+  }) {
     const { ownerVersion, actorVersion } = admission;
     const row = yield* codec.encodeRow({
       connectionId: id,

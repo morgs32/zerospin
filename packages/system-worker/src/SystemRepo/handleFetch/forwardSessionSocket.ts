@@ -1,8 +1,7 @@
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import { aggregateActorChainNameUtils } from '../../AggregateActorChain/aggregateActorChainName.js';
-import { serviceActorChainNameUtils } from '../../ServiceActorChain/serviceActorChainName.js';
+import { getAggregateActorChain } from '../../AggregateActorChain/getAggregateActorChain.js';
+import { getServiceActorChain } from '../../ServiceActorChain/getServiceActorChain.js';
 import type { ISessionAdmission } from '../sessionWebSocketTickets/SessionAdmissionSchema.js';
 
 /** Headers carry bytes; escape UTF-16 code units so every verified claim survives the upgrade. */
@@ -45,23 +44,23 @@ export const forwardSessionSocket = Effect.fn(
   const identity = admission.claims.identity;
   const chain =
     admission.kind === 'serviceActor'
-      ? env.SERVICE_ACTOR_CHAIN.getByName(
-          yield* serviceActorChainNameUtils.makeName({
+      ? yield* getServiceActorChain({
+          key: {
             systemId,
             serviceName: admission.serviceName,
             actorName: admission.serviceSessionLock.actorName,
             identity,
-          }),
-        )
-      : env.AGGREGATE_ACTOR_CHAIN.getByName(
-          yield* aggregateActorChainNameUtils.makeName({
+          },
+        })
+      : yield* getAggregateActorChain({
+          key: {
             systemId,
             aggregateName: admission.aggregateName,
             aggregateId: admission.aggregateId,
             actorName: admission.aggregateSessionLock.origin.actorName,
             identity,
-          }),
-        );
+          },
+        });
 
   // 3 — Even an upgrade failure requires a fresh ticket for the next attempt.
   return yield* Effect.promise(() => chain.fetch(request)).pipe(

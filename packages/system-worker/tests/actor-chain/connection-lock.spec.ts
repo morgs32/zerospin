@@ -21,7 +21,7 @@ it.effect(
         issuedNodeId: null,
       };
       const lock = { modelNames: ['note'], contractVersions: { write: 1 } };
-      const state = yield* locks.install('socket', admission, lock);
+      const state = yield* locks.install({ id: 'socket', admission, lock });
       const recovered = connectionLocks(db);
       expect(recovered.read('socket', structuredClone(state))).toEqual(lock);
       expect(

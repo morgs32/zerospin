@@ -165,8 +165,9 @@ cursor fails even when the second device has a new producer ID.
    the Chain sends that result with an empty delta. It then replays any
    later changes through the captured head in bounded pages.
 3. Each replay page requires current access. The Chain rechecks access
-   before going live even when replay was empty. It arms recovery, sends
-   `replay-complete` and marks the connection live in one synchronous turn.
+   before going live even when replay was empty. After the recovery alarm is armed, the Chain
+   rechecks the attachment, sends `replay-complete` and marks the connection
+   live in one synchronous turn.
    If the captured head was 42 and command 43 arrived during replay, the
    completion still names 42. The first live flush picks up 43.
 4. A live connection tracks `deliveredThrough` and, while a reader

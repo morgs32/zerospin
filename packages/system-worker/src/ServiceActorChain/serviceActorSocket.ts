@@ -146,7 +146,7 @@ export function serviceActorSocket(
       Effect.gen(function* () {
         yield* requireActiveActor(sourceKey);
         const result = yield* encodeRpcOutcome(
-          admitPush(sourceKey, state, lock, command),
+          admitPush({ sourceKey, state, lock, command }),
         );
         const { pushIndex } = command;
         if (result._tag === 'Success') {
@@ -169,12 +169,17 @@ export function serviceActorSocket(
   });
 }
 
-const admitPush = Effect.fn('ServiceActorChain.admitPush')(function* (
-  sourceKey: IServiceActorVersionKey,
-  state: ILive,
-  lock: ILock,
-  command: typeof ServiceNodePushSchema.Type,
-) {
+const admitPush = Effect.fn('ServiceActorChain.admitPush')(function* ({
+  sourceKey,
+  state,
+  lock,
+  command,
+}: {
+  sourceKey: IServiceActorVersionKey;
+  state: ILive;
+  lock: ILock;
+  command: typeof ServiceNodePushSchema.Type;
+}) {
   if (
     command.kind !== 'actor' ||
     command.nodeId !== state.nodeId ||
