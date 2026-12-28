@@ -1,0 +1,19 @@
+import { defineServiceContract, makeContract } from '@zerospin/sdk';
+import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
+
+import { teamInvitation } from './directoryImports.ts';
+
+export const readInvitation = makeContract({
+  definition: defineServiceContract('readInvitation'),
+  version: 1,
+  payload: {},
+  result: Schema.String,
+  models: { teamInvitation: { model: teamInvitation, fields: ['status'] } },
+  operations: {},
+  program: Effect.fn('readInvitation')(function* (props) {
+    const { db } = props;
+    const offer = yield* db.findFirst(teamInvitation, {});
+    return offer?.status ?? 'absent';
+  }),
+});
