@@ -159,14 +159,16 @@ cursor fails even when the second device has a new producer ID.
    A failed downstream upgrade requires a fresh ticket. The Chain retains
    the exact model names and contract versions validated by the release
    for this Session. The connection lock binds them to both versions.
+   A first browser ticket can precede Node registration. The Chain checks
+   any Node ID bound to the ticket and requires the registered Node on resume.
 2. On resume the Chain verifies the Node, checkpoint hash and private
    `outcomeIndex`. It captures one exposed head. If the Node has applied
    resource changes through 42 but missed its own earlier push result,
    the Chain sends that result with an empty delta. It then replays any
    later changes through the captured head in bounded pages.
 3. Each replay page requires current access. The Chain rechecks access
-   before going live even when replay was empty. After the recovery alarm is armed, the Chain
-   rechecks the attachment, sends `replay-complete` and marks the connection
+   before going live even when replay was empty. Once the recovery alarm
+   is armed, the Chain rechecks the attachment, sends `replay-complete` and marks the connection
    live in one synchronous turn.
    If the captured head was 42 and command 43 arrived during replay, the
    completion still names 42. The first live flush picks up 43.

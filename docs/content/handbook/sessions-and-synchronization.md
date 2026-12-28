@@ -80,6 +80,28 @@ evidence while it retains the original. Offline readers can use local submission
 and the most recently cached head page. Removing offline access retires that
 cache. Standalone Sessions read the local document for the attached identity.
 The Standalone executor commits the original outcome with the selected final.
+Open Standalone readers refresh when the local command journal changes.
+
+### Follow new executions
+
+Opening Command History reads a bounded page, newest first. The SharedWorker
+sends `subscribeHistory` on the existing Session socket after the newest
+`actorCommandIndex` on that page, or zero for an empty history. If the read
+fails, the reader retries the bounded page. An execution between the read and
+subscription arrives in the catch-up stream.
+
+Tabs sharing a Node share one subscription. If a second tab finishes an older
+read at 41 while the first is at 43, the SharedWorker asks for rows after 41.
+Each reader skips positions it already has. The SharedWorker commits each
+contiguous row to the current cache generation before notifying the tab.
+A gap, interrupted cache write or reconnect resumes from applied progress.
+Loading older rows uses the oldest visible position as an exclusive cursor.
+A private final can arrive before the Node resolves its push. The reader keeps
+the Session pair and local staging result through either arrival order.
+
+Closing the last reader sends `unsubscribeHistory`. Selected changes and
+the Node’s push results continue on the same socket. Reopening reads a fresh
+page. A healthy reader needs no polling or additional WebSocket.
 
 ## Follow a connected command across tabs
 

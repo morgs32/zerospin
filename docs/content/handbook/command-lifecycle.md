@@ -94,6 +94,13 @@ the local copies. `AggregateSessionApi.getCommandHistory` and
 access. A backward page starts strictly before the supplied Actor position.
 The public rows omit raw claims, Node push coordinates and delivery state.
 
+Private history and [selected changes](/handbook/selected-views) can arrive
+in either order. Suppose Alice’s fourth command succeeds on v2 and fails
+when v1 evaluates it. Both readers see the original success at private
+position 4. The v1 selection receives an empty delta. If Bob submitted a
+command just before Alice’s fourth, her private position is still 4 while
+the owner position is 5.
+
 ## Follow a result or a recorded command
 
 `outcome` contains `result` and `finalizedAt`. The caller selects the success or failure branch using `outcome.result._tag`. To wait for a specific position, `awaitEvaluatedCommand` asks the Chain to `executeCommandsThrough` that position, catches up the requested release and reads its evaluation. Ordinary replay page reads never drive pending originals. [Foreground System execution](/handbook/external-work#foreground-execution-and-alarm-recovery) can also wait for external continuations.
