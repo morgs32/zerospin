@@ -10,8 +10,8 @@ import { pick } from 'es-toolkit';
 
 import type { IAggregateActorVersionKey } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
 import {
-  ProjectionValues,
   bindProjection,
+  ProjectionValues,
   validateActorIdentity,
 } from '../projection/actorProjection.js';
 
