@@ -46,6 +46,7 @@ export class AggregateActorCommandChain extends makeMigratableDORepo(
 ) {
   readonly #history = actorCommandChain({
     db: this.db,
+    commitWithRecovery: this.repoAlarms.commitWithRecovery,
     activate: this.activate,
     key: this.key,
     keySchema: aggregateActorCommandChainName.keyCodec,

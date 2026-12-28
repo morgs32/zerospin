@@ -17,9 +17,9 @@ import {
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import {
-  serviceActorCommandChainName,
-  type IServiceActorCommandKey,
-} from '../ServiceActorCommandChain/serviceActorCommandChainName.js';
+  serviceActorChainName,
+  type IServiceActorKey,
+} from '../ServiceActorChain/serviceActorChainName.js';
 import {
   frameworkWorkerRuntime,
   readExecutingSystemSpec,
@@ -51,14 +51,14 @@ export class ServiceActorCommandArchive extends makeMigratableDORepo(
       activate: this.activate,
       key,
       firstActorCommandIndex,
-      keySchema: serviceActorCommandChainName.keyCodec,
+      keySchema: serviceActorChainName.keyCodec,
       commandSchema: ServiceHistoryCommandSchema,
     });
   })();
 
   async append(
     input: IHistoryRow<IServiceHistoryCommand> & {
-      sourceKey: IServiceActorCommandKey;
+      sourceKey: IServiceActorKey;
     },
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(

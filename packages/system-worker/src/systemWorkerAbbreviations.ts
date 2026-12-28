@@ -11,6 +11,8 @@ export const systemWorkerAbbreviations = {
   serviceActorVersionArchive: 'sava',
   serviceVersionArchive: 'sva',
   serviceActorVersionRepo: 'savr',
+  aggregateActorChain: 'aac',
+  serviceActorChain: 'sac',
   aggregateActorCommandChain: 'aacc',
   aggregateActorCommandArchive: 'aaca',
   serviceActorCommandChain: 'sacc',

@@ -3,13 +3,13 @@ import { VersionFromStringSchema } from '@zerospin/core/declaration/VersionSchem
 import * as Schema from 'effect/Schema';
 
 import { makeRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
-import { serviceActorCommandChainName } from '../ServiceActorCommandChain/serviceActorCommandChainName.js';
+import { serviceActorChainName } from '../ServiceActorChain/serviceActorChainName.js';
 import { systemWorkerAbbreviations } from '../systemWorkerAbbreviations.js';
 
 export const serviceActorCommandArchiveName = {
   abbreviation: systemWorkerAbbreviations.serviceActorCommandArchive,
   keyCodec: Schema.Struct({
-    ...serviceActorCommandChainName.keyCodec.fields,
+    ...serviceActorChainName.keyCodec.fields,
     firstActorCommandIndex: VersionFromStringSchema,
   }),
   namePattern: RoutePattern.parse(

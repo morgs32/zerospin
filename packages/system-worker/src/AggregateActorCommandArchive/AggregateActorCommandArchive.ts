@@ -11,9 +11,9 @@ import { actorCommandArchive } from '../actorCommandHistory/actorCommandArchive.
 import { actorCommandHistoryDbConfig } from '../actorCommandHistory/actorCommandHistoryDbConfig.js';
 import { type IHistoryRow } from '../actorCommandHistory/actorCommandStorage.js';
 import {
-  aggregateActorCommandChainName,
-  type IAggregateActorCommandKey,
-} from '../AggregateActorCommandChain/aggregateActorCommandChainName.js';
+  aggregateActorChainName,
+  type IAggregateActorKey,
+} from '../AggregateActorChain/aggregateActorChainName.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import {
@@ -51,14 +51,14 @@ export class AggregateActorCommandArchive extends makeMigratableDORepo(
       activate: this.activate,
       key,
       firstActorCommandIndex,
-      keySchema: aggregateActorCommandChainName.keyCodec,
+      keySchema: aggregateActorChainName.keyCodec,
       commandSchema: AggregateHistoryCommandSchema,
     });
   })();
 
   async append(
     input: IHistoryRow<IAggregateHistoryCommand> & {
-      sourceKey: IAggregateActorCommandKey;
+      sourceKey: IAggregateActorKey;
     },
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(

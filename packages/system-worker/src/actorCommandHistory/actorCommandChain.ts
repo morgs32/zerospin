@@ -14,6 +14,8 @@ import type * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 import { isEqual } from 'es-toolkit';
 
+import type { IRepoAlarms } from '../makeDORepo/makeRepoAlarms.js';
+
 import {
   archiveSize,
   commands,
@@ -44,6 +46,7 @@ export function actorCommandChain<
   COMMAND extends IHistoryCommand,
 >(props: {
   db: IDb;
+  commitWithRecovery: IRepoAlarms<never>['commitWithRecovery'];
   activate: () => Promise<void>;
   key: KEY;
   keySchema: Schema.Schema<KEY>;
@@ -177,7 +180,7 @@ export function actorCommandChain<
         tx.insert(commands)
           .values(encodeRow({ actorCommandIndex: tip + 1, command }))
           .run();
-      })(db);
+      })(db).pipe(props.commitWithRecovery);
     },
     effect => effect.pipe(appendGate.withPermits(1)),
   );
@@ -223,5 +226,5 @@ export function actorCommandChain<
     };
   });
 
-  return { append, readPage };
+  return { append, readPage, readTip: () => readTip(db) ?? 0 };
 }

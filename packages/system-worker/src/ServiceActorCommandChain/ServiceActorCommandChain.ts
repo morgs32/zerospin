@@ -46,6 +46,7 @@ export class ServiceActorCommandChain extends makeMigratableDORepo(
 ) {
   readonly #history = actorCommandChain({
     db: this.db,
+    commitWithRecovery: this.repoAlarms.commitWithRecovery,
     activate: this.activate,
     key: this.key,
     keySchema: serviceActorCommandChainName.keyCodec,
