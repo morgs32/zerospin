@@ -437,7 +437,7 @@ it('holds a Service session snapshot through its history reply and refuses anoth
     name =>
       new Proxy(lookup(name), {
         get(stub, method) {
-          if (method === 'getCheckpoint')
+          if (method === 'getCheckpoint') {
             return async (
               request: Parameters<typeof chain.getCheckpoint>[0],
             ) => {
@@ -446,6 +446,7 @@ it('holds a Service session snapshot through its history reply and refuses anoth
               await historyReply.promise;
               return reply;
             };
+          }
           return Reflect.get(stub, method);
         },
       }),
@@ -2024,8 +2025,9 @@ it('keeps separate Service projections for employees in the same organization', 
     args: [{ serviceVersion: 1 }],
     traceContext: null,
   });
-  if (bobTicket.result._tag === 'Failure')
+  if (bobTicket.result._tag === 'Failure') {
     expect.fail(JSON.stringify(bobTicket.result));
+  }
   const borrowedSocket = await openEmployeeSocket(
     bobTicket.result.success.ticket,
   );

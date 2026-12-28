@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { makeActorSocket } from '../actorSocket/makeActorSocket.js';
-import type { ISocketOptions, ILive, ILock } from '../actorSocket/types.js';
+import type { ILive, ILock, ISocketOptions } from '../actorSocket/types.js';
 import { getServiceActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
 import { matchesProjection } from '../projection/actorProjection.js';
 import {
