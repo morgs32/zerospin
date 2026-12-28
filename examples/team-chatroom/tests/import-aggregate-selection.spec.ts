@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from '@effect/vitest';
 import { modelOperationDefinitions } from '@zerospin/core/contracts/modelOperationDefinitions';
 import { makeServiceSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
-import { selectionCommandName } from '@zerospin/core/models/importAggregateSelection';
+import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
@@ -31,7 +31,7 @@ describe('Team invitation selection imports', () => {
     models: {},
     imports: { invitation },
   } as const;
-  const command = selectionCommandName('invitation');
+  const command = selectionCommandName('invitations');
   const refresh = sdk.makeContract({
     definition: sdk.defineServiceContract('refresh'),
     version: 1,

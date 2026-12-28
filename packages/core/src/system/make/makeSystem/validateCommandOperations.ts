@@ -3,7 +3,7 @@ import { mapValues } from 'es-toolkit';
 import type { IAnyAggregateRelease } from '../../../aggregate/types.ts';
 import { isOrdinaryContract } from '../../../contracts/make/constructContractRelease.ts';
 import { getReleaseCommandOperations } from '../../../contracts/operationSchema.ts';
-import { selectionImportForCommand } from '../../../models/importAggregateSelection.ts';
+import { isSelectionCommand } from '../../../models/selectionInput.ts';
 import type { IAnyServiceRelease } from '../../../service/types.ts';
 import type { ISystem } from '../../types.ts';
 
@@ -25,7 +25,7 @@ export function validateCommandOperations(system: ISystem): void {
       )[owner.name]?.releases[destination.version];
       if (
         registered &&
-        selectionImportForCommand(registered.models, contract.commandName)
+        isSelectionCommand(registered.models, contract.commandName)
       ) {
         throw new Error('Command operations cannot invoke a selection import');
       }

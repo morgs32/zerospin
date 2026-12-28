@@ -3,11 +3,11 @@ import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
+import { aggregateSelectionAddress } from '../models/importAggregateSelection.ts';
 import {
-  aggregateSelectionAddress,
   selectionCommandName,
-  selectionPayload,
-} from '../models/importAggregateSelection.ts';
+  selectionCommandPayload,
+} from '../models/selectionInput.ts';
 import type { IModelSpec } from '../models/types.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 
@@ -54,7 +54,7 @@ export function matchesPublishedModel(
   );
 }
 
-/** A Service's only writer for each imported model is its generated System grant. */
+/** Only the generated System grant can write the models in one namespace. */
 export function checkSelectionImports(
   release: IServiceSpec | IAggregateSpec,
   actors: readonly IActorSpec[],
@@ -70,12 +70,9 @@ export function checkSelectionImports(
     if (!pin || !Object.hasOwn(release.models, name)) {
       return 'Unknown selection import';
     }
-    if ('serviceName' in pin) continue;
-    const version = release.models[name];
-    const command = selectionCommandName(name);
+    const command = selectionCommandName(pin.namespace);
     const contract = contracts[command]?.[1];
     if (
-      version === undefined ||
       system?.contracts[command] !== 1 ||
       release.contracts[command] !== 1 ||
       system.guards.includes(command) ||
@@ -87,19 +84,25 @@ export function checkSelectionImports(
             Object.hasOwn(actor.deprecated.contracts, command)),
       ) ||
       !contract ||
-      !isEqual(contract.payloadShape, encodeShape(selectionPayload)) ||
+      !isEqual(contract.payloadShape, encodeShape(selectionCommandPayload)) ||
       !isEqual(
-        contract.operations.map(operation => operation.operationName).sort(),
+        contract.operations
+          .filter(
+            operation =>
+              'model' in operation && operation.model.modelName === name,
+          )
+          .map(operation => operation.operationName)
+          .sort(),
         ['create', 'delete', 'update'],
       ) ||
       contract.operations.some(
         operation =>
           !('model' in operation) ||
-          operation.model.modelName !== name ||
-          operation.model.version !== version,
+          imports[operation.model.modelName]?.namespace !== pin.namespace ||
+          operation.model.version !== release.models[operation.model.modelName],
       )
     ) {
-      return `Service import ${name} requires its generated System grant`;
+      return `Selection import ${name} requires its generated System grant`;
     }
   }
   for (const command of Object.keys(release.contracts)) {
@@ -110,8 +113,8 @@ export function checkSelectionImports(
       if (
         'model' in operation &&
         Object.hasOwn(imports, operation.model.modelName) &&
-        ('serviceName' in imports[operation.model.modelName]! ||
-          selectionCommandName(operation.model.modelName) !== command)
+        selectionCommandName(imports[operation.model.modelName]!.namespace) !==
+          command
       ) {
         return 'Imported selections are read-only';
       }

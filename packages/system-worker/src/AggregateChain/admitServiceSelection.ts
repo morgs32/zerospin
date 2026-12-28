@@ -1,6 +1,6 @@
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import { selectionCommandName } from '@zerospin/core/models/importAggregateSelection';
+import { selectionCommandName } from '@zerospin/core/models/selectionInput';
 import {
   getServiceSelectionSubscriptions,
   requireDeclaredSelection,
@@ -61,10 +61,15 @@ const admitServiceSelectionTx = makeTx(
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
   const { aggregateName, aggregateVersion, aggregateId } = binding;
-  const actorVersion =
-    registered.aggregates[aggregateName]?.releases[aggregateVersion]?.actors
-      .system;
-  if (actorVersion === undefined) {
+  const consumer = registered.aggregates[aggregateName];
+  const release = consumer?.releases[aggregateVersion];
+  const actorVersion = release?.actors.system;
+  const commandName = selectionCommandName(binding.namespace);
+  if (
+    actorVersion === undefined ||
+    release?.contracts[commandName] !== 1 ||
+    consumer?.actorVersions.system?.[actorVersion]?.contracts[commandName] !== 1
+  ) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   const payload = yield* encodeSelectionPayload(binding, input);
@@ -83,7 +88,7 @@ const admitServiceSelectionTx = makeTx(
     actorName: 'system',
     actorVersion,
     sourceIndex: input.sourceIndex,
-    commandName: selectionCommandName(binding.namespace),
+    commandName,
     contractVersion: 1,
     payload,
   });

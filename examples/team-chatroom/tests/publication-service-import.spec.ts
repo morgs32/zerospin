@@ -1,7 +1,10 @@
 import { describe, expect, it } from '@effect/vitest';
 import { makeAggregateSpec } from '@zerospin/core/declaration/makeReleaseSpecs';
+import { getReleaseDependencies } from '@zerospin/core/system/getReleaseDependencies';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
+
+import { profileSpec } from './selectionFixtures.ts';
 
 const users = sdk.defineService({ name: 'users' });
 const team = sdk.defineAggregate({ name: 'team' });
@@ -21,6 +24,23 @@ const publication = {
 };
 
 describe('Service selection imports', () => {
+  it('pins the Aggregate grant as a dependency of the publishing Service', () => {
+    expect(
+      getReleaseDependencies(profileSpec, {
+        serviceName: 'users',
+        serviceVersion: 1,
+      }),
+    ).toEqual([
+      {
+        caller: 'memberProfiles.members',
+        binding: 'command',
+        release: { aggregateName: 'organization', aggregateVersion: 1 },
+        contractName: 'importSelection_members',
+        contractVersion: 1,
+      },
+    ]);
+  });
+
   it('keeps the bound Service selection read-only through Aggregate upgrades', () => {
     const profile = sdk.importServiceSelection(publication);
     const first = server.makeAggregate({
@@ -30,6 +50,12 @@ describe('Service selection imports', () => {
       actors: {},
     });
     const next = server.upgradeAggregate({ branchFrom: first, version: 2 });
+    expect(makeAggregateSpec(first).contracts).toEqual({
+      importSelection_members: 1,
+    });
+    expect(makeAggregateSpec(next).contracts).toEqual({
+      importSelection_members: 1,
+    });
     expect(next.models.profile).toBe(profile);
     expect(profile.attributes).toEqual({ username: sdk.primitives.text() });
     expect(() => profile.operations).toThrow(
@@ -51,6 +77,8 @@ describe('Service selection imports', () => {
     });
     expect(makeAggregateSpec(rebuilt).imports).toBeUndefined();
     expect(rebuilt.models).toEqual({});
+    expect(rebuilt.contracts).toEqual({});
+    expect(rebuilt.actors).toEqual({});
   });
 
   it('refuses a caller-selected Aggregate ID and a republished import', () => {

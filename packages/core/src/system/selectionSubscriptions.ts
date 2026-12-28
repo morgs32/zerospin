@@ -64,6 +64,31 @@ export function getAggregateSelectionConsumers(
   return consumers;
 }
 
+export function getServiceSelectionConsumers(
+  spec: ISystemSpec,
+  source: Pick<ISelectionBinding, 'serviceName' | 'serviceVersion'>,
+) {
+  const consumers: ISelectionRoute[] = [];
+  for (const { releases } of Object.values(spec.aggregates)) {
+    for (const release of Object.values(releases)) {
+      for (const declaration of freshImports(releases, release)) {
+        if (
+          'serviceName' in declaration &&
+          declaration.serviceName === source.serviceName &&
+          declaration.serviceVersion === source.serviceVersion
+        ) {
+          consumers.push({
+            ...declaration,
+            aggregateName: release.name,
+            aggregateVersion: release.version,
+          });
+        }
+      }
+    }
+  }
+  return consumers;
+}
+
 export function getAggregateSelectionSubscriptions(
   spec: ISystemSpec,
   key: IAggregateKey,
