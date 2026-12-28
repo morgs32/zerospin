@@ -1,7 +1,5 @@
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import type { IServiceSocketServerMessage } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
-import { makeConfig } from '@zerospin/core/system/make/makeConfig';
-import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { makeDrizzleSchemaFromTable } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -12,18 +10,12 @@ import {
   runInDurableObject,
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
-import { ServiceActorVersionArchive } from '../../src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts';
-import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
-import { appendExposedCommands } from '../../src/ServiceActorVersionChain/appendExposedCommands.ts';
-import type { IServiceConnectionState } from '../../src/ServiceActorVersionChain/connectionState.ts';
-import { type ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
-import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
+import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceChainNameUtils } from '../../src/ServiceChain/serviceChainName.ts';
 import {
@@ -33,11 +25,6 @@ import {
 import type { IServiceExposedPublication } from '../../src/serviceProjection/serviceProjectionDbConfig.ts';
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
-import {
-  configureAuthoredWorker,
-  getAuthoredSystemSpecHash,
-  requireAuthoredWorkerConfig,
-} from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 
 import { system } from './system.ts';
@@ -48,9 +35,9 @@ const key = {
   serviceVersion: 1,
   actorName: 'capabilityViewer',
   actorVersion: 1,
-  projection: { userId: 'rsv_selected' },
+  identity: { userId: 'rsv_selected' },
 };
-const claims = { identity: key.projection, claims: { role: 'reader' } };
+const claims = { identity: key.identity, claims: { role: 'reader' } };
 const actor = system.services.reservations.releases[1].actors.capabilityViewer;
 const lock = makeServiceSessionLock({
   identity: actor.authentication.identity,
@@ -65,29 +52,11 @@ const lock = makeServiceSessionLock({
   models: { reservation },
   modelNames: ['reservation'],
 });
-const headers = {
-  Upgrade: 'websocket',
-  'x-zerospin-service-name': key.serviceName,
-  'x-zerospin-service-version': '1',
-  'x-zerospin-session-name': 'viewer',
-  'x-zerospin-service-session-lock': JSON.stringify(lock),
-  'x-zerospin-claims': JSON.stringify(claims),
-  'x-zerospin-producer': JSON.stringify('node_prefix'),
-};
 const resources = makeDrizzleSchemaFromTable(reservation.table);
 const sockets: WebSocket[] = [];
-let chain: ReturnType<typeof env.SERVICE_ACTOR_VERSION_CHAIN.getByName>;
+let chain: ReturnType<typeof env.SERVICE_ACTOR_CHAIN.getByName>;
 
 let repo: ReturnType<typeof env.SERVICE_ACTOR_VERSION_REPO.getByName>;
-const archiveFor = (firstServiceIndex: number) =>
-  env.SERVICE_ACTOR_VERSION_ARCHIVE.getByName(
-    Effect.runSync(
-      serviceActorVersionArchiveNameUtils.makeName({
-        ...key,
-        firstServiceIndex,
-      }),
-    ),
-  );
 const projection = () =>
   runInDurableObject(repo, ({ db, schema }) => ({
     head: db.select().from(schema.materializationHead).get()?.serviceIndex,
@@ -97,14 +66,6 @@ const projection = () =>
       .from(resources)
       .all()
       .map(row => row.expiresAt),
-  }));
-const backlog = () =>
-  runInDurableObject(chain, ({ db, schema }) => ({
-    head: db.select().from(schema.historyHead).get()?.serviceIndex,
-    cursor: db.select().from(schema.archiveFanoutSubscribers).get()
-      ?.acknowledgedServiceIndex,
-    publicCount: db.select().from(schema.exposedCommands).all().length,
-    privateCount: db.select().from(schema.commandResolutions).all().length,
   }));
 function observeSocket(socket: WebSocket | null) {
   if (!socket) throw new Error('Missing Actor socket');
@@ -136,8 +97,8 @@ const request = {
 const emptyDelta = { upserted: [], deleted: [] };
 beforeEach(async () => {
   await reset();
-  chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
+  chain = env.SERVICE_ACTOR_CHAIN.getByName(
+    Effect.runSync(serviceActorChainNameUtils.makeName(key)),
   );
   const systemRepo = env.SYSTEM_REPO.getByName('system');
   expect(
@@ -170,19 +131,25 @@ afterEach(async () => {
 });
 
 it('retains the imported first checkpoint across suffix publication, eviction and a repeated initialization', async () => {
-  const importedKey = { ...key, projection: { userId: 'rsv_imported' } };
-  const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(serviceActorVersionChainNameUtils.makeName(importedKey)),
+  const importedKey = { ...key, identity: { userId: 'rsv_imported' } };
+  const history = env.SERVICE_ACTOR_CHAIN.getByName(
+    Effect.runSync(serviceActorChainNameUtils.makeName(importedKey)),
   );
   const checkpoint = {
     caughtUpThrough: 246,
     dispositionChainHash: 'a'.repeat(64),
   };
-  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
-    'Success',
-  );
   expect(
-    await history.getBrowserCommands({ afterServiceIndex: 245, models: {} }),
+    (await history.initializeCheckpoint({ sourceKey: importedKey, checkpoint }))
+      .result._tag,
+  ).toBe('Success');
+  expect(
+    await history.readExposedCommands({
+      sourceKey: importedKey,
+      afterIndex: 245,
+      throughIndex: 246,
+      limit: 1,
+    }),
   ).toMatchObject({
     result: {
       _tag: 'Failure',
@@ -191,10 +158,15 @@ it('retains the imported first checkpoint across suffix publication, eviction an
   });
   for (const serviceIndex of [245, 246.5, 247]) {
     expect(
-      (await history.getCheckpoint({ serviceIndex })).result,
+      (
+        await history.getCheckpoint({
+          sourceKey: importedKey,
+          index: serviceIndex,
+        })
+      ).result,
     ).toMatchObject({
       _tag: 'Failure',
-      failure: { code: 'service-projection-checkpoint-invalid' },
+      failure: { code: 'projection-history-checkpoint-invalid' },
     });
   }
   expect(
@@ -214,23 +186,27 @@ it('retains the imported first checkpoint across suffix publication, eviction an
       })
     ).result._tag,
   ).toBe('Success');
-  await runInDurableObject(history, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
-  );
   await evictDurableObject(history);
-  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
-    'Success',
-  );
-  expect((await history.getCheckpoint({ serviceIndex: 246 })).result).toEqual({
+  expect(
+    (await history.initializeCheckpoint({ sourceKey: importedKey, checkpoint }))
+      .result._tag,
+  ).toBe('Success');
+  expect(
+    (await history.getCheckpoint({ sourceKey: importedKey, index: 246 }))
+      .result,
+  ).toEqual({
     _tag: 'Success',
     success: {
-      serviceIndex: 246,
+      ownerIndex: 246,
       dispositionChainHash: checkpoint.dispositionChainHash,
     },
   });
-  expect((await history.getCheckpoint({ serviceIndex: 247 })).result).toEqual({
+  expect(
+    (await history.getCheckpoint({ sourceKey: importedKey, index: 247 }))
+      .result,
+  ).toEqual({
     _tag: 'Success',
-    success: { serviceIndex: 247, dispositionChainHash: 'b'.repeat(64) },
+    success: { ownerIndex: 247, dispositionChainHash: 'b'.repeat(64) },
   });
   const conflict = {
     _tag: 'Failure',
@@ -241,15 +217,14 @@ it('retains the imported first checkpoint across suffix publication, eviction an
     { dispositionChainHash: 'c'.repeat(64) },
   ]) {
     expect(
-      (await history.initializeCheckpoint({ ...checkpoint, ...change })).result,
+      (
+        await history.initializeCheckpoint({
+          sourceKey: importedKey,
+          checkpoint: { ...checkpoint, ...change },
+        })
+      ).result,
     ).toMatchObject(conflict);
   }
-  await runInDurableObject(history, ({ db, schema }) =>
-    db.delete(schema.initialCheckpoint).run(),
-  );
-  expect((await history.initializeCheckpoint(checkpoint)).result).toMatchObject(
-    conflict,
-  );
 });
 
 const reservations = () =>
@@ -535,269 +510,26 @@ it.each([
   },
 );
 
-const first: IServiceExposedPublication = {
-  id: 'cmd_prefix_1',
-  serviceIndex: 1,
-  commandName: 'probeCapability',
-  dispositionChainHash: '1'.repeat(64),
-  delta: emptyDelta,
-  commandResolution: {
+it.each([
+  { throughIndex: -1 },
+  { throughIndex: 0.5 },
+  { nodeId: '' },
+  { sessionName: '' },
+])('refuses an invalid Node resolution request %j', async change => {
+  const reply = await chain.getResolvedThrough({
+    sourceKey: key,
     nodeId: owner.nodeId,
     sessionName: owner.sessionName,
-    claims: { identity: claims.identity },
-    pushIndex: 1,
-    failure: null,
-  },
-};
-it.each([
-  { systemId: 'sys_other' },
-  { serviceName: 'other' },
-  { serviceVersion: 2 },
-  { actorName: 'other' },
-  { actorVersion: 2 },
-  { projection: { userId: 'other' } },
-])(
-  'rejects publication from %j at the Chain and Archive before writing',
-  async change => {
-    const archive = archiveFor(1);
-    const input = { sourceKey: { ...key, ...change }, commands: [first] };
-    const denied = {
-      _tag: 'Failure',
-      failure: { code: 'projection-history-source-mismatch' },
-    };
-    const before = await backlog();
-    expect((await chain.appendExposedCommands(input)).result).toMatchObject(
-      denied,
-    );
-    expect(await backlog()).toEqual(before);
-    expect((await archive.appendExposedCommands(input)).result).toMatchObject(
-      denied,
-    );
-    expect(await archive.getExposedCommand({ serviceIndex: 1 })).toMatchObject({
-      result: { _tag: 'Success', success: null },
-    });
-  },
-);
-
-const invalidCursor = {
-  _tag: 'Failure',
-  failure: { code: 'node-recovery-checkpoint-invalid' },
-};
-it.each([
-  { afterOutcomeIndex: -1 },
-  { afterOutcomeIndex: 0.5 },
-  { throughServiceIndex: -1 },
-  { throughServiceIndex: 0.5 },
-  { afterOutcomeIndex: 1 },
-  { owner: { ...owner, nodeId: null }, afterOutcomeIndex: 1 },
-])('refuses an impossible recovery cursor %j', async change => {
-  const { result } = await chain.getResolvedThrough({
-    owner,
-    afterOutcomeIndex: 0,
-    throughServiceIndex: 0,
+    throughIndex: 0,
     ...change,
   });
-  expect(result).toMatchObject(invalidCursor);
-});
-
-it('proves the full private prefix with structural identity independently of public payload decoding', async () => {
-  const claims = {
-    identity: { userId: 'rsv_selected', department: 'sales' },
-  };
-  const reader = { ...owner, claims };
-  const failure = {
-    _tag: 'ZerospinError',
-    code: 'reservation-refused',
-    scope: 'contract',
-    message: 'Reservation refused',
-    status: null,
-    extra: {},
-  } as const;
-  const publications: IServiceExposedPublication[] = [1, 2, 3].map(
-    serviceIndex => ({
-      serviceIndex,
-      id: `cmd_prefix_${serviceIndex}`,
-      commandName: 'probeCapability',
-      dispositionChainHash: String(serviceIndex).repeat(64),
-      delta: emptyDelta,
-      commandResolution: {
-        sessionName: reader.sessionName,
-        claims: reader.claims,
-        pushIndex: serviceIndex === 3 ? 2 : 1,
-        nodeId: serviceIndex === 2 ? 'node_other' : reader.nodeId,
-        failure: serviceIndex !== 3 ? failure : null,
-      },
-    }),
-  );
-  expect(
-    (
-      await chain.appendExposedCommands({
-        sourceKey: key,
-        commands: publications,
-      })
-    ).result._tag,
-  ).toBe('Success');
-  await runInDurableObject(chain, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
-  );
-  const archive = archiveFor(1);
-  const request = {
-    owner: reader,
-    afterOutcomeIndex: 2,
-    throughServiceIndex: 3,
-  };
-  const resolved = { _tag: 'Success', success: 2 };
-  expect((await chain.getResolvedThrough(request)).result).toEqual(resolved);
-  expect(
-    (
-      await chain.getResolvedThrough({
-        ...request,
-        afterOutcomeIndex: 0,
-        throughServiceIndex: 2,
-      })
-    ).result,
-  ).toEqual({ _tag: 'Success', success: 1 });
-  const reordered = {
-    identity: { department: 'sales', userId: 'rsv_selected' },
-  };
-  expect(
-    (
-      await chain.getResolvedThrough({
-        ...request,
-        owner: { ...reader, claims: reordered },
-      })
-    ).result,
-  ).toEqual(resolved);
-  const summary = { owner: reader, throughServiceIndex: 3 };
-  expect((await archive.getResolutionSummary(summary)).result).toEqual({
-    _tag: 'Success',
-    success: {
-      count: 2,
-      distinctCount: 2,
-      minPushIndex: 1,
-      maxPushIndex: 2,
-      mismatches: 0,
-    },
-  });
-  const retainedArchive: Pick<ServiceActorVersionArchive, 'getPage'> = archive;
-  const page = {
-    afterIndex: 0,
-    maxIndex: 3,
-    nodeId: reader.nodeId,
-    afterPushIndex: 0,
-  };
-  expect((await retainedArchive.getPage(page)).result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      rows: [
-        { id: 'cmd_prefix_1', commandResolution: { failure } },
-        { id: 'cmd_prefix_3', commandResolution: { failure: null } },
-      ],
-    },
-  });
-  const history: Pick<ServiceActorVersionChain, 'getBrowserCommands'> = chain;
-  const { result } = await history.getBrowserCommands({
-    afterServiceIndex: 0,
-    models: {},
-  });
-  if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
-  expect(
-    result.success.commands.map(({ id, failure }) => ({ id, failure })),
-  ).toEqual(publications.map(({ id }) => ({ id, failure: null })));
-  for (const command of result.success.commands) {
-    expect(command).not.toHaveProperty('pushIndex');
-  }
-  const denied = {
+  expect(reply.result).toMatchObject({
     _tag: 'Failure',
-    failure: { code: 'node-recovery-caller-mismatch' },
-  };
-  for (const change of [{ actorName: 'other' }, { actorVersion: 2 }]) {
-    const owner = { ...reader, ...change };
-    expect(
-      (await chain.getResolvedThrough({ ...request, owner })).result,
-    ).toMatchObject(denied);
-    expect(
-      (await archive.getResolutionSummary({ ...summary, owner })).result,
-    ).toMatchObject(denied);
-  }
-  for (const change of [
-    { claims: { identity: { ...claims.identity, department: 'support' } } },
-    { sessionName: 'anotherSession' },
-  ]) {
-    expect(
-      (
-        await chain.getResolvedThrough({
-          ...request,
-          owner: { ...reader, ...change },
-        })
-      ).result,
-    ).toMatchObject(denied);
-  }
-  for (const cursor of [
-    { nodeId: reader.nodeId },
-    { afterPushIndex: 0 },
-    { maxIndex: 0, afterIndex: 1 },
-  ]) {
-    expect(
-      (await retainedArchive.getPage({ afterIndex: 0, ...cursor })).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'session-replay-cursor-invalid' },
-    });
-  }
-
-  expect(
-    (await retainedArchive.getPage({ afterIndex: 0, maxIndex: 3 })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: { rows: publications, lastIndex: 3 },
-  });
-  await runInDurableObject(archive, ({ db, schema }) => {
-    db.update(schema.commandResolutions)
-      .set({ claims: JSON.stringify({ ...claims, elevated: true }) })
-      .where(eq(schema.commandResolutions.serviceIndex, 1))
-      .run();
-  });
-  expect((await chain.getResolvedThrough(request)).result).toMatchObject(
-    denied,
-  );
-  await runInDurableObject(archive, ({ db, schema }) => {
-    db.update(schema.commandResolutions)
-      .set({ claims: JSON.stringify(claims) })
-      .where(eq(schema.commandResolutions.serviceIndex, 1))
-      .run();
-    db.update(schema.exposedCommands)
-      .set({ delta: '{"upserted":false,"deleted":[]}' })
-      .where(eq(schema.exposedCommands.serviceIndex, 1))
-      .run();
-  });
-  expect((await chain.getResolvedThrough(request)).result).toEqual(resolved);
-  expect((await retainedArchive.getPage(page)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'service-actor-version-archive-read-failed' },
-  });
-  const gap = {
-    ...publications[2]!,
-    serviceIndex: 4,
-    id: 'cmd_prefix_gap' as const,
-    dispositionChainHash: '4'.repeat(64),
-    commandResolution: { ...publications[2]!.commandResolution!, pushIndex: 4 },
-  };
-  expect(
-    (await chain.appendExposedCommands({ sourceKey: key, commands: [gap] }))
-      .result._tag,
-  ).toBe('Success');
-  expect(
-    (await chain.getResolvedThrough({ ...request, throughServiceIndex: 4 }))
-      .result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'node-outcome-gap' },
+    failure: { code: 'node-recovery-checkpoint-invalid' },
   });
 });
 
-// 1. Race a publication. 2. Replay the private backlog. 3. Refuse an impossible offset.
-it('replays a final tail and private backlog, and rejects an impossible private offset before sending payloads', async () => {
+it('replays archived pages and missing private results, and rejects an impossible private offset before sending payloads', async () => {
   const failure = {
     _tag: 'ZerospinError',
     code: 'private-command-denied',
@@ -809,7 +541,7 @@ it('replays a final tail and private backlog, and rejects an impossible private 
     { length: 66 },
     (_, offset) => ({
       serviceIndex: offset + 1,
-      id: `cmd_replay_${offset + 1}`,
+      id: `cmd_replay_${String(offset + 1).padStart(3, '0')}`,
       commandName: 'probeCapability',
       dispositionChainHash: (offset + 1).toString(16).padStart(64, '0'),
       delta: emptyDelta,
@@ -829,13 +561,45 @@ it('replays a final tail and private backlog, and rejects an impossible private 
   expect((await chain.appendExposedCommands(initial)).result._tag).toBe(
     'Success',
   );
-  await runInDurableObject(chain, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
+  const suffix = { sourceKey: key, commands: publications.slice(64, 65) };
+  expect((await chain.appendExposedCommands(suffix)).result._tag).toBe(
+    'Success',
   );
-  async function readySocket(id: string) {
-    const response = await chain.fetch(`https://actor/socket?_pk=${id}`, {
-      headers,
+  await evictDurableObject(chain);
+  expect((await chain.appendExposedCommands(initial)).result._tag).toBe(
+    'Success',
+  );
+  expect(
+    (
+      await chain.appendExposedCommands({
+        sourceKey: key,
+        commands: [{ ...publications[0]!, commandResolution: null }],
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'exposed-command-conflict' },
+  });
+  async function readySocket() {
+    const systemRepo = env.SYSTEM_REPO.getByName('system');
+    const { result } = await systemRepo.createSessionWebSocketTicket({
+      admission: {
+        kind: 'serviceActor',
+        projection: claims.identity,
+        serviceName: key.serviceName,
+        serviceVersion: 1,
+        nodeId: owner.nodeId,
+        claims,
+        serviceSessionLock: lock,
+      },
     });
+    if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
+    const response = await systemRepo.fetch(
+      new Request(
+        `https://system/ws-service-session-commands?ticket=${result.success}`,
+        { headers: { Upgrade: 'websocket' } },
+      ),
+    );
     const state = observeSocket(response.webSocket);
     await vi.waitUntil(() => state.frames.at(-1)?.type === 'ready');
     state.frames.length = 0;
@@ -848,32 +612,13 @@ it('replays a final tail and private backlog, and rejects an impossible private 
     outcomeIndex: 0,
     dispositionChainHash: genesisDispositionChainHash(),
   };
-  // 1. Publish one more command during the first replay frame.
-  const full = await readySocket('replay_0');
-  await runInDurableObject(chain, instance => {
-    const connection =
-      instance.getConnection<IServiceConnectionState>('replay_0');
-    if (connection === undefined) {
-      expect.fail('Expected a retained connection');
-    }
-    const send = connection.send;
-    vi.spyOn(connection, 'send').mockImplementationOnce(message => {
-      send.call(connection, message);
-      Effect.runSync(
-        appendExposedCommands(instance.db, {
-          key,
-          sourceKey: key,
-          commands: publications.slice(64, 65),
-        }),
-      );
-    });
-  });
-
+  // 1. Replay the archived prefix and the current suffix.
+  const full = await readySocket();
   full.socket.send(JSON.stringify(resume));
   await expect.poll(() => full.frames.at(-1)?.type).toBe('replay-complete');
 
   // 2. A current public cursor can still have private outcomes to receive.
-  const privateOnly = await readySocket('replay_1');
+  const privateOnly = await readySocket();
   privateOnly.socket.send(
     JSON.stringify({
       ...resume,
@@ -920,24 +665,12 @@ it('replays a final tail and private backlog, and rejects an impossible private 
   ).toHaveLength(2);
   expect(privateOnly.frames.at(-1)).toEqual(complete);
   // 3. Reject the third socket before sending either stream.
-  const invalid = await readySocket('replay_2');
+  const invalid = await readySocket();
   invalid.socket.send(JSON.stringify({ ...resume, outcomeIndex: 3 }));
   await expect.poll(invalid.closeCode).toBe(4003);
   expect(invalid.frames).toEqual([
-    { type: 'state-required', reason: 'server-failure' },
+    { type: 'state-required', reason: 'connection-state-invalid' },
   ]);
-  expect(
-    await runInDurableObject(chain, instance => ({
-      locks: instance.db.select().from(instance.schema.connectionLocks).all(),
-      phases: Array.from(
-        instance.getConnections<IServiceConnectionState>(),
-        connection => connection.state?.phase,
-      ),
-    })),
-  ).toMatchObject({
-    locks: [{ connectionId: 'replay_0' }, { connectionId: 'replay_1' }],
-    phases: ['live', 'live'],
-  });
   const next = { sourceKey: key, commands: publications.slice(65) };
   expect((await chain.appendExposedCommands(next)).result._tag).toBe('Success');
   for (const state of [full, privateOnly]) {
@@ -947,211 +680,6 @@ it('replays a final tail and private backlog, and rejects an impossible private 
   }
 });
 
-it('archives complete private publications through lost replies and rollover while bounding only unarchived backlog', async () => {
-  const archiveOwner = { ...owner, nodeId: 'node_archive' };
-  const publications: IServiceExposedPublication[] = Array.from(
-    { length: 66 },
-    (_, offset) => ({
-      serviceIndex: offset + 1,
-      id: `cmd_archive_${offset + 1}`,
-      commandName: 'probeCapability',
-      dispositionChainHash: (offset + 1).toString(16).padStart(64, '0'),
-      delta: emptyDelta,
-      commandResolution:
-        offset === 0 || offset >= 64
-          ? {
-              nodeId: archiveOwner.nodeId,
-              sessionName: archiveOwner.sessionName,
-              claims: { identity: archiveOwner.claims.identity },
-              pushIndex: offset === 0 ? 1 : offset - 62,
-              failure: null,
-            }
-          : null,
-    }),
-  );
-  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
-  let archiveAttempts = 0;
-  let archiveFault: 'offline' | 'lost reply' | null = 'offline';
-  let lostReplies = 0;
-  const appendArchive =
-    ServiceActorVersionArchive.prototype.appendExposedCommands;
-  vi.spyOn(
-    ServiceActorVersionArchive.prototype,
-    'appendExposedCommands',
-  ).mockImplementation(
-    async function (this: ServiceActorVersionArchive, props) {
-      archiveAttempts++;
-      if (archiveFault === 'offline') throw new Error('Archive unavailable');
-      const reply = await appendArchive.call(this, props);
-      if (archiveFault === 'lost reply' && reply.result._tag === 'Success') {
-        lostReplies += 1;
-        throw new Error(
-          'Lost Archive reply after durable public/private commit',
-        );
-      }
-      return reply;
-    },
-  );
-  const firstPage = { sourceKey: key, commands: publications.slice(0, 64) };
-  const tail = { sourceKey: key, commands: publications.slice(64) };
-  const retry = { sourceKey: key, commands: publications.slice(0, 1) };
-  expect((await chain.appendExposedCommands(firstPage)).result._tag).toBe(
-    'Success',
-  );
-  expect((await chain.appendExposedCommands(tail)).result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'service-actor-archive-backlog-full' },
-  });
-  expect((await chain.appendExposedCommands(retry)).result._tag).toBe(
-    'Success',
-  );
-  await evictDurableObject(chain);
-  expect(
-    (await chain.getCheckpoint({ serviceIndex: 64 })).result,
-  ).toMatchObject({ success: { serviceIndex: 64 } });
-  expect(archiveAttempts).toBe(0);
-  archiveFault = 'lost reply';
-  expect(await runDurableObjectAlarm(chain)).toBe(true);
-  await expect.poll(() => lostReplies).toBe(1);
-  expect(await backlog()).toEqual({
-    head: 64,
-    cursor: 0,
-    publicCount: 64,
-    privateCount: 1,
-  });
-  archiveFault = null;
-  await evictDurableObject(chain);
-  expect(await runDurableObjectAlarm(chain)).toBe(true);
-  await expect
-    .poll(backlog)
-    .toEqual({ head: 64, cursor: 64, publicCount: 0, privateCount: 0 });
-  const firstArchive = archiveFor(1);
-  expect(
-    await firstArchive.getExposedCommand({ serviceIndex: 1 }),
-  ).toMatchObject({ result: { _tag: 'Success', success: publications[0] } });
-  await runInDurableObject(firstArchive, instance => {
-    vi.spyOn(instance.db, 'transaction').mockImplementationOnce(() => {
-      throw new Error('Failed query: insert into exposedCommands', {
-        cause: new Error('database or disk is full: SQLITE_FULL'),
-      });
-    });
-  });
-  expect((await chain.appendExposedCommands(tail)).result._tag).toBe('Success');
-  expect(await runDurableObjectAlarm(chain)).toBe(true);
-  await expect
-    .poll(backlog)
-    .toEqual({ head: 66, cursor: 66, publicCount: 0, privateCount: 0 });
-  expect(
-    await runInDurableObject(chain, ({ db, schema }) =>
-      db.select().from(schema.archives).all(),
-    ),
-  ).toEqual([{ firstServiceIndex: 1 }, { firstServiceIndex: 65 }]);
-  for (const [afterOutcomeIndex, throughServiceIndex, success] of [
-    [0, 64, 1],
-    [3, 66, 3],
-  ] as const) {
-    expect(
-      (
-        await chain.getResolvedThrough({
-          owner: archiveOwner,
-          afterOutcomeIndex,
-          throughServiceIndex,
-        })
-      ).result,
-    ).toEqual({ _tag: 'Success', success });
-  }
-  const changed = {
-    ...archiveOwner,
-    claims: { ...claims, claims: { role: 'changed' } },
-  };
-  expect(
-    (
-      await chain.getResolvedThrough({
-        owner: changed,
-        afterOutcomeIndex: 0,
-        throughServiceIndex: 66,
-      })
-    ).result,
-  ).toEqual({ _tag: 'Success', success: 3 });
-  expect((await chain.getCheckpoint({ serviceIndex: 1 })).result).toEqual({
-    _tag: 'Success',
-    success: {
-      serviceIndex: 1,
-      dispositionChainHash: publications[0]!.dispositionChainHash,
-    },
-  });
-  expect(
-    await chain.getBrowserCommands({ afterServiceIndex: 64, models: {} }),
-  ).toMatchObject({
-    result: {
-      _tag: 'Success',
-      success: {
-        serviceIndex: 66,
-        commands: [{ serviceIndex: 65 }, { serviceIndex: 66 }],
-      },
-    },
-  });
-  expect((await chain.appendExposedCommands(retry)).result._tag).toBe(
-    'Success',
-  );
-  const missingPrivate = { ...publications[0]!, commandResolution: null };
-  const altered = { sourceKey: key, commands: [missingPrivate] };
-  expect((await chain.appendExposedCommands(altered)).result._tag).toBe(
-    'Success',
-  );
-  expect(
-    (await firstArchive.appendExposedCommands(altered)).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'exposed-command-conflict' },
-  });
-  const readArchive = vi
-    .spyOn(ServiceActorVersionArchive.prototype, 'getExposedCommand')
-    .mockRejectedValue(new Error('Old Archive unavailable'));
-  expect(
-    await chain.appendExposedCommands({
-      sourceKey: key,
-      commands: [
-        missingPrivate,
-        {
-          ...publications[65]!,
-          serviceIndex: 67,
-          id: 'cmd_archive_67',
-          commandResolution: null,
-        },
-      ],
-    }),
-  ).toMatchObject({ result: { _tag: 'Success' } });
-  expect(readArchive).not.toHaveBeenCalled();
-  expect(
-    (
-      await chain.appendExposedCommands({
-        ...retry,
-        sourceKey: { ...key, projection: { userId: 'another' } },
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'projection-history-source-mismatch' },
-  });
-  expect(
-    (
-      await chain.appendExposedCommands({
-        sourceKey: key,
-        commands: [{ ...publications[0]!, dispositionChainHash: 'invalid' }],
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'exposed-command-invalid' },
-  });
-  readArchive.mockRestore();
-  expect(
-    await firstArchive.getExposedCommand({ serviceIndex: 1 }),
-  ).toMatchObject({ result: { _tag: 'Success', success: publications[0] } });
-});
-
-// 1. Reject an oversized page. 2. Fill the outbox. 3. Recover before applying the suffix.
 it('bounds pending Actor publications before resource changes and drains them before cold catch-up', async () => {
   const source = env.SERVICE_VERSION_CHAIN.getByName(
     Effect.runSync(serviceVersionChainNameUtils.makeName(key)),
@@ -1251,84 +779,4 @@ it('bounds pending Actor publications before resource changes and drains them be
   await expect
     .poll(projection)
     .toEqual({ head: 66, pending: 0, resources: [66] });
-});
-
-it('keeps cold Actor history and archival recovery available after release removal while refusing sockets', async () => {
-  const archive = vi
-    .spyOn(ServiceActorVersionArchive.prototype, 'appendExposedCommands')
-    .mockRejectedValue(new Error('Archive temporarily unavailable'));
-  expect(
-    (await chain.appendExposedCommands({ sourceKey: key, commands: [first] }))
-      .result._tag,
-  ).toBe('Success');
-  const response = await chain.fetch(
-    'https://actor/socket?_pk=retired_hibernated',
-    { headers },
-  );
-  const { socket, frames, closeCode } = observeSocket(response.webSocket);
-  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-  const retiredSystem = makeSystem({
-    name: system.name,
-    aggregates: {},
-    services: {},
-  });
-  const systemRepo = env.SYSTEM_REPO.getByName('system');
-  const spec = makeSystemSpec({ system: retiredSystem });
-  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
-    'Success',
-  );
-  const original = requireAuthoredWorkerConfig();
-  const hash = getAuthoredSystemSpecHash(original.system);
-  configureAuthoredWorker(makeConfig({ system: retiredSystem }), spec.hash);
-  archive.mockRestore();
-  try {
-    await evictDurableObject(chain);
-    expect((await chain.getCheckpoint({ serviceIndex: 1 })).result).toEqual({
-      _tag: 'Success',
-      success: {
-        serviceIndex: 1,
-        dispositionChainHash: first.dispositionChainHash,
-      },
-    });
-    await runDurableObjectAlarm(chain);
-    await expect.poll(backlog).toMatchObject({ cursor: 1 });
-    expect(
-      await chain.getBrowserCommands({ afterServiceIndex: 0, models: {} }),
-    ).toMatchObject({
-      result: {
-        _tag: 'Success',
-        success: { commands: [{ id: first.id }] },
-      },
-    });
-    expect(
-      (
-        await chain.getResolvedThrough({
-          owner,
-          afterOutcomeIndex: 0,
-          throughServiceIndex: 1,
-        })
-      ).result,
-    ).toEqual({ _tag: 'Success', success: 1 });
-    socket.send(
-      JSON.stringify({
-        type: 'resume',
-        nodeId: owner.nodeId,
-        serviceIndex: 0,
-        outcomeIndex: 0,
-        dispositionChainHash: genesisDispositionChainHash(),
-      }),
-    );
-    await expect.poll(closeCode).toBe(4003);
-    expect(frames.filter(frame => frame.type === 'commands')).toEqual([]);
-    const refused = observeSocket(
-      (await chain.fetch('https://actor/socket?_pk=retired_new', { headers }))
-        .webSocket,
-    );
-    await expect.poll(refused.closeCode).toBe(4004);
-    expect(refused.frames.filter(frame => frame.type === 'commands')).toEqual(
-      [],
-    );
-  } finally {
-    configureAuthoredWorker(original, hash);
-  }
 });

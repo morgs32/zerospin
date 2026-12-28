@@ -10,8 +10,9 @@ import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
 import { makeActorSocket } from '../actorSocket/makeActorSocket.js';
-import type { ISocketOptions } from '../actorSocket/types.js';
+import type { ISocketOptions, ILive, ILock } from '../actorSocket/types.js';
 import { getServiceActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
+import { matchesProjection } from '../projection/actorProjection.js';
 import {
   toServiceActorRow,
   type IServiceActorVersionKey,
@@ -21,6 +22,7 @@ import { verifyServiceNode } from '../ServiceChain/verifyServiceNode.js';
 import type { IServiceExposedPublication } from '../serviceProjection/serviceProjectionDbConfig.js';
 import { requireServiceAccess } from '../ServiceVersionRepo/requireServiceAccess.js';
 import { sessionFailureCode } from '../sessionFailure.js';
+import { readExecutingSystemSpec } from '../workerConfiguration/workerConfiguration.js';
 
 import type { IServiceActorKey } from './serviceActorChainName.js';
 
@@ -31,6 +33,20 @@ type IServiceSocketOptions = ISocketOptions<
 >;
 const decode = Schema.decodeUnknownOption(
   Schema.fromJsonString(ServiceSocketClientMessageSchema),
+  { onExcessProperty: 'error' },
+);
+
+// A hibernating socket can outlive the release that authorized its lock.
+const requireActiveActor = Effect.fn('ServiceActorChain.requireActiveActor')(
+  function* (key: IServiceActorVersionKey) {
+    const service = readExecutingSystemSpec().services[key.serviceName];
+    if (
+      service?.releases[key.serviceVersion]?.actors[key.actorName] !==
+      key.actorVersion
+    ) {
+      return yield* makeZerospinError('session-access-revoked');
+    }
+  },
 );
 
 export function serviceActorSocket(
@@ -62,9 +78,11 @@ export function serviceActorSocket(
         lock.serviceName !== key.serviceName ||
         lock.serviceVersion !== serviceVersion ||
         lock.actorName !== key.actorName ||
-        !isEqual(key.identity, claims.identity)
-      )
+        !isEqual(key.identity, claims.identity) ||
+        !matchesProjection(ticket.projection, key.identity)
+      ) {
         return null;
+      }
       return {
         admission: {
           ownerVersion: serviceVersion,
@@ -88,23 +106,27 @@ export function serviceActorSocket(
       actorVersion,
     }),
     authorize: (sourceKey, { claims }) =>
-      requireServiceAccess({ ...sourceKey, claims }),
+      requireActiveActor(sourceKey).pipe(
+        Effect.andThen(() => requireServiceAccess({ ...sourceKey, claims })),
+      ),
     status: Effect.fn('ServiceActorChain.status')(function* (
       sourceKey: IServiceActorVersionKey,
     ) {
+      yield* requireActiveActor(sourceKey);
       const repo = yield* getServiceActorVersionRepo({ key: sourceKey });
       return yield* Effect.promise(() => repo.getInitializationStatus()).pipe(
         Effect.flatMap(readRpcEnvelope),
       );
     }),
     register: (sourceKey, state) =>
-      verifyServiceNode({ ...sourceKey, ...state }).pipe(
+      requireActiveActor(sourceKey).pipe(
+        Effect.andThen(() => verifyServiceNode({ ...sourceKey, ...state })),
         Effect.map(
           registered => registered || env.ZEROSPIN_LOCAL_DEVELOPMENT !== 'true',
         ),
       ),
     decode(message) {
-      const decoded = decode(message, { onExcessProperty: 'error' });
+      const decoded = decode(message);
       if (decoded._tag === 'None') return null;
       const frame = decoded.value;
       switch (frame.type) {
@@ -122,50 +144,60 @@ export function serviceActorSocket(
     },
     push: (sourceKey, state, lock, command) =>
       Effect.gen(function* () {
-        if (
-          command.kind !== 'actor' ||
-          command.nodeId !== state.nodeId ||
-          command.actorName !== key.actorName ||
-          command.actorVersion !== sourceKey.actorVersion ||
-          command.sessionName !== state.sessionName ||
-          !isEqual(command.claims.identity, key.identity) ||
-          command.serviceName !== key.serviceName ||
-          command.serviceVersion !== sourceKey.serviceVersion ||
-          !Object.hasOwn(lock.contractVersions, command.commandName) ||
-          lock.contractVersions[command.commandName] !== command.contractVersion
-        ) {
-          return yield* makeZerospinError(
-            'service-command-capability-mismatch',
-          );
-        }
-        const chain = yield* getServiceChain({ key });
-        const acknowledgements = yield* Effect.promise(() =>
-          chain.admitFromServiceNode({
-            commands: [{ ...command, claims: state.claims }],
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-        const [admission] = acknowledgements;
-        if (acknowledgements.length !== 1 || admission === undefined)
-          return yield* makeZerospinError('node-admission-reply-mismatch');
-        return admission;
-      }).pipe(
-        encodeRpcOutcome,
-        Effect.flatMap((result): Effect.Effect<unknown, unknown> => {
-          const { pushIndex } = command;
-          if (result._tag === 'Success')
-            return Effect.succeed({
-              type: 'serviceCommandAdmission',
-              pushIndex,
-              admission: result.success,
-            });
-          if (isActorSocketAccessReason(sessionFailureCode(result.failure)))
-            return Effect.fail(result.failure);
-          return Effect.succeed({
-            type: 'serviceCommandAdmissionFailed',
+        yield* requireActiveActor(sourceKey);
+        const result = yield* encodeRpcOutcome(
+          admitPush(sourceKey, state, lock, command),
+        );
+        const { pushIndex } = command;
+        if (result._tag === 'Success') {
+          return {
+            type: 'serviceCommandAdmission',
             pushIndex,
-            failure: result.failure,
-          });
-        }),
-      ),
+            admission: result.success,
+          };
+        }
+        const code = sessionFailureCode(result.failure);
+        if (isActorSocketAccessReason(code)) {
+          return yield* makeZerospinError(code);
+        }
+        return {
+          type: 'serviceCommandAdmissionFailed',
+          pushIndex,
+          failure: result.failure,
+        };
+      }),
   });
 }
+
+const admitPush = Effect.fn('ServiceActorChain.admitPush')(function* (
+  sourceKey: IServiceActorVersionKey,
+  state: ILive,
+  lock: ILock,
+  command: typeof ServiceNodePushSchema.Type,
+) {
+  if (
+    command.kind !== 'actor' ||
+    command.nodeId !== state.nodeId ||
+    command.actorName !== sourceKey.actorName ||
+    command.actorVersion !== sourceKey.actorVersion ||
+    command.sessionName !== state.sessionName ||
+    !isEqual(command.claims.identity, sourceKey.identity) ||
+    command.serviceName !== sourceKey.serviceName ||
+    command.serviceVersion !== sourceKey.serviceVersion ||
+    !Object.hasOwn(lock.contractVersions, command.commandName) ||
+    lock.contractVersions[command.commandName] !== command.contractVersion
+  ) {
+    return yield* makeZerospinError('service-command-capability-mismatch');
+  }
+  const chain = yield* getServiceChain({ key: sourceKey });
+  const acknowledgements = yield* Effect.promise(() =>
+    chain.admitFromServiceNode({
+      commands: [{ ...command, claims: state.claims }],
+    }),
+  ).pipe(Effect.flatMap(readRpcEnvelope));
+  const [admission] = acknowledgements;
+  if (acknowledgements.length !== 1 || admission === undefined) {
+    return yield* makeZerospinError('node-admission-reply-mismatch');
+  }
+  return admission;
+});

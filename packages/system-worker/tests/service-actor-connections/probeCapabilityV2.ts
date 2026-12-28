@@ -7,5 +7,6 @@ export const probeCapabilityV2 = upgradeContract({
   from: probeCapability,
   version: 2,
   up: () => Effect.succeed({}),
+  down: () => Effect.succeed({}),
   program: () => Effect.void,
 });

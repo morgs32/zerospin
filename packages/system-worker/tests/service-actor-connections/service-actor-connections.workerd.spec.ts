@@ -13,7 +13,7 @@ import { makeZerospinError } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
-import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
+import { primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -22,25 +22,16 @@ import {
   runInDurableObject,
 } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
-import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 
 import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
+import type { IServiceActorSessionAdmission } from '../../src/ownerOperations/validateNativeActorSession.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
 import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
-import { ServiceActorVersionArchive } from '../../src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts';
-import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
-import type { IServiceConnectionState } from '../../src/ServiceActorVersionChain/connectionState.ts';
-import { disposeConnection } from '../../src/ServiceActorVersionChain/disposeConnection.ts';
-import { installConnection } from '../../src/ServiceActorVersionChain/installConnection.ts';
-import { reconcileConnectionLocks } from '../../src/ServiceActorVersionChain/reconcileConnectionLocks.ts';
-import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
-import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
+import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
@@ -50,10 +41,7 @@ import * as workerConfiguration from '../../src/workerConfiguration/workerConfig
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 import { reservationNoteV1 } from '../service-queries/reservationNoteV1.ts';
 
-import type {
-  ActorConnectionTestSystemRepo,
-  HistoricalActorConnectionTestChain,
-} from './actorConnectionTestWorkers.ts';
+import type { ActorConnectionTestSystemRepo } from './actorConnectionTestWorkers.ts';
 import { reservationsV1 } from './reservationsV1.ts';
 import { reservationsV2 } from './reservationsV2.ts';
 import config, { system } from './system.ts';
@@ -63,7 +51,7 @@ declare global {
     interface Env {
       CONNECTIONS_SYSTEM: Fetcher;
       ACTOR_CONNECTION_TEST_SYSTEM_REPO: DurableObjectNamespace<ActorConnectionTestSystemRepo>;
-      HISTORICAL_ACTOR_CONNECTION_CHAIN: DurableObjectNamespace<HistoricalActorConnectionTestChain>;
+
       BUCKET: R2Bucket;
     }
   }
@@ -123,16 +111,19 @@ const snapshotRequest: { args: [{ nodeId: null }]; traceContext: null } = {
   traceContext: null,
 };
 const spec = makeSystemSpec({ system });
-const admissionLock = 'x-zerospin-service-session-lock';
-const admissionClaims = 'x-zerospin-claims';
-const headers = {
-  Upgrade: 'websocket',
-  'x-zerospin-service-name': key.serviceName,
-  'x-zerospin-service-version': '1',
-  'x-zerospin-session-name': 'viewer',
-  [admissionLock]: JSON.stringify(lock),
-  [admissionClaims]: JSON.stringify(claims),
-  'x-zerospin-producer': JSON.stringify('node_capability'),
+const admission = {
+  kind: 'serviceActor' as const,
+  projection: key.projection,
+  nodeId: null,
+  ...release,
+  claims,
+  serviceSessionLock: lock,
+};
+const sourceKey = {
+  systemId: key.systemId,
+  ...release,
+  ...actorIdentity,
+  identity: claims.identity,
 };
 type IJoinedSocket = {
   socket: WebSocket;
@@ -160,14 +151,21 @@ function observe({ webSocket: socket }: Response) {
   return state;
 }
 
-async function openSocket(id: string, overrides: Record<string, string> = {}) {
-  return observe(
-    await chain.fetch(`https://actor/socket?_pk=${id}`, {
-      headers: { ...headers, ...overrides },
-    }),
+async function issueUpgrade(
+  overrides: Partial<IServiceActorSessionAdmission> = {},
+) {
+  const { result } = await systemRepo.createSessionWebSocketTicket({
+    admission: { ...admission, nodeId: viewer.nodeId, ...overrides },
+  });
+  if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
+  return new Request(
+    `https://system/ws-service-session-commands?ticket=${result.success}`,
+    { headers: { Upgrade: 'websocket' } },
   );
 }
-const resources = makeDrizzleSchemaFromTable(reservation.table);
+async function openSocket(overrides?: Parameters<typeof issueUpgrade>[0]) {
+  return observe(await systemRepo.fetch(await issueUpgrade(overrides)));
+}
 
 async function readTickets() {
   const { result }: IRpcEnvelope<IRepoTableData> =
@@ -175,7 +173,7 @@ async function readTickets() {
   if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
   return result.success.rows;
 }
-let chain: ReturnType<typeof env.SERVICE_ACTOR_VERSION_CHAIN.getByName>;
+let chain: ReturnType<typeof env.SERVICE_ACTOR_CHAIN.getByName>;
 let source: ReturnType<typeof env.SERVICE_CHAIN.getByName>;
 let systemRepo: ReturnType<
   typeof env.ACTOR_CONNECTION_TEST_SYSTEM_REPO.getByName
@@ -188,19 +186,10 @@ const repoName = Effect.runSync(
   }),
 );
 
-function readLocks() {
-  return runInDurableObject(chain, ({ db, schema }) =>
-    db
-      .select()
-      .from(schema.connectionLocks)
-      .orderBy(schema.connectionLocks.connectionId)
-      .all(),
-  );
-}
 beforeEach(async () => {
   await reset();
-  chain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(serviceActorVersionChainNameUtils.makeName(key)),
+  chain = env.SERVICE_ACTOR_CHAIN.getByName(
+    Effect.runSync(serviceActorChainNameUtils.makeName(sourceKey)),
   );
   source = Effect.runSync(
     getServiceChain({
@@ -440,17 +429,27 @@ it('holds a Service session snapshot through its history reply and refuses anoth
   const durableObjectId =
     env.SERVICE_ACTOR_VERSION_REPO.idFromName(repoName).toString();
   const historyReply = Promise.withResolvers<void>();
-  const getResolvedThrough =
-    ServiceActorVersionChain.prototype.getResolvedThrough;
-  const history = vi
-    .spyOn(ServiceActorVersionChain.prototype, 'getResolvedThrough')
-    .mockImplementationOnce(
-      async function (this: ServiceActorVersionChain, request) {
-        const reply = await getResolvedThrough.call(this, request);
-        await historyReply.promise;
-        return reply;
-      },
-    );
+  const lookup = env.SERVICE_ACTOR_CHAIN.getByName.bind(
+    env.SERVICE_ACTOR_CHAIN,
+  );
+  const history = vi.fn();
+  vi.spyOn(env.SERVICE_ACTOR_CHAIN, 'getByName').mockImplementation(
+    name =>
+      new Proxy(lookup(name), {
+        get(stub, method) {
+          if (method === 'getCheckpoint')
+            return async (
+              request: Parameters<typeof chain.getCheckpoint>[0],
+            ) => {
+              const reply = await stub.getCheckpoint(request);
+              history();
+              await historyReply.promise;
+              return reply;
+            };
+          return Reflect.get(stub, method);
+        },
+      }),
+  );
   const snapshot = session.getSnapshot(snapshotRequest);
   try {
     await expect.poll(() => history.mock.calls.length).toBe(1);
@@ -495,9 +494,7 @@ it('delivers initializing before a pending status read and retries through a fre
       await interruptStatusRead.promise;
       throw new Error('Interrupted actor Repo status read');
     });
-  const state = observe(
-    await chain.fetch('https://actor/socket?_pk=waiting', { headers }),
-  );
+  const state = await openSocket();
   try {
     await expect.poll(() => state.frames).toEqual([{ type: 'initializing' }]);
     await expect.poll(() => interrupted.mock.calls.length).toBe(1);
@@ -506,41 +503,21 @@ it('delivers initializing before a pending status read and retries through a fre
   }
   await expect.poll(() => state.closeCode).toBe(1011);
   interrupted.mockRestore();
-  const next = observe(
-    await chain.fetch('https://actor/socket?_pk=reopened', { headers }),
-  );
+  const next = await openSocket();
   await expect
     .poll(() => next.frames)
     .toEqual([{ type: 'initializing' }, { type: 'ready' }]);
 });
 
-it.each([
-  {
-    reason: 'node-producer-not-registered',
-    nodeId: viewer.nodeId,
-    local: true,
-  },
-  { reason: 'node-identity-mismatch', nodeId: 'node_other', local: false },
-])(
-  'refuses resume for $reason before replay',
-  async ({ reason, nodeId, local }) => {
-    const previous = env.ZEROSPIN_LOCAL_DEVELOPMENT;
-    if (local) env.ZEROSPIN_LOCAL_DEVELOPMENT = 'true';
-    try {
-      const state = await openSocket('resume');
-      await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
-      state.socket.send(JSON.stringify({ ...resume, nodeId }));
-      await expect.poll(() => state.closeCode).toBe(4003);
-      expect(state.frames.slice(2)).toEqual([
-        { type: 'state-required', reason },
-      ]);
-      expect(await readLocks()).toEqual([]);
-    } finally {
-      if (previous === undefined) delete env.ZEROSPIN_LOCAL_DEVELOPMENT;
-      else env.ZEROSPIN_LOCAL_DEVELOPMENT = previous;
-    }
-  },
-);
+it('rejects a resume for a different Node than the spent ticket', async () => {
+  const state = await openSocket();
+  await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
+  state.socket.send(JSON.stringify({ ...resume, nodeId: 'node_other' }));
+  await expect.poll(() => state.closeCode).toBe(4003);
+  expect(state.frames.slice(2)).toEqual([
+    { type: 'state-required', reason: 'node-identity-mismatch' },
+  ]);
+});
 
 it.each([
   {
@@ -556,7 +533,7 @@ it.each([
 ])(
   'rejects a conflicting checkpoint at $serviceIndex before replay',
   async ({ retained, ...requested }) => {
-    const state = await openSocket('checkpoint');
+    const state = await openSocket();
     await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
     state.socket.send(JSON.stringify({ ...resume, ...requested }));
     await expect.poll(() => state.closeCode).toBe(4003);
@@ -569,15 +546,70 @@ it.each([
         current: genesis,
       },
     ]);
-    expect(await readLocks()).toEqual([]);
   },
 );
 
+it('acknowledges an exposed append and freezes the batch while the addressed release checks access', async () => {
+  const client = await openSocket();
+  await expect.poll(() => client.frames.at(-1)?.type).toBe('ready');
+  client.socket.send(JSON.stringify(resume));
+  await expect.poll(() => client.frames.at(-1)?.type).toBe('replay-complete');
+
+  const releaseCheck = Promise.withResolvers<void>();
+  const check = ServiceVersionRepo.prototype.checkSessionAccess;
+  const authorization = vi
+    .spyOn(ServiceVersionRepo.prototype, 'checkSessionAccess')
+    .mockImplementationOnce(async function (this: ServiceVersionRepo, request) {
+      await releaseCheck.promise;
+      return check.call(this, request);
+    });
+  const first = {
+    serviceIndex: 1,
+    id: 'cmd_append_1',
+    commandName: 'probeCapability',
+    dispositionChainHash: '1'.repeat(64),
+    delta: { upserted: [], deleted: [] },
+    commandResolution: null,
+  };
+  let acknowledged = false;
+  const reply = chain
+    .appendExposedCommands({ sourceKey, commands: [first] })
+    .then(({ result }) => {
+      acknowledged = result._tag === 'Success';
+    });
+  try {
+    await expect.poll(() => authorization.mock.calls.length).toBe(1);
+    await expect.poll(() => acknowledged).toBe(true);
+    const next = await chain.appendExposedCommands({
+      sourceKey,
+      commands: [
+        {
+          ...first,
+          serviceIndex: 2,
+          id: 'cmd_append_2',
+          dispositionChainHash: '2'.repeat(64),
+        },
+      ],
+    });
+    expect(next.result._tag).toBe('Success');
+    expect(authorization).toHaveBeenCalledTimes(1);
+    expect(delivered(client)).toEqual([]);
+  } finally {
+    releaseCheck.resolve();
+    await reply;
+  }
+  await expect
+    .poll(() => delivered(client).map(row => row.serviceIndex))
+    .toEqual([1, 2]);
+  expect(authorization).toHaveBeenCalledTimes(2);
+});
+
 it('keeps the same Service push retryable while application access is pending', async () => {
-  const live = await openSocket('pending_live');
+  const live = await openSocket();
   await expect.poll(() => live.frames.at(-1)?.type).toBe('ready');
   live.socket.send(JSON.stringify(resume));
   await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
+  const upgrade = await issueUpgrade();
   const pending = vi
     .spyOn(ServiceVersionRepo.prototype, 'checkSessionAccess')
     .mockResolvedValue(
@@ -599,20 +631,18 @@ it('keeps the same Service push retryable while application access is pending', 
     },
   });
   live.socket.send(push);
-  const joining = await openSocket('pending_join');
-  for (const socket of [joining, live]) {
-    await expect.poll(() => socket.closeCode).toBe(1011);
-    expect(socket.closeReason).toBe('session-access-unavailable');
-  }
+  expect((await systemRepo.fetch(upgrade)).status).toBe(503);
+  expect((await systemRepo.fetch(upgrade)).status).toBe(401);
+  await expect.poll(() => live.closeCode).toBe(1011);
+  expect(live.closeReason).toBe('session-access-unavailable');
   expect(live.frames.at(-1)?.type).toBe('replay-complete');
-  expect(joining.frames).toEqual([]);
-  expect(await readLocks()).toEqual([]);
+
   expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
     _tag: 'Success',
     success: null,
   });
   pending.mockRestore();
-  const retry = await openSocket('retry');
+  const retry = await openSocket();
   await expect.poll(() => retry.frames.at(-1)?.type).toBe('ready');
   retry.socket.send(JSON.stringify(resume));
   await expect.poll(() => retry.frames.at(-1)?.type).toBe('replay-complete');
@@ -636,13 +666,14 @@ it('withholds protected Service operations, fresh admissions and live frames aft
     sessionName: 'viewer',
     serviceSessionLock: lock,
   });
-  const live = await openSocket('revoked_live');
-  const waiting = await openSocket('revoked_resume');
+  const live = await openSocket();
+  const waiting = await openSocket();
   for (const socket of [live, waiting]) {
     await expect.poll(() => socket.frames.at(-1)?.type).toBe('ready');
   }
   live.socket.send(JSON.stringify(resume));
   await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
+  const upgrade = await issueUpgrade();
   const revoked = await source.executeDirectCommand({
     command: {
       ...release,
@@ -686,6 +717,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
       })
     ).result,
   ).toMatchObject(denied);
+  expect((await systemRepo.fetch(upgrade)).status).toBe(401);
   expect(await readTickets()).toEqual([]);
   expect((await session.getSnapshot(snapshotRequest)).result).toMatchObject(
     denied,
@@ -744,8 +776,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
     success: null,
   });
   waiting.socket.send(JSON.stringify(resume));
-  const joining = await openSocket('revoked_join');
-  for (const socket of [waiting, live, joining]) {
+  for (const socket of [waiting, live]) {
     await expect.poll(() => socket.closeCode).toBe(4003);
     expect(socket.closeReason).toBe('session-access-revoked');
     expect(delivered(socket)).toEqual([]);
@@ -753,9 +784,7 @@ it('withholds protected Service operations, fresh admissions and live frames aft
 });
 
 it('replays a Service command published between ready and resume before the first socket push', async () => {
-  const { socket, frames } = observe(
-    await chain.fetch('https://actor/socket', { headers }),
-  );
+  const { socket, frames } = await openSocket();
   await expect.poll(() => frames.at(-1)?.type).toBe('ready');
   const { result } = await runInDurableObject(repo, instance =>
     instance.getSnapshot({
@@ -791,8 +820,10 @@ it('replays a Service command published between ready and resume before the firs
   const concurrentId = admitted.result.success.id;
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect
-    .poll(async () => (await chain.getCheckpoint()).result)
-    .toMatchObject({ _tag: 'Success', success: { serviceIndex: 1 } });
+    .poll(
+      async () => (await chain.getCheckpoint({ sourceKey, index: 1 })).result,
+    )
+    .toMatchObject({ _tag: 'Success', success: { ownerIndex: 1 } });
   expect(frames.map(frame => frame.type)).toEqual(['initializing', 'ready']);
   socket.send(
     JSON.stringify({
@@ -911,7 +942,7 @@ it.each([
   'denies ticket issuance before forwarding on $code',
   async ({ request, code }) => {
     const api = serviceApi();
-    const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
+
     // Exercise the RPC decoder with the same untyped values a remote caller can send.
     const access = await Reflect.apply(api.admit, api, [
       { ...authenticatedActor, ...request },
@@ -922,7 +953,7 @@ it.each([
       traceContext: null,
     });
     expect(ticket.result).toMatchObject({ _tag: 'Failure', failure: { code } });
-    expect(fetch).not.toHaveBeenCalled();
+
     expect(await readTickets()).toEqual([]);
   },
 );
@@ -1041,7 +1072,7 @@ it('provisions a read-only Service Session through the exact System grant on fre
 
 it('authenticates a notes-only Service Session and restores its socket without the reservation model', async () => {
   const api = serviceApi();
-  const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
+
   const access = await api.admit({
     ...authenticatedActor,
     credentials: { token: 'reader' },
@@ -1078,6 +1109,7 @@ it('authenticates a notes-only Service Session and restores its socket without t
       headers: {
         Upgrade: 'websocket',
         'x-client-request': 'preserved',
+        'x-zerospin-admission': JSON.stringify(admission),
         'x-zerospin-service-name': 'forged',
         'x-zerospin-service-version': '2',
         'x-zerospin-session-name': 'forged',
@@ -1112,36 +1144,14 @@ it('authenticates a notes-only Service Session and restores its socket without t
       resources: [],
     },
   });
-  expect(fetch.mock.contexts[0]).toMatchObject({ key: authenticatedKey });
-  const forwarded = fetch.mock.calls[0]![0];
-  expect(forwarded.url).toBe('https://system/ws-service-session-commands');
-  const { [admissionLock]: encodedLock, ...forwardedHeaders } =
-    Object.fromEntries(forwarded.headers);
-  expect(JSON.parse(encodedLock!)).toEqual(authenticatedLock);
-  expect(forwardedHeaders).toEqual({
-    upgrade: 'websocket',
-    'x-client-request': 'preserved',
-    'x-zerospin-service-name': key.serviceName,
-    'x-zerospin-service-version': '1',
-    'x-zerospin-session-name': authenticatedLock.sessionName,
-    [admissionClaims]: JSON.stringify(authenticatedClaims),
-    'x-zerospin-producer': 'null',
-  });
-  const authenticatedChain = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
+  const authenticatedChain = env.SERVICE_ACTOR_CHAIN.getByName(
     Effect.runSync(
-      serviceActorVersionChainNameUtils.makeName(authenticatedKey),
+      serviceActorChainNameUtils.makeName({
+        ...authenticatedKey,
+        identity: authenticatedClaims.identity,
+      }),
     ),
   );
-  expect(
-    await runInDurableObject(authenticatedChain, instance =>
-      Array.from(
-        instance.getConnections<IServiceConnectionState>(),
-        connected => connected.state,
-      ),
-    ),
-  ).toEqual([
-    { ...authenticatedViewer, phase: 'awaiting-resume', issuedNodeId: null },
-  ]);
   await evictDurableObject(authenticatedChain, { webSockets: 'hibernate' });
   connection.socket.send(
     JSON.stringify({ ...resume, nodeId: 'node_authenticated' }),
@@ -1151,7 +1161,6 @@ it('authenticates a notes-only Service Session and restores its socket without t
     .toBe('replay-complete');
   expect(await readTickets()).toEqual([]);
   expect((await systemRepo.fetch(request)).status).toBe(401);
-  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('checks startup spec and development history when reopening or reusing a Service session', async () => {
@@ -1234,15 +1243,6 @@ it('checks startup spec and development history when reopening or reusing a Serv
 });
 
 const wsPath = '/ws-service-session-commands';
-const admission = {
-  kind: 'serviceActor' as const,
-  projection: key.projection,
-  nodeId: null,
-  ...release,
-  claims,
-  serviceSessionLock: lock,
-};
-
 it.each([
   { name: 'wrong path', path: '/not-a-socket', status: 404 },
   // A WebSocket upgrade reaches a Durable Object as GET.
@@ -1261,7 +1261,6 @@ it.each([
     query = '',
     status,
   }) => {
-    const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
     const issued = await systemRepo.createSessionWebSocketTicket({ admission });
     if (issued.result._tag !== 'Success') {
       expect.fail('Expected a session ticket');
@@ -1275,112 +1274,40 @@ it.each([
     );
     expect((await systemRepo.fetch(request)).status).toBe(status);
     expect(await readTickets()).toEqual(before);
-    expect(fetch).not.toHaveBeenCalled();
   },
 );
 
 it.each([
-  {
-    status: 409,
-    upgrade: async () => new Response('Upgrade unavailable', { status: 409 }),
-  },
-  {
-    status: 500,
-    upgrade: async () => {
-      throw new Error('Actor fetch unavailable');
-    },
-  },
-])(
-  'burns a ticket before downstream upgrade failure $status',
-  async ({ status, upgrade }) => {
-    const issued = await systemRepo.createSessionWebSocketTicket({ admission });
-    if (issued.result._tag !== 'Success') {
-      expect.fail('Expected a session ticket');
-    }
-    const ticket = issued.result.success;
-    const request = new Request(`https://system${wsPath}?ticket=${ticket}`, {
-      headers: { Upgrade: 'websocket' },
+  ['wrong service', { serviceName: 'other' }],
+  ['wrong release', { serviceVersion: 2 }],
+  ['wrong Actor', { serviceSessionLock: { ...lock, actorName: 'other' } }],
+  ['wrong Actor version', { serviceSessionLock: { ...lock, actorVersion: 2 } }],
+  [
+    'unselected dependency',
+    { serviceSessionLock: { ...lock, models: {} } },
+    'service-session-lock-unsupported',
+  ],
+  [
+    'wrong contract version',
+    { serviceSessionLock: { ...lock, contracts: secondLock.contracts } },
+    'service-session-lock-unsupported',
+  ],
+  [
+    'wrong identity',
+    { claims: { ...claims, identity: { userId: 'rsv_other' } } },
+  ],
+  ['invalid claims', { claims: { ...claims, claims: { role: 1 } } }],
+  ['empty producer', { nodeId: '' }],
+] as const)(
+  'refuses a ticket for %s',
+  async (_, change, code: string = 'session-websocket-admission-invalid') => {
+    const reply = await systemRepo.createSessionWebSocketTicket({
+      admission: { ...admission, ...change },
     });
-    const fetch = vi
-      .spyOn(ServiceActorVersionChain.prototype, 'fetch')
-      .mockImplementationOnce(upgrade);
-    expect((await systemRepo.fetch(request)).status).toBe(status);
+    expect(reply.result).toMatchObject({ _tag: 'Failure', failure: { code } });
     expect(await readTickets()).toEqual([]);
-    expect((await systemRepo.fetch(request)).status).toBe(401);
-    expect(fetch).toHaveBeenCalledTimes(1);
   },
 );
-
-it.each([
-  ['service name', 'x-zerospin-service-name', 'another-service'],
-  ['service version', 'x-zerospin-service-version', '2'],
-  ['session name', 'x-zerospin-session-name', 'another'],
-  [
-    'Actor name',
-    admissionLock,
-    JSON.stringify({ ...lock, actorName: 'authenticatedViewer' }),
-  ],
-  [
-    'Actor version',
-    admissionLock,
-    JSON.stringify({ ...lock, actorVersion: 2 }),
-  ],
-  ['excess lock field', admissionLock, JSON.stringify({ ...lock, extra: 1 })],
-  ['required model', admissionLock, JSON.stringify({ ...lock, models: {} })],
-  [
-    'contract version',
-    admissionLock,
-    JSON.stringify({ ...lock, contracts: secondLock.contracts }),
-  ],
-  [
-    'user ID',
-    admissionClaims,
-    JSON.stringify({ ...claims, identity: { userId: 'rsv_other' } }),
-  ],
-  [
-    'claim type',
-    admissionClaims,
-    JSON.stringify({ ...claims, claims: { role: 1 } }),
-  ],
-  ['excess claim', admissionClaims, JSON.stringify({ ...claims, extra: 1 })],
-  ['empty producer', 'x-zerospin-producer', '""'],
-])(
-  'rejects an invalid %s without installing a socket',
-  async (_, header, value) => {
-    const state = observe(
-      await chain.fetch('https://actor/socket?_pk=rejected', {
-        headers: { ...headers, [header]: value },
-      }),
-    );
-    await expect.poll(() => state.closeCode).toBe(4004);
-    expect(state.frames).toEqual([]);
-    expect(await readLocks()).toEqual([]);
-    expect(
-      await runInDurableObject(chain, instance =>
-        Array.from(instance.getConnections(), connection => connection.id),
-      ),
-    ).toEqual([]);
-  },
-);
-
-it('closes the socket when inserting the connection lock fails', async () => {
-  await runInDurableObject(chain, ({ db }) => {
-    db.run(
-      sql`CREATE TRIGGER reject_connection BEFORE INSERT ON connectionLocks BEGIN SELECT RAISE(ABORT, 'connection-installation-unavailable'); END`,
-    );
-  });
-  const state = observe(
-    await chain.fetch('https://actor/socket?_pk=rejected', { headers }),
-  );
-  await expect.poll(() => state.closeCode).toBe(1011);
-  expect(state.frames).toEqual([]);
-  expect(await readLocks()).toEqual([]);
-  expect(
-    await runInDurableObject(chain, instance =>
-      Array.from(instance.getConnections(), connection => connection.id),
-    ),
-  ).toEqual([]);
-});
 
 const secondContract = secondLock.contracts.probeCapability!;
 it.each([
@@ -1434,9 +1361,7 @@ it.each([
 ] as const)(
   'rejects a mismatched %s before notifying ServiceChain',
   async (_, change) => {
-    const { socket, frames } = observe(
-      await chain.fetch('https://actor/socket', { headers }),
-    );
+    const { socket, frames } = await openSocket();
     await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     socket.send(JSON.stringify(resume));
     await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
@@ -1469,41 +1394,20 @@ it.each([
 );
 
 it('retains exact release selections across hibernation and rejects historical command versions', async () => {
-  const secondChain = env.HISTORICAL_ACTOR_CONNECTION_CHAIN.getByName(
-    Effect.runSync(
-      serviceActorVersionChainNameUtils.makeName({
-        ...key,
-        serviceVersion: 2,
-        actorVersion: 2,
-      }),
-    ),
-  );
-  const full = await openSocket('full');
-  const empty = await openSocket('empty', {
-    [admissionLock]: JSON.stringify(emptyLock),
-    'x-zerospin-producer': 'null',
+  const full = await openSocket();
+  const empty = await openSocket({
+    serviceSessionLock: emptyLock,
+    nodeId: null,
   });
-  const secondHeaders = {
-    ...headers,
-    'x-zerospin-service-version': '2',
-    [admissionLock]: JSON.stringify(secondLock),
-  };
-  const second = observe(
-    await secondChain.fetch('https://actor/socket?_pk=second_release', {
-      headers: {
-        ...secondHeaders,
-        'x-zerospin-producer': '"node_capability_two"',
-      },
-    }),
-  );
-  const peer = observe(
-    await secondChain.fetch('https://actor/socket?_pk=second_peer', {
-      headers: {
-        ...secondHeaders,
-        'x-zerospin-producer': '"node_capability_peer"',
-      },
-    }),
-  );
+  const secondRelease = { serviceVersion: 2, serviceSessionLock: secondLock };
+  const second = await openSocket({
+    ...secondRelease,
+    nodeId: 'node_capability_two',
+  });
+  const peer = await openSocket({
+    ...secondRelease,
+    nodeId: 'node_capability_peer',
+  });
   const secondViewer = {
     ...viewer,
     serviceVersion: 2,
@@ -1528,26 +1432,7 @@ it('retains exact release selections across hibernation and rejects historical c
       .poll(() => connection.frames.at(-1)?.type)
       .toBe('replay-complete');
   }
-  expect(await readLocks()).toEqual([
-    { connectionId: 'empty', contractVersions: '{}', modelNames: '[]' },
-    {
-      connectionId: 'full',
-      contractVersions: '{"probeCapability":1}',
-      modelNames: '["reservation"]',
-    },
-  ]);
-  expect(await secondChain.readConnectionLocks()).toEqual(
-    ['second_peer', 'second_release'].map(connectionId => ({
-      connectionId,
-      contractVersions: '{"probeCapability":2}',
-      modelNames: '["reservation"]',
-    })),
-  );
-  await evictDurableObject(secondChain, { webSockets: 'hibernate' });
-  expect(await secondChain.readConnectionPhases()).toEqual([
-    { id: 'second_peer', phase: 'live' },
-    { id: 'second_release', phase: 'live' },
-  ]);
+  await evictDurableObject(chain, { webSockets: 'hibernate' });
   const command = {
     kind: 'actor',
     commandName: 'probeCapability',
@@ -1616,79 +1501,52 @@ it('retains exact release selections across hibernation and rejects historical c
       },
     });
   }
-  for (const [connectionId, connection, contractVersions, modelNames] of [
-    ['second_peer', peer, '{"probeCapability":99}', '["reservation"]'],
-    ['second_release', second, '{"probeCapability":2}', '[]'],
-  ] as const) {
-    await secondChain.replaceConnectionLock({
-      connectionId,
-      contractVersions,
-      modelNames,
-    });
-    connection.socket.send('{}');
-    await expect.poll(() => connection.closeCode).toBe(4003);
-    expect(connection.frames.at(-1)).toEqual({
-      type: 'state-required',
-      reason: 'connection-state-invalid',
-    });
-  }
-  expect(await secondChain.readConnectionLocks()).toEqual([]);
-});
-
-it.each([
-  ['duplicate models', { modelNames: '["reservation","reservation"]' }],
-  ['unavailable model', { modelNames: '["reservation","other"]' }],
-  ['unavailable contract', { contractVersions: '{"other":1}' }],
-  ['malformed selection', { modelNames: '{}' }],
-] as const)('blocks replay for %s in the retained lock', async (_, change) => {
-  const state = await openSocket('retained');
-  await expect.poll(() => state.frames.at(-1)?.type).toBe('ready');
-  await runInDurableObject(chain, ({ db, schema }) => {
-    const table = schema.connectionLocks;
-    db.update(table)
-      .set(change)
-      .where(eq(table.connectionId, 'retained'))
-      .run();
+  expect((await source.executeCommandsThrough(3)).result).toMatchObject({
+    _tag: 'Success',
   });
-  state.socket.send(JSON.stringify(resume));
-  await expect.poll(() => state.closeCode).toBe(4003);
-  expect(state.frames.slice(2)).toEqual([
-    { type: 'state-required', reason: 'connection-state-invalid' },
-  ]);
-  expect(await readLocks()).toEqual([]);
+  for (const client of [full, second]) {
+    client.socket.send(
+      JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+    );
+  }
+  for (const client of [full, second]) {
+    await expect
+      .poll(() =>
+        client.frames.flatMap(frame =>
+          frame.type === 'historyCommand'
+            ? [
+                [
+                  frame.command.actorCommandIndex,
+                  frame.command.serviceVersion,
+                  frame.command.contractVersion,
+                ],
+              ]
+            : [],
+        ),
+      )
+      .toEqual([
+        [1, 1, 1],
+        [2, 2, 2],
+        [3, 2, 2],
+      ]);
+  }
+  for (const [client, index] of [
+    [full, 1],
+    [second, 2],
+    [peer, 3],
+  ] as const) {
+    await expect
+      .poll(() =>
+        delivered(client)
+          .filter(command => command.pushIndex !== undefined)
+          .map(command => command.serviceIndex),
+      )
+      .toEqual([index]);
+  }
+  expect(peer.frames.filter(frame => frame.type === 'historyCommand')).toEqual(
+    [],
+  );
 });
-
-it.each([
-  ['serviceName', { serviceName: 'other' }],
-  ['serviceVersion', { serviceVersion: 2 }],
-  ['actorName', { actorName: 'other' }],
-  ['actorVersion', { actorVersion: 2 }],
-  ['nodeId', { nodeId: 'node_other' }],
-  ['claims', { claims: { ...claims, claims: { role: 1 } } }],
-] as const)(
-  'rechecks retained %s before processing a live frame',
-  async (_, change) => {
-    const full = await openSocket('full');
-    await expect.poll(() => full.frames.at(-1)?.type).toBe('ready');
-    full.socket.send(JSON.stringify(resume));
-    await expect.poll(() => full.frames.at(-1)?.type).toBe('replay-complete');
-    await runInDurableObject(chain, instance => {
-      const connection =
-        instance.getConnection<IServiceConnectionState>('full');
-      if (connection?.state?.phase !== 'live') {
-        expect.fail('Expected live connection');
-      }
-      connection.setState({ ...connection.state, ...change });
-    });
-    full.socket.send('{}');
-    await expect.poll(() => full.closeCode).toBe(4003);
-    expect(full.frames.at(-1)).toEqual({
-      type: 'state-required',
-      reason: 'connection-state-invalid',
-    });
-    expect(await readLocks()).toEqual([]);
-  },
-);
 
 function delivered({ frames }: IJoinedSocket) {
   return frames.flatMap(frame =>
@@ -1804,27 +1662,18 @@ it('retains original Service submissions after compaction across sparse owner po
     });
 });
 
-it('filters real Actor selections and private failures while isolating broadcast teardown from committed history', async () => {
-  const reader = await openSocket('reader');
-  const editor = await openSocket('editor', {
-    [admissionClaims]: JSON.stringify({
-      ...claims,
-      claims: { role: 'editor' },
-    }),
+it('filters real Service deltas by model lock and sends resolutions only to the pushing Session and Node', async () => {
+  const reader = await openSocket();
+  const editor = await openSocket({
+    claims: { ...claims, claims: { role: 'editor' } },
   });
-  const otherSession = await openSocket('other_session', {
-    'x-zerospin-session-name': 'another',
-    [admissionLock]: JSON.stringify({ ...lock, sessionName: 'another' }),
+  const otherSession = await openSocket({
+    serviceSessionLock: { ...lock, sessionName: 'another' },
   });
-  const otherNode = await openSocket('other_node', {
-    'x-zerospin-producer': '"node_other"',
-  });
+  const otherNode = await openSocket({ nodeId: 'node_other' });
   const peers = [otherSession, otherNode];
-  const empty = await openSocket('empty', {
-    [admissionLock]: JSON.stringify(emptyLock),
-  });
-  const invalid = await openSocket('invalid');
-  for (const client of [reader, editor, ...peers, empty, invalid]) {
+  const empty = await openSocket({ serviceSessionLock: emptyLock });
+  for (const client of [reader, editor, ...peers, empty]) {
     const { socket, frames } = client;
     await expect.poll(() => frames.at(-1)?.type).toBe('ready');
     socket.send(
@@ -1834,17 +1683,6 @@ it('filters real Actor selections and private failures while isolating broadcast
     );
     await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
   }
-  await runInDurableObject(chain, instance => {
-    const connection =
-      instance.getConnection<IServiceConnectionState>('invalid');
-    if (connection === undefined || connection.state === null) {
-      expect.fail('Expected a live connection');
-    }
-    connection.setState({
-      ...connection.state,
-      claims: { ...connection.state.claims, identity: { userId: 'two' } },
-    });
-  });
   const commands = [
     { commandName: 'createReservation', reservationId: 'rsv_selected' },
     { commandName: 'createReservation', reservationId: 'rsv_hidden' },
@@ -1924,11 +1762,6 @@ it('filters real Actor selections and private failures while isolating broadcast
       code: 'reservation-work-refused',
     });
   }
-  expect(
-    await runInDurableObject(repo, ({ db }) =>
-      db.select().from(resources).all(),
-    ),
-  ).toHaveLength(2);
   const snapshot = await runInDurableObject(repo, instance =>
     instance.getSnapshot({
       serviceSessionLock: lock,
@@ -1944,398 +1777,6 @@ it('filters real Actor selections and private failures while isolating broadcast
       resolvedThrough: 3,
       resources: [{ id: 'rsv_selected' }],
     },
-  });
-  await expect.poll(() => invalid.closeCode).toBe(4003);
-  expect(delivered(invalid)).toEqual([]);
-  await runInDurableObject(chain, instance => {
-    const connection = instance.getConnection('reader');
-    if (connection === undefined) expect.fail('Expected a live recipient');
-    vi.spyOn(connection, 'send').mockImplementationOnce(() => {
-      throw new Error('Socket send unavailable');
-    });
-    vi.spyOn(connection, 'close').mockImplementationOnce(() => {
-      throw new Error('Socket close unavailable');
-    });
-  });
-  expect(
-    (
-      await chain.appendExposedCommands({
-        sourceKey: key,
-        commands: [
-          {
-            serviceIndex: 5,
-            dispositionChainHash: '5'.repeat(64),
-            id: 'cmd_broadcast_cleanup',
-            commandName: 'probeCapability',
-            delta: { upserted: [], deleted: [] },
-            commandResolution: null,
-          },
-        ],
-      })
-    ).result._tag,
-  ).toBe('Success');
-  await expect
-    .poll(() => editor.frames.at(-1))
-    .toMatchObject({ type: 'commands', commands: [{ serviceIndex: 5 }] });
-  await runInDurableObject(chain, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
-  );
-  const browserHistory: Pick<ServiceActorVersionChain, 'getBrowserCommands'> =
-    chain;
-  const history = await browserHistory.getBrowserCommands({
-    afterServiceIndex: 0,
-    models: lock.models,
-  });
-  expect(history.result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      serviceIndex: 5,
-      commands: [1, 2, 3, 4, 5].map(serviceIndex => ({ serviceIndex })),
-    },
-  });
-  const privateProgress = await chain.getResolvedThrough({
-    owner: {
-      ...key,
-      ...viewer,
-      claims: { ...claims, claims: { role: 'editor' } },
-    },
-    afterOutcomeIndex: 0,
-    throughServiceIndex: 5,
-  });
-  expect(privateProgress.result).toMatchObject({ _tag: 'Success', success: 3 });
-  expect((await readLocks()).map(row => row.connectionId)).toEqual([
-    'editor',
-    'empty',
-    'other_node',
-    'other_session',
-  ]);
-  expect(
-    await runInDurableObject(chain, ({ db, schema }) => ({
-      public: db.select().from(schema.exposedCommands).all(),
-      private: db.select().from(schema.commandResolutions).all(),
-    })),
-  ).toEqual({ public: [], private: [] });
-});
-
-it('withholds archived replay when retained connection authority disappears during an Archive read', async () => {
-  expect(
-    (
-      await chain.appendExposedCommands({
-        sourceKey: key,
-        commands: [
-          {
-            serviceIndex: 1,
-            dispositionChainHash: '1'.repeat(64),
-            id: 'cmd_disposed_archive_replay',
-            commandName: 'probeCapability',
-            delta: { upserted: [], deleted: [] },
-            commandResolution: {
-              nodeId: 'node_capability',
-              pushIndex: 1,
-              sessionName: 'viewer',
-              claims: { identity: claims.identity },
-              failure: null,
-            },
-          },
-        ],
-      })
-    ).result._tag,
-  ).toBe('Success');
-  await runInDurableObject(chain, instance =>
-    Effect.runPromise(instance.archiveFanout.drain()),
-  );
-  const { socket, frames } = await openSocket('archive_disposal');
-  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-  const releaseRead = Promise.withResolvers<void>();
-  const summary = ServiceActorVersionArchive.prototype.getResolutionSummary;
-  const read = vi
-    .spyOn(ServiceActorVersionArchive.prototype, 'getResolutionSummary')
-    .mockImplementationOnce(
-      async function (this: ServiceActorVersionArchive, props) {
-        await releaseRead.promise;
-        return summary.call(this, props);
-      },
-    );
-  const synchronization = vi.spyOn(
-    ServiceActorVersionChain.prototype,
-    'onMessage',
-  );
-  let sent = 0;
-  await runInDurableObject(chain, instance => {
-    const connection = instance.getConnection('archive_disposal')!;
-    const send = connection.send.bind(connection);
-    vi.spyOn(connection, 'send').mockImplementation(message => {
-      sent++;
-      send(message);
-    });
-  });
-  socket.send(JSON.stringify(resume));
-  try {
-    await expect.poll(() => read.mock.calls.length).toBe(1);
-    await runInDurableObject(chain, instance => {
-      const connection = instance.getConnection('archive_disposal')!;
-      instance.db
-        .delete(instance.schema.connectionLocks)
-        .where(eq(instance.schema.connectionLocks.connectionId, connection.id))
-        .run();
-      expect(
-        instance.db.select().from(instance.schema.connectionLocks).all(),
-      ).toEqual([]);
-      expect(connection.state).not.toBeNull();
-      expect(connection.readyState).toBe(1);
-    });
-  } finally {
-    releaseRead.resolve();
-  }
-  expect(synchronization).toHaveBeenCalledOnce();
-  await synchronization.mock.results[0]!.value;
-  expect(sent).toBe(0);
-});
-
-it('preserves hibernating attachments, prunes absent admissions atomically, and disposes actual error and close paths', async () => {
-  const awaiting = await openSocket('awaiting', {
-    'x-zerospin-producer': '"node_awaiting"',
-  });
-  const live = await openSocket('live', {
-    'x-zerospin-producer': '"node_live"',
-  });
-  const replaying = await openSocket('replaying', {
-    'x-zerospin-producer': '"node_replaying"',
-  });
-  for (const { frames } of [awaiting, live, replaying]) {
-    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-  }
-  live.socket.send(JSON.stringify({ ...resume, nodeId: 'node_live' }));
-  await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
-  await runInDurableObject(chain, async instance => {
-    const { db, schema } = instance;
-    const replaying =
-      instance.getConnection<IServiceConnectionState>('replaying');
-    if (replaying === undefined || replaying.state === null) {
-      expect.fail('Expected a retained connection');
-    }
-    replaying.setState({
-      ...replaying.state,
-      phase: 'replaying',
-      nodeId: 'node_replaying',
-    });
-    db.insert(schema.connectionLocks)
-      .values(
-        ['orphan_one', 'orphan_two'].map(connectionId => ({
-          connectionId,
-          contractVersions: '{}',
-          modelNames: '[]',
-        })),
-      )
-      .run();
-    const retained = db.select().from(schema.connectionLocks).all();
-    const reconcile = reconcileConnectionLocks(
-      db,
-      instance.getConnections.bind(instance),
-    ).pipe(Effect.exit);
-    {
-      const iterator = instance.getConnections();
-      const prototype = Object.getPrototypeOf(iterator);
-      const next = prototype.next;
-      let enumerated = 0;
-      using _enumeration = vi
-        .spyOn(prototype, 'next')
-        .mockImplementation(function (this: Iterator<unknown>) {
-          if (++enumerated === 2) {
-            throw new Error('Socket enumeration interrupted');
-          }
-          return next.call(this);
-        });
-      expect(
-        Exit.isFailure(await config.managedRuntime.runPromise(reconcile)),
-      ).toBe(true);
-      expect(db.select().from(schema.connectionLocks).all()).toEqual(retained);
-    }
-    db.run(
-      sql`CREATE TRIGGER reject_pruning BEFORE DELETE ON connectionLocks WHEN OLD.connectionId = 'orphan_two' BEGIN SELECT RAISE(ABORT, 'connection-pruning-unavailable'); END`,
-    );
-    expect(
-      Exit.isFailure(await config.managedRuntime.runPromise(reconcile)),
-    ).toBe(true);
-    expect(db.select().from(schema.connectionLocks).all()).toEqual(retained);
-    db.run(sql`DROP TRIGGER reject_pruning`);
-  });
-  await evictDurableObject(chain, { webSockets: 'hibernate' });
-  await chain.awaitStartup();
-  expect((await readLocks()).map(row => row.connectionId)).toEqual([
-    'awaiting',
-    'live',
-    'replaying',
-  ]);
-  expect(
-    await runInDurableObject(chain, instance =>
-      Array.from(
-        instance.getConnections<IServiceConnectionState>(),
-        connection => [
-          connection.id,
-          connection.state?.phase,
-          connection.readyState,
-        ],
-      ).sort(([left], [right]) => String(left).localeCompare(String(right))),
-    ),
-  ).toEqual([
-    ['awaiting', 'awaiting-resume', 1],
-    ['live', 'live', 1],
-    ['replaying', 'replaying', 1],
-  ]);
-  awaiting.socket.send(JSON.stringify({ ...resume, nodeId: 'node_awaiting' }));
-  await expect.poll(() => awaiting.frames.at(-1)?.type).toBe('replay-complete');
-  await runInDurableObject(chain, async instance => {
-    const connection = instance.getConnection<IServiceConnectionState>('live');
-    if (connection === undefined) expect.fail('Expected a live connection');
-    await instance.onError(connection, new Error('Socket transport failed'));
-  });
-  await expect.poll(() => live.closeCode).toBe(1011);
-  replaying.socket.send('not json');
-  await expect.poll(() => replaying.closeCode).toBe(4003);
-  awaiting.socket.close();
-  await expect.poll(readLocks).toEqual([]);
-  expect(
-    await runInDurableObject(chain, ({ db, schema }) =>
-      db.select().from(schema.exposedCommands).all(),
-    ),
-  ).toEqual([]);
-});
-
-describe('on an admitted socket', () => {
-  beforeEach(async () => {
-    const { frames } = await openSocket('admitted');
-    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-  });
-  function admittedConnection(instance: ServiceActorVersionChain) {
-    const connection =
-      instance.getConnection<IServiceConnectionState>('admitted');
-    if (connection?.state?.phase !== 'awaiting-resume') {
-      throw new Error('Expected an admitted connection');
-    }
-    return {
-      db: instance.db,
-      table: instance.schema.connectionLocks,
-      connection,
-      admission: connection.state,
-    };
-  }
-
-  it('compensates interruption during lock encoding', async () => {
-    await runInDurableObject(chain, async instance => {
-      const { db, table, connection, admission } = admittedConnection(instance);
-      db.delete(table).where(eq(table.connectionId, connection.id)).run();
-      const interrupted = await config.managedRuntime.runPromise(
-        Effect.withFiber(current =>
-          installConnection({
-            db,
-            connection,
-            admission,
-            lock: {
-              ...lock,
-              get contracts() {
-                current.interruptUnsafe();
-                return lock.contracts;
-              },
-            },
-          }),
-        ).pipe(Effect.forkChild, Effect.flatMap(Fiber.await)),
-      );
-      expect(Exit.hasInterrupts(interrupted)).toBe(true);
-      expect(connection.state).toBeNull();
-      expect(db.select().from(table).all()).toEqual([]);
-    });
-  });
-
-  it('compensates failed attachment after inserting the lock', async () => {
-    await runInDurableObject(chain, async instance => {
-      const { db, table, connection, admission } = admittedConnection(instance);
-      db.delete(table).where(eq(table.connectionId, connection.id)).run();
-      let inserted = false;
-      using attachment = vi
-        .spyOn(connection, 'setState')
-        .mockImplementationOnce(() => {
-          inserted = db.select().from(table).all().length === 1;
-          throw new Error('Connection attachment unavailable');
-        });
-      const exit = await config.managedRuntime.runPromise(
-        installConnection({ db, connection, lock, admission }).pipe(
-          Effect.exit,
-        ),
-      );
-      expect(Exit.isFailure(exit)).toBe(true);
-      expect(attachment).toHaveBeenCalled();
-      expect(inserted).toBe(true);
-      expect(connection.state).toBeNull();
-      expect(db.select().from(table).all()).toEqual([]);
-    });
-  });
-
-  it('attempts every teardown action even when fencing, sending and closing fail', async () => {
-    await runInDurableObject(chain, instance => {
-      const { db, table, connection } = admittedConnection(instance);
-      {
-        using fence = vi
-          .spyOn(connection, 'setState')
-          .mockImplementationOnce(() => {
-            throw new Error('Fence unavailable');
-          });
-        using send = vi.spyOn(connection, 'send').mockImplementationOnce(() => {
-          throw new Error('Send unavailable');
-        });
-        using close = vi
-          .spyOn(connection, 'close')
-          .mockImplementationOnce(() => {
-            throw new Error('Close unavailable');
-          });
-        expect(() =>
-          disposeConnection({
-            db,
-            connection,
-            code: 4003,
-            message: { type: 'state-required', reason: 'server-failure' },
-          }),
-        ).toThrow('Close unavailable');
-        expect(fence).toHaveBeenCalledOnce();
-        expect(send).toHaveBeenCalledOnce();
-        expect(close).toHaveBeenCalledOnce();
-        expect(db.select().from(table).all()).toEqual([]);
-      }
-      disposeConnection({ db, connection, code: 4003 });
-      disposeConnection({ db, connection, code: 4003 });
-      expect(connection.state).toBeNull();
-      expect(db.select().from(table).all()).toEqual([]);
-    });
-  });
-
-  it('fences the socket before failed deletion and reclaims the lock on retry', async () => {
-    await runInDurableObject(chain, instance => {
-      const { db, table, connection } = admittedConnection(instance);
-      db.run(
-        sql`CREATE TRIGGER reject_disposal BEFORE DELETE ON connectionLocks BEGIN SELECT RAISE(ABORT, 'connection-disposal-unavailable'); END`,
-      );
-      try {
-        expect(() =>
-          disposeConnection({ db, connection, code: 4003 }),
-        ).toThrow();
-        expect(connection.state).toBeNull();
-        expect(db.select().from(table).all()).toHaveLength(1);
-      } finally {
-        db.run(sql`DROP TRIGGER reject_disposal`);
-      }
-      // A second disposal must reclaim the lock without sending on the closing socket.
-      using send = vi.spyOn(connection, 'send');
-      using close = vi.spyOn(connection, 'close');
-      disposeConnection({
-        db,
-        connection,
-        code: 4003,
-        message: { type: 'state-required', reason: 'server-failure' },
-      });
-      expect(send).not.toHaveBeenCalled();
-      expect(close).not.toHaveBeenCalled();
-      expect(db.select().from(table).all()).toEqual([]);
-    });
   });
 });
 
@@ -2432,7 +1873,6 @@ it('keeps separate Service projections for employees in the same organization', 
         ),
       ),
     );
-  const fetch = vi.spyOn(ServiceActorVersionChain.prototype, 'fetch');
   const readers = [];
   for (const employee of ['alice', 'bob', 'carol']) {
     const access = await api.admit({
@@ -2458,9 +1898,7 @@ it('keeps separate Service projections for employees in the same organization', 
       ...release,
       ...employeeSelection,
       systemId: key.systemId,
-      projection: { organization },
     };
-    expect(fetch.mock.contexts.at(-1)).toMatchObject({ key: address });
     const view = env.SERVICE_ACTOR_VERSION_REPO.getByName(
       Effect.runSync(
         serviceActorVersionRepoNameUtils.makeName({
@@ -2475,15 +1913,17 @@ it('keeps separate Service projections for employees in the same organization', 
       JSON.stringify({ ...resume, nodeId: 'node_' + employee }),
     );
     await expect.poll(() => socket.frames.at(-1)?.type).toBe('replay-complete');
+    socket.socket.send(
+      JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+    );
     readers.push({
       employee,
       session,
       socket,
       claims: result.success.claims,
-      address,
     });
   }
-  expect(new Set(fetch.mock.contexts).size).toBe(3);
+
   const [alice, bob] = readers;
   if (!alice || !bob) expect.fail('Missing employees');
   alice.socket.socket.send(
@@ -2539,6 +1979,18 @@ it('keeps separate Service projections for employees in the same organization', 
             : [],
         },
       });
+    if (own) {
+      await expect
+        .poll(() => socket.frames.some(f => f.type === 'historyCommand'))
+        .toBe(true);
+    }
+    expect(
+      socket.frames.filter(f => f.type === 'historyCommand'),
+    ).toMatchObject(
+      own
+        ? [{ command: { actorCommandIndex: 1, sessionId: 'sesn_alice' } }]
+        : [],
+    );
     const [first] = delivered(socket);
     expect(first?.pushIndex).toBe(own ? 1 : undefined);
     expect(first?.failure?.code ?? null).toBe(
@@ -2568,40 +2020,23 @@ it('keeps separate Service projections for employees in the same organization', 
     expect(delivered(replay)).toEqual(delivered(socket));
     replay.socket.close();
   }
-  // Delivery filters cannot prove that another organization's history is free of Alice's result.
-  for (const { employee, address } of readers) {
-    if (employee === 'bob') continue;
-    const history = env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-      Effect.runSync(serviceActorVersionChainNameUtils.makeName(address)),
-    );
-    await runInDurableObject(history, instance =>
-      Effect.runPromise(instance.archiveFanout.drain()),
-    );
-    const archive: Pick<ServiceActorVersionArchive, 'getExposedCommand'> =
-      env.SERVICE_ACTOR_VERSION_ARCHIVE.getByName(
-        Effect.runSync(
-          serviceActorVersionArchiveNameUtils.makeName({
-            ...address,
-            firstServiceIndex: 1,
-          }),
-        ),
-      );
-    const retained = await archive.getExposedCommand({ serviceIndex: 1 });
-    expect(retained.result).toMatchObject({
-      _tag: 'Success',
-      success: {
-        serviceIndex: 1,
-        commandResolution:
-          employee === 'alice'
-            ? {
-                nodeId: 'node_alice',
-                pushIndex: 1,
-                claims: { identity: alice.claims.identity },
-              }
-            : null,
-      },
-    });
-  }
+  const bobTicket = await bob.session.createWebSocketTicket({
+    args: [{ serviceVersion: 1 }],
+    traceContext: null,
+  });
+  if (bobTicket.result._tag === 'Failure')
+    expect.fail(JSON.stringify(bobTicket.result));
+  const borrowedSocket = await openEmployeeSocket(
+    bobTicket.result.success.ticket,
+  );
+  await expect.poll(() => borrowedSocket.frames.at(-1)?.type).toBe('ready');
+  borrowedSocket.socket.send(
+    JSON.stringify({ ...resume, nodeId: 'node_alice' }),
+  );
+  await expect.poll(() => borrowedSocket.closeCode).toBe(4003);
+  expect(borrowedSocket.frames.slice(2)).toEqual([
+    { type: 'state-required', reason: 'node-identity-mismatch' },
+  ]);
   const borrowed = await bob.session.getSnapshot({
     args: [{ nodeId: 'node_alice' }],
     traceContext: null,

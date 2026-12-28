@@ -1246,17 +1246,14 @@ async function makeFixturePlacement(
           name: owner.name,
           script: await bundleTestWorker(
             {
-              contents:
-                project === 'service-actor-connections'
-                  ? `${contents}\nexport { HistoricalActorConnectionTestChain } from ${JSON.stringify(resolve(dirname(configPath), 'actorConnectionTestWorkers.ts'))};`
-                  : gameWriter
-                    ? `${contents}\nexport { GameReplayWriter } from ${JSON.stringify(resolve(dirname(configPath), 'gameReplayWriter.ts'))};`
-                    : owner === externalDeliveryOlder ||
-                        owner === externalDeliveryNewer
-                      ? contents +
-                        '\n' +
-                        `export { ExternalDeliveryControls${owner === externalDeliveryOlder ? ', ExternalDeliveryRepo' : ''} } from ${JSON.stringify(externalDeliveryTestWorkers)};`
-                      : contents,
+              contents: gameWriter
+                ? `${contents}\nexport { GameReplayWriter } from ${JSON.stringify(resolve(dirname(configPath), 'gameReplayWriter.ts'))};`
+                : owner === externalDeliveryOlder ||
+                    owner === externalDeliveryNewer
+                  ? contents +
+                    '\n' +
+                    `export { ExternalDeliveryControls${owner === externalDeliveryOlder ? ', ExternalDeliveryRepo' : ''} } from ${JSON.stringify(externalDeliveryTestWorkers)};`
+                  : contents,
             },
             configPath,
             undefined,
@@ -1285,17 +1282,6 @@ async function makeFixturePlacement(
                 : {}),
             },
           ),
-          ...(project === 'service-actor-connections'
-            ? {
-                durableObjects: {
-                  ...ownerOptions(owner).durableObjects,
-                  SERVICE_ACTOR_VERSION_CHAIN: {
-                    ...workerOptions.durableObjects.SERVICE_ACTOR_VERSION_CHAIN,
-                    className: 'HistoricalActorConnectionTestChain',
-                  },
-                },
-              }
-            : {}),
         };
       }),
   );
@@ -1496,22 +1482,10 @@ async function makeFixturePlacement(
   }
   if (project === 'service-actor-connections') {
     Object.assign(options.serviceBindings, { CONNECTIONS_SYSTEM: systemName });
-    const historicalWorker =
-      ownerBindings[
-        getOwnerReleaseBindingName(publicationReleases[1]!.release)
-      ];
-    if (historicalWorker === undefined) {
-      throw new Error('Missing historical Actor Worker.');
-    }
     Object.assign(options.durableObjects, {
       ACTOR_CONNECTION_TEST_SYSTEM_REPO: {
         ...workerOptions.durableObjects.SYSTEM_REPO,
         scriptName: systemName,
-      },
-      HISTORICAL_ACTOR_CONNECTION_CHAIN: {
-        ...workerOptions.durableObjects.SERVICE_ACTOR_VERSION_CHAIN,
-        className: 'HistoricalActorConnectionTestChain',
-        scriptName: historicalWorker,
       },
     });
   }
