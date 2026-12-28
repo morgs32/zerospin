@@ -14,7 +14,7 @@ import type {
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
 import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.js';
 import { toAggregateActorRow } from '../../src/AggregateActorVersionArchive/aggregateActorArchive.js';
-import type { IAggregateExposedPublication } from '../../src/aggregateSessionChain/aggregateExposedPublication.js';
+import type { IAggregateExposedPublication } from '../../src/aggregateProjection/aggregateExposedPublication.js';
 
 const identity = { id: 'alice' };
 const key = {

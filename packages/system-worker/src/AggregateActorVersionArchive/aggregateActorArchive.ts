@@ -15,7 +15,7 @@ import { aggregateActorChainName } from '../AggregateActorChain/aggregateActorCh
 import {
   AggregateExposedPublicationSchema,
   type IAggregateExposedPublication,
-} from '../aggregateSessionChain/aggregateExposedPublication.js';
+} from '../aggregateProjection/aggregateExposedPublication.js';
 import { makeRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 import { systemWorkerAbbreviations } from '../systemWorkerAbbreviations.js';
 

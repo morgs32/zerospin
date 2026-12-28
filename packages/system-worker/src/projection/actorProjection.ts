@@ -4,8 +4,6 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeShapeCodecs } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import * as SchemaTransformation from 'effect/SchemaTransformation';
-import { pick } from 'es-toolkit';
 
 import { actorCommandIdentity } from '../actorCommandHistory/actorCommandIdentity.js';
 
@@ -47,16 +45,6 @@ export const bindProjection = Effect.fn('bindProjection')(function* (props: {
   }
   return projection;
 });
-
-export const ProjectionKey = Schema.fromJsonString(ProjectionValues).pipe(
-  Schema.decodeTo(
-    ProjectionValues,
-    SchemaTransformation.transform({
-      decode: values => values,
-      encode: values => pick(values, Object.keys(values).sort()),
-    }),
-  ),
-);
 
 /** The entire verified identity owns the subscriber. Bind selections separately in the release. */
 export const validateActorIdentity = Effect.fn('validateActorIdentity')(

@@ -30,8 +30,8 @@ export const aggregateVersionChainDbConfig = makeDbConfig({
         firstAggregateIndex: primitives.integer({ primaryKey: true }),
       },
     }),
-    actorVersionChainFanoutSubscribers: makeTable({
-      name: 'actorVersionChainFanoutSubscribers',
+    actorVersionRepoFanoutSubscribers: makeTable({
+      name: 'actorVersionRepoFanoutSubscribers',
       shape: {
         actorName: primitives.text(),
         identityKey: primitives.text(),

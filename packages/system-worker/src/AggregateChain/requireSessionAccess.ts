@@ -1,12 +1,11 @@
 import { requireUnexpired } from '@zerospin/core/actor/authorizeActor';
 import { AggregateActorFactsSchema } from '@zerospin/core/aggregateSession/sessionIdentityBindings';
-import type { ISystem, ISystemSpec } from '@zerospin/core/system/types';
+import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, prettyUnknownFailure } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import type { IAggregateProjectionKey } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { AggregateChains } from '../repoServices/AggregateChains.js';
 
@@ -70,27 +69,6 @@ export const requireSessionAccess = Effect.fn('requireSessionAccess')(
     return checkpoint;
   },
 );
-
-/** One projection can serve connections whose current permissions differ. */
-export const requireProjectionSessionAccess = Effect.fn(
-  'requireProjectionSessionAccess',
-)(function* (props: {
-  system: ISystem;
-  key: Extract<IAggregateProjectionKey, { actorName: string }>;
-  admission: Pick<ISession, 'claims'>;
-}) {
-  const { system, key, admission } = props;
-  const actor =
-    system.aggregates[key.aggregateName]?.releases[key.aggregateVersion]
-      ?.actors[key.actorName];
-  if (!actor || actor.version !== key.actorVersion) {
-    return yield* makeZerospinError('actor-capability-mismatch');
-  }
-  return yield* requireSessionAccess({
-    ...key,
-    claims: admission.claims,
-  });
-});
 
 /** Select policy from the addressed release, independently of the submitted command. */
 export const requireRegisteredSessionAccess = Effect.fn(

@@ -1000,7 +1000,7 @@ testV2(
     expect((await child.initializeBranchHistory(checkpoint)).result._tag).toBe(
       'Success',
     );
-    using actor = await child.actorVersionChainFanout;
+    using actor = await child.actorVersionRepoFanout;
     const expected = {
       _tag: 'Success',
       success: { rows: [command], lastIndex: 1 },

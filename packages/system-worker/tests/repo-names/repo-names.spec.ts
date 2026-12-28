@@ -159,16 +159,12 @@ describe('Worker bindings', () => {
     AGGREGATE_VERSION_CHAIN: 'AggregateVersionChain',
     AGGREGATE_VERSION_ARCHIVE: 'AggregateVersionArchive',
     AGGREGATE_ACTOR_VERSION_REPO: 'AggregateActorVersionRepo',
-    AGGREGATE_ACTOR_VERSION_ARCHIVE: 'AggregateActorVersionArchive',
-    AGGREGATE_ACTOR_VERSION_CHAIN: 'AggregateActorVersionChain',
   });
   const service = namespaces({
     SERVICE_VERSION_REPO: 'ServiceVersionRepo',
     SERVICE_VERSION_CHAIN: 'ServiceVersionChain',
     SERVICE_VERSION_ARCHIVE: 'ServiceVersionArchive',
     SERVICE_ACTOR_VERSION_REPO: 'ServiceActorVersionRepo',
-    SERVICE_ACTOR_VERSION_ARCHIVE: 'ServiceActorVersionArchive',
-    SERVICE_ACTOR_VERSION_CHAIN: 'ServiceActorVersionChain',
   });
   const aggregateAgents = namespaces({
     AGGREGATE_AGENT_REPO: 'AggregateAgentRepo',

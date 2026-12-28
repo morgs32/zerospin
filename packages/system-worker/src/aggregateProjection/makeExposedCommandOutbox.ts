@@ -13,16 +13,16 @@ import * as Schema from 'effect/Schema';
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import type { IAggregateActorVersionKey } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
 import {
-  AggregateExposedPublicationSchema,
-  type IAggregateExposedPublication,
-} from '../aggregateSessionChain/aggregateExposedPublication.js';
-import {
   makeOutboxQueue,
   type IWorkerOutboxQueue,
 } from '../makeOutboxQueue/makeOutboxQueue.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
 
+import {
+  AggregateExposedPublicationSchema,
+  type IAggregateExposedPublication,
+} from './aggregateExposedPublication.js';
 import { aggregateProjectionDbConfig } from './aggregateProjectionDbConfig.js';
 
 export type IExposedCommandOutbox = IWorkerOutboxQueue<

@@ -27,14 +27,12 @@ import * as Schema from 'effect/Schema';
 import * as TestClock from 'effect/testing/TestClock';
 import { afterAll, vi } from 'vitest';
 
-import {
-  appendLocalAggregateActorPublications,
-  readLocalAggregateResolutionSummary,
-} from '../../src/AggregateActorVersionChain/aggregateActorHistoryStorage.ts';
+import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.ts';
+import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.ts';
 import { authenticateAggregate } from '../../src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
 import { registerAggregateNodeTx } from '../../src/AggregateChain/registerAggregateNodeTx.ts';
-import { aggregateSessionChainDbConfig } from '../../src/aggregateSessionChain/aggregateSessionChainDbConfig.ts';
+import { genesisDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { accountAggregate } from '../declarations/aggregates/accountAggregate.ts';
@@ -228,7 +226,7 @@ it.effect(
 );
 
 it.effect(
-  'shares the unfiltered view but isolates producers and their private outcomes by full identity',
+  'isolates producers and private outcomes for equal selections and different identities',
   () =>
     Effect.gen(function* () {
       const aggregateId = 'acc_one';
@@ -251,8 +249,30 @@ it.effect(
       const chain = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: aggregateChainDbConfig,
       });
-      const history = yield* makeProvisionedInMemorySqljsDb({
-        dbConfig: aggregateSessionChainDbConfig,
+      const key = {
+        systemId: 'sys_test',
+        aggregateId,
+        aggregateName: selection.aggregateName,
+        actorName: selection.actorName,
+        identity: active.identity,
+      };
+      const sourceKey = { ...key, ...selection };
+      const history = new AggregateActorStorage({
+        db: yield* makeProvisionedInMemorySqljsDb({
+          dbConfig: actorChainDbConfig,
+        }),
+        key,
+        activate: async () => {},
+        commitWithRecovery: effect => effect,
+        getVersionArchive: () => Effect.die('Unexpected Archive'),
+        getCommandArchive: () => Effect.die('Unexpected Archive'),
+      });
+      yield* history.initializeCheckpoint({
+        sourceKey,
+        checkpoint: {
+          caughtUpThrough: 0,
+          dispositionChainHash: genesisDispositionChainHash(),
+        },
       });
       const producer = { nodeId: 'node_alice', sessionName: 'web' };
       const registration = { ...producer, ...selection, create: false };
@@ -277,39 +297,38 @@ it.effect(
           reasons: [{ error: { code: 'node-admission-identity-mismatch' } }],
         },
       });
-      history.transaction(tx =>
-        appendLocalAggregateActorPublications(
-          tx,
-          [
-            {
-              aggregateIndex: 1,
-              dispositionChainHash: 'a'.repeat(64),
-              id: 'cmd_one',
-              commandName: 'update',
-              delta: { upserted: [], deleted: [] },
-              commandResolution: {
-                ...producer,
-                pushIndex: 1,
-                claims: sessionIdentity(active),
-                failure: null,
-              },
+      yield* history.appendExposedCommands({
+        sourceKey,
+        commands: [
+          {
+            aggregateIndex: 1,
+            dispositionChainHash: 'a'.repeat(64),
+            id: 'cmd_one',
+            commandName: 'update',
+            delta: { upserted: [], deleted: [] },
+            commandResolution: {
+              ...producer,
+              pushIndex: 1,
+              claims: sessionIdentity(active),
+              failure: null,
             },
-          ],
-          0,
+          },
+        ],
+      });
+      const prefix = { ...producer, throughIndex: 1 };
+      expect(
+        yield* history.getResolvedThrough({
+          ...prefix,
+          sourceKey: { ...sourceKey, identity: changed.identity },
+        }),
+      ).toBe(1);
+      expect(
+        yield* Effect.flip(
+          history.getResolvedThrough({
+            ...prefix,
+            sourceKey: { ...sourceKey, identity: moved.identity },
+          }),
         ),
-      );
-      const prefix = { ...producer, throughAggregateIndex: 1 };
-      expect(
-        readLocalAggregateResolutionSummary(history, {
-          ...prefix,
-          claims: changed,
-        }),
-      ).toMatchObject({ count: 1, mismatches: 0 });
-      expect(
-        readLocalAggregateResolutionSummary(history, {
-          ...prefix,
-          claims: moved,
-        }),
-      ).toMatchObject({ count: 1, mismatches: 1 });
+      ).toMatchObject({ code: 'projection-history-source-mismatch' });
     }).pipe(Effect.provide(Layer.effectContext(managedRuntime.contextEffect))),
 );

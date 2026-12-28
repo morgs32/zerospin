@@ -20,7 +20,7 @@ import {
   registerSessionNode,
   requireSessionAccess,
 } from '../AggregateChain/requireSessionAccess.js';
-import type { IAggregateExposedPublication } from '../aggregateSessionChain/aggregateExposedPublication.js';
+import type { IAggregateExposedPublication } from '../aggregateProjection/aggregateExposedPublication.js';
 import { getAggregateActorVersionRepo } from '../ownerOperations/releaseRepoNamespaces.js';
 import { matchesProjection } from '../projection/actorProjection.js';
 import { AggregateChains } from '../repoServices/AggregateChains.js';

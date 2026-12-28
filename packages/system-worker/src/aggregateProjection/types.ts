@@ -1,5 +1,3 @@
-import type { IAggregateExposedCommand } from '@zerospin/core/aggregateSession/types';
-import type { ICommandResolution } from '@zerospin/core/contracts/CommandResolutionSchema';
 import type { IErrorJson, IZerospinError } from '@zerospin/error';
 import type { Effect } from 'effect';
 
@@ -10,19 +8,13 @@ import type { IFanoutSubscriberCapability } from '../makeFanoutSubscriber/makeFa
 import type { applyEvaluatedCommands } from './applyEvaluatedCommands/applyEvaluatedCommands.js';
 
 export type IAggregateProjectionSubscriber = IFanoutSubscriberCapability<
-  'actorVersionChainFanout',
+  'actorVersionRepoFanout',
   IEvaluatedAggregateCommand,
   Effect.Error<ReturnType<typeof applyEvaluatedCommands>>,
   IZerospinError<'repo-key-encode-failed'>,
   IErrorJson<IZerospinError<'fanout-page-invalid'>>,
   IErrorJson<IFanoutEnrollmentError>
 >;
-
-/** Already retained selected output, published to live connections after commit. */
-export type IAggregateProjectionBroadcast = Readonly<{
-  output: IAggregateExposedCommand;
-  commandResolution: ICommandResolution | null;
-}>;
 
 /** Authenticated snapshot request against one exact Actor projection. */
 export type IAggregateActorProjectionSnapshotRequest = {

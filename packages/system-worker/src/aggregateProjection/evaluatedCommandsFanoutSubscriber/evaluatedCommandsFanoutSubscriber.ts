@@ -73,12 +73,12 @@ export function evaluatedCommandsFanoutSubscriber<E, R>(props: {
     };
     return makeFanoutSubscriber({
       ...common,
-      name: 'actorVersionChainFanout',
+      name: 'actorVersionRepoFanout',
       key,
       getRepo: acquisition =>
         getLocalAggregateVersionChain(acquisition).pipe(
           Effect.map(repo => ({
-            actorVersionChainFanout: repo.actorVersionChainFanout,
+            actorVersionRepoFanout: repo.actorVersionRepoFanout,
           })),
         ),
     });

@@ -131,12 +131,12 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
       if (this.#enrollment.status().status !== 'ready') return;
       yield* this.#exposedCommandOutbox.drain(this.#materializedIndex());
       yield* Effect.promise(() =>
-        this.actorVersionChainFanoutSubscriber(this.key).catchup(),
+        this.actorVersionRepoFanoutSubscriber(this.key).catchup(),
       ).pipe(Effect.flatMap(readRpcEnvelope));
     });
   }
 
-  actorVersionChainFanoutSubscriber(
+  actorVersionRepoFanoutSubscriber(
     sourceKey: Parameters<typeof AggregateVersionChain.getRepo>[0]['key'],
   ): IAggregateProjectionSubscriber {
     void this.activate();

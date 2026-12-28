@@ -110,8 +110,8 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     });
   }
 
-  readonly #actorVersionChainFanout: IFanoutQueue<
-    'actorVersionChainFanout',
+  readonly #actorVersionRepoFanout: IFanoutQueue<
+    'actorVersionRepoFanout',
     IAggregateActorVersionKey,
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
@@ -122,17 +122,17 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     background: promise => this.ctx.waitUntil(promise),
     encodeRpcOutcome: makeWorkerRpcEnvelope,
     concurrency: 100,
-    name: 'actorVersionChainFanout',
+    name: 'actorVersionRepoFanout',
     db: this.db,
     key: this.key,
     recoveryRegistry: this.recoveryRegistry,
-    subscriberTable: this.schema.actorVersionChainFanoutSubscribers,
+    subscriberTable: this.schema.actorVersionRepoFanoutSubscribers,
     subscriberIdentityColumns: {
-      actorName: this.schema.actorVersionChainFanoutSubscribers.actorName,
-      identityKey: this.schema.actorVersionChainFanoutSubscribers.identityKey,
+      actorName: this.schema.actorVersionRepoFanoutSubscribers.actorName,
+      identityKey: this.schema.actorVersionRepoFanoutSubscribers.identityKey,
     },
     subscriberIndexColumn:
-      this.schema.actorVersionChainFanoutSubscribers.acknowledgedAggregateIndex,
+      this.schema.actorVersionRepoFanoutSubscribers.acknowledgedAggregateIndex,
     subscriberIdentityFromKey: ({ actorName, actorVersion, identity }) =>
       Effect.gen({ self: this }, function* () {
         const actor = yield* this.#resolveFanoutActor(actorName);
@@ -167,7 +167,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     openReceiver: (key, source) =>
       getLocalAggregateActorVersionRepo({ key }).pipe(
         Effect.flatMap(repo =>
-          Effect.promise(() => repo.actorVersionChainFanoutSubscriber(source)),
+          Effect.promise(() => repo.actorVersionRepoFanoutSubscriber(source)),
         ),
       ),
   });
@@ -188,7 +188,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
           acknowledgedAggregateIndex,
         ) =>
           this.db
-            .insert(this.schema.actorVersionChainFanoutSubscribers)
+            .insert(this.schema.actorVersionRepoFanoutSubscribers)
             .values({ actorName, identityKey, acknowledgedAggregateIndex })
             .onConflictDoNothing()
             .run(),
@@ -196,14 +196,14 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     );
   }
 
-  get actorVersionChainFanout(): IFanoutQueue<
-    'actorVersionChainFanout',
+  get actorVersionRepoFanout(): IFanoutQueue<
+    'actorVersionRepoFanout',
     IAggregateActorVersionKey,
     IEvaluatedAggregateCommand,
     IAggregateHistoryError
   > {
     void this.activate();
-    return this.#actorVersionChainFanout;
+    return this.#actorVersionRepoFanout;
   }
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {

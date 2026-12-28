@@ -1061,7 +1061,7 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
     (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
   ).toEqual({ _tag: 'Success', success: { rows: [], lastIndex: 0 } });
   const unpublished = await runInDurableObject(history, instance =>
-    instance.actorVersionChainFanout.getPage({ afterIndex: 0 }),
+    instance.actorVersionRepoFanout.getPage({ afterIndex: 0 }),
   );
   expect(unpublished.result).toEqual({
     _tag: 'Success',
@@ -1108,7 +1108,7 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
     (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
   ).toEqual({ _tag: 'Success', success: commands[1] });
   const page = await runInDurableObject(history, instance =>
-    instance.actorVersionChainFanout.getPage({ afterIndex: 1, maxIndex: 3 }),
+    instance.actorVersionRepoFanout.getPage({ afterIndex: 1, maxIndex: 3 }),
   );
   expect(page.result).toEqual({
     _tag: 'Success',
@@ -1141,7 +1141,7 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
 });
 
 function actorCursors({ db, schema }: AggregateVersionChain) {
-  const table = schema.actorVersionChainFanoutSubscribers;
+  const table = schema.actorVersionRepoFanoutSubscribers;
   return db
     .select()
     .from(table)
@@ -1173,7 +1173,7 @@ it.each([
     const history = versionChain('acc_source');
     expect((await history.awaitStartup()).result._tag).toBe('Success');
     await runInDurableObject(history, async instance => {
-      const { result } = await instance.actorVersionChainFanout.subscribe({
+      const { result } = await instance.actorVersionRepoFanout.subscribe({
         ...key,
         currentIndex: 0,
         ...changed,
@@ -1229,7 +1229,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
         ['auditor', 0],
         ['viewer', 2],
       ] as const) {
-        const { result } = await instance.actorVersionChainFanout.subscribe({
+        const { result } = await instance.actorVersionRepoFanout.subscribe({
           ...owner,
           actorName,
           identity: { userId: 'one' },
@@ -1264,7 +1264,7 @@ it('retains independent Aggregate actor cursors and never regresses them on enro
         (await instance.enrollActorFromImportedCheckpoint(importedActor)).result
           ._tag,
       ).toBe('Success');
-      const { result } = await instance.actorVersionChainFanout.subscribe({
+      const { result } = await instance.actorVersionRepoFanout.subscribe({
         ...owner,
         actorName: 'auditor',
         identity: { userId: 'one' },
@@ -1759,7 +1759,7 @@ it.each(otherOwners)(
     const before = await projection();
     await runInDurableObject(repo, instance => {
       expect(() =>
-        instance.actorVersionChainFanoutSubscriber({ ...key, ...changed }),
+        instance.actorVersionRepoFanoutSubscriber({ ...key, ...changed }),
       ).toThrow(
         'Aggregate source does not match the bound aggregate projection',
       );
@@ -1814,7 +1814,7 @@ it.each([
     const { key, repo, projection } = viewer('acc_page');
     await initializeActorProjection(repo);
     const before = await projection();
-    using subscriber = await repo.actorVersionChainFanoutSubscriber(key);
+    using subscriber = await repo.actorVersionRepoFanoutSubscriber(key);
     const rows = dispositions(2).map(row => ({
       ...systemInput,
       ...row,
@@ -1914,7 +1914,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
   const publication = vi
     .spyOn(env.AGGREGATE_ACTOR_CHAIN, 'getByName')
     .mockImplementation(() => getByName(other));
-  const subscriber = await repo.actorVersionChainFanoutSubscriber(key);
+  const subscriber = await repo.actorVersionRepoFanoutSubscriber(key);
   const oversized = await subscriber.receive({ rows: commands, lastIndex: 65 });
   expect(oversized.result).toMatchObject({
     _tag: 'Failure',

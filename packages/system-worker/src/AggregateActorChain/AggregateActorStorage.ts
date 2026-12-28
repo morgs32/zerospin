@@ -20,7 +20,7 @@ import {
   type IAggregateActorVersionArchiveKey,
 } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
-import { AggregateExposedPublicationSchema } from '../aggregateSessionChain/aggregateExposedPublication.js';
+import { AggregateExposedPublicationSchema } from '../aggregateProjection/aggregateExposedPublication.js';
 
 import {
   aggregateActorChainName,
