@@ -15,6 +15,7 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
 /* oxlint-disable eslint/no-restricted-imports -- Exercise the Team’s own publication and grants. */
@@ -22,13 +23,15 @@ import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationDirectoryV1 } from '../src/zerospin/actors/invitationDirectoryV1.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
 import { publishedInvitationV1 } from '../src/zerospin/models/publishedInvitationV1.ts';
-import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { team } from '../src/zerospin/team.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { users } from '../src/zerospin/users.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
+
+import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
+import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 
 describe('Team invitation publication', () => {
   const { name, version, db, selections, publication } = invitationDirectoryV1;
@@ -50,16 +53,13 @@ describe('Team invitation publication', () => {
     expect(next).not.toHaveProperty('authentication');
     expect(next).not.toHaveProperty('session');
     expect(next.contracts).toEqual({});
-    const search = server.makeService({
-      definition: sdk.defineService({ name: 'search' }),
-      version: 1,
-      models: {},
-      imports: { teamInvitation: usersV1.models.teamInvitation },
-    });
     const spec = server.makeSystemSpec({
       system: server.makeSystem({
         ...system,
-        services: { ...system.services, search: { releases: { 1: search } } },
+        services: {
+          ...system.services,
+          search: { releases: { 1: invitationSearchV1 } },
+        },
       }),
     });
     expect(Schema.is(SystemSpecSchema)(spec)).toBe(true);
@@ -144,32 +144,6 @@ describe('Team invitation publication', () => {
   });
 
   it('requires a complete import from the exact published release and namespace', () => {
-    const models = {
-      teamInvitation: teamInvitationV1,
-      membership: membershipV1,
-    };
-    const directoryDb = sdk.makeQueryDbVersion({ models });
-    const directory = server.makeActor({
-      definition: server.defineAggregateActor({ name: 'directory' }),
-      version: 1,
-      db: directoryDb,
-      selections: {
-        teamInvitation: directoryDb.findMany(teamInvitationV1),
-        membership: directoryDb.findMany(membershipV1),
-      },
-      publication: {
-        exposedModels: {
-          teamInvitation: publishedInvitationV1,
-          membership: membershipV1,
-        },
-      },
-    });
-    const source = server.makeAggregate({
-      definition: team,
-      version: 2,
-      actors: { directory },
-      models,
-    });
     const pin = {
       aggregate: team,
       aggregateVersion: 2,
@@ -186,7 +160,7 @@ describe('Team invitation publication', () => {
       model: membershipV1,
     });
     const consumer = { definition: users, version: 1, models: {} } as const;
-    const aggregates = { team: { releases: { 2: source } } };
+    const aggregates = { team: { releases: { 2: directoryTeamV2 } } };
     const partial = server.makeService({
       ...consumer,
       imports: { teamInvitation },
@@ -198,7 +172,10 @@ describe('Team invitation publication', () => {
         services: { users: { releases: { 1: partial } } },
       }),
     ).toThrow('Import offers must include the whole directory selection');
-    const next = server.upgradeAggregate({ branchFrom: source, version: 3 });
+    const next = server.upgradeAggregate({
+      branchFrom: directoryTeamV2,
+      version: 3,
+    });
     const split = server.makeService({
       ...consumer,
       imports: {
@@ -213,7 +190,7 @@ describe('Team invitation publication', () => {
     expect(() =>
       server.makeSystem({
         name: 'chatroom',
-        aggregates: { team: { releases: { 2: source, 3: next } } },
+        aggregates: { team: { releases: { 2: directoryTeamV2, 3: next } } },
         services: { users: { releases: { 1: split } } },
       }),
     ).toThrow('Conflicting selection namespace offers');
@@ -271,18 +248,18 @@ describe('Team invitation publication', () => {
       const spec = server.makeSystemSpec({ system });
       const [binding] = getAggregateSelectionSubscriptions(spec, key);
       assert(binding);
-      const error = yield* Effect.flip(
+      const refused = yield* Effect.exit(
         validateAggregateSelectionBinding({
           spec,
           key,
           binding: { ...binding, ...patch },
         }),
       );
-      expect(error.code).toBe(
+      const code =
         'modelName' in patch
           ? 'selection-binding-invalid'
-          : 'selection-binding-mismatch',
-      );
+          : 'selection-binding-mismatch';
+      expect(Exit.findErrorOption(refused)).toMatchObject({ value: { code } });
     }),
   );
 

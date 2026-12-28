@@ -4,8 +4,7 @@ import type { ISelectionInput } from '@zerospin/core/models/selectionInput';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
-import { defineService } from '@zerospin/sdk';
-import { makeService, makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
+import { makeSystem, makeSystemSpec } from '@zerospin/sdk/server';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
 import { eq } from 'drizzle-orm';
 import { Deferred, Effect, Exit, Fiber, Layer } from 'effect';
@@ -25,11 +24,11 @@ import { serviceChainDbConfig } from '../../../packages/system-worker/src/Servic
 import { teamInvitationV1 } from '../src/zerospin/models/teamInvitationV1.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
-import { usersV1 } from '../src/zerospin/usersV1.ts';
+/* oxlint-enable eslint/no-restricted-imports */
 
+import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { profileService } from './selection/profileServiceV1.ts';
-/* oxlint-enable eslint/no-restricted-imports */
 
 const { managedRuntime } = makeConfig({ system });
 afterAll(() => managedRuntime.dispose());
@@ -128,19 +127,13 @@ describe('Whole Actor selection delivery', () => {
           .run();
         const usersChain = yield* openHarnessDb(serviceChainDbConfig);
         const searchChain = yield* openHarnessDb(serviceChainDbConfig);
-        const search = makeService({
-          definition: defineService({ name: 'search' }),
-          version: 1,
-          models: {},
-          imports: { teamInvitation: usersV1.models.teamInvitation },
-        });
         const registered = makeSystemSpec({
           system: makeSystem({
             name: system.name,
             aggregates: system.aggregates,
             services: {
               users: system.services.users,
-              search: { releases: { 1: search } },
+              search: { releases: { 1: invitationSearchV1 } },
             },
           }),
         });
