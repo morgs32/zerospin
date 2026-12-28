@@ -625,6 +625,9 @@ it('binds Session and direct Team senders and copies only from the verified owne
         10000,
       );
 
+      socket.send(
+        JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+      );
       const payload = await Effect.runPromise(
         validateAggregateSessionPayload({
           contract: sendMessageV2,
@@ -712,6 +715,39 @@ it('binds Session and direct Team senders and copies only from the verified owne
         _tag: 'Success',
         success: null,
       });
+      // A second device on this identity selects messages without attachments.
+      const limited = await access.openSession({
+        sessionName,
+        aggregateSessionLock: {
+          ...lock,
+          models: { message: lock.models.message! },
+          contracts: {},
+          identityBindings: {},
+        },
+      });
+      const readerNode = nodeId + '_reader';
+      const readerSnapshot = await readTeamSnapshot(limited, readerNode);
+      const readerTicket = await limited.createWebSocketTicket({
+        args: [],
+        traceContext: null,
+      });
+      if (readerTicket.result._tag === 'Failure') {
+        expect.fail(readerTicket.result.failure.message);
+      }
+      using reader = await openTeamSocket(readerTicket.result.success.ticket);
+      reader.socket.send(
+        JSON.stringify({
+          type: 'resume',
+          nodeId: readerNode,
+          aggregateIndex: readerSnapshot.aggregateIndex,
+          dispositionChainHash: readerSnapshot.dispositionChainHash,
+          outcomeIndex: readerSnapshot.resolvedThrough,
+        }),
+      );
+      await expect
+        .poll(() => reader.frames.at(-1)?.type)
+        .toBe('replay-complete');
+
       // A valid first push still owns position one. Repeat it as if its reply had been lost.
       const push = JSON.stringify({ type, command });
       socket.send(push);
@@ -775,6 +811,51 @@ it('binds Session and direct Team senders and copies only from the verified owne
             }),
           ]),
         });
+      const id = admitted.admission.id;
+      const selected = (messages: typeof frames) =>
+        messages
+          .flatMap(frame => (frame.type === 'commands' ? frame.commands : []))
+          .find(entry => entry.id === id);
+      await expect
+        .poll(() => selected(frames))
+        .toMatchObject({
+          pushIndex: 1,
+          delta: {
+            upserted: expect.arrayContaining([
+              expect.objectContaining({ modelName: 'messageAttachment' }),
+            ]),
+          },
+        });
+      await expect
+        .poll(() => selected(reader.frames))
+        .toMatchObject({
+          delta: { upserted: [{ modelName: 'message', id: messageId }] },
+        });
+      expect(selected(reader.frames)).not.toHaveProperty('pushIndex');
+      expect(
+        reader.frames.filter(frame => frame.type === 'historyCommand'),
+      ).toEqual([]);
+      reader.socket.send(
+        JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+      );
+      await expect
+        .poll(() =>
+          reader.frames.filter(frame => frame.type === 'historyCommand'),
+        )
+        .toMatchObject([{ command: { id, actorCommandIndex: 1 } }]);
+      await expect
+        .poll(() => frames.filter(frame => frame.type === 'historyCommand'))
+        .toMatchObject([
+          {
+            command: {
+              actorCommandIndex: 1,
+              id: admitted.admission.id,
+              sessionId: 'sesn_writer',
+              sessionIndex: 1,
+              payload: { messageId },
+            },
+          },
+        ]);
     } finally {
       socket.close();
     }

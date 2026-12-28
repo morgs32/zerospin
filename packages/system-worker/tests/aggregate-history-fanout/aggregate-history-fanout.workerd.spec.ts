@@ -1,6 +1,5 @@
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
 import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
-import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
@@ -19,12 +18,11 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
+import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { aggregateActorChainNameUtils } from '../../src/AggregateActorChain/aggregateActorChainName.ts';
 import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
-import { AggregateActorVersionArchive } from '../../src/AggregateActorVersionArchive/AggregateActorVersionArchive.ts';
-import { aggregateActorVersionArchiveNameUtils } from '../../src/AggregateActorVersionArchive/aggregateActorVersionArchiveName.ts';
-import { AggregateActorVersionChain } from '../../src/AggregateActorVersionChain/AggregateActorVersionChain.ts';
-import { aggregateActorVersionChainNameUtils } from '../../src/AggregateActorVersionChain/aggregateActorVersionChainName.ts';
+import { AggregateActorExposedArchive } from '../../src/AggregateActorVersionArchive/AggregateActorExposedArchive.ts';
+import { getAggregateActorExposedArchive } from '../../src/AggregateActorVersionArchive/getAggregateActorExposedArchive.ts';
 import type { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
@@ -35,16 +33,16 @@ import {
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggregateProjectionDbConfig.ts';
-import { AggregateExposedPublicationSchema } from '../../src/aggregateSessionChain/aggregateExposedPublication.ts';
 import { AggregateVersionArchive } from '../../src/AggregateVersionArchive/AggregateVersionArchive.ts';
 import { aggregateVersionArchiveNameUtils } from '../../src/AggregateVersionArchive/aggregateVersionArchiveName.ts';
 import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
+import { getAggregateActorVersionRepo } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import {
-  configureAuthoredWorker,
-  getAuthoredSystemSpecHash,
-  requireAuthoredWorkerConfig,
+  configureServingSystemSpec,
+  listPinnedOwnerReleases,
+  readExecutingSystemSpec,
 } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { testIn } from '../workerdProject.ts';
 
@@ -118,7 +116,7 @@ const versionArchive = (id: string, firstAggregateIndex: number) =>
     ),
   );
 
-function viewer(aggregateId: string, userId = 'one') {
+function viewerIdentity(aggregateId: string, userId = 'one') {
   const claims = {
     aggregateId,
     identity: { userId },
@@ -131,20 +129,19 @@ function viewer(aggregateId: string, userId = 'one') {
     ...actor,
     identity: claims.identity,
   };
+  return {
+    key,
+    claims,
+    actorChain: Effect.runSync(getAggregateActorChain({ key })),
+  };
+}
+
+function viewer(aggregateId: string, userId = 'one') {
+  const { key, claims, actorChain } = viewerIdentity(aggregateId, userId);
   const repoName = Effect.runSync(
     aggregateActorVersionRepoNameUtils.makeName(key),
   );
   const repo = env.AGGREGATE_ACTOR_VERSION_REPO.getByName(repoName);
-  const socketKey = {
-    ...versionKey(aggregateId),
-    ...actor,
-    projection: claims.projection,
-  };
-  const history = env.AGGREGATE_ACTOR_VERSION_CHAIN.getByName(
-    Effect.runSync(aggregateActorVersionChainNameUtils.makeName(socketKey)),
-  );
-  const browserHistory: Pick<AggregateActorVersionChain, 'getBrowserCommands'> =
-    history;
   const snapshotRequest = {
     aggregateId,
     aggregateName: key.aggregateName,
@@ -162,24 +159,14 @@ function viewer(aggregateId: string, userId = 'one') {
         pending: db.select().from(exposedCommandOutbox).all().length,
       };
     });
-  const retained = () =>
-    runInDurableObject(history, ({ db, schema }) => ({
-      archived: db.select().from(schema.archiveFanoutSubscribers).get()
-        ?.acknowledgedAggregateIndex,
-      public: db.select().from(schema.exposedCommands).all().length,
-      private: db.select().from(schema.commandResolutions).all().length,
-    }));
   return {
     key,
     claims,
     repoName,
-    socketKey,
+    actorChain,
     repo,
-    history,
-    browserHistory,
     snapshotRequest,
     projection,
-    retained,
   };
 }
 
@@ -191,9 +178,14 @@ function viewerRequest(
   return new Request('https://actor.example/connect' + query, {
     headers: {
       Upgrade: 'websocket',
-      'x-zerospin-producer': JSON.stringify(nodeId),
-      'x-zerospin-claims': JSON.stringify(claims),
-      'x-zerospin-aggregate-session-lock': JSON.stringify(aggregateSessionLock),
+      'x-zerospin-admission': JSON.stringify({
+        kind: 'aggregateActor',
+        ...release,
+        aggregateId: claims.aggregateId,
+        nodeId,
+        claims,
+        aggregateSessionLock,
+      }),
     },
   });
 }
@@ -228,120 +220,142 @@ async function initializeActorProjection(
     });
 }
 
-it('blocks retirement through a cached Aggregate session snapshot and retains its published history after retirement', async () => {
-  const catalog = await registerAccount();
-  const { key, history, browserHistory, repoName, repo } =
-    viewer('acc_retireSnapshot');
-  const api = new AggregateApi({
-    ...release,
-    ...actor,
-    systemName: system.name,
-  });
-  const access = await api.authenticate({
-    aggregateId: key.aggregateId,
-    credentials: { userId: 'one' },
-  });
-  const session = await access.openSession({
-    sessionName: 'viewer',
-    aggregateSessionLock,
-  });
-  await initializeActorProjection(repo);
-  const source = aggregateChain(key.aggregateId);
-  const admitted = await source.admitFromServiceChain({
-    source: { systemId: key.systemId, serviceName: 'dispatcher' },
-    position: { sourceIndex: 1, operationIndex: 0 },
-    command: { ...receive, aggregateId: key.aggregateId },
-  });
-  if (admitted.result._tag === 'Failure') {
-    expect.fail(admitted.result.failure.message);
-  }
-  expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
-  await expect
-    .poll(
-      async () =>
-        (await history.getCheckpoint({ aggregateIndex: 1 })).result._tag,
-    )
-    .toBe('Success');
+testAggregateChain(
+  'blocks retirement through a cached Aggregate session snapshot and retains its published history after retirement',
+  async () => {
+    const catalog = await registerAccount();
+    const { key, actorChain: history } = viewerIdentity('acc_retireSnapshot');
+    const repoName = Effect.runSync(
+      aggregateActorVersionRepoNameUtils.makeName(key),
+    );
+    const api = new AggregateApi({
+      ...release,
+      ...actor,
+      systemName: system.name,
+    });
+    const access = await api.authenticate({
+      aggregateId: key.aggregateId,
+      credentials: { userId: 'one' },
+    });
+    const session = await access.openSession({
+      sessionName: 'viewer',
+      aggregateSessionLock,
+    });
+    await initializeRemoteProjection(key);
+    const source = aggregateChain(key.aggregateId);
+    const admitted = await source.admitFromServiceChain({
+      source: { systemId: key.systemId, serviceName: 'dispatcher' },
+      position: { sourceIndex: 1, operationIndex: 0 },
+      command: { ...receive, aggregateId: key.aggregateId },
+    });
+    if (admitted.result._tag === 'Failure') {
+      expect.fail(admitted.result.failure.message);
+    }
+    expect((await source.executeCommandsThrough(1)).result._tag).toBe(
+      'Success',
+    );
+    await expect
+      .poll(
+        async () =>
+          (await history.getCheckpoint({ sourceKey: key, index: 1 })).result
+            ._tag,
+      )
+      .toBe('Success');
 
-  const resume = Promise.withResolvers<void>();
-  const getCheckpoint = AggregateActorVersionChain.prototype.getCheckpoint;
-  const checkpoint = vi
-    .spyOn(AggregateActorVersionChain.prototype, 'getCheckpoint')
-    .mockImplementation(
-      async function (this: AggregateActorVersionChain, props) {
+    expect(
+      (
+        await session.getBrowserCommands({
+          args: [{ aggregateVersion: 1, afterAggregateIndex: 0 }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({
+      success: { tip: 1, commands: [{ id: admitted.result.success.id }] },
+    });
+    const resume = Promise.withResolvers<void>();
+    const getCheckpoint = AggregateActorChain.prototype.getCheckpoint;
+    const checkpoint = vi
+      .spyOn(AggregateActorChain.prototype, 'getCheckpoint')
+      .mockImplementation(async function (this: AggregateActorChain, props) {
         await resume.promise;
         return getCheckpoint.call(this, props);
-      },
-    );
-  const snapshot = session.getSnapshot({
-    args: [{ nodeId: null }],
-    traceContext: null,
-  });
-  try {
-    await expect.poll(() => checkpoint.mock.calls.length).toBe(1);
-    expect((await catalog.retireRelease(release)).result).toMatchObject({
+      });
+    const snapshot = session.getSnapshot({
+      args: [{ nodeId: null }],
+      traceContext: null,
+    });
+    try {
+      await expect.poll(() => checkpoint.mock.calls.length).toBe(1);
+      expect((await catalog.retireRelease(release)).result).toMatchObject({
+        _tag: 'Success',
+        success: {
+          status: 'blocked',
+          release,
+          blockers: [
+            {
+              status: 'active',
+              repoType: 'AggregateActorVersionRepo',
+              repoName,
+              durableObjectId: expect.any(String),
+              reads: [{ method: 'getSnapshot', count: 1 }],
+            },
+          ],
+        },
+      });
+    } finally {
+      resume.resolve();
+      await snapshot;
+      checkpoint.mockRestore();
+    }
+    expect((await snapshot).result).toMatchObject({
+      _tag: 'Success',
+      success: { aggregateIndex: 1 },
+    });
+    expect((await catalog.retireRelease(release)).result).toEqual({
+      _tag: 'Success',
+      success: { status: 'retired', release },
+    });
+    expect(
+      (
+        await session.getSnapshot({
+          args: [{ nodeId: null }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'session-access-unavailable' },
+    });
+    expect(
+      (
+        await session.getBrowserCommands({
+          args: [{ aggregateVersion: 1, afterAggregateIndex: 0 }],
+          traceContext: null,
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'session-access-unavailable' },
+    });
+    const browserHistory: Pick<AggregateActorChain, 'readBrowserPage'> =
+      history;
+    expect(
+      (
+        await browserHistory.readBrowserPage({
+          sourceKey: key,
+          afterIndex: 0,
+          modelNames: [],
+        })
+      ).result,
+    ).toMatchObject({
       _tag: 'Success',
       success: {
-        status: 'blocked',
-        release,
-        blockers: [
-          {
-            status: 'active',
-            repoType: 'AggregateActorVersionRepo',
-            repoName,
-            durableObjectId:
-              env.AGGREGATE_ACTOR_VERSION_REPO.idFromName(repoName).toString(),
-            reads: [{ method: 'getSnapshot', count: 1 }],
-          },
-        ],
+        ownerIndex: 1,
+        commands: [{ id: admitted.result.success.id }],
       },
     });
-  } finally {
-    resume.resolve();
-    await snapshot;
-    checkpoint.mockRestore();
-  }
-  expect((await snapshot).result).toMatchObject({
-    _tag: 'Success',
-    success: { aggregateIndex: 1 },
-  });
-  expect((await catalog.retireRelease(release)).result).toEqual({
-    _tag: 'Success',
-    success: { status: 'retired', release },
-  });
-  expect(
-    (
-      await session.getSnapshot({
-        args: [{ nodeId: null }],
-        traceContext: null,
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'session-access-unavailable' },
-  });
-  expect(
-    (
-      await session.getBrowserCommands({
-        args: [{ aggregateVersion: 1, afterAggregateIndex: 0 }],
-        traceContext: null,
-      })
-    ).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'session-access-unavailable' },
-  });
-  expect(
-    (await browserHistory.getBrowserCommands({ afterAggregateIndex: 0 }))
-      .result,
-  ).toMatchObject({
-    _tag: 'Success',
-    success: {
-      tip: 1,
-      commands: [{ id: admitted.result.success.id }],
-    },
-  });
-});
+  },
+);
 
 it('rejects a missing local Aggregate Node at socket resume before replay', async () => {
   const previous = env.ZEROSPIN_LOCAL_DEVELOPMENT;
@@ -350,7 +364,7 @@ it('rejects a missing local Aggregate Node at socket resume before replay', asyn
   try {
     const systemRepo = await registerAccount();
     expect((await systemRepo.initialize()).result._tag).toBe('Success');
-    const { claims, history, repo } = viewer('acc_reset');
+    const { claims, actorChain: history, repo } = viewer('acc_reset');
     await initializeActorProjection(repo);
     const observed = observeSocket(
       await history.fetch(viewerRequest(claims, 'node_reset')),
@@ -379,12 +393,6 @@ it('executes a system Aggregate command without enrolling a synchronized view', 
   // The isolate can retain Durable Object IDs from earlier scenarios across reset().
   const allocations = async () => ({
     repos: (await listDurableObjectIds(env.AGGREGATE_ACTOR_VERSION_REPO))
-      .map(String)
-      .sort(),
-    chains: (await listDurableObjectIds(env.AGGREGATE_ACTOR_VERSION_CHAIN))
-      .map(String)
-      .sort(),
-    archives: (await listDurableObjectIds(env.AGGREGATE_ACTOR_VERSION_ARCHIVE))
       .map(String)
       .sort(),
   });
@@ -419,18 +427,20 @@ it('executes a system Aggregate command without enrolling a synchronized view', 
   expect(await allocations()).toEqual(before);
 });
 
-it('replays an Aggregate command and keeps the first socket push private from a second identity on the shared view', async () => {
+it('replays an Aggregate command and keeps the first socket push private from a second identity with the same selection', async () => {
   await registerAccount();
-  const { claims, history, repo } = viewer('acc_replay');
+  const { key, claims, actorChain: history, repo } = viewer('acc_replay');
+  const other = viewer('acc_replay', 'two');
+  await initializeActorProjection(other.repo);
   const owner = { ...release, aggregateId: claims.aggregateId };
   const session = { claims, sessionName: 'viewer' };
   await initializeActorProjection(repo);
   const { socket, frames } = observeSocket(
     await history.fetch(viewerRequest(claims, null)),
   );
-  const peerClaims = { ...claims, identity: { userId: 'two' } };
+  const peerClaims = other.claims;
   const peer = observeSocket(
-    await history.fetch(viewerRequest(peerClaims, null)),
+    await other.actorChain.fetch(viewerRequest(peerClaims, null)),
   );
   try {
     await expect.poll(() => frames.at(-1)?.type).toBe('ready');
@@ -463,7 +473,8 @@ it('replays an Aggregate command and keeps the first socket push private from a 
     await expect
       .poll(
         async () =>
-          (await history.getCheckpoint({ aggregateIndex: 1 })).result._tag,
+          (await history.getCheckpoint({ sourceKey: key, index: 1 })).result
+            ._tag,
       )
       .toBe('Success');
     expect(frames.map(frame => frame.type)).toEqual(['initializing', 'ready']);
@@ -501,6 +512,11 @@ it('replays an Aggregate command and keeps the first socket push private from a 
         },
         { type: 'replay-complete', aggregateIndex: 1, outcomeIndex: 0 },
       ]);
+    for (const reader of [socket, peer.socket]) {
+      reader.send(
+        JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+      );
+    }
     socket.send(
       JSON.stringify({
         type: 'pushAggregateCommand',
@@ -546,18 +562,37 @@ it('replays an Aggregate command and keeps the first socket push private from a 
       .poll(() => delivered(peer.frames))
       .toMatchObject({ id, aggregateIndex: 2 });
     expect(delivered(peer.frames)).not.toHaveProperty('pushIndex');
+    await expect
+      .poll(() => frames.filter(frame => frame.type === 'historyCommand'), {
+        timeout: 5000,
+      })
+      .toMatchObject([
+        {
+          command: {
+            actorCommandIndex: 1,
+            id,
+            sessionId: 'sesn_writer',
+            sessionIndex: 1,
+          },
+        },
+      ]);
+    expect(
+      peer.frames.filter(frame => frame.type === 'historyCommand'),
+    ).toEqual([]);
     for (const [reader, producer, progress] of [
       [claims, nodeId, 1],
       [peerClaims, 'node_peer', 0],
     ] as const) {
-      const snapshot = await runInDurableObject(repo, instance =>
-        instance.getSnapshot({
-          ...owner,
-          ...actor,
-          ...session,
-          claims: reader,
-          nodeId: producer,
-        }),
+      const snapshot = await runInDurableObject(
+        reader === claims ? repo : other.repo,
+        instance =>
+          instance.getSnapshot({
+            ...owner,
+            ...actor,
+            ...session,
+            claims: reader,
+            nodeId: producer,
+          }),
       );
       expect(snapshot.result).toMatchObject({
         _tag: 'Success',
@@ -1280,34 +1315,32 @@ const startReplay = {
   outcomeIndex: 0,
   dispositionChainHash: genesis.dispositionChainHash,
 };
-function actorArchive(
-  key: ReturnType<typeof viewer>['socketKey'],
-  firstAggregateIndex: number,
-) {
-  return env.AGGREGATE_ACTOR_VERSION_ARCHIVE.getByName(
-    Effect.runSync(
-      aggregateActorVersionArchiveNameUtils.makeName({
-        ...key,
-        firstAggregateIndex,
-      }),
-    ),
-  );
-}
-
-it.each([
+testAggregateChain.each([
   ...otherOwners,
   { actorName: 'auditor' },
   { actorVersion: 2 },
-  { projection: { userId: 'two' } },
+  { identity: { userId: 'two' } },
 ])(
   'refuses a publication from %j before writing Actor history',
   async changed => {
     await registerAccount();
-    const { socketKey: key, history, browserHistory } = viewer('acc_guard');
-    const archive = actorArchive(key, 1);
-    expect((await history.initializeCheckpoint(genesis)).result._tag).toBe(
-      'Success',
+    const { key, actorChain: history } = viewerIdentity('acc_guard');
+    const archive: Pick<
+      AggregateActorExposedArchive,
+      'getPage' | 'appendExposedCommands'
+    > = Effect.runSync(
+      getAggregateActorExposedArchive({
+        key: { ...key, firstAggregateIndex: 1 },
+      }),
     );
+    expect(
+      (
+        await history.initializeCheckpoint({
+          sourceKey: key,
+          checkpoint: genesis,
+        })
+      ).result._tag,
+    ).toBe('Success');
     const publication = {
       sourceKey: { ...key, ...changed },
       commands: [
@@ -1318,525 +1351,404 @@ it.each([
         },
       ],
     };
-    const refusal = {
-      _tag: 'Failure',
-      failure: { code: 'projection-history-source-mismatch' },
-    };
+    // Another release shares the Chain but has no checkpoint here. The Archive
+    // is always bound to the complete version pair.
+    const otherVersion =
+      'aggregateVersion' in changed || 'actorVersion' in changed;
     expect(
       (await history.appendExposedCommands(publication)).result,
-    ).toMatchObject(refusal);
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code: otherVersion
+          ? 'actor-initial-checkpoint-missing'
+          : 'projection-history-source-mismatch',
+      },
+    });
     expect(
       (await archive.appendExposedCommands(publication)).result,
-    ).toMatchObject(refusal);
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'projection-history-source-mismatch' },
+    });
+    const pages: Pick<AggregateActorChain, 'readBrowserPage'> = history;
     expect(
-      (await browserHistory.getBrowserCommands({ afterAggregateIndex: 0 }))
-        .result,
-    ).toMatchObject({ success: { tip: 0, commands: [] } });
-    const point: Pick<AggregateActorVersionArchive, 'getExposedCommand'> =
-      archive;
+      (
+        await pages.readBrowserPage({
+          sourceKey: key,
+          afterIndex: 0,
+          modelNames: [],
+        })
+      ).result,
+    ).toMatchObject({ success: { ownerIndex: 0, commands: [] } });
     expect(
-      (await point.getExposedCommand({ aggregateIndex: 1 })).result,
-    ).toEqual({ _tag: 'Success', success: null });
+      (
+        await archive.getPage({
+          afterAggregateIndex: 0,
+          throughAggregateIndex: 1,
+          limit: 1,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: { commands: [] } });
   },
 );
 
-it('archives Aggregate Actor public/private pairs and recovers both cursors after rollover and eviction', async () => {
-  await registerAccount();
-  const {
-    socketKey: sourceKey,
-    claims: viewerClaims,
-    history,
-    browserHistory,
-    retained,
-  } = viewer('acc_actorArchive');
-  expect((await history.initializeCheckpoint(genesis)).result._tag).toBe(
-    'Success',
-  );
-  const archive = actorArchive(sourceKey, 1);
-  const claims = { ...viewerClaims, claims: { role: 'reader' } };
-  const commands = [1, 2, 3].map(aggregateIndex =>
-    Schema.decodeUnknownSync(Schema.toType(AggregateExposedPublicationSchema))({
-      aggregateIndex,
-      dispositionChainHash: String(aggregateIndex).repeat(64),
-      id: `cmd_actorArchive_${aggregateIndex}`,
-      commandName: 'receiveCommand',
-      delta: emptyDelta,
-      commandResolution: {
-        nodeId: aggregateIndex === 2 ? 'node_foreign' : 'node_actorArchive',
-        pushIndex: aggregateIndex === 3 ? 2 : 1,
-        sessionName: 'viewer',
-        claims: { aggregateId: claims.aggregateId, identity: claims.identity },
-        failure: aggregateIndex === 3 ? null : denied,
-      },
-    }),
-  );
-  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
-  const invalid = {
-    sourceKey,
-    commands: [{ ...commands[0]!, dispositionChainHash: 'bad' }],
-  };
-  const invalidPublication = {
-    _tag: 'Failure',
-    failure: { code: 'exposed-command-invalid' },
-  };
-  expect((await archive.appendExposedCommands(invalid)).result).toMatchObject(
-    invalidPublication,
-  );
-  const first = { sourceKey, commands: commands.slice(0, 1) };
-  expect((await archive.appendExposedCommands(first)).result._tag).toBe(
-    'Success',
-  );
-  await runInDurableObject(archive, instance => {
-    vi.spyOn(instance.db, 'transaction').mockImplementationOnce(() => {
-      throw new Error('Failed query: insert into exposedCommands', {
-        cause: new Error('database or disk is full: SQLITE_FULL'),
-      });
-    });
-  });
-  expect(
-    (await history.appendExposedCommands({ sourceKey, commands })).result._tag,
-  ).toBe('Success');
-  await evictDurableObject(history);
-  const append = AggregateActorVersionArchive.prototype.appendExposedCommands;
-  let lost = false;
-  const publish = vi
-    .spyOn(AggregateActorVersionArchive.prototype, 'appendExposedCommands')
-    .mockImplementation(
-      async function (this: AggregateActorVersionArchive, props) {
-        const reply = await append.call(this, props);
-        if (!lost && reply.result._tag === 'Success') {
-          lost = true;
-          throw new Error('Lost Aggregate Actor Archive reply');
-        }
-        return reply;
-      },
+testAggregateChain(
+  'retries a lost Aggregate Actor Archive reply across eviction without losing Node resolutions',
+  async () => {
+    await registerAccount();
+    const { key: sourceKey, actorChain: history } =
+      viewerIdentity('acc_archiveRetry');
+    const pages: Pick<
+      AggregateActorChain,
+      'readBrowserPage' | 'readExposedCommands'
+    > = history;
+    const archive: Pick<
+      AggregateActorExposedArchive,
+      'appendExposedCommands' | 'getPage'
+    > = Effect.runSync(
+      getAggregateActorExposedArchive({
+        key: { ...sourceKey, firstAggregateIndex: 1 },
+      }),
     );
-  expect(
-    (await history.getCheckpoint({ aggregateIndex: 3 })).result,
-  ).toMatchObject({ success: { aggregateIndex: 3 } });
-  expect(publish).not.toHaveBeenCalled();
-
-  expect(await runDurableObjectAlarm(history)).toBe(true);
-  await expect.poll(() => lost).toBe(true);
-  expect(await retained()).toEqual({ archived: 0, public: 3, private: 3 });
-  await evictDurableObject(history);
-  expect(await runDurableObjectAlarm(history)).toBe(true);
-  await expect.poll(retained).toEqual({ archived: 3, public: 0, private: 0 });
-  expect(
-    await runInDurableObject(history, instance =>
-      instance.db.select().from(instance.schema.archives).all(),
-    ),
-  ).toEqual([{ firstAggregateIndex: 1 }, { firstAggregateIndex: 2 }]);
-  await evictDurableObject(history);
-  expect((await history.getCheckpoint({ aggregateIndex: 1 })).result).toEqual({
-    _tag: 'Success',
-    success: {
-      aggregateIndex: 1,
-      dispositionChainHash: commands[0]!.dispositionChainHash,
-    },
-  });
-  const recovery = {
-    nodeId: 'node_actorArchive',
-    sessionName: 'viewer',
-    ...actor,
-    claims,
-    throughAggregateIndex: 3,
-  };
-  const badCursor = { nodeId: 7, throughAggregateIndex: 1 };
-  const summary = await Reflect.apply(archive.getResolutionSummary, archive, [
-    { ...badCursor, sessionName: recovery.sessionName, claims },
-  ]);
-  expect(summary.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'node-recovery-checkpoint-invalid' },
-  });
-  const invalidPage = await Reflect.apply(archive.getPage, archive, [
-    badCursor,
-  ]);
-  expect(invalidPage.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'session-replay-cursor-invalid' },
-  });
-  expect((await history.getResolvedThrough(recovery)).result).toEqual({
-    _tag: 'Success',
-    success: 2,
-  });
-  expect(
-    (
-      await history.getResolvedThrough({
-        ...recovery,
-        claims: { ...viewerClaims, claims: { role: 'writer' } },
-      })
-    ).result,
-  ).toEqual({ _tag: 'Success', success: 2 });
-  for (const changed of [
-    { actorName: 'auditor' },
-    { actorVersion: 2 },
-    { claims: { ...claims, identity: { userId: 'two' } } },
-    {
-      claims: {
-        ...claims,
-        identity: { ...claims.identity, organizationId: 'other' },
-      },
-    },
-    { claims: { ...claims, aggregateId: 'acc_other' } },
-    { sessionName: 'anotherSession' },
-  ]) {
-    const reply = await history.getResolvedThrough({ ...recovery, ...changed });
-    expect(reply.result, JSON.stringify(changed)).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'node-recovery-caller-mismatch' },
-    });
-  }
-  const definition = { name: 'viewer', modelNames: [], ...actor, claims };
-  const privateReplay = {
-    nodeId: recovery.nodeId,
-    afterPushIndex: 0,
-    definition,
-  };
-  const impossible = await browserHistory.getBrowserCommands({
-    ...privateReplay,
-    afterAggregateIndex: 1,
-    throughAggregateIndex: 2,
-    afterPushIndex: 2,
-  });
-  expect(impossible.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'node-recovery-prefix-invalid' },
-  });
-  const publicPage = (
-    await browserHistory.getBrowserCommands({ afterAggregateIndex: 0 })
-  ).result;
-  if (publicPage._tag !== 'Success') expect.fail(JSON.stringify(publicPage));
-  expect(
-    publicPage.success.commands.every(command => !('pushIndex' in command)),
-  ).toBe(true);
-  expect(publicPage).toMatchObject({
-    _tag: 'Success',
-    success: {
-      commands: commands.map(command => ({ id: command.id, failure: null })),
-    },
-  });
-  const merged = await browserHistory.getBrowserCommands({
-    ...privateReplay,
-    afterAggregateIndex: 0,
-  });
-  expect(merged.result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      commands: [
-        { id: commands[0]!.id, pushIndex: 1, failure: { code: 'denied' } },
-        { id: commands[1]!.id, failure: null },
-        { id: commands[2]!.id, pushIndex: 2, failure: null },
-      ],
-    },
-  });
-  const page = await browserHistory.getBrowserCommands({
-    ...privateReplay,
-    afterAggregateIndex: 3,
-  });
-  expect(page.result).toMatchObject({
-    _tag: 'Success',
-    success: {
-      pushThrough: 2,
-      tip: 3,
-      commands: [
-        { id: commands[0]!.id, failure: { code: 'denied' } },
-        { id: commands[2]!.id, failure: null },
-      ],
-    },
-  });
-  for (const [afterAggregateIndex, throughAggregateIndex] of [
-    [0, 1],
-    [1, 3],
-  ] as const) {
-    const range: Pick<AggregateActorVersionArchive, 'getPage'> = actorArchive(
-      sourceKey,
-      afterAggregateIndex + 1,
-    );
-    const stored = await range.getPage({
-      afterAggregateIndex,
-      throughAggregateIndex,
-    });
-    expect(stored.result).toEqual({
-      _tag: 'Success',
-      success: {
-        commands: commands.slice(afterAggregateIndex, throughAggregateIndex),
-        scannedThrough: throughAggregateIndex,
-      },
-    });
-  }
-  const covered = { ...commands[0]!, commandResolution: null };
-  const conflict = await archive.appendExposedCommands({
-    sourceKey,
-    commands: [covered],
-  });
-  expect(conflict.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'exposed-command-conflict' },
-  });
-  const readArchive = vi
-    .spyOn(AggregateActorVersionArchive.prototype, 'getExposedCommand')
-    .mockRejectedValue(new Error('Old Archive unavailable'));
-  try {
-    const retry = await history.appendExposedCommands({ sourceKey, commands });
-    expect(retry.result._tag).toBe('Success');
-    const foreignRetry = await history.appendExposedCommands({
-      ...first,
-      sourceKey: { ...sourceKey, actorVersion: 2 },
-    });
-    expect(foreignRetry.result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'projection-history-source-mismatch' },
-    });
-    const changed = await history.appendExposedCommands({
-      sourceKey,
-      commands: [{ ...covered, id: 'cmd_changedCovered' }],
-    });
-    expect(changed.result._tag).toBe('Success');
-    const gap = await history.appendExposedCommands({
-      sourceKey,
-      commands: [{ ...commands[2]!, aggregateIndex: 5 }],
-    });
-    expect(gap.result).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'exposed-command-index-gap' },
-    });
-    expect((await history.appendExposedCommands(invalid)).result).toMatchObject(
-      invalidPublication,
-    );
-    const afterArchive = { afterAggregateIndex: 3 };
     expect(
-      (await browserHistory.getBrowserCommands(afterArchive)).result,
-    ).toMatchObject({ success: { tip: 3, commands: [] } });
+      (await history.initializeCheckpoint({ sourceKey, checkpoint: genesis }))
+        .result._tag,
+    ).toBe('Success');
+    const commands = Array.from({ length: 64 }, (_, i) => ({
+      ...firstPublication,
+      aggregateIndex: i + 1,
+      id: `cmd_archive_${String(i + 1).padStart(2, '0')}` as const,
+      commandResolution:
+        i > 2
+          ? null
+          : {
+              nodeId: i === 1 ? 'node_foreign' : 'node_writer',
+              pushIndex: i === 2 ? 2 : 1,
+              sessionName: 'viewer',
+              claims: {
+                aggregateId: sourceKey.aggregateId,
+                identity: sourceKey.identity,
+              },
+              failure: i === 2 ? null : denied,
+            },
+    }));
+    const first = { sourceKey, commands };
+    expect((await history.appendExposedCommands(first)).result._tag).toBe(
+      'Success',
+    );
+    const append = AggregateActorExposedArchive.prototype.appendExposedCommands;
+    vi.spyOn(
+      AggregateActorExposedArchive.prototype,
+      'appendExposedCommands',
+    ).mockImplementationOnce(
+      async function (this: AggregateActorExposedArchive, input) {
+        const reply = await append.call(this, input);
+        expect(reply.result._tag).toBe('Success');
+        throw new Error('Lost Aggregate Actor Archive reply');
+      },
+    );
     const next = {
-      ...commands[2]!,
-      aggregateIndex: 4,
-      id: 'cmd_actorArchive_4' as const,
-      commandResolution: null,
-    };
-    const appended = await history.appendExposedCommands({
       sourceKey,
-      commands: [covered, next],
-    });
-    expect(appended.result._tag).toBe('Success');
-    expect(readArchive).not.toHaveBeenCalled();
-    expect(
-      (await browserHistory.getBrowserCommands(afterArchive)).result,
-    ).toMatchObject({
-      success: { tip: 4, commands: [{ id: next.id, aggregateIndex: 4 }] },
-    });
-  } finally {
-    readArchive.mockRestore();
-  }
-  const archivePoint: Pick<AggregateActorVersionArchive, 'getExposedCommand'> =
-    archive;
-  expect(
-    (await archivePoint.getExposedCommand({ aggregateIndex: 1 })).result,
-  ).toEqual({ _tag: 'Success', success: commands[0] });
-});
-
-it('bounds Aggregate Actor unarchived backlog while accepting exact retries at capacity', async () => {
-  await registerAccount();
-  const {
-    socketKey: sourceKey,
-    claims,
-    history,
-    browserHistory,
-  } = viewer('acc_actorBacklog');
-  const checkpoint = {
-    caughtUpThrough: 246,
-    dispositionChainHash: 'b'.repeat(64),
-  };
-  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
-    'Success',
-  );
-  const first = checkpoint.caughtUpThrough;
-  const tip = first + 64;
-  expect(
-    (await history.getCheckpoint({ aggregateIndex: first - 1 })).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'projection-history-checkpoint-invalid' },
-  });
-  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
-  const commands = Array.from({ length: 65 }, (_, offset) =>
-    Schema.decodeUnknownSync(Schema.toType(AggregateExposedPublicationSchema))({
-      aggregateIndex: checkpoint.caughtUpThrough + offset + 1,
-      dispositionChainHash: 'a'.repeat(64),
-      id: `cmd_actorBacklog_${offset + 1}`,
-      commandName: 'receiveCommand',
-      delta: emptyDelta,
-      commandResolution: null,
-    }),
-  );
-  expect(
-    (await history.appendExposedCommands({ sourceKey, commands })).result,
-  ).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'exposed-command-batch-too-large' },
-  });
-  const fullPage = { sourceKey, commands: commands.slice(0, 64) };
-  expect((await history.appendExposedCommands(fullPage)).result._tag).toBe(
-    'Success',
-  );
-  expect((await history.appendExposedCommands(fullPage)).result._tag).toBe(
-    'Success',
-  );
-  const overflow = await history.appendExposedCommands({
-    sourceKey,
-    commands: commands.slice(64),
-  });
-  expect(overflow.result).toMatchObject({
-    _tag: 'Failure',
-    failure: { code: 'exposed-command-archive-backlog-full' },
-  });
-  expect(
-    (await history.getCheckpoint({ aggregateIndex: tip })).result._tag,
-  ).toBe('Success');
-  expect((await history.initializeCheckpoint(checkpoint)).result._tag).toBe(
-    'Success',
-  );
-  for (const changed of [
-    { caughtUpThrough: first + 1 },
-    { dispositionChainHash: 'a'.repeat(64) },
-  ]) {
-    const reply = await history.initializeCheckpoint({
-      ...checkpoint,
-      ...changed,
-    });
-    expect(reply.result).toMatchObject({
+      commands: [
+        {
+          ...firstPublication,
+          aggregateIndex: 65,
+          id: 'cmd_archive_65' as const,
+          commandResolution: null,
+        },
+      ],
+    };
+    const transportFailure = {
       _tag: 'Failure',
-      failure: { code: 'actor-initial-checkpoint-conflict' },
-    });
-  }
-  expect(
-    (await history.getCheckpoint({ aggregateIndex: first })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: {
-      aggregateIndex: first,
-      dispositionChainHash: checkpoint.dispositionChainHash,
-    },
-  });
-  await runInDurableObject(history, ({ db, schema }) =>
-    db
-      .delete(schema.exposedCommands)
-      .where(eq(schema.exposedCommands.aggregateIndex, tip))
-      .run(),
-  );
-  for (const [afterAggregateIndex, code] of [
-    [first - 1, 'session-replay-cursor-invalid'],
-    [tip - 1, 'projection-history-command-missing'],
-  ] as const) {
-    const page = await browserHistory.getBrowserCommands({
-      afterAggregateIndex,
-    });
-    expect(page.result).toMatchObject({ _tag: 'Failure', failure: { code } });
-  }
-  const privateOnly = await browserHistory.getBrowserCommands({
-    afterAggregateIndex: tip,
-    nodeId: 'node_unknown',
-    afterPushIndex: 0,
-    definition: { name: 'viewer', modelNames: [], ...actor, claims },
-  });
-  expect(privateOnly.result).toMatchObject({
-    _tag: 'Success',
-    success: { commands: [], pushThrough: 0, tip },
-  });
-});
-
-it('withholds Aggregate private replay when retained capabilities disappear during an Archive read', async () => {
-  await registerAccount();
-  const {
-    socketKey: sourceKey,
-    claims,
-    history,
-    repo,
-    retained,
-  } = viewer('acc_actorPrivacy');
-  await initializeActorProjection(repo);
-  const nodeId = 'node_actorPrivacy';
-  const source = aggregateChain(sourceKey.aggregateId);
-  expect(
-    (
-      await source.registerNode({
-        ...actor,
-        sessionName: 'viewer',
-        aggregateVersion: 1,
-        nodeId,
-        claims,
-        create: true,
-      })
-    ).result,
-  ).toEqual({ _tag: 'Success', success: true });
-  const commandResolution = {
-    nodeId,
-    pushIndex: 1,
-    sessionName: 'viewer',
-    claims: { aggregateId: claims.aggregateId, identity: claims.identity },
-    failure: denied,
-  };
-  const publication = await history.appendExposedCommands({
-    sourceKey,
-    commands: [
-      { ...firstPublication, id: 'cmd_actorPrivacy', commandResolution },
-    ],
-  });
-  expect(publication.result._tag).toBe('Success');
-  await runDurableObjectAlarm(history);
-  await expect.poll(retained).toEqual({ archived: 1, public: 0, private: 0 });
-  const { socket: observer, frames } = observeSocket(
-    await history.fetch(viewerRequest(claims, nodeId)),
-  );
-  await expect.poll(() => frames.at(-1)?.type).toBe('ready');
-  frames.length = 0;
-  let entered = false;
-  const resume = Promise.withResolvers<void>();
-  const readPage = AggregateActorVersionArchive.prototype.getPage;
-  vi.spyOn(
-    AggregateActorVersionArchive.prototype,
-    'getPage',
-  ).mockImplementation(
-    async function (this: AggregateActorVersionArchive, props) {
-      entered = true;
-      await resume.promise;
-      return readPage.call(this, props);
-    },
-  );
-  const messages = vi.spyOn(AggregateActorVersionChain.prototype, 'onMessage');
-  try {
-    observer.send(JSON.stringify({ ...startReplay, nodeId }));
-    await expect.poll(() => entered).toBe(true);
-    await runInDurableObject(history, instance => {
-      const connection = [...instance.getConnections()][0];
-      if (connection === undefined) {
-        expect.fail('Expected the replaying Actor connection');
-      }
-      // Keep the socket and attachment live: SQL authority must independently gate disclosure.
-      instance.db.delete(instance.schema.connectionLocks).run();
+      failure: { code: 'actor-archive-transport-failed' },
+    };
+    expect((await history.appendExposedCommands(next)).result).toMatchObject(
+      transportFailure,
+    );
+    expect(
+      (await history.getCheckpoint({ sourceKey, index: 65 })).result._tag,
+    ).toBe('Failure');
+    expect(
+      (
+        await archive.getPage({
+          afterAggregateIndex: 0,
+          throughAggregateIndex: 3,
+          limit: 3,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: { commands: commands.slice(0, 3) } });
+    await evictDurableObject(history);
+    expect((await history.appendExposedCommands(next)).result._tag).toBe(
+      'Success',
+    );
+    await evictDurableObject(history);
+    vi.spyOn(
+      AggregateActorExposedArchive.prototype,
+      'getPage',
+    ).mockRejectedValueOnce(new Error('Actor Archive unavailable'));
+    expect(
+      (await history.getCheckpoint({ sourceKey, index: 1 })).result,
+    ).toMatchObject(transportFailure);
+    expect((await history.appendExposedCommands(first)).result._tag).toBe(
+      'Success',
+    );
+    const conflict = {
+      sourceKey,
+      commands: [{ ...commands[0]!, commandResolution: null }],
+    };
+    for (const destination of [history, archive]) {
       expect(
-        instance.db.select().from(instance.schema.connectionLocks).all(),
-      ).toEqual([]);
+        (await destination.appendExposedCommands(conflict)).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'exposed-command-conflict' },
+      });
+    }
+    const owner = {
+      sourceKey,
+      throughIndex: 65,
+      nodeId: 'node_writer',
+      sessionName: 'viewer',
+    };
+    expect((await history.getResolvedThrough(owner)).result).toEqual({
+      _tag: 'Success',
+      success: 2,
     });
-    resume.resolve();
-    await expect
-      .poll(() => messages.mock.settledResults[0]?.type)
-      .toBe('fulfilled');
-    expect(frames).toEqual([]);
-  } finally {
-    resume.resolve();
-    observer.close();
-    await expect
-      .poll(() =>
-        runInDurableObject(
-          history,
-          instance => [...instance.getConnections()].length,
-        ),
-      )
-      .toBe(0);
-  }
-});
+    expect(
+      (await history.getResolvedThrough({ ...owner, sessionName: 'other' }))
+        .result,
+    ).toMatchObject({ failure: { code: 'node-recovery-caller-mismatch' } });
+    expect(
+      (await history.getCheckpoint({ sourceKey, index: 1 })).result,
+    ).toMatchObject({
+      success: {
+        ownerIndex: 1,
+        dispositionChainHash: firstPublication.dispositionChainHash,
+      },
+    });
+    expect(
+      (
+        await pages.readExposedCommands({
+          sourceKey,
+          afterIndex: 63,
+          throughIndex: 65,
+          limit: 2,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: [commands[63], next.commands[0]] });
+    const page = await pages.readBrowserPage({
+      sourceKey,
+      afterIndex: 0,
+      modelNames: [],
+    });
+    if (page.result._tag === 'Failure') {
+      expect.fail(page.result.failure.message);
+    }
+    expect(page.result.success.ownerIndex).toBe(65);
+    expect(page.result.success.commands).toHaveLength(64);
+    for (const command of page.result.success.commands) {
+      expect(command.failure).toBeNull();
+      expect(command).not.toHaveProperty('pushIndex');
+      expect(command).not.toHaveProperty('commandResolution');
+    }
+  },
+);
+
+testAggregateChain(
+  'bounds Aggregate Actor pages and refuses gaps after an imported checkpoint',
+  async () => {
+    await registerAccount();
+    const { key: sourceKey, actorChain: history } =
+      viewerIdentity('acc_actorBacklog');
+    const checkpoint = {
+      caughtUpThrough: 246,
+      dispositionChainHash: 'b'.repeat(64),
+    };
+    const first = checkpoint.caughtUpThrough;
+    expect(
+      (await history.initializeCheckpoint({ sourceKey, checkpoint })).result
+        ._tag,
+    ).toBe('Success');
+    const commands = Array.from({ length: 65 }, (_, offset) => ({
+      ...firstPublication,
+      aggregateIndex: first + offset + 1,
+      id: `cmd_backlog_${first + offset + 1}` as const,
+      commandResolution: null,
+    }));
+    expect(
+      (await history.appendExposedCommands({ sourceKey, commands })).result,
+    ).toMatchObject({ failure: { code: 'exposed-command-invalid' } });
+    const fullPage = { sourceKey, commands: commands.slice(0, 64) };
+    expect((await history.appendExposedCommands(fullPage)).result._tag).toBe(
+      'Success',
+    );
+    expect((await history.appendExposedCommands(fullPage)).result._tag).toBe(
+      'Success',
+    );
+    expect(
+      (await history.initializeCheckpoint({ sourceKey, checkpoint })).result
+        ._tag,
+    ).toBe('Success');
+    for (const changed of [
+      { caughtUpThrough: first + 1 },
+      { dispositionChainHash: 'a'.repeat(64) },
+    ]) {
+      expect(
+        (
+          await history.initializeCheckpoint({
+            sourceKey,
+            checkpoint: { ...checkpoint, ...changed },
+          })
+        ).result,
+      ).toMatchObject({
+        failure: { code: 'actor-initial-checkpoint-conflict' },
+      });
+    }
+    expect(
+      (await history.getCheckpoint({ sourceKey, index: first })).result,
+    ).toMatchObject({
+      success: {
+        ownerIndex: first,
+        dispositionChainHash: checkpoint.dispositionChainHash,
+      },
+    });
+    const tip = first + 64;
+    await runInDurableObject(history, ({ db, schema }) =>
+      db
+        .delete(schema.exposedCommands)
+        .where(eq(schema.exposedCommands.ownerIndex, tip))
+        .run(),
+    );
+    const pages: Pick<AggregateActorChain, 'readBrowserPage'> = history;
+    for (const [afterIndex, code] of [
+      [first - 1, 'session-replay-cursor-invalid'],
+      [tip - 1, 'projection-history-command-missing'],
+    ] as const) {
+      const reply = await pages.readBrowserPage({
+        sourceKey,
+        afterIndex,
+        modelNames: [],
+      });
+      expect(reply.result).toMatchObject({
+        _tag: 'Failure',
+        failure: { code },
+      });
+    }
+  },
+);
+
+async function initializeRemoteProjection(
+  key: ReturnType<typeof viewerIdentity>['key'],
+) {
+  const repo = Effect.runSync(getAggregateActorVersionRepo({ key }));
+  await expect
+    .poll(async () => (await repo.getInitializationStatus()).result, {
+      timeout: 10000,
+    })
+    .toEqual({ _tag: 'Success', success: { status: 'ready' } });
+}
+
+testAggregateChain(
+  'withholds Aggregate private replay when retained capabilities disappear during an Archive read',
+  async () => {
+    await registerAccount();
+    const {
+      key: sourceKey,
+      claims,
+      actorChain: history,
+    } = viewerIdentity('acc_actorPrivacy');
+    await initializeRemoteProjection(sourceKey);
+    const nodeId = 'node_actorPrivacy';
+    const source = aggregateChain(sourceKey.aggregateId);
+    expect(
+      (
+        await source.registerNode({
+          ...actor,
+          sessionName: 'viewer',
+          aggregateVersion: 1,
+          nodeId,
+          claims,
+          create: true,
+        })
+      ).result,
+    ).toEqual({ _tag: 'Success', success: true });
+    const commandResolution = {
+      nodeId,
+      pushIndex: 1,
+      sessionName: 'viewer',
+      claims: { aggregateId: claims.aggregateId, identity: claims.identity },
+      failure: denied,
+    };
+    const rows = Array.from({ length: 65 }, (_, i) => ({
+      ...firstPublication,
+      aggregateIndex: i + 1,
+      id: `cmd_actorPrivacy_${String(i + 1).padStart(2, '0')}` as const,
+      commandResolution: i === 0 ? commandResolution : null,
+    }));
+    for (const commands of [rows.slice(0, 64), rows.slice(64)]) {
+      const publication = await history.appendExposedCommands({
+        sourceKey,
+        commands,
+      });
+      expect(publication.result._tag).toBe('Success');
+    }
+    const { socket: observer, frames } = observeSocket(
+      await history.fetch(viewerRequest(claims, nodeId)),
+    );
+    await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+    frames.length = 0;
+    let entered = false;
+    const resume = Promise.withResolvers<void>();
+    const readPage = AggregateActorExposedArchive.prototype.getPage;
+    vi.spyOn(
+      AggregateActorExposedArchive.prototype,
+      'getPage',
+    ).mockImplementation(
+      async function (this: AggregateActorExposedArchive, props) {
+        entered = true;
+        await resume.promise;
+        return readPage.call(this, props);
+      },
+    );
+    const messages = vi.spyOn(AggregateActorChain.prototype, 'onMessage');
+    try {
+      observer.send(JSON.stringify({ ...startReplay, nodeId }));
+      await expect.poll(() => entered).toBe(true);
+      await runInDurableObject(history, instance => {
+        const connection = [...instance.getConnections()][0];
+        if (connection === undefined) {
+          expect.fail('Expected the replaying Actor connection');
+        }
+        // Keep the socket and attachment live: SQL authority must independently gate disclosure.
+        instance.db.delete(instance.schema.connectionLocks).run();
+        expect(
+          instance.db.select().from(instance.schema.connectionLocks).all(),
+        ).toEqual([]);
+      });
+      resume.resolve();
+      await expect
+        .poll(() => messages.mock.settledResults[0]?.type)
+        .toBe('fulfilled');
+      await expect
+        .poll(() => frames)
+        .toEqual([
+          { type: 'state-required', reason: 'connection-state-invalid' },
+        ]);
+    } finally {
+      resume.resolve();
+      observer.close();
+      await expect
+        .poll(() =>
+          runInDurableObject(
+            history,
+            instance => [...instance.getConnections()].length,
+          ),
+        )
+        .toBe(0);
+    }
+  },
+);
 
 it.each(otherOwners)(
   'refuses the Actor projection subscriber for source %j',
@@ -2074,105 +1986,205 @@ it('bounds real Actor projection publications, including empty deltas, and drain
   });
 });
 
-it('keeps cold Actor history available under the actual retired System while refusing retained and new socket disclosure', async () => {
-  const systemRepo = await registerAccount();
-  const {
-    socketKey: key,
-    claims,
-    history,
-    repo,
-    browserHistory,
-    retained: historyRows,
-  } = viewer('acc_actorRetired');
-  await initializeActorProjection(repo);
-  const nodeId = 'node_actorRetired';
-  const commandResolution = {
-    nodeId,
-    pushIndex: 1,
-    sessionName: 'viewer',
-    claims: { aggregateId: claims.aggregateId, identity: claims.identity },
-    failure: null,
-  };
-  const publication = {
-    ...firstPublication,
-    id: 'cmd_actorRetired' as const,
-    commandResolution,
-  };
-  const archive = vi
-    .spyOn(AggregateActorVersionArchive.prototype, 'appendExposedCommands')
-    .mockRejectedValue(new Error('Archive temporarily unavailable'));
-  const appended = await history.appendExposedCommands({
-    sourceKey: key,
-    commands: [publication],
-  });
-  expect(appended.result._tag).toBe('Success');
-  const retained = observeSocket(
-    await history.fetch(
-      viewerRequest(claims, nodeId, '?_pk=retired_hibernated'),
-    ),
-  );
-  await expect.poll(() => retained.frames.at(-1)?.type).toBe('ready');
-  const retiredSystem = makeSystem({
-    name: system.name,
-    aggregates: {},
-    services: {},
-  });
-  const spec = makeSystemSpec({ system: retiredSystem });
-  expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
-    'Success',
-  );
-  const original = requireAuthoredWorkerConfig();
-  const originalHash = getAuthoredSystemSpecHash(original.system);
-  const retired = makeConfig({ system: retiredSystem });
-  configureAuthoredWorker(retired, spec.hash);
-  archive.mockRestore();
-  try {
-    await evictDurableObject(history);
-    expect(
-      (await history.getCheckpoint({ aggregateIndex: 1 })).result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: {
-        aggregateIndex: 1,
-        dispositionChainHash: publication.dispositionChainHash,
-      },
-    });
-    await runDurableObjectAlarm(history);
-    await expect
-      .poll(historyRows)
-      .toEqual({ archived: 1, public: 0, private: 0 });
-    expect(
-      (await browserHistory.getBrowserCommands({ afterAggregateIndex: 0 }))
-        .result,
-    ).toMatchObject({
-      _tag: 'Success',
-      success: { commands: [{ id: publication.id }] },
-    });
-    const recovery = await history.getResolvedThrough({
+testAggregateChain(
+  'keeps cold Actor history available under the actual retired System while refusing retained and new socket disclosure',
+  async () => {
+    const systemRepo = await registerAccount();
+    const {
+      key,
+      claims,
+      actorChain: history,
+    } = viewerIdentity('acc_actorRetired');
+    await initializeRemoteProjection(key);
+    const nodeId = 'node_actorRetired';
+    const commandResolution = {
       nodeId,
+      pushIndex: 1,
+      sessionName: 'viewer',
+      claims: { aggregateId: claims.aggregateId, identity: claims.identity },
+      failure: null,
+    };
+    const publication = {
+      ...firstPublication,
+      id: 'cmd_actorRetired' as const,
+      commandResolution,
+    };
+    const appended = await history.appendExposedCommands({
+      sourceKey: key,
+      commands: [publication],
+    });
+    expect(appended.result._tag).toBe('Success');
+    const retained = observeSocket(
+      await history.fetch(
+        viewerRequest(claims, nodeId, '?_pk=retired_hibernated'),
+      ),
+    );
+    await expect.poll(() => retained.frames.at(-1)?.type).toBe('ready');
+    const retiredSystem = makeSystem({
+      name: system.name,
+      aggregates: {},
+      services: {},
+    });
+    const spec = makeSystemSpec({ system: retiredSystem });
+    expect((await systemRepo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    const original = readExecutingSystemSpec();
+    const select = (spec: typeof original) => {
+      env.ZEROSPIN_SYSTEM_SPEC_HASH = spec.hash;
+      configureServingSystemSpec(
+        JSON.stringify({ spec, ownerReleases: listPinnedOwnerReleases() }),
+      );
+    };
+    select(spec);
+
+    try {
+      await evictDurableObject(history);
+      expect(
+        (await history.getCheckpoint({ sourceKey: key, index: 1 })).result,
+      ).toMatchObject({
+        _tag: 'Success',
+        success: {
+          ownerIndex: 1,
+          dispositionChainHash: publication.dispositionChainHash,
+        },
+      });
+      const retainedHistory: Pick<AggregateActorChain, 'readExposedCommands'> =
+        history;
+      expect(
+        (
+          await retainedHistory.readExposedCommands({
+            sourceKey: key,
+            afterIndex: 0,
+            throughIndex: 1,
+            limit: 1,
+          })
+        ).result,
+      ).toMatchObject({ _tag: 'Success', success: [{ id: publication.id }] });
+      const recovery = await history.getResolvedThrough({
+        sourceKey: key,
+        nodeId,
+        sessionName: 'viewer',
+        throughIndex: 1,
+      });
+      expect(recovery.result).toEqual({ _tag: 'Success', success: 1 });
+      const resume = { ...startReplay, nodeId };
+      retained.socket.send(JSON.stringify(resume));
+      await expect.poll(retained.closed).toBe(4003);
+      const fresh = observeSocket(
+        await history.fetch(viewerRequest(claims, nodeId, '?_pk=retired_new')),
+      );
+
+      await expect.poll(fresh.closed).toBe(4003);
+      expect(
+        [...retained.frames, ...fresh.frames].filter(
+          frame => frame.type === 'commands',
+        ),
+      ).toEqual([]);
+      fresh.socket.close();
+    } finally {
+      select(original);
+      retained.socket.close();
+    }
+  },
+);
+
+testAggregateChain(
+  'recovers both live streams from the alarm and hibernated attachment after both producers commit',
+  async () => {
+    await registerAccount();
+    const {
+      key,
+      claims,
+      actorChain: history,
+    } = viewerIdentity('acc_hibernate');
+    await initializeRemoteProjection(key);
+    const nodeId = 'node_hibernate';
+    const source = aggregateChain(key.aggregateId);
+    const session = {
       ...actor,
       sessionName: 'viewer',
+      aggregateVersion: 1,
+      nodeId,
       claims,
-      throughAggregateIndex: 1,
-    });
-    expect(recovery.result).toEqual({ _tag: 'Success', success: 1 });
-    const resume = { ...startReplay, nodeId };
-    retained.socket.send(JSON.stringify(resume));
-    await expect.poll(retained.closed).toBe(4003);
-    const fresh = observeSocket(
-      await history.fetch(viewerRequest(claims, nodeId, '?_pk=retired_new')),
-    );
-    fresh.socket.send(JSON.stringify(resume));
-    await expect.poll(fresh.closed).toBe(4003);
+    };
     expect(
-      [...retained.frames, ...fresh.frames].filter(
-        frame => frame.type === 'commands',
-      ),
-    ).toEqual([]);
-    fresh.socket.close();
-  } finally {
-    configureAuthoredWorker(original, originalHash);
-    retained.socket.close();
-    await retired.managedRuntime.dispose();
-  }
-});
+      (await source.registerNode({ ...session, create: true })).result,
+    ).toEqual({ _tag: 'Success', success: true });
+    const { socket, frames } = observeSocket(
+      await history.fetch(viewerRequest(claims, nodeId)),
+    );
+    try {
+      await expect.poll(() => frames.at(-1)?.type).toBe('ready');
+      socket.send(JSON.stringify({ ...startReplay, nodeId }));
+      await expect.poll(() => frames.at(-1)?.type).toBe('replay-complete');
+      socket.send(
+        JSON.stringify({ type: 'subscribeHistory', afterActorCommandIndex: 0 }),
+      );
+      const cursor = () =>
+        runInDurableObject(
+          history,
+          instance => [...instance.getConnections()][0]?.state,
+        );
+      await expect
+        .poll(cursor)
+        .toMatchObject({ deliveredThrough: 0, historyDeliveredThrough: 0 });
+      // Lose the in-memory wake. Both append RPCs still have to acknowledge durable work.
+      await runInDurableObject(history, instance => {
+        vi.spyOn(instance.repoAlarms, 'start').mockImplementation(() => {});
+      });
+      frames.length = 0;
+      socket.send(
+        JSON.stringify({
+          type: 'pushAggregateCommand',
+          command: {
+            ...receive,
+            ...session,
+            kind: 'actor',
+            aggregateId: key.aggregateId,
+            sessionId: 'sesn_hibernate',
+            sessionIndex: 1,
+            pushIndex: 1,
+          },
+        }),
+      );
+      await expect
+        .poll(() => frames[0])
+        .toMatchObject({
+          type: 'aggregateCommandAdmission',
+          admission: { _tag: 'Admitted' },
+        });
+      expect((await source.executeCommandsThrough(1)).result._tag).toBe(
+        'Success',
+      );
+      await expect
+        .poll(
+          async () =>
+            (await history.getCheckpoint({ sourceKey: key, index: 1 })).result
+              ._tag,
+        )
+        .toBe('Success');
+      await expect
+        .poll(async () => (await history.readPage({ limit: 1 })).result)
+        .toMatchObject({ success: { commands: [{ actorCommandIndex: 1 }] } });
+      expect(frames).toHaveLength(1);
+      await evictDurableObject(history);
+      await runDurableObjectAlarm(history);
+      await expect
+        .poll(() => frames.slice(1))
+        .toMatchObject([
+          { type: 'commands', commands: [{ aggregateIndex: 1, pushIndex: 1 }] },
+          {
+            type: 'historyCommand',
+            command: { actorCommandIndex: 1, sessionId: 'sesn_hibernate' },
+          },
+        ]);
+      expect(await cursor()).toMatchObject({
+        deliveredThrough: 1,
+        historyDeliveredThrough: 1,
+      });
+    } finally {
+      socket.close();
+    }
+  },
+);

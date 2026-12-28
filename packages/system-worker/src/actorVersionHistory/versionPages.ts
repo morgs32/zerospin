@@ -1,6 +1,10 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError, type IZerospinError } from '@zerospin/error';
+import {
+  makeZerospinError,
+  prettyUnknownFailure,
+  type IZerospinError,
+} from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { type actorChainDbConfig } from './actorChainDbConfig.js';
@@ -25,6 +29,13 @@ export type IVersionPages<SOURCE, COMMAND, PAGE> = {
   >;
   archivePage: (after: number, through: number, limit: number) => PAGE;
 };
+
+function archiveTransportFailure(cause: unknown) {
+  return makeZerospinError({
+    code: 'actor-archive-transport-failed',
+    cause: prettyUnknownFailure(cause),
+  });
+}
 
 export function versionPages<SOURCE, COMMAND, PAGE>(
   props: IVersionPages<SOURCE, COMMAND, PAGE>,
@@ -58,9 +69,10 @@ export function versionPages<SOURCE, COMMAND, PAGE>(
         actorVersionArchiveSize;
     const archive = yield* archiveAt(sourceKey, first);
     const last = Math.min(through, first + actorVersionArchiveSize - 1);
-    const { commands } = yield* Effect.promise(() =>
-      archive.getPage(archivePage(after, last, limit)),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    const { commands } = yield* Effect.tryPromise({
+      try: () => archive.getPage(archivePage(after, last, limit)),
+      catch: archiveTransportFailure,
+    }).pipe(Effect.flatMap(readRpcEnvelope));
     if (
       !commands.length ||
       commands.length > limit ||
@@ -92,9 +104,10 @@ export function versionPages<SOURCE, COMMAND, PAGE>(
         limit: actorVersionArchiveSize,
         fromRow,
       });
-      yield* Effect.promise(() =>
-        archive.appendExposedCommands({ sourceKey, commands }),
-      ).pipe(Effect.flatMap(readRpcEnvelope));
+      yield* Effect.tryPromise({
+        try: () => archive.appendExposedCommands({ sourceKey, commands }),
+        catch: archiveTransportFailure,
+      }).pipe(Effect.flatMap(readRpcEnvelope));
       after += commands.length;
     }
     return through;
