@@ -95,15 +95,23 @@ another snapshot. `initializeOwners` rechecks the selection after remote calls
 and clears only the pending request it covered. See
 [Agent initialization](/handbook/checkpointed-agent-initialization).
 
-## Start publishing Aggregate selections
+## Deliver an Actor selection
 
-A Service can [import an Aggregate Actor’s selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service) before anyone opens a Session on the new Aggregate release. After Service startup, `SystemRepo.initializeAggregateReleases` visits existing Aggregate IDs. A local or self-hosted Instance starts the releases that publish selections. Hosted startup covers every listed release.
+An Aggregate can [publish a directory to several Services](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service). A Service can publish a different selection to each subscribing Aggregate instance. The source VersionRepo identifies a selection by Actor name, Actor version and bound identity values. The subscription also identifies the System, both releases, the Aggregate instance and the import namespace. Both the source and the consuming Chain check the declared binding against their addresses.
 
-For each affected ID, `AggregateChain.enrollAggregateReleases` records the replay boundary and `SystemRepo` waits for the selected `AggregateVersionRepo` instances to start. This lets a rebuild process earlier commands even when the Aggregate never receives another write. New Aggregate IDs enroll the listed releases on `AggregateChain` startup. Delivery to the Service proceeds asynchronously.
+### Enrollment and capture
 
-A branch publishes one snapshot through its inherited checkpoint. A rebuild waits for the last command through its enrollment position. Later first evaluations on the publishing release compare the selected rows before and after the transaction, including changes from replay of another release’s commands. Restoring a retained evaluation skips publication. Replay never reissues the application’s command operations.
+The source VersionRepo arms its alarm before recording a new subscription at the selection’s current tip. A null acknowledgement means the subscriber still needs an initial input. Enrolling again preserves both enrollment and acknowledgement. The first delivery reads the complete current selection and its tip together, so a dormant source can supply existing rows, including inherited branch resources, without another write. The source stores no initial snapshot.
 
-`AggregateVersionRepo` saves each change in `selectionPublications` with the materialization checkpoint. `ServiceChain.admitAggregateSelection` assigns one `serviceIndex` for that Aggregate instance, release, Actor, model and source position. A lost reply retries the saved input at the same position. Once `ServiceChain` acknowledges admission, `AggregateVersionRepo` deletes the pending row. `ServiceVersionRepo` executes the admitted command to update the imported model. Service replay reads those same inputs, independently of the Aggregate’s current state.
+During command execution or first evaluation on replay, the VersionRepo compares the selected rows before and after all writes, including extensions. A related model can change which rows match. For each changed selection, one transaction commits the model changes, materialization progress, selection tip and one immutable delta containing all exposed upserts and deletions. The delta names the previous position of that selection. If Acme changes at 40 and 42 while Beacon changes at 41, Acme’s second delta names 40. Restoring an already evaluated command produces no new delta.
+
+### Admission, cleanup and replay
+
+One queue per source VersionRepo serves all its subscriptions. The sender closes the read transaction before calling `ServiceChain.admitAggregateSelection` or `AggregateChain.admitServiceSelection`. The Chain records the first initial input and its assigned command together, even for an empty selection at zero. If the reply for 42 is lost and a retry offers 43, the Chain returns the original assignment at 42. The sender then delivers delta 43. An identical delta retry returns the existing assignment. A conflict or missing predecessor stops that subscription.
+
+The source acknowledges the admitted position and deletes pending deltas in one transaction. Each selection retains everything above its lowest subscriber acknowledgement, using the enrollment position for subscribers still awaiting an initial reply. A lagging subscriber can keep a delta available without blocking another subscriber’s progress.
+
+The consuming VersionRepo applies the whole input through one generated System command. A failure rolls back all its model writes. The release records its own `outcome`. On replay the command reads the retained input, so an intervening application command sees the selection at its original position. A successor that inherits an unchanged import replays those commands without receiving a second stream of deliveries.
 
 ## How a Repo opens its database
 

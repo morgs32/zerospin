@@ -88,7 +88,7 @@ export const teamInvitations = sdk.importAggregateSelection({
 
 [`usersV1`](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/usersV1.ts) registers `imports: { teamInvitation: teamInvitations }` alongside its own `models`. Two Teams can both issue `inv_offer`. Each imported row has its own `id`. The pair `aggregateId` and `resourceId` identifies the original invitation.
 
-Zerospin compares the Actor’s selection before and after the Aggregate’s writes in the same transaction. It sends new or changed rows and removes rows that leave the selection, including changes caused by related models. Creating, revoking or deciding an invitation requires only the Team’s own writes.
+Zerospin compares the Actor’s selection before and after the Aggregate’s writes in the same transaction. It sends new or changed rows and removes rows that leave the selection, including changes caused by related models. Creating, revoking or deciding an invitation requires only the Team’s own writes. Other Services can independently import the same directory. Each receives the complete selection first and then [ordered changes across every exposed model](/handbook/system-runtime#deliver-an-actor-selection).
 
 The [account Actor](https://github.com/morgs32/zerospin/blob/main/examples/team-chatroom/src/zerospin/actors/accountV1.ts) selects direct invitations, the user's previous decisions and pending invitations matching a verified email address. An address verified later can reveal an existing invitation without another Team command.
 

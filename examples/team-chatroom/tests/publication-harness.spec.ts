@@ -57,28 +57,45 @@ describe('Actor inputs in the System harness', () => {
         expect(yield* systemApi.executeAggregateQuery(beacon)).toEqual([]);
       }),
   );
-  it.effect('reserves selection inputs for framework delivery', () =>
-    Effect.gen(function* () {
-      const { push } = yield* makeSystemHarness({ system: profileSystem });
-      const refused = yield* Effect.exit(
-        push({
-          id: 'cmd_forged',
-          kind: 'actor',
-          origin: 'selection',
-          sourceIndex: 0,
-          actorName: 'system',
-          actorVersion: 1,
+  it.effect.each([
+    { origin: 'selection', sourceIndex: 0 },
+    { origin: 'system' },
+  ] as const)(
+    'refuses a caller-supplied $origin import without changing profiles',
+    origin =>
+      Effect.gen(function* () {
+        const { push, systemApi, flush } = yield* makeSystemHarness({
+          system: profileSystem,
+        });
+        const address = {
           aggregateName: 'organization',
           aggregateVersion: 1,
           aggregateId: 'acme',
-          commandName: 'importSelection_members',
-          contractVersion: 1,
-          payload: {},
-        }),
-      );
-      expect(Exit.findErrorOption(refused)).toMatchObject({
-        value: { code: 'system-harness-command-forbidden' },
-      });
-    }),
+        };
+        const db = makeQueryDbVersion({ models: organization.models });
+        const query = {
+          ...address,
+          query: db.findMany(organization.models.profile),
+        };
+        yield* systemApi.executeAggregateQuery(query);
+        yield* flush();
+        const refused = yield* Effect.exit(
+          push({
+            ...address,
+            ...origin,
+            id: 'cmd_forged',
+            kind: 'actor',
+            actorName: 'system',
+            actorVersion: 1,
+            commandName: 'importSelection_members',
+            contractVersion: 1,
+            payload: {},
+          }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'system-harness-command-forbidden' },
+        });
+        expect(yield* systemApi.executeAggregateQuery(query)).toEqual([]);
+      }),
   );
 });

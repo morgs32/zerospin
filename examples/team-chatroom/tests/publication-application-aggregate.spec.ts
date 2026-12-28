@@ -28,7 +28,8 @@ import { profileSystem } from './selectionFixtures.ts';
 
 const rebuilt = upgradeAggregate({ rebuildFrom: organization, version: 2 });
 const system = makeSystem({
-  ...profileSystem,
+  name: profileSystem.name,
+  services: profileSystem.services,
   aggregates: { organization: { releases: { 1: organization, 2: rebuilt } } },
 });
 const { managedRuntime } = makeConfig({ system });

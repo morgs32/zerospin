@@ -95,7 +95,7 @@ version in that release. External implementations belong only in
 
 Register the publishing Actor on the exact source release. Use a read-only Actor other than `system`. Omit authentication, authorization, Aggregate API bindings, Session, guards and active or deprecated command grants. Declare whole-row selections over the source models. Limit fields with `makeLimitedModel` in `publication.exposedModels`.
 
-Use the stable definition from `defineAggregate` or `defineService` and pin the source release and Actor versions. Import every exposed model with its original model name and the same subscription `namespace`. The consuming release includes the imports in its queryable `models`. Authored contracts can read them but cannot write them.
+Use the stable definition from `defineAggregate` or `defineService` and pin the source release and Actor versions. Import every exposed model with its original model name and the same subscription `namespace`. The consuming release includes the imports in its queryable `models`. Authored contracts can read them but cannot write them. Zerospin generates one internal System command per namespace. All exposed models in an input change together. See [delivery and replay](/handbook/system-runtime#deliver-an-actor-selection).
 
 A Service gives each imported Aggregate row a local `id`. Its `aggregateId` and `resourceId` identify the source instance and original prefixed row ID. Reserve those attribute names on the exposed Aggregate model. See [Team Chatroom’s invitation inbox](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service).
 
