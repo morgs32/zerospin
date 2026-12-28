@@ -475,6 +475,13 @@ const fixturePlacements: Readonly<
     runner: 'system',
   },
   'repo-lifecycle': { releases: lifecycleReleases, runner: 'system' },
+  'selection-readiness': {
+    releases: [
+      aggregateRelease('organization', 1, './system.ts', 'organization'),
+      serviceRelease('users', 1, './system.ts', 'profileService'),
+    ],
+    runner: 'system',
+  },
   'retire-release-dependencies': {
     releases: lifecycleReleases,
     runner: 'system',

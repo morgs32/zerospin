@@ -22,6 +22,7 @@ import {
   prepareSystemSpecRegistration,
   writeSystemSpecRegistration,
 } from './registerSystemSpec/registerSystemSpecTx.js';
+import { recordSelectionReadiness } from './selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
@@ -227,5 +228,6 @@ export function commitHostedCatalog(
       owners: registration || pending?.hosted?.owners ? { services } : null,
     },
   });
+  recordSelectionReadiness(kv, spec, 'pending');
   kv.put('hosted-pins:' + catalog.spec.hash, catalog.pins);
 }
