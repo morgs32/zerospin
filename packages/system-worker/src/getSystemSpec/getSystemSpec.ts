@@ -35,17 +35,21 @@ function readCatalogSystemSpec(
   );
 }
 
-/** Resolve fresh public pins against every accepted snapshot, including releases omitted from the serving deployment. */
-export const findExecutableOwnerSpec = (
-  release: IOwnerRelease,
-  aggregateId?: string,
-) =>
-  readCatalogSystemSpec(() =>
+type IExecutableOwner = {
+  release: IOwnerRelease;
+  aggregateId?: string | undefined;
+};
+
+/** Supply an Aggregate ID only for authenticated use. The catalog may initialize its subscriptions. */
+export function findExecutableOwnerSpec(props: IExecutableOwner) {
+  const { release, aggregateId } = props;
+  return readCatalogSystemSpec(() =>
     env.SYSTEM_REPO.getByName('system').getExecutableOwnerSpec(
       release,
       aggregateId,
     ),
   );
+}
 
 export const getAcceptedAgentSpec = Effect.fn('getAcceptedAgentSpec')(
   function* (selection: IAgentCatalogSelection) {
@@ -61,8 +65,9 @@ export const getAcceptedAgentSpec = Effect.fn('getAcceptedAgentSpec')(
 
 export const requireExecutableQueryRelease = Effect.fn(
   'requireExecutableQueryRelease',
-)(function* (release: IOwnerRelease, aggregateId?: string) {
-  const spec = yield* findExecutableOwnerSpec(release, aggregateId);
+)(function* (props: IExecutableOwner) {
+  const { release } = props;
+  const spec = yield* findExecutableOwnerSpec(props);
   if (spec !== null) return getDeclaredOwnerRelease(spec, release).declared;
 
   // Preserve the public query's distinction between an unknown owner and an unlisted version.

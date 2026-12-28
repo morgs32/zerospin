@@ -21,10 +21,10 @@ export const getAggregateApi = rpcMethod({
   function* ({ zerospinSecretKey, ...address }) {
     const systemId = yield* authenticateInstanceSecret(zerospinSecretKey);
     const { aggregateId, ...release } = address;
-    const { apiMethods } = yield* requireExecutableQueryRelease(
+    const { apiMethods } = yield* requireExecutableQueryRelease({
       release,
       aggregateId,
-    );
+    });
     const repo = yield* getAggregateVersionRepo({
       key: { systemId, ...address },
     });

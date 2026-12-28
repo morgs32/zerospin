@@ -1,3 +1,4 @@
+import { it } from '@effect/vitest';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import {
@@ -26,7 +27,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 
 import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
@@ -575,9 +576,7 @@ it('keeps the same Service push retryable while application access is pending', 
     .spyOn(ServiceVersionRepo.prototype, 'checkSessionAccess')
     .mockResolvedValue(
       await Effect.runPromise(
-        makeWorkerRpcEnvelope(
-          Effect.fail(makeZerospinError('owner-release-not-ready')),
-        ),
+        makeWorkerRpcEnvelope(makeZerospinError('owner-release-not-ready')),
       ),
     );
   const push = JSON.stringify({
@@ -599,6 +598,7 @@ it('keeps the same Service push retryable while application access is pending', 
   }
   expect(live.frames.at(-1)?.type).toBe('replay-complete');
   expect(joining.frames).toEqual([]);
+  expect(await readLocks()).toEqual([]);
   expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
     _tag: 'Success',
     success: null,

@@ -20,7 +20,9 @@ export const getServiceApi = rpcMethod({
 })(
   function* ({ zerospinSecretKey, ...address }) {
     const systemId = yield* authenticateInstanceSecret(zerospinSecretKey);
-    const { apiMethods } = yield* requireExecutableQueryRelease(address);
+    const { apiMethods } = yield* requireExecutableQueryRelease({
+      release: address,
+    });
     const repo = yield* getServiceVersionRepo({
       key: { systemId, ...address },
     });
