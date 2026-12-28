@@ -260,10 +260,10 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
         env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
     ) {
       // System commands carry no claims and therefore never reach the Session check.
-      const spec = yield* findExecutableOwnerSpec(
+      const spec = yield* findExecutableOwnerSpec({
         release,
-        aggregate ? input.aggregateId : undefined,
-      );
+        aggregateId: aggregate ? input.aggregateId : undefined,
+      });
       if (spec === null) {
         return yield* makeZerospinError('system-spec-not-accepted');
       }

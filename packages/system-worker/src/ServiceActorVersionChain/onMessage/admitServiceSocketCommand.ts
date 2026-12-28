@@ -33,7 +33,7 @@ export const admitServiceSocketCommand = Effect.fn(
     { type: 'pushServiceCommand' }
   >['command'];
 }) {
-  const { connection, key, contractVersions, command } = props;
+  const { db, connection, key, contractVersions, command } = props;
 
   // 1 — Claim synchronously so another push cannot overlap this one.
   const state = connection.state;
@@ -91,7 +91,7 @@ export const admitServiceSocketCommand = Effect.fn(
         if (result._tag === 'Failure') {
           const close = accessClose(result.failure);
           if (close) {
-            disposeConnection({ db: props.db, connection, ...close });
+            disposeConnection({ db, connection, ...close });
             return;
           }
         }

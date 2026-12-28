@@ -115,6 +115,9 @@ const unavailable = {
   _tag: 'Failure',
   failure: { code: 'session-access-unavailable' },
 };
+const pendingReleaseReply = makeWorkerRpcEnvelope(
+  makeZerospinError('owner-release-not-ready'),
+);
 const revokedSocket = { code: 4003, reason: 'session-access-revoked' };
 const account = { aggregateName: 'account', aggregateVersion: 1 };
 const reservations = { serviceName: 'reservations', serviceVersion: 1 };
@@ -1213,13 +1216,30 @@ describeSystem?.('Native typed SystemApi', () => {
         if (id !== aggregateId && !('serviceName' in release)) {
           return lookup.call(this, release, id);
         }
-        return Effect.runPromise(
-          makeWorkerRpcEnvelope(
-            Effect.fail(makeZerospinError('owner-release-not-ready')),
-          ),
-        );
+        return Effect.runPromise(pendingReleaseReply);
       });
   }
+
+  it('refuses invalid credentials without initializing the requested Aggregate ID', async () => {
+    await initializeApi();
+    const aggregateId = 'unverified';
+    const pending = pauseApplicationAccess(aggregateId);
+    const access = await viewerApi().authenticate({
+      aggregateId,
+      credentials: { userId: 'refused' },
+    });
+    const session = await access.openSession(viewerRequest);
+    expect((await session.getSnapshot(snapshot())).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-authentication-failed' },
+    });
+    expect(pending).not.toHaveBeenCalledWith(account, aggregateId);
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect(
+      (await catalog.hasAggregate({ aggregateName: 'account', aggregateId }))
+        .result,
+    ).toEqual({ _tag: 'Success', success: false });
+  });
 
   it('blocks claimless SystemApi commands before either Chain assigns a position', async () => {
     const api = await initializeApi();
@@ -1245,12 +1265,16 @@ describeSystem?.('Native typed SystemApi', () => {
     const pending = pauseApplicationAccess(aggregateId);
     env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY = 'hosted-readiness';
     try {
-      expect(await Effect.runPromise(Effect.flip(write))).toMatchObject({
-        code: 'owner-release-not-ready',
-      });
-      expect(await Effect.runPromise(Effect.flip(create))).toMatchObject({
-        code: 'owner-release-not-ready',
-      });
+      const aggregateExit = await Effect.runPromiseExit(write);
+      const serviceExit = await Effect.runPromiseExit(create);
+      for (const failure of [
+        Exit.findErrorOption(aggregateExit),
+        Exit.findErrorOption(serviceExit),
+      ]) {
+        expect(failure).toMatchObject({
+          value: { code: 'owner-release-not-ready' },
+        });
+      }
       expect(await aggregateProgress(aggregate)).toEqual(beforeAggregate);
       expect(await serviceProgress(reservationsChain)).toEqual(beforeService);
     } finally {
@@ -1274,8 +1298,10 @@ describeSystem?.('Native typed SystemApi', () => {
     const address = { ...account, aggregateId, zerospinSecretKey: 'sk_dev' };
     const serviceAddress = { ...reservations, zerospinSecretKey: 'sk_dev' };
     const pending = pauseApplicationAccess(aggregateId);
-    expect(await Effect.runPromise(Effect.flip(read))).toMatchObject({
-      code: 'owner-release-not-ready',
+    expect(
+      Exit.findErrorOption(await Effect.runPromiseExit(read)),
+    ).toMatchObject({
+      value: { code: 'owner-release-not-ready' },
     });
     await expect(gateway.getAggregateApi(address)).rejects.toThrow(
       'owner-release-not-ready',
@@ -1292,6 +1318,31 @@ describeSystem?.('Native typed SystemApi', () => {
         }),
       ),
     ).toEqual([]);
+    pending.mockRestore();
+    expect(await Effect.runPromise(read)).toEqual([]);
+    const opened = [
+      await gateway.getAggregateApi(address),
+      await gateway.getServiceApi(serviceAddress),
+    ];
+    for (const api of opened) {
+      expect(await api.countReservations!('all')).toMatchObject(
+        emptyReservations,
+      );
+    }
+  });
+
+  it('refuses Sessions while the Aggregate read grant and Service release are pending', async () => {
+    await initializeApi();
+    const aggregateId = 'waiting';
+    const pending = pauseApplicationAccess(aggregateId);
+    const register = SystemRepo.prototype.registerReleaseUse;
+    vi.spyOn(SystemRepo.prototype, 'registerReleaseUse').mockImplementation(
+      function (this: SystemRepo, registration, hosted) {
+        return registration.repoType === 'AggregateVersionRepo'
+          ? Effect.runPromise(pendingReleaseReply)
+          : register.call(this, registration, hosted);
+      },
+    );
     const actor = await viewerApi().authenticate({
       ...viewerIdentity,
       aggregateId,
@@ -1303,22 +1354,12 @@ describeSystem?.('Native typed SystemApi', () => {
       ...operatorAddress,
       credentials: { passcode: '2468' },
     });
+    expect(pending).not.toHaveBeenCalledWith(account, aggregateId);
     const aggregateSession = await actor.openSession(viewerRequest);
     const serviceSession = await access.authorize(operatorRequest);
     for (const session of [aggregateSession, serviceSession]) {
       expect((await session.getSnapshot(snapshot())).result).toMatchObject(
         unavailable,
-      );
-    }
-    pending.mockRestore();
-    expect(await Effect.runPromise(read)).toEqual([]);
-    const opened = [
-      await gateway.getAggregateApi(address),
-      await gateway.getServiceApi(serviceAddress),
-    ];
-    for (const api of opened) {
-      expect(await api.countReservations!('all')).toMatchObject(
-        emptyReservations,
       );
     }
   });
@@ -1340,13 +1381,7 @@ describeSystem?.('Native typed SystemApi', () => {
     });
     const pending = vi
       .spyOn(SystemRepo.prototype, 'registerReleaseUse')
-      .mockResolvedValue(
-        await Effect.runPromise(
-          makeWorkerRpcEnvelope(
-            Effect.fail(makeZerospinError('owner-release-not-ready')),
-          ),
-        ),
-      );
+      .mockResolvedValue(await Effect.runPromise(pendingReleaseReply));
     for (const api of [accountApi, serviceApi]) {
       const { result } = await api.countReservations!('all');
       expect(result).toMatchObject({
@@ -2316,11 +2351,7 @@ describeHolder?.('Account holder access', () => {
       systemRepo,
       await session.createWebSocketTicket(ticketRequest),
     );
-    const unavailableReply = await Effect.runPromise(
-      makeWorkerRpcEnvelope(
-        Effect.fail(makeZerospinError('owner-release-not-ready')),
-      ),
-    );
+    const unavailableReply = await Effect.runPromise(pendingReleaseReply);
     const checkpoint = AggregateActorHistory.prototype.getCheckpoint;
     vi.spyOn(
       AggregateActorHistory.prototype,

@@ -17,10 +17,9 @@ export const authenticateAggregateActor = Effect.fn(
 )(function* (props: Parameters<typeof authenticateAggregate>[0]) {
   const { aggregateName, aggregateVersion } = props;
   const release = { aggregateName, aggregateVersion };
-  if (
-    (yield* findExecutableOwnerSpec(release, props.request.aggregateId)) ===
-    null
-  ) {
+  // The caller selected the ID. Leave its subscriptions to Session reads
+  // and command admission after the Actor verifies the credentials.
+  if ((yield* findExecutableOwnerSpec({ release })) === null) {
     return yield* makeZerospinError('identity-aggregate-unavailable');
   }
   return yield* callActorRelease({
@@ -50,7 +49,7 @@ export const authenticateServiceActor = Effect.fn('authenticateServiceActor')(
   function* (props: Parameters<typeof admitService>[0]) {
     const { serviceName, serviceVersion } = props;
     const release = { serviceName, serviceVersion };
-    if ((yield* findExecutableOwnerSpec(release)) === null) {
+    if ((yield* findExecutableOwnerSpec({ release })) === null) {
       return yield* makeZerospinError('identity-service-unavailable');
     }
     return yield* callActorRelease({

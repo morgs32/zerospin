@@ -19,7 +19,9 @@ export const executeServiceQuery = makeFn('SystemWorker.executeServiceQuery')(
       config,
       models,
     } = props;
-    yield* requireExecutableQueryRelease({ serviceName, serviceVersion });
+    yield* requireExecutableQueryRelease({
+      release: { serviceName, serviceVersion },
+    });
     const key = { systemId, serviceName, serviceVersion };
     const query = { modelName, mode, config, models };
     const repo = yield* (yield* ServiceVersionRepos).getRepo({ key });
