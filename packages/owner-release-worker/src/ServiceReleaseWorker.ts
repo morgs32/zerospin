@@ -330,14 +330,6 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.catchupCommands(...args));
     }
 
-    async getServiceApiMethods(
-      ...[key, ...args]: Parameters<IServiceOperations['getServiceApiMethods']>
-    ): ReturnType<IServiceOperations['getServiceApiMethods']> {
-      const repo = await this.#getServiceVersionRepo(key);
-      using names = await repo.getReleaseApiMethods(...args);
-      return [...names];
-    }
-
     async readServiceApi(
       ...[key, ...args]: Parameters<IServiceOperations['readServiceApi']>
     ): ReturnType<IServiceOperations['readServiceApi']> {

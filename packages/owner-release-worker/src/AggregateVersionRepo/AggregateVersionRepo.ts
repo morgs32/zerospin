@@ -597,11 +597,6 @@ export class AggregateVersionRepo
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 
-  async getReleaseApiMethods() {
-    await this.activate();
-    return Object.keys(this.#getRelease().api);
-  }
-
   /** Named access reads catch up through a finalized prefix inside the pin. */
   async readReleaseApi(
     method: string,

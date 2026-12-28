@@ -4,14 +4,16 @@ import { RpcTarget } from 'capnweb';
 import type { IServiceVersionRepo } from '../../ServiceVersionRepo/types.js';
 
 /** Only the SDK gateway issues a capability. Calls to the pinned release return data. */
-export async function releaseApi(
-  repo: Pick<IServiceVersionRepo, 'getReleaseApiMethods' | 'readReleaseApi'>,
-): Promise<IReleaseApiRpc>;
-export async function releaseApi(
-  repo: Pick<IServiceVersionRepo, 'getReleaseApiMethods' | 'readReleaseApi'>,
-): Promise<unknown> {
+export function releaseApi(
+  repo: Pick<IServiceVersionRepo, 'readReleaseApi'>,
+  methods: readonly string[],
+): IReleaseApiRpc;
+export function releaseApi(
+  repo: Pick<IServiceVersionRepo, 'readReleaseApi'>,
+  methods: readonly string[],
+): unknown {
   class ReleaseApi extends RpcTarget {}
-  for (const method of await repo.getReleaseApiMethods()) {
+  for (const method of methods) {
     Object.defineProperty(ReleaseApi.prototype, method, {
       async value(input: unknown) {
         const reply = await repo.readReleaseApi(method, input);

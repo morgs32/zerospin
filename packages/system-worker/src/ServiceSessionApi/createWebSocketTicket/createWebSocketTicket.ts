@@ -11,6 +11,7 @@ import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { SystemRepos } from '../../repoServices/SystemRepos.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
+import { sessionFailure } from '../../sessionFailure.js';
 import {
   identifyDeniedSession,
   serviceSessionIdentity,
@@ -102,6 +103,6 @@ export const createWebSocketTicket = rpcMethod({
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),
-    onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+    onFailure: sessionFailure,
   },
 );

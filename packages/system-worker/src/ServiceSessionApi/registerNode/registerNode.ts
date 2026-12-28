@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceChains } from '../../repoServices/ServiceChains.js';
+import { sessionFailure } from '../../sessionFailure.js';
 import { Initialized } from '../Initialized.js';
 
 /** Register or verify a producer only through its authorized session capability. */
@@ -64,6 +65,6 @@ export const registerNode = rpcMethod({
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),
-    onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+    onFailure: sessionFailure,
   },
 );

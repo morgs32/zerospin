@@ -7,6 +7,7 @@ import * as Effect from 'effect/Effect';
 import type { Connection } from 'partyserver';
 
 import type { IAggregateProjectionKey } from '../../aggregateProjection/resolveAggregateProjectionView.js';
+import { sessionFailureCode } from '../../sessionFailure.js';
 import type { IAggregateConnectionCapabilities } from '../connectionCapabilities.js';
 import type { IAggregateSessionConnectionState } from '../connectionState.js';
 import { disposeConnection } from '../disposeConnection.js';
@@ -89,11 +90,11 @@ export const admitAggregateSocketCommand = makeFn(
           return;
         }
         // Access outages must leave the original staged command retryable.
-        if (
-          settled.result._tag === 'Failure' &&
-          isActorSocketAccessReason(settled.result.failure.code)
-        ) {
-          return yield* makeZerospinError(settled.result.failure.code);
+        if (settled.result._tag === 'Failure') {
+          const code = sessionFailureCode(settled.result.failure);
+          if (isActorSocketAccessReason(code)) {
+            return yield* makeZerospinError(code);
+          }
         }
         yield* Effect.sync(() => {
           if (connection.readyState !== 1) return;

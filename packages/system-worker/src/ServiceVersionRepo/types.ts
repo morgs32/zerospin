@@ -71,7 +71,6 @@ export interface IServiceVersionRepo {
     >
   >;
 
-  getReleaseApiMethods(): Promise<string[]>;
   readReleaseApi(
     method: string,
     input: unknown,
