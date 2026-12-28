@@ -43,6 +43,7 @@ import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 
+import { connectionLocks } from '../../src/actorSocket/connectionLocks.ts';
 import * as delivery from '../../src/actorSocket/delivery.ts';
 import type { IState } from '../../src/actorSocket/types.ts';
 import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
@@ -64,6 +65,7 @@ import { callActorRelease } from '../../src/ownerOperations/callActorRelease.ts'
 import { callOwnerRelease } from '../../src/ownerOperations/callOwnerRelease.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
 import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
@@ -85,6 +87,9 @@ const systemTest = testIn('native-system-api');
 const describeSystem = isWorkerdProject('native-system-api')
   ? describe
   : undefined;
+const ticketTest = isWorkerdProject('native-system-api-colocated')
+  ? it
+  : systemTest;
 const aggregateTest = testIn('native-system-api-aggregate');
 const serviceTest = testIn('native-system-api-service');
 
@@ -2213,9 +2218,9 @@ function pauseAccessCheck(reply: 'refuse' | 'grant' | 'recheck' = 'recheck') {
   });
   return { started: started.promise, release: release.resolve };
 }
-const describeHolder = isWorkerdProject('native-system-api-service')
-  ? undefined
-  : describe;
+const describeHolder = isWorkerdProject('native-system-api-aggregate')
+  ? describe
+  : describeSystem;
 describeHolder?.('Account holder access', () => {
   beforeEach(async () => {
     if (isWorkerdProject('native-system-api')) {
@@ -3076,6 +3081,101 @@ const operatorIdentity = {
   ...operatorAddress,
   credentials: { passcode: '2468' },
 };
+
+function readSessionAdmission(chain: AggregateActorChain | ServiceActorChain) {
+  const [connection] = chain.getConnections<IState>();
+  const state = connection?.state;
+  if (!connection || !state) return;
+  return {
+    ...state,
+    lock: connectionLocks(chain.db).read(connection.id, state),
+  };
+}
+
+ticketTest.each([
+  {
+    path: '/ws-aggregate-session-commands',
+    modelNames: [],
+    claims: viewerClaims,
+    sessionName: viewerRequest.sessionName,
+    readState() {
+      const chain = Effect.runSync(
+        getAggregateActorChain({ key: viewerKey() }),
+      );
+      return runInDurableObject(chain, readSessionAdmission);
+    },
+    async issue() {
+      const actor = await viewerApi().authenticate(viewerIdentity);
+      const session = await actor.openSession({
+        ...viewerRequest,
+        aggregateSessionLock: { ...viewerLock, models: {} },
+      });
+      return session.createWebSocketTicket(ticketRequest);
+    },
+  },
+  {
+    path: '/ws-service-session-commands',
+    modelNames: ['reservation'],
+    claims: operatorClaims,
+    sessionName: operatorRequest.sessionName,
+    readState() {
+      const chain = Effect.runSync(
+        getServiceActorChain({
+          key: {
+            systemId: getInstanceSystemId(),
+            serviceName: reservations.serviceName,
+            actorName: operator.name,
+            identity: operatorClaims.identity,
+          },
+        }),
+      );
+      return runInDurableObject(chain, readSessionAdmission);
+    },
+    async issue() {
+      const api = new ServiceApi({ systemName: system.name, ...reservations });
+      const actor = await api.admit(operatorIdentity);
+      const session = await actor.authorize({
+        ...operatorRequest,
+        serviceSessionLock: { ...operatorLock, contracts: {} },
+      });
+      return session.createWebSocketTicket({
+        args: [{ serviceVersion: 1 }],
+        traceContext: null,
+      });
+    },
+  },
+])(
+  'opens $path once despite forged routing headers',
+  async ({ path, issue, readState, modelNames, claims, sessionName }) => {
+    await initializeApi();
+    const { result } = await issue();
+    if (result._tag === 'Failure') throw result.failure;
+    const url = `https://tickets.example${path}?ticket=${result.success.ticket}`;
+    const headers = {
+      Upgrade: 'websocket',
+      'x-zerospin-admission': 'forged',
+      'x-zerospin-claims': 'caller-claims',
+      'x-zerospin-producer': 'caller-node',
+    };
+    const response = await SELF.fetch(url, { headers });
+    expect(response.status).toBe(101);
+    const socket = response.webSocket!;
+    socket.accept();
+    await expect.poll(readState).toEqual({
+      binding: expect.any(String),
+      phase: 'awaiting-resume',
+      lock: { modelNames, contractVersions: {} },
+      claims: expect.objectContaining(claims),
+      sessionName,
+      ownerVersion: 1,
+      actorVersion: 1,
+      issuedNodeId: null,
+    });
+    expect((await SELF.fetch(url, { headers })).status).toBe(401);
+    socket.close();
+  },
+);
+
 serviceTest.each([
   [{ actorName: 'auditor' }, 'actor-version-unsupported'],
   [{ actorVersion: 2 }, 'actor-version-unsupported'],

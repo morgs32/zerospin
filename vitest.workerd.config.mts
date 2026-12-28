@@ -365,6 +365,7 @@ const fixturePlacements: Readonly<
     runner: { serviceName: 'users', serviceVersion: 1 },
   },
   'native-system-api': { releases: nativeReleases, runner: 'system' },
+  'native-system-api-colocated': { releases: [], runner: 'system' },
   'native-system-api-aggregate': {
     releases: nativeReleases,
     runner: nativeAccount.release,
@@ -688,6 +689,7 @@ const projectVariants: Readonly<Record<string, readonly string[] | undefined>> =
       'aggregate-time-v6',
     ],
     'native-system-api': [
+      'native-system-api-colocated',
       'native-system-api-aggregate',
       'native-system-api-service',
     ],
@@ -1037,6 +1039,16 @@ async function makeFixturePlacement(
     },
     r2Buckets: teamFiles ? ['BUCKET', 'PUBLIC_FILES'] : fixtureBuckets,
   };
+  if (project === 'native-system-api-colocated') {
+    return {
+      setup: "export * from '../tests/native-system-api/colocated.ts';",
+      miniflare: {
+        ...rootOptions,
+        durableObjects: workerOptions.durableObjects,
+        workers: [],
+      },
+    };
+  }
   const agentOptions =
     agentName === undefined
       ? undefined
