@@ -75,7 +75,9 @@ async function readMailboxState(aggregateId: string, nextIndex: number) {
   return {
     nextCommand: result.success,
     producers,
-    registrations,
+    registrations: registrations.filter(row =>
+      row.repoName.includes(`/${aggregateId}/`),
+    ),
     deliveries: deliveries.result.success.rows,
     markers: (await env.BUCKET.list()).objects
       .map(object => object.key)
@@ -129,15 +131,22 @@ it('delivers one identity-bound reference from a Worker without an Instance secr
     },
   );
   expect(results).toEqual(['Success', 'aggregate-authentication-failed']);
-  expect(await readMailboxState('permitted', 2)).toEqual({
-    markers: ['revoked/permitted'],
-    deliveries: [
-      expect.objectContaining({ id: 'dlv_first', workerId: 'inbound' }),
-    ],
-    nextCommand: null,
-    producers: [],
-    registrations: [],
-  });
+  await expect
+    .poll(() => readMailboxState('permitted', 2))
+    .toEqual({
+      markers: ['revoked/permitted'],
+      deliveries: [
+        expect.objectContaining({ id: 'dlv_first', workerId: 'inbound' }),
+      ],
+      nextCommand: null,
+      producers: [],
+      registrations: [
+        expect.objectContaining({
+          repoType: 'AggregateActorChain',
+          repoName: `aac_${systemId}/permitted/mailbox/inboundEmail/{"workerId":"inbound"}`,
+        }),
+      ],
+    });
   // 3. Only the first delivery and its verified facts belong in history.
   const history = await Effect.runPromise(
     getAggregateVersionChain({
