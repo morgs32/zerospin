@@ -7,6 +7,7 @@ import {
   getAggregateSelectionSubscriptions,
   getServiceSelectionSubscriptions,
 } from '@zerospin/core/system/selectionSubscriptions';
+import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 
@@ -16,7 +17,6 @@ import {
   subscribeAggregateSelection,
   subscribeServiceSelection,
 } from '../initialize/initializeSelections.js';
-import { readAcceptedSystemSpecs } from '../registerSystemSpec/readAcceptedSystemSpecs.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
 import { isReleaseRetired } from '../retireRelease/retiredRelease.js';
 import { selectionReadinessKey } from '../selectionReadiness.js';
@@ -63,6 +63,41 @@ const registerAggregateTx = makeTx('SystemRepo.registerAggregateTx')(function* (
   return true;
 });
 
+// Registration needs one declaration per subscribing release. Prefer the
+// serving catalog, then the newest accepted declaration for omitted consumers.
+// Leave validation of superseded declarations to deployment preflight.
+function readSubscriptionCatalogs(
+  db: IDb<typeof systemRepoDbConfig>,
+  hash: string,
+  aggregateName: string,
+) {
+  const table = systemRepoDbConfig.schema.acceptedSystemSpecs;
+  const rows = db
+    .select()
+    .from(table)
+    .where(sql`
+      ${table.hash} = ${hash} OR rowid IN (
+        SELECT max(c.rowid)
+        FROM ${table} AS c, json_each(c.spec, '$.aggregates') AS owner,
+             json_each(owner.value, '$.releases') AS release
+        WHERE owner.key = ${aggregateName}
+          AND json_type(release.value, '$.imports') = 'object'
+        GROUP BY release.key HAVING max(c.hash = ${hash}) = 0
+        UNION
+        SELECT max(c.rowid)
+        FROM ${table} AS c, json_each(c.spec, '$.services') AS owner,
+             json_each(owner.value, '$.releases') AS release,
+             json_each(release.value, '$.imports') AS subscription
+        WHERE json_extract(subscription.value, '$.aggregateName') = ${aggregateName}
+        GROUP BY owner.key, release.key HAVING max(c.hash = ${hash}) = 0
+      )
+    `)
+    .all();
+  return Effect.forEach(rows, row =>
+    systemRepoDbConfig.tables.acceptedSystemSpecs.decodeRow(row),
+  );
+}
+
 /** AggregateChain registers under its startup gate. Persist the enrollment
  * alongside membership and leave all callbacks to the SystemRepo alarm. */
 export const registerAggregate = Effect.fn('SystemRepo.registerAggregate')(
@@ -80,9 +115,12 @@ export const registerAggregate = Effect.fn('SystemRepo.registerAggregate')(
       // Previously ready consumers remain executable after omission. Only
       // the current catalog may start work for a still-pending consumer.
       const hash = readCurrentSystemSpecHash(db);
-      const { retained } = yield* readAcceptedSystemSpecs(db);
+      const catalogs =
+        hash === undefined
+          ? []
+          : yield* readSubscriptionCatalogs(db, hash, aggregateName);
       const enrollments = new Map<string, ISelectionBinding>();
-      for (const spec of retained) {
+      for (const { spec } of catalogs) {
         const include = (consumer: IOwnerRelease) =>
           spec.hash === hash ||
           kv.get(selectionReadinessKey(consumer)) !== 'pending';

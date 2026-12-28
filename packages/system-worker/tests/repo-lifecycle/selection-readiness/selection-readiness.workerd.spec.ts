@@ -700,6 +700,12 @@ it('refuses a retained Organization import missing its namespace before changing
       success: spec,
     });
   });
+  const serving = Effect.runSync(AggregateChain.getRepo({ key: acme }));
+  expect((await serving.awaitStartup()).result._tag).toBe('Success');
+  expect((await catalog.hasAggregate(acme)).result).toEqual({
+    _tag: 'Success',
+    success: true,
+  });
   const chain = Effect.runSync(
     getServiceChain({ key: { systemId, ...users } }),
   );
