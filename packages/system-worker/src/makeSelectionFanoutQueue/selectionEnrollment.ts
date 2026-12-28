@@ -40,30 +40,24 @@ export type IServiceSelectionSubscription = {
   subscriber: typeof AggregateAddress.Type;
   binding: ISelectionBinding;
 };
-type IEnrollment = {
+type ISubscriptionLookup = {
   getSystemSpec: typeof getSystemSpec;
   activate: () => Promise<void>;
+};
+type IEnrollment = {
   db: IDb;
   commitWithRecovery: IRecoveryRegistry['commitWithRecovery'];
 };
 
 // A deployed source knows only its own release. Resolve the subscriber's
 // accepted declaration before taking the local alarm permit or opening SQL.
-export const subscribeAggregateSelection = Effect.fn(
-  'AggregateVersionRepo.subscribeSelection',
+export const resolveAggregateSubscription = Effect.fn(
+  'AggregateVersionRepo.resolveSubscription',
 )(function* (
-  props: IEnrollment &
+  props: ISubscriptionLookup &
     IAggregateSelectionSubscription & { key: typeof AggregateAddress.Type },
 ) {
-  const {
-    key,
-    subscriber,
-    binding,
-    getSystemSpec,
-    activate,
-    db,
-    commitWithRecovery,
-  } = props;
+  const { key, subscriber, binding, getSystemSpec, activate } = props;
   if (
     !Schema.is(ServiceAddress)(subscriber) ||
     subscriber.systemId !== key.systemId
@@ -81,24 +75,27 @@ export const subscribeAggregateSelection = Effect.fn(
     binding,
   });
   yield* Effect.promise(activate);
-  yield* commitWithRecovery(enrollSelectionTx(db, declared));
+  return declared;
 });
 
-export const subscribeServiceSelection = Effect.fn(
-  'ServiceVersionRepo.subscribeSelection',
+export const subscribeAggregateSelection = Effect.fn(
+  'AggregateVersionRepo.subscribeSelection',
 )(function* (
-  props: IEnrollment &
+  props: ISubscriptionLookup &
+    IEnrollment &
+    IAggregateSelectionSubscription & { key: typeof AggregateAddress.Type },
+) {
+  const declared = yield* resolveAggregateSubscription(props);
+  yield* props.commitWithRecovery(enrollSelectionTx(props.db, declared));
+});
+
+export const resolveServiceSubscription = Effect.fn(
+  'ServiceVersionRepo.resolveSubscription',
+)(function* (
+  props: ISubscriptionLookup &
     IServiceSelectionSubscription & { key: typeof ServiceAddress.Type },
 ) {
-  const {
-    key,
-    subscriber,
-    binding,
-    getSystemSpec,
-    activate,
-    db,
-    commitWithRecovery,
-  } = props;
+  const { key, subscriber, binding, getSystemSpec, activate } = props;
   if (
     !Schema.is(AggregateAddress)(subscriber) ||
     subscriber.systemId !== key.systemId
@@ -118,5 +115,16 @@ export const subscribeServiceSelection = Effect.fn(
     binding,
   });
   yield* Effect.promise(activate);
-  yield* commitWithRecovery(enrollSelectionTx(db, declared));
+  return declared;
+});
+
+export const subscribeServiceSelection = Effect.fn(
+  'ServiceVersionRepo.subscribeSelection',
+)(function* (
+  props: ISubscriptionLookup &
+    IEnrollment &
+    IServiceSelectionSubscription & { key: typeof ServiceAddress.Type },
+) {
+  const declared = yield* resolveServiceSubscription(props);
+  yield* props.commitWithRecovery(enrollSelectionTx(props.db, declared));
 });

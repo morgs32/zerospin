@@ -32,6 +32,7 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
         worker.inspectServicePinnedReads(key, ...args),
       replayCommands: (...args) => worker.replayServiceCommands(key, ...args),
       subscribeSelection: props => worker.subscribeServiceSelection(key, props),
+      catchupSelection: props => worker.catchupServiceSelection(key, props),
       catchupCommands: (...args) => worker.catchupServiceCommands(key, ...args),
       getReleaseApiMethods: (...args) =>
         worker.getServiceApiMethods(key, ...args),
@@ -55,6 +56,7 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
       | 'inspectPinnedReads'
       | 'replayCommands'
       | 'subscribeSelection'
+      | 'catchupSelection'
       | 'catchupCommands'
       | 'getReleaseApiMethods'
       | 'readReleaseApi'

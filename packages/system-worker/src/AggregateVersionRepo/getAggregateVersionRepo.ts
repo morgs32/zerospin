@@ -33,6 +33,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       replayCommands: (...args) => worker.replayAggregateCommands(key, ...args),
       subscribeSelection: props =>
         worker.subscribeAggregateSelection(key, props),
+      catchupSelection: props => worker.catchupAggregateSelection(key, props),
       catchupCommands: (...args) =>
         worker.catchupAggregateCommands(key, ...args),
       getReleaseApiMethods: (...args) =>
@@ -57,6 +58,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       | 'inspectPinnedReads'
       | 'replayCommands'
       | 'subscribeSelection'
+      | 'catchupSelection'
       | 'catchupCommands'
       | 'getReleaseApiMethods'
       | 'readReleaseApi'

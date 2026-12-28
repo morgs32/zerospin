@@ -51,7 +51,10 @@ import {
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
-import { subscribeAggregateSelection } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
+import {
+  resolveAggregateSubscription,
+  subscribeAggregateSelection,
+} from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import {
   getAggregateVersionChain,
   getLocalAggregateVersionChain,
@@ -378,27 +381,29 @@ export class AggregateVersionRepo
     return Effect.runSync(Effect.failCause(exit.cause));
   }
 
+  readonly #selectionFanout = makeSelectionFanoutQueue({
+    recoveryRegistry: this.recoveryRegistry,
+    db: this.db,
+    getRelease: () => this.#getRelease(),
+    admit: delivery =>
+      Effect.gen({ self: this }, function* () {
+        const { binding } = delivery;
+        const chain = yield* getServiceChain({
+          key: {
+            systemId: this.key.systemId,
+            serviceName: binding.serviceName,
+          },
+        });
+        return yield* Effect.promise(() =>
+          chain.admitAggregateSelection({ source: this.key, ...delivery }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
+  });
+
   /** Commit the captured finalized prefix before opening. */
   override onRepoStartup() {
     return Effect.gen({ self: this }, function* () {
       const aggregateRelease = this.#getRelease();
-      makeSelectionFanoutQueue({
-        db: this.db,
-        release: aggregateRelease,
-        admit: delivery =>
-          Effect.gen({ self: this }, function* () {
-            const { binding } = delivery;
-            const chain = yield* getServiceChain({
-              key: {
-                systemId: this.key.systemId,
-                serviceName: binding.serviceName,
-              },
-            });
-            return yield* Effect.promise(() =>
-              chain.admitAggregateSelection({ source: this.key, ...delivery }),
-            ).pipe(Effect.flatMap(readRpcEnvelope));
-          }),
-      }).register(this.recoveryRegistry);
       if (
         aggregateRelease.branchFrom !== undefined ||
         aggregateRelease.rebuildFrom !== undefined
@@ -567,6 +572,24 @@ export class AggregateVersionRepo
         getSystemSpec,
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
       }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async catchupSelection(
+    props: Parameters<IAggregateVersionRepo['catchupSelection']>[0],
+  ) {
+    const { subscriber, binding } = props;
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      resolveAggregateSubscription({
+        subscriber,
+        binding,
+        activate: this.activate,
+        key: this.key,
+        getSystemSpec,
+      }).pipe(
+        Effect.flatMap(declared => this.#selectionFanout.catchup(declared)),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 

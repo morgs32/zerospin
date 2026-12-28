@@ -82,6 +82,9 @@ export interface IServiceVersionRepo {
   subscribeSelection(
     props: IServiceSelectionSubscription,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
+  catchupSelection(
+    props: IServiceSelectionSubscription,
+  ): Promise<IRpcEnvelope<number, IZerospinErrorJson>>;
   catchupCommands(
     index?: number,
   ): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
