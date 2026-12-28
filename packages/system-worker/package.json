@@ -356,11 +356,23 @@
       "import": "./src/AggregateVersionRepo/materializeCommandTx.ts",
       "default": "./src/AggregateVersionRepo/materializeCommandTx.ts"
     },
-    "./AggregateVersionRepo/selectionPublications": {
-      "types": "./dist/AggregateVersionRepo/selectionPublications.d.ts",
-      "workerd": "./src/AggregateVersionRepo/selectionPublications.ts",
-      "import": "./src/AggregateVersionRepo/selectionPublications.ts",
-      "default": "./src/AggregateVersionRepo/selectionPublications.ts"
+    "./makeSelectionFanoutQueue/selectionStorage": {
+      "types": "./dist/makeSelectionFanoutQueue/selectionStorage.d.ts",
+      "workerd": "./src/makeSelectionFanoutQueue/selectionStorage.ts",
+      "import": "./src/makeSelectionFanoutQueue/selectionStorage.ts",
+      "default": "./src/makeSelectionFanoutQueue/selectionStorage.ts"
+    },
+    "./makeSelectionFanoutQueue/selectionEnrollment": {
+      "types": "./dist/makeSelectionFanoutQueue/selectionEnrollment.d.ts",
+      "workerd": "./src/makeSelectionFanoutQueue/selectionEnrollment.ts",
+      "import": "./src/makeSelectionFanoutQueue/selectionEnrollment.ts",
+      "default": "./src/makeSelectionFanoutQueue/selectionEnrollment.ts"
+    },
+    "./makeSelectionFanoutQueue/captureSelectionChanges": {
+      "types": "./dist/makeSelectionFanoutQueue/captureSelectionChanges.d.ts",
+      "workerd": "./src/makeSelectionFanoutQueue/captureSelectionChanges.ts",
+      "import": "./src/makeSelectionFanoutQueue/captureSelectionChanges.ts",
+      "default": "./src/makeSelectionFanoutQueue/captureSelectionChanges.ts"
     },
     "./AggregateVersionRepo/readAggregateMaterializationHead": {
       "types": "./dist/AggregateVersionRepo/readAggregateMaterializationHead.d.ts",

@@ -12,6 +12,7 @@ import {
   type ISelectionBindingCheck,
 } from '../../system/selectionSubscriptions.ts';
 import type { ISelectionDb } from '../makeSelection.ts';
+import type { ISelectionBinding } from '../selectionBinding.ts';
 
 import { readSelectedResources } from './readSelectedResources.ts';
 
@@ -36,16 +37,32 @@ export const readActorSelection = Effect.fn('readActorSelection')(function* (
   const binding = yield* aggregate
     ? validateAggregateSelectionBinding(props)
     : validateServiceSelectionBinding(props);
-  const actor = release.actors[binding.actorName];
-  if (!actor?.publication || actor.version !== binding.actorVersion) {
-    return yield* makeZerospinError('selection-binding-mismatch');
-  }
-  const { exposedModels } = actor.publication;
-  return yield* readSelectedResources({
-    db,
-    models: release.models,
-    exposedModels,
-    selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
-    identity: { aggregateId: key.aggregateId },
-  });
+  return yield* readEnrolledSelection({ db, release, selection: binding });
 });
+
+/** Only for a verified binding or its durable selection row in this release.
+ * An owner release runs without a local copy of its consumers' declarations. */
+export const readEnrolledSelection = Effect.fn('readEnrolledSelection')(
+  function* (props: {
+    db: ISelectionDb;
+    release: IAnyAggregateRelease | IAnyServiceRelease;
+    selection: Pick<
+      ISelectionBinding,
+      'actorName' | 'actorVersion' | 'aggregateId'
+    >;
+  }) {
+    const { db, release, selection } = props;
+    const actor = release.actors[selection.actorName];
+    if (!actor?.publication || actor.version !== selection.actorVersion) {
+      return yield* makeZerospinError('selection-binding-mismatch');
+    }
+    const { exposedModels } = actor.publication;
+    return yield* readSelectedResources({
+      db,
+      models: release.models,
+      exposedModels,
+      selections: pick(actor.capturedSelections, Object.keys(exposedModels)),
+      identity: { aggregateId: selection.aggregateId },
+    });
+  },
+);

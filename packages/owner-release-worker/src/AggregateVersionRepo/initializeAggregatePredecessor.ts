@@ -5,7 +5,6 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
 import { aggregateVersionRepoDbConfig } from '@zerospin/system-worker/AggregateVersionRepo/aggregateVersionRepoDbConfig';
 import { readAggregateMaterializationHead } from '@zerospin/system-worker/AggregateVersionRepo/readAggregateMaterializationHead';
-import { completeAggregateBranch } from '@zerospin/system-worker/AggregateVersionRepo/selectionPublications';
 import { getLocalAggregateVersionChain } from '@zerospin/system-worker/ownerOperations/releaseRepoNamespaces';
 import { AggregateChains } from '@zerospin/system-worker/repoServices/AggregateChains';
 import {
@@ -65,7 +64,6 @@ export const initializeAggregatePredecessor = Effect.fn(
       return yield* importAggregateBranch({
         db,
         progress: branchProgress,
-        commitWithRecovery,
         storage,
         key,
         release: aggregateRelease,
@@ -111,7 +109,6 @@ export const initializeAggregatePredecessor = Effect.fn(
 
       yield* replayCommands({
         source: 'predecessor',
-        rebuildThrough: point.aggregateIndex,
         rows,
         db,
         key,
@@ -146,7 +143,6 @@ const importAggregateBranch = Effect.fn(
   key: Parameters<typeof replayCommand>[0]['key'];
   release: IAnyAggregateRelease;
   progress: ReturnType<typeof readBranchImport>;
-  commitWithRecovery: Parameters<typeof replayCommand>[0]['commitWithRecovery'];
   source: Effect.Success<ReturnType<AggregateChains['Service']['getRepo']>>;
 }) {
   const { db, storage, key, release, source } = props;
@@ -191,7 +187,7 @@ const importAggregateBranch = Effect.fn(
       caughtUpThrough: checkpoint.caughtUpThrough,
     }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  yield* props.commitWithRecovery(
-    completeAggregateBranch(db, release, key, checkpoint.caughtUpThrough),
-  );
+  db.update(aggregateVersionRepoDbConfig.schema.branchImport)
+    .set({ acknowledged: true })
+    .run();
 });

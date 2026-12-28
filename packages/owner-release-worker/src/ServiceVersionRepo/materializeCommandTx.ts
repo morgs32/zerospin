@@ -5,6 +5,7 @@ import type { IAnyModels } from '@zerospin/core/models/types';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import type { IRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
+import { captureSelectionChanges } from '@zerospin/system-worker/makeSelectionFanoutQueue/captureSelectionChanges';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
 import type { IPreparedServiceReplayInput } from '@zerospin/system-worker/serviceReplayAdapter/prepareServiceReplaySource';
 import type { IEvaluatedServiceCommand } from '@zerospin/system-worker/ServiceVersionChain/evaluatedServiceCommand';
@@ -65,6 +66,11 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
 
     // 2 — The evaluation savepoint can roll back a refusal while the outer
     // transaction retains the failure and advances through this position.
+    const retainChanges = yield* captureSelectionChanges({
+      tx,
+      release: serviceRelease,
+      sourceIndex: row.serviceIndex,
+    });
     const execution =
       row.actorAccess?._tag === 'ActorAccessDenied'
         ? {
@@ -85,6 +91,7 @@ const materialize = makeTx('ServiceVersionRepo.materializeCommandTx')(
     // 3 — An advanced cursor without the complete evaluated command would
     // leave no way to publish after a restart.
     const command = yield* makeEvaluatedServiceCommand(occurrence, execution);
+    yield* retainChanges;
     return yield* retainEvaluatedCommandTx(tx, command);
   },
 );
