@@ -331,7 +331,7 @@ const fixturePlacements: Readonly<
   'directory-recovery': {
     releases: [
       ...teamHttpReleases,
-      serviceRelease('search', 1, './system.ts', 'search'),
+      serviceRelease('search', 1, './searchV1.ts', 'searchV1'),
     ],
     runner: { aggregateName: 'team', aggregateVersion: 2 },
   },
@@ -1280,6 +1280,8 @@ async function makeFixturePlacement(
       },
     };
   }
+  const selectionRecovery =
+    project === 'directory-recovery' || project === 'profile-recovery';
   const actorConnectionWorkers = resolve(
     dirname(configPath),
     'actorConnectionTestWorkers.ts',
@@ -1294,7 +1296,7 @@ async function makeFixturePlacement(
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,
         instrumentedAgent
           ? agentFixtureCatalog(ownerReleases, project === 'agent-node-service')
-          : project === 'directory-recovery' || project === 'profile-recovery'
+          : selectionRecovery
             ? `export { SelectionSystemRepo as SystemRepo } from ${selectionFaults};`
             : project === 'service-actor-connections'
               ? `export { ActorConnectionTestSystemRepo as SystemRepo } from ${JSON.stringify(actorConnectionWorkers)};`
@@ -1387,12 +1389,11 @@ async function makeFixturePlacement(
     );
   }
   if (
-    project === 'directory-recovery' ||
-    project === 'profile-recovery' ||
+    selectionRecovery ||
     project === 'service-queries' ||
     project === 'service-replay-historical'
   ) {
-    // Query and replay tests observe both releases from one Worker.
+    // The runner reads both source and destination releases from one Worker.
     Object.assign(options.serviceBindings, ownerBindings);
   }
   if (project === 'service-replay') {

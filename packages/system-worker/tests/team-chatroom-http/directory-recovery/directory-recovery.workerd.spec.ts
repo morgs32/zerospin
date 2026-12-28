@@ -1,6 +1,6 @@
 import { getAggregateSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
-import { aggregateChainNameUtils } from '@zerospin/system-worker/AggregateChain/aggregateChainName';
+import { AggregateChain } from '@zerospin/system-worker/AggregateChain/AggregateChain';
 import { getServiceChain } from '@zerospin/system-worker/ServiceChain/getServiceChain';
 import { getServiceVersionRepo } from '@zerospin/system-worker/ServiceVersionRepo/getServiceVersionRepo';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -12,6 +12,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   decodeSelection,
   deferAlarms,
+  deferredAlarm,
   evictArmedSource,
   initializeSelectionSystem,
   recordedReply,
@@ -22,6 +23,13 @@ import { system } from './system.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
+/*
+ * 1. Enroll Users and lose the initial reply at zero across eviction.
+ * 2. Interrupt Acme after the invitation commits at 42, before delivery.
+ * 3. Hold Search’s initial reply at 42 while Users advances to 43.
+ * 4. Retry Search’s initialization with 43 and lose the delta reply.
+ * 5. Recover the delta and release the shared pending change.
+ */
 it('recovers Acme’s directory for Users while Search stalls and loses its replies', async () => {
   const spec = await initializeSelectionSystem(system);
   const systemId = getInstanceSystemId();
@@ -61,7 +69,8 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   const source = Effect.runSync(AggregateVersionRepo.getRepo({ key }));
   const subscriptions = () => rows(source, 'subscriptions');
 
-  // Lose the empty initial reply after an eviction immediately following enrollment.
+  // 1 — The alarm must resend the empty selection and recover the same assignment.
+  const armed = { before: deferredAlarm, after: deferredAlarm };
   await deferAlarms(source);
   expect(
     (await source.subscribeSelection(users.subscription)).result._tag,
@@ -72,7 +81,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   expect(await users.assignments()).toEqual([]);
 
   await env.BUCKET.put('users/acme/Initial/0/lose', '');
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect
     .poll(users.assignments)
@@ -84,11 +93,14 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     { ...users.binding, acknowledgedIndex: null },
   ]);
   const empty = await users.assignments();
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect
     .poll(subscriptions)
     .toMatchObject([{ ...users.binding, acknowledgedIndex: 0 }]);
+  expect(await recordedReply('users/acme/Initial/0/replied')).toEqual(
+    await recordedReply('users/acme/Initial/0/admitted'),
+  );
   expect(await users.assignments()).toEqual(empty);
 
   const succeeded = { result: { _tag: 'Success' } };
@@ -109,10 +121,8 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
       },
     });
 
-  // Only the invitation changes the directory. Interrupt after its commit at 42.
-  const teamChain = env.AGGREGATE_CHAIN.getByName(
-    Effect.runSync(aggregateChainNameUtils.makeName(key)),
-  );
+  // 2 — Only the invitation changes the directory. Evict Acme before the alarm runs.
+  const teamChain = Effect.runSync(AggregateChain.getRepo({ key }));
   const owner = {
     ...team,
     origin: 'system',
@@ -171,7 +181,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   ]);
   expect(await users.assignments()).toEqual(empty);
 
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect
     .poll(subscriptions)
@@ -202,14 +212,14 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
       },
     });
 
-  // Search enrolls on a dormant directory. Withhold its reply while Users advances to 43.
+  // 3 — Search enrolls on a dormant directory. Its stalled reply cannot block Users.
   const initial = 'search/acme/Initial/42';
   await env.BUCKET.put(initial + '/hold', '');
   await env.BUCKET.put(initial + '/lose', '');
   expect(
     (await source.subscribeSelection(search.subscription)).result._tag,
   ).toBe('Success');
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   try {
     expect(await runDurableObjectAlarm(source)).toBe(true);
     await expect
@@ -270,10 +280,10 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     { sourceIndex: 43, previousSourceIndex: 42 },
   ]);
 
-  // The retry offers 43 but the original 42 wins. Lose the subsequent delta reply too.
+  // 4 — Search keeps its assignment at 42. The unacknowledged delta must survive.
   const delta = 'search/acme/Delta/43';
   await env.BUCKET.put(delta + '/lose', '');
-  await evictArmedSource(source);
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect.poll(() => env.BUCKET.head(delta + '/lose')).toBeNull();
   expect(await recordedReply('search/acme/Initial/43/replied')).toMatchObject({
@@ -329,7 +339,9 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
     });
   const second = await search.command(2);
   expect(second!.payload.input).toEqual(usersDelta!.payload.input);
-  await evictArmedSource(source);
+
+  // 5 — Only Search still needs to acknowledge 43. Neither ServiceChain appends again.
+  expect(await evictArmedSource(source)).toEqual(armed);
   expect(await runDurableObjectAlarm(source)).toBe(true);
   await expect.poll(subscriptions).toMatchObject([
     { ...users.binding, acknowledgedIndex: 43 },

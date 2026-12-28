@@ -1,20 +1,13 @@
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
-import { defineService } from '@zerospin/sdk';
-import { makeService, makeSystem } from '@zerospin/sdk/server';
+import { makeSystem } from '@zerospin/sdk/server';
 
 import { system as chatroom } from '../system.ts';
 
-export const search = makeService({
-  definition: defineService({ name: 'search' }),
-  version: 1,
-  models: {},
-  imports: {
-    teamInvitation: chatroom.services.users.releases[1].models.teamInvitation,
-  },
-});
+import { searchV1 } from './searchV1.ts';
+
 export const system = makeSystem({
   ...chatroom,
-  services: { ...chatroom.services, search: { releases: { 1: search } } },
+  services: { ...chatroom.services, search: { releases: { 1: searchV1 } } },
 });
 
 // oxlint-disable-next-line import/no-default-export -- Workerd loads the fixture config.
