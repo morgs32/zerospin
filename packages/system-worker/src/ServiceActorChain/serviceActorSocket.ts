@@ -16,7 +16,7 @@ import { matchesProjection } from '../projection/actorProjection.js';
 import {
   toServiceActorRow,
   type IServiceActorVersionKey,
-} from '../ServiceActorVersionArchive/serviceActorArchive.js';
+} from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { getServiceChain } from '../ServiceChain/getServiceChain.js';
 import { verifyServiceNode } from '../ServiceChain/verifyServiceNode.js';
 import type { IServiceExposedPublication } from '../serviceProjection/serviceProjectionDbConfig.js';

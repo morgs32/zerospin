@@ -8,7 +8,7 @@ import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { aggregateCommandResolution } from '../../actorVersionHistory/commandResolution.js';
-import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
 import {
   advanceDispositionChainHash,
   genesisDispositionChainHash,

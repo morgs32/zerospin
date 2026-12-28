@@ -5,7 +5,7 @@ import { resolveServiceActorVersion } from '@zerospin/core/serviceActor/getServi
 import * as Effect from 'effect/Effect';
 
 import { serviceCommandResolution } from '../actorVersionHistory/commandResolution.js';
-import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
+import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import { applyServiceProjectionCommandsTx } from './applyServiceProjectionCommandsTx.js';

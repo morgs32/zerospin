@@ -60,8 +60,8 @@ import {
 } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
-import { serviceActorArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorArchive.ts';
-import { ServiceActorExposedArchive } from '../../src/ServiceActorVersionArchive/ServiceActorExposedArchive.ts';
+import { serviceActorArchiveNameUtils } from '../../src/ServiceActorExposedArchive/serviceActorArchive.ts';
+import { ServiceActorExposedArchive } from '../../src/ServiceActorExposedArchive/ServiceActorExposedArchive.ts';
 import { serviceAgentRepoDbConfig } from '../../src/ServiceAgentRepo/serviceAgentRepoDbConfig.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';

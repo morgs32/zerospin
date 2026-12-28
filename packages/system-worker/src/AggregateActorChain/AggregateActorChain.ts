@@ -21,8 +21,8 @@ import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive
 import {
   AggregateActorVersionKeySchema,
   type IAggregateActorVersionKey,
-} from '../AggregateActorVersionArchive/aggregateActorArchive.js';
-import { getAggregateActorExposedArchive } from '../AggregateActorVersionArchive/getAggregateActorExposedArchive.js';
+} from '../AggregateActorExposedArchive/aggregateActorArchive.js';
+import { getAggregateActorExposedArchive } from '../AggregateActorExposedArchive/getAggregateActorExposedArchive.js';
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeMigratableDORepoConfig } from '../makeMigratableDORepo/makeMigratableDORepoConfig.js';
 import {

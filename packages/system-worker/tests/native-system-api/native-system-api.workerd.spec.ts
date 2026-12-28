@@ -970,7 +970,7 @@ describeSystem?.('Native typed SystemApi', () => {
       ...release,
       kind: 'serviceActor' as const,
       projection: {},
-      nodeId: null,
+      nodeId: 'node_phone',
       claims: operatorClaims,
       serviceSessionLock: operatorLock,
     };
@@ -3083,7 +3083,8 @@ const operatorIdentity = {
 };
 
 function readSessionAdmission(chain: AggregateActorChain | ServiceActorChain) {
-  const [connection] = chain.getConnections<IState>();
+  const [connection, extra] = chain.getConnections<IState>();
+  if (extra) throw new Error('Unexpected second Actor socket');
   const state = connection?.state;
   if (!connection || !state) return;
   return {
@@ -3171,7 +3172,13 @@ ticketTest.each([
       actorVersion: 1,
       issuedNodeId: null,
     });
-    expect((await SELF.fetch(url, { headers })).status).toBe(401);
+    const admitted = await readState();
+    const reused = await SELF.fetch(url, { headers });
+    expect(reused.status).toBe(401);
+    expect(await reused.json()).toEqual({
+      message: 'WebSocket ticket is invalid or expired',
+    });
+    expect(await readState()).toEqual(admitted);
     socket.close();
   },
 );

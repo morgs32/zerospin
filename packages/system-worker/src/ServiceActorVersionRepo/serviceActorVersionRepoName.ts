@@ -1,7 +1,7 @@
 import { RoutePattern } from '@remix-run/route-pattern';
 
 import { makeRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
-import { ServiceActorVersionKeySchema } from '../ServiceActorVersionArchive/serviceActorArchive.js';
+import { ServiceActorVersionKeySchema } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { systemWorkerAbbreviations } from '../systemWorkerAbbreviations.js';
 
 /** Physical identity of one service release's actor projection resource owner. */

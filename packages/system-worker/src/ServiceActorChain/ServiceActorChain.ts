@@ -23,11 +23,11 @@ import {
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
 import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
-import { getServiceActorExposedArchive } from '../ServiceActorVersionArchive/getServiceActorExposedArchive.js';
+import { getServiceActorExposedArchive } from '../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
 import {
   ServiceActorVersionKeySchema,
   type IServiceActorVersionKey,
-} from '../ServiceActorVersionArchive/serviceActorArchive.js';
+} from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import {
   frameworkWorkerRuntime,
   readExecutingSystemSpec,

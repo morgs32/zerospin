@@ -4,7 +4,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 import * as Schema from 'effect/Schema';
 
-import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
 import {
   EvaluatedAggregateCommandSchema,
   type IEvaluatedAggregateCommand,

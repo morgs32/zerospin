@@ -18,7 +18,7 @@ import {
   toAggregateActorRow,
   type IAggregateActorVersionArchive,
   type IAggregateActorVersionArchiveKey,
-} from '../AggregateActorVersionArchive/aggregateActorArchive.js';
+} from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { AggregateExposedPublicationSchema } from '../aggregateProjection/aggregateExposedPublication.js';
 

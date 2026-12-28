@@ -11,7 +11,7 @@ import { isEqual } from 'es-toolkit';
 
 import { validateServiceSessionLock } from '../ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.js';
 import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
-import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
+import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 
 import { readServiceResources } from './readServiceResources.js';

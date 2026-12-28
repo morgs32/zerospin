@@ -1,6 +1,6 @@
 import { RoutePattern } from '@remix-run/route-pattern';
 
-import { AggregateActorVersionKeySchema } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
+import { AggregateActorVersionKeySchema } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { makeRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 import { systemWorkerAbbreviations } from '../systemWorkerAbbreviations.js';
 

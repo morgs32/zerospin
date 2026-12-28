@@ -3,9 +3,9 @@ import { sessionIdentity } from '@zerospin/core/identity/sameSessionIdentity';
 import { serviceResolutionClaims } from '@zerospin/core/serviceSession/serviceResolutionClaims';
 import { isEqual } from 'es-toolkit';
 
-import type { IAggregateActorVersionKey } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
-import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
+import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 // The VersionRepo still has the admitted origin. The Actor Chain may receive

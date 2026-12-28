@@ -14,7 +14,7 @@ import type { ILive, ILock, ISocketOptions } from '../actorSocket/types.js';
 import {
   toAggregateActorRow,
   type IAggregateActorVersionKey,
-} from '../AggregateActorVersionArchive/aggregateActorArchive.js';
+} from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import {
   registerSessionNode,

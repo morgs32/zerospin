@@ -7,11 +7,11 @@ import { actorVersionArchiveDbConfig } from '../../src/actorVersionHistory/actor
 import {
   aggregateActorArchiveNameUtils as aggregate,
   aggregateActorArchive,
-} from '../../src/AggregateActorVersionArchive/aggregateActorArchive.js';
+} from '../../src/AggregateActorExposedArchive/aggregateActorArchive.js';
 import {
   serviceActorArchiveNameUtils as service,
   serviceActorArchive,
-} from '../../src/ServiceActorVersionArchive/serviceActorArchive.js';
+} from '../../src/ServiceActorExposedArchive/serviceActorArchive.js';
 
 describe('Actor version Archives', () => {
   const provision = makeProvisionedInMemorySqljsDb({

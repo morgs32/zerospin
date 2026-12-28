@@ -48,7 +48,7 @@ import {
 import {
   ServiceActorVersionKeySchema,
   type IServiceActorVersionKey,
-} from '../ServiceActorVersionArchive/serviceActorArchive.js';
+} from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { serviceChainNameUtils } from '../ServiceChain/serviceChainName.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import {

@@ -16,7 +16,7 @@ import {
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import type { IWorkerInvocationRunner } from '../runWorkerInvocation/runWorkerInvocation.js';
 import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
-import type { IServiceActorVersionKey } from '../ServiceActorVersionArchive/serviceActorArchive.js';
+import type { IServiceActorVersionKey } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 
 import {
   serviceProjectionDbConfig,

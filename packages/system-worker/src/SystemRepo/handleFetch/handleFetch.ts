@@ -21,12 +21,12 @@ const TicketParamsSchema = Schema.Struct({
 
 /**
  * SystemRepo exchanges a one-use ticket for a socket to the authorized Actor
- * VersionChain. The route selects the session family. The saved admission supplies
+ * Chain. The route selects the session family. The saved admission supplies
  * the identity.
  *
  * 1. Validate the upgrade before touching storage.
  * 2. Consume one matching admission.
- * 3. Recheck protected Aggregate access.
+ * 3. Recheck access on the addressed release.
  * 4. Route the upgrade through forwardSessionSocket.
  */
 export const handleFetch = Effect.fn('SystemRepo.handleFetch', { root: true })(

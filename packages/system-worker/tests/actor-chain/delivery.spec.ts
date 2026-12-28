@@ -13,7 +13,7 @@ import type {
 } from '../../src/actorSocket/types.js';
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
 import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.js';
-import { toAggregateActorRow } from '../../src/AggregateActorVersionArchive/aggregateActorArchive.js';
+import { toAggregateActorRow } from '../../src/AggregateActorExposedArchive/aggregateActorArchive.js';
 import type { IAggregateExposedPublication } from '../../src/aggregateProjection/aggregateExposedPublication.js';
 
 const identity = { id: 'alice' };

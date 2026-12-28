@@ -18,7 +18,7 @@ import {
   toServiceActorRow,
   type IServiceActorVersionArchive,
   type IServiceActorVersionArchiveKey,
-} from '../ServiceActorVersionArchive/serviceActorArchive.js';
+} from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { genesisDispositionChainHash } from '../serviceDispositionChainHash/serviceDispositionChainHash.js';
 import { ServiceExposedPublicationSchema } from '../serviceProjection/serviceExposedPublication.js';
 

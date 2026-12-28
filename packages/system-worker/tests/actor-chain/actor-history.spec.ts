@@ -8,7 +8,7 @@ import * as Exit from 'effect/Exit';
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
 import { actorVersionArchiveDbConfig } from '../../src/actorVersionHistory/actorVersionArchive.js';
 import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.js';
-import { aggregateActorArchive } from '../../src/AggregateActorVersionArchive/aggregateActorArchive.js';
+import { aggregateActorArchive } from '../../src/AggregateActorExposedArchive/aggregateActorArchive.js';
 
 const identity = { id: 'alice' };
 const key = {

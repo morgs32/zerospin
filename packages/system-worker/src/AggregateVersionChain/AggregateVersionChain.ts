@@ -24,7 +24,7 @@ import {
 import {
   AggregateActorVersionKeySchema,
   type IAggregateActorVersionKey,
-} from '../AggregateActorVersionArchive/aggregateActorArchive.js';
+} from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { genesisDispositionChainHash } from '../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import {
   makeFanoutQueue,

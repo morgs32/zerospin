@@ -4,7 +4,7 @@ import type {
 } from '../../agentRepo/agentRepoBindings.js';
 import type { AggregateActorChain } from '../../AggregateActorChain/AggregateActorChain.js';
 import type { AggregateActorCommandArchive } from '../../AggregateActorCommandArchive/AggregateActorCommandArchive.js';
-import type { AggregateActorExposedArchive } from '../../AggregateActorVersionArchive/AggregateActorExposedArchive.js';
+import type { AggregateActorExposedArchive } from '../../AggregateActorExposedArchive/AggregateActorExposedArchive.js';
 import type { AggregateActorVersionRepo } from '../../AggregateActorVersionRepo/AggregateActorVersionRepo.js';
 import type { AggregateChain } from '../../AggregateChain/AggregateChain.js';
 import type { AggregateVersionArchive } from '../../AggregateVersionArchive/AggregateVersionArchive.js';
@@ -12,7 +12,7 @@ import type { AggregateVersionChain } from '../../AggregateVersionChain/Aggregat
 import type { IAggregateVersionRepo } from '../../AggregateVersionRepo/types.js';
 import type { ServiceActorChain } from '../../ServiceActorChain/ServiceActorChain.js';
 import type { ServiceActorCommandArchive } from '../../ServiceActorCommandArchive/ServiceActorCommandArchive.js';
-import type { ServiceActorExposedArchive } from '../../ServiceActorVersionArchive/ServiceActorExposedArchive.js';
+import type { ServiceActorExposedArchive } from '../../ServiceActorExposedArchive/ServiceActorExposedArchive.js';
 import type { ServiceActorVersionRepo } from '../../ServiceActorVersionRepo/ServiceActorVersionRepo.js';
 import type { ServiceChain } from '../../ServiceChain/ServiceChain.js';
 import type { ServiceVersionArchive } from '../../ServiceVersionArchive/ServiceVersionArchive.js';

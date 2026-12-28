@@ -18,8 +18,8 @@ import { aggregateActorChainNameUtils } from '../AggregateActorChain/aggregateAc
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import { aggregateActorCommandArchiveNameUtils } from '../AggregateActorCommandArchive/aggregateActorCommandArchiveName.js';
 import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
-import { aggregateActorArchiveNameUtils } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
-import { getAggregateActorExposedArchive } from '../AggregateActorVersionArchive/getAggregateActorExposedArchive.js';
+import { aggregateActorArchiveNameUtils } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
+import { getAggregateActorExposedArchive } from '../AggregateActorExposedArchive/getAggregateActorExposedArchive.js';
 import { aggregateActorVersionRepoNameUtils } from '../AggregateActorVersionRepo/aggregateActorVersionRepoName.js';
 import { aggregateAgentRepoDbConfig } from '../AggregateAgentRepo/aggregateAgentRepoDbConfig.js';
 import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
@@ -47,8 +47,8 @@ import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.
 import { serviceActorChainNameUtils } from '../ServiceActorChain/serviceActorChainName.js';
 import { getServiceActorCommandArchive } from '../ServiceActorCommandArchive/getServiceActorCommandArchive.js';
 import { serviceActorCommandArchiveNameUtils } from '../ServiceActorCommandArchive/serviceActorCommandArchiveName.js';
-import { getServiceActorExposedArchive } from '../ServiceActorVersionArchive/getServiceActorExposedArchive.js';
-import { serviceActorArchiveNameUtils } from '../ServiceActorVersionArchive/serviceActorArchive.js';
+import { getServiceActorExposedArchive } from '../ServiceActorExposedArchive/getServiceActorExposedArchive.js';
+import { serviceActorArchiveNameUtils } from '../ServiceActorExposedArchive/serviceActorArchive.js';
 import { serviceActorVersionRepoNameUtils } from '../ServiceActorVersionRepo/serviceActorVersionRepoName.js';
 import { serviceAgentRepoDbConfig } from '../ServiceAgentRepo/serviceAgentRepoDbConfig.js';
 import { serviceAgentRepoMigratableDORepoConfig } from '../ServiceAgentRepo/serviceAgentRepoMigratableDORepoConfig.js';

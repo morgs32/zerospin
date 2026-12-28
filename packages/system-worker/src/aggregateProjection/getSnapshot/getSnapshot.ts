@@ -11,7 +11,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { getAggregateActorChain } from '../../AggregateActorChain/getAggregateActorChain.js';
-import type { IAggregateActorVersionKey } from '../../AggregateActorVersionArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../../AggregateActorExposedArchive/aggregateActorArchive.js';
 import { genesisDispositionChainHash } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
 import { resolveAggregateProjectionView } from '../resolveAggregateProjectionView.js';

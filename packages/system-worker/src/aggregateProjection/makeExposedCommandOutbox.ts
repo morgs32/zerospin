@@ -11,7 +11,7 @@ import type * as ManagedRuntime from 'effect/ManagedRuntime';
 import * as Schema from 'effect/Schema';
 
 import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
-import type { IAggregateActorVersionKey } from '../AggregateActorVersionArchive/aggregateActorArchive.js';
+import type { IAggregateActorVersionKey } from '../AggregateActorExposedArchive/aggregateActorArchive.js';
 import {
   makeOutboxQueue,
   type IWorkerOutboxQueue,
