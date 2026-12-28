@@ -41,7 +41,10 @@ export const makeRecoveryRegistry = <SERVICES>(
     deliveries.set(name, { pending, start });
   }
 
+  const start: (operation: Effect.Effect<void, unknown>) => void =
+    repoAlarms.start;
   return {
+    start,
     commitWithRecovery: repoAlarms.commitWithRecovery,
     registerDrain,
     register(

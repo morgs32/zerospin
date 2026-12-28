@@ -27,6 +27,7 @@ import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
 
+import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
 import { profileService } from './selection/profileServiceV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
@@ -82,7 +83,8 @@ describe('Whole Actor selection delivery', () => {
         const received: ISelectionInput[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
-          release: teamV2,
+          getRelease: () => teamV2,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
           admit: ({ binding, input }) => {
             expect(binding).toEqual(users);
             received.push(input);
@@ -148,7 +150,8 @@ describe('Whole Actor selection delivery', () => {
         const usersOffers: ISelectionInput[] = [];
         const queue = makeSelectionFanoutQueue({
           db,
-          release: teamV2,
+          getRelease: () => teamV2,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
           admit: delivery =>
             Effect.gen(function* () {
               const { binding, input } = delivery;
@@ -356,7 +359,8 @@ describe('Whole Actor selection delivery', () => {
           const pending = db.select().from(pendingChanges).all();
           const queue = makeSelectionFanoutQueue({
             db,
-            release: teamV2,
+            getRelease: () => teamV2,
+            recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
             admit: ({ binding, input }) => {
               if (concurrentProgress !== undefined) {
                 db.update(subscriptions)
@@ -410,7 +414,8 @@ describe('Whole Actor selection delivery', () => {
         let forge = true;
         const queue = makeSelectionFanoutQueue({
           db,
-          release: profileService,
+          getRelease: () => profileService,
+          recoveryRegistry: (yield* openSelectionAlarms).recoveryRegistry,
           admit: delivery => {
             const { input, binding } = delivery;
             observed.push(binding.aggregateId);
