@@ -10,8 +10,8 @@ import { actorCommandArchive } from '../../src/actorCommandHistory/actorCommandA
 import { actorCommandHistoryDbConfig } from '../../src/actorCommandHistory/actorCommandHistoryDbConfig.js';
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
 import { makeRepoAlarms } from '../../src/makeDORepo/makeRepoAlarms.js';
-import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.js';
 import { serviceActorChainName } from '../../src/ServiceActorChain/serviceActorChainName.js';
+import { ServiceActorStorage } from '../../src/ServiceActorChain/ServiceActorStorage.js';
 
 const key = {
   systemId: 's',
@@ -86,7 +86,7 @@ describe('Private command history', () => {
           () => {},
         );
         const open = () =>
-          new ServiceActorChain({
+          new ServiceActorStorage({
             key,
             activate: common.activate,
             db,
@@ -204,7 +204,7 @@ describe('Private command history', () => {
           dbConfig: actorChainDbConfig,
         });
         const unused = () => Effect.die('Unexpected Archive call');
-        const chain = new ServiceActorChain({
+        const chain = new ServiceActorStorage({
           db,
           key,
           activate: async () => {},

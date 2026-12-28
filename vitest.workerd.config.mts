@@ -63,10 +63,12 @@ const rootRepos = new Set([
   'SystemRepo',
   'AggregateChain',
   'ServiceChain',
-  'AggregateActorCommandChain',
+  'AggregateActorChain',
   'AggregateActorCommandArchive',
-  'ServiceActorCommandChain',
+  'AggregateActorExposedArchive',
+  'ServiceActorChain',
   'ServiceActorCommandArchive',
+  'ServiceActorExposedArchive',
 ]);
 
 interface IFixtureRelease {
@@ -591,20 +593,28 @@ const workerOptions = {
     ZEROSPIN_SECRET_KEY: 'sk_dev',
   },
   durableObjects: {
-    AGGREGATE_ACTOR_COMMAND_CHAIN: {
-      className: 'AggregateActorCommandChain',
+    AGGREGATE_ACTOR_CHAIN: {
+      className: 'AggregateActorChain',
       useSQLite: true,
     },
     AGGREGATE_ACTOR_COMMAND_ARCHIVE: {
       className: 'AggregateActorCommandArchive',
       useSQLite: true,
     },
-    SERVICE_ACTOR_COMMAND_CHAIN: {
-      className: 'ServiceActorCommandChain',
+    AGGREGATE_ACTOR_EXPOSED_ARCHIVE: {
+      className: 'AggregateActorExposedArchive',
+      useSQLite: true,
+    },
+    SERVICE_ACTOR_CHAIN: {
+      className: 'ServiceActorChain',
       useSQLite: true,
     },
     SERVICE_ACTOR_COMMAND_ARCHIVE: {
       className: 'ServiceActorCommandArchive',
+      useSQLite: true,
+    },
+    SERVICE_ACTOR_EXPOSED_ARCHIVE: {
+      className: 'ServiceActorExposedArchive',
       useSQLite: true,
     },
     AGGREGATE_CHAIN: { className: 'AggregateChain', useSQLite: true },
@@ -730,7 +740,7 @@ export async function teamBrowserWorkers() {
     {
       contents: [
         setup,
-        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, AggregateActorCommandChain, AggregateActorCommandArchive, ServiceActorCommandChain, ServiceActorCommandArchive } from './packages/system-worker/src/SystemWorker.ts';",
+        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, AggregateActorChain, AggregateActorCommandArchive, AggregateActorExposedArchive, ServiceActorChain, ServiceActorCommandArchive, ServiceActorExposedArchive } from './packages/system-worker/src/SystemWorker.ts';",
         "export { TeamBrowserWorker as default } from './packages/system-worker/tests/team-chatroom-identity/TeamBrowserWorker.ts';",
       ].join('\n'),
     },
@@ -1328,7 +1338,7 @@ async function makeFixturePlacement(
     {
       contents: [
         setupServingSystem,
-        `export { InstanceRouter, AggregateActorCommandChain, AggregateActorCommandArchive, ServiceActorCommandChain, ServiceActorCommandArchive } from ${JSON.stringify(resolve(systemWorker))};`,
+        `export { InstanceRouter, AggregateActorChain, AggregateActorCommandArchive, AggregateActorExposedArchive, ServiceActorChain, ServiceActorCommandArchive, ServiceActorExposedArchive } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,

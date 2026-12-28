@@ -18,7 +18,7 @@ export function makeSystemWorkerEntrypoint(
         ]),
     `if (SYSTEM_WORKER_STORAGE_LAYOUT !== ${JSON.stringify(SYSTEM_WORKER_STORAGE_LAYOUT)}) throw new Error("SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. The framework entrypoint reported " + (SYSTEM_WORKER_STORAGE_LAYOUT ?? "no layout marker") + ".");`,
     'configureServingSystemSpec(systemSpec);',
-    `export { default, InstanceRouter, AggregateChain, ServiceChain, SystemRepo, AggregateActorCommandChain, AggregateActorCommandArchive, ServiceActorCommandChain, ServiceActorCommandArchive } from ${entrypoint};`,
+    `export { default, InstanceRouter, AggregateChain, ServiceChain, SystemRepo, AggregateActorChain, AggregateActorCommandArchive, AggregateActorExposedArchive, ServiceActorChain, ServiceActorCommandArchive, ServiceActorExposedArchive } from ${entrypoint};`,
     '',
   ].join('\n');
 }

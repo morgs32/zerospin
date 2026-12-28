@@ -31,7 +31,7 @@ import {
   type IAgentNodeVersion,
 } from '../agentNodeProducer/AgentNodeVersionSchema.js';
 import { transitionAgentNodeProducerTx } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
-import { getAggregateActorCommandChain } from '../AggregateActorCommandChain/getAggregateActorCommandChain.js';
+import { getAggregateActorChain } from '../AggregateActorChain/getAggregateActorChain.js';
 import type { IAggregateReplayAdapterRequest } from '../aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.js';
 import {
   dispatchAggregateReplayAdapter,
@@ -200,11 +200,11 @@ export class AggregateChain
             actorName: command.actorName,
             identity,
           };
-          const destination = yield* getAggregateActorCommandChain({
+          const destination = yield* getAggregateActorChain({
             key: sourceKey,
           });
           yield* Effect.promise(() =>
-            destination.append({ sourceKey, command }),
+            destination.appendOriginalCommand({ sourceKey, command }),
           ).pipe(Effect.flatMap(readRpcEnvelope));
         }),
     });

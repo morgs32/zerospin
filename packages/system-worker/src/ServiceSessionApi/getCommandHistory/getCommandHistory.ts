@@ -4,7 +4,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
-import { getServiceActorCommandChain } from '../../ServiceActorCommandChain/getServiceActorCommandChain.js';
+import { getServiceActorChain } from '../../ServiceActorChain/getServiceActorChain.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
 import { sessionFailure } from '../../sessionFailure.js';
 import { Initialized } from '../Initialized.js';
@@ -28,7 +28,7 @@ export const getCommandHistory = rpcMethod({
       ...session.serviceSessionLock,
     });
     yield* check;
-    const chain = yield* getServiceActorCommandChain({
+    const chain = yield* getServiceActorChain({
       key: {
         systemId: session.systemId,
         serviceName: session.serviceName,

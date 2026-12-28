@@ -18,7 +18,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { AggregateActorCommandChain } from '../../src/AggregateActorCommandChain/AggregateActorCommandChain.ts';
+import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
@@ -32,6 +32,7 @@ import {
   getServiceVersionChain,
 } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.ts';
+import { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 
@@ -199,20 +200,23 @@ it('retains direct Actor facts with a fresh ID for each invocation and no produc
 
 it('retries a private position after eviction while another identity advances', async () => {
   const source = await openAccount(receive.aggregateId);
-  const append = AggregateActorCommandChain.prototype.append;
+  const append = AggregateActorChain.prototype.appendOriginalCommand;
   const attempted: number[] = [];
+  const lost: Parameters<typeof append>[0][] = [];
   let loseReply = true;
-  vi.spyOn(AggregateActorCommandChain.prototype, 'append').mockImplementation(
-    async function (this: AggregateActorCommandChain, input) {
-      const reply = await append.call(this, input);
-      const { aggregateIndex } = input.command;
-      if (this.key.identity.userId === 'one') attempted.push(aggregateIndex);
-      if (loseReply && aggregateIndex === 4) {
-        throw new Error('Lost append reply');
-      }
-      return reply;
-    },
-  );
+  vi.spyOn(
+    AggregateActorChain.prototype,
+    'appendOriginalCommand',
+  ).mockImplementation(async function (this: AggregateActorChain, input) {
+    const reply = await append.call(this, input);
+    const { aggregateIndex } = input.command;
+    if (this.key.identity.userId === 'one') attempted.push(aggregateIndex);
+    if (aggregateIndex === 4) lost.push(input);
+    if (loseReply && aggregateIndex === 4) {
+      throw new Error('Lost append reply');
+    }
+    return reply;
+  });
   for (const userId of ['one', 'two', 'two', 'one', 'two', 'two', 'one']) {
     const admission = await source.admitDirectCommand({
       command: {
@@ -243,6 +247,8 @@ it('retries a private position after eviction while another identity advances', 
   await runDurableObjectAlarm(source);
   await expect.poll(pending).toEqual([]);
   expect(attempted.slice(-2)).toEqual([4, 7]);
+  expect(lost.length).toBeGreaterThanOrEqual(2);
+  for (const retry of lost.slice(1)) expect(retry).toEqual(lost[0]);
 
   for (const [actor, aggregateId, indices] of [
     [accountV1.actors.viewer, receive.aggregateId, [7, 4, 1]],
@@ -485,6 +491,10 @@ it.each([
     const source = serviceChain('dispatcher');
     const destination = serviceChain('reservations');
     await env.BUCKET.put('chain-delivery/destination-outcome', 'blocked');
+    const publish = vi.spyOn(
+      ServiceActorChain.prototype,
+      'appendOriginalCommand',
+    );
     const reservationId = 'rsv_continuation';
     const submission = await source.admitDirectCommand({
       command: {
@@ -613,6 +623,15 @@ it.each([
         },
       },
     });
+    // Neither the System dispatch, its recorded child, nor its continuation is private.
+    expect(publish).not.toHaveBeenCalled();
+    for (const owner of [source, destination]) {
+      expect(
+        await runInDurableObject(owner, ({ db, schema }) =>
+          db.select().from(schema.actorCommandOutbox).all(),
+        ),
+      ).toEqual([]);
+    }
     if (continuation._tag !== 'Success' || continuation.success === null) {
       throw new Error('Admitted continuation missing');
     }

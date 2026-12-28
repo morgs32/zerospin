@@ -3,7 +3,7 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { getAggregateActorCommandChain } from '../../AggregateActorCommandChain/getAggregateActorCommandChain.js';
+import { getAggregateActorChain } from '../../AggregateActorChain/getAggregateActorChain.js';
 import { requireSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { sessionFailure } from '../../sessionFailure.js';
@@ -25,7 +25,7 @@ export const getCommandHistory = rpcMethod({
     const session = yield* Initialized;
     const check = requireSessionAccess(session);
     yield* check;
-    const chain = yield* getAggregateActorCommandChain({
+    const chain = yield* getAggregateActorChain({
       key: {
         systemId: session.systemId,
         aggregateName: session.aggregateName,

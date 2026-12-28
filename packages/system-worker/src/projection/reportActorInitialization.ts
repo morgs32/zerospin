@@ -16,7 +16,7 @@ type IActorSocketState =
   | IAggregateSessionConnectionState;
 
 /** Registration precedes the Repo status read. A later read cannot move a socket back from ready. */
-export function reportActorInitialization<State extends IActorSocketState>(
+export function reportActorInitialization<State extends { phase: string }>(
   connection: Connection<State>,
   status: IActorInitializationStatus,
   awaitResume: (state: NonNullable<Connection<State>['state']>) => void,

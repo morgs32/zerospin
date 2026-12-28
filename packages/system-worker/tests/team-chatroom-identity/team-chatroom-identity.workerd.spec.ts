@@ -16,8 +16,8 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 
+import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
 import { getAggregateActorCommandArchive } from '../../src/AggregateActorCommandArchive/getAggregateActorCommandArchive.ts';
-import { getAggregateActorCommandChain } from '../../src/AggregateActorCommandChain/getAggregateActorCommandChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { authenticateAggregateClaims } from '../../src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
@@ -206,7 +206,7 @@ it.each([
   },
 );
 
-it('binds only the trusted moderator sender without opening a Session or issuing a welcome', async () => {
+it('binds trusted moderator sends without a welcome and retains direct and Session outcomes after compaction', async () => {
   using fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation((input, init) => SELF.fetch(input, init));
@@ -240,6 +240,129 @@ it('binds only the trusted moderator sender without opening a Session or issuing
   expect(JSON.parse(result.success.rows[0]!.payload!)).toMatchObject({
     senderUserId: 'user_bob',
   });
+  const conflict = { ...directInput, body: 'Conflicting text' };
+  const refused = await Effect.runPromise(moderator.sendMessage(conflict));
+  expect(refused.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'message-id-conflict' },
+  });
+  const source = Effect.runSync(
+    AggregateChain.getRepo({ key: { ...key, aggregateId } }),
+  );
+  const privateHistory = Effect.runSync(
+    getAggregateActorChain({
+      key: {
+        ...key,
+        aggregateId,
+        actorName: 'moderator',
+        identity: directIdentity,
+      },
+    }),
+  );
+  // Neither a projection nor a Session is needed to receive direct originals.
+  await expect
+    .poll(async () => (await privateHistory.readPage({ limit: 10 })).result)
+    .toMatchObject({
+      _tag: 'Success',
+      success: {
+        commands: [
+          {
+            aggregateIndex: 3,
+            outcome: { ...refused.result, finalizedAt: refused.finalizedAt },
+          },
+          {
+            aggregateIndex: 2,
+            outcome: { ...outcome.result, finalizedAt: outcome.finalizedAt },
+          },
+        ],
+      },
+    });
+
+  const binding = {
+    aggregateVersion: 2,
+    actorName: 'moderator',
+    actorVersion: 1,
+    sessionName: moderatorTeamSession.sessionName,
+    nodeId: 'node_writer',
+    claims: await config.managedRuntime.runPromise(
+      authenticateAggregateClaims({
+        actor: teamV2.actors.moderator,
+        request: { aggregateId, credentials: { assertion: 'bob-moderator' } },
+      }),
+    ),
+  };
+  expect(
+    (await source.registerNode({ ...binding, create: true })).result._tag,
+  ).toBe('Success');
+  const payload = { ...encodedInput, senderUserId: directIdentity.userId };
+  const commands = [directInput, conflict].map(({ body }, index) => ({
+    ...binding,
+    aggregateName: key.aggregateName,
+    aggregateId,
+    kind: 'actor' as const,
+    commandName: 'sendMessage',
+    contractVersion: 2,
+    sessionId: 'sesn_writer' as const,
+    sessionIndex: index + 1,
+    pushIndex: index + 1,
+    payload: JSON.stringify({ ...payload, body }),
+  }));
+  const admitted = await source.admitFromAggregateNode({ commands });
+  expect(admitted.result).toMatchObject({
+    _tag: 'Success',
+    success: [{ _tag: 'Admitted' }, { _tag: 'Admitted' }],
+  });
+  expect((await source.executeCommandsThrough(5)).result._tag).toBe('Success');
+  await expect
+    .poll(() => source.getRepoTableRows({ tableName: 'commandProgress' }))
+    .toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: { rows: [{ compactedThroughIndex: 5 }] },
+      },
+    });
+  const published = await history.getEvaluatedCommandPage({ afterIndex: 1 });
+  if (published.result._tag === 'Failure') {
+    expect.fail(published.result.failure.message);
+  }
+  const originals = published.result.success.rows;
+  expect(originals.map(row => row.outcome.result._tag)).toEqual([
+    'Success',
+    'Failure',
+    'Success',
+    'Failure',
+  ]);
+  await expect
+    .poll(async () => (await privateHistory.readPage({ limit: 10 })).result)
+    .toEqual({
+      _tag: 'Success',
+      success: {
+        hasOlder: false,
+        commands: originals
+          .map(({ id, aggregateIndex, outcome }, index) => ({
+            id,
+            aggregateIndex,
+            actorCommandIndex: index + 1,
+            aggregateVersion: 2,
+            actorName: 'moderator',
+            actorVersion: 1,
+            commandName: 'sendMessage',
+            contractVersion: 2,
+            sessionId: index < 2 ? null : 'sesn_writer',
+            sessionIndex: index < 2 ? null : index - 1,
+            payload: {
+              ...payload,
+              body: index % 2 === 0 ? directInput.body : conflict.body,
+            },
+            outcome: {
+              phase: 'execution',
+              ...outcome.result,
+              finalizedAt: outcome.finalizedAt,
+            },
+          }))
+          .reverse(),
+      },
+    });
 });
 
 /*
@@ -1399,9 +1522,7 @@ it('assigns dense private positions once and pages over a relocated prefix', asy
     actorName: 'member',
     identity: { userId: 'user_archive', dimensions: { z: 1, a: 'red/blue' } },
   };
-  const history = Effect.runSync(
-    getAggregateActorCommandChain({ key: sourceKey }),
-  );
+  const history = Effect.runSync(getAggregateActorChain({ key: sourceKey }));
   const command = {
     id: 'cmd_team_001' as const,
     commandName: 'sendMessage',
@@ -1420,7 +1541,7 @@ it('assigns dense private positions once and pages over a relocated prefix', asy
       finalizedAt: new Date(1000),
     },
   };
-  const wrong = await history.append({
+  const wrong = await history.appendOriginalCommand({
     sourceKey: { ...sourceKey, identity: { userId: 'user_other' } },
     command,
   });
@@ -1438,13 +1559,17 @@ it('assigns dense private positions once and pages over a relocated prefix', asy
         aggregateVersion: index < 5 ? 1 : 2,
       },
     };
-    expect((await history.append(input)).result._tag).toBe('Success');
+    expect((await history.appendOriginalCommand(input)).result._tag).toBe(
+      'Success',
+    );
     if (index === 2 || index === 357) {
       // Lost acknowledgement, then a contradictory retry of the same position.
-      expect((await history.append(input)).result._tag).toBe('Success');
+      expect((await history.appendOriginalCommand(input)).result._tag).toBe(
+        'Success',
+      );
       expect(
         (
-          await history.append({
+          await history.appendOriginalCommand({
             sourceKey,
             command: { ...input.command, payload: null },
           })
@@ -1456,7 +1581,7 @@ it('assigns dense private positions once and pages over a relocated prefix', asy
     }
   }
   const reopened = Effect.runSync(
-    getAggregateActorCommandChain({
+    getAggregateActorChain({
       key: {
         ...sourceKey,
         identity: {
@@ -1481,17 +1606,22 @@ it('assigns dense private positions once and pages over a relocated prefix', asy
     id: 'cmd_team_358' as const,
     aggregateIndex: 1072,
   };
-  expect((await history.append({ sourceKey, command: next })).result._tag).toBe(
-    'Success',
-  );
+  expect(
+    (await history.appendOriginalCommand({ sourceKey, command: next })).result
+      ._tag,
+  ).toBe('Success');
   // A delayed duplicate can arrive after a later publication moved it to an Archive.
-  expect((await history.append({ sourceKey, command })).result._tag).toBe(
-    'Success',
-  );
+  expect(
+    (await history.appendOriginalCommand({ sourceKey, command })).result._tag,
+  ).toBe('Success');
   for (const changed of [{ payload: null }, { aggregateIndex: 1075 }]) {
     expect(
-      (await history.append({ sourceKey, command: { ...command, ...changed } }))
-        .result,
+      (
+        await history.appendOriginalCommand({
+          sourceKey,
+          command: { ...command, ...changed },
+        })
+      ).result,
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'actor-command-conflict' },
