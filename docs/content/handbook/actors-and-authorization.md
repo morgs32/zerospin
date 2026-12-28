@@ -75,7 +75,7 @@ credential cannot restore access. Renewal never calls `initialize`.
 An idle Session needs no polling. When a push is ready,
 `AggregateNodeSynchronization` checks the ticket deadline. If the deadline
 has passed, it requests fresh credentials before sending. If expiry races
-the push, `AggregateSessionChain` closes the socket with code `4001` and
+the push, `AggregateActorChain` closes the socket with code `4001` and
 reason `session-access-expired`. An idle reader gets the same challenge
 before the next protected batch. The close can reveal that activity occurred.
 After renewal the reader resumes from its previous checkpoint.
