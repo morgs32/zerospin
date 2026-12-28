@@ -469,7 +469,7 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   const commands: IEvaluatedServiceCommand[] = [];
   let previousDispositionChainHash = genesisDispositionChainHash();
   for (let serviceIndex = 1; serviceIndex <= 129; serviceIndex++) {
-    const id = `cmd_history_${serviceIndex}` as const;
+    const id = `cmd_history_${String(serviceIndex).padStart(3, '0')}` as const;
     const outcome: IEvaluatedServiceCommand['outcome'] = {
       result: { _tag: 'Success', success: null },
       finalizedAt: new Date(1_000),

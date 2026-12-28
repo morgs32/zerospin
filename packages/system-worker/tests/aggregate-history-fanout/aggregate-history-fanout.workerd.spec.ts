@@ -19,6 +19,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, expect, vi } from 'vitest';
 
+import { getAggregateActorChain } from '../../src/AggregateActorChain/getAggregateActorChain.ts';
 import { AggregateActorVersionArchive } from '../../src/AggregateActorVersionArchive/AggregateActorVersionArchive.ts';
 import { aggregateActorVersionArchiveNameUtils } from '../../src/AggregateActorVersionArchive/aggregateActorVersionArchiveName.ts';
 import { AggregateActorVersionChain } from '../../src/AggregateActorVersionChain/AggregateActorVersionChain.ts';
@@ -116,10 +117,10 @@ const versionArchive = (id: string, firstAggregateIndex: number) =>
     ),
   );
 
-function viewer(aggregateId: string) {
+function viewer(aggregateId: string, userId = 'one') {
   const claims = {
     aggregateId,
-    identity: { userId: 'one' },
+    identity: { userId },
     claims: {},
     projection: {},
     identityBindings: {},
@@ -937,7 +938,8 @@ function dispositions(count: number) {
   let previousDispositionChainHash = genesisDispositionChainHash();
   return Array.from({ length: count }, (_, offset) => {
     const aggregateIndex = offset + 1;
-    const id = `cmd_history_${aggregateIndex}` as const;
+    const id =
+      `cmd_history_${String(aggregateIndex).padStart(3, '0')}` as const;
     const outcome = {
       result: { _tag: 'Success' as const, success: null },
       finalizedAt: new Date(1000 + aggregateIndex),
@@ -1913,6 +1915,46 @@ it.each([
   },
 );
 
+it('keeps both identities current with equal selections and no sockets', async () => {
+  await registerAccount();
+  const aggregateId = 'acc_equal';
+  const alice = viewer(aggregateId);
+  const bob = viewer(aggregateId, 'two');
+  const chain = (key: typeof alice.key) =>
+    Effect.runSync(getAggregateActorChain({ key }));
+  expect(alice.repo.id.equals(viewer(aggregateId).repo.id)).toBe(true);
+  expect(alice.repo.id.equals(bob.repo.id)).toBe(false);
+  expect(chain(alice.key).id.equals(chain(bob.key).id)).toBe(false);
+  const owner = versionRepo(aggregateId);
+  await runInDurableObject(owner, instance => {
+    vi.spyOn(instance, 'checkSessionAccess');
+  });
+  for (const { repo } of [alice, bob]) await initializeActorProjection(repo);
+  const commands = dispositions(2).map(row => ({
+    ...systemInput,
+    ...row,
+    aggregateId,
+  }));
+  expect(
+    (await versionChain(aggregateId).appendEvaluatedCommands({ commands }))
+      .result._tag,
+  ).toBe('Success');
+  for (const { key, projection } of [alice, bob]) {
+    await expect.poll(projection).toEqual({ head: 2, pending: 0 });
+    expect(
+      (await chain(key).getCheckpoint({ sourceKey: key, index: 2 })).result,
+    ).toMatchObject({
+      success: {
+        ownerIndex: 2,
+        dispositionChainHash: commands[1]!.dispositionChainHash,
+      },
+    });
+  }
+  await runInDurableObject(owner, instance => {
+    expect(instance.checkSessionAccess).not.toHaveBeenCalled();
+  });
+});
+
 it('bounds real Actor projection publications, including empty deltas, and drains a full queue before cold catch-up', async () => {
   await registerAccount();
   const { key, claims, repo, snapshotRequest, projection } =
@@ -1946,15 +1988,10 @@ it('bounds real Actor projection publications, including empty deltas, and drain
     };
   });
   const { exposedCommandOutbox } = aggregateProjectionDbConfig.schema;
-  const appendExposedCommands =
-    AggregateActorVersionChain.prototype.appendExposedCommands;
   const publication = vi
-    .spyOn(AggregateActorVersionChain.prototype, 'appendExposedCommands')
-    .mockImplementation(function (this: AggregateActorVersionChain, props) {
-      return appendExposedCommands.call(this, {
-        ...props,
-        sourceKey: { ...props.sourceKey, aggregateVersion: 2 },
-      });
+    .spyOn(env.AGGREGATE_ACTOR_CHAIN, 'getByName')
+    .mockImplementation(() => {
+      throw new Error('Actor publication unavailable');
     });
   const subscriber = await repo.actorVersionChainFanoutSubscriber(key);
   const oversized = await subscriber.receive({ rows: commands, lastIndex: 65 });
@@ -1984,7 +2021,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
   expect(pending.map(row => row.delta)).toEqual(Array(64).fill(emptyDelta));
   expect(
     pending.flatMap(row => (row.commandResolution ? [row.aggregateIndex] : [])),
-  ).toEqual([1, 4]);
+  ).toEqual([1]);
   expect(pending[0]?.commandResolution).toEqual({
     nodeId: 'node_pending',
     sessionName: 'viewer',

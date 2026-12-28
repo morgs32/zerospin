@@ -22,8 +22,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { AggregateSessionApi } from '../../src/AggregateSessionApi/AggregateSessionApi.ts';
 import { getNativeSystemApi } from '../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getLocalServiceVersionChain } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
-import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
-import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
+import type { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
+import { serviceActorChainNameUtils } from '../../src/ServiceActorChain/serviceActorChainName.ts';
 import type { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { ServiceApi } from '../../src/ServiceApi/ServiceApi.ts';
@@ -46,7 +46,7 @@ const actorKey = {
   ...release,
   actorName: 'operator',
   actorVersion: 1,
-  projection: {},
+  identity: { userId: 'one' },
 };
 const createReservation = {
   serviceName: release.serviceName,
@@ -64,10 +64,9 @@ function actorProjection() {
   );
   return {
     projection,
-    selectedHistory: env.SERVICE_ACTOR_VERSION_CHAIN.getByName(
-      Effect.runSync(serviceActorVersionChainNameUtils.makeName(actorKey)),
+    selectedHistory: env.SERVICE_ACTOR_CHAIN.getByName(
+      Effect.runSync(serviceActorChainNameUtils.makeName(actorKey)),
     ),
-    prototype: ServiceActorVersionChain.prototype,
     subscriber: () => projection.actorVersionRepoFanoutSubscriber(release),
   };
 }
@@ -124,9 +123,7 @@ test('a direct-only system command allocates no Actor projection or subscription
   expect(await listDurableObjectIds(env.SERVICE_ACTOR_VERSION_REPO)).toEqual(
     [],
   );
-  expect(await listDurableObjectIds(env.SERVICE_ACTOR_VERSION_CHAIN)).toEqual(
-    [],
-  );
+  expect(await listDurableObjectIds(env.SERVICE_ACTOR_CHAIN)).toEqual([]);
   expect(await listDurableObjectIds(env.SERVICE_ACTOR_VERSION_ARCHIVE)).toEqual(
     [],
   );
@@ -136,7 +133,6 @@ test(`Actor projection commits resources, checkpoint and pending selected public
   const {
     projection,
     selectedHistory,
-    prototype,
     subscriber: openSubscriber,
   } = actorProjection();
   const history = await Effect.runPromise(
@@ -168,9 +164,27 @@ test(`Actor projection commits resources, checkpoint and pending selected public
     head: [{ serviceIndex: 0 }],
     outbox: [],
   });
+  const getChain = env.SERVICE_ACTOR_CHAIN.getByName.bind(
+    env.SERVICE_ACTOR_CHAIN,
+  );
   const publication = vi
-    .spyOn(prototype, 'appendExposedCommands')
-    .mockRejectedValue(new Error('Selected history publication unavailable'));
+    .spyOn(env.SERVICE_ACTOR_CHAIN, 'getByName')
+    .mockImplementation(name => {
+      const chain = getChain(name);
+      return new Proxy(chain, {
+        get(stub, method) {
+          if (method !== 'appendExposedCommands')
+            return Reflect.get(stub, method);
+          return async (
+            input: Parameters<ServiceActorChain['appendExposedCommands']>[0],
+          ) => {
+            const reply = await stub.appendExposedCommands(input);
+            if (reply.result._tag === 'Failure') return reply;
+            throw new Error('Lost selected publication acknowledgement');
+          };
+        },
+      });
+    });
   const source = sourceChain();
   const admission = await source.admitFromServiceChain({
     source: origin,
@@ -271,13 +285,22 @@ test(`Actor projection commits resources, checkpoint and pending selected public
   };
   expect(pending.head).toEqual([{ singletonId: 1, ...checkpoint }]);
   expect(pending.outbox).toMatchObject([{ id: command.id, ...checkpoint }]);
-  expect(
-    await runInDurableObject(
-      selectedHistory,
-      ({ db, schema }: ServiceActorVersionChain) =>
-        db.select().from(schema.exposedCommands).all(),
-    ),
-  ).toEqual([]);
+  const published = async () =>
+    (
+      await selectedHistory.readExposedCommands({
+        sourceKey: actorKey,
+        afterIndex: 0,
+        throughIndex: 1,
+        limit: 2,
+      })
+    ).result;
+  await expect
+    .poll(published)
+    .toMatchObject({
+      _tag: 'Success',
+      success: [{ id: command.id, ...checkpoint }],
+    });
+  expect(await readProjection()).toEqual(pending);
 
   expect(
     (await subscriber.receive({ rows: [command], lastIndex: 1 })).result._tag,
@@ -296,10 +319,10 @@ test(`Actor projection commits resources, checkpoint and pending selected public
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
   await runDurableObjectAlarm(projection);
   await expect.poll(readProjection).toEqual({ ...pending, outbox: [] });
-  // Both histories retain the published checkpoint even when Actor commands move into an Archive.
-  expect(
-    (await selectedHistory.getCheckpoint({ serviceIndex: 1 })).result,
-  ).toMatchObject({ _tag: 'Success', success: checkpoint });
+  expect(await published()).toMatchObject({
+    _tag: 'Success',
+    success: [{ id: command.id, ...checkpoint }],
+  });
 });
 
 it('resumes paging across an owner write and publishes untouched rows when membership changes', async () => {
@@ -383,10 +406,23 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   expect(duringImport.result._tag).toBe('Success');
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');
   await evictDurableObject(actor);
-  vi.spyOn(
-    ServiceActorVersionChain.prototype,
-    'notifyReady',
-  ).mockRejectedValueOnce(new Error('Ready acknowledgement lost'));
+  const getChain = env.SERVICE_ACTOR_CHAIN.getByName.bind(
+    env.SERVICE_ACTOR_CHAIN,
+  );
+  const loseReady = vi
+    .spyOn(env.SERVICE_ACTOR_CHAIN, 'getByName')
+    .mockImplementation(
+      name =>
+        new Proxy(getChain(name), {
+          get(stub, method) {
+            if (method !== 'notifyReady') return Reflect.get(stub, method);
+            return async () => {
+              loseReady.mockRestore();
+              throw new Error('Ready acknowledgement lost');
+            };
+          },
+        }),
+    );
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
   await expect
@@ -403,8 +439,8 @@ it('resumes paging across an owner write and publishes untouched rows when membe
     enrollment: { caughtUpThrough: 2, ready: true, notified: true },
   });
   expect(
-    (await history.getCheckpoint({ serviceIndex: 2 })).result,
-  ).toMatchObject({ success: { serviceIndex: 2 } });
+    (await history.getCheckpoint({ sourceKey: actorKey, index: 2 })).result,
+  ).toMatchObject({ success: { ownerIndex: 2 } });
   vi.mocked(Date.now).mockRestore();
   const membership = await source.admitFromServiceChain({
     source: origin,
@@ -418,14 +454,14 @@ it('resumes paging across an owner write and publishes untouched rows when membe
   expect((await source.executeCommandsThrough(3)).result._tag).toBe('Success');
   await expect
     .poll(async () => {
-      const { result } = await runInDurableObject(history, instance =>
-        instance.getBrowserCommands({
-          afterServiceIndex: 2,
-          models: { reservation: true },
-        }),
-      );
+      const { result } = await history.readExposedCommands({
+        sourceKey: actorKey,
+        afterIndex: 2,
+        throughIndex: 3,
+        limit: 1,
+      });
       if (result._tag === 'Failure') throw new Error(result.failure.code);
-      return result.success.commands.map(({ serviceIndex, delta }) => ({
+      return result.success.map(({ serviceIndex, delta }) => ({
         serviceIndex,
         visible: delta.upserted.map(resource => resource.id).sort(),
         deleted: delta.deleted,
@@ -443,9 +479,14 @@ it('resumes paging across an owner write and publishes untouched rows when membe
 it('reports a conflicting first checkpoint as a terminal initialization failure', async () => {
   const { projection: actor, selectedHistory: history } = actorProjection();
   const prior = { caughtUpThrough: 1, dispositionChainHash: 'a'.repeat(64) };
-  expect((await history.initializeCheckpoint(prior)).result._tag).toBe(
-    'Success',
-  );
+  expect(
+    (
+      await history.initializeCheckpoint({
+        sourceKey: actorKey,
+        checkpoint: prior,
+      })
+    ).result._tag,
+  ).toBe('Success');
   await actor.awaitStartup();
   await runDurableObjectAlarm(actor);
   await expect
@@ -454,10 +495,10 @@ it('reports a conflicting first checkpoint as a terminal initialization failure'
       success: { status: 'failed', code: 'actor-initial-checkpoint-conflict' },
     });
   expect(
-    (await history.getCheckpoint({ serviceIndex: 1 })).result,
+    (await history.getCheckpoint({ sourceKey: actorKey, index: 1 })).result,
   ).toMatchObject({
     success: {
-      serviceIndex: 1,
+      ownerIndex: 1,
       dispositionChainHash: prior.dispositionChainHash,
     },
   });

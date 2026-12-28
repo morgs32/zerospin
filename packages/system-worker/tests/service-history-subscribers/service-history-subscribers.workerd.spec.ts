@@ -12,7 +12,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 
-import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
+import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
 import { ServiceActorVersionRepo } from '../../src/ServiceActorVersionRepo/ServiceActorVersionRepo.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { EvaluatedServiceCommandSchema } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import { serviceVersionChainNameUtils } from '../../src/ServiceVersionChain/serviceVersionChainName.ts';
+import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import { requireAuthoredWorkerConfig } from '../../src/workerConfiguration/workerConfiguration.ts';
 import { reservationV1 as reservation } from '../declarations/models/reservationV1.ts';
 import { testIn } from '../workerdProject.ts';
@@ -146,16 +147,22 @@ beforeEach(async () => {
       .result._tag,
   ).toBe('Success');
   expect((await systemRepo.initialize()).result._tag).toBe('Success');
-  vi.spyOn(
-    ServiceActorVersionChain.prototype,
-    'appendExposedCommands',
-  ).mockRejectedValue(new Error('Selected publication unavailable'));
 });
 
 afterEach(async () => {
   vi.restoreAllMocks();
   await reset();
 });
+
+const published = (sourceKey: typeof actorKey) =>
+  Effect.runSync(getServiceActorChain({ key: sourceKey }))
+    .readExposedCommands({
+      sourceKey,
+      afterIndex: 0,
+      throughIndex: 1,
+      limit: 1,
+    })
+    .then(reply => reply.result);
 
 it('sends the private resolution only to the issuing Actor projection with its original identity', async () => {
   const history = historyFor(1);
@@ -178,6 +185,20 @@ it('sends the private resolution only to the issuing Actor projection with its o
     { key: { ...actorKey, identity: { userId: 'two' } }, expected: null },
     { key: { ...actorKey, actorName: 'auditor' }, expected: null },
   ];
+  const owner = env.SERVICE_VERSION_REPO.getByName(
+    Effect.runSync(serviceVersionRepoNameUtils.makeName(sourceKey)),
+  );
+  await runInDurableObject(owner, instance => {
+    vi.spyOn(instance, 'checkSessionAccess');
+  });
+  const bob = members[1]!.key;
+  expect(actorFor(actorKey).id.equals(actorFor({ ...actorKey }).id)).toBe(true);
+  expect(actorFor(actorKey).id.equals(actorFor(bob).id)).toBe(false);
+  expect(
+    Effect.runSync(getServiceActorChain({ key: actorKey })).id.equals(
+      Effect.runSync(getServiceActorChain({ key: bob })).id,
+    ),
+  ).toBe(false);
   for (const { key } of members) await startActor(key);
   await runInDurableObject(history, instance =>
     requireAuthoredWorkerConfig().managedRuntime.runPromise(
@@ -206,11 +227,21 @@ it('sends the private resolution only to the issuing Actor projection with its o
     expect(view.key).toEqual(key);
     expect(view.resources).toEqual(expectedResources);
     expect(view.head).toMatchObject([{ serviceIndex: 1 }]);
-    expect(view.outbox).toHaveLength(1);
-    expect(JSON.parse(view.outbox[0]?.commandResolution ?? 'null')).toEqual(
-      expected,
-    );
+    await expect
+      .poll(() => published(key))
+      .toMatchObject({
+        _tag: 'Success',
+        success: [
+          { id: command.id, serviceIndex: 1, commandResolution: expected },
+        ],
+      });
+    await expect
+      .poll(async () => (await projection(actorFor(key))).outbox)
+      .toEqual([]);
   }
+  await runInDurableObject(owner, instance => {
+    expect(instance.checkSessionAccess).not.toHaveBeenCalled();
+  });
   expect(actorFor(parallelKey).id.equals(actorFor(actorKey).id)).toBe(false);
 });
 
@@ -232,8 +263,13 @@ testV2(
       key: parallelKey,
       resources: expectedResources,
       head: [{ serviceIndex: 1 }],
-      outbox: [{ commandResolution: null }],
     });
+    await expect
+      .poll(() => published(parallelKey))
+      .toMatchObject({
+        _tag: 'Success',
+        success: [{ id: command.id, commandResolution: null }],
+      });
   },
 );
 
@@ -434,7 +470,9 @@ it.each([
       key: actorKey,
       resources: expectedResources,
       head: [{ serviceIndex: 1 }],
-      outbox: [{ serviceIndex: 1 }],
     });
+    await expect
+      .poll(() => published(actorKey))
+      .toMatchObject({ _tag: 'Success', success: [{ id: command.id }] });
   },
 );
