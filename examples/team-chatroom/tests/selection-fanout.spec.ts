@@ -465,11 +465,13 @@ describe('Whole Actor selection delivery', () => {
         expect(db.select().from(subscriptions).all()).toEqual(before);
 
         forge = false;
-        yield* queue.deliver(acme.subscriberId);
-        expect(db.select().from(pendingChanges).all()).toMatchObject([
-          { sourceIndex: 41 },
-        ]);
         yield* queue.deliver(beaconId!);
+        expect(db.select().from(pendingChanges).all()).toMatchObject([
+          { sourceIndex: 42 },
+        ]);
+        expect(queue.due()).toEqual([acme.subscriberId]);
+        yield* queue.deliver(acme.subscriberId);
+        expect(db.select().from(pendingChanges).all()).toEqual([]);
         expect(queue.due()).toEqual([]);
         expect(
           db
@@ -505,7 +507,7 @@ describe('Whole Actor selection delivery', () => {
         expect(Exit.findErrorOption(missing)).toMatchObject({
           value: { code: 'selection-predecessor-mismatch' },
         });
-        expect(observed).toEqual(['acme', 'acme', 'beacon']);
+        expect(observed).toEqual(['acme', 'beacon', 'acme']);
         expect(
           db
             .select()
