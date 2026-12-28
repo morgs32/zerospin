@@ -1,1 +1,0 @@
-`upgradeActor` now inherits `authorize`, `session.initialize` and guards when an identity field uses an unchanged `modelId`. TypeScript flags inherited policies that would lose required identity fields or claims.

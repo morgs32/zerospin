@@ -1,3 +1,7 @@
+## 1.0.0-alpha.33
+
+`upgradeActor` now inherits `authorize`, `session.initialize` and guards when an identity field uses an unchanged `modelId`. TypeScript flags inherited policies that would lose required identity fields or claims.
+
 ## 1.0.0-alpha.32
 
 Standalone sessions now preserve the original startup error when attachment fails. In Vite standalone SharedWorker entries, import `@zerospin/browser/sqlite.wasm?url&inline` to bundle durable SQLite with the worker and avoid a separate network request when opening or reopening a document.
