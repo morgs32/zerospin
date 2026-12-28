@@ -1339,32 +1339,34 @@ it.each([
   },
 );
 
-it('AggregateChain refuses an undeclared reverse subscription without registering the Team', async () => {
-  const { team, users, binding } = invitationSubscription('reverse-assignment');
-  const chain = Effect.runSync(AggregateChain.getRepo({ key: team }));
-  const request = { source: users, binding };
-  const refusal = {
-    _tag: 'Failure',
-    failure: { code: 'selection-binding-mismatch' },
-  };
-  const read = await chain.getServiceSelectionAssignments({
-    ...request,
-    through: 0,
-  });
-  expect(read.result).toMatchObject(refusal);
-  expect(read.result).not.toHaveProperty('success');
-  const admission = await chain.admitServiceSelection({
-    ...request,
-    input: {
-      _tag: 'Initial',
-      sourceIndex: 0,
-      changes: { upserted: [], deleted: [] },
-    },
-  });
-  expect(admission.result).toMatchObject(refusal);
-  const catalog = exports.SystemRepo.getByName('system');
-  expect((await catalog.hasAggregate(team)).result).toEqual({
-    _tag: 'Success',
-    success: false,
-  });
-});
+it.each(['getServiceSelectionAssignments', 'admitServiceSelection'] as const)(
+  'AggregateChain.%s refuses an undeclared reverse subscription without registering the Team',
+  async method => {
+    const { team, users, binding } = invitationSubscription(
+      'reverse-' + method,
+    );
+    const chain = Effect.runSync(AggregateChain.getRepo({ key: team }));
+    const request = { source: users, binding };
+    const { result } =
+      method === 'getServiceSelectionAssignments'
+        ? await chain.getServiceSelectionAssignments({ ...request, through: 0 })
+        : await chain.admitServiceSelection({
+            ...request,
+            input: {
+              _tag: 'Initial',
+              sourceIndex: 0,
+              changes: { upserted: [], deleted: [] },
+            },
+          });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'selection-binding-mismatch' },
+    });
+    expect(result).not.toHaveProperty('success');
+    const catalog = exports.SystemRepo.getByName('system');
+    expect((await catalog.hasAggregate(team)).result).toEqual({
+      _tag: 'Success',
+      success: false,
+    });
+  },
+);

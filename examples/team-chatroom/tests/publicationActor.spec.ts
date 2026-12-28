@@ -31,6 +31,7 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
+import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 
 describe('Team invitation publication', () => {
@@ -172,10 +173,6 @@ describe('Team invitation publication', () => {
         services: { users: { releases: { 1: partial } } },
       }),
     ).toThrow('Import offers must include the whole directory selection');
-    const next = server.upgradeAggregate({
-      branchFrom: directoryTeamV2,
-      version: 3,
-    });
     const split = server.makeService({
       ...consumer,
       imports: {
@@ -190,7 +187,9 @@ describe('Team invitation publication', () => {
     expect(() =>
       server.makeSystem({
         name: 'chatroom',
-        aggregates: { team: { releases: { 2: directoryTeamV2, 3: next } } },
+        aggregates: {
+          team: { releases: { 2: directoryTeamV2, 3: directoryTeamV3 } },
+        },
         services: { users: { releases: { 1: split } } },
       }),
     ).toThrow('Conflicting selection namespace offers');

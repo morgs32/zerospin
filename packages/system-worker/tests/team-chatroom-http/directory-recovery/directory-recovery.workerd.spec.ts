@@ -24,53 +24,59 @@ import { system } from './system.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
-it('ServiceChain refuses a copied Users binding without registering Search', async () => {
-  const spec = makeSystemSpec({ system });
-  const catalog = env.SYSTEM_REPO.getByName('system');
-  expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
-    'Success',
-  );
-  const systemId = getInstanceSystemId();
-  const source = {
-    systemId,
-    aggregateName: 'team',
-    aggregateVersion: 2,
-    aggregateId: 'acme',
-  };
-  const binding = getAggregateSelectionSubscriptions(spec, source).find(
-    item => item.serviceName === 'users',
-  )!;
-  const chain = Effect.runSync(
-    getServiceChain({ key: { systemId, serviceName: 'search' } }),
-  );
-  const refusal = {
-    _tag: 'Failure',
-    failure: { code: 'selection-binding-mismatch' },
-  };
-  const read = await chain.getAggregateSelectionAssignments({
-    source,
-    binding,
-    through: 0,
-  });
-  expect(read.result).toMatchObject(refusal);
-  expect(read.result).not.toHaveProperty('success');
-  const admission = await chain.admitAggregateSelection({
-    source,
-    binding,
-    input: {
-      _tag: 'Initial',
-      sourceIndex: 0,
-      changes: { upserted: [], deleted: [] },
-    },
-  });
-  expect(admission.result).toMatchObject(refusal);
-  expect(
-    (await catalog.getRepoRegistrations({ repoType: 'ServiceChain' })).result,
-  ).toEqual({
-    _tag: 'Success',
-    success: [],
-  });
-});
+it.each([
+  'getAggregateSelectionAssignments',
+  'admitAggregateSelection',
+] as const)(
+  'ServiceChain.%s refuses a copied Users binding without registering Search',
+  async method => {
+    const spec = makeSystemSpec({ system });
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    const systemId = getInstanceSystemId();
+    const source = {
+      systemId,
+      aggregateName: 'team',
+      aggregateVersion: 2,
+      aggregateId: 'acme',
+    };
+    const binding = getAggregateSelectionSubscriptions(spec, source).find(
+      item => item.serviceName === 'users',
+    )!;
+    const chain = Effect.runSync(
+      getServiceChain({ key: { systemId, serviceName: 'search' } }),
+    );
+    const { result } =
+      method === 'getAggregateSelectionAssignments'
+        ? await chain.getAggregateSelectionAssignments({
+            source,
+            binding,
+            through: 0,
+          })
+        : await chain.admitAggregateSelection({
+            source,
+            binding,
+            input: {
+              _tag: 'Initial',
+              sourceIndex: 0,
+              changes: { upserted: [], deleted: [] },
+            },
+          });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'selection-binding-mismatch' },
+    });
+    expect(result).not.toHaveProperty('success');
+    expect(
+      (await catalog.getRepoRegistrations({ repoType: 'ServiceChain' })).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: [],
+    });
+  },
+);
 
 /*
  * 1. Enroll Users and lose the initial reply at zero across eviction.
