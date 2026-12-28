@@ -5,8 +5,16 @@ import {
 } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import type { IZerospinErrorJson } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
-import { Server } from 'partyserver';
+import * as Effect from 'effect/Effect';
+import {
+  Server,
+  type Connection,
+  type ConnectionContext,
+  type WSMessage,
+} from 'partyserver';
 
+import { makeActorSocket } from '../actorSocket/makeActorSocket.js';
+import type { IState } from '../actorSocket/types.js';
 import { actorChainDbConfig } from '../actorVersionHistory/actorChainDbConfig.js';
 import { notifyActorEnrollment } from '../actorVersionHistory/notifyActorEnrollment.js';
 import { getAggregateActorCommandArchive } from '../AggregateActorCommandArchive/getAggregateActorCommandArchive.js';
@@ -32,6 +40,7 @@ import {
   type IAggregateActorKey,
 } from './aggregateActorChainName.js';
 import { AggregateActorStorage } from './AggregateActorStorage.js';
+import { aggregateSocket } from './aggregateSocket.js';
 
 export class AggregateActorChain extends makeMigratableDORepo(
   Server<Cloudflare.Env>,
@@ -59,6 +68,47 @@ export class AggregateActorChain extends makeMigratableDORepo(
     getCommandArchive: getAggregateActorCommandArchive,
     getVersionArchive: getAggregateActorExposedArchive,
   });
+
+  readonly #socket = makeActorSocket({
+    ...aggregateSocket(this.key),
+    db: this.db,
+    history: this.#history,
+    alarms: this.repoAlarms,
+    getConnection: <T>(id: string) => this.getConnection<T>(id),
+    getConnections: <T>() => this.getConnections<T>(),
+  });
+
+  override async fetch(request: Request) {
+    await this.activate();
+    return super.fetch(request);
+  }
+
+  override async onConnect(
+    connection: Connection<IState>,
+    context: ConnectionContext,
+  ) {
+    await this.activate();
+    return runWorkerPromise(
+      runWorkerInvocation(this.#socket.connect(connection, context.request)),
+    );
+  }
+
+  override async onMessage(connection: Connection<IState>, message: WSMessage) {
+    await this.activate();
+    return runWorkerPromise(
+      runWorkerInvocation(this.#socket.message(connection, message)),
+    );
+  }
+
+  override async onClose(connection: Connection<IState>) {
+    await this.activate();
+    this.#socket.close(connection);
+  }
+
+  override async onError(connection: Connection<IState>) {
+    await this.activate();
+    this.#socket.close(connection, 1011, 'aggregate-session-connection-error');
+  }
 
   async notifyReady(input: { sourceKey: IAggregateActorVersionKey }) {
     return this.#notify(input.sourceKey, { status: 'ready' });
@@ -100,7 +150,10 @@ export class AggregateActorChain extends makeMigratableDORepo(
     command: IAggregateHistoryCommand;
   }): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
-      this.#history.appendOriginalCommand(input).pipe(makeWorkerRpcEnvelope),
+      this.#history.appendOriginalCommand(input).pipe(
+        Effect.tap(() => Effect.sync(() => this.#socket.wake())),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
@@ -129,7 +182,10 @@ export class AggregateActorChain extends makeMigratableDORepo(
     input: Parameters<AggregateActorStorage['appendExposedCommands']>[0],
   ) {
     return runWorkerPromise(
-      this.#history.appendExposedCommands(input).pipe(makeWorkerRpcEnvelope),
+      this.#history.appendExposedCommands(input).pipe(
+        Effect.tap(() => Effect.sync(() => this.#socket.wake())),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 
