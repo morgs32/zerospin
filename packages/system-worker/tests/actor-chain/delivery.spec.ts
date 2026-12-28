@@ -445,6 +445,50 @@ describe('Actor Chain Session delivery', () => {
       }),
   );
 
+  it.effect(
+    'keeps both streams available to another reader after a partial send fails',
+    () =>
+      Effect.gen(function* () {
+        const { delivery, history, events } = yield* setup;
+        yield* history.appendExposedCommands({ sourceKey, commands: [fourth] });
+        yield* history.appendOriginalCommand({
+          sourceKey: key,
+          command: original,
+        });
+        delivery.connection.setState(live);
+        events.length = 0;
+        const broken = {
+          ...delivery.connection,
+          send(data: string) {
+            if (JSON.parse(data).type === 'historyCommand')
+              throw new Error('disconnected');
+            delivery.connection.send(data);
+          },
+        };
+        const failed = yield* Effect.exit(
+          flush({ ...delivery, state: live, connection: broken }),
+        );
+        expect(failed._tag).toBe('Failure');
+        expect(delivery.connection.state).toEqual(live);
+        expect(events).toEqual([
+          'access',
+          expect.objectContaining({ type: 'commands' }),
+        ]);
+        events.length = 0;
+        yield* flush({ ...delivery, state: live });
+        expect(events).toEqual([
+          'access',
+          expect.objectContaining({ type: 'commands' }),
+          expect.objectContaining({ type: 'historyCommand' }),
+          'live',
+        ]);
+        expect(delivery.connection.state).toMatchObject({
+          deliveredThrough: 4,
+          historyDeliveredThrough: 1,
+        });
+      }),
+  );
+
   it.effect('withholds a final page inconsistent with the captured head', () =>
     Effect.gen(function* () {
       const { delivery, history, events } = yield* setup;
