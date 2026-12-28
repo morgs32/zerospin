@@ -175,8 +175,9 @@ test(`Actor projection commits resources, checkpoint and pending selected public
       const chain = getChain(name);
       return new Proxy(chain, {
         get(stub, method) {
-          if (method !== 'appendExposedCommands')
+          if (method !== 'appendExposedCommands') {
             return Reflect.get(stub, method);
+          }
           return async (
             input: Parameters<ServiceActorChain['appendExposedCommands']>[0],
           ) => {
@@ -567,7 +568,11 @@ it('rejects a malformed initialization failure before notifying waiting sockets'
   const chain = env.SERVICE_ACTOR_CHAIN.getByName(
     Effect.runSync(serviceActorChainNameUtils.makeName(actorKey)),
   );
-  expect((await chain.notifyInitializationFailed({ sourceKey: actorKey, code: '' })).result).toMatchObject({
-    _tag: 'Failure', failure: { code: 'actor-initialization-status-invalid' },
+  expect(
+    (await chain.notifyInitializationFailed({ sourceKey: actorKey, code: '' }))
+      .result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'actor-initialization-status-invalid' },
   });
 });

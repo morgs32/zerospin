@@ -38,9 +38,16 @@ export const notifyActorEnrollment = Effect.fn(
       prefix: 'Invalid Actor enrollment source',
     }),
   );
+  if (
+    status.status === 'failed' &&
+    !Schema.is(Schema.NonEmptyString)(status.code)
+  ) {
+    return yield* makeZerospinError('actor-initialization-status-invalid');
+  }
   const binding = split(source);
-  if (!isEqual(binding.key, key))
+  if (!isEqual(binding.key, key)) {
     return yield* makeZerospinError('projection-history-source-mismatch');
+  }
   yield* Effect.promise(activate);
   for (const connection of connections()) {
     const state = connection.state;
@@ -48,8 +55,9 @@ export const notifyActorEnrollment = Effect.fn(
       state?.phase !== 'initializing' ||
       state.ownerVersion !== binding.ownerVersion ||
       state.actorVersion !== binding.actorVersion
-    )
+    ) {
       continue;
+    }
     reportActorInitialization(connection, status, current =>
       connection.setState({ ...current, phase: 'awaiting-resume' }),
     );

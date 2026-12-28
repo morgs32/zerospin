@@ -17,11 +17,12 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { ServiceActorChain } from '../../src/ServiceActorChain/ServiceActorChain.ts';
 import { ServiceActorVersionArchive } from '../../src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts';
 import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
 import { appendExposedCommands } from '../../src/ServiceActorVersionChain/appendExposedCommands.ts';
 import type { IServiceConnectionState } from '../../src/ServiceActorVersionChain/connectionState.ts';
-import { ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
+import { type ServiceActorVersionChain } from '../../src/ServiceActorVersionChain/ServiceActorVersionChain.ts';
 import { serviceActorVersionChainNameUtils } from '../../src/ServiceActorVersionChain/serviceActorVersionChainName.ts';
 import { serviceActorVersionRepoNameUtils } from '../../src/ServiceActorVersionRepo/serviceActorVersionRepoName.ts';
 import { serviceChainNameUtils } from '../../src/ServiceChain/serviceChainName.ts';
@@ -312,25 +313,83 @@ it('rejects the whole Node batch when its second payload is invalid', async () =
   await expect.poll(projection).toMatchObject({ head: 1 });
 });
 
+function interceptHistory() {
+  const lookup = env.SERVICE_ACTOR_CHAIN.getByName.bind(
+    env.SERVICE_ACTOR_CHAIN,
+  );
+  const checkpoints: number[] = [];
+  const resolutions: number[] = [];
+  const controls: {
+    checkpoints: number[];
+    resolutions: number[];
+    blocked: boolean;
+    conflict: boolean;
+    hold?: () => Promise<void>;
+  } = {
+    checkpoints,
+    resolutions,
+    blocked: false,
+    conflict: false,
+  };
+  vi.spyOn(env.SERVICE_ACTOR_CHAIN, 'getByName').mockImplementation(
+    name =>
+      new Proxy(lookup(name), {
+        get(stub, method) {
+          if (method === 'appendExposedCommands' && controls.blocked) {
+            return (
+              props: Parameters<ServiceActorChain['appendExposedCommands']>[0],
+            ) =>
+              stub.appendExposedCommands({
+                ...props,
+                sourceKey: { ...props.sourceKey, actorName: 'other' },
+              });
+          }
+          if (method === 'getCheckpoint') {
+            return async (
+              props: Parameters<ServiceActorChain['getCheckpoint']>[0],
+            ) => {
+              checkpoints.push(props.index);
+              await controls.hold?.();
+              const history: Pick<ServiceActorChain, 'getCheckpoint'> = stub;
+              const reply = await history.getCheckpoint(props);
+              if (controls.conflict && reply.result._tag === 'Success') {
+                return {
+                  ...reply,
+                  result: {
+                    ...reply.result,
+                    success: {
+                      ...reply.result.success,
+                      dispositionChainHash: 'f'.repeat(64),
+                    },
+                  },
+                };
+              }
+              return reply;
+            };
+          }
+          if (method === 'getResolvedThrough') {
+            return (
+              props: Parameters<ServiceActorChain['getResolvedThrough']>[0],
+            ) => {
+              resolutions.push(props.throughIndex);
+              return stub.getResolvedThrough(props);
+            };
+          }
+          return Reflect.get(stub, method);
+        },
+      }),
+  );
+  return controls;
+}
+
 it('publishes and proves snapshot N even when N+1 commits during its checkpoint read', async () => {
   const service = reservations();
   const command = {
     ...createReservation,
     payload: '{"reservationId":"rsv_selected","expiresAt":60000}',
   };
-  const append = ServiceActorVersionChain.prototype.appendExposedCommands;
-  const publication = vi
-    .spyOn(ServiceActorVersionChain.prototype, 'appendExposedCommands')
-    .mockImplementation(function (this: ServiceActorVersionChain, props) {
-      return append.call(this, {
-        ...props,
-        sourceKey: { ...props.sourceKey, serviceVersion: 2 },
-      });
-    });
-  const checkpoint = vi.spyOn(
-    ServiceActorVersionChain.prototype,
-    'getCheckpoint',
-  );
+  const history = interceptHistory();
+  history.blocked = true;
   expect(
     (await service.admitFromServiceNode({ commands: [command] })).result._tag,
   ).toBe('Success');
@@ -342,29 +401,18 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
       failure: { code: 'projection-history-publication-failed' },
     },
   });
-  expect(checkpoint).not.toHaveBeenCalled();
-  publication.mockRestore();
+  expect(history.checkpoints).toEqual([]);
+  history.blocked = false;
   await evictDurableObject(repo);
   await repo.awaitStartup();
-  checkpoint.mockRestore();
-  const originalCheckpoint = ServiceActorVersionChain.prototype.getCheckpoint;
   let reached = false;
   let releaseCheckpoint: () => void;
-  const racedCheckpoint = vi
-    .spyOn(ServiceActorVersionChain.prototype, 'getCheckpoint')
-    .mockImplementationOnce(
-      async function (this: ServiceActorVersionChain, props) {
-        await new Promise<void>(resolve => {
-          releaseCheckpoint = resolve;
-          reached = true;
-        });
-        return originalCheckpoint.call(this, props);
-      },
-    );
-  const resolved = vi.spyOn(
-    ServiceActorVersionChain.prototype,
-    'getResolvedThrough',
-  );
+  history.hold = () =>
+    new Promise<void>(resolve => {
+      delete history.hold;
+      releaseCheckpoint = resolve;
+      reached = true;
+    });
   const captured = repo.getSnapshot(request);
   await expect.poll(() => reached).toBe(true);
   try {
@@ -405,7 +453,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
       },
     });
   } finally {
-    await runInDurableObject(chain, () => releaseCheckpoint());
+    await runInDurableObject(repo, () => releaseCheckpoint());
   }
   expect(await captured).toMatchObject({
     result: {
@@ -417,12 +465,8 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
       },
     },
   });
-  expect(
-    racedCheckpoint.mock.calls.map(([props]) => props?.serviceIndex),
-  ).toEqual([1, 2]);
-  expect(
-    resolved.mock.calls.map(([props]) => props.throughServiceIndex),
-  ).toEqual([2, 1]);
+  expect(history.checkpoints).toEqual([1, 2]);
+  expect(history.resolutions).toEqual([2, 1]);
   expect(
     await runInDurableObject(repo, ({ db, schema }) => ({
       resources: db.select().from(resources).orderBy(resources.id).all(),
@@ -434,32 +478,14 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
     head: [{ serviceIndex: 2 }],
     outbox: [],
   });
-  const prefixCalls = resolved.mock.calls.length;
-  racedCheckpoint.mockImplementationOnce(
-    async function (this: ServiceActorVersionChain, props) {
-      const result = await originalCheckpoint.call(this, props);
-      if (result.result._tag === 'Success') {
-        return {
-          ...result,
-          result: {
-            ...result.result,
-            success: {
-              ...result.result.success,
-              dispositionChainHash: 'f'.repeat(64),
-            },
-          },
-        };
-      }
-      return result;
-    },
-  );
+  history.conflict = true;
   expect(await repo.getSnapshot(request)).toMatchObject({
     result: {
       _tag: 'Failure',
       failure: { code: 'projection-history-checkpoint-conflict' },
     },
   });
-  expect(resolved.mock.calls).toHaveLength(prefixCalls);
+  expect(history.resolutions).toEqual([2, 1]);
 });
 
 const mismatch = 'projection-state-identity-mismatch';
@@ -502,13 +528,10 @@ it.each([
 ] as const)(
   'withholds the snapshot for a mismatched %s before proving its history',
   async (_, change, code) => {
-    const checkpoint = vi.spyOn(
-      ServiceActorVersionChain.prototype,
-      'getCheckpoint',
-    );
+    const history = interceptHistory();
     const { result } = await repo.getSnapshot({ ...request, ...change });
     expect(result).toMatchObject({ _tag: 'Failure', failure: { code } });
-    expect(checkpoint).not.toHaveBeenCalled();
+    expect(history.checkpoints).toEqual([]);
   },
 );
 
@@ -1136,7 +1159,7 @@ it('bounds pending Actor publications before resource changes and drains them be
   let previousDispositionChainHash = genesisDispositionChainHash();
   const commands = Array.from({ length: 66 }, (_, offset) => {
     const serviceIndex = offset + 1;
-    const id = `cmd_pending_${serviceIndex}`;
+    const id = `cmd_pending_${String(serviceIndex).padStart(3, '0')}`;
     const outcome = {
       result: { _tag: 'Success' as const, success: null },
       finalizedAt: new Date(1_000 + serviceIndex),
@@ -1194,10 +1217,8 @@ it('bounds pending Actor publications before resource changes and drains them be
   expect(await projection()).toEqual({ head: 0, pending: 0, resources: [] });
 
   // 2. Block publication while the first 64 changes commit.
-  const append = ServiceActorVersionChain.prototype.appendExposedCommands;
-  const publication = vi
-    .spyOn(ServiceActorVersionChain.prototype, 'appendExposedCommands')
-    .mockRejectedValue(new Error('Actor publication unavailable'));
+  const history = interceptHistory();
+  history.blocked = true;
   expect(
     (await source.appendEvaluatedCommands({ commands: commands.slice(0, 64) }))
       .result._tag,
@@ -1223,14 +1244,9 @@ it('bounds pending Actor publications before resource changes and drains them be
   ).toBe('Success');
   subscriber[Symbol.dispose]();
 
-  // 3. The Actor Chain has a 64-row limit. Archive each page before accepting the next.
+  // 3. Cold recovery drains committed publications before accepting the suffix.
   await evictDurableObject(repo);
-  publication.mockImplementation(
-    async function (this: ServiceActorVersionChain, props) {
-      await Effect.runPromise(this.archiveFanout.drain());
-      return append.call(this, props);
-    },
-  );
+  history.blocked = false;
   expect((await repo.awaitStartup()).result._tag).toBe('Success');
   await expect
     .poll(projection)
