@@ -8,7 +8,7 @@ import * as Exit from 'effect/Exit';
 import { vi } from 'vitest';
 
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.js';
-import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.js';
+import { AggregateActorStorage } from '../../src/AggregateActorChain/AggregateActorStorage.js';
 import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggregateProjectionDbConfig.js';
 import { makeActorEnrollment } from '../../src/projection/makeActorEnrollment.js';
 import { enrollActorFromImportedCheckpoint } from '../../src/resourceBranch/enrollActorFromImportedCheckpoint/enrollActorFromImportedCheckpoint.js';
@@ -59,7 +59,7 @@ it.effect(
       const history = yield* makeProvisionedInMemorySqljsDb({
         dbConfig: actorChainDbConfig,
       });
-      const chain = new AggregateActorChain({
+      const chain = new AggregateActorStorage({
         db: history,
         key,
         activate: async () => {},
