@@ -15,12 +15,13 @@ import {
 export const maxPublicationPageSize = 64;
 
 export const decodeActorPublications = Effect.fn('decodeActorPublications')(
-  function* <COMMAND>(
-    commandSchema: Schema.Schema<COMMAND>,
-    expectedClaims: Readonly<Record<string, unknown>>,
-    commands: unknown,
-    toRow: (command: COMMAND) => IActorRow,
-  ) {
+  function* <COMMAND>(props: {
+    commandSchema: Schema.Schema<COMMAND>;
+    expectedClaims: Readonly<Record<string, unknown>>;
+    commands: unknown;
+    toRow: (command: COMMAND) => IActorRow;
+  }) {
+    const { commandSchema, expectedClaims, commands, toRow } = props;
     const decoded = yield* Schema.decodeUnknownEffect(
       Schema.Array(Schema.toType(commandSchema)).check(
         Schema.isMinLength(1),
@@ -51,14 +52,15 @@ export const decodeActorPublications = Effect.fn('decodeActorPublications')(
 
 export const readLocalActorPage = Effect.fn('readLocalActorPage')(function* <
   COMMAND,
->(
-  db: IDb,
-  version: IActorVersion,
-  after: number,
-  through: number,
-  limit: number,
-  fromRow: (row: IActorRow) => COMMAND,
-) {
+>(props: {
+  db: IDb;
+  version: IActorVersion;
+  after: number;
+  through: number;
+  limit: number;
+  fromRow: (row: IActorRow) => COMMAND;
+}) {
+  const { db, version, after, through, limit, fromRow } = props;
   const commands: COMMAND[] = [];
   let bytes = 0;
   for (let i = after + 1; i <= through && commands.length < limit; i++) {

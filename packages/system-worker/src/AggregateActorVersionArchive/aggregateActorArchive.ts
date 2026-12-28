@@ -7,8 +7,8 @@ import * as Schema from 'effect/Schema';
 import type { IActorRow } from '../actorVersionHistory/actorRows.js';
 import {
   actorVersionArchive,
-  archiveCursor,
-  archiveLimit,
+  ArchiveCursorSchema,
+  ArchiveLimitSchema,
   type IActorVersionArchive,
 } from '../actorVersionHistory/actorVersionArchive.js';
 import { aggregateActorChainName } from '../AggregateActorChain/aggregateActorChainName.js';
@@ -43,16 +43,16 @@ export const aggregateActorArchiveNameUtils = makeRepoNameUtils(
   aggregateActorArchiveName,
 );
 
-const pageSchema = Schema.Struct({
-  afterAggregateIndex: archiveCursor,
-  throughAggregateIndex: archiveCursor,
-  limit: archiveLimit,
+const PageSchema = Schema.Struct({
+  afterAggregateIndex: ArchiveCursorSchema,
+  throughAggregateIndex: ArchiveCursorSchema,
+  limit: ArchiveLimitSchema,
 });
 
 export type IAggregateActorVersionArchive = IActorVersionArchive<
   IAggregateActorVersionKey,
   IAggregateExposedPublication,
-  typeof pageSchema.Type
+  typeof PageSchema.Type
 >;
 
 export function toAggregateActorRow({
@@ -73,10 +73,14 @@ export function aggregateActorArchive(props: {
   activate: () => Promise<void>;
   key: IAggregateActorVersionArchiveKey;
 }) {
-  const { firstAggregateIndex, ...key } = props.key;
+  const {
+    db,
+    activate,
+    key: { firstAggregateIndex, ...key },
+  } = props;
   return actorVersionArchive({
-    db: props.db,
-    activate: props.activate,
+    db,
+    activate,
     key,
     expectedClaims: sessionIdentity(key),
     first: firstAggregateIndex,
@@ -86,7 +90,7 @@ export function aggregateActorArchive(props: {
     },
     keySchema: AggregateActorVersionKeySchema,
     commandSchema: AggregateExposedPublicationSchema,
-    pageSchema,
+    pageSchema: PageSchema,
     bounds: page => ({
       after: page.afterAggregateIndex,
       through: page.throughAggregateIndex,

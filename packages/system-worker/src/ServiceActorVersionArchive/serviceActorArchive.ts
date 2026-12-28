@@ -7,8 +7,8 @@ import * as Schema from 'effect/Schema';
 import type { IActorRow } from '../actorVersionHistory/actorRows.js';
 import {
   actorVersionArchive,
-  archiveCursor,
-  archiveLimit,
+  ArchiveCursorSchema,
+  ArchiveLimitSchema,
   type IActorVersionArchive,
 } from '../actorVersionHistory/actorVersionArchive.js';
 import { makeRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
@@ -40,16 +40,16 @@ export const serviceActorArchiveNameUtils = makeRepoNameUtils(
   serviceActorArchiveName,
 );
 
-const pageSchema = Schema.Struct({
-  afterServiceIndex: archiveCursor,
-  throughServiceIndex: archiveCursor,
-  limit: archiveLimit,
+const PageSchema = Schema.Struct({
+  afterServiceIndex: ArchiveCursorSchema,
+  throughServiceIndex: ArchiveCursorSchema,
+  limit: ArchiveLimitSchema,
 });
 
 export type IServiceActorVersionArchive = IActorVersionArchive<
   IServiceActorVersionKey,
   IServiceExposedPublication,
-  typeof pageSchema.Type
+  typeof PageSchema.Type
 >;
 
 export function toServiceActorRow({
@@ -70,10 +70,14 @@ export function serviceActorArchive(props: {
   activate: () => Promise<void>;
   key: IServiceActorVersionArchiveKey;
 }) {
-  const { firstServiceIndex, ...key } = props.key;
+  const {
+    db,
+    activate,
+    key: { firstServiceIndex, ...key },
+  } = props;
   return actorVersionArchive({
-    db: props.db,
-    activate: props.activate,
+    db,
+    activate,
     key,
     expectedClaims: serviceResolutionClaims(key),
     first: firstServiceIndex,
@@ -83,7 +87,7 @@ export function serviceActorArchive(props: {
     },
     keySchema: ServiceActorVersionKeySchema,
     commandSchema: ServiceExposedPublicationSchema,
-    pageSchema,
+    pageSchema: PageSchema,
     bounds: page => ({
       after: page.afterServiceIndex,
       through: page.throughServiceIndex,

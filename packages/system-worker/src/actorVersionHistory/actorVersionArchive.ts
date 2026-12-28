@@ -31,8 +31,10 @@ export const actorVersionArchiveDbConfig = makeDbConfig({
 });
 
 export const actorVersionArchiveSize = 64;
-export const archiveCursor = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-export const archiveLimit = Schema.Int.check(
+export const ArchiveCursorSchema = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+);
+export const ArchiveLimitSchema = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: maxPublicationPageSize }),
 );
 
@@ -66,13 +68,26 @@ export function actorVersionArchive<
   toRow: (command: COMMAND) => IActorRow;
   fromRow: (row: IActorRow) => COMMAND;
 }) {
-  const { db, activate, first, version } = props;
+  const {
+    db,
+    activate,
+    first,
+    version,
+    key,
+    expectedClaims,
+    keySchema,
+    commandSchema,
+    pageSchema,
+    bounds,
+    toRow,
+    fromRow,
+  } = props;
   const appendExposedCommands = Effect.fn(
     'ActorVersionArchive.appendExposedCommands',
   )(function* (input: { sourceKey: KEY; commands: readonly COMMAND[] }) {
     const { sourceKey, commands } = yield* Schema.decodeUnknownEffect(
       Schema.Struct({
-        sourceKey: Schema.toType(props.keySchema),
+        sourceKey: Schema.toType(keySchema),
         commands: Schema.Unknown,
       }),
     )(input, { onExcessProperty: 'error' }).pipe(
@@ -81,15 +96,15 @@ export function actorVersionArchive<
         prefix: 'Invalid archived Actor publication',
       }),
     );
-    if (!isEqual(sourceKey, props.key)) {
+    if (!isEqual(sourceKey, key)) {
       return yield* makeZerospinError('projection-history-source-mismatch');
     }
-    const rows = yield* decodeActorPublications(
-      props.commandSchema,
-      props.expectedClaims,
+    const rows = yield* decodeActorPublications({
+      commandSchema,
+      expectedClaims,
       commands,
-      props.toRow,
-    );
+      toRow,
+    });
     const start = rows[0]!.ownerIndex;
     if (
       start < first ||
@@ -119,15 +134,16 @@ export function actorVersionArchive<
   const getPage = Effect.fn('ActorVersionArchive.getPage')(function* (
     input: PAGE,
   ) {
-    const page = yield* Schema.decodeUnknownEffect(
-      Schema.toType(props.pageSchema),
-    )(input, { onExcessProperty: 'error' }).pipe(
+    const page = yield* Schema.decodeUnknownEffect(Schema.toType(pageSchema))(
+      input,
+      { onExcessProperty: 'error' },
+    ).pipe(
       mapParseError({
         code: 'session-replay-cursor-invalid',
         prefix: 'Invalid Actor Archive page',
       }),
     );
-    const { after, through } = props.bounds(page);
+    const { after, through } = bounds(page);
     if (after > through) {
       return yield* makeZerospinError('session-replay-cursor-invalid');
     }
@@ -141,14 +157,14 @@ export function actorVersionArchive<
         .orderBy(desc(table.ownerIndex))
         .limit(1)
         .get()?.index ?? first - 1;
-    const commands = yield* readLocalActorPage(
+    const commands = yield* readLocalActorPage({
       db,
       version,
-      Math.max(after, first - 1),
-      Math.min(through, last),
-      page.limit,
-      props.fromRow,
-    );
+      after: Math.max(after, first - 1),
+      through: Math.min(through, last),
+      limit: page.limit,
+      fromRow,
+    });
     return { commands };
   });
   return { appendExposedCommands, getPage };
