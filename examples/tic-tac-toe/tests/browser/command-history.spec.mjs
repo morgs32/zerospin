@@ -252,6 +252,8 @@ for (const fault of ['page', 'subscription']) {
       const cursors = [];
       const limits = [];
       const registered = Promise.withResolvers();
+      const live = new Set();
+      const counts = [];
       const attachment = {
         async readHistorySubmissions(){ return [] },
         async readHistoryPage({limit}, cached){
@@ -260,12 +262,14 @@ for (const fault of ['page', 'subscription']) {
           if('${fault}' === 'page' && limits.length === 1) throw new Error('lost page');
           return { commands: [{id:'cmd_head',actorCommandIndex:500,sessionId:null,sessionIndex:null}],hasOlder:true };
         },
-        async subscribeHistory({through}){
+        async subscribeHistory({through,id}){
+          live.add(id);
+          counts.push(live.size);
           cursors.push(through);
           if('${fault}' === 'subscription' && cursors.length === 1) throw new Error('lost registration');
           registered.resolve();
         },
-        async unsubscribeHistory(){}
+        async unsubscribeHistory(id){live.delete(id)}
       };
       const initialized = { db: {$client: {subscribeToTableChanges: () => () => {}}},sessionId:'reader' };
       const reader = driver.makeCommandHistory({
@@ -276,13 +280,65 @@ for (const fault of ['page', 'subscription']) {
       const stop = reader.subscribe(()=>{});
       try {
         await registered.promise;
-        return {cursors,limits,failed:!!reader.getSnapshot().error};
       } finally {stop()}
+      return {cursors,limits,counts,remaining:live.size,failed:!!reader.getSnapshot().error};
     })()`);
     expect(observed).toEqual({
       cursors: fault === 'page' ? [500] : [500, 500],
+      counts: fault === 'page' ? [1] : [1, 1],
+      remaining: 0,
       limits: [1, 1],
       failed: false,
     });
   }, 15000);
 }
+
+test('paging back to an evicted final restores staging evidence without a pending duplicate', async () => {
+  await using view = await openHostPage();
+  expect(
+    await view.evaluate(`(async () => {
+  const original = {
+    sessionId:'session_a',sessionIndex:1,id:'cmd_a',actorCommandIndex:null,
+    stagingOutcome:{completedAt:new Date(10), result:7},outcome:null,
+  };
+  const final = {...original, actorCommandIndex:1, outcome:{phase:'execution'}};
+  delete final.stagingOutcome;
+  const initialized = { db: {$client: {subscribeToTableChanges: () => () => {}}},sessionId:'session_a' };
+  const attached = Promise.withResolvers();
+  const reader=driver.makeCommandHistory({
+    store: {getState:()=>({status:'ready', initialized}),subscribe:()=>()=>{}},
+    connection:()=>({
+      async readHistorySubmissions(){return [original]},
+      async readHistoryPage({beforeActorCommandIndex},cached){
+        if(cached)return null;
+        if(beforeActorCommandIndex===2)return {commands:[final],originals:[original],hasOlder:false};
+        return {commands:[final],hasOlder:false};
+      },
+      subscribeHistory(through,limit,deliver){attached.resolve(deliver);return ()=>{}}
+    }),
+    staged:()=>[]
+  }).open({limit:1});
+  const stop=reader.subscribe(()=>{});
+  try{
+    const deliver=await attached.promise;
+    const evicted = Promise.withResolvers();
+    const afterDelivery = reader.subscribe(()=>{
+      if(reader.getSnapshot().data[0]?.id==='cmd_b')evicted.resolve();
+    });
+    deliver({...final,id:'cmd_b',actorCommandIndex:2,sessionId:null,sessionIndex:null});
+    await evicted.promise;
+    afterDelivery();
+    const loaded=Promise.withResolvers();
+    const off=reader.subscribe(()=>{if(reader.getSnapshot().data.length===2)loaded.resolve()});
+    reader.loadOlder();
+    await loaded.promise;
+    off();
+    return reader.getSnapshot().data.map(row=>[row.id,row.stagingOutcome?.result??null]);
+  }finally{stop()}
+})()
+`),
+  ).toEqual([
+    ['cmd_b', null],
+    ['cmd_a', 7],
+  ]);
+}, 15000);

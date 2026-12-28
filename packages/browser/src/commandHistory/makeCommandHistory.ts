@@ -262,6 +262,11 @@ function followHistory(props: {
     const known = new Map(finals.map(entry => [historyKey(entry), entry]));
     const incoming: ICommandHistoryEntry[] = [];
     for (const part of pages) {
+      // A published original is no longer pending, but it still supplies
+      // staging evidence when paging back to a final evicted from this window.
+      for (const original of part.originals ?? []) {
+        known.set(historyKey(original), original);
+      }
       remember(part.originals ?? []);
       for (const row of part.commands) {
         // Byte-limited pages can grow on refresh. The queued read owns
