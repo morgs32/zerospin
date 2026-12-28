@@ -82,7 +82,8 @@ to publish. Compaction of the owner log leaves unacknowledged deliveries intact.
 
 An alarm drains the oldest pending owner position for each destination into
 `AggregateActorCommandChain.append` or `ServiceActorCommandChain.append`.
-A failed call leaves that exact delivery pending. Other identities can advance
+A failure or 30 seconds without a reply releases the destination for retry.
+The same row stays pending until acknowledgement. Other identities can advance
 independently. The receiving Chain assigns consecutive `actorCommandIndex`
 values while retaining the sparse `aggregateIndex` or `serviceIndex`. It
 acknowledges an exact retry at the existing position and rejects a contradiction.

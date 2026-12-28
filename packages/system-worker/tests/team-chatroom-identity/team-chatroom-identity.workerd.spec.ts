@@ -16,6 +16,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 
+import { getAggregateActorCommandArchive } from '../../src/AggregateActorCommandArchive/getAggregateActorCommandArchive.ts';
 import { getAggregateActorCommandChain } from '../../src/AggregateActorCommandChain/getAggregateActorCommandChain.ts';
 import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { authenticateAggregateClaims } from '../../src/AggregateApi/authenticate/authenticateAggregate/utils/authenticateAggregateClaims.ts';
@@ -1514,4 +1515,32 @@ it('assigns dense private positions once and pages over a relocated prefix', asy
       })),
     },
   });
+
+  // Address the Archive directly so the Chain cannot reject the input first.
+  const archive = Effect.runSync(
+    getAggregateActorCommandArchive({
+      key: { ...sourceKey, firstActorCommandIndex: 257 },
+    }),
+  );
+  const page = await archive.readPage({ limit: 4 });
+  if (page.result._tag === 'Failure') expect.fail(page.result.failure.message);
+  expect(page.result.success.map(row => row.actorCommandIndex)).toEqual([
+    258, 257,
+  ]);
+  const retry = { sourceKey, ...page.result.success[0]! };
+  expect((await archive.append(retry)).result._tag).toBe('Success');
+  for (const [actorCommandIndex, code] of [
+    [256, 'actor-command-index-invalid'],
+    [513, 'actor-command-index-invalid'],
+    [260, 'actor-command-history-gap'],
+    [258, 'actor-command-conflict'],
+  ] as const) {
+    const reply = await archive.append({
+      ...retry,
+      actorCommandIndex,
+      command: { ...retry.command, payload: null },
+    });
+    expect(reply.result).toMatchObject({ _tag: 'Failure', failure: { code } });
+    expect((await archive.readPage({ limit: 4 })).result).toEqual(page.result);
+  }
 }, 30000);

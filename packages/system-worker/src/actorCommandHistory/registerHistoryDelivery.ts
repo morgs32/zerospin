@@ -36,7 +36,9 @@ export function registerHistoryDelivery<ROW, SERVICES>(props: {
     for (const index of indices) {
       const position = eq(table.sourceIndex, index);
       const row = db.select().from(table).where(position).get();
-      yield* append(decodeRow(row));
+      // A missing reply must release this destination's claim. The Chain
+      // acknowledges an exact retry even if the first append committed.
+      yield* append(decodeRow(row)).pipe(Effect.timeout('30 seconds'));
       db.delete(table).where(position).run();
     }
   });

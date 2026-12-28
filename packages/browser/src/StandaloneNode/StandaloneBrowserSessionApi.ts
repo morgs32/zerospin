@@ -1,6 +1,5 @@
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
-import { HistoryRequestSchema } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
 import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
 import type { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
@@ -10,6 +9,7 @@ import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { decodeHistoryRequest } from '../commandHistory/decodeHistoryRequest.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
 import {
@@ -128,9 +128,7 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
   async readHistoryPage(input: unknown) {
     this.check();
     const { node, boundNodeId, claims } = this.attachment;
-    const page = Schema.decodeUnknownSync(HistoryRequestSchema)(input, {
-      onExcessProperty: 'error',
-    });
+    const { request: page } = await decodeHistoryRequest(input, false);
     const history = await node.readHistory({
       expectedNodeId: boundNodeId,
       claims,

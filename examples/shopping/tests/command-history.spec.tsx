@@ -2,6 +2,7 @@
 
 import { webcrypto } from 'node:crypto';
 
+import { decodeHistoryRequest } from '@zerospin/browser/commandHistory/decodeHistoryRequest';
 import { makeAggregateCommandHistory } from '@zerospin/browser/commandHistory/makeAggregateCommandHistory';
 import type { IHistoryConnection } from '@zerospin/browser/commandHistory/types';
 import { makeMockAggregateSession } from '@zerospin/browser/makeMockAggregateSession';
@@ -171,156 +172,212 @@ it('observes private checkout history only while its DevTools tab is visible', a
   }
 });
 
-it('joins a staged command to its execution and pages from a fixed cursor while the head moves', async () => {
-  vi.stubGlobal('crypto', webcrypto);
-  allowOnlyLocalSqliteWasm();
-  const session = makeMockAggregateSession({
-    definition: shopperSessionDefinition,
-    aggregateId: 'user_one',
-    identity: { userId: 'user_one' },
-  });
-  const rows: ICommandHistoryEntry[] = [];
-  const connection: IHistoryConnection = {
-    readHistorySubmissions: async () => [],
-    async readHistoryPage({ limit, beforeActorCommandIndex }, cached) {
-      if (cached) return null;
-      const matches = rows.filter(
-        row => row.actorCommandIndex! < (beforeActorCommandIndex ?? Infinity),
-      );
-      return {
-        commands: matches.slice(0, limit),
-        hasOlder: matches.length > limit,
-      };
-    },
-  };
-  const reader = makeAggregateCommandHistory(session, () => connection).open({
-    limit: 1,
-  });
-  const stop = reader.subscribe(() => {});
-  try {
-    await session.initialize();
-    const payload = {
-      newCartId: 'crt_one' as const,
-      newCartItemId: 'cit_one' as const,
-      product: { id: 'prd_one', name: 'T-shirt', price: 2000 } as const,
-      quantity: 2,
-    };
-    expect(
-      stageAggregateSessionCommand({
-        session,
-        contractName: 'addToCart',
-        payload,
-      })._tag,
-    ).toBe('Success');
-    const [pending] = reader.getSnapshot().data;
-    expect(pending).toMatchObject({
-      sessionId: session.sessionId,
-      sessionIndex: 1,
-      payload: { ...payload, product: JSON.stringify(payload.product) },
-      outcome: null,
-      stagingOutcome: { completedAt: expect.any(Date) },
+it.each([
+  { request: { limit: 0 }, cached: false },
+  { request: { limit: 101 }, cached: false },
+  { request: { limit: 1, beforeActorCommandIndex: 0 }, cached: false },
+  { request: { limit: 1, identity: 'other' }, cached: false },
+  { request: { limit: 1 }, cached: 'false' },
+])(
+  'maps malformed history RPC input $request and cache flag $cached',
+  async ({ request, cached }) => {
+    await expect(decodeHistoryRequest(request, cached)).rejects.toMatchObject({
+      code: 'actor-command-page-invalid',
     });
-    const initialized = session.store.getState().initialized!;
-    const transitions: number[] = [];
-    const observe = reader.subscribe(() =>
-      transitions.push(reader.getSnapshot().data.length),
-    );
-    session.store.setState({ initialized: { ...initialized } });
-    expect(transitions).not.toContain(0);
-    observe();
-    const direct: ICommandHistoryEntry = {
-      ...pending!,
-      id: 'cmd_direct',
-      sessionId: null,
-      sessionIndex: null,
-      stagingOutcome: null,
-      actorCommandIndex: 1,
-      aggregateIndex: 4,
-      outcome: {
-        phase: 'execution',
-        _tag: 'Success',
-        success: null,
-        finalizedAt: new Date(100),
+  },
+);
+
+it.each([
+  'on the first page',
+  'behind the first page',
+  'during reconciliation',
+])(
+  'reconciles a submission %s and pages from the requested cursor',
+  async placement => {
+    vi.stubGlobal('crypto', webcrypto);
+    allowOnlyLocalSqliteWasm();
+    const session = makeMockAggregateSession({
+      definition: shopperSessionDefinition,
+      aggregateId: 'user_one',
+      identity: { userId: 'user_one' },
+    });
+    const rows: ICommandHistoryEntry[] = [];
+    const scanning = Promise.withResolvers<void>();
+    const resumeScan = Promise.withResolvers<void>();
+    const connection: IHistoryConnection = {
+      readHistorySubmissions: async () => [],
+      async readHistoryPage({ limit, beforeActorCommandIndex }, cached) {
+        if (cached) return null;
+        if (placement !== 'on the first page' && beforeActorCommandIndex) {
+          scanning.resolve();
+          await resumeScan.promise;
+        }
+        const matches = rows.filter(
+          row => row.actorCommandIndex! < (beforeActorCommandIndex ?? Infinity),
+        );
+        return {
+          commands: matches.slice(0, limit),
+          hasOlder: matches.length > limit,
+        };
       },
     };
-    rows.push(
-      {
+    const reader = makeAggregateCommandHistory(session, () => connection).open({
+      limit: 1,
+    });
+    const stop = reader.subscribe(() => {});
+    try {
+      await session.initialize();
+      const payload = {
+        newCartId: 'crt_one' as const,
+        newCartItemId: 'cit_one' as const,
+        product: { id: 'prd_one', name: 'T-shirt', price: 2000 } as const,
+        quantity: 2,
+      };
+      expect(
+        stageAggregateSessionCommand({
+          session,
+          contractName: 'addToCart',
+          payload,
+        })._tag,
+      ).toBe('Success');
+      const [pending] = reader.getSnapshot().data;
+      expect(pending).toMatchObject({
+        sessionId: session.sessionId,
+        sessionIndex: 1,
+        payload: { ...payload, product: JSON.stringify(payload.product) },
+        outcome: null,
+        stagingOutcome: { completedAt: expect.any(Date) },
+      });
+      const initialized = session.store.getState().initialized!;
+      const transitions: number[] = [];
+      const observe = reader.subscribe(() =>
+        transitions.push(reader.getSnapshot().data.length),
+      );
+      session.store.setState({ initialized: { ...initialized } });
+      expect(transitions).not.toContain(0);
+      observe();
+      const skipped = placement !== 'on the first page';
+      const direct: ICommandHistoryEntry = {
+        ...pending!,
+        id: 'cmd_direct',
+        sessionId: null,
+        sessionIndex: null,
+        stagingOutcome: null,
+        actorCommandIndex: 1,
+        aggregateIndex: 4,
+        outcome: {
+          phase: 'execution',
+          _tag: 'Success',
+          success: null,
+          finalizedAt: new Date(100),
+        },
+      };
+      const execution = {
         ...direct,
         id: 'cmd_session',
         sessionId: session.sessionId,
         sessionIndex: 1,
-        actorCommandIndex: 2,
+        actorCommandIndex: 3,
         aggregateIndex: 7,
-      },
-      direct,
-    );
-    window.dispatchEvent(new Event('online'));
-    await vi.waitFor(() =>
-      expect(reader.getSnapshot().data).toMatchObject([
-        {
-          id: 'cmd_session',
-          stagingOutcome: pending!.stagingOutcome,
-          outcome: direct.outcome,
-        },
-      ]),
-    );
-    reader.loadOlder();
-    await vi.waitFor(() => expect(reader.getSnapshot().hasOlder).toBe(false));
-    rows.unshift({
-      ...direct,
-      id: 'cmd_new',
-      actorCommandIndex: 3,
-      aggregateIndex: 9,
-    });
-    window.dispatchEvent(new Event('online'));
-    await vi.waitFor(() =>
-      expect(reader.getSnapshot().data.map(row => row.id)).toEqual([
-        'cmd_new',
-        'cmd_session',
-        'cmd_direct',
-      ]),
-    );
-    const reading = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
-    const read = connection.readHistoryPage;
-    connection.readHistoryPage = async (request, cached) => {
-      reading.resolve();
-      await resume.promise;
-      return read(request, cached);
-    };
-    rows.unshift(
-      ...[6, 5, 4].map(actorCommandIndex => ({
+      } as const;
+      rows.push(
+        execution,
+        { ...direct, actorCommandIndex: 2 },
+        { ...direct, id: 'cmd_oldest', aggregateIndex: 1 },
+      );
+      if (skipped) {
+        rows.unshift({
+          ...direct,
+          id: 'cmd_new',
+          actorCommandIndex: 4,
+          aggregateIndex: 9,
+        });
+      }
+      window.dispatchEvent(new Event('online'));
+      if (skipped) {
+        await scanning.promise;
+        expect(reader.getSnapshot().data.map(row => row.id)).toEqual([
+          null,
+          'cmd_new',
+        ]);
+        if (placement === 'during reconciliation') reader.loadOlder();
+        resumeScan.resolve();
+      }
+      await vi.waitFor(() =>
+        expect(reader.getSnapshot().data.map(row => row.id)).toEqual(
+          placement === 'during reconciliation'
+            ? ['cmd_new', 'cmd_session']
+            : [skipped ? 'cmd_new' : 'cmd_session'],
+        ),
+      );
+      if (skipped) return;
+      expect(reader.getSnapshot().data[0]?.stagingOutcome).toEqual(
+        pending!.stagingOutcome,
+      );
+      reader.loadOlder();
+      await vi.waitFor(() =>
+        expect(reader.getSnapshot().data.map(row => row.id)).toEqual([
+          'cmd_session',
+          'cmd_direct',
+        ]),
+      );
+      rows.unshift({
         ...direct,
-        id: 'cmd_' + actorCommandIndex,
-        actorCommandIndex,
-      })),
-    );
-    window.dispatchEvent(new Event('online'));
-    await reading.promise;
-    reader.loadOlder();
-    resume.resolve();
-    await vi.waitFor(() =>
-      expect(
-        reader.getSnapshot().data.map(row => row.actorCommandIndex),
-      ).toEqual([6, 5, 4, 3]),
-    );
-    expect(reader.getSnapshot().hasOlder).toBe(true);
-    const late = Promise.withResolvers<void>();
-    const started = Promise.withResolvers<void>();
-    connection.readHistoryPage = async (request, cached) => {
-      started.resolve();
-      await late.promise;
-      return read(request, cached);
-    };
-    window.dispatchEvent(new Event('online'));
-    await started.promise;
-    await session.dispose();
-    late.resolve();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(reader.getSnapshot().data).toEqual([]);
-  } finally {
-    stop();
-    await session.dispose();
-    vi.unstubAllGlobals();
-  }
-});
+        id: 'cmd_new',
+        actorCommandIndex: 4,
+        aggregateIndex: 9,
+      });
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() =>
+        expect(reader.getSnapshot().data.map(row => row.id)).toEqual([
+          'cmd_new',
+          'cmd_session',
+          'cmd_direct',
+        ]),
+      );
+      const reading = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const read = connection.readHistoryPage;
+      connection.readHistoryPage = async (request, cached) => {
+        reading.resolve();
+        await resume.promise;
+        return read(request, cached);
+      };
+      rows.unshift(
+        ...[7, 6, 5].map(actorCommandIndex => ({
+          ...direct,
+          id: 'cmd_' + actorCommandIndex,
+          actorCommandIndex,
+          aggregateIndex: actorCommandIndex + 7,
+        })),
+      );
+      window.dispatchEvent(new Event('online'));
+      await reading.promise;
+      reader.loadOlder();
+      resume.resolve();
+      await vi.waitFor(() =>
+        expect(
+          reader.getSnapshot().data.map(row => row.actorCommandIndex),
+        ).toEqual([7, 6, 5, 4, 3, 2, 1]),
+      );
+      expect(reader.getSnapshot().hasOlder).toBe(false);
+      const late = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      connection.readHistoryPage = async (request, cached) => {
+        started.resolve();
+        await late.promise;
+        return read(request, cached);
+      };
+      window.dispatchEvent(new Event('online'));
+      await started.promise;
+      await session.dispose();
+      late.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(reader.getSnapshot().data).toEqual([]);
+    } finally {
+      stop();
+      await session.dispose();
+      vi.unstubAllGlobals();
+    }
+  },
+);

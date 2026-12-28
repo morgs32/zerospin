@@ -135,7 +135,7 @@ function followHistory(props: {
   let active = true;
   let busy = false;
   let refreshRequested = false;
-  let olderRequested = false;
+  let requestedBefore: number | undefined;
   let initial = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let hasOlder = false;
@@ -166,36 +166,64 @@ function followHistory(props: {
     remember(staged(ready));
     render();
   }
-  // A poll may jump over several pages. Read backward to a known position
-  // before joining the suffix. Never bridge a gap with an unrelated older page.
+  // Publish the window before searching for skipped submissions. Check at
+  // most one additional page per poll, even on the first read of a long history.
+  let reconciledThrough = 0;
+  let scan: { head: number; before: number } | undefined;
+  async function reconcile() {
+    const head = finals[0];
+    const tail = finals.at(-1);
+    if (!head || !tail) return;
+    const latest = position(head);
+    if (![...local.values()].some(row => row.outcome === null)) {
+      reconciledThrough = latest;
+      scan = undefined;
+      return;
+    }
+    // An offline cache can end before the actual beginning of history.
+    if (!hasOlder) return;
+    if (!scan) {
+      if (position(tail) <= reconciledThrough) {
+        reconciledThrough = latest;
+        return;
+      }
+      scan = { head: latest, before: position(tail) };
+    }
+    const page = await connection.readHistoryPage(
+      {
+        limit: 100,
+        beforeActorCommandIndex: scan.before,
+      },
+      false,
+    );
+    if (!active || !page?.commands.length) return;
+    for (const row of page.commands) {
+      local.delete(historyKey({ stagingOutcome: null, ...row }));
+    }
+    scan.before = position(page.commands.at(-1)!);
+    if (!page.hasOlder || scan.before <= reconciledThrough) {
+      reconciledThrough = scan.head;
+      scan = undefined;
+    }
+    render();
+  }
   async function install(page: IPage, older: boolean, fromCache: boolean) {
     const pages = [page];
-    // Keep only the visible window. If delivery outran it, scan the gap for
-    // staged pairs without retaining every other Actor command in memory.
-    const waiting = new Set(
-      [...local.values()].filter(row => row.outcome === null).map(historyKey),
-    );
-    const settled = new Set<string | null>();
-    function matchSubmissions(part: IPage) {
-      for (const row of part.commands) {
-        const key = historyKey({ stagingOutcome: null, ...row });
-        if (waiting.delete(key)) settled.add(key);
-      }
-    }
-    matchSubmissions(page);
     const head = finals[0];
-    const previous = head && position(head);
+    const previous = head ? position(head) : 0;
+    // A queued page belongs to the visible tail at click time. Keep the
+    // intervening positions until that page joins the window.
     let count = page.commands.length;
     let tail = page.commands.at(-1);
     while (
       active &&
       !older &&
       !fromCache &&
-      previous &&
       tail &&
       position(tail) > previous &&
       page.hasOlder &&
-      (count < capacity || waiting.size > 0)
+      previous > 0 &&
+      count < capacity + (requestedBefore === undefined ? 0 : limit)
     ) {
       const next = await connection.readHistoryPage(
         { limit, beforeActorCommandIndex: position(tail) },
@@ -203,17 +231,35 @@ function followHistory(props: {
       );
       if (!active || !next?.commands.length) break;
       page = next;
-      matchSubmissions(page);
-      if (count < capacity) pages.push(page);
+      pages.push(page);
       count += page.commands.length;
       tail = page.commands.at(-1);
     }
     if (!active) return;
+    // A larger jump cannot join the requested tail within this window.
+    // Serve the user's page first and let the next poll replace the head.
+    if (
+      !older &&
+      requestedBefore !== undefined &&
+      tail &&
+      position(tail) > previous
+    ) {
+      return;
+    }
     const known = new Map(finals.map(entry => [historyKey(entry), entry]));
     const incoming: ICommandHistoryEntry[] = [];
     for (const part of pages) {
       remember(part.originals ?? []);
       for (const row of part.commands) {
+        // Byte-limited pages can grow on refresh. The queued read owns
+        // every position below its cursor.
+        if (
+          !older &&
+          requestedBefore !== undefined &&
+          position(row) < requestedBefore
+        ) {
+          break;
+        }
         const entry = { stagingOutcome: null, ...row };
         const key = historyKey(entry);
         const original = local.get(key) ?? known.get(key);
@@ -225,7 +271,6 @@ function followHistory(props: {
         });
       }
     }
-    for (const key of settled) local.delete(key);
     if (older) {
       finals.push(...incoming);
       // Reserve one live page beyond explicitly requested rows.
@@ -235,6 +280,9 @@ function followHistory(props: {
       const last = position(incoming.at(-1)!);
       const overlap = finals.findIndex(row => position(row) === last);
       if (overlap >= 0) incoming.push(...finals.slice(overlap + 1));
+      if (requestedBefore !== undefined) {
+        capacity = Math.max(capacity, incoming.length);
+      }
       hasOlder =
         count > capacity ||
         incoming.length > capacity ||
@@ -244,25 +292,21 @@ function followHistory(props: {
     loading = false;
     render();
   }
-  async function read(older = false) {
+  async function read(beforeActorCommandIndex?: number) {
     if (!active) return;
+    const older = beforeActorCommandIndex !== undefined;
     if (busy) {
-      if (older) olderRequested = true;
+      if (older) requestedBefore = beforeActorCommandIndex;
       else refreshRequested = true;
       return;
     }
-    const last = finals.at(-1);
-    if (older && (!hasOlder || !last)) return;
     busy = true;
     clearTimeout(timer);
     loading = initial || older;
     error = null;
     render();
     try {
-      const request =
-        older && last
-          ? { limit, beforeActorCommandIndex: position(last) }
-          : { limit };
+      const request = older ? { limit, beforeActorCommandIndex } : { limit };
       const submissions = await connection.readHistorySubmissions();
       if (!active) return;
       remember(submissions);
@@ -274,7 +318,12 @@ function followHistory(props: {
       }
       if (!active) return;
       const page = await connection.readHistoryPage(request, false);
-      if (active && page) await install(page, older, false);
+      if (active && page) {
+        await install(page, older, false);
+        if (active && !older && requestedBefore === undefined) {
+          await reconcile();
+        }
+      }
     } catch (cause) {
       if (!active) return;
       if (
@@ -305,9 +354,10 @@ function followHistory(props: {
         timer = setTimeout(refresh, refreshRequested ? 0 : 2000);
         refreshRequested = false;
         render();
-        if (olderRequested) {
-          olderRequested = false;
-          void read(true);
+        if (requestedBefore !== undefined) {
+          const cursor = requestedBefore;
+          requestedBefore = undefined;
+          void read(cursor);
         }
       }
     }
@@ -335,7 +385,8 @@ function followHistory(props: {
     },
     refresh,
     loadOlder() {
-      void read(true);
+      const last = finals.at(-1);
+      if (hasOlder && last && !loading) void read(position(last));
     },
     dispose,
   };

@@ -1,16 +1,6 @@
 import { makeZerospinError, type IZerospinErrorJson } from '@zerospin/error';
 import { makeAbbreviationIdSchema, makeShapeCodecs } from '@zerospin/shapes';
-import {
-  and,
-  eq,
-  gt,
-  inArray,
-  isNotNull,
-  isNull,
-  not,
-  or,
-  sql,
-} from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, not, sql } from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Schema from 'effect/Schema';
 
@@ -28,7 +18,10 @@ import {
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
-import { historySubmission } from '../Node/historySubmission.ts';
+import {
+  historyOriginals,
+  historySubmission,
+} from '../Node/historySubmission.ts';
 import type { INodeOptimisticView } from '../Node/makeNodeOptimisticView.ts';
 import { makeNodePublisher } from '../Node/makeNodePublisher.ts';
 import { makeNodeSqlGate } from '../Node/makeNodeSqlGate.ts';
@@ -407,29 +400,13 @@ export class AggregateNode {
         this.db,
         this.nodeTables,
       );
-      // A selected final can precede publication to the private Chain. Keep
-      // those originals pending and recover staging for rows on this page.
       const journal = this.nodeTables.commands;
       const rows = page
         ? await this.db
             .select()
             .from(journal)
             .where(
-              and(
-                isNotNull(journal.pushIndex),
-                or(
-                  inArray(sql<string>`${journal.id}`, [...page.ids]),
-                  page.after === undefined
-                    ? undefined
-                    : inArray(
-                        journal.id,
-                        this.db
-                          .select({ id: journal.id })
-                          .from(journal)
-                          .where(gt(journal.aggregateIndex, page.after)),
-                      ),
-                ),
-              ),
+              historyOriginals(this.db, journal, journal.aggregateIndex, page),
             )
             .orderBy(journal.nodeIndex)
         : await this.readUnresolvedOriginals();

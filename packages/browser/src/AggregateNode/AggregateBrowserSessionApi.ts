@@ -5,7 +5,6 @@ import type {
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import {
-  HistoryRequestSchema,
   type IAggregateHistoryEntry,
   type IHistoryRequest,
 } from '@zerospin/core/commandHistory/CommandHistorySchema';
@@ -17,6 +16,7 @@ import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { decodeHistoryRequest } from '../commandHistory/decodeHistoryRequest.ts';
 import type { IHistoryPage } from '../commandHistory/types.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
@@ -97,13 +97,11 @@ export class AggregateBrowserSessionApi extends RpcTarget {
     await this.#attachment.checkSelection();
     this.#check();
     if (!this.historyPage) throw makeZerospinError('node-tab-detached');
-    const request = Schema.decodeUnknownSync(HistoryRequestSchema)(input, {
-      onExcessProperty: 'error',
-    });
-    const page = await this.historyPage(
-      request,
-      Schema.decodeUnknownSync(Schema.Boolean)(cached),
+    const { request, cached: fromCache } = await decodeHistoryRequest(
+      input,
+      cached,
     );
+    const page = await this.historyPage(request, fromCache);
     await this.#attachment.checkSelection();
     if (!page) return null;
     const head = page.commands[0];
