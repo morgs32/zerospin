@@ -1,3 +1,4 @@
+import type { IServiceHistoryEntry } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import { hasServiceNodeCheckpoint } from '@zerospin/core/ServiceNode/hasServiceNodeCheckpoint';
 import type { ServiceNode } from '@zerospin/core/ServiceNode/ServiceNode';
@@ -14,6 +15,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
+import { historyStream } from '../commandHistory/historyStream.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { isAdmissionUncertain } from '../Node/isAdmissionUncertain.ts';
@@ -97,6 +99,7 @@ type IPushError = IConnectionError | ReturnType<typeof pushFailure>;
 
 /** Network calls never hold Node's SQLite transaction boundary. */
 export class ServiceNodeSynchronization {
+  readonly history = historyStream<IServiceHistoryEntry>();
   private socket: WebSocket | null = null;
   private renewal: SessionRenewal | undefined;
   private attempt: ReturnType<typeof makeSocketAttempt> | null = null;
@@ -596,6 +599,16 @@ export class ServiceNodeSynchronization {
                   extra: { code: message.code },
                 });
               }
+              if (message.type === 'historyCommand') {
+                if (!live) {
+                  throw makeZerospinError('node-subscription-message-invalid');
+                }
+                if (this.renewal?.checkDeadline()) {
+                  throw makeZerospinError('session-access-expired');
+                }
+                await attempt.wait(this.history.receive(message.command));
+                return;
+              }
               if (message.type === 'commands') {
                 if (!attempt.active() || message.commands.length === 0) return;
                 // An earlier delivery can hold this frame past its deadline.
@@ -750,6 +763,7 @@ export class ServiceNodeSynchronization {
                 }
                 clearTimeout(timeout);
                 live = true;
+                attempt.own(this.history.connect(socket));
                 this.node.connectionState('online');
                 resolve();
                 void this.push().catch(() => undefined);

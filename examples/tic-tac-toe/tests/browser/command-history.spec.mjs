@@ -50,3 +50,146 @@ test('a private page reopens offline and is retired when a live history read los
     ),
   ).toBe('node-offline-identity-missing');
 }, 45_000);
+
+test('two Service tabs recover one private stream without stopping ordinary delivery', async () => {
+  await using first = await openHostPage();
+  await using second = await openHostPage();
+  const url =
+    'https://plan283-production-stream-' + crypto.randomUUID() + '.invalid';
+  await first.evaluate(`(()=>{
+    globalThis.channel = new BroadcastChannel('zerospin-plan283:' + new URL("${url}").hostname);
+    globalThis.events = [];
+    channel.onmessage = ({data}) => events.push(data);
+    globalThis.observed = (type,count=1) => new Promise((resolve,reject) => {
+      const deadline = setTimeout(()=>reject(new Error(JSON.stringify(events))),5000);
+      function check() {
+        const matches = events.filter(e=>e.type===type);
+        if(matches.length >= count){
+          clearTimeout(deadline); channel.removeEventListener('message',check);
+          resolve(matches.map(e=>e.payload));
+        }
+      }
+      channel.addEventListener('message', check);
+      check();
+    });
+    globalThis.append = actorCommandIndex => channel.postMessage({
+      type:'historyCommand', command:{...sample,id:'cmd_page'+actorCommandIndex,
+        serviceIndex:actorCommandIndex,actorCommandIndex}
+    });
+    void 0;
+  })()`);
+  async function open(tab, offline = false) {
+    await tab.evaluate(`driver.openServiceCounter("${url}", "alice", "history", ${offline}).then(client=>{
+      globalThis.client=client;
+      globalThis.reader=client.session.commandHistory.open({limit:1});
+      globalThis.stop=reader.subscribe(()=>{});
+      globalThis.rows=(head,length=1)=>new Promise((resolve,reject)=>{
+        function check(){
+          const {data,error,loading}=reader.getSnapshot();
+          if(error) reject(error);
+          if(!loading && data[0]?.actorCommandIndex===head && data.length>=length){
+            off();
+            resolve(data.map(row=>row.actorCommandIndex));
+          }
+        }
+        const off=reader.subscribe(check);
+        check();
+      });
+    })`);
+  }
+  await open(first);
+  expect(await first.evaluate('rows(2)')).toEqual([2]);
+  expect(await first.evaluate('observed("subscribeHistory")')).toEqual(['2']);
+  await first.evaluate(`(()=>{
+    const {stagingOutcome,...command}=reader.getSnapshot().data[0];
+    globalThis.sample=command;
+    reader.loadOlder();
+  })()`);
+  expect(await first.evaluate('rows(2,2)')).toEqual([2, 1]);
+
+  // An interrupted commit cannot advance the resume point. Skip 3 on retry.
+  await first.evaluate(
+    'channel.postMessage({type:"interrupt-cache"}), append(3)',
+  );
+  await first.evaluate('observed("cache-aborted")');
+  expect(await first.evaluate('observed("subscribeHistory",2)')).toEqual([
+    '2',
+    '2',
+  ]);
+  await first.evaluate('append(4)');
+  expect(await first.evaluate('observed("subscribeHistory",3)')).toEqual([
+    '2',
+    '2',
+    '2',
+  ]);
+  // Hold the second tab's initial page at 2 while the first tab applies 3.
+  await first.evaluate(`new Promise(ready=>{
+    navigator.locks.request('service-history-page',()=>new Promise(release=>{
+      globalThis.releasePage=release;
+      ready();
+    }));
+  })`);
+  await open(second);
+  await first.evaluate('observed("history-page",3)');
+  await first.evaluate('append(3), append(3)');
+  expect(await first.evaluate('rows(3)')).toEqual([3, 2, 1]);
+
+  await first.evaluate('releasePage()');
+  expect(await first.evaluate('observed("subscribeHistory",4)')).toEqual([
+    '2',
+    '2',
+    '2',
+    '2',
+  ]);
+  expect(
+    await first.evaluate('events.filter(e=>e.type==="resume").length'),
+  ).toBe(1);
+  await first.evaluate('append(3), append(4)');
+  expect(await second.evaluate('rows(4)')).toEqual([4]);
+  expect(await first.evaluate('rows(4)')).toEqual([4, 3, 2]);
+  await second.evaluate('(stop(),client.session.dispose())');
+  await first.evaluate('channel.postMessage({type:"drop-socket"})');
+  expect(await first.evaluate('observed("subscribeHistory",5)')).toEqual([
+    '2',
+    '2',
+    '2',
+    '2',
+    '4',
+  ]);
+  await first.evaluate('append(5)');
+  expect(await first.evaluate('rows(5)')).toEqual([5, 4, 3]);
+  await first.evaluate('stop()');
+  expect(await first.evaluate('observed("unsubscribeHistory")')).toHaveLength(
+    1,
+  );
+  expect(await first.evaluate('observed("history-page",3)')).toEqual([
+    '3',
+    '2',
+    '3',
+  ]);
+  await first.evaluate(
+    'void client.stage({session:client.session,contractName:"increment",payload:{}})',
+  );
+  await first.evaluate('client.waitForOutcome()');
+  expect(await first.evaluate('client.amount()')).toBe(1);
+  await first.evaluate('client.session.dispose()');
+  await open(first, true);
+  expect(await first.evaluate('rows(5)')).toEqual([5]);
+  await first.evaluate('(stop(),channel.close(),client.session.dispose())');
+}, 45_000);
+
+for (const [family, open] of [
+  ['Aggregate', 'driver.openAggregateCounter(url,"alice",false)'],
+  ['Service', 'driver.openServiceCounter(url,"alice","red",false)'],
+]) {
+  test(`${family} rejects an inconsistent replay checkpoint before going live`, async () => {
+    await using view = await openHostPage();
+    for (const field of ['position', 'hash', 'outcome']) {
+      const status = await view.evaluate(`(async()=>{
+        const url="https://plan283-production-incomplete-${field}-"+crypto.randomUUID()+".invalid";
+        return ${open}.then(async ({session})=>{ await session.dispose(); return 'ready'; },error=>error.code);
+      })()`);
+      expect(status).toBe('node-replay-incomplete');
+    }
+  }, 45000);
+}

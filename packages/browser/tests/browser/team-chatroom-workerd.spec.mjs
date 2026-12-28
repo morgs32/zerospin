@@ -30,6 +30,20 @@ test('retries the offline Team original through the Gateway after a live selecti
     'team.open("member").then(actor=>{globalThis.alice=actor})',
   );
   try {
+    await view.evaluate(`new Promise((resolve,reject)=>{
+      const reader=alice.session.commandHistory.open({limit:2});
+      globalThis.finalized=new Promise(done=>{
+        globalThis.stopHistory=reader.subscribe(()=>{
+          const {data,error,loading}=reader.getSnapshot();
+          if(error) reject(error);
+          if(!loading)resolve();
+          if(data[0]?.stagingOutcome && !data[0].actorCommandIndex) {
+            globalThis.staged = data[0];
+          }
+          if(data[0]?.actorCommandIndex)done(data);
+        });
+      });
+    })`);
     // 1. Stop network delivery. The local SQLite producer still assigns the edit.
     await view.evaluate('bob.network("offline")');
     expect(
@@ -101,6 +115,20 @@ test('retries the offline Team original through the Gateway after a live selecti
     expect(resolved.commands).toHaveLength(1);
     const { history, admission, following } = await fixture.history();
     expect(history).toHaveLength(3);
+    const staged = await view.evaluate('staged');
+    expect(staged.sessionId).toMatch(/^sesn_/);
+    expect(staged.stagingOutcome).toBeTruthy();
+    expect(await view.evaluate('finalized')).toMatchObject([
+      {
+        sessionId: staged.sessionId,
+        stagingOutcome: staged.stagingOutcome,
+        id: history[1].id,
+        actorCommandIndex: 1,
+        sessionIndex: 1,
+        outcome: { phase: 'execution', _tag: 'Success' },
+      },
+    ]);
+    await view.evaluate('stopHistory()');
     expect(admission).toMatchObject({
       ...original,
       id: history[2].id,

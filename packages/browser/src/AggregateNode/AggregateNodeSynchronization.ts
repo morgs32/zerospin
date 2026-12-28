@@ -2,6 +2,7 @@ import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import type { IAggregateHistoryEntry } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import {
   isZerospinError,
@@ -19,6 +20,7 @@ import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as Tracer from 'effect/Tracer';
 
+import { historyStream } from '../commandHistory/historyStream.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { isAdmissionUncertain } from '../Node/isAdmissionUncertain.ts';
@@ -106,6 +108,7 @@ type IPushError = IConnectionError | ReturnType<typeof pushFailure>;
 
 /** Network calls never hold Node's SQLite transaction boundary. */
 export class AggregateNodeSynchronization {
+  readonly history = historyStream<IAggregateHistoryEntry>();
   private socket: WebSocket | null = null;
   // Only identity Sessions carry a proof. They can renew even without a deadline.
   private renewal: SessionRenewal | undefined;
@@ -714,6 +717,16 @@ export class AggregateNodeSynchronization {
                   extra: { code: message.code },
                 });
               }
+              if (message.type === 'historyCommand') {
+                if (!live) {
+                  throw makeZerospinError('node-subscription-message-invalid');
+                }
+                if (this.renewal?.checkDeadline()) {
+                  throw makeZerospinError('session-access-expired');
+                }
+                await attempt.wait(this.history.receive(message.command));
+                return;
+              }
               if (message.type === 'commands') {
                 if (!attempt.active() || message.commands.length === 0) return;
                 // An earlier delivery can hold this frame past its deadline.
@@ -854,6 +867,7 @@ export class AggregateNodeSynchronization {
                 }
                 clearTimeout(timeout);
                 live = true;
+                attempt.own(this.history.connect(socket));
                 recordStartup?.(
                   'node.replay.complete',
                   replayStartedAt,

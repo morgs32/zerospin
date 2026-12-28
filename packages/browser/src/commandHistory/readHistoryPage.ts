@@ -17,13 +17,32 @@ export function makeHistoryPageReader<
   current(): boolean;
   generation(): Promise<number>;
   revoke(generation: number, active: () => boolean): Promise<void>;
-  cache(page?: IHistoryPage<ROW>, checked?: number): Promise<unknown>;
+  cache(
+    page?: (saved: unknown) => IHistoryPage<ROW>,
+    checked?: number,
+  ): Promise<unknown>;
   decode(value: unknown): IHistoryPage<ROW>;
   fetch(request: IHistoryRequest): Promise<IHistoryPage<ROW>>;
 }) {
   const { online, check, current, generation, revoke, cache, decode, fetch } =
     props;
-  return async (request: IHistoryRequest, cached: boolean) => {
+  async function retain(row: ROW, limit: number) {
+    await check();
+    const checked = await generation();
+    if (!current()) throw makeZerospinError('node-tab-detached');
+    await cache(saved => {
+      const page =
+        saved === undefined ? { commands: [], hasOlder: false } : decode(saved);
+      const head = page.commands[0]?.actorCommandIndex ?? 0;
+      if (head >= row.actorCommandIndex) return page;
+      const commands =
+        head + 1 === row.actorCommandIndex ? [row, ...page.commands] : [row];
+      const rows = commands.slice(0, Math.max(limit, page.commands.length));
+      return { commands: rows, hasOlder: rows.length < row.actorCommandIndex };
+    }, checked);
+    await check();
+  }
+  async function read(request: IHistoryRequest, cached: boolean) {
     await check();
     if (cached || !online || !navigator.onLine) {
       const saved = await cache();
@@ -47,12 +66,20 @@ export function makeHistoryPageReader<
       await check();
       if (!current()) throw makeZerospinError('node-tab-detached');
       if (request.beforeActorCommandIndex === undefined) {
-        await cache(page, checked);
+        await cache(saved => {
+          if (saved === undefined) return page;
+          const prior = decode(saved);
+          return (prior.commands[0]?.actorCommandIndex ?? 0) >
+            (page.commands[0]?.actorCommandIndex ?? 0)
+            ? prior
+            : page;
+        }, checked);
       }
       return page;
     } catch (error) {
       if (current() && isSessionDenial(error)) await revoke(checked, current);
       throw error;
     }
-  };
+  }
+  return { read, retain };
 }

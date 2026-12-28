@@ -14,6 +14,12 @@ export type IHistoryPage<ROW = IAggregateHistoryEntry | IServiceHistoryEntry> =
   };
 
 export type IHistoryConnection = {
+  subscribeHistory?(
+    through: number,
+    limit: number,
+    deliver: (row: IHistoryPage['commands'][number]) => void,
+    failed: (error: unknown) => void,
+  ): () => void;
   readHistoryPage(
     request: IHistoryRequest,
     cached: boolean,
