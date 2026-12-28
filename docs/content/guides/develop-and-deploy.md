@@ -250,10 +250,10 @@ changes fixed storage or its compatibility is unknown.
 
 ### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `actor-command-history-v1`.
-Check that the deployment includes both Actor command Chains and their Archives.
+The SystemWorker requires the fixed layout `actor-chain-v1`.
+Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
 Each owner Chain needs durable pending deliveries for private command history.
-The previous layout lacks those tables. Standalone Aggregate storage separately
+Earlier split Actor Chains lack the combined history tables. Standalone Aggregate storage separately
 requires fixed schema version 23 for `standaloneCommandOutcomes`. Use empty
 affected Standalone storage only after approval. Connected Node storage follows
 the [browser upgrade policy](/reference/browser#connected-browser-storage-upgrades).

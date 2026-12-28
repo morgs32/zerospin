@@ -203,6 +203,19 @@ it('retries a private position after eviction while another identity advances', 
   const append = AggregateActorChain.prototype.appendOriginalCommand;
   const attempted: number[] = [];
   const lost: Parameters<typeof append>[0][] = [];
+  const destination = Effect.runSync(
+    AggregateActorChain.getRepo({
+      key: {
+        systemId: getInstanceSystemId(),
+        aggregateName: receive.aggregateName,
+        aggregateId: receive.aggregateId,
+        actorName: 'viewer',
+        identity: { userId: 'one' },
+      },
+    }),
+  );
+  const dropReply = Promise.withResolvers<void>();
+  let dropped = false;
   let loseReply = true;
   vi.spyOn(
     AggregateActorChain.prototype,
@@ -212,25 +225,13 @@ it('retries a private position after eviction while another identity advances', 
     const { aggregateIndex } = input.command;
     if (this.key.identity.userId === 'one') attempted.push(aggregateIndex);
     if (aggregateIndex === 4) lost.push(input);
-    if (loseReply && aggregateIndex === 4) {
+    if (loseReply && aggregateIndex === 4 && reply.result._tag === 'Success') {
+      await dropReply.promise;
+      dropped = true;
       throw new Error('Lost append reply');
     }
     return reply;
   });
-  for (const userId of ['one', 'two', 'two', 'one', 'two', 'two', 'one']) {
-    const admission = await source.admitDirectCommand({
-      command: {
-        ...receive,
-        kind: 'actor',
-        origin: 'direct',
-        actorName: 'viewer',
-        actorVersion: 1,
-        claims: { identity: { userId }, claims: {} },
-      },
-    });
-    expect(admission.result._tag).toBe('Success');
-  }
-  expect((await source.executeCommandsThrough(7)).result._tag).toBe('Success');
   const pending = () =>
     runInDurableObject(source, ({ db, schema }) =>
       db
@@ -239,9 +240,37 @@ it('retries a private position after eviction while another identity advances', 
         .orderBy(schema.actorCommandOutbox.sourceIndex)
         .all(),
     );
-  await expect.poll(() => attempted).toContain(4);
-  await expect.poll(pending).toEqual([{ index: 4 }, { index: 7 }]);
-  expect(attempted).not.toContain(7);
+  try {
+    for (const [through, users] of [
+      [4, ['one', 'two', 'two', 'one']],
+      [7, ['two', 'two', 'one']],
+    ] as const) {
+      for (const userId of users) {
+        const admission = await source.admitDirectCommand({
+          command: {
+            ...receive,
+            kind: 'actor',
+            origin: 'direct',
+            actorName: 'viewer',
+            actorVersion: 1,
+            claims: { identity: { userId }, claims: {} },
+          },
+        });
+        expect(admission.result._tag).toBe('Success');
+      }
+      expect((await source.executeCommandsThrough(through)).result._tag).toBe(
+        'Success',
+      );
+      // Admit positions 5–7 only after 4 has committed and its reply is held.
+      if (through === 4) await expect.poll(() => lost.length).toBe(1);
+    }
+    await expect.poll(pending).toEqual([{ index: 4 }, { index: 7 }]);
+    expect(dropped).toBe(false);
+    expect(attempted).toEqual([1, 4]);
+  } finally {
+    await runInDurableObject(destination, () => dropReply.resolve());
+  }
+  await expect.poll(() => dropped).toBe(true);
   await evictDurableObject(source);
   loseReply = false;
   await runDurableObjectAlarm(source);
