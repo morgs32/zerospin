@@ -6,8 +6,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Actor execution access, projection addresses and subscriber cursors change together. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-projections-v2';
+/** Both VersionRepos require selection queues and both Chains retain admission assignments. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-selection-fanout-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

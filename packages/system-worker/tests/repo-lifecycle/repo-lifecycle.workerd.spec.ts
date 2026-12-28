@@ -19,7 +19,10 @@ import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
 import type { IRepoRegistration } from '@zerospin/core/system/types';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import { emptyTelemetryBatch } from '@zerospin/logger';
-import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
+import {
+  AggregateVersionRepo,
+  ServiceVersionRepo,
+} from '@zerospin/owner-release-worker/VersionRepos';
 import { encodeShape, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
@@ -93,6 +96,7 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
 import { testIn } from '../workerdProject.ts';
 
+import { readRepoStorage } from './readRepoStorage.ts';
 import config, { system } from './system.ts';
 
 const systemId = getInstanceSystemId();
@@ -2401,47 +2405,124 @@ serviceTest(
   },
 );
 
-serviceTest.each([
+// Leave the registration current so only inspection of the physical Repo
+// can detect the tables absent from the previous layout.
+const missingSelectionQueue = {
+  change:
+    'DROP TABLE pendingChanges; DROP TABLE subscriptions; DROP TABLE selections',
+  conflict:
+    /Database tables differ from their declaration: expected .*pendingChanges.*selections.*subscriptions.*found /,
+};
+const missingAssignments = {
+  change: 'DROP TABLE selectionAssignments',
+  conflict:
+    /Database tables differ from their declaration: expected .*selectionAssignments.*found /,
+};
+const physicalLayouts = [
   {
-    layout: 'evaluation access',
-    column: 'actorAccess',
+    test: aggregateTest,
+    layout: 'AggregateVersionRepo selection queue',
+    binding: 'AGGREGATE_VERSION_REPO',
+    name: `avr_${systemId}/acc_layout/account/1`,
+    Repo: AggregateVersionRepo,
+    ...missingSelectionQueue,
+  },
+  {
+    test: serviceTest,
+    layout: 'ServiceVersionRepo selection queue',
+    binding: 'SERVICE_VERSION_REPO',
+    name: `svr_${systemId}/reservations/1`,
+    Repo: ServiceVersionRepo,
+    ...missingSelectionQueue,
+  },
+  {
+    test: it,
+    layout: 'AggregateChain assignments',
+    binding: 'AGGREGATE_CHAIN',
+    name: `ac_${systemId}/acc_layout/account`,
+    Repo: AggregateChain,
+    ...missingAssignments,
+  },
+  {
+    test: it,
+    layout: 'ServiceChain assignments',
+    binding: 'SERVICE_CHAIN',
+    name: `sc_${systemId}/dispatcher`,
+    Repo: ServiceChain,
+    ...missingAssignments,
+  },
+  {
+    test: it,
+    layout: 'ServiceChain migration ledger',
+    binding: 'SERVICE_CHAIN',
+    name: `sc_${systemId}/dispatcher`,
+    Repo: ServiceChain,
+    change:
+      "UPDATE applied_migrations SET definitionChecksum = 'changed' WHERE migrationId = 0",
+    conflict: /Stored migration 0 differs from the immutable supported history/,
+  },
+  {
+    test: serviceTest,
+    layout: 'ServiceVersionArchive evaluation access',
+    conflict: /column "actorAccess" differs/,
     binding: 'SERVICE_VERSION_ARCHIVE',
     name: `sva_${systemId}/reservations/1/1`,
     Repo: ServiceVersionArchive,
     change: 'ALTER TABLE commands RENAME COLUMN actorAccess TO previousAccess',
   },
   {
-    layout: 'subscriber cursors',
-    column: 'projectionKey',
+    test: serviceTest,
+    layout: 'ServiceVersionChain subscriber cursors',
+    conflict: /column "projectionKey" differs/,
     binding: 'SERVICE_VERSION_CHAIN',
     name: `svc_${systemId}/reservations/1`,
     Repo: ServiceVersionChain,
     change:
       'ALTER TABLE actorVersionRepoFanoutSubscribers RENAME COLUMN projectionKey TO userId',
   },
-] as const)(
-  'checks physical $layout before registering or starting a release Repo',
-  async ({ binding, name, Repo, change, column }) => {
+] as const;
+
+for (const fixture of physicalLayouts) {
+  const { test, layout, binding, name, Repo, change, conflict } = fixture;
+  test(`checks physical ${layout} before registration or startup`, async () => {
     const catalog = env.SYSTEM_REPO.getByName('system');
     expect(
       (await catalog.registerSystemSpec({ spec: catalogSpec })).result._tag,
     ).toBe('Success');
+    // Finish owner initialization and hold the child's own recovery alarm
+    // outside the inspection window, including the cold open after eviction.
+    expect((await catalog.initialize()).result._tag).toBe('Success');
     const repo = env[binding].getByName(name);
     await repo.awaitStartup();
+    await runInDurableObject(repo, (_, { storage }) =>
+      storage.setAlarm(Date.now() + 60_000),
+    );
     await evictDurableObject(repo);
     const startup = vi.spyOn(Repo.prototype, 'onRepoStartup');
     expect((await catalog.preflightDeployment(catalogSpec)).result._tag).toBe(
       'Success',
     );
     expect(startup).not.toHaveBeenCalled();
-    await runInDurableObject(repo, (_, state) => {
-      state.storage.sql.exec(change);
+    const readCatalog = () =>
+      Promise.all(
+        ['acceptedSystemSpecs', 'currentSystemSpec', 'repos', 'aggregates'].map(
+          async tableName => {
+            const { result } = await catalog.getRepoTableRows({ tableName });
+            if (result._tag === 'Failure') throw result.failure;
+            return result.success.rows;
+          },
+        ),
+      );
+    const catalogBefore = await readCatalog();
+    const before = await runInDurableObject(repo, (_, { storage }) => {
+      storage.sql.exec(change);
+      return readRepoStorage(storage);
     });
     const refusal = {
       _tag: 'Failure',
       failure: {
         code: 'system-worker-storage-layout-incompatible',
-        message: expect.stringContaining(column),
+        message: expect.stringMatching(conflict),
       },
     };
     expect(
@@ -2451,16 +2532,16 @@ serviceTest.each([
       (await catalog.registerSystemSpec({ spec: emptySpec })).result,
     ).toMatchObject(refusal);
     expect(await catalog.hasAcceptedSystemSpec(emptySpec.hash)).toBe(false);
-    await runInDurableObject(repo, async (_, state) => {
-      const { sql } = state.storage;
-      const contents = () => ({
-        schema: sql
-          .exec('SELECT sql FROM sqlite_schema ORDER BY name')
-          .toArray(),
-        ledger: sql.exec('SELECT * FROM applied_migrations').toArray(),
-        changes: sql.exec('SELECT total_changes()').one(),
-      });
-      const before = contents();
+    expect(await readCatalog()).toEqual(catalogBefore);
+    expect((await catalog.getAcceptedSystemSpec()).result).toEqual({
+      _tag: 'Success',
+      success: catalogSpec,
+    });
+    await runInDurableObject(repo, async (instance, state) => {
+      if (!(instance instanceof Repo)) {
+        expect.fail(`Unexpected Repo for ${name}`);
+      }
+      expect(readRepoStorage(state.storage)).toEqual(before);
       const registerRepo = vi.fn(async () => ({
         result: { _tag: 'Success', success: undefined },
         telemetry: emptyTelemetryBatch(),
@@ -2475,28 +2556,23 @@ serviceTest.each([
       );
       vi.spyOn(console, 'error').mockImplementation(() => {});
       await withEnv(hosted, async () => {
-        await expect(new Repo(state, hosted).awaitStartup()).rejects.toThrow(
-          `column "${column}" differs`,
-        );
+        await expect(instance.awaitStartup()).rejects.toThrow(conflict);
       });
       expect(registerRepo).not.toHaveBeenCalled();
       expect(startup).not.toHaveBeenCalled();
-      expect(contents()).toEqual(before);
+      expect(readRepoStorage(state.storage)).toEqual(before);
     });
-  },
-);
+  });
+}
 
 function readPreflightState(storage: DurableObjectStorage) {
-  const { sql, kv } = storage;
+  const { sql } = storage;
   return {
-    schema: sql.exec('SELECT sql FROM sqlite_schema ORDER BY name').toArray(),
-    migrations: sql.exec('SELECT * FROM applied_migrations').toArray(),
+    ...readRepoStorage(storage),
     specs: sql.exec('SELECT * FROM acceptedSystemSpecs').toArray(),
     current: sql.exec('SELECT * FROM currentSystemSpec').toArray(),
     registrations: sql.exec('SELECT * FROM repos').toArray(),
     aggregates: sql.exec('SELECT * FROM aggregates').toArray(),
-    changes: sql.exec('SELECT total_changes()').one(),
-    markers: Array.from(kv.list()),
   };
 }
 
@@ -2540,7 +2616,7 @@ it.each([
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'current-aggregate-access-v1');
+        storage.kv.put(storageKey, 'actor-projections-v2');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -2560,7 +2636,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported current-aggregate-access-v1.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported actor-projections-v2.`,
             ),
           }),
         },
@@ -2603,6 +2679,10 @@ it.each([
   ],
   [AGGREGATE_BRANCH_STORAGE_KEY, 'aggregate-branch-storage-reset-required'],
   [SERVICE_BRANCH_STORAGE_KEY, 'service-branch-storage-reset-required'],
+  [
+    SYSTEM_WORKER_STORAGE_LAYOUT_KEY,
+    'system-worker-storage-layout-incompatible',
+  ],
 ])(
   'rechecks %s under the write guard before the first Chain opens',
   async (storageKey, code) => {
@@ -3348,10 +3428,23 @@ it.each([
     tables: ['actorVersionRepoFanoutSubscribers'],
   },
   {
-    fault: 'missing admitted commands',
+    fault: 'missing selection assignments',
     repoType: 'AggregateChain',
     name: `ac_${systemId}/acc_A/account`,
-    tables: ['replaySubscribers'],
+    tables: Object.values(aggregateChainDbConfig.schema)
+      .map(getTableName)
+      .filter(name => name !== 'selectionAssignments'),
+  },
+  {
+    fault: 'missing selection queue',
+    repoType: 'ServiceVersionRepo',
+    name: `svr_${systemId}/reservations/1`,
+    tables: Object.values(serviceVersionRepoDbConfig.schema)
+      .map(getTableName)
+      .filter(
+        name =>
+          !['selections', 'subscriptions', 'pendingChanges'].includes(name),
+      ),
   },
   {
     fault: 'retired Aggregate class',
@@ -3396,7 +3489,12 @@ it.each([
       const before = readPreflightState(storage);
       const refusal = {
         _tag: 'Failure',
-        failure: { code: 'system-worker-storage-layout-incompatible' },
+        failure: {
+          code: 'system-worker-storage-layout-incompatible',
+          message: expect.stringContaining(
+            `incompatible registration for ${repoType} ${name}`,
+          ),
+        },
       };
       expect(
         (await instance.preflightDeployment(emptySpec)).result,

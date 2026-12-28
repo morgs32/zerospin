@@ -1,4 +1,5 @@
 import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
+import { hashSystemSpec } from '@zerospin/core/system/hashSystemSpec';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import {
   getOwnerReleaseBindingName,
@@ -25,8 +26,9 @@ import {
   type IOwnerInitialization,
 } from '../../../src/SystemRepo/systemRepoDbConfig.ts';
 import { getInstanceSystemId } from '../../../src/workerConfiguration/getInstanceSystemId.ts';
-
 /* oxlint-enable eslint/no-restricted-imports */
+import { readRepoStorage } from '../readRepoStorage.ts';
+
 import { system, upgraded } from './system.ts';
 
 const organization = { aggregateName: 'organization', aggregateVersion: 1 };
@@ -68,13 +70,16 @@ const pin = {
 };
 const visible = { _tag: 'Success', success: { hash: spec.hash } };
 
-function hostedFixture(state: DurableObjectState) {
-  // A second facade drives the hosted deployment in this fixture. Keep the
-  // alarm armed without letting the default facade race the same attempt.
-  const setAlarm = state.storage.setAlarm.bind(state.storage);
-  vi.spyOn(state.storage, 'setAlarm').mockImplementation(() =>
+// Keep recovery armed without letting initialization race the inspected calls.
+function deferCatalogAlarm(storage: DurableObjectStorage) {
+  const setAlarm = storage.setAlarm.bind(storage);
+  vi.spyOn(storage, 'setAlarm').mockImplementation(() =>
     setAlarm(Date.UTC(2100, 0)),
   );
+}
+
+function hostedFixture(state: DurableObjectState) {
+  deferCatalogAlarm(state.storage);
   const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
   return { routing, repo: new SystemRepo(state, routing) };
 }
@@ -603,6 +608,47 @@ it('resolves an omitted Organization subscription through the pinned Users issue
     ).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'system-spec-invalid' },
+    });
+  });
+});
+
+it('refuses a retained Organization import missing its namespace before changing the serving catalog', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (repo, { storage }) => {
+    deferCatalogAlarm(storage);
+    expect((await repo.registerSystemSpec({ spec })).result._tag).toBe(
+      'Success',
+    );
+    const retained = { ...structuredClone(spec) };
+    const profile =
+      retained.aggregates.organization?.releases[1]?.imports?.profile;
+    if (!profile) expect.fail('Missing Organization profile import');
+    Reflect.deleteProperty(profile, 'namespace');
+    retained.hash = hashSystemSpec(retained);
+    storage.sql.exec(
+      'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
+      retained.hash,
+      JSON.stringify(retained),
+      '[]',
+    );
+    const before = readRepoStorage(storage);
+    const refusal = {
+      _tag: 'Failure',
+      failure: {
+        code: 'system-spec-invalid',
+        message: expect.stringContaining('namespace'),
+      },
+    };
+    expect((await repo.preflightDeployment(candidate)).result).toMatchObject(
+      refusal,
+    );
+    expect(
+      (await repo.registerSystemSpec({ spec: candidate })).result,
+    ).toMatchObject(refusal);
+    expect(readRepoStorage(storage)).toEqual(before);
+    expect((await repo.getAcceptedSystemSpec()).result).toEqual({
+      _tag: 'Success',
+      success: spec,
     });
   });
 });
