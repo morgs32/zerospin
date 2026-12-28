@@ -36,10 +36,6 @@ export function connectedHistory(
   return {
     subscribeHistory(through, limit, deliver, failed) {
       const attachment = current();
-      if (!attachment) {
-        failed(makeZerospinError('node-tab-detached'));
-        return () => {};
-      }
       const id = crypto.randomUUID();
       let active = true;
       const sink = new RpcStub<IHistorySink>({
@@ -47,15 +43,15 @@ export function connectedHistory(
           if (active && current() === attachment) deliver(row);
         },
       });
-      void Promise.resolve(
-        attachment.subscribeHistory({ id, through, limit }, sink),
+      void read(worker =>
+        worker.subscribeHistory({ id, through, limit }, sink),
       ).catch(error => {
         if (active) failed(error);
       });
       return () => {
         active = false;
         sink[Symbol.dispose]();
-        if (attachment === current()) {
+        if (attachment && attachment === current()) {
           void Promise.resolve(attachment.unsubscribeHistory(id)).catch(
             () => undefined,
           );
