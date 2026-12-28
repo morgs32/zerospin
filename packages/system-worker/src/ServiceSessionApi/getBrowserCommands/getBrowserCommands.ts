@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceActorVersionChains } from '../../repoServices/ServiceActorVersionChains.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
+import { sessionFailure } from '../../sessionFailure.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -85,6 +86,6 @@ export const getBrowserCommands = rpcMethod({
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),
-    onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+    onFailure: sessionFailure,
   },
 );

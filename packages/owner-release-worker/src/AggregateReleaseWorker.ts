@@ -308,16 +308,6 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.catchupCommands(...args));
     }
 
-    async getAggregateApiMethods(
-      ...[key, ...args]: Parameters<
-        IAggregateOperations['getAggregateApiMethods']
-      >
-    ): ReturnType<IAggregateOperations['getAggregateApiMethods']> {
-      const repo = this.#getAggregateVersionRepo(key);
-      using names = await repo.getReleaseApiMethods(...args);
-      return [...names];
-    }
-
     async readAggregateApi(
       ...[key, ...args]: Parameters<IAggregateOperations['readAggregateApi']>
     ): ReturnType<IAggregateOperations['readAggregateApi']> {

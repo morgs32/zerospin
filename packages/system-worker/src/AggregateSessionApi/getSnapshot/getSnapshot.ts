@@ -11,6 +11,7 @@ import {
 import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionRepos } from '../../repoServices/AggregateActorVersionRepos.js';
+import { sessionFailure } from '../../sessionFailure.js';
 import { aggregateSessionIdentity } from '../../sessionIdentity.js';
 import { Initialized } from '../Initialized.js';
 
@@ -101,6 +102,6 @@ export const getSnapshot = rpcMethod({
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),
-    onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+    onFailure: sessionFailure,
   },
 );

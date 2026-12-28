@@ -9,6 +9,7 @@ import { readDevelopmentHistory } from '../../developmentHistory.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { ServiceActorVersionRepos } from '../../repoServices/ServiceActorVersionRepos.js';
 import { requireServiceAccess } from '../../ServiceVersionRepo/requireServiceAccess.js';
+import { sessionFailure } from '../../sessionFailure.js';
 import { serviceSessionIdentity } from '../../sessionIdentity.js';
 import { Initialized } from '../Initialized.js';
 /** Acquire the admitted selected owner and decode its single coherent snapshot at the wire boundary. */
@@ -76,6 +77,6 @@ export const getSnapshot = rpcMethod({
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),
-    onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+    onFailure: sessionFailure,
   },
 );

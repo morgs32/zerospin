@@ -1,8 +1,8 @@
 import { AggregateApiAddress } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
-import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
+import { requireExecutableQueryRelease } from '../../getSystemSpec/getSystemSpec.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { authenticateInstanceSecret } from '../authenticateInstanceSecret.js';
 import { releaseApi } from '../ReleaseApi/ReleaseApi.js';
@@ -20,10 +20,15 @@ export const getAggregateApi = rpcMethod({
 })(
   function* ({ zerospinSecretKey, ...address }) {
     const systemId = yield* authenticateInstanceSecret(zerospinSecretKey);
+    const { aggregateId, ...release } = address;
+    const { apiMethods } = yield* requireExecutableQueryRelease(
+      release,
+      aggregateId,
+    );
     const repo = yield* getAggregateVersionRepo({
       key: { systemId, ...address },
     });
-    return yield* Effect.promise(() => releaseApi(repo));
+    return releaseApi(repo, apiMethods ?? []);
   },
   {
     onSuccess: api => api,

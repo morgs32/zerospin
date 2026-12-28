@@ -61,7 +61,6 @@ export interface IAggregateVersionRepo {
     >
   >;
 
-  getReleaseApiMethods(): Promise<string[]>;
   readReleaseApi(
     method: string,
     input: unknown,

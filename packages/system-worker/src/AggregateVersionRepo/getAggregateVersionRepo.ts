@@ -37,8 +37,6 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
         worker.catchupAggregateSelection(key, ...args),
       catchupCommands: (...args) =>
         worker.catchupAggregateCommands(key, ...args),
-      getReleaseApiMethods: (...args) =>
-        worker.getAggregateApiMethods(key, ...args),
       readReleaseApi: (...args) => worker.readAggregateApi(key, ...args),
       deliverCommands: (...args) =>
         worker.deliverAggregateCommands(key, ...args),
@@ -61,7 +59,6 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       | 'subscribeSelection'
       | 'catchupSelection'
       | 'catchupCommands'
-      | 'getReleaseApiMethods'
       | 'readReleaseApi'
       | 'deliverCommands'
       | 'preflightStorage'

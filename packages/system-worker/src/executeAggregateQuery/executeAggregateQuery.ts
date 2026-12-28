@@ -21,7 +21,10 @@ export const executeAggregateQuery = makeFn(
     config,
     models,
   } = props;
-  yield* requireExecutableQueryRelease({ aggregateName, aggregateVersion });
+  yield* requireExecutableQueryRelease(
+    { aggregateName, aggregateVersion },
+    aggregateId,
+  );
   const repos = yield* AggregateVersionRepos;
   const repo = yield* repos.getRepo({
     key: { systemId, aggregateName, aggregateVersion, aggregateId },

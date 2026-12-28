@@ -73,6 +73,7 @@ export const onMessage = Effect.fn('ServiceActorVersionChain.onMessage')(
       return;
     }
     yield* admitServiceSocketCommand({
+      db,
       connection,
       key,
       contractVersions,

@@ -1,7 +1,7 @@
 import { ServiceApiAddress } from '@zerospin/core/systemApi/IReleaseApiGatewayRpc';
-import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { requireExecutableQueryRelease } from '../../getSystemSpec/getSystemSpec.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { getServiceVersionRepo } from '../../ServiceVersionRepo/getServiceVersionRepo.js';
 import { authenticateInstanceSecret } from '../authenticateInstanceSecret.js';
@@ -20,10 +20,11 @@ export const getServiceApi = rpcMethod({
 })(
   function* ({ zerospinSecretKey, ...address }) {
     const systemId = yield* authenticateInstanceSecret(zerospinSecretKey);
+    const { apiMethods } = yield* requireExecutableQueryRelease(address);
     const repo = yield* getServiceVersionRepo({
       key: { systemId, ...address },
     });
-    return yield* Effect.promise(() => releaseApi(repo));
+    return releaseApi(repo, apiMethods ?? []);
   },
   {
     onSuccess: api => api,

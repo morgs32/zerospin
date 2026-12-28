@@ -129,6 +129,9 @@ export const replayAggregateSocketCommands = makeFn(
     checkpoint !== resume.dispositionChainHash ||
     current.aggregateIndex < resume.aggregateIndex
   ) {
+    // A checkpoint conflict discloses the retained and current positions.
+    yield* check;
+    if (!isReplaying()) return;
     stateRequired({
       type: 'state-required',
       reason: 'checkpoint-conflict',

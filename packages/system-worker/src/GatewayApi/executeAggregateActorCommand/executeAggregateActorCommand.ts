@@ -2,7 +2,6 @@ import { AggregateActorCommandRequest } from '@zerospin/core/systemApi/IActorGat
 import { makeZerospinError } from '@zerospin/error';
 
 import { executeSystemAggregateCommand } from '../../executeSystemAggregateCommand/executeSystemAggregateCommand.js';
-import { findExecutableOwnerSpec } from '../../getSystemSpec/getSystemSpec.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { authenticateAggregateActor } from '../../ownerOperations/authenticateActor.js';
 import { bindDirectPayload } from '../../ownerOperations/bindDirectPayload.js';
@@ -26,12 +25,9 @@ export const executeAggregateActorCommand = rpcMethod({
       actorName,
       actorVersion,
     } = submission;
-    const release = { aggregateName, aggregateVersion };
-    if ((yield* findExecutableOwnerSpec(release)) === null) {
-      return yield* makeZerospinError('identity-aggregate-unavailable');
-    }
     const { identity, claims, expiresAt } = yield* authenticateAggregateActor({
-      ...release,
+      aggregateName,
+      aggregateVersion,
       actorName,
       actorVersion,
       request: { aggregateId, credentials },

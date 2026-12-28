@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import { requireSessionAccess } from '../../AggregateChain/requireSessionAccess.js';
 import { rpcMethod, rpcRequestSchema } from '../../makeRpcApi/makeRpcApi.js';
 import { AggregateActorVersionChains } from '../../repoServices/AggregateActorVersionChains.js';
+import { sessionFailure } from '../../sessionFailure.js';
 import { Initialized } from '../Initialized.js';
 
 /** Decode the request before executing the authorized session operation. */
@@ -73,6 +74,6 @@ export const getBrowserCommands = rpcMethod({
   },
   {
     onSuccess: success => ({ _tag: 'Success' as const, success }),
-    onFailure: failure => ({ _tag: 'Failure' as const, failure }),
+    onFailure: sessionFailure,
   },
 );

@@ -2,7 +2,6 @@ import { ServiceActorCommandRequest } from '@zerospin/core/systemApi/IActorGatew
 import { makeZerospinError } from '@zerospin/error';
 
 import { executeDirectServiceCommand } from '../../executeDirectServiceCommand/executeDirectServiceCommand.js';
-import { findExecutableOwnerSpec } from '../../getSystemSpec/getSystemSpec.js';
 import { rpcMethod } from '../../makeRpcApi/makeRpcApi.js';
 import { authenticateServiceActor } from '../../ownerOperations/authenticateActor.js';
 import { bindDirectPayload } from '../../ownerOperations/bindDirectPayload.js';
@@ -20,12 +19,9 @@ export const executeServiceActorCommand = rpcMethod({
       args: [{ credentials, ...submission }],
     } = request;
     const { serviceName, serviceVersion, actorName, actorVersion } = submission;
-    const release = { serviceName, serviceVersion };
-    if ((yield* findExecutableOwnerSpec(release)) === null) {
-      return yield* makeZerospinError('identity-service-unavailable');
-    }
     const { claims } = yield* authenticateServiceActor({
-      ...release,
+      serviceName,
+      serviceVersion,
       actorName,
       actorVersion,
       request: { credentials },
