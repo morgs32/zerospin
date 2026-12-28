@@ -38,7 +38,11 @@ import {
   serviceCommandProducer,
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
-import { AggregateSelectionDeliverySchema } from '../commandOperations/selectionDelivery.js';
+import { readSelectionAssignments } from '../commandOperations/selectionAssignments.js';
+import {
+  AggregateSelectionAssignmentsSchema,
+  AggregateSelectionDeliverySchema,
+} from '../commandOperations/selectionDelivery.js';
 import { ServiceExternalContinuationSchema } from '../externalOperations/invocationStorage.js';
 import { makeInvocationDispatch } from '../externalOperations/makeInvocationDispatch.js';
 import { getSystemSpec } from '../getSystemSpec/getSystemSpec.js';
@@ -99,7 +103,10 @@ import {
 } from '../workerConfiguration/workerConfiguration.js';
 
 import { acknowledgeServiceBranch } from './acknowledgeServiceBranch.js';
-import { admitAggregateSelection } from './admitAggregateSelection.js';
+import {
+  admitAggregateSelection,
+  requireAggregateSelection,
+} from './admitAggregateSelection.js';
 import { admitCommandContinuation } from './admitCommandContinuation.js';
 import { admitDirectServiceCommandTx } from './admitDirectServiceCommandTx.js';
 import {
@@ -853,6 +860,38 @@ export class ServiceChain
       source,
       ...position,
     });
+
+  async getAggregateSelectionAssignments(
+    props: typeof AggregateSelectionAssignmentsSchema.Type,
+  ) {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const request = yield* Schema.decodeUnknownEffect(
+          AggregateSelectionAssignmentsSchema,
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'selection-binding-invalid',
+            prefix: 'Invalid Aggregate selection assignment request',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        const registered = yield* getEmittingSystemSpec({
+          serviceName: this.key.serviceName,
+          serviceVersion: request.binding.serviceVersion,
+        });
+        const binding = yield* requireAggregateSelection({
+          delivery: request,
+          registered,
+          key: this.key,
+        });
+        return readSelectionAssignments({
+          db: this.db,
+          binding,
+          through: request.through,
+        });
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
 
   async admitAggregateSelection(
     props: typeof AggregateSelectionDeliverySchema.Type,
