@@ -6,8 +6,13 @@ import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayR
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { newWebSocketRpcSession } from 'capnweb';
-import { runInDurableObject, SELF } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import {
+  evictDurableObject,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from 'cloudflare:test';
+import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -1019,6 +1024,67 @@ it('starts only the publishing release for a dormant Team during initialization'
     },
   ]);
 });
+
+it('recovers enrollment for a new Team after SystemRepo eviction and delivers later invitations', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (_, state) => {
+    const setAlarm = state.storage.setAlarm.bind(state.storage);
+    vi.spyOn(state.storage, 'setAlarm').mockImplementation(() =>
+      setAlarm(Date.now() + 60_000),
+    );
+  });
+
+  const { team, binding } = invitationSubscription('new-team');
+  const actors = instance.getAggregateApi(teamV2, team.aggregateId).actors;
+  const owner = actors.system();
+  const userId = aliceFacts.identity.userId;
+  expect(
+    (await Effect.runPromise(owner.addTeamMember({ userId }))).result._tag,
+  ).toBe('Success');
+
+  // Registration completed before the enrollment alarm could run.
+  const source = await Effect.runPromise(
+    getAggregateVersionRepo({ key: team }),
+  );
+  const subscriptions = async () =>
+    (await source.getRepoTableRows({ tableName: 'subscriptions' })).result;
+  expect(await subscriptions()).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [] },
+  });
+  await evictDurableObject(catalog);
+  expect(await runDurableObjectAlarm(catalog)).toBe(true);
+  await expect.poll(subscriptions, { timeout: 8_000 }).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
+  });
+
+  expect(
+    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
+      .result._tag,
+  ).toBe('Success');
+  const invitationId = 'inv_new_team';
+  const offered = await Effect.runPromise(
+    actors.admin(aliceFacts).inviteMember({
+      invitationId,
+      targetUserId: 'user_bob',
+      targetEmail: null,
+      role: 'member',
+    }),
+  );
+  expect(offered.result._tag).toBe('Success');
+  const { models } = system.services.users.releases[1];
+  const offers = api.executeServiceQuery({
+    serviceName: 'users',
+    serviceVersion: 1,
+    query: makeQueryDbVersion({ models }).findMany(models.teamInvitation, {
+      where: { aggregateId: { eq: team.aggregateId } },
+    }),
+  });
+  await expect
+    .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
+    .toMatchObject([{ resourceId: invitationId, status: 'pending' }]);
+}, 25_000);
 
 function invitationSubscription(aggregateId: string) {
   const systemId = getInstanceSystemId();

@@ -32,7 +32,7 @@ type ISubscription =
 
 /** Enrollment returns once recovery is armed. Cancellation after that releases
  * only the wait, even across the owner Worker boundary. */
-function awaitAdmission<S extends ISubscription>(
+function subscribe<S extends ISubscription>(
   source: {
     subscribeSelection(
       subscription: S,
@@ -44,20 +44,19 @@ function awaitAdmission<S extends ISubscription>(
   },
   subscription: S,
 ) {
-  return Effect.gen(function* () {
-    yield* Effect.promise(() => source.subscribeSelection(subscription)).pipe(
-      Effect.flatMap(readRpcEnvelope),
-    );
-    return yield* Effect.promise(async signal => {
-      using lifetime = makeCallerLifetime(signal);
-      return await source.catchupSelection(subscription, lifetime.stream);
-    }).pipe(Effect.flatMap(readRpcEnvelope));
-  });
+  const catchup = Effect.promise(async signal => {
+    using lifetime = makeCallerLifetime(signal);
+    return await source.catchupSelection(subscription, lifetime.stream);
+  }).pipe(Effect.flatMap(readRpcEnvelope));
+  return Effect.promise(() => source.subscribeSelection(subscription)).pipe(
+    Effect.flatMap(readRpcEnvelope),
+    Effect.as({ catchup }),
+  );
 }
 
 /** The Service consumes a single Aggregate instance's publication. */
-export const initializeAggregateSelection = Effect.fn(
-  'SystemRepo.initializeAggregateSelection',
+export const subscribeAggregateSelection = Effect.fn(
+  'SystemRepo.subscribeAggregateSelection',
 )(function* (binding: ISelectionBinding) {
   const {
     systemId,
@@ -71,13 +70,20 @@ export const initializeAggregateSelection = Effect.fn(
     key: { systemId, aggregateName, aggregateId, aggregateVersion },
   });
   const subscriber = { systemId, serviceName, serviceVersion };
-  const through = yield* awaitAdmission(source, { subscriber, binding });
+  return yield* subscribe(source, { subscriber, binding });
+});
+
+export const initializeAggregateSelection = Effect.fn(
+  'SystemRepo.initializeAggregateSelection',
+)(function* (binding: ISelectionBinding) {
+  const { catchup } = yield* subscribeAggregateSelection(binding);
+  const through = yield* catchup;
   yield* verifyAggregateSelection({ binding, through });
 });
 
 /** The source Service selects profiles for the verified Aggregate ID. */
-export const initializeServiceSelection = Effect.fn(
-  'SystemRepo.initializeServiceSelection',
+export const subscribeServiceSelection = Effect.fn(
+  'SystemRepo.subscribeServiceSelection',
 )(function* (binding: ISelectionBinding) {
   const {
     systemId,
@@ -91,7 +97,14 @@ export const initializeServiceSelection = Effect.fn(
     key: { systemId, serviceName, serviceVersion },
   });
   const subscriber = { systemId, aggregateName, aggregateId, aggregateVersion };
-  const through = yield* awaitAdmission(source, { subscriber, binding });
+  return yield* subscribe(source, { subscriber, binding });
+});
+
+export const initializeServiceSelection = Effect.fn(
+  'SystemRepo.initializeServiceSelection',
+)(function* (binding: ISelectionBinding) {
+  const { catchup } = yield* subscribeServiceSelection(binding);
+  const through = yield* catchup;
   yield* verifyServiceSelection({ binding, through });
 });
 
