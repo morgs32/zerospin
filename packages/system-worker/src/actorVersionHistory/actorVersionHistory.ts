@@ -27,6 +27,7 @@ import {
   missingPositions,
   recordResolutionPosition,
   resolvedThrough,
+  validateResolutions,
   type IResolutionOwner,
 } from './nodeResolutions.js';
 import { versionPages, type IVersionPages } from './versionPages.js';
@@ -92,7 +93,7 @@ const retain = makeTx('ActorChain.retainSelected')(function* (
       .run();
   }
   for (const row of rows) {
-    yield* recordResolutionPosition(tx, version, row);
+    recordResolutionPosition({ tx, version, row });
     yield* appendActorRow(tx, version, row);
   }
   const last = rows.at(-1)!;
@@ -117,18 +118,29 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
       genesis: () => string;
     },
 ) {
-  const { db, activate, commitWithRecovery } = props;
+  const {
+    db,
+    activate,
+    commitWithRecovery,
+    key: boundKey,
+    sourceSchema,
+    commandSchema,
+    expectedClaims,
+    split,
+    genesis,
+    toRow,
+  } = props;
   const { page, relocate } = versionPages(props);
   function parseSource(sourceKey: SOURCE) {
     if (
-      Schema.decodeUnknownResult(Schema.toType(props.sourceSchema), {
+      Schema.decodeUnknownResult(Schema.toType(sourceSchema), {
         onExcessProperty: 'error',
       })(sourceKey)._tag === 'Failure'
     ) {
       return;
     }
-    const { key, version } = props.split(sourceKey);
-    return isEqual(key, props.key) ? version : undefined;
+    const { key, version } = split(sourceKey);
+    return isEqual(key, boundKey) ? version : undefined;
   }
   function readHead(sourceKey: SOURCE) {
     const version = parseSource(sourceKey);
@@ -142,13 +154,14 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
   }
   const initializeCheckpoint = Effect.fn('ActorChain.initialize')(
     function* (input: { sourceKey: SOURCE; checkpoint: ICheckpoint }) {
-      const version = parseSource(input.sourceKey);
+      const { sourceKey, checkpoint: offered } = input;
+      const version = parseSource(sourceKey);
       if (!version) {
         return yield* makeZerospinError('projection-history-source-mismatch');
       }
       const checkpoint = yield* Schema.decodeUnknownEffect(
         ImportedResourceCheckpointSchema,
-      )(input.checkpoint, { onExcessProperty: 'error' }).pipe(
+      )(offered, { onExcessProperty: 'error' }).pipe(
         mapParseError({
           code: 'actor-initial-checkpoint-conflict',
           prefix: 'Invalid first actor checkpoint',
@@ -156,7 +169,7 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
       );
       if (
         checkpoint.caughtUpThrough === 0 &&
-        checkpoint.dispositionChainHash !== props.genesis()
+        checkpoint.dispositionChainHash !== genesis()
       ) {
         return yield* makeZerospinError('actor-initial-checkpoint-conflict');
       }
@@ -165,9 +178,10 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
     },
   );
 
-  const load = Effect.fn('ActorChain.loadVersion')(function* (
-    sourceKey: SOURCE,
-  ) {
+  const load = Effect.fn('ActorChain.loadVersion')(function* (props: {
+    sourceKey: SOURCE;
+  }) {
+    const { sourceKey } = props;
     const version = parseSource(sourceKey);
     if (!version) {
       return yield* makeZerospinError('projection-history-source-mismatch');
@@ -187,15 +201,15 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
   const gates = new Map<string, Semaphore.Semaphore>();
   const appendExposedCommands = Effect.fn('ActorChain.appendExposedCommands')(
     function* (input: { sourceKey: SOURCE; commands: readonly COMMAND[] }) {
-      const { sourceKey } = input;
-      const rows = yield* decodeActorPublications(
-        props.commandSchema,
-        props.expectedClaims,
-        input.commands,
-        props.toRow,
-      );
+      const { sourceKey, commands } = input;
+      const rows = yield* decodeActorPublications({
+        commandSchema,
+        expectedClaims,
+        commands,
+        toRow,
+      });
       const first = rows[0]!.ownerIndex;
-      const { ownerVersion, actorVersion } = yield* load(sourceKey);
+      const { ownerVersion, actorVersion } = yield* load({ sourceKey });
       const version = { ownerVersion, actorVersion };
       const id = JSON.stringify([ownerVersion, actorVersion]);
       const gate = gates.get(id) ?? Semaphore.makeUnsafe(1);
@@ -205,18 +219,20 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
         if (first <= head.initialIndex || first > head.ownerIndex + 1) {
           return yield* makeZerospinError('exposed-command-index-gap');
         }
+        const fresh = rows.filter(row => row.ownerIndex > head.ownerIndex);
+        yield* validateResolutions({ db, version, rows: fresh });
         let covered = 0;
         const through = Math.min(head.ownerIndex, rows.at(-1)!.ownerIndex);
         while (first + covered <= through) {
-          const existing = yield* page(
+          const existing = yield* page({
             sourceKey,
             head,
-            first + covered - 1,
+            after: first + covered - 1,
             through,
-            rows.length - covered,
-          );
+            limit: rows.length - covered,
+          });
           for (const command of existing) {
-            if (!isEqual(props.toRow(command), rows[covered])) {
+            if (!isEqual(toRow(command), rows[covered])) {
               return yield* makeZerospinError('exposed-command-conflict');
             }
             covered++;
@@ -232,14 +248,14 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
         if (head.ownerIndex !== head.initialIndex && previousId === undefined) {
           return yield* makeZerospinError('projection-history-command-missing');
         }
-        for (const row of rows.slice(covered)) {
+        for (const row of fresh) {
           if (previousId !== undefined && row.id <= previousId) {
             return yield* makeZerospinError('exposed-command-conflict');
           }
           previousId = row.id;
         }
-        const archivedThrough = yield* relocate(sourceKey, head);
-        yield* retain(db, version, rows.slice(covered), archivedThrough).pipe(
+        const archivedThrough = yield* relocate({ sourceKey, head });
+        yield* retain(db, version, fresh, archivedThrough).pipe(
           commitWithRecovery,
         );
       }).pipe(gate.withPermits(1));
@@ -254,7 +270,7 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
       limit: number;
     }) {
       const { sourceKey, afterIndex, throughIndex, limit } = input;
-      const head = yield* load(sourceKey);
+      const head = yield* load({ sourceKey });
       if (
         !Number.isSafeInteger(afterIndex) ||
         !Number.isSafeInteger(throughIndex) ||
@@ -273,13 +289,13 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
         afterIndex + commands.length < throughIndex &&
         commands.length < limit
       ) {
-        const next = yield* page(
+        const next = yield* page({
           sourceKey,
-          readHead(sourceKey)!,
-          afterIndex + commands.length,
-          throughIndex,
-          limit - commands.length,
-        );
+          head: readHead(sourceKey)!,
+          after: afterIndex + commands.length,
+          through: throughIndex,
+          limit: limit - commands.length,
+        });
         for (const command of next) {
           bytes += new TextEncoder().encode(JSON.stringify(command)).byteLength;
           if (commands.length && bytes > pageBytes) return commands;
@@ -293,7 +309,7 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
   const getCheckpoint = Effect.fn('ActorChain.getCheckpoint')(
     function* (input: { sourceKey: SOURCE; index: number }) {
       const { sourceKey, index } = input;
-      const head = yield* load(sourceKey);
+      const head = yield* load({ sourceKey });
       if (
         !Number.isSafeInteger(index) ||
         index < head.initialIndex ||
@@ -309,16 +325,16 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
           dispositionChainHash: head.initialDispositionChainHash,
         };
       }
-      const commands = yield* page(
+      const commands = yield* page({
         sourceKey,
-        readHead(sourceKey)!,
-        index - 1,
-        index,
-        1,
-      );
+        head: readHead(sourceKey)!,
+        after: index - 1,
+        through: index,
+        limit: 1,
+      });
       return {
         ownerIndex: index,
-        dispositionChainHash: props.toRow(commands[0]!).dispositionChainHash,
+        dispositionChainHash: toRow(commands[0]!).dispositionChainHash,
       };
     },
   );
@@ -326,26 +342,39 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
   type IBound = IResolutionOwner & { sourceKey: SOURCE; throughIndex: number };
   const getResolvedThrough = Effect.fn('ActorChain.getResolvedThrough')(
     function* (input: IBound) {
-      const head = yield* load(input.sourceKey);
+      const { sourceKey, nodeId, sessionName, throughIndex } = input;
+      const head = yield* load({ sourceKey });
       if (
-        !Number.isSafeInteger(input.throughIndex) ||
-        input.throughIndex < head.initialIndex ||
-        input.throughIndex > head.ownerIndex ||
-        typeof input.nodeId !== 'string' ||
-        !input.nodeId ||
-        typeof input.sessionName !== 'string' ||
-        !input.sessionName
+        !Number.isSafeInteger(throughIndex) ||
+        throughIndex < head.initialIndex ||
+        throughIndex > head.ownerIndex ||
+        typeof nodeId !== 'string' ||
+        !nodeId ||
+        typeof sessionName !== 'string' ||
+        !sessionName
       ) {
         return yield* makeZerospinError('node-recovery-checkpoint-invalid');
       }
-      return yield* resolvedThrough(db, head, input, input.throughIndex);
+      return yield* resolvedThrough({
+        db,
+        version: head,
+        owner: input,
+        throughIndex,
+      });
     },
   );
 
   const readResolutions = Effect.fn('ActorChain.readResolutions')(function* (
     input: IBound & { afterPushIndex: number; limit: number },
   ) {
-    const { sourceKey, throughIndex, afterPushIndex, limit } = input;
+    const {
+      sourceKey,
+      throughIndex,
+      afterPushIndex,
+      limit,
+      nodeId,
+      sessionName,
+    } = input;
     const resolved = yield* getResolvedThrough(input);
     if (
       !Number.isSafeInteger(afterPushIndex) ||
@@ -357,30 +386,30 @@ export function actorVersionHistory<KEY, SOURCE, COMMAND, PAGE>(
     ) {
       return yield* makeZerospinError('session-replay-cursor-invalid');
     }
-    const positions = missingPositions(
+    const positions = missingPositions({
       db,
-      readHead(sourceKey)!,
-      input,
+      version: readHead(sourceKey)!,
+      owner: input,
       afterPushIndex,
       throughIndex,
       limit,
-    );
+    });
     const commands: COMMAND[] = [];
     let bytes = 0;
     for (const { ownerIndex } of positions) {
-      const rows = yield* page(
+      const rows = yield* page({
         sourceKey,
-        readHead(sourceKey)!,
-        ownerIndex - 1,
-        ownerIndex,
-        1,
-      );
+        head: readHead(sourceKey)!,
+        after: ownerIndex - 1,
+        through: ownerIndex,
+        limit: 1,
+      });
       const command = rows[0]!;
-      const resolution = props.toRow(command).commandResolution;
+      const resolution = toRow(command).commandResolution;
       if (
         !resolution ||
-        resolution.nodeId !== input.nodeId ||
-        resolution.sessionName !== input.sessionName ||
+        resolution.nodeId !== nodeId ||
+        resolution.sessionName !== sessionName ||
         resolution.pushIndex !== afterPushIndex + commands.length + 1
       ) {
         return yield* makeZerospinError('node-outcome-gap');

@@ -16,12 +16,13 @@ function nodeFilter(version: IActorVersion, nodeId: string) {
   return and(versionFilter(positions, version), eq(positions.nodeId, nodeId));
 }
 
-export function resolvedThrough(
-  db: Pick<IDb, 'select'>,
-  version: IActorVersion,
-  owner: IResolutionOwner,
-  throughIndex: number,
-) {
+export function resolvedThrough(props: {
+  db: Pick<IDb, 'select'>;
+  version: IActorVersion;
+  owner: IResolutionOwner;
+  throughIndex: number;
+}) {
+  const { db, version, owner, throughIndex } = props;
   const row = db
     .select()
     .from(positions)
@@ -40,14 +41,15 @@ export function resolvedThrough(
   return Effect.succeed(row?.pushIndex ?? 0);
 }
 
-export function missingPositions(
-  db: IDb,
-  version: IActorVersion,
-  owner: IResolutionOwner,
-  afterPushIndex: number,
-  throughIndex: number,
-  limit: number,
-) {
+export function missingPositions(props: {
+  db: IDb;
+  version: IActorVersion;
+  owner: IResolutionOwner;
+  afterPushIndex: number;
+  throughIndex: number;
+  limit: number;
+}) {
+  const { db, version, owner, afterPushIndex, throughIndex, limit } = props;
   return db
     .select({ ownerIndex: positions.ownerIndex })
     .from(positions)
@@ -63,33 +65,52 @@ export function missingPositions(
     .all();
 }
 
-// The local SQL uniqueness constraint alone no longer covers a relocated push.
-export function recordResolutionPosition(
-  tx: ITx,
-  version: IActorVersion,
-  row: IActorRow,
-) {
-  return Effect.gen(function* () {
-    const resolution = row.commandResolution;
-    if (!resolution) return;
-    const previous = yield* resolvedThrough(
-      tx,
-      version,
-      resolution,
-      row.ownerIndex - 1,
-    );
-    if (resolution.pushIndex !== previous + 1) {
-      return yield* makeZerospinError('node-outcome-gap');
+// Hold the version's append permit through validation, Archive relocation and
+// commit. Consecutive pushes in this batch share the first durable lookup.
+export const validateResolutions = Effect.fn('ActorChain.validateResolutions')(
+  function* (props: {
+    db: IDb;
+    version: IActorVersion;
+    rows: readonly IActorRow[];
+  }) {
+    const { db, version, rows } = props;
+    const progress = new Map<
+      string,
+      { sessionName: string; pushIndex: number }
+    >();
+    for (const { commandResolution, ownerIndex } of rows) {
+      if (!commandResolution) continue;
+      const { nodeId, sessionName, pushIndex } = commandResolution;
+      const prior = progress.get(nodeId);
+      if (prior && prior.sessionName !== sessionName) {
+        return yield* makeZerospinError('node-recovery-caller-mismatch');
+      }
+      const previous =
+        prior?.pushIndex ??
+        (yield* resolvedThrough({
+          db,
+          version,
+          owner: commandResolution,
+          throughIndex: ownerIndex - 1,
+        }));
+      if (pushIndex !== previous + 1) {
+        return yield* makeZerospinError('node-outcome-gap');
+      }
+      progress.set(nodeId, { sessionName, pushIndex });
     }
-    const { nodeId, sessionName, pushIndex } = resolution;
-    tx.insert(positions)
-      .values({
-        ...version,
-        nodeId,
-        sessionName,
-        pushIndex,
-        ownerIndex: row.ownerIndex,
-      })
-      .run();
-  });
+  },
+);
+
+export function recordResolutionPosition(props: {
+  tx: ITx;
+  version: IActorVersion;
+  row: IActorRow;
+}) {
+  const { tx, version, row } = props;
+  const { commandResolution, ownerIndex } = row;
+  if (!commandResolution) return;
+  const { nodeId, sessionName, pushIndex } = commandResolution;
+  tx.insert(positions)
+    .values({ ...version, nodeId, sessionName, pushIndex, ownerIndex })
+    .run();
 }

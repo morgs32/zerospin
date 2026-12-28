@@ -33,22 +33,23 @@ export function versionPages<SOURCE, COMMAND, PAGE>(
 
   // Each page stays in one physical range. Readers refresh the location on
   // the next call because an intervening append can relocate the local suffix.
-  const page = Effect.fn('ActorChain.versionPage')(function* (
-    sourceKey: SOURCE,
-    head: IHead,
-    after: number,
-    through: number,
-    limit: number,
-  ) {
+  const page = Effect.fn('ActorChain.versionPage')(function* (props: {
+    sourceKey: SOURCE;
+    head: IHead;
+    after: number;
+    through: number;
+    limit: number;
+  }) {
+    const { sourceKey, head, after, through, limit } = props;
     if (after >= head.archivedThrough) {
-      return yield* readLocalActorPage(
+      return yield* readLocalActorPage({
         db,
-        head,
+        version: head,
         after,
         through,
         limit,
         fromRow,
-      );
+      });
     }
     const first =
       head.initialIndex +
@@ -73,23 +74,24 @@ export function versionPages<SOURCE, COMMAND, PAGE>(
 
   // Archive only a previously committed range. Sending fresh rows before their
   // synchronous append would leave uncommitted data in an immutable Archive.
-  const relocate = Effect.fn('ActorChain.relocateRange')(function* (
-    sourceKey: SOURCE,
-    head: IHead,
-  ) {
+  const relocate = Effect.fn('ActorChain.relocateRange')(function* (props: {
+    sourceKey: SOURCE;
+    head: IHead;
+  }) {
+    const { sourceKey, head } = props;
     const through = head.archivedThrough + actorVersionArchiveSize;
     if (head.ownerIndex < through) return head.archivedThrough;
     const archive = yield* archiveAt(sourceKey, head.archivedThrough + 1);
     let after = head.archivedThrough;
     while (after < through) {
-      const commands = yield* readLocalActorPage(
+      const commands = yield* readLocalActorPage({
         db,
-        head,
+        version: head,
         after,
         through,
-        actorVersionArchiveSize,
+        limit: actorVersionArchiveSize,
         fromRow,
-      );
+      });
       yield* Effect.promise(() =>
         archive.appendExposedCommands({ sourceKey, commands }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
