@@ -28,7 +28,11 @@ export function nodeNetworkProgram<A, E extends IAnyError | IZerospinErrorJson>(
   program: Effect.Effect<A, E, TelemetryCollector>,
   props: {
     endpoint: string;
-    operation: 'getSnapshot' | 'createWebSocketTicket' | 'registerNode';
+    operation:
+      | 'getCommandHistory'
+      | 'getSnapshot'
+      | 'createWebSocketTicket'
+      | 'registerNode';
   },
 ): Effect.Effect<
   A,
@@ -93,7 +97,11 @@ export function runNodeNetwork<A, E extends IAnyError | IZerospinErrorJson>(
   program: Effect.Effect<A, E, TelemetryCollector>,
   props: {
     endpoint: string;
-    operation: 'getSnapshot' | 'createWebSocketTicket' | 'registerNode';
+    operation:
+      | 'getCommandHistory'
+      | 'getSnapshot'
+      | 'createWebSocketTicket'
+      | 'registerNode';
   },
 ): Promise<A> {
   const { endpoint, operation } = props;

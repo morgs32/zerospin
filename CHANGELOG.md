@@ -2,7 +2,9 @@
 
 An Actor can publish a whole selection to multiple subscribers. Declare `publication.exposedModels` and import every exposed model under one namespace with `importAggregateSelection` or `importServiceSelection`. The consuming Chain admits the complete initial selection once and orders subsequent changes for replay.
 
-Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `actor-selection-fanout-v1`. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
+Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 23 database.
+
+Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `actor-command-history-v1`. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
 
 ## 1.0.0-alpha.30
 

@@ -616,6 +616,8 @@ testGameReplay(
             },
             nodeId: 'node_game_replay',
             sessionName: 'game',
+            sessionId: 'sesn_game_replay',
+            sessionIndex: 1,
             pushIndex: 1,
             commandName: 'createGame',
             contractVersion: 1,
@@ -632,6 +634,7 @@ testGameReplay(
             ...create,
             id: 'cmd_game_retained_x',
             aggregateIndex: 2,
+            sessionIndex: 2,
             pushIndex: 2,
             commandName: 'playX',
             payload: JSON.stringify({
@@ -718,6 +721,7 @@ testGameReplay(
             ...x,
             id: 'cmd_game_old_save',
             aggregateIndex: 3,
+            sessionIndex: 3,
             pushIndex: 3,
             commandName: 'savePosition',
             payload: JSON.stringify({
@@ -776,6 +780,7 @@ testGameReplay(
               ...x,
               id: 'cmd_game_original_x',
               aggregateIndex: 5,
+              sessionIndex: 4,
               pushIndex: 4,
               payload: JSON.stringify({
                 id: 'gam_replay',
@@ -842,6 +847,7 @@ testGameReplay(
         aggregateVersion: 3,
         actorVersion: 3,
         aggregateIndex: 6,
+        sessionIndex: 5,
         pushIndex: 5,
         contractVersion: 2,
         payload: JSON.stringify({
@@ -983,6 +989,8 @@ testFinishedGame(
             },
             nodeId: 'node_finished',
             sessionName: 'game',
+            sessionId: 'sesn_finished',
+            sessionIndex: pushIndex,
             pushIndex,
             commandName: 'createGame',
             contractVersion: 1,
@@ -1008,6 +1016,7 @@ testFinishedGame(
                 id: `cmd_finished_x_${square}`,
                 aggregateIndex: ++aggregateIndex,
                 pushIndex: ++pushIndex,
+                sessionIndex: pushIndex,
                 commandName: 'playX',
                 payload: JSON.stringify({
                   id: 'gam_finished',
@@ -1068,6 +1077,7 @@ testFinishedGame(
               id: 'cmd_finished_save',
               aggregateIndex: ++aggregateIndex,
               pushIndex: ++pushIndex,
+              sessionIndex: pushIndex,
               commandName: 'savePosition',
               contractVersion: 2,
               payload: JSON.stringify({
@@ -1101,6 +1111,7 @@ testFinishedGame(
                 id: `cmd_refuse_${positionId}`,
                 aggregateIndex: ++aggregateIndex,
                 pushIndex: ++pushIndex,
+                sessionIndex: pushIndex,
                 commandName: 'savePosition',
                 contractVersion: 2,
                 claims: {
@@ -1152,6 +1163,8 @@ const viewer = {
   },
   nodeId: 'node_replay',
   sessionName: 'viewer',
+  sessionId: 'sesn_replay',
+  sessionIndex: 1,
   pushIndex: 1,
 } as const;
 
@@ -1355,6 +1368,7 @@ testAccountV2(
       commands: [
         {
           ...reserveInput,
+          sessionIndex: 2,
           pushIndex: 2,
           payload: JSON.stringify({ reservationId: 'rsv_next', expiresAt: 8 }),
         },
@@ -1407,7 +1421,7 @@ testAccountV2(
     const admissions = await source.admitFromAggregateNode({
       commands: [
         { ...command, payload: firstSlot },
-        { ...command, pushIndex: 2, payload: sameSlot },
+        { ...command, sessionIndex: 2, pushIndex: 2, payload: sameSlot },
       ],
     });
     expect(admissions.result._tag).toBe('Success');
@@ -1528,6 +1542,7 @@ testAccountV2(
         ...firstRow,
         id: 'cmd_restore' as const,
         aggregateIndex: 2,
+        sessionIndex: 2,
         pushIndex: 2,
       };
       const retainedCommand = {

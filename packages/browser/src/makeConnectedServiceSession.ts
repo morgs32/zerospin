@@ -23,6 +23,7 @@ import * as Schema from 'effect/Schema';
 
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
 import type { IBrowserSessionInitializeOptions } from './browserSession/types.ts';
+import { makeServiceCommandHistory } from './commandHistory/makeServiceCommandHistory.ts';
 import {
   readConnectedUser,
   subscribeConnectedUser,
@@ -86,6 +87,9 @@ export function makeConnectedServiceSession<
     );
   }
   const layer = getApplicationLayer(suppliedLayer);
+  let activeConnection:
+    | ReturnType<typeof makeConnectedServiceConnection>
+    | undefined;
   let lifecycle: ReturnType<typeof makeSessionLifecycle<unknown, never>>;
   const coreSession = makeCoreServiceSession<D, D['models'], unknown>({
     sessionDefinition: definition,
@@ -206,6 +210,7 @@ export function makeConnectedServiceSession<
               lock: makeServiceSessionSpec(definition).serviceSessionLock,
             },
           });
+          activeConnection = connection;
           const replica = yield* openServiceSessionReplica({
             session: coreSession,
             sessionId,
@@ -270,6 +275,10 @@ export function makeConnectedServiceSession<
     return lifecycle.dispose();
   };
   return Object.assign(coreSession, {
+    commandHistory: makeServiceCommandHistory(
+      coreSession,
+      () => activeConnection,
+    ),
     systemName,
     claimsSchema,
     initialize,

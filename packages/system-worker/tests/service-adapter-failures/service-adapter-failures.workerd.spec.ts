@@ -94,6 +94,8 @@ const actor = {
   claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
   nodeId: 'node_replay',
   sessionName: 'operator',
+  sessionId: 'sesn_replay',
+  sessionIndex: 1,
   pushIndex: 1,
 } as const;
 const workPayload = { ...reservationInput, mode: 'success' } as const;

@@ -37,9 +37,11 @@ const original = {
   origin: 'session',
   actorName: 'operator',
   actorVersion: 1,
-  claims: { userId: 'one', department: 'billing' },
+  claims: { identity: { userId: 'one' }, department: 'billing' },
   nodeId: 'node_external',
   sessionName: 'operator',
+  sessionId: 'sesn_external',
+  sessionIndex: 1,
   pushIndex: 1,
 } as const;
 const first = {
@@ -166,9 +168,11 @@ it.each([
   ['payload', { payload: '{}' }],
   ['actorName', { actorName: 'other' }],
   ['actorVersion', { actorVersion: 2 }],
-  ['claims', { claims: { ...original.claims, userId: 'two' } }],
+  ['claims', { claims: { ...original.claims, identity: { userId: 'two' } } }],
   ['nodeId', { nodeId: 'other' }],
   ['sessionName', { sessionName: 'other' }],
+  ['sessionId', { sessionId: 'sesn_other' }],
+  ['sessionIndex', { sessionIndex: 2 }],
   ['pushIndex', { pushIndex: 2 }],
   ['duplicate operation', { operations: [first, first] }, invalidOrder],
   ['reversed operations', { operations: [second, first] }, invalidOrder],
@@ -196,7 +200,7 @@ it.each([
 it('cannot finalize past a pending predecessor', async () => {
   await runInDurableObject(source, chain => {
     const { db, key } = chain;
-    const next = { ...original, pushIndex: 2 };
+    const next = { ...original, sessionIndex: 2, pushIndex: 2 };
     const admitted = db.transaction(tx =>
       Effect.runSync(appendServiceCommand(tx, next)),
     );
@@ -408,7 +412,13 @@ it('keeps acknowledged work pending under backpressure and admits it once space 
     // 1 — All 64 positions are occupied.
     db.transaction(tx => {
       for (let pushIndex = 2; pushIndex <= 64; pushIndex++) {
-        Effect.runSync(appendServiceCommand(tx, { ...original, pushIndex }));
+        Effect.runSync(
+          appendServiceCommand(tx, {
+            ...original,
+            sessionIndex: pushIndex,
+            pushIndex,
+          }),
+        );
       }
     });
     const admit = admitExternalContinuation({ db, key, submission, ...local });

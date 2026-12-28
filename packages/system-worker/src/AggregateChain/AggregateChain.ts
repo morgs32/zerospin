@@ -24,12 +24,14 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
+import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
   AgentNodeVersionSchema,
   type IAgentNodeVersion,
 } from '../agentNodeProducer/AgentNodeVersionSchema.js';
 import { transitionAgentNodeProducerTx } from '../agentNodeProducer/transitionAgentNodeProducerTx.js';
+import { getAggregateActorCommandChain } from '../AggregateActorCommandChain/getAggregateActorCommandChain.js';
 import type { IAggregateReplayAdapterRequest } from '../aggregateReplayAdapter/AggregateReplayAdapterRequestSchema.js';
 import {
   dispatchAggregateReplayAdapter,
@@ -184,6 +186,28 @@ export class AggregateChain
 
   constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
     super(ctx, workerEnv);
+    registerHistoryDelivery({
+      db: this.db,
+      table: this.schema.actorCommandOutbox,
+      recoveryRegistry: this.recoveryRegistry,
+      decodeRow: Schema.decodeUnknownSync(
+        aggregateChainDbConfig.tables.actorCommandOutbox.codec,
+      ),
+      append: ({ identity, command }) =>
+        Effect.gen({ self: this }, function* () {
+          const sourceKey = {
+            ...this.key,
+            actorName: command.actorName,
+            identity,
+          };
+          const destination = yield* getAggregateActorCommandChain({
+            key: sourceKey,
+          });
+          yield* Effect.promise(() =>
+            destination.append({ sourceKey, command }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    });
     this.recoveryRegistry.register(
       'commandOperationOutbox',
       this.#commandOperationQueue.deliver,

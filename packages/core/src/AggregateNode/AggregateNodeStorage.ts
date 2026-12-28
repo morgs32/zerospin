@@ -22,6 +22,7 @@ import {
 import { sessionKey } from '../Node/sessionKey.ts';
 import { sessionSubmissionKey } from '../Node/sessionSubmissionKey.ts';
 import { validateNodeStorageSchema } from '../Node/validateNodeStorageSchema.ts';
+import { standaloneCommandOutcomes } from '../StandaloneNode/standaloneCommandOutcomes.ts';
 import { coreAbbreviations } from '../utils/coreAbbreviations.ts';
 import { NanoIdFactory } from '../utils/NanoIdFactory.ts';
 
@@ -41,9 +42,19 @@ import type {
   IAggregateNodeDefinition,
 } from './types.ts';
 
-export const fixedAggregateNodeVersion = 22;
+const fixedAggregateNodeVersion = 22;
+export const standaloneNodeVersion = 23;
 
-export function fixedAggregateNodeTables(
+export function standaloneNodeTables(
+  readTables: readonly ISqliteTableDefinition[],
+) {
+  return [
+    ...fixedAggregateNodeTables(readTables),
+    compileSqliteTableDefinition(standaloneCommandOutcomes),
+  ];
+}
+
+function fixedAggregateNodeTables(
   readTables: readonly ISqliteTableDefinition[],
 ) {
   return [
@@ -84,7 +95,13 @@ export class AggregateNodeStorage {
     return gate.run(async () => {
       const retainedSessionKey =
         this.standaloneKey ?? (await sessionKey(this.definition.identity));
-      const tables = fixedAggregateNodeTables(this.readTableDefinitions);
+      const standalone = this.standaloneKey !== undefined;
+      const versionNumber = standalone
+        ? standaloneNodeVersion
+        : fixedAggregateNodeVersion;
+      const tables = standalone
+        ? standaloneNodeTables(this.readTableDefinitions)
+        : fixedAggregateNodeTables(this.readTableDefinitions);
       // SQLite applies this setting per connection and ignores it in a transaction.
       if (this.standaloneKey !== undefined) {
         await this.db.run(sql`PRAGMA foreign_keys = ON`);
@@ -97,7 +114,7 @@ export class AggregateNodeStorage {
           const [version] = await this.db.values<[number]>(
             sql`PRAGMA user_version`,
           );
-          if (version?.[0] !== fixedAggregateNodeVersion) {
+          if (version?.[0] !== versionNumber) {
             throw makeZerospinError('node-storage-reset-required');
           }
           // A matching version and session lock do not prove the physical
@@ -151,9 +168,7 @@ export class AggregateNodeStorage {
           }
         }
         await this.insertProducer(retainedSessionKey);
-        await this.db.run(
-          sql.raw(`PRAGMA user_version = ${fixedAggregateNodeVersion}`),
-        );
+        await this.db.run(sql.raw(`PRAGMA user_version = ${versionNumber}`));
         return true;
       });
     });

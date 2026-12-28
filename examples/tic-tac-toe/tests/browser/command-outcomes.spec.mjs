@@ -39,6 +39,55 @@ for (const {
     updated: 1,
   },
 ]) {
+  test(`${family} keeps a terminal admission refusal readable across reload and blocks further staging`, async () => {
+    await using view = await openHostPage();
+    await view.evaluate(
+      `void(globalThis.url="https://plan283-production-refusal-${crypto.randomUUID()}.invalid")`,
+    );
+    let original;
+    for (const launch of [open, offline]) {
+      await view.evaluate(
+        `${launch}.then(client=>{globalThis.client=client;globalThis.reader=client.session.commandHistory.open({limit:2})})`,
+      );
+      if (launch === open) {
+        expect(
+          await view.evaluate(
+            `client.stage({session:client.session,...${command}})._tag`,
+          ),
+        ).toBe('Success');
+      }
+      const rows = await view.evaluate(`new Promise((resolve,reject)=>{
+        globalThis.stop=reader.subscribe(()=>{
+          const {data,error}=reader.getSnapshot();
+          if(error)reject(error);
+          if(data[0]?.outcome?.phase==='admission')resolve(JSON.parse(JSON.stringify(data)));
+        });
+      })`);
+      expect(rows).toMatchObject([
+        {
+          id: null,
+          sessionIndex: 1,
+          actorCommandIndex: null,
+          outcome: {
+            phase: 'admission',
+            _tag: 'Failure',
+            failure: { code: 'command-admission-grant-invalid' },
+          },
+        },
+      ]);
+      expect(rows[0].outcome.finalizedAt).toBeUndefined();
+      if (original) expect(rows).toEqual(original);
+      original = rows;
+      expect(
+        await view.evaluate(
+          `client.stage({session:client.session,...${command}})._tag`,
+        ),
+      ).toBe('Failure');
+      expect(await view.evaluate('client.read().pushIndex')).toBe(1);
+      await view.evaluate('(stop(),client.session.dispose())');
+    }
+  }, 45000);
+
   /*
    * 1. Install the refusal on its originating Session.
    * 2. Reopen offline and stage another command on the same producer.

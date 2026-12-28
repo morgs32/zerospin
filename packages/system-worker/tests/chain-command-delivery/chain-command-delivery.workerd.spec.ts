@@ -1,3 +1,4 @@
+import { makeAggregateSessionLock } from '@zerospin/core/aggregateSession/make/makeAggregateSessionLock';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
@@ -17,6 +18,8 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { AggregateActorCommandChain } from '../../src/AggregateActorCommandChain/AggregateActorCommandChain.ts';
+import { AggregateApi } from '../../src/AggregateApi/AggregateApi.ts';
 import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggregateNode/admitFromAggregateNodeTx.ts';
 import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
@@ -32,6 +35,7 @@ import { WorkerTelemetryLive } from '../../src/repoServices/WorkerTelemetryLive.
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { WorkerTelemetry } from '../../src/WorkerTelemetry/WorkerTelemetry.ts';
 
+import { accountV1 } from './accountV1.ts';
 import { dispatcherV1 } from './dispatcherV1.ts';
 import { offsetPayloadBuildPrefix } from './dispatchServiceWithContinuationV1.ts';
 import config, { system } from './system.ts';
@@ -147,7 +151,14 @@ const receive = {
   aggregateName: 'account',
   aggregateVersion: 1,
 };
-const push = { ...receive, ...binding, kind: 'actor', pushIndex: 1 } as const;
+const push = {
+  ...receive,
+  ...binding,
+  kind: 'actor',
+  sessionId: 'sesn_writer',
+  sessionIndex: 1,
+  pushIndex: 1,
+} as const;
 
 it('rejects a registered operation without the exact destination System grant', () => {
   const spec = structuredClone(registered);
@@ -185,6 +196,104 @@ it('retains direct Actor facts with a fresh ID for each invocation and no produc
   expect(ids.size).toBe(2);
   expect((await runInDurableObject(chain, readAdmission)).nodes).toEqual([]);
 });
+
+it('retries a private position after eviction while another identity advances', async () => {
+  const source = await openAccount(receive.aggregateId);
+  const append = AggregateActorCommandChain.prototype.append;
+  const attempted: number[] = [];
+  let loseReply = true;
+  vi.spyOn(AggregateActorCommandChain.prototype, 'append').mockImplementation(
+    async function (this: AggregateActorCommandChain, input) {
+      const reply = await append.call(this, input);
+      const { aggregateIndex } = input.command;
+      if (this.key.identity.userId === 'one') attempted.push(aggregateIndex);
+      if (loseReply && aggregateIndex === 4) {
+        throw new Error('Lost append reply');
+      }
+      return reply;
+    },
+  );
+  for (const userId of ['one', 'two', 'two', 'one', 'two', 'two', 'one']) {
+    const admission = await source.admitDirectCommand({
+      command: {
+        ...receive,
+        kind: 'actor',
+        origin: 'direct',
+        actorName: 'viewer',
+        actorVersion: 1,
+        claims: { identity: { userId }, claims: {} },
+      },
+    });
+    expect(admission.result._tag).toBe('Success');
+  }
+  expect((await source.executeCommandsThrough(7)).result._tag).toBe('Success');
+  const pending = () =>
+    runInDurableObject(source, ({ db, schema }) =>
+      db
+        .select({ index: schema.actorCommandOutbox.sourceIndex })
+        .from(schema.actorCommandOutbox)
+        .orderBy(schema.actorCommandOutbox.sourceIndex)
+        .all(),
+    );
+  await expect.poll(() => attempted).toContain(4);
+  await expect.poll(pending).toEqual([{ index: 4 }, { index: 7 }]);
+  expect(attempted).not.toContain(7);
+  await evictDurableObject(source);
+  loseReply = false;
+  await runDurableObjectAlarm(source);
+  await expect.poll(pending).toEqual([]);
+  expect(attempted.slice(-2)).toEqual([4, 7]);
+
+  for (const [actor, aggregateId, indices] of [
+    [accountV1.actors.viewer, receive.aggregateId, [7, 4, 1]],
+    [accountV1.actors.viewer, 'acc_other', []],
+    [accountV1.actors.failure, receive.aggregateId, []],
+  ] as const) {
+    const selection = {
+      ...accountV1Address,
+      actorName: actor.name,
+      actorVersion: actor.version,
+    };
+    const api = new AggregateApi({ ...selection, systemName: system.name });
+    const access = await api.authenticate({
+      aggregateId,
+      credentials: { userId: 'one' },
+    });
+    const session = await access.openSession({
+      sessionName: 'reader',
+      aggregateSessionLock: makeAggregateSessionLock({
+        ...selection,
+        sessionName: 'reader',
+        identity: actor.authentication.identity,
+        claimsSchema: actor.claimsSchema,
+        models: {},
+        modelNames: [],
+        contracts: actor.contracts,
+      }),
+    });
+    const { result } = await session.getCommandHistory({
+      args: [{ limit: 50 }],
+      traceContext: null,
+    });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    expect(result.success).toMatchObject({
+      hasOlder: false,
+      commands: indices.map((aggregateIndex, index) => ({
+        aggregateIndex,
+        actorCommandIndex: 3 - index,
+        sessionId: null,
+        sessionIndex: null,
+        outcome: { phase: 'execution', _tag: 'Success' },
+      })),
+    });
+    for (const command of result.success.commands) {
+      expect(command).not.toHaveProperty('claims');
+      expect(command).not.toHaveProperty('identity');
+      expect(command).not.toHaveProperty('pushIndex');
+      expect(command).not.toHaveProperty('nodeId');
+    }
+  }
+}, 20000);
 
 it('refuses origin supplied by a recorded destination caller before advancing the source', async () => {
   const chain = await openAccount(receive.aggregateId);
@@ -758,11 +867,14 @@ it('resolves concurrent retries across compaction and leaves an execution defect
     claims: { ...binding.claims, aggregateId: 'acc_actor_failure' },
     nodeId: 'node_failure',
     sessionName: 'viewer',
+    sessionId: 'sesn_failure' as const,
+    sessionIndex: 1,
     pushIndex: 1,
   };
   const before = await runInDurableObject(source, readAdmission);
   const invalid = {
     ...actorCommand,
+    sessionIndex: 2,
     pushIndex: 2,
     payload: '{"note":42}',
   };
@@ -855,6 +967,7 @@ it('resolves concurrent retries across compaction and leaves an execution defect
   const defect = {
     ...actorCommand,
     payload: JSON.stringify({ note: 'throw' }),
+    sessionIndex: 2,
     pushIndex: 2,
   };
   expect(
@@ -1524,6 +1637,8 @@ it.each([
   { field: 'unsafe position', changed: { pushIndex: 2 ** 53 } },
   { field: 'null Node', changed: { nodeId: null } },
   { field: 'null Session', changed: { sessionName: null } },
+  { field: 'missing Session ID', changed: { sessionId: undefined } },
+  { field: 'zero Session index', changed: { sessionIndex: 0 } },
   { field: 'Agent fields', changed: { agentName: 'background' } },
   { field: 'forged origin', changed: { origin: 'system' } },
   {
@@ -1621,6 +1736,7 @@ it('refuses an oversized Node page before advancing the producer', async () => {
   const before = await runInDurableObject(chain, readAdmission);
   const commands = Array.from({ length: 65 }, (_, i) => ({
     ...push,
+    sessionIndex: i + 1,
     pushIndex: i + 1,
   }));
   const rejected = await chain.admitFromAggregateNode({ commands });
@@ -1708,6 +1824,8 @@ it.each([
   ['payload', { payload: '{"changed":true}' }, 'node-admission-conflict'],
   ['contract name', { commandName: 'other' }, 'node-admission-conflict'],
   ['contract version', { contractVersion: 2 }, 'node-admission-conflict'],
+  ['Session ID', { sessionId: 'sesn_changed' }, 'node-admission-conflict'],
+  ['Session index', { sessionIndex: 2 }, 'node-admission-conflict'],
   ['gap', { pushIndex: 3 }, 'node-admission-index-mismatch'],
   [
     'Actor version',
@@ -1798,8 +1916,8 @@ it('keeps independent producer checkpoints after compaction', async () => {
       });
       const entries = [
         push,
-        { ...push, pushIndex: 2 },
-        { ...push, nodeId: 'node_other' },
+        { ...push, sessionIndex: 2, pushIndex: 2 },
+        { ...push, nodeId: 'node_other', sessionId: 'sesn_other' as const },
       ].map(command => ({ command, registered }));
       const admission = admitFromAggregateNodeTx(db, { key, entries });
       const [first, second, other] =

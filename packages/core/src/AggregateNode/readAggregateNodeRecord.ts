@@ -1,4 +1,4 @@
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { matchesAggregateOriginal } from '../aggregateSession/sessionIdentityBindings.ts';
@@ -38,7 +38,10 @@ export function readAggregateNodeCommand(
     row.aggregateIndex !== null ||
     row.dispositionChainHash !== null ||
     row.exposedDelta !== null ||
-    row.failure !== null
+    (row.failure !== null &&
+      (standalone ||
+        row.id !== null ||
+        !Schema.is(PublicFailureSchema)(row.failure)))
   ) {
     throw makeZerospinError({ code: 'node-command-input-missing' });
   }

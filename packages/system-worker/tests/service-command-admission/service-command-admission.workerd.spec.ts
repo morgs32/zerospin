@@ -44,7 +44,12 @@ const binding = {
   actorVersion: 1,
   claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
 };
-const operator = { ...binding, kind: 'actor' as const };
+const operator = {
+  ...binding,
+  kind: 'actor',
+  sessionId: 'sesn_operator',
+  sessionIndex: 1,
+} as const;
 const payload = {
   reservationId: 'rsv_parent',
   expiresAt: 60_000,
@@ -186,7 +191,15 @@ describe('ServiceChain admission', () => {
         const reply =
           origin === 'session'
             ? await chain.admitFromServiceNode({
-                commands: [{ ...command, ...node, pushIndex: 1 }],
+                commands: [
+                  {
+                    ...command,
+                    ...node,
+                    sessionId: 'sesn_author',
+                    sessionIndex: 1,
+                    pushIndex: 1,
+                  },
+                ],
               })
             : await chain.admitDirectCommand({
                 command: { ...command, origin },
@@ -323,6 +336,8 @@ describe('ServiceChain admission', () => {
     ['assigned id', { id: 'cmd_conflict' }, invalid],
     ['missing Node', { nodeId: null }, invalid],
     ['missing session', { sessionName: null }, invalid],
+    ['invalid session ID', { sessionId: 'node_other' }, invalid],
+    ['missing session index', { sessionIndex: undefined }, invalid],
     ['missing position', { pushIndex: null }, invalid],
     [
       'System with Actor fields',
@@ -469,8 +484,12 @@ describe('ServiceChain admission', () => {
   it('preserves independent producer positions and retry ids after pruning', async () => {
     const chain = reservations();
     const first = { ...work, ...operator, pushIndex: 1 };
-    const second = { ...first, pushIndex: 2 };
-    const other = { ...first, nodeId: 'node_two' };
+    const second = { ...first, sessionIndex: 2, pushIndex: 2 };
+    const other = {
+      ...first,
+      nodeId: 'node_two',
+      sessionId: 'sesn_other' as const,
+    };
     const commands = [first, second, other];
     const { result } = await chain.admitFromServiceNode({ commands });
     if (result._tag === 'Failure') expect.fail(result.failure.message);

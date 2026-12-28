@@ -32,6 +32,7 @@ export function DevtoolsFrame({
   const { isOpen, toggle: toggleOpen } = visibility;
   const { isResizing, panelRef, start: handleDragStart } = resize;
   const { popup: pipWindow, open: requestPipWindow } = detached;
+  const isVisible = isOpen || pipWindow !== null;
   const portalTarget = pipWindow?.document.body ?? document.body;
 
   const triggerPositionStyle: CSSProperties = {};
@@ -142,14 +143,13 @@ export function DevtoolsFrame({
                 settings.panelLocation === 'top'
                   ? '1px solid var(--zs-devtools-border)'
                   : 'none',
-              transform:
-                isOpen || pipWindow !== null
-                  ? 'translateY(0)'
-                  : settings.panelLocation === 'bottom'
-                    ? 'translateY(100%)'
-                    : 'translateY(-100%)',
-              visibility: isOpen || pipWindow !== null ? 'visible' : 'hidden',
-              pointerEvents: isOpen || pipWindow !== null ? 'auto' : 'none',
+              transform: isVisible
+                ? 'translateY(0)'
+                : settings.panelLocation === 'bottom'
+                  ? 'translateY(100%)'
+                  : 'translateY(-100%)',
+              visibility: isVisible ? 'visible' : 'hidden',
+              pointerEvents: isVisible ? 'auto' : 'none',
               transition: isResizing ? 'none' : 'transform 400ms ease',
             }}
           >
@@ -173,6 +173,7 @@ export function DevtoolsFrame({
             />
             <DevtoolsRoutes
               configuredTheme={configuredTheme}
+              isVisible={isVisible}
               isDetached={pipWindow !== null}
               onClose={toggleOpen}
               onDetach={requestPipWindow}

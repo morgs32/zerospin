@@ -31,6 +31,7 @@ export const shopper = {
   },
   nodeId: 'node_shopper',
   sessionName: 'shopperSession',
+  sessionId: 'sesn_shopper',
 } as const;
 export const marketplace = {
   serviceName: marketplaceServiceReleaseV1.name,
@@ -45,6 +46,7 @@ export const catalog = {
   claims: { identity: { userId: user.aggregateId }, claims: {} },
   nodeId: 'node_catalog',
   sessionName: 'catalogSession',
+  sessionId: 'sesn_catalog',
 } as const;
 export const promotion = {
   serviceName: promotionServiceReleaseV1.name,
@@ -72,12 +74,12 @@ export const createProduct = {
 } as const;
 
 export const positions = {
-  1: { id: 'cmd_one', pushIndex: 1 },
-  2: { id: 'cmd_two', pushIndex: 2 },
-  3: { id: 'cmd_three', pushIndex: 3 },
-  4: { id: 'cmd_four', pushIndex: 4 },
-  5: { id: 'cmd_five', pushIndex: 5 },
-  6: { id: 'cmd_six', pushIndex: 6 },
+  1: { id: 'cmd_one', sessionIndex: 1, pushIndex: 1 },
+  2: { id: 'cmd_two', sessionIndex: 2, pushIndex: 2 },
+  3: { id: 'cmd_three', sessionIndex: 3, pushIndex: 3 },
+  4: { id: 'cmd_four', sessionIndex: 4, pushIndex: 4 },
+  5: { id: 'cmd_five', sessionIndex: 5, pushIndex: 5 },
+  6: { id: 'cmd_six', sessionIndex: 6, pushIndex: 6 },
 } as const;
 
 export const userDb = sdk.makeQueryDbVersion({

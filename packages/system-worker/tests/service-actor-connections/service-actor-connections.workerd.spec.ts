@@ -584,6 +584,8 @@ it('keeps the same Service push retryable while application access is pending', 
     command: {
       ...viewer,
       kind: 'actor',
+      sessionId: 'sesn_writer',
+      sessionIndex: 1,
       pushIndex: 1,
       commandName: 'probeCapability',
       contractVersion: 1,
@@ -707,6 +709,8 @@ it('withholds protected Service operations, fresh admissions and live frames aft
     kind: 'actor' as const,
     commandName: 'probeCapability',
     contractVersion: 1,
+    sessionId: 'sesn_writer' as const,
+    sessionIndex: 1,
     pushIndex: 1,
     payload: '{}',
   };
@@ -814,6 +818,8 @@ it('replays a Service command published between ready and resume before the firs
         ...viewer,
         claims: { ...claims, claims: { role: 'stale' } },
         kind: 'actor',
+        sessionId: 'sesn_writer',
+        sessionIndex: 1,
         pushIndex: 1,
         commandName: 'probeCapability',
         contractVersion: 1,
@@ -1429,6 +1435,8 @@ it.each([
       commandName: 'probeCapability',
       contractVersion: 1,
       payload: '{}',
+      sessionId: 'sesn_writer',
+      sessionIndex: 1,
       pushIndex: 1,
       ...change,
     };
@@ -1532,6 +1540,8 @@ it('retains exact release selections across hibernation and rejects historical c
   const command = {
     kind: 'actor',
     commandName: 'probeCapability',
+    sessionId: 'sesn_writer',
+    sessionIndex: 1,
     pushIndex: 1,
     payload: '{}',
   };
@@ -1729,6 +1739,8 @@ it('filters real Actor selections and private failures while isolating broadcast
     kind: 'actor' as const,
     commandName,
     contractVersion: 1,
+    sessionId: 'sesn_writer' as const,
+    sessionIndex: index + 1,
     pushIndex: index + 1,
     payload: JSON.stringify({ ...payload, expiresAt: 60_000 }),
   }));
@@ -2360,6 +2372,8 @@ it('shares a Service projection by organization while checking every employee be
         kind: 'actor',
         sessionName: 'employees',
         nodeId: 'node_alice',
+        sessionId: 'sesn_alice',
+        sessionIndex: 1,
         pushIndex: 1,
         commandName: 'rejectProbeObservation',
         contractVersion: 1,
@@ -2370,6 +2384,37 @@ it('shares a Service projection by organization while checking every employee be
   for (const { employee, session, socket } of readers) {
     await expect.poll(() => delivered(socket).length).toBe(1);
     const own = employee === 'alice';
+    await expect
+      .poll(
+        async () =>
+          (
+            await session.getCommandHistory({
+              args: [{ limit: 50 }],
+              traceContext: null,
+            })
+          ).result,
+      )
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          hasOlder: false,
+          commands: own
+            ? [
+                {
+                  actorCommandIndex: 1,
+                  serviceIndex: 1,
+                  sessionId: 'sesn_alice',
+                  sessionIndex: 1,
+                  outcome: {
+                    _tag: 'Failure',
+                    phase: 'execution',
+                    failure: { code: 'fixture-continuation-failed' },
+                  },
+                },
+              ]
+            : [],
+        },
+      });
     const [first] = delivered(socket);
     expect(first?.pushIndex).toBe(own ? 1 : undefined);
     expect(first?.failure?.code ?? null).toBe(
@@ -2474,6 +2519,14 @@ it('shares a Service projection by organization while checking every employee be
       };
       expect(result).toMatchObject(denied);
       expect(history.result).toMatchObject(denied);
+      expect(
+        (
+          await session.getCommandHistory({
+            args: [{ limit: 50 }],
+            traceContext: null,
+          })
+        ).result,
+      ).toMatchObject(denied);
       await expect.poll(() => socket.closeCode).toBe(4003);
       expect(socket.closeReason).toBe('session-access-revoked');
       expect(delivered(socket)).toHaveLength(1);

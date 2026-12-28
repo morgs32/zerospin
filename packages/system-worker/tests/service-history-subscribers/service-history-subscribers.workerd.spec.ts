@@ -65,6 +65,8 @@ const command = Schema.decodeUnknownSync(
   claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
   nodeId: 'node_actor_binding',
   sessionName: 'operator',
+  sessionId: 'sesn_actor_binding',
+  sessionIndex: 1,
   pushIndex: 1,
   outcome,
   dispositionChainHash: advanceDispositionChainHash({

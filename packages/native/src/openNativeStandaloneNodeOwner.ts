@@ -1,7 +1,7 @@
 import { encodeStandaloneClaims } from '@zerospin/browser/StandaloneNode/standaloneIdentity';
 import {
-  fixedAggregateNodeTables,
-  fixedAggregateNodeVersion,
+  standaloneNodeTables,
+  standaloneNodeVersion,
 } from '@zerospin/core/AggregateNode/AggregateNodeStorage';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import { aggregateSessionRepoDbConfig } from '@zerospin/core/aggregateSession/aggregateSessionRepoDbConfig';
@@ -71,12 +71,12 @@ export const openNativeStandaloneNodeOwner = Effect.fn(
   });
   const hasNode = yield* Effect.promise(() =>
     inspectNativeStorage('standalone_node', async (db, version) => {
-      if (version !== fixedAggregateNodeVersion) {
+      if (version !== standaloneNodeVersion) {
         throw makeZerospinError('node-storage-reset-required');
       }
       await validateNodeStorageSchema(
         db,
-        fixedAggregateNodeTables(resourcesConfig.definition.provisioning),
+        standaloneNodeTables(resourcesConfig.definition.provisioning),
       );
     }),
   );

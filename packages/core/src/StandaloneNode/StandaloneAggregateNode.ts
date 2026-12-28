@@ -1,6 +1,17 @@
 import { makeZerospinError } from '@zerospin/error';
-import { and, gt, not, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  not,
+  sql,
+} from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
+import * as Schema from 'effect/Schema';
 
 import type { IAggregateNodeSnapshot } from '../AggregateNode/AggregateNode.ts';
 import { AggregateNodeStorage } from '../AggregateNode/AggregateNodeStorage.ts';
@@ -25,9 +36,14 @@ import type {
   IAggregateExposedCommand,
   IAggregateSessionDefinition,
 } from '../aggregateSession/types.ts';
+import type { IHistoryRequest } from '../commandHistory/CommandHistorySchema.ts';
+import type { ICommandHistoryEntry } from '../commandHistory/types.ts';
 import { makeNodeCommandId } from '../contracts/commandIds.ts';
+import { CommandOutcomeSchema } from '../contracts/CommandOutcomeSchema.ts';
+import { sameSessionIdentity } from '../identity/sameSessionIdentity.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
+import { historySubmission } from '../Node/historySubmission.ts';
 import { makeNodeSqlGate, nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { nodeCommandIdSql } from '../Node/nodeCommandIdSql.ts';
 import type {
@@ -38,6 +54,7 @@ import type {
 } from '../Node/types.ts';
 
 import type { makeStandaloneContractReads } from './makeStandaloneContractReads.ts';
+import { standaloneCommandOutcomes } from './standaloneCommandOutcomes.ts';
 
 type IProgress = Pick<
   IAggregateNodeSnapshot,
@@ -138,6 +155,71 @@ export class StandaloneAggregateNode {
       state: this.status(),
       delta,
       evidence,
+    });
+  }
+
+  /** A document can have several local identities. Check the attaching identity
+   * before counting a result toward its page or exposing a retained submission. */
+  readHistory(props: {
+    expectedNodeId: string;
+    claims: Readonly<Record<string, unknown>>;
+    page?: IHistoryRequest;
+  }) {
+    const { expectedNodeId, claims, page } = props;
+    return this.gate.run(async () => {
+      const { nodeId } = await readAggregateNodeMetadata(this.db, nodeTables);
+      if (nodeId !== expectedNodeId) {
+        throw makeZerospinError('standalone-capability-stale');
+      }
+      const commands: ICommandHistoryEntry[] = [];
+      const journal = nodeTables.commands;
+      const outcomes = standaloneCommandOutcomes;
+      let before = page?.beforeActorCommandIndex;
+      for (;;) {
+        const rows = await this.db
+          .select({ original: journal, execution: outcomes })
+          .from(journal)
+          .leftJoin(outcomes, eq(journal.pushIndex, outcomes.pushIndex))
+          .where(
+            and(
+              isNotNull(journal.pushIndex),
+              page === undefined
+                ? isNull(outcomes.aggregateIndex)
+                : before === undefined
+                  ? isNotNull(outcomes.aggregateIndex)
+                  : lt(outcomes.aggregateIndex, before),
+            ),
+          )
+          .orderBy(desc(page ? outcomes.aggregateIndex : journal.pushIndex))
+          .limit(page ? 100 : -1);
+        for (const { original, execution } of rows) {
+          const command = readAggregateNodeCommand(
+            original,
+            nodeId,
+            this.definition,
+            true,
+          );
+          if (!sameSessionIdentity(command.claims, claims)) continue;
+          if (page && commands.length === page.limit) {
+            return { commands, hasOlder: true };
+          }
+          const outcome =
+            execution &&
+            Schema.decodeSync(CommandOutcomeSchema)(execution.outcome);
+          commands.push({
+            ...historySubmission(command, null),
+            aggregateVersion: command.aggregateVersion,
+            aggregateIndex: execution?.aggregateIndex ?? null,
+            outcome: outcome && {
+              phase: 'execution',
+              ...outcome.result,
+              finalizedAt: outcome.finalizedAt,
+            },
+          });
+        }
+        if (!page || rows.length < 100) return { commands, hasOlder: false };
+        before = rows.at(-1)?.execution?.aggregateIndex;
+      }
     });
   }
 
@@ -415,6 +497,7 @@ export class StandaloneAggregateNode {
         const rows = await this.db.select().from(nodeTables.metadata);
         this.assertStandaloneIdentity(rows);
         await this.db.run(sql`PRAGMA defer_foreign_keys = ON`);
+        await this.db.delete(standaloneCommandOutcomes);
         await this.db.delete(nodeTables.commands);
         for (const table of Object.values(this.storage.tables)) {
           await this.db.delete(table);

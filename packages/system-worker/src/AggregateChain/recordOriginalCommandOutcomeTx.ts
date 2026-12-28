@@ -4,6 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { historySubmission } from '../actorCommandHistory/historySubmission.js';
 import {
   EvaluatedAggregateCommandSchema,
   type IEvaluatedAggregateCommand,
@@ -140,6 +141,30 @@ export function recordOriginalCommandOutcomeTx(
       .set({ finalizedThroughIndex: command.aggregateIndex })
       .where(eq(aggregateChainDbConfig.schema.commandProgress.singleton, 1))
       .run();
+    // The root log can compact before private delivery. Freeze the complete row
+    // in this transaction, including an original failure with no operations.
+    if (
+      command.kind === 'actor' &&
+      (command.origin === 'session' || command.origin === 'direct')
+    ) {
+      tx.insert(aggregateChainDbConfig.schema.actorCommandOutbox)
+        .values(
+          Schema.encodeSync(
+            aggregateChainDbConfig.tables.actorCommandOutbox.codec,
+          )({
+            sourceIndex: command.aggregateIndex,
+            identity: Schema.decodeUnknownSync(Schema.JsonObject)(
+              command.claims.identity,
+            ),
+            command: {
+              ...historySubmission(command),
+              aggregateIndex: command.aggregateIndex,
+              aggregateVersion: command.aggregateVersion,
+            },
+          }),
+        )
+        .run();
+    }
     for (const operation of command.operations) {
       if (operation.operationName === 'command') {
         tx.insert(commandOperationOutbox)

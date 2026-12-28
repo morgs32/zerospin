@@ -2,25 +2,40 @@ import {
   makeZerospinError,
   mapParseError,
   type IZerospinErrorJson,
-  type PublicFailureSchema,
 } from '@zerospin/error';
 import {
   makeAbbreviationIdSchema,
   makeIdFromAbbreviation,
   makeShapeCodecs,
 } from '@zerospin/shapes';
-import { and, eq, gt, isNotNull, isNull, not, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  not,
+  or,
+  sql,
+} from 'drizzle-orm';
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { mapValues } from 'es-toolkit';
 
+import type { ICommandHistoryEntry } from '../commandHistory/types.ts';
 import { compileSqliteTableDefinition } from '../drizzle/definition/compileSqliteTableDefinition.ts';
 import type { IEncodedResourceShape } from '../models/types.ts';
+import {
+  readAdmissionRejection,
+  retainAdmissionRejectionTx,
+} from '../Node/admissionRejection.ts';
 import { assertSameNodeCommand } from '../Node/assertSameNodeCommand.ts';
 import { bindNodeCommandIdTx } from '../Node/bindNodeCommandIdTx.ts';
 import { encodeNodeFailure } from '../Node/encodeNodeFailure.ts';
 import { hasNodeCommandFinal } from '../Node/hasNodeCommandFinal.ts';
+import { historySubmission } from '../Node/historySubmission.ts';
 import type { INodeOptimisticView } from '../Node/makeNodeOptimisticView.ts';
 import { makeNodePublisher } from '../Node/makeNodePublisher.ts';
 import { makeNodeResourceTables } from '../Node/makeNodeResourceTables.ts';
@@ -120,12 +135,7 @@ export class ServiceNode {
   private suspended = false;
   private synchronization = 'offline';
   private connectionFailure: IZerospinErrorJson | null = null;
-  private admissionRejection: {
-    sessionId: string;
-    sessionIndex: number;
-    commandName: string;
-    failure: typeof PublicFailureSchema.Type;
-  } | null = null;
+  private admissionRejection: INodeStatus['admissionRejection'] = null;
 
   private get nodeTables(): IServiceNodeTables {
     return this.connected ? serviceNodeTables : publishedServiceNodeTables;
@@ -211,7 +221,7 @@ export class ServiceNode {
           },
           initializeProducer: () => this.insertProducer(retainedSessionKey),
         });
-        await this.gate.transaction(async () => {
+        this.admissionRejection = await this.gate.transaction(async () => {
           const metadata = await readServiceNodeMetadata(
             this.db,
             this.nodeTables,
@@ -220,7 +230,13 @@ export class ServiceNode {
             throw makeZerospinError('node-storage-incomplete');
           }
           await this.openConnectedReadTables(metadata, readBaseline);
+          return readAdmissionRejection(
+            this.db,
+            this.nodeTables.commands,
+            metadata.admittedThroughPushIndex,
+          );
         });
+        if (this.admissionRejection) this.connectionState('blocked');
         return opened;
       })
       .catch(failure => {
@@ -232,9 +248,8 @@ export class ServiceNode {
     this.persistenceFailure = null;
     this.publisher.reset();
     this.checkpointConflict = null;
-    this.synchronization = 'offline';
+    this.synchronization = this.admissionRejection ? 'blocked' : 'offline';
     this.connectionFailure = null;
-    this.admissionRejection = null;
   }
 
   async initialize(create = true): Promise<boolean> {
@@ -582,7 +597,19 @@ export class ServiceNode {
     if (this.publisher.covers(progress)) {
       return this.publisher.capture(progress, () => view.snapshot());
     }
-    const unresolved = await this.db
+    const unresolved = await this.readUnresolvedOriginals();
+    const commands = unresolved.map(row =>
+      readServiceNodeCommand(row, metadata.nodeId, this.definition),
+    );
+    const resources = await this.readAuthoritativeResources();
+    return this.publisher.capture(progress, () => {
+      view.rebuild(resources, commands);
+      return view.snapshot();
+    });
+  }
+
+  private readUnresolvedOriginals() {
+    return this.db
       .select()
       .from(this.nodeTables.commands)
       .where(
@@ -603,13 +630,52 @@ export class ServiceNode {
         ),
       )
       .orderBy(this.nodeTables.commands.nodeIndex);
-    const commands = unresolved.map(row =>
-      readServiceNodeCommand(row, metadata.nodeId, this.definition),
-    );
-    const resources = await this.readAuthoritativeResources();
-    return this.publisher.capture(progress, () => {
-      view.rebuild(resources, commands);
-      return view.snapshot();
+  }
+
+  readHistorySubmissions(page?: {
+    ids: readonly string[];
+    after?: number;
+  }): Promise<readonly ICommandHistoryEntry[]> {
+    return this.gate.run(async () => {
+      if (this.suspended || this.authenticationRejected) return [];
+      const { nodeId } = await readServiceNodeMetadata(
+        this.db,
+        this.nodeTables,
+      );
+      // A selected final can precede publication to the private Chain. Keep
+      // those originals pending and recover staging for rows on this page.
+      const journal = this.nodeTables.commands;
+      const rows = page
+        ? await this.db
+            .select()
+            .from(journal)
+            .where(
+              and(
+                isNotNull(journal.pushIndex),
+                or(
+                  inArray(sql<string>`${journal.id}`, [...page.ids]),
+                  page.after === undefined
+                    ? undefined
+                    : inArray(
+                        journal.id,
+                        this.db
+                          .select({ id: journal.id })
+                          .from(journal)
+                          .where(gt(journal.serviceIndex, page.after)),
+                      ),
+                ),
+              ),
+            )
+            .orderBy(journal.nodeIndex)
+        : await this.readUnresolvedOriginals();
+      return rows.reverse().map(row => {
+        const original = readServiceNodeCommand(row, nodeId, this.definition);
+        return {
+          ...historySubmission(original, row.failure),
+          serviceVersion: this.definition.identity.serviceVersion,
+          serviceIndex: null,
+        };
+      });
     });
   }
 
@@ -775,6 +841,7 @@ export class ServiceNode {
         if (!isCurrent()) return;
         if (
           row === undefined ||
+          row.failure !== null ||
           input.pushIndex > metadata.admittedThroughPushIndex + 1 ||
           (input.admission._tag === 'Admitted' &&
             row.id !== null &&
@@ -1113,19 +1180,30 @@ export class ServiceNode {
         });
         assertCurrent();
       });
+      this.admissionRejection = null;
       this.clearConnectedRecoveryState();
     });
   }
 
-  admissionRejected(rejection: {
-    sessionId: string;
-    sessionIndex: number;
-    commandName: string;
-    failure: typeof PublicFailureSchema.Type;
-  }): void {
-    this.gate.assertOpen();
-    this.admissionRejection = rejection;
-    this.connectionState('blocked', makeZerospinError(rejection.failure));
+  async admissionRejected(
+    rejection: NonNullable<INodeStatus['admissionRejection']>,
+  ): Promise<void> {
+    await this.gate.run(async () => {
+      await this.gate.transaction(async () => {
+        const { admittedThroughPushIndex } = await readServiceNodeMetadata(
+          this.db,
+          this.nodeTables,
+        );
+        await retainAdmissionRejectionTx({
+          db: this.db,
+          commands: this.nodeTables.commands,
+          admittedThroughPushIndex,
+          rejection,
+        });
+      });
+      this.admissionRejection = rejection;
+      this.connectionState('blocked');
+    });
   }
 
   /** Explicit transport retry cannot clear storage, projection, identity or admission failures. */
@@ -1163,9 +1241,6 @@ export class ServiceNode {
 
   connectionState(state: string, failure?: unknown): void {
     if (this.gate.closed) return;
-    if (state === 'online' && this.checkpointConflict === null) {
-      this.admissionRejection = null;
-    }
     if (state === 'authenticating') {
       this.authenticationState = 'authenticating';
     } else if (
@@ -1174,21 +1249,25 @@ export class ServiceNode {
     ) {
       this.authenticationState = 'unavailable';
     }
-    this.synchronization = this.checkpointConflict === null ? state : 'blocked';
+    this.synchronization =
+      this.checkpointConflict === null && !this.admissionRejection
+        ? state
+        : 'blocked';
+    const cause =
+      this.checkpointConflict ??
+      (this.admissionRejection
+        ? makeZerospinError(this.admissionRejection.failure)
+        : failure);
     this.connectionFailure =
-      this.checkpointConflict !== null
-        ? encodeNodeFailure(
-            'node-synchronization-failed',
-            this.checkpointConflict,
-          )
-        : failure === undefined
-          ? null
-          : encodeNodeFailure('node-synchronization-failed', failure);
+      cause === undefined
+        ? null
+        : encodeNodeFailure('node-synchronization-failed', cause);
     // A status change during capture must queue behind registration of the new lease.
     void this.gate.run(async () => this.publisher.publish());
   }
 
   status(): INodeStatus {
+    const denied = this.suspended || this.authenticationRejected;
     return {
       localAvailability:
         this.persistenceFailure === null && this.publisher.failure === null
@@ -1201,15 +1280,16 @@ export class ServiceNode {
           : this.authenticationState,
       synchronization: this.synchronization,
       blockedWork:
-        this.authenticationRejected ||
-        this.suspended ||
+        denied ||
         this.persistenceFailure !== null ||
         this.publisher.failure !== null ||
         this.synchronization === 'blocked',
-      admissionRejection: this.admissionRejection,
+      admissionRejection: denied ? null : this.admissionRejection,
       failure:
         this.persistenceFailure === null && this.publisher.failure === null
-          ? this.connectionFailure
+          ? denied && this.admissionRejection
+            ? null
+            : this.connectionFailure
           : encodeNodeFailure(
               'node-persistence-failed',
               this.persistenceFailure ?? this.publisher.failure,
@@ -1251,7 +1331,6 @@ export class ServiceNode {
   async clearAuthentication(): Promise<void> {
     await this.gate.run(async () => {
       this.suspended = true;
-      this.admissionRejection = null;
       this.publisher.publish();
     });
   }

@@ -29,6 +29,11 @@ export function makeSessionDiscovery(
     scope: string,
     key: string,
   ) => Promise<number>,
+  assertProducer: (
+    tx: IDBTransaction,
+    key: string,
+    checked: number,
+  ) => Promise<void>,
 ) {
   async function readEntry(tx: IDBTransaction, key: string, creating = false) {
     const raw = await readDiscoveryValue(tx.objectStore(entries), key);
@@ -62,6 +67,33 @@ export function makeSessionDiscovery(
   }
 
   return {
+    // Keep one bounded page with the selected storage generation. User changes
+    // clear references and retirement removes the page in the same transaction.
+    history(
+      key: string,
+      revision: number,
+      storageGeneration: number,
+      page?: unknown,
+      checked?: number,
+    ) {
+      return discoveryTransaction(
+        ['user', 'references', entries],
+        page === undefined ? 'readonly' : 'readwrite',
+        async tx => {
+          assertSelectedRevision(await readUserSelection(tx), revision);
+          const entry = await readEntry(tx, key);
+          if (checked !== undefined) await assertProducer(tx, key, checked);
+          if (!entry || (entry.storageGeneration ?? 0) !== storageGeneration) {
+            throw makeZerospinError('node-authentication-cancelled');
+          }
+          const store = tx.objectStore('references');
+          const cacheKey = 'command-history:' + key;
+          if (page === undefined) return readDiscoveryValue(store, cacheKey);
+          store.put(page, cacheKey);
+          return undefined;
+        },
+      );
+    },
     find(reference: string, revision: number) {
       return discoveryTransaction(
         ['user', 'references', entries],

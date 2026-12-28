@@ -5,7 +5,7 @@ import type { IActorDelta, ISessionId } from '../aggregateSession/types.ts';
 import type { IServiceNodeSnapshot } from '../ServiceNode/ServiceNode.ts';
 import type { IServiceNodeCommand } from '../ServiceNode/types.ts';
 
-export type INodeStatus = Required<
+export type INodeStatus = { readonly admissionBlocked?: boolean } & Required<
   Pick<
     INodeState,
     | 'localAvailability'

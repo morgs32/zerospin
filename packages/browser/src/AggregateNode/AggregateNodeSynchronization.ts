@@ -2,6 +2,7 @@ import type { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
 import { AggregateSocketServerMessageSchema } from '@zerospin/core/aggregateSession/AggregateSocketProtocolSchema';
+import { isActorSocketAccessReason } from '@zerospin/core/Node/ActorSocketReadinessSchema';
 import {
   isZerospinError,
   makeZerospinError,
@@ -20,6 +21,7 @@ import * as Tracer from 'effect/Tracer';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
+import { isAdmissionUncertain } from '../Node/isAdmissionUncertain.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
 import { isNodeAdmissionBackpressure } from '../Node/isNodeAdmissionBackpressure.ts';
 import { isNodeAdmissionRejected } from '../Node/isNodeAdmissionRejected.ts';
@@ -611,7 +613,8 @@ export class AggregateNodeSynchronization {
             }
             if (
               isZerospinError(error) &&
-              (error.code === 'session-access-unavailable' ||
+              (error.code === 'node-admission-uncertain' ||
+                error.code === 'session-access-unavailable' ||
                 error.code === 'session-access-expired')
             ) {
               // An expired live socket gets one fresh ticket attempt. If that
@@ -762,7 +765,19 @@ export class AggregateNodeSynchronization {
                     code: 'node-admission-reply-mismatch',
                   });
                 }
-                if (isNodeAdmissionBackpressure(receipt.failure)) {
+                if (
+                  !receipt.failure.scope &&
+                  isActorSocketAccessReason(receipt.failure.code)
+                ) {
+                  if (
+                    receipt.failure.code === 'session-access-expired' &&
+                    this.renewal
+                  ) {
+                    this.renewal.required = true;
+                  }
+                  throw makeZerospinError(receipt.failure.code);
+                }
+                if (isAdmissionUncertain(receipt.failure)) {
                   throw makeZerospinError({ code: 'node-admission-uncertain' });
                 }
                 if (receipt.failure.code === 'node-producer-not-registered') {
@@ -772,13 +787,18 @@ export class AggregateNodeSynchronization {
                   await attempt.wait(
                     this.verifyRegistration(before.metadata.nodeId, verified),
                   );
+                  throw makeZerospinError('node-admission-uncertain');
                 }
-                this.node.admissionRejected({
-                  sessionId: pending.command.sessionId,
-                  sessionIndex: pending.command.sessionIndex,
-                  commandName: pending.command.commandName,
-                  failure: receipt.failure,
-                });
+                // Keep the request in flight until the refusal is durable on the originating Node.
+                await attempt.wait(
+                  this.node.admissionRejected({
+                    sessionId: pending.command.sessionId,
+                    sessionIndex: pending.command.sessionIndex,
+                    commandName: pending.command.commandName,
+                    failure: receipt.failure,
+                  }),
+                );
+                if (!attempt.active() || this.pending !== pending) return;
                 this.pending = null;
                 pending.reject(receipt.failure);
                 throw makeZerospinError({ code: 'node-admission-rejected' });
@@ -1064,6 +1084,8 @@ export class AggregateNodeSynchronization {
                           actorVersion,
                           claims,
                           sessionName,
+                          sessionId: command.sessionId,
+                          sessionIndex: command.sessionIndex,
                         },
                       }),
                     );

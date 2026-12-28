@@ -95,6 +95,28 @@ export function getDevelopmentAgentWorkerName(systemWorkerName: string) {
 }
 
 /** Framework-owned backend configuration used by the CLI. */
+export const systemWorkerBindings = [
+  { name: 'SYSTEM_REPO', class_name: 'SystemRepo' },
+  { name: 'AGGREGATE_CHAIN', class_name: 'AggregateChain' },
+  { name: 'SERVICE_CHAIN', class_name: 'ServiceChain' },
+  {
+    name: 'AGGREGATE_ACTOR_COMMAND_CHAIN',
+    class_name: 'AggregateActorCommandChain',
+  },
+  {
+    name: 'AGGREGATE_ACTOR_COMMAND_ARCHIVE',
+    class_name: 'AggregateActorCommandArchive',
+  },
+  {
+    name: 'SERVICE_ACTOR_COMMAND_CHAIN',
+    class_name: 'ServiceActorCommandChain',
+  },
+  {
+    name: 'SERVICE_ACTOR_COMMAND_ARCHIVE',
+    class_name: 'ServiceActorCommandArchive',
+  },
+];
+
 export function makeWranglerConfig(
   props: {
     config: ISystemConfig;
@@ -117,7 +139,7 @@ export function makeWranglerConfig(
     });
   }
   const frameworkBindings = [
-    { name: 'SYSTEM_REPO', class_name: 'SystemRepo' },
+    ...systemWorkerBindings,
     ...developmentAgentBindings,
     { name: 'AGGREGATE_VERSION_REPO', class_name: 'AggregateVersionRepo' },
     { name: 'AGGREGATE_VERSION_CHAIN', class_name: 'AggregateVersionChain' },
@@ -144,26 +166,17 @@ export function makeWranglerConfig(
       name: 'SERVICE_ACTOR_VERSION_REPO',
       class_name: 'ServiceActorVersionRepo',
     },
-    { name: 'AGGREGATE_CHAIN', class_name: 'AggregateChain' },
     {
       name: 'AGGREGATE_ACTOR_VERSION_CHAIN',
       class_name: 'AggregateActorVersionChain',
     },
-    { name: 'SERVICE_CHAIN', class_name: 'ServiceChain' },
     {
       name: 'SERVICE_ACTOR_VERSION_CHAIN',
       class_name: 'ServiceActorVersionChain',
     },
   ];
   const portable = environment === 'production';
-  const stableBindings = new Set([
-    'SYSTEM_REPO',
-    'AGGREGATE_CHAIN',
-    'SERVICE_CHAIN',
-  ]);
-  const bindings = portable
-    ? frameworkBindings.filter(binding => stableBindings.has(binding.name))
-    : frameworkBindings;
+  const bindings = portable ? systemWorkerBindings : frameworkBindings;
   const reservedBindings = new Set([
     ...frameworkBindings.map(binding => binding.name),
     'ZEROSPIN_ENVIRONMENT',

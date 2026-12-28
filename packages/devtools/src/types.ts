@@ -4,6 +4,7 @@ import type {
   IAggregateSessionSqliteDb,
   ISessionId,
 } from '@zerospin/core/aggregateSession/types';
+import type { ICommandHistorySession } from '@zerospin/core/commandHistory/types';
 import type {
   IServiceSession,
   IServiceSessionDefinition,
@@ -46,7 +47,7 @@ export type IDevtoolsStore = {
   };
 };
 
-export interface IDevtoolsAggregateSessionEntry {
+export interface IDevtoolsAggregateSessionEntry extends ICommandHistorySession {
   readonly sessionId: ISessionId;
   readonly sessionDefinition: IAggregateSessionDefinition;
   readonly subscribe: (listener: () => void) => () => void;
@@ -89,7 +90,7 @@ export interface IDevtoolsAggregateSessionEntry {
  * Every callback closes over the original typed service session, so the
  * heterogeneous registry never widens its invariant Zustand StoreApi.
  */
-export interface IDevtoolsServiceSessionEntry {
+export interface IDevtoolsServiceSessionEntry extends ICommandHistorySession {
   readonly sessionId: ISessionId;
   readonly serviceName: string;
   readonly actorName: string;

@@ -237,7 +237,13 @@ const noServices = Context.makeUnsafe<unknown>(new Map());
 const queries = makeQueryDbVersion({ models: aggregateRelease.models });
 const gameRows = { ...owner, query: queries.findMany(game) };
 const gameDatabase = openTestDb(aggregateRelease.models);
-const actor = { ...human, nodeId: 'node_one', pushIndex: 1 };
+const actor = {
+  ...human,
+  nodeId: 'node_one',
+  sessionId: session.sessionId,
+  sessionIndex: 1,
+  pushIndex: 1,
+};
 const create = {
   commandName: 'createGame',
   contractVersion: 1,
@@ -397,6 +403,7 @@ describe('Tic-Tac-Toe board and computer move', () => {
           ...actor,
           id: 'cmd_x',
           commandName: 'playX',
+          sessionIndex: 2,
           pushIndex: 2,
           payload: openingMove,
         });
@@ -691,7 +698,13 @@ describe('Game ownership', () => {
       const games = harness.systemApi.executeAggregateQuery(gameRows);
       const before = yield* games;
       const refused = yield* harness
-        .push({ ...actor, ...create, id: 'cmd_again', pushIndex: 2 })
+        .push({
+          ...actor,
+          ...create,
+          id: 'cmd_again',
+          sessionIndex: 2,
+          pushIndex: 2,
+        })
         .pipe(Effect.exit);
       expect(Exit.findErrorOption(refused)).toMatchObject({
         value: { code: 'invalid-move' },
@@ -724,6 +737,7 @@ describe('Game ownership', () => {
         const move = {
           ...actor,
           commandName: 'playX',
+          sessionIndex: 2,
           pushIndex: 2,
           payload: openingMove,
         };

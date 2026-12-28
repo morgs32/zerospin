@@ -1020,6 +1020,8 @@ export function flatCommandVariantExamples(
   if (command.kind === 'actor' && command.origin === 'session') {
     assert<Equals<typeof command.nodeId, string>>();
     assert<Equals<typeof command.sessionName, string>>();
+    assert<Equals<typeof command.sessionId, `sesn_${string}`>>();
+    assert<Equals<typeof command.sessionIndex, number>>();
     assert<Equals<typeof command.pushIndex, number>>();
   }
   if (serviceCommand.kind === 'actor' && serviceCommand.origin === 'system') {
@@ -1058,12 +1060,12 @@ export function stagingIdentityExamples(
 ) {
   if (aggregate._tag === 'Success') {
     assert<Equals<typeof aggregate.success.sessionIndex, number>>();
-    // @ts-expect-error Canonical identity is allocated by AggregateNode after staging.
+    // @ts-expect-error AggregateChain assigns the canonical ID on first admission.
     void aggregate.success.id;
   }
   if (service._tag === 'Success') {
     assert<Equals<typeof service.success.sessionIndex, number>>();
-    // @ts-expect-error Canonical identity is allocated by ServiceNode after staging.
+    // @ts-expect-error ServiceChain assigns the canonical ID on first admission.
     void service.success.id;
   }
 }

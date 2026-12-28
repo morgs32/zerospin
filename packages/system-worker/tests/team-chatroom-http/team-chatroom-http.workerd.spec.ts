@@ -927,6 +927,8 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
       claims,
       sessionName,
       nodeId,
+      sessionId: 'sesn_writer',
+      sessionIndex: 1,
       pushIndex: 1,
       kind: 'actor',
       commandName: 'sendMessage',

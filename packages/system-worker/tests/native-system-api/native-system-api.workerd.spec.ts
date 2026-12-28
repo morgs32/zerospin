@@ -729,6 +729,8 @@ describeSystem?.('Organization access to Mailbox', () => {
         },
         sessionName: 'reader',
         nodeId: firstNode,
+        sessionId: 'sesn_writer' as const,
+        sessionIndex: 1,
         pushIndex: 1,
         payload: JSON.stringify({ value: 'original' }),
       };
@@ -784,7 +786,7 @@ describeSystem?.('Organization access to Mailbox', () => {
       expect(
         (
           await mailbox.admitFromAggregateNode({
-            commands: [{ ...command, pushIndex: 2 }],
+            commands: [{ ...command, sessionIndex: 2, pushIndex: 2 }],
           })
         ).result,
       ).toMatchObject(unavailable);
@@ -3384,6 +3386,8 @@ aggregateTest.each([
       claims: viewerClaims,
       nodeId,
       sessionName: 'reader',
+      sessionId: 'sesn_writer',
+      sessionIndex: 1,
       pushIndex: 1,
       commandName: 'changeAggregateReservation',
       contractVersion: 1,

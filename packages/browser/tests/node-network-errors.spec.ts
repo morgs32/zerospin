@@ -531,6 +531,84 @@ describe('Node network errors', () => {
     },
   );
 
+  it.each([aggregateSocket, serviceSocket])(
+    'waits for durable $family refusal before closing the socket and skips storage recovery',
+    async socket => {
+      const { driver, TestSocket, sent, admissionRejected, recover } =
+        socketFixture(socket);
+      const held = Promise.withResolvers<void>();
+      admissionRejected.mockReturnValue(held.promise);
+      try {
+        await driver.resume();
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        const connection = TestSocket.current;
+        const failure = {
+          _tag: 'ZerospinError',
+          code: 'command-admission-grant-invalid',
+          message: 'Grant invalid',
+          status: null,
+          extra: null,
+        };
+        connection.dispatchEvent(
+          frame({
+            type: socket.family + 'CommandAdmissionFailed',
+            pushIndex: 2,
+            failure,
+          }),
+        );
+        await vi.waitFor(() =>
+          expect(admissionRejected).toHaveBeenCalledWith({
+            sessionId: command.sessionId,
+            sessionIndex: command.sessionIndex,
+            commandName: command.commandName,
+            failure,
+          }),
+        );
+        expect(connection.readyState).toBe(TestSocket.OPEN);
+        held.resolve();
+        await vi.waitFor(() => expect(connection.readyState).toBe(3));
+        expect(recover).not.toHaveBeenCalled();
+      } finally {
+        held.resolve();
+        await driver.stop();
+      }
+    },
+  );
+
+  it.each(
+    [aggregateSocket, serviceSocket].flatMap(socket =>
+      ['rpc-envelope-invalid', 'command-admission-release-unavailable'].map(
+        code => ({ socket, family: socket.family, code }),
+      ),
+    ),
+  )('keeps $family admission uncertain on $code', async ({ socket, code }) => {
+    const { driver, TestSocket, sent, admissionRejected, recover } =
+      socketFixture(socket);
+    try {
+      await driver.resume();
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      const connection = TestSocket.current;
+      connection.dispatchEvent(
+        frame({
+          type: socket.family + 'CommandAdmissionFailed',
+          pushIndex: 2,
+          failure: {
+            _tag: 'ZerospinError',
+            code,
+            message: 'Invalid reply',
+            status: null,
+            extra: null,
+          },
+        }),
+      );
+      await vi.waitFor(() => expect(connection.readyState).toBe(3));
+      expect(admissionRejected).not.toHaveBeenCalled();
+      expect(recover).not.toHaveBeenCalled();
+    } finally {
+      await driver.stop();
+    }
+  });
+
   // 1. Reuse the refreshed socket. 2. Receive a batch before admission. 3. Force repair after a duplicate.
   it.each([aggregateSocket, serviceSocket])(
     'orders $family pushes across a batch, duplicate admission and checkpoint conflict',
@@ -561,7 +639,15 @@ describe('Node network errors', () => {
         expect(setup.resume).toHaveBeenCalledTimes(1);
         await vi.waitFor(() =>
           expect(sent).toMatchObject([
-            { type: pushType, command: { nodeId: 'node_one', pushIndex: 2 } },
+            {
+              type: pushType,
+              command: {
+                nodeId: 'node_one',
+                pushIndex: 2,
+                sessionId: command.sessionId,
+                sessionIndex: command.sessionIndex,
+              },
+            },
           ]),
         );
         // 2 — The selected command arrives before the matching admission reply.
@@ -1729,7 +1815,10 @@ describe('Node network errors', () => {
             'node-backend-timeout': error => {
               expectTypeOf(error.extra.timeoutMs).toEqualTypeOf<number>();
               expectTypeOf(error.extra.operation).toEqualTypeOf<
-                'getSnapshot' | 'createWebSocketTicket' | 'registerNode'
+                | 'getSnapshot'
+                | 'createWebSocketTicket'
+                | 'registerNode'
+                | 'getCommandHistory'
               >();
               return error.extra.timeoutMs;
             },

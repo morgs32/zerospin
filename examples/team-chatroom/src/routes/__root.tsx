@@ -4,6 +4,7 @@ import {
   Outlet,
   Scripts,
 } from '@tanstack/react-router';
+import { ZerospinDevtoolsLoader } from '@zerospin/react/ZerospinDevtoolsLoader';
 
 export const Route = createRootRoute({
   head: () => ({
@@ -20,6 +21,7 @@ export const Route = createRootRoute({
       </head>
       <body>
         <Outlet />
+        <ZerospinDevtoolsLoader />
         <Scripts />
       </body>
     </html>

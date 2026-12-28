@@ -257,6 +257,8 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
     commandName: 'receiveCommand',
     contractVersion: 1,
     payload: '{}',
+    sessionId: 'sesn_ordering' as const,
+    sessionIndex: 7,
     pushIndex: 1,
   };
   const fromNode = (
@@ -297,6 +299,10 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   for (const id of ids) expect(id).toMatch(commandId);
   expect(ids).toEqual([...new Set(ids)].sort());
   expect(first.success.id).toBe(ids[0]);
+  expect(rows[1]).toMatchObject({
+    sessionId: 'sesn_ordering',
+    sessionIndex: 7,
+  });
   expect(fromNode.success).toEqual([{ _tag: 'Admitted', id: ids[1] }]);
   expect(rows[4]).toMatchObject({
     externalOrigin: { parentCommandId: ids[3], operationIndex: 0 },

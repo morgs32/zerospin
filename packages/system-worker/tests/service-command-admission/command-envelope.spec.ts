@@ -27,6 +27,8 @@ const actor = {
   origin: 'session',
   nodeId: 'node_shape',
   sessionName: 'operator',
+  sessionId: 'sesn_shape',
+  sessionIndex: 1,
   pushIndex: 1,
 };
 const agent = {
@@ -117,6 +119,16 @@ describe.each([
     ['partial position', { ...principal, nodeId: 'node_partial' }],
     ['empty Node', { ...actor, nodeId: '' }],
     ['empty session', { ...actor, sessionName: '' }],
+    ['missing session ID', { ...actor, sessionId: undefined }],
+    ['missing session index', { ...actor, sessionIndex: undefined }],
+    [
+      'direct session ID',
+      { ...principal, origin: 'direct', sessionId: 'sesn_other' },
+    ],
+    [
+      'direct session index',
+      { ...principal, origin: 'direct', sessionIndex: 1 },
+    ],
     ['empty Actor', { ...actor, actorName: '' }],
     ['zero push', { ...actor, pushIndex: 0 }],
     ['fractional push', { ...actor, pushIndex: 1.5 }],

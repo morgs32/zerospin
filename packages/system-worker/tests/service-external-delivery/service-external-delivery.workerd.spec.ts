@@ -1424,6 +1424,8 @@ it('admits a successful ordinary continuation for a recorded provider failure', 
     claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
     nodeId: 'node_authored_failure',
     sessionName: 'operator',
+    sessionId: 'sesn_authored_failure',
+    sessionIndex: 1,
     pushIndex: 1,
   });
   await provider.refuseReservationWork(reservationId);

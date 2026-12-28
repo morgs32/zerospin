@@ -47,6 +47,7 @@ export interface IHarnessAggregateSession<
       actorName: string;
       actorVersion: number;
       sessionName: string;
+      sessionId: `sesn_${string}`;
       nodeId: string;
       claims: Readonly<Record<string, unknown>>;
     };
@@ -250,14 +251,15 @@ export const openHarnessAggregateSession = Effect.fn(
       ),
     });
   }
-  const nextNodeId = yield* MonotonicFactory;
+  const nextId = yield* MonotonicFactory;
   const actorCommandFields = {
     ...owner,
     actorName,
     actorVersion,
     sessionName,
     claims: encodedClaims,
-    nodeId: `${coreAbbreviations.node}_${yield* nextNodeId()}`,
+    nodeId: `${coreAbbreviations.node}_${yield* nextId()}`,
+    sessionId: `${coreAbbreviations.session}_${yield* nextId()}` as const,
   };
   return {
     [admitted]: {
@@ -299,6 +301,8 @@ export function executeAggregateSessionCommand<
     if (!(yield* binding.access)) {
       return yield* makeZerospinError('session-access-revoked');
     }
+    // Each harness Session owns a single Node and submits synchronously.
+    const sessionIndex = ++binding.pushIndex;
     const execution = yield* binding.executor.execute({
       ...binding.actorCommandFields,
       id: binding.executor.assignCommandId(binding.actorCommandFields),
@@ -306,7 +310,8 @@ export function executeAggregateSessionCommand<
       origin: 'session',
       commandName: contractName,
       contractVersion: contract.version,
-      pushIndex: ++binding.pushIndex,
+      sessionIndex,
+      pushIndex: sessionIndex,
       payload: decoded,
     });
     return execution.outcome;

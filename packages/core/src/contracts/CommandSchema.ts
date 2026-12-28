@@ -65,6 +65,8 @@ export const ActorCommandSchema = Schema.Struct({
   claims: encodedFacts,
   nodeId: Schema.NonEmptyString,
   sessionName: Schema.NonEmptyString,
+  sessionId: makeAbbreviationIdSchema('sesn'),
+  sessionIndex: positiveIndexSchema,
   pushIndex: positiveIndexSchema,
 });
 export const ActorFactsSchema = Schema.Struct({
@@ -278,14 +280,14 @@ export const RetainedServiceCommandSchema = Schema.Union([
   }),
 ]);
 /** Session drafts precede Node allocation and are not submitted Actor commands. */
-export const EncodedAggregateSessionSubmissionSchema = Schema.Struct({
-  ...Struct.omit(EncodedActorAggregateCommandSchema.fields, [
+export const EncodedAggregateSessionSubmissionSchema = Schema.Struct(
+  Struct.omit(EncodedActorAggregateCommandSchema.fields, [
     'id',
     'nodeId',
     'pushIndex',
+    'sessionIndex',
   ]),
-  sessionId: makeAbbreviationIdSchema('sesn'),
-}) satisfies Schema.Codec<
+) satisfies Schema.Codec<
   IEncodedCommand<IAggregateSessionSubmissionInput>,
   any
 >;
@@ -297,6 +299,8 @@ export const ServiceSessionSubmissionSchema = Schema.Struct(
     'id',
     'nodeId',
     'pushIndex',
+    'sessionId',
+    'sessionIndex',
     'serviceVersion',
   ]),
 );

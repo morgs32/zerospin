@@ -5,6 +5,7 @@ import { makeRpcApi } from '../makeRpcApi/makeRpcApi.js';
 
 import { createWebSocketTicket } from './createWebSocketTicket/createWebSocketTicket.js';
 import { getBrowserCommands } from './getBrowserCommands/getBrowserCommands.js';
+import { getCommandHistory } from './getCommandHistory/getCommandHistory.js';
 import { getSnapshot } from './getSnapshot/getSnapshot.js';
 import { Initialized } from './Initialized.js';
 import { registerNode } from './registerNode/registerNode.js';
@@ -13,6 +14,7 @@ import { registerNode } from './registerNode/registerNode.js';
 export class ServiceSessionApi extends makeRpcApi('ServiceSessionApi', {
   getSnapshot,
   getBrowserCommands,
+  getCommandHistory,
   createWebSocketTicket,
   registerNode,
 }) {

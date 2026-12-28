@@ -126,6 +126,8 @@ describe('Service original execution', () => {
                   origin: 'session',
                   nodeId: 'node_one',
                   sessionName: 'web',
+                  sessionId: 'sesn_one',
+                  sessionIndex: 1,
                   pushIndex: 1,
                 }),
               ),

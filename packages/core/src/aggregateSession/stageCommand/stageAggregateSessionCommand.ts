@@ -60,7 +60,7 @@ export function stageAggregateSessionCommand(props: {
     program: Effect.sync(() => session.store.getState()),
     reportFailure: session.reportFailure,
   });
-  if (state.initialized === null) {
+  if (state.initialized === null || state.nodeState?.blockedWork) {
     return runSessionPreflight({
       reportFailure: session.reportFailure,
       program: Effect.sync(() => {

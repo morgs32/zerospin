@@ -7,6 +7,7 @@ import type { StoreApi } from 'zustand';
 
 import type { INodeState } from '../aggregateSession/NodeState.ts';
 import type { ISessionId } from '../aggregateSession/types.ts';
+import type { ICommandHistorySession } from '../commandHistory/types.ts';
 import type { IBrowserCommand } from '../contracts/BrowserCommandSchema.ts';
 import type { IFailure } from '../contracts/failureCodec.ts';
 import type {
@@ -156,7 +157,8 @@ export type IServiceSession<
   DEFINITION extends IServiceSessionDefinition = IServiceSessionDefinition,
   MODELS extends IAnyModels = DEFINITION['models'],
   SERVICES = never,
-> = ISessionExecution<SERVICES | CuidFactory | ServiceSessionCommandExecution> &
+> = ICommandHistorySession &
+  ISessionExecution<SERVICES | CuidFactory | ServiceSessionCommandExecution> &
   Readonly<{
     reportFailure: ISessionFailureReporter;
     bindCommandExecution(

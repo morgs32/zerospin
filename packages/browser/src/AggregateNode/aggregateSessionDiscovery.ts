@@ -22,6 +22,7 @@ const retirement = makeNodeRetirement({
 const discovery = makeSessionDiscovery(
   'aggregates',
   retirement.replaceProducer,
+  retirement.assertProducer,
 );
 
 export interface IAggregateStorageScope {
@@ -98,6 +99,7 @@ function applicationCleanup(
 
 export const aggregateSessionDiscovery = {
   check: discovery.check,
+  history: discovery.history,
   resolveDatabase: discovery.resolveDatabase,
   publish: retirement.publish,
   generation(reference: string, userId: string) {

@@ -52,6 +52,7 @@ export function shouldResetConnectedNode(props: {
     'node-subscription-closed',
     'node-projection-initialization-failed',
     'node-admission-uncertain',
+    'node-admission-rejected',
     'node-admission-backlog-full',
     'node-push-blocked',
     'node-synchronization-blocked',

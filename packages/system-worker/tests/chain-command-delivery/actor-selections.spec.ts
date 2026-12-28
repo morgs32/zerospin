@@ -335,6 +335,8 @@ describe('Actor selections during command execution', () => {
             payload: {},
             sessionName: 'member',
             nodeId: 'node_one',
+            sessionId: 'sesn_one',
+            sessionIndex: 1,
             pushIndex: 1,
           }),
         );
@@ -688,6 +690,8 @@ describe('Actor selections during command execution', () => {
             origin: 'session',
             nodeId: 'node_alice',
             sessionName: 'web',
+            sessionId: 'sesn_alice',
+            sessionIndex: 1,
             pushIndex: 1,
             id: 'cmd_selected',
             aggregateIndex: 1,

@@ -684,11 +684,17 @@ describe('Browser subscription delivery fences', () => {
         expect(origin.states).toEqual([currentState]);
         expect(observer.delivered[0]?.state).toEqual({
           ...blocked,
+          admissionBlocked: true,
           admissionRejection: null,
           failure: null,
         });
         expect(observer.states).toEqual([
-          { ...currentState, admissionRejection: null, failure: null },
+          {
+            ...currentState,
+            admissionBlocked: true,
+            admissionRejection: null,
+            failure: null,
+          },
         ]);
       }),
   );

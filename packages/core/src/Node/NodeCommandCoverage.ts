@@ -1,5 +1,4 @@
 import { makeZerospinError } from '@zerospin/error';
-import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { ActorCommandSchema } from '../contracts/CommandSchema.ts';
@@ -14,8 +13,8 @@ import type {
 } from './types.ts';
 
 export const NodeRetentionSchema = Schema.Struct({
-  sessionId: makeAbbreviationIdSchema('sesn'),
-  sessionIndex: ActorCommandSchema.fields.pushIndex,
+  sessionId: ActorCommandSchema.fields.sessionId,
+  sessionIndex: ActorCommandSchema.fields.sessionIndex,
   nodeId: ActorCommandSchema.fields.nodeId,
   nodeIndex: ActorCommandSchema.fields.pushIndex,
   pushIndex: ActorCommandSchema.fields.pushIndex,

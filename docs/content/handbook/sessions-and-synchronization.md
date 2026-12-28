@@ -53,6 +53,34 @@ After execution commits, publication to the VersionChain and acknowledgement
 to the admitting Chain can happen in either order. Only the original execution's
 `outcome` settles the admitted command there.
 
+## Read private command history
+
+A shared selection can show changes made by several people. To see what you
+submitted, open **Command History** for the Session in DevTools or call
+[`useCommandHistory`](/reference/react#usecommandhistory). **Commands** still
+shows the current Session journal.
+
+A successful stage creates one row keyed by `sessionId` and `sessionIndex`.
+A failed stage creates none. The local `stagingOutcome` records the prediction.
+The admitting Chain assigns `id` on first admission. The row keeps its Session
+pair when the ID arrives and when another Session reads it. A direct command
+has an ID and no Session pair.
+
+| What the row shows   | What it proves                                                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `outcome: null`      | The reader has no definitive result yet. A retry or missing reply can leave the row here.                                           |
+| `phase: 'admission'` | The Node retained a terminal refusal locally. The producer blocks further staging. There is no Chain position or finalization time. |
+| `phase: 'execution'` | The addressed release executed the command. Check `_tag` and the returned value. A business decline can be a successful execution.  |
+
+Connected Sessions share [original executions](/handbook/command-lifecycle#publish-private-command-history)
+across releases and devices for one System, Aggregate instance or Service,
+Actor name and full verified identity. Each online read checks current access.
+Other devices see finalized executions only. A local Node can supply staging
+evidence while it retains the original. Offline readers can use local submissions
+and the most recently cached head page. Removing offline access retires that
+cache. Standalone Sessions read the local document for the attached identity.
+The Standalone executor commits the original outcome with the selected final.
+
 ## Follow a connected command across tabs
 
 1. **Stage in the originating session.** `stageAggregateSessionCommand` or

@@ -261,6 +261,8 @@ const createReservation = {
   claims,
   nodeId: 'node_prefix',
   sessionName: 'viewer',
+  sessionId: 'sesn_prefix' as const,
+  sessionIndex: 1,
   pushIndex: 1,
 };
 it('rejects the whole Node batch when its second payload is invalid', async () => {
@@ -271,6 +273,7 @@ it('rejects the whole Node batch when its second payload is invalid', async () =
   };
   const invalid = {
     ...command,
+    sessionIndex: 2,
     pushIndex: 2,
     payload: '{"reservationId":"rsv_selected","expiresAt":"tomorrow"}',
   };
@@ -362,6 +365,7 @@ it('publishes and proves snapshot N even when N+1 commits during its checkpoint 
   try {
     const next = {
       ...command,
+      sessionIndex: 2,
       pushIndex: 2,
       payload: JSON.stringify({
         reservationId: 'rsv_hidden',

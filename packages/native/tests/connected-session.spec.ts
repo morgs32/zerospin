@@ -665,7 +665,7 @@ describe('connected Native Session', () => {
     };
     changed.mockClear();
     // 1 — The earlier allocation still blocks delivery.
-    synchronization.node.admissionRejected(rejection);
+    await synchronization.node.admissionRejected(rejection);
     synchronization.node.connectionState(
       'blocked',
       new Error('Admission rejected'),

@@ -21,6 +21,7 @@ import { mapValues } from 'es-toolkit';
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
 import { captureLocalAggregateInputs } from './browserSession/decodeSessionInputs.ts';
 import type { IStandaloneSessionInitialization } from './browserSession/types.ts';
+import { makeAggregateCommandHistory } from './commandHistory/makeAggregateCommandHistory.ts';
 import { makeSessionLifecycle } from './makeSessionLifecycle.ts';
 import { openAggregateSessionReplica } from './sessionReplica/openAggregateSessionReplica.ts';
 import type { ISessionRuntimeServices } from './sessionRuntime.ts';
@@ -99,6 +100,9 @@ export function makeStandaloneAggregateSession<
     Schema.decodeUnknownSync(Schema.instanceOf(RoutePattern))(backupPath)
       .source,
   );
+  let activeConnection:
+    | ReturnType<typeof makeStandaloneAggregateConnection>
+    | undefined;
   let lifecycle: ReturnType<typeof makeSessionLifecycle<unknown, never>>;
   const session = makeAggregateSession<D, unknown>({
     sessionDefinition: definition,
@@ -191,6 +195,7 @@ export function makeStandaloneAggregateSession<
             }
           },
         });
+        activeConnection = connection;
         const replica = yield* openAggregateSessionReplica({
           standalone: true,
           session,
@@ -236,6 +241,10 @@ export function makeStandaloneAggregateSession<
     return resetting;
   };
   return Object.assign(session, {
+    commandHistory: makeAggregateCommandHistory(
+      session,
+      () => activeConnection,
+    ),
     claimsSchema: definition.claimsSchema,
     systemName: definition.systemName,
     initialize,

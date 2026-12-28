@@ -16,6 +16,7 @@ import * as Schema from 'effect/Schema';
 
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
+import { isAdmissionUncertain } from '../Node/isAdmissionUncertain.ts';
 import { isBrowserOffline } from '../Node/isBrowserOffline.ts';
 import { isNodeAdmissionBackpressure } from '../Node/isNodeAdmissionBackpressure.ts';
 import { isNodeAdmissionRejected } from '../Node/isNodeAdmissionRejected.ts';
@@ -504,7 +505,8 @@ export class ServiceNodeSynchronization {
             }
             if (
               isZerospinError(error) &&
-              (error.code === 'session-access-unavailable' ||
+              (error.code === 'node-admission-uncertain' ||
+                error.code === 'session-access-unavailable' ||
                 error.code === 'session-access-expired')
             ) {
               // An expired live socket gets one fresh ticket attempt. If that
@@ -664,7 +666,7 @@ export class ServiceNodeSynchronization {
                   }
                   throw makeZerospinError(receipt.failure.code);
                 }
-                if (isNodeAdmissionBackpressure(receipt.failure)) {
+                if (isAdmissionUncertain(receipt.failure)) {
                   throw makeZerospinError({ code: 'node-admission-uncertain' });
                 }
                 if (receipt.failure.code === 'node-producer-not-registered') {
@@ -681,13 +683,18 @@ export class ServiceNodeSynchronization {
                   if (registration === 'missing') {
                     throw makeZerospinError('node-producer-not-registered');
                   }
+                  throw makeZerospinError('node-admission-uncertain');
                 }
-                this.node.admissionRejected({
-                  sessionId: pending.command.sessionId,
-                  sessionIndex: pending.command.sessionIndex,
-                  commandName: pending.command.commandName,
-                  failure: receipt.failure,
-                });
+                // Keep the request in flight until the refusal is durable on the originating Node.
+                await attempt.wait(
+                  this.node.admissionRejected({
+                    sessionId: pending.command.sessionId,
+                    sessionIndex: pending.command.sessionIndex,
+                    commandName: pending.command.commandName,
+                    failure: receipt.failure,
+                  }),
+                );
+                if (!attempt.active() || this.pending !== pending) return;
                 this.pending = null;
                 pending.reject(receipt.failure);
                 throw makeZerospinError({ code: 'node-admission-rejected' });
@@ -962,6 +969,8 @@ export class ServiceNodeSynchronization {
                           actorVersion,
                           claims,
                           sessionName,
+                          sessionId: command.sessionId,
+                          sessionIndex: command.sessionIndex,
                         },
                       }),
                     );

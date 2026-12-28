@@ -121,6 +121,7 @@ describe('Aggregate original execution', () => {
           origin: 'session',
           nodeId: binding.nodeId,
           sessionName: 'web',
+          sessionId: 'sesn_web',
           claims: {
             ...claims,
             aggregateId: key.aggregateId,
@@ -132,10 +133,18 @@ describe('Aggregate original execution', () => {
           tx =>
             [
               Effect.runSync(
-                appendAggregateCommand(tx, { ...session, pushIndex: 1 }),
+                appendAggregateCommand(tx, {
+                  ...session,
+                  sessionIndex: 1,
+                  pushIndex: 1,
+                }),
               ),
               Effect.runSync(
-                appendAggregateCommand(tx, { ...session, pushIndex: 2 }),
+                appendAggregateCommand(tx, {
+                  ...session,
+                  sessionIndex: 2,
+                  pushIndex: 2,
+                }),
               ),
               Effect.runSync(
                 appendAggregateCommand(tx, {

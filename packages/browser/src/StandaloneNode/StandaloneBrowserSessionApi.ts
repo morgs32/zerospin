@@ -1,5 +1,6 @@
 import { AggregateNodeCommandSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import type { IAggregateNodeCommand } from '@zerospin/core/AggregateNode/types';
+import { HistoryRequestSchema } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
 import type { IAggregateNodeStream } from '@zerospin/core/Node/types';
 import type { StandaloneAggregateNode } from '@zerospin/core/StandaloneNode/StandaloneAggregateNode';
@@ -124,6 +125,32 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
     return metadata;
   }
 
+  async readHistoryPage(input: unknown) {
+    this.check();
+    const { node, boundNodeId, claims } = this.attachment;
+    const page = Schema.decodeUnknownSync(HistoryRequestSchema)(input, {
+      onExcessProperty: 'error',
+    });
+    const history = await node.readHistory({
+      expectedNodeId: boundNodeId,
+      claims,
+      page,
+    });
+    this.check();
+    return history;
+  }
+
+  async readHistorySubmissions() {
+    this.check();
+    const { node, boundNodeId, claims } = this.attachment;
+    const history = await node.readHistory({
+      expectedNodeId: boundNodeId,
+      claims,
+    });
+    this.check();
+    return history.commands;
+  }
+
   async getPushPaused() {
     return BrowserRpc.run(
       Effect.tryPromise({
@@ -191,6 +218,8 @@ export class StandaloneBrowserSessionApi extends RpcTarget {
 
 export type IStandaloneBrowserSessionApi = Pick<
   StandaloneBrowserSessionApi,
+  | 'readHistoryPage'
+  | 'readHistorySubmissions'
   | 'getStagedCommandSubscriber'
   | 'subscribe'
   | 'getPushPaused'

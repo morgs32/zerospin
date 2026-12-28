@@ -6,6 +6,23 @@
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "durable_objects": {
     "bindings": [
+      {
+        "name": "AGGREGATE_ACTOR_COMMAND_CHAIN",
+        "class_name": "AggregateActorCommandChain",
+      },
+      {
+        "name": "AGGREGATE_ACTOR_COMMAND_ARCHIVE",
+        "class_name": "AggregateActorCommandArchive",
+      },
+      {
+        "name": "SERVICE_ACTOR_COMMAND_CHAIN",
+        "class_name": "ServiceActorCommandChain",
+      },
+      {
+        "name": "SERVICE_ACTOR_COMMAND_ARCHIVE",
+        "class_name": "ServiceActorCommandArchive",
+      },
+
       { "name": "SYSTEM_REPO", "class_name": "SystemRepo" },
       {
         "name": "AGGREGATE_VERSION_CHAIN",
@@ -60,6 +77,23 @@
     ],
   },
   "exports": {
+    "AggregateActorCommandChain": {
+      "type": "durable-object",
+      "storage": "sqlite",
+    },
+    "AggregateActorCommandArchive": {
+      "type": "durable-object",
+      "storage": "sqlite",
+    },
+    "ServiceActorCommandChain": {
+      "type": "durable-object",
+      "storage": "sqlite",
+    },
+    "ServiceActorCommandArchive": {
+      "type": "durable-object",
+      "storage": "sqlite",
+    },
+
     "SystemRepo": { "type": "durable-object", "storage": "sqlite" },
     "AggregateVersionChain": { "type": "durable-object", "storage": "sqlite" },
     "AggregateActorVersionArchive": {

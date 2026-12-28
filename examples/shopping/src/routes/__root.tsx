@@ -4,6 +4,7 @@ import {
   Outlet,
   Scripts,
 } from '@tanstack/react-router';
+import { ZerospinDevtoolsLoader } from '@zerospin/react/ZerospinDevtoolsLoader';
 import '@fontsource-variable/geist/wght.css';
 import '@fontsource-variable/geist-mono/wght.css';
 
@@ -29,6 +30,7 @@ function RootDocument() {
       </head>
       <body className="font-sans antialiased">
         <Outlet />
+        <ZerospinDevtoolsLoader />
         <Scripts />
       </body>
     </html>

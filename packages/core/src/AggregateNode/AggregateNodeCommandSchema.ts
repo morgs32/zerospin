@@ -16,8 +16,6 @@ const fields = {
     'nodeId',
     'pushIndex',
   ]),
-  sessionId: NodeRetentionSchema.fields.sessionId,
-  sessionIndex: NodeRetentionSchema.fields.sessionIndex,
   stagingOutcome: Schema.toEncoded(StagingOutcomeSchema),
 };
 

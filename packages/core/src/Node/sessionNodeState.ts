@@ -12,6 +12,8 @@ export function sessionNodeState<
   }
   return {
     ...state,
+    // Other Sessions need to distinguish a read-only producer from a broken replica.
+    admissionBlocked: true,
     admissionRejection: null,
     failure: state.localAvailability === 'failed' ? state.failure : null,
   };

@@ -85,7 +85,8 @@ export async function retainServiceFinalTx(props: {
   if (
     (pushIndex !== undefined && !row) ||
     (row &&
-      (row.commandName !== command.commandName ||
+      (row.failure !== null ||
+        row.commandName !== command.commandName ||
         (row.id !== null && row.id !== command.id)))
   ) {
     throw makeZerospinError('node-outcome-conflict');

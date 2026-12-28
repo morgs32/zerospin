@@ -48,7 +48,7 @@ export function stageServiceSessionCommand<
   });
   const recognize = makeSessionResult<D['contracts'][K]>(contract);
   const staged =
-    state === null
+    state === null || lifecycle.nodeState?.blockedWork
       ? runSessionPreflight({
           reportFailure: session.reportFailure,
           program: Effect.fail(

@@ -1,4 +1,3 @@
-import type { IAggregateNodeSnapshot } from '@zerospin/core/AggregateNode/AggregateNode';
 import { AggregateNodeCommandCoverageSchema } from '@zerospin/core/AggregateNode/AggregateNodeCommandSchema';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import type {
@@ -32,20 +31,10 @@ import { type makeSessionFailureObserver } from '../Node/makeSessionFailureObser
 import type { ISessionRuntimeServices } from '../sessionRuntime.ts';
 import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
+import { canUseLocalView } from './canUseLocalView.ts';
 import type { openAggregateReplica } from './openAggregateReplica.ts';
 import type { IAggregateReplica } from './replicaConnection.ts';
 import { validateAggregateNodeDeliveryEnvelope } from './validateNodeDeliveryEnvelope.ts';
-
-function canUseLocalView(state: IAggregateNodeSnapshot['state']) {
-  return (
-    state.localAvailability === 'available' &&
-    state.authentication !== 'signed-out' &&
-    state.authentication !== 'rejected' &&
-    (!state.blockedWork ||
-      (state.synchronization === 'blocked' &&
-        state.admissionRejection !== null))
-  );
-}
 
 /** Commit through core transactions, then publish this replica's capability and progress. */
 export const makeAggregateReplicaReceiver = Effect.fn(

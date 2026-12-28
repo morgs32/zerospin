@@ -30,3 +30,8 @@ export { useClaims } from './useClaims.js';
 export { useLiveQuery } from './useLiveQuery.js';
 export { useAggregateCommandOutcome } from './useAggregateCommandOutcome.js';
 export type { IAggregateCommandOutcome } from './useAggregateCommandOutcome.js';
+export { useCommandHistory } from '@zerospin/devtools/useCommandHistory';
+export type {
+  ICommandHistoryEntry,
+  ISubmissionOutcome,
+} from '@zerospin/core/commandHistory/types';

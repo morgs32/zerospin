@@ -1,4 +1,4 @@
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, PublicFailureSchema } from '@zerospin/error';
 import * as Schema from 'effect/Schema';
 
 import { BrowserCommandSchema } from '../contracts/BrowserCommandSchema.ts';
@@ -30,7 +30,8 @@ export function readServiceNodeCommand(
     row.serviceIndex !== null ||
     row.dispositionChainHash !== null ||
     row.exposedDelta !== null ||
-    row.failure !== null
+    (row.failure !== null &&
+      (row.id !== null || !Schema.is(PublicFailureSchema)(row.failure)))
   ) {
     throw makeZerospinError({ code: 'node-command-input-missing' });
   }

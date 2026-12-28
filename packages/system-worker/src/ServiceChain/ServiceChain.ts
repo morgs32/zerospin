@@ -25,6 +25,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
+import { registerHistoryDelivery } from '../actorCommandHistory/registerHistoryDelivery.js';
 import { readActiveProducerPosition } from '../agentNodeProducer/agentNodeProducerPosition.js';
 import {
   AgentNodeVersionSchema,
@@ -60,8 +61,8 @@ import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegist
 import { isLocalRelease } from '../ownerOperations/bindReleaseRepoNamespace.js';
 import { getEmittingSystemSpec } from '../ownerOperations/getEmittingSystemSpec.js';
 import type { IOriginalDeliveryWorker } from '../ownerOperations/ownerReleaseWorkerBindings.js';
-import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { getServiceVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
+import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { runOwnerOperation } from '../ownerOperations/runOwnerOperation.js';
 import {
   validateReleaseAdmission,
@@ -78,6 +79,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
+import { getServiceActorCommandChain } from '../ServiceActorCommandChain/getServiceActorCommandChain.js';
 import {
   prepareServiceReplayInput,
   type IServiceReplayRequest,
@@ -285,6 +287,28 @@ export class ServiceChain
     } & Cloudflare.Env,
   ) {
     super(ctx, env);
+    registerHistoryDelivery({
+      db: this.db,
+      table: this.schema.actorCommandOutbox,
+      recoveryRegistry: this.recoveryRegistry,
+      decodeRow: Schema.decodeUnknownSync(
+        serviceChainDbConfig.tables.actorCommandOutbox.codec,
+      ),
+      append: ({ identity, command }) =>
+        Effect.gen({ self: this }, function* () {
+          const sourceKey = {
+            ...this.key,
+            actorName: command.actorName,
+            identity,
+          };
+          const destination = yield* getServiceActorCommandChain({
+            key: sourceKey,
+          });
+          yield* Effect.promise(() =>
+            destination.append({ sourceKey, command }),
+          ).pipe(Effect.flatMap(readRpcEnvelope));
+        }),
+    });
     this.recoveryRegistry.register(
       'commandOperationOutbox',
       this.#commandOperationQueue.deliver,

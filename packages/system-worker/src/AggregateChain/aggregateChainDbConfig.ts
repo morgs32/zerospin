@@ -1,3 +1,4 @@
+import { AggregateHistoryCommandSchema } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { FailedContinuationPayloadSchema } from '@zerospin/core/contracts/ContinuationPayloadSchema';
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
@@ -74,6 +75,14 @@ export const aggregateChainDbConfig = makeDbConfig({
     }),
     ...recordedCommandProducerDbConfig.tables,
     ...selectionAssignmentDbConfig.tables,
+    actorCommandOutbox: makeTable({
+      name: 'actorCommandOutbox',
+      shape: {
+        sourceIndex: primitives.integer({ primaryKey: true }),
+        identity: primitives.json({ schema: Schema.JsonObject }),
+        command: primitives.json({ schema: AggregateHistoryCommandSchema }),
+      },
+    }),
     commandOperationOutbox: makeTable({
       name: 'commandOperationOutbox',
       shape: {

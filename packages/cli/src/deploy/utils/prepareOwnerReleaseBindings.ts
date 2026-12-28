@@ -23,6 +23,7 @@ import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { systemWorkerBindings } from '../../makeWranglerConfig.js';
 import { compileWorker } from '../compileWorker.js';
 import type { ILoadedOwnerRelease } from '../loadReleaseSources.js';
 
@@ -363,12 +364,8 @@ function requireSystemNamespaces(
   workerName: string,
 ) {
   return Effect.forEach(
-    [
-      { name: 'SYSTEM_REPO', className: 'SystemRepo' },
-      { name: 'AGGREGATE_CHAIN', className: 'AggregateChain' },
-      { name: 'SERVICE_CHAIN', className: 'ServiceChain' },
-    ],
-    ({ name, className }) => {
+    systemWorkerBindings,
+    ({ name, class_name: className }) => {
       const binding = bindings.find(
         binding =>
           binding.type === 'durable_object_namespace' && binding.name === name,

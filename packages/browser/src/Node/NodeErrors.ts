@@ -25,6 +25,7 @@ const endpoint = Schema.String.check(
 );
 const operation = Schema.Literals([
   'getSnapshot',
+  'getCommandHistory',
   'createWebSocketTicket',
   'registerNode',
 ]);

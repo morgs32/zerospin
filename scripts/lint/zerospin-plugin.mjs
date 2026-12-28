@@ -120,12 +120,14 @@ const rpcDeclaredMethods = {
         'registerNode',
         'createWebSocketTicket',
         'getBrowserCommands',
+        'getCommandHistory',
         'executeServiceQuery',
       ]),
       ServiceSessionApiFailure: new Set([
         'getSnapshot',
         'registerNode',
         'getBrowserCommands',
+        'getCommandHistory',
         'createWebSocketTicket',
       ]),
     };

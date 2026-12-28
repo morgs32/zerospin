@@ -23,7 +23,11 @@ const retirement = makeNodeRetirement({
   namespace: makeServiceNodeNamespace,
   journals: serviceJournals,
 });
-const discovery = makeSessionDiscovery('services', retirement.replaceProducer);
+const discovery = makeSessionDiscovery(
+  'services',
+  retirement.replaceProducer,
+  retirement.assertProducer,
+);
 export const serviceSessionDiscovery = {
   ...retirement,
   async prepare(
@@ -64,6 +68,7 @@ export const serviceSessionDiscovery = {
     );
   },
   check: discovery.check,
+  history: discovery.history,
   resolveDatabase: discovery.resolveDatabase,
   async find(request: IServiceNodeRequest, revision: number) {
     return discovery.find(await serviceReference(request), revision);

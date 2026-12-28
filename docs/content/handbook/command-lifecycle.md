@@ -30,7 +30,7 @@ A fresh push and a retry of the latest push return `{ _tag: 'Admitted', id }`. A
 
 ## Read the authority of an admitted command
 
-Each Actor command records `kind: 'actor'`, `actorName` and `actorVersion`. The Chain stamps `origin` from the admission path. Only a Session supplies `sessionName` and `nodeId`.
+Each Actor command records `kind: 'actor'`, `actorName` and `actorVersion`. The Chain stamps `origin` from the admission path. Only a Session supplies `sessionName`, `nodeId`, `sessionId` and `sessionIndex`.
 
 | Origin     | Evidence in the admitted command                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------- |
@@ -71,6 +71,27 @@ If two commands create different rows with the same unique key, the first write 
 Only the addressed release supplies the originating Session’s private resolution. The live Session receives the failure once. Agent commands have no execution callback.
 
 A lost execution reply can leave the resources ahead of the finalized position. Redelivery recovers the exact result from the publication outbox or [version history](/handbook/version-history). Missing committed output stops recovery. Running the program again could duplicate its effects.
+
+## Publish private command history
+
+For authenticated Session and direct commands, `AggregateChain` and
+`ServiceChain` commit a complete pending delivery in the same transaction as
+the original outcome. A replay on another release cannot replace that result.
+System commands, child operations and continuations have no human submission
+to publish. Compaction of the owner log leaves unacknowledged deliveries intact.
+
+An alarm drains the oldest pending owner position for each destination into
+`AggregateActorCommandChain.append` or `ServiceActorCommandChain.append`.
+A failed call leaves that exact delivery pending. Other identities can advance
+independently. The receiving Chain assigns consecutive `actorCommandIndex`
+values while retaining the sparse `aggregateIndex` or `serviceIndex`. It
+acknowledges an exact retry at the existing position and rejects a contradiction.
+
+Each Chain copies older rows into its Actor command Archive before retiring
+the local copies. `AggregateSessionApi.getCommandHistory` and
+`ServiceSessionApi.getCommandHistory` derive the destination from verified
+access. A backward page starts strictly before the supplied Actor position.
+The public rows omit raw claims, Node push coordinates and delivery state.
 
 ## Follow a result or a recorded command
 

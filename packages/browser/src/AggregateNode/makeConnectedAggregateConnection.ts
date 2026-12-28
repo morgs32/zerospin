@@ -20,6 +20,8 @@ import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import { isEqual } from 'es-toolkit';
 
+import { connectedHistory } from '../commandHistory/connectedHistory.ts';
+import type { IHistoryConnection } from '../commandHistory/types.ts';
 import { acquireWorkerPort } from '../Node/acquireWorkerPort.ts';
 import { admissionValue } from '../Node/admissionValue.ts';
 import { assertWorkerArtifact } from '../Node/assertWorkerArtifact.ts';
@@ -85,15 +87,18 @@ export function makeConnectedAggregateConnection(props: {
     IResult<IAggregateAuthenticationRequest, IAnyError | IZerospinErrorJson>
   >;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
-}): IAggregateReplicaConnection & {
-  start(
-    replica: IAggregateReplica,
-  ): Effect.Effect<void, IAnyError, Scope.Scope>;
-  getLocalStorageWriter(): <T>(write: () => Promise<T>) => Promise<T>;
-  getPushPaused: Effect.Effect<boolean, IAnyError>;
-  setPushPaused(input: { pushPaused: boolean }): Effect.Effect<void, IAnyError>;
-  pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
-} {
+}): IAggregateReplicaConnection &
+  IHistoryConnection & {
+    start(
+      replica: IAggregateReplica,
+    ): Effect.Effect<void, IAnyError, Scope.Scope>;
+    getLocalStorageWriter(): <T>(write: () => Promise<T>) => Promise<T>;
+    getPushPaused: Effect.Effect<boolean, IAnyError>;
+    setPushPaused(input: {
+      pushPaused: boolean;
+    }): Effect.Effect<void, IAnyError>;
+    pushNow: Effect.Effect<{ status: 'empty' | 'pushed' }, IAnyError>;
+  } {
   const {
     sessionId,
     signal,
@@ -855,6 +860,7 @@ export function makeConnectedAggregateConnection(props: {
     return node;
   };
   const connection = {
+    ...connectedHistory(() => (disposed ? null : node)),
     journalIdentityKey: () =>
       !disposed && selectedKey && storageGeneration !== undefined
         ? aggregateJournals.journalKey(selectedKey, storageGeneration)

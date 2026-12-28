@@ -1,3 +1,8 @@
+import {
+  HistoryRequestSchema,
+  type IHistoryRequest,
+  type IServiceHistoryEntry,
+} from '@zerospin/core/commandHistory/CommandHistorySchema';
 import { makeNodeSnapshotRequestSchema } from '@zerospin/core/Node/NodeSnapshotRequestSchema';
 import type { IServiceNodeStream } from '@zerospin/core/Node/types';
 import type {
@@ -12,6 +17,7 @@ import { RpcTarget, type RpcStub } from 'capnweb';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import type { IHistoryPage } from '../commandHistory/types.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
 import { BrowserSessionPushPausedSchema } from '../Node/BrowserSessionPushPausedSchema.ts';
 import {
@@ -59,6 +65,10 @@ export class ServiceBrowserSessionApi extends RpcTarget {
     >,
     attachment: ReturnType<typeof makeNodeAttachment>,
     beforeDetach?: (lostPort: boolean) => Promise<void>,
+    private readonly historyPage?: (
+      request: IHistoryRequest,
+      cached: boolean,
+    ) => Promise<IHistoryPage<IServiceHistoryEntry> | null>,
   ) {
     super();
     this.#node = node;
@@ -73,6 +83,40 @@ export class ServiceBrowserSessionApi extends RpcTarget {
 
   #check() {
     this.#attachment.check();
+  }
+
+  async readHistorySubmissions() {
+    this.#check();
+    await this.#attachment.checkSelection();
+    const rows = await this.#node.readHistorySubmissions();
+    await this.#attachment.checkSelection();
+    this.#check();
+    return rows;
+  }
+
+  async readHistoryPage(input: unknown, cached: boolean) {
+    await this.#attachment.checkSelection();
+    this.#check();
+    if (!this.historyPage) throw makeZerospinError('node-tab-detached');
+    const request = Schema.decodeUnknownSync(HistoryRequestSchema)(input, {
+      onExcessProperty: 'error',
+    });
+    const page = await this.historyPage(
+      request,
+      Schema.decodeUnknownSync(Schema.Boolean)(cached),
+    );
+    await this.#attachment.checkSelection();
+    if (!page) return null;
+    const head = page.commands[0];
+    const originals = await this.#node.readHistorySubmissions({
+      ids: page.commands.map(row => row.id),
+      ...(request.beforeActorCommandIndex === undefined
+        ? { after: head?.serviceIndex ?? 0 }
+        : {}),
+    });
+    await this.#attachment.checkSelection();
+    this.#check();
+    return { ...page, originals };
   }
 
   async snapshot(input: unknown = {}) {
@@ -255,6 +299,8 @@ export class ServiceBrowserSessionApi extends RpcTarget {
 }
 export type IServiceBrowserSessionApi = Pick<
   ServiceBrowserSessionApi,
+  | 'readHistoryPage'
+  | 'readHistorySubmissions'
   | 'snapshot'
   | 'getStagedCommandSubscriber'
   | 'subscribe'

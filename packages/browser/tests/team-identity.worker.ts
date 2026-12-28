@@ -104,6 +104,13 @@ class TeamGateway extends RpcTarget {
     return this;
   }
 
+  async getCommandHistory() {
+    return {
+      link: null,
+      result: { _tag: 'Success', success: { commands: [], hasOlder: false } },
+    };
+  }
+
   createWebSocketTicket() {
     if (this.renewing && this.assertion === 'expiring') {
       const code = 'session-access-expired';

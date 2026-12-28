@@ -399,7 +399,7 @@ describe('Retained command readers', () => {
     { stagingOutcome: null },
     { dispositionChainHash: 'damaged' },
     { exposedDelta: finalRow.exposedDelta },
-    { failure: privateFailure },
+    { id: assignedA, failure: privateFailure },
   ];
   const invalidFinals = [
     { id: null },
@@ -564,6 +564,8 @@ const refusedOpens = [
 type IHistoryNode = IRecoveryNode &
   Pick<
     AggregateNode | ServiceNode,
+    | 'admissionRejected'
+    | 'readHistorySubmissions'
     | 'history'
     | 'nextPush'
     | 'prepareReset'
@@ -761,6 +763,111 @@ describe.each(histories)('$name immutable history', setup => {
 
   const finalB = { ...rejection, pushIndex: 2, ...position1 };
   const finalA = { ...success, pushIndex: 1, ...position2 };
+
+  it.effect(
+    'keeps one private submission through retry, admission and terminal refusal after reload',
+    () =>
+      Effect.gen(function* () {
+        const { node, db } = yield* initialized;
+        const first = { ...input, sessionIndex: 1 };
+        const refused = {
+          sessionId: input.sessionId,
+          sessionIndex: 2,
+          commandName: input.commandName,
+          failure: privateFailure,
+        };
+        const entry = {
+          actorName: member.actorName,
+          actorVersion: member.actorVersion,
+          actorCommandIndex: null,
+          [index]: null,
+          [index === 'aggregateIndex' ? 'aggregateVersion' : 'serviceVersion']:
+            1,
+          sessionId: input.sessionId,
+          commandName: input.commandName,
+          contractVersion: 1,
+          id: null,
+          sessionIndex: 1,
+          payload: { authorId: 'member', label: 'A' },
+          stagingOutcome: {
+            result: 'staged A',
+            completedAt: new Date(input.stagingOutcome.completedAt),
+          },
+          outcome: null,
+        };
+        yield* Effect.promise(async () => {
+          await node.accept(first);
+          await node.accept(first);
+          expect(await node.readHistorySubmissions()).toEqual([entry]);
+          await node.admitted({
+            admission: { _tag: 'Admitted', id: assignedA },
+            pushIndex: 1,
+          });
+          expect(await node.readHistorySubmissions()).toEqual([
+            { ...entry, id: assignedA },
+          ]);
+          await expect(
+            node.admissionRejected({ ...refused, sessionIndex: 1 }),
+          ).rejects.toMatchObject({ code: 'node-admission-conflict' });
+          await node.receiveCommand({ ...success, pushIndex: 1, ...position1 });
+          expect(await node.readHistorySubmissions()).toEqual([]);
+          await node.accept({ ...input, ...secondInput });
+          await node.admissionRejected(refused);
+          await node.close();
+        });
+
+        const resumed = yield* reopen(db);
+        yield* Effect.promise(async () => {
+          await resumed.initializeConnectedStorage(false);
+          expect(resumed.status()).toMatchObject({
+            blockedWork: true,
+            admissionRejection: refused,
+          });
+          expect(
+            await resumed.readHistorySubmissions({ ids: [], after: 0 }),
+          ).toEqual([{ ...entry, id: assignedA }]);
+          expect(
+            await resumed.readHistorySubmissions({
+              ids: [assignedA],
+              after: 1,
+            }),
+          ).toEqual([{ ...entry, id: assignedA }]);
+          expect(
+            await resumed.readHistorySubmissions({ ids: [], after: 1 }),
+          ).toEqual([]);
+          expect(await resumed.readHistorySubmissions()).toEqual([
+            {
+              ...entry,
+              sessionIndex: 2,
+              payload: { authorId: 'member', label: 'B' },
+              stagingOutcome: {
+                result: 'staged B',
+                completedAt: new Date(secondInput.stagingOutcome.completedAt),
+              },
+              outcome: {
+                phase: 'admission',
+                _tag: 'Failure',
+                failure: privateFailure,
+              },
+            },
+          ]);
+          await expect(resumed.nextPush(true)).rejects.toMatchObject({
+            code: 'node-push-blocked',
+          });
+          const before = await readStorage(db);
+          await expect(
+            resumed.admitted({
+              admission: { _tag: 'Admitted', id: assignedB },
+              pushIndex: 2,
+            }),
+          ).rejects.toMatchObject({ code: 'node-admission-conflict' });
+          await expect(
+            resumed.receiveCommand({ ...finalB, ...position2 }),
+          ).rejects.toMatchObject({ code: 'node-outcome-conflict' });
+          expect(await readStorage(db)).toEqual(before);
+        });
+      }),
+  );
 
   /*
    * 1. Refuse a gap in selected history, then reopen the same storage.
@@ -1925,6 +2032,74 @@ describe('Standalone execution tables', () => {
 });
 
 describe('Standalone authoritative execution controls', () => {
+  it.effect(
+    'pages only the attaching identity’s original outcomes after reopening a shared document',
+    () =>
+      Effect.gen(function* () {
+        const { open } = yield* gameStorage;
+        const first = yield* open;
+        const second = yield* open;
+        const attachment = yield* Effect.promise(() =>
+          first.attach(gameRequest),
+        );
+        const input = {
+          ...createGame,
+          claims: gameRequest.claims,
+          payload: '{"id":"gam_original"}',
+        };
+        yield* Effect.promise(async () => {
+          await attachment.node.accept({ ...input, sessionIndex: 1 });
+          await attachment.node.accept({
+            ...input,
+            sessionIndex: 2,
+            claims: { ...gameRequest.claims, identity: { userId: 'another' } },
+          });
+          await attachment.node.accept({ ...input, sessionIndex: 3 });
+        });
+        yield* first.drainProgram();
+        yield* Effect.promise(async () => {
+          await first.stop();
+          await first.closeStorage();
+        });
+        const reopened = yield* Effect.promise(() =>
+          second.attach(gameRequest),
+        );
+        const { api } = yield* openBrowserSession(reopened, second);
+        yield* Effect.promise(async () => {
+          const latest = await api.readHistoryPage({ limit: 1 });
+          expect(latest).toMatchObject({
+            hasOlder: true,
+            commands: [
+              {
+                sessionIndex: 3,
+                outcome: {
+                  phase: 'execution',
+                  _tag: 'Failure',
+                  finalizedAt: expect.any(Date),
+                  failure: { code: 'invalid-move' },
+                },
+              },
+            ],
+          });
+          const older = await api.readHistoryPage({
+            limit: 1,
+            beforeActorCommandIndex: 3,
+          });
+          expect(older).toMatchObject({
+            hasOlder: false,
+            commands: [
+              {
+                sessionIndex: 1,
+                outcome: { phase: 'execution', _tag: 'Success' },
+              },
+            ],
+          });
+          expect(older.commands[0]).not.toHaveProperty('claims');
+          expect(await api.readHistorySubmissions()).toEqual([]);
+        });
+      }),
+  );
+
   it.effect('keeps pause on a cold reset of the same storage binding', () =>
     Effect.gen(function* () {
       const { open } = yield* gameStorage;

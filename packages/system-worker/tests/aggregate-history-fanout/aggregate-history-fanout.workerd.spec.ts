@@ -498,6 +498,8 @@ it('replays an Aggregate command and keeps the first socket push private from a 
           ...session,
           kind: 'actor',
           nodeId,
+          sessionId: 'sesn_writer',
+          sessionIndex: 1,
           pushIndex: 1,
         },
       }),
@@ -1914,6 +1916,8 @@ it('bounds real Actor projection publications, including empty deltas, and drain
       origin: 'session' as const,
       nodeId: index === 3 ? 'node_other' : 'node_pending',
       sessionName: 'viewer',
+      sessionId: `sesn_history_${index}` as const,
+      sessionIndex: 1,
       pushIndex: 1,
       operations: [],
     };

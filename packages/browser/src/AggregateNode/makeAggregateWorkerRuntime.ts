@@ -2,6 +2,7 @@ import { AggregateNode } from '@zerospin/core/AggregateNode/AggregateNode';
 import { AggregateNodeStorage } from '@zerospin/core/AggregateNode/AggregateNodeStorage';
 import { hasAggregateNodeCheckpoint } from '@zerospin/core/AggregateNode/hasAggregateNodeCheckpoint';
 import type { IAggregateSessionDefinition } from '@zerospin/core/aggregateSession/types';
+import { AggregateHistoryPageSchema } from '@zerospin/core/commandHistory/CommandHistorySchema';
 import type { ISqliteClient } from '@zerospin/core/drizzle/types';
 import type { IAggregateAuthenticationRequest } from '@zerospin/core/identity/types';
 import { makeEncodedRowFromResource } from '@zerospin/core/Node/resourceEnvelope';
@@ -22,9 +23,11 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Logger from 'effect/Logger';
+import * as Schema from 'effect/Schema';
 import * as Tracer from 'effect/Tracer';
 import { isEqual } from 'es-toolkit';
 
+import { makeHistoryPageReader } from '../commandHistory/readHistoryPage.ts';
 import { withConnectedUserRevision } from '../connectedUser.ts';
 import { awaitConnectionStep } from '../Node/awaitConnectionStep.ts';
 import { BrowserRpc } from '../Node/BrowserRpc.ts';
@@ -1381,6 +1384,45 @@ export function makeAggregateWorkerRuntime(props: {
                 }
               }
             },
+            makeHistoryPageReader({
+              online: input.online,
+              check,
+              current: () =>
+                owner === current &&
+                started === generation &&
+                !closing &&
+                !attachment.isDetached(),
+              generation: () =>
+                aggregateSessionDiscovery.producerGeneration(storageScope),
+              revoke: onAccessDenied,
+              cache: (page, checked) =>
+                aggregateSessionDiscovery.history(
+                  storageSessionKey,
+                  revision,
+                  storageGeneration,
+                  page,
+                  checked,
+                ),
+              decode: Schema.decodeUnknownSync(
+                Schema.toType(AggregateHistoryPageSchema),
+              ),
+              fetch: async page => {
+                const admission = await awaitConnectionStep(
+                  getAdmission(),
+                  AbortSignal.timeout(10000),
+                );
+                if (admission.aggregateId !== aggregateId) {
+                  throw makeZerospinError(
+                    'node-authentication-identity-mismatch',
+                  );
+                }
+                return aggregateNodeNetwork(
+                  request,
+                  { admission, renewal },
+                  claims,
+                ).getCommandHistory(page);
+              },
+            }),
           );
           published = api;
           publishedAttachments.add(api);

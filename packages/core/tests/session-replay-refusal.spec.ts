@@ -183,12 +183,7 @@ describe('Expected replay refusal preserves pending originals', () => {
             delta: { upserted: [], deleted: [] },
           }),
         );
-        const {
-          sessionIndex: _position,
-          sessionId: _tab,
-          stagingOutcome: _prediction,
-          ...createInput
-        } = created;
+        const { stagingOutcome: _prediction, ...createInput } = created;
         const refused = yield* Effect.exit(
           harness.push({
             ...createInput,

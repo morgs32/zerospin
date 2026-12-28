@@ -2148,6 +2148,7 @@ it('dispatches the native ServiceChain alarm once after schema and activation', 
           'commands',
           'recordedCommandCheckpoints',
           'selectionAssignments',
+          'actorCommandOutbox',
           'commandOperationOutbox',
           'externalInvocationProgress',
           'pendingExternalOperations',
@@ -3448,6 +3449,14 @@ it.each([
     repoType: 'ServiceVersionChain',
     name: `svc_${systemId}/reservations/1`,
     tables: ['actorVersionRepoFanoutSubscribers'],
+  },
+  {
+    fault: 'missing private command deliveries',
+    repoType: 'AggregateChain',
+    name: `ac_${systemId}/acc_A/account`,
+    tables: Object.values(aggregateChainDbConfig.schema)
+      .map(getTableName)
+      .filter(name => name !== 'actorCommandOutbox'),
   },
   {
     fault: 'missing selection assignments',

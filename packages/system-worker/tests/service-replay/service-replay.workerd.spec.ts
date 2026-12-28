@@ -20,6 +20,7 @@ import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IOwnerReleaseWorkerBinding } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
+import { getServiceActorCommandChain } from '../../src/ServiceActorCommandChain/getServiceActorCommandChain.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import {
   advanceDispositionChainHash,
@@ -27,6 +28,7 @@ import {
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
 import { decodeServiceEvaluatedCommandRow } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
+import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
 import { forwardSessionSocket } from '../../src/SystemRepo/handleFetch/forwardSessionSocket.ts';
@@ -306,6 +308,8 @@ const actor = {
   claims: { identity: { userId: 'one' }, claims: { department: 'billing' } },
   nodeId: 'node_original',
   sessionName: 'operator',
+  sessionId: 'sesn_original',
+  sessionIndex: 1,
   pushIndex: 1,
 } as const;
 
@@ -419,6 +423,7 @@ historical(
     const secondRequest = {
       ...performReservationWorkInput,
       nodeId: 'node_peer',
+      sessionId: 'sesn_peer' as const,
       payload: sameSlot,
     };
     const admissions = await Promise.all([
@@ -485,11 +490,57 @@ historical(
       { id: `slt_${winnerId}` },
     ]);
 
+    // V1 has no unique slot constraint. Its successful replay must never
+    // replace the failure returned by the V2 original in the Actor's history.
+    const replay = Effect.runSync(
+      getServiceVersionRepo({
+        key: { ...serviceKey, serviceVersion: 1 },
+      }),
+    );
+    expect((await replay.catchupCommands(2)).result._tag).toBe('Success');
+    expect(
+      (await replay.awaitEvaluatedCommand({ serviceIndex: 2 })).result,
+    ).toMatchObject({
+      _tag: 'Success',
+      success: { id: loser.id, outcome: { result: { _tag: 'Success' } } },
+    });
+    const history = Effect.runSync(
+      getServiceActorCommandChain({
+        key: {
+          ...serviceKey,
+          actorName: actor.actorName,
+          identity: actor.claims.identity,
+        },
+      }),
+    );
+    await expect
+      .poll(async () => (await history.readPage({ limit: 1 })).result)
+      .toMatchObject({
+        _tag: 'Success',
+        success: {
+          commands: [
+            {
+              id: loser.id,
+              sessionId: loser.sessionId,
+              serviceIndex: 2,
+              serviceVersion: 2,
+              outcome: {
+                phase: 'execution',
+                _tag: 'Failure',
+                failure: conflict,
+                finalizedAt: loser.outcome.finalizedAt,
+              },
+            },
+          ],
+        },
+      });
+
     // 3 — A later command advances both Sessions past the private refusal.
     const next = await source.admitFromServiceNode({
       commands: [
         {
           ...performReservationWorkInput,
+          sessionIndex: 2,
           pushIndex: 2,
           payload: JSON.stringify({
             mode: 'externalExtension',
@@ -546,7 +597,7 @@ historical(
     const admissions = await source.admitFromServiceNode({
       commands: [
         { ...command, payload: firstSlot },
-        { ...command, pushIndex: 2, payload: sameSlot },
+        { ...command, sessionIndex: 2, pushIndex: 2, payload: sameSlot },
       ],
     });
     expect(admissions.result._tag).toBe('Success');

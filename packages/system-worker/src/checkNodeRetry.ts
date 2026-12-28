@@ -46,6 +46,8 @@ export const checkNodeRetry = Effect.fn('checkNodeRetry')(function* (props: {
     return yield* makeZerospinError('node-admission-checkpoint-invalid');
   }
   if (
+    retained.sessionId !== command.sessionId ||
+    retained.sessionIndex !== command.sessionIndex ||
     retained.commandName !== command.commandName ||
     retained.contractVersion !== command.contractVersion ||
     retained.payload !== command.payload

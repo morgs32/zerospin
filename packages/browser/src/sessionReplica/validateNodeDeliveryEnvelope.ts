@@ -16,6 +16,7 @@ const State = Schema.Struct({
   authentication: Schema.NonEmptyString,
   synchronization: Schema.NonEmptyString,
   blockedWork: Schema.Boolean,
+  admissionBlocked: Schema.optionalKey(Schema.Boolean),
   admissionRejection: Schema.NullOr(
     Schema.Struct({
       sessionId: NodeRetentionSchema.fields.sessionId,

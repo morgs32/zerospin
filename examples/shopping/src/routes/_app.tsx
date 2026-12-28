@@ -10,11 +10,7 @@ import {
 } from '@tanstack/react-router';
 import { makeZerospinError } from '@zerospin/error';
 import { ZerospinErrorPage } from '@zerospin/error-boundary/ZerospinErrorPage';
-import {
-  clearConnectedUser,
-  ConnectedUserProvider,
-  loadDevtools,
-} from '@zerospin/react';
+import { clearConnectedUser, ConnectedUserProvider } from '@zerospin/react';
 import * as Effect from 'effect/Effect';
 import { toast, Toaster } from 'sonner';
 
@@ -36,7 +32,6 @@ function ShoppingApp() {
   });
 
   useEffect(() => {
-    void loadDevtools();
     if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       void navigator.serviceWorker
         .register('/shopping-offline.js', { type: 'module' })

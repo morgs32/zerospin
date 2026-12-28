@@ -18,6 +18,8 @@ const styles = {
     flexDirection: 'column',
   } satisfies CSSProperties,
   tabsHeader: {
+    overflowX: 'auto',
+    whiteSpace: 'nowrap',
     display: 'flex',
     alignItems: 'center',
     flexShrink: 0,
@@ -193,46 +195,7 @@ function AggregateSessionPane(props: {
   return (
     <div style={styles.paneRoot}>
       <SessionPushControls key={session.sessionId} />
-      <div style={styles.tabsHeader}>
-        <NavLink
-          to="state"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          State
-        </NavLink>
-        <NavLink
-          to="commands"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          <FileJsonIcon color="var(--zs-devtools-accent)" />
-          Commands
-        </NavLink>
-        <NavLink
-          to="database"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          <FileJsonIcon color="var(--zs-devtools-success)" />
-          Database
-        </NavLink>
-        <NavLink
-          to="logs"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          Logs
-        </NavLink>
-      </div>
+      <SessionTabs />
       <div style={styles.tabContent}>
         <Outlet context={rows} />
       </div>
@@ -272,48 +235,36 @@ function ServiceSessionPane(props: {
 
   return (
     <div style={styles.paneRoot}>
-      <div style={styles.tabsHeader}>
-        <NavLink
-          to="state"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          State
-        </NavLink>
-        <NavLink
-          to="commands"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          Commands
-        </NavLink>
-        <NavLink
-          to="database"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          <FileJsonIcon color="var(--zs-devtools-success)" />
-          Database
-        </NavLink>
-        <NavLink
-          to="logs"
-          style={({ isActive }) => ({
-            ...styles.tab,
-            ...(isActive ? styles.tabActive : {}),
-          })}
-        >
-          Logs
-        </NavLink>
-      </div>
+      <SessionTabs />
       <div style={styles.tabContent}>
         <Outlet context={rows} />
       </div>
     </div>
+  );
+}
+
+function SessionTabs() {
+  const tabStyle = ({ isActive }: { isActive: boolean }) =>
+    isActive ? { ...styles.tab, ...styles.tabActive } : styles.tab;
+  return (
+    <nav aria-label="Session" style={styles.tabsHeader}>
+      <NavLink to="state" style={tabStyle}>
+        State
+      </NavLink>
+      <NavLink to="commands" style={tabStyle}>
+        <FileJsonIcon color="var(--zs-devtools-accent)" />
+        Commands
+      </NavLink>
+      <NavLink to="command-history" style={tabStyle}>
+        Command History
+      </NavLink>
+      <NavLink to="database" style={tabStyle}>
+        <FileJsonIcon color="var(--zs-devtools-success)" />
+        Database
+      </NavLink>
+      <NavLink to="logs" style={tabStyle}>
+        Logs
+      </NavLink>
+    </nav>
   );
 }

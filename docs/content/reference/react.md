@@ -21,6 +21,7 @@ import {
   useConnectedUser,
   useClaims,
   useLiveQuery,
+  useCommandHistory,
   loadDevtools,
   ZerospinDevtoolsLoader,
 } from '@zerospin/react';
@@ -221,6 +222,35 @@ Call the hook inside `SessionReady` after reading its Session with `useSession(d
 `useClaims(session)` subscribes to the Session’s public identity, payload bindings and optional expiry. Aggregate Sessions also carry `aggregateId` and projection values. Call it inside `SessionReady`. An unpublished store throws `session-not-initialized`.
 
 The Actor verifies the connected identity. Backend policy claims and access decisions remain private. A local Session uses the identity you supply. Use `useConnectedUser` to select a route before opening its Sessions. See [authentication](/guides/authenticate).
+
+## useCommandHistory
+
+```tsx
+const session = useSession(gameSessionDefinition);
+const { data, hasOlder, loadOlder, loading, error } = useCommandHistory({
+  session,
+  limit: 50,
+});
+```
+
+Use a connected Aggregate or Service browser Session or a Standalone Aggregate
+Session. The default page size is 50. Pass an integer from 1 through 100.
+The hook subscribes after commit and releases the reader on unmount or Session
+replacement. Mock Sessions have no command history.
+
+`data` lists local submissions first, followed by original executions newest
+first. Use the Session pair for a stable React key and `id` for a direct command.
+Call `loadOlder()` when `hasOlder && !loading`. The reader keeps a bounded
+live window and expands it when you request older pages. A read error appears
+in `error`. Access loss clears the private rows.
+
+Each entry includes `commandName`, `contractVersion`, `payload`, Actor and
+owner versions, available positions, `stagingOutcome` and `outcome`.
+Read `outcome.phase` once the outcome is present. An admission failure exposes
+`failure`. An execution exposes `finalizedAt` and either `_tag: 'Success'` with
+`success` or `_tag: 'Failure'` with `failure`. See
+[private command history](/handbook/sessions-and-synchronization#read-private-command-history)
+for the scope and offline guarantees.
 
 ## Command helpers
 

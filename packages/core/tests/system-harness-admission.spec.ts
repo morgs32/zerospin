@@ -147,6 +147,8 @@ describe('Aggregate harness admission', () => {
     contractVersion: 1,
     payload: {},
     nodeId: 'node_first',
+    sessionId: 'sesn_first',
+    sessionIndex: 1,
     pushIndex: 1,
   } as const;
 
@@ -258,6 +260,7 @@ describe('Aggregate harness admission', () => {
         const command = {
           ...submission,
           id: 'cmd_fresh',
+          sessionIndex: 2,
           pushIndex: 2,
         } as const;
         state.access = Effect.succeed(false);
@@ -528,6 +531,8 @@ describe('Scheduled Agent harness admission', () => {
           kind: 'actor',
           origin: 'session',
           nodeId: 'node_first',
+          sessionId: 'sesn_first',
+          sessionIndex: 1,
           pushIndex: 1,
           aggregateId: 'box',
           claims: {

@@ -992,6 +992,23 @@ export function installHostRecoveryTransport(props: {
         }
         response = reply(message);
         if (
+          label.startsWith('plan283-production-refusal-') &&
+          Array.isArray(response)
+        ) {
+          const [admission] = response;
+          response = {
+            type: admission.type + 'Failed',
+            pushIndex: admission.pushIndex,
+            failure: {
+              _tag: 'ZerospinError',
+              code: 'command-admission-grant-invalid',
+              message: 'Grant invalid',
+              status: null,
+              extra: null,
+            },
+          };
+        }
+        if (
           label.startsWith('plan283-production-guard-') &&
           Array.isArray(response)
         ) {
@@ -1392,6 +1409,56 @@ export function installAggregateRecoveryBackend(
                 updatedAt: new Date('2026-10-27T00:00:00.000Z'),
               },
             ],
+          },
+        },
+      };
+    }
+
+    async getCommandHistory() {
+      const refusal = await this.observation.accessFailure?.();
+      if (refusal) {
+        return {
+          link: null,
+          result: {
+            _tag: 'Failure',
+            failure: {
+              _tag: 'ZerospinError',
+              code: refusal,
+              message: refusal,
+              status: null,
+              cause: null,
+              extra: { identity: this.claims.identity },
+            },
+          },
+        };
+      }
+      return {
+        link: null,
+        result: {
+          _tag: 'Success',
+          success: {
+            commands: [
+              {
+                id: 'cmd_cached',
+                commandName: 'increment',
+                contractVersion: 1,
+                actorName: definition.actorName,
+                actorVersion: definition.actorVersion,
+                aggregateVersion: definition.aggregateVersion,
+                aggregateIndex: 1,
+                actorCommandIndex: 1,
+                payload: {},
+                sessionId: null,
+                sessionIndex: null,
+                outcome: {
+                  phase: 'execution',
+                  _tag: 'Success',
+                  success: 1,
+                  finalizedAt: new Date(100),
+                },
+              },
+            ],
+            hasOlder: false,
           },
         },
       };

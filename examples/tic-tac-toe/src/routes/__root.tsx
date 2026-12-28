@@ -4,6 +4,7 @@ import {
   Outlet,
   Scripts,
 } from '@tanstack/react-router';
+import { ZerospinDevtoolsLoader } from '@zerospin/react/ZerospinDevtoolsLoader';
 
 import stylesheet from '../style.css?url';
 
@@ -27,6 +28,7 @@ function RootDocument() {
       </head>
       <body>
         <Outlet />
+        <ZerospinDevtoolsLoader />
         <Scripts />
       </body>
     </html>

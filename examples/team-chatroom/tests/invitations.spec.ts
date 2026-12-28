@@ -45,6 +45,7 @@ const admin = {
     identityBindings: teamV2.actors.admin.identityBindings,
   },
   nodeId: 'node_alice',
+  sessionId: 'sesn_alice',
   sessionName: 'admin',
 } as const;
 const account = {
@@ -56,6 +57,7 @@ const account = {
   contractVersion: 1,
   claims: { identity: { userId: 'bob' }, claims: {} },
   nodeId: 'node_bob',
+  sessionId: 'sesn_bob',
   sessionName: 'users',
 } as const;
 const offer = {
@@ -69,6 +71,7 @@ const invite = {
   ...admin,
   commandName: 'inviteMember',
   id: 'cmd_offer',
+  sessionIndex: 1,
   pushIndex: 1,
   payload: offer,
 } as const;
@@ -76,6 +79,7 @@ const refresh = {
   ...account,
   commandName: 'refreshInvitations',
   id: 'cmd_refresh',
+  sessionIndex: 1,
   pushIndex: 1,
   payload: { userId: 'bob' },
 } as const;
@@ -152,6 +156,7 @@ it.effect(
       yield* push({
         ...responses,
         id: 'cmd_accept',
+        sessionIndex: 2,
         pushIndex: 2,
         payload: accept,
       });
@@ -176,6 +181,7 @@ it.effect(
       yield* push({
         ...responses,
         id: 'cmd_again',
+        sessionIndex: 4,
         pushIndex: 4,
         payload: accept,
       });
@@ -211,7 +217,13 @@ it.effect(
       yield* push(invite);
       yield* flush();
       const hidden = yield* Effect.exit(
-        push({ ...responses, id: 'cmd_early', pushIndex: 1, payload: accept }),
+        push({
+          ...responses,
+          id: 'cmd_early',
+          sessionIndex: 1,
+          pushIndex: 1,
+          payload: accept,
+        }),
       );
       expect(Exit.findErrorOption(hidden)).toMatchObject({
         value: { code: 'invitation-unavailable' },
@@ -223,6 +235,7 @@ it.effect(
       yield* push({
         ...responses,
         id: 'cmd_accept',
+        sessionIndex: 3,
         pushIndex: 3,
         payload: accept,
       });
@@ -236,6 +249,7 @@ it.effect(
         push({
           ...responses,
           id: 'cmd_retry',
+          sessionIndex: 4,
           pushIndex: 4,
           payload: { ...accept, actionId: 'iva_again' },
         }),
@@ -260,6 +274,7 @@ it.effect.each(['revoked', 'expired'] as const)(
       yield* push({
         ...responses,
         id: 'cmd_accept',
+        sessionIndex: 1,
         pushIndex: 1,
         payload: accept,
       });
@@ -271,6 +286,7 @@ it.effect.each(['revoked', 'expired'] as const)(
           ...admin,
           id: 'cmd_revoke',
           commandName: 'revokeInvitation',
+          sessionIndex: 2,
           pushIndex: 2,
           payload: {
             requestedByUserId: 'alice',
@@ -302,9 +318,11 @@ it.effect(
         push({
           ...responses,
           id: 'cmd_wrong_account',
+          sessionIndex: 1,
           pushIndex: 1,
           claims: { identity: { userId: 'sam' }, claims: {} },
           nodeId: 'node_sam',
+          sessionId: 'sesn_sam',
           payload: { ...accept, userId: 'sam' },
         }),
       );
@@ -325,6 +343,7 @@ it.effect(
       yield* push({
         ...responses,
         id: 'cmd_decline',
+        sessionIndex: 1,
         pushIndex: 1,
         payload: { ...accept, action: 'decline' },
       });
@@ -373,6 +392,7 @@ it.effect('keeps equal invitation IDs from different Teams separate', () =>
     yield* push({
       ...responses,
       id: 'cmd_join_blue',
+      sessionIndex: 1,
       pushIndex: 1,
       payload: { ...decision, teamId: 'blue' },
     });
@@ -417,6 +437,7 @@ it.effect(
         id: 'cmd_previous',
         claims: { identity: { userId: 'sam' }, claims: {} },
         nodeId: 'node_sam',
+        sessionId: 'sesn_sam',
         payload: { userId: 'sam' },
       });
       yield* flush();
@@ -436,6 +457,7 @@ it.effect(
       yield* push({
         ...responses,
         id: 'cmd_join',
+        sessionIndex: 1,
         pushIndex: 1,
         payload: accept,
       });
@@ -482,6 +504,7 @@ it.effect('refuses a second recipient for an existing invitation ID', () =>
       push({
         ...direct,
         id: 'cmd_replace',
+        sessionIndex: 2,
         pushIndex: 2,
         payload: { ...direct.payload, targetUserId: 'another-user' },
       }),

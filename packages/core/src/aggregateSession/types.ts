@@ -9,6 +9,7 @@ import { type Schema, type Scope } from 'effect';
 import type { StoreApi } from 'zustand';
 
 import type { INodeState } from '../aggregateSession/NodeState.ts';
+import type { ICommandHistorySession } from '../commandHistory/types.ts';
 import type { IBrowserCommand } from '../contracts/BrowserCommandSchema.ts';
 import type {
   IAggregateContractRelease,
@@ -232,6 +233,7 @@ export type IAggregateCommandSession<
   readonly store: {
     getState(): ISessionLifecycleState & {
       initialized: IInitializedAggregateSession | null;
+      nodeState?: { blockedWork: boolean } | null | undefined;
     };
   };
 };
@@ -239,31 +241,32 @@ export type IAggregateCommandSession<
 export type IAggregateSession<
   DEFINITION extends IAggregateSessionDefinition = IAggregateSessionDefinition,
   SERVICES = never,
-> = ISessionExecution<IAggregateSessionServices<DEFINITION, SERVICES>> & {
-  readonly reportFailure: ISessionFailureReporter;
-  readonly sessionDefinition: DEFINITION;
+> = ICommandHistorySession &
+  ISessionExecution<IAggregateSessionServices<DEFINITION, SERVICES>> & {
+    readonly reportFailure: ISessionFailureReporter;
+    readonly sessionDefinition: DEFINITION;
 
-  /**
-   * One-shot readiness callback. Registration after initialization invokes
-   * the handler synchronously; registration before it fires once in the next
-   * microtask after the initialized transition. Success-only: a failed
-   * bootstrap never fires it. Returns an unsubscribe for pending handlers.
-   */
-  onInitialized(
-    handler: (props: {
-      state: IInitializedAggregateSessionState<
-        DEFINITION['models'],
-        DEFINITION['claimsSchema']['Type'],
-        DEFINITION
-      >;
-    }) => void,
-  ): () => void;
-  /** Publish the complete uninitialized state synchronously; resource disposal belongs to the runtime. */
-  release(): void;
-  readonly sessionId: ISessionId | null;
-  store: IAggregateSessionStoreApi<
-    DEFINITION['models'],
-    DEFINITION['claimsSchema']['Type'],
-    DEFINITION
-  >;
-};
+    /**
+     * One-shot readiness callback. Registration after initialization invokes
+     * the handler synchronously; registration before it fires once in the next
+     * microtask after the initialized transition. Success-only: a failed
+     * bootstrap never fires it. Returns an unsubscribe for pending handlers.
+     */
+    onInitialized(
+      handler: (props: {
+        state: IInitializedAggregateSessionState<
+          DEFINITION['models'],
+          DEFINITION['claimsSchema']['Type'],
+          DEFINITION
+        >;
+      }) => void,
+    ): () => void;
+    /** Publish the complete uninitialized state synchronously; resource disposal belongs to the runtime. */
+    release(): void;
+    readonly sessionId: ISessionId | null;
+    store: IAggregateSessionStoreApi<
+      DEFINITION['models'],
+      DEFINITION['claimsSchema']['Type'],
+      DEFINITION
+    >;
+  };

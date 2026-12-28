@@ -59,7 +59,15 @@ const aggregateOwnerMain =
 const serviceOwnerMain =
   './packages/owner-release-worker/src/ServiceReleaseWorker.ts';
 
-const rootRepos = new Set(['SystemRepo', 'AggregateChain', 'ServiceChain']);
+const rootRepos = new Set([
+  'SystemRepo',
+  'AggregateChain',
+  'ServiceChain',
+  'AggregateActorCommandChain',
+  'AggregateActorCommandArchive',
+  'ServiceActorCommandChain',
+  'ServiceActorCommandArchive',
+]);
 
 interface IFixtureRelease {
   retained?: true;
@@ -583,6 +591,22 @@ const workerOptions = {
     ZEROSPIN_SECRET_KEY: 'sk_dev',
   },
   durableObjects: {
+    AGGREGATE_ACTOR_COMMAND_CHAIN: {
+      className: 'AggregateActorCommandChain',
+      useSQLite: true,
+    },
+    AGGREGATE_ACTOR_COMMAND_ARCHIVE: {
+      className: 'AggregateActorCommandArchive',
+      useSQLite: true,
+    },
+    SERVICE_ACTOR_COMMAND_CHAIN: {
+      className: 'ServiceActorCommandChain',
+      useSQLite: true,
+    },
+    SERVICE_ACTOR_COMMAND_ARCHIVE: {
+      className: 'ServiceActorCommandArchive',
+      useSQLite: true,
+    },
     AGGREGATE_CHAIN: { className: 'AggregateChain', useSQLite: true },
     AGGREGATE_ACTOR_VERSION_CHAIN: {
       className: 'AggregateActorVersionChain',
@@ -706,7 +730,7 @@ export async function teamBrowserWorkers() {
     {
       contents: [
         setup,
-        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo } from './packages/system-worker/src/SystemWorker.ts';",
+        "export { InstanceRouter, AggregateChain, ServiceChain, SystemRepo, AggregateActorCommandChain, AggregateActorCommandArchive, ServiceActorCommandChain, ServiceActorCommandArchive } from './packages/system-worker/src/SystemWorker.ts';",
         "export { TeamBrowserWorker as default } from './packages/system-worker/tests/team-chatroom-identity/TeamBrowserWorker.ts';",
       ].join('\n'),
     },
@@ -1304,7 +1328,7 @@ async function makeFixturePlacement(
     {
       contents: [
         setupServingSystem,
-        `export { InstanceRouter } from ${JSON.stringify(resolve(systemWorker))};`,
+        `export { InstanceRouter, AggregateActorCommandChain, AggregateActorCommandArchive, ServiceActorCommandChain, ServiceActorCommandArchive } from ${JSON.stringify(resolve(systemWorker))};`,
         project === 'aggregate-time-v2'
           ? aggregateTimeRootFixture()
           : `export { default } from ${JSON.stringify(resolve(systemWorker))};`,

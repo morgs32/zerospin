@@ -372,7 +372,11 @@ export function makeDORepo<
                 ? undefined
                 : env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY &&
                     (repoType === 'AggregateChain' ||
-                      repoType === 'ServiceChain')
+                      repoType === 'ServiceChain' ||
+                      repoType === 'AggregateActorCommandChain' ||
+                      repoType === 'AggregateActorCommandArchive' ||
+                      repoType === 'ServiceActorCommandChain' ||
+                      repoType === 'ServiceActorCommandArchive')
                   ? (yield* getSystemSpec()).hash
                   : 'getSystemSpecHash' in props
                     ? props.getSystemSpecHash()

@@ -440,6 +440,13 @@ export function installServiceRecoveryBackend(
       };
     }
 
+    async getCommandHistory() {
+      return {
+        link: null,
+        result: { _tag: 'Success', success: { commands: [], hasOlder: false } },
+      };
+    }
+
     async createWebSocketTicket() {
       const refusal =
         this.renewed &&

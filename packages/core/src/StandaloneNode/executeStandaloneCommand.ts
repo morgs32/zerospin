@@ -15,6 +15,7 @@ import type {
   IAggregateSessionDefinition,
 } from '../aggregateSession/types.ts';
 import { applyOperationTx } from '../contracts/applyOperationTx.ts';
+import { CommandOutcomeSchema } from '../contracts/CommandOutcomeSchema.ts';
 import { decodeAndAdaptPayload } from '../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import {
   encodeDispositionTuple,
@@ -36,12 +37,14 @@ import type { IEncodedResourceShape } from '../models/types.ts';
 import { nodeWriteRefusal } from '../Node/makeNodeSqlGate.ts';
 import { makeResourceFromEncodedRow } from '../Node/resourceEnvelope.ts';
 
+import { standaloneCommandOutcomes } from './standaloneCommandOutcomes.ts';
+
 /*
  * Evaluate the original inside StandaloneAggregateNode.executeNext's transaction.
  * 1. Resolve the command against the bound Standalone definition.
  * 2. Apply the program under a savepoint and read back affected rows.
  * 3. Undo writes on refusal and classify the error.
- * 4. Return the selected final for the Node to retain.
+ * 4. Save the execution outcome with the selected final and its checkpoint.
  */
 export const executeStandaloneCommand = makeFn(
   'StandaloneNode.executeStandaloneCommand',
@@ -186,6 +189,15 @@ export const executeStandaloneCommand = makeFn(
     finalizedAt,
   };
   const aggregateIndex = checkpoint.aggregateIndex + 1;
+  // The selected final carries only a failure and resource delta. Persist the
+  // actual result before the outer transaction advances the checkpoint.
+  yield* Effect.promise(() =>
+    db.insert(standaloneCommandOutcomes).values({
+      aggregateIndex,
+      pushIndex: command.pushIndex,
+      outcome: Schema.encodeSync(CommandOutcomeSchema)(outcome),
+    }),
+  );
   return {
     id: command.id,
     commandName: command.commandName,

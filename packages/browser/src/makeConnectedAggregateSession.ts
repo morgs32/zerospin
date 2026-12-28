@@ -25,6 +25,7 @@ import * as Schema from 'effect/Schema';
 import { makeConnectedAggregateConnection } from './AggregateNode/makeConnectedAggregateConnection.ts';
 import { applicationLayer as getApplicationLayer } from './browserSession/applicationLayer.ts';
 import type { IBrowserSessionInitializeOptions } from './browserSession/types.ts';
+import { makeAggregateCommandHistory } from './commandHistory/makeAggregateCommandHistory.ts';
 import {
   readConnectedUser,
   subscribeConnectedUser,
@@ -319,6 +320,10 @@ export function makeConnectedAggregateSession<
     return lifecycle.dispose();
   };
   return Object.assign(coreSession, {
+    commandHistory: makeAggregateCommandHistory(
+      coreSession,
+      () => activeConnection,
+    ),
     systemName,
     claimsSchema,
     initialize,

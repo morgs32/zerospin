@@ -760,6 +760,7 @@ describe('Shopping catalog', () => {
             payload,
             contractVersion: 1,
             id: 'cmd_catalog',
+            sessionIndex: 1,
             pushIndex: 1,
           }),
         );

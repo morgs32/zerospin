@@ -28,6 +28,7 @@ import { isEqual } from 'es-toolkit';
 import { type makeSessionFailureObserver } from '../Node/makeSessionFailureObserver.ts';
 import type { IStagedCommandRecovery } from '../stagedCommandJournal/recoverStagedCommands.ts';
 
+import { canUseLocalView } from './canUseLocalView.ts';
 import type { openServiceReplica } from './openServiceReplica.ts';
 import type { IServiceReplica } from './replicaConnection.ts';
 import { validateServiceNodeDeliveryEnvelope } from './validateNodeDeliveryEnvelope.ts';
@@ -294,9 +295,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
           publish(previous => ({
             ...previous,
             initialized:
-              !awaitingReplay &&
-              !delivery.state.blockedWork &&
-              delivery.state.localAvailability === 'available'
+              !awaitingReplay && canUseLocalView(delivery.state)
                 ? prepared
                 : null,
             nodeState: {
@@ -345,11 +344,7 @@ export const makeServiceReplicaReceiver = Effect.fn(
           publish(previous => ({
             ...previous,
             initialized:
-              !awaitingReplay &&
-              !state.blockedWork &&
-              state.localAvailability === 'available'
-                ? prepared
-                : null,
+              !awaitingReplay && canUseLocalView(state) ? prepared : null,
             ...(prior == null
               ? {}
               : {

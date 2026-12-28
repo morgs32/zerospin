@@ -12,6 +12,14 @@ below the drag threshold preserves the last usable reopen height. The popup owns
 its copied styles, theme and pagehide/host-unload cleanup. One MemoryRouter retains
 routes while the panel is closed and resets to Sessions on shell remount.
 
+Select a Session and open **Commands** to inspect its local command rows.
+**Command History** shows the selected Actor's private history on that owner,
+including pending local submissions and finalized commands from other Sessions
+or direct calls by the same verified identity. Standalone Sessions show local
+history. Expand a row to inspect the payload, staging outcome and execution
+outcome or admission refusal. **Load older commands** requests the next page.
+Closing the panel or leaving the tab releases the history subscription.
+
 Session logs build one pure graph from retained telemetry. Exact-trace parent
 lookup, stable invocation ordering and one timing axis drive the waterfall.
 Missing, cross-trace, ambiguous and cyclic relationships remain visible as

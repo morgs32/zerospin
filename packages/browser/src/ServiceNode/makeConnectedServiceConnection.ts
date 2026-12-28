@@ -17,6 +17,8 @@ import type * as Scope from 'effect/Scope';
 import { isEqual } from 'es-toolkit';
 
 import type { ICredentialsAdmission } from '../browserSession/types.ts';
+import { connectedHistory } from '../commandHistory/connectedHistory.ts';
+import type { IHistoryConnection } from '../commandHistory/types.ts';
 import { withConnectedUserRevision } from '../connectedUser.ts';
 import { acquireWorkerPort } from '../Node/acquireWorkerPort.ts';
 import { admissionValue } from '../Node/admissionValue.ts';
@@ -76,9 +78,12 @@ export function makeConnectedServiceConnection(props: {
     IResult<ICredentialsAdmission, IAnyError | IZerospinErrorJson>
   >;
   boundClaims?: Readonly<Record<string, unknown>> | undefined;
-}): IServiceReplicaConnection & {
-  start(replica: IServiceReplica): Effect.Effect<void, IAnyError, Scope.Scope>;
-} {
+}): IServiceReplicaConnection &
+  IHistoryConnection & {
+    start(
+      replica: IServiceReplica,
+    ): Effect.Effect<void, IAnyError, Scope.Scope>;
+  } {
   const {
     sessionId,
     signal,
@@ -745,6 +750,7 @@ export function makeConnectedServiceConnection(props: {
     void dispose().catch(() => undefined);
   };
   const connection = {
+    ...connectedHistory(() => (disposed ? null : node)),
     journalIdentityKey: () =>
       !disposed && selectedKey && storageGeneration !== undefined
         ? serviceJournals.journalKey(selectedKey, storageGeneration)
