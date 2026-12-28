@@ -99,6 +99,10 @@ export interface IAggregateOperations {
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['subscribeSelection']
   >;
+  catchupAggregateSelection: IAddressed<
+    typeof aggregateVersionRepoNameUtils.makeName,
+    IAggregateVersionRepo['catchupSelection']
+  >;
   catchupAggregateCommands: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['catchupCommands']
@@ -241,6 +245,10 @@ export interface IServiceOperations {
   subscribeServiceSelection: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['subscribeSelection']
+  >;
+  catchupServiceSelection: IAddressed<
+    typeof serviceVersionRepoNameUtils.makeName,
+    IServiceVersionRepo['catchupSelection']
   >;
   catchupServiceCommands: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,

@@ -12,6 +12,7 @@ import { identity } from 'effect/Function';
 /* oxlint-disable eslint/no-restricted-imports -- Test the enrollment transaction with Team's declaration and Repo alarm. */
 import { makeRepoAlarms } from '../../../packages/system-worker/src/makeDORepo/makeRepoAlarms.ts';
 import {
+  resolveAggregateSubscription,
   subscribeAggregateSelection,
   subscribeServiceSelection,
 } from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionEnrollment.ts';
@@ -53,23 +54,35 @@ describe('VersionRepo selection enrollment', () => {
           db,
           key,
           commitWithRecovery,
-          subscriber: {
-            systemId: key.systemId,
-            serviceName: 'users',
-            serviceVersion: 1,
+          subscription: {
+            subscriber: {
+              systemId: key.systemId,
+              serviceName: 'users',
+              serviceVersion: 1,
+            },
+            binding,
           },
-          binding,
           activate: async () => {},
           getSystemSpec: () => Effect.succeed(spec),
         };
         const forged = yield* Effect.exit(
           subscribeAggregateSelection({
             ...props,
-            binding: { ...binding, aggregateId: 'beacon' },
+            subscription: {
+              ...props.subscription,
+              binding: { ...binding, aggregateId: 'beacon' },
+            },
           }),
         );
         expect(Exit.findErrorOption(forged)).toMatchObject({
           value: { code: 'selection-binding-mismatch' },
+        });
+        const historical = { ...props.subscription, through: 1 };
+        const refused = yield* Effect.exit(
+          resolveAggregateSubscription({ ...props, subscription: historical }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'selection-binding-invalid' },
         });
         expect(attempts).toBe(0);
         const failed = yield* Effect.exit(subscribeAggregateSelection(props));
@@ -108,8 +121,7 @@ describe('VersionRepo selection enrollment', () => {
         const props = {
           db,
           key,
-          subscriber,
-          binding,
+          subscription: { subscriber, binding },
           commitWithRecovery: identity,
           activate: async () => {},
           getSystemSpec: () => Effect.succeed(profileSpec),
@@ -117,7 +129,10 @@ describe('VersionRepo selection enrollment', () => {
         const forged = yield* Effect.exit(
           subscribeServiceSelection({
             ...props,
-            binding: { ...binding, aggregateId: 'beacon' },
+            subscription: {
+              ...props.subscription,
+              binding: { ...binding, aggregateId: 'beacon' },
+            },
           }),
         );
         expect(Exit.findErrorOption(forged)).toMatchObject({

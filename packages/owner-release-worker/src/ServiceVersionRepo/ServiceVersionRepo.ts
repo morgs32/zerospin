@@ -38,7 +38,10 @@ import {
 } from '@zerospin/system-worker/makeOutboxSubscriber/makeOutboxSubscriber';
 import { makeRecoveryRegistry } from '@zerospin/system-worker/makeRecoveryRegistry/makeRecoveryRegistry';
 import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
-import { subscribeServiceSelection } from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
+import {
+  resolveServiceSubscription,
+  subscribeServiceSelection,
+} from '@zerospin/system-worker/makeSelectionFanoutQueue/selectionEnrollment';
 import {
   getLocalServiceVersionChain,
   getServiceVersionChain,
@@ -205,25 +208,27 @@ export class ServiceVersionRepo
 
   readonly #execution = Semaphore.makeUnsafe(1);
 
+  readonly #selectionFanout = makeSelectionFanoutQueue({
+    recoveryRegistry: this.recoveryRegistry,
+    db: this.db,
+    getRelease: () => this.#getRelease(),
+    admit: delivery =>
+      Effect.gen({ self: this }, function* () {
+        const { binding } = delivery;
+        const chain = yield* getAggregateChain({
+          key: {
+            systemId: this.key.systemId,
+            aggregateName: binding.aggregateName,
+            aggregateId: binding.aggregateId,
+          },
+        });
+        return yield* Effect.promise(() =>
+          chain.admitServiceSelection({ source: this.key, ...delivery }),
+        ).pipe(Effect.flatMap(readRpcEnvelope));
+      }),
+  });
+
   override onRepoStartup() {
-    makeSelectionFanoutQueue({
-      db: this.db,
-      release: this.#getRelease(),
-      admit: delivery =>
-        Effect.gen({ self: this }, function* () {
-          const { binding } = delivery;
-          const chain = yield* getAggregateChain({
-            key: {
-              systemId: this.key.systemId,
-              aggregateName: binding.aggregateName,
-              aggregateId: binding.aggregateId,
-            },
-          });
-          return yield* Effect.promise(() =>
-            chain.admitServiceSelection({ source: this.key, ...delivery }),
-          ).pipe(Effect.flatMap(readRpcEnvelope));
-        }),
-    }).register(this.recoveryRegistry);
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
       Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
     );
@@ -531,17 +536,31 @@ export class ServiceVersionRepo
   async subscribeSelection(
     props: Parameters<IServiceVersionRepo['subscribeSelection']>[0],
   ) {
-    const { subscriber, binding } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
       subscribeServiceSelection({
-        subscriber,
-        binding,
+        subscription: props,
         activate: this.activate,
         key: this.key,
         db: this.db,
         getSystemSpec,
         commitWithRecovery: this.repoAlarms.commitWithRecovery,
       }).pipe(makeWorkerRpcEnvelope),
+    );
+  }
+
+  async catchupSelection(
+    props: Parameters<IServiceVersionRepo['catchupSelection']>[0],
+  ) {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      resolveServiceSubscription({
+        subscription: props,
+        activate: this.activate,
+        key: this.key,
+        getSystemSpec,
+      }).pipe(
+        Effect.flatMap(declared => this.#selectionFanout.catchup(declared)),
+        makeWorkerRpcEnvelope,
+      ),
     );
   }
 

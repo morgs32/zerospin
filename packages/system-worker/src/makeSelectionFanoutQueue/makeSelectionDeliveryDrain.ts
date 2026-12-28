@@ -1,0 +1,145 @@
+import type { IDb } from '@zerospin/core/drizzle/types';
+import type { ISelectionBinding } from '@zerospin/core/models/selectionBinding';
+import { makeZerospinError } from '@zerospin/error';
+import { and, eq } from 'drizzle-orm';
+import type * as Cause from 'effect/Cause';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
+
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+
+import { subscriptionWhere } from './selectionBindingColumns.js';
+import { selectionDbConfig } from './selectionStorage.js';
+
+const { subscriptions, selections } = selectionDbConfig.schema;
+type IResume = (result: Effect.Effect<number, unknown>) => void;
+
+export function makeSelectionDeliveryDrain(props: {
+  db: IDb;
+  recoveryRegistry: IRecoveryRegistry;
+  due: (limit?: number) => number[];
+  deliver: (subscriberId: number) => Effect.Effect<number, unknown>;
+}) {
+  const { db, recoveryRegistry, due, deliver } = props;
+  const waiters = new Map<number, Map<IResume, number>>();
+  const inFlight = new Set<number>();
+  const failures = new Map<
+    number,
+    { cause: Cause.Cause<unknown>; retryAt: number }
+  >();
+
+  let round: number[] = [];
+  let filling = false;
+
+  function settle(id: number, exit: Exit.Exit<number, unknown>) {
+    inFlight.delete(id);
+    if (Exit.isFailure(exit)) {
+      failures.set(id, { cause: exit.cause, retryAt: Date.now() + 1_000 });
+    }
+    const waiting = waiters.get(id);
+    if (!waiting) return;
+    for (const [resume, through] of waiting) {
+      if (Exit.isSuccess(exit) && exit.value < through) continue;
+      waiting.delete(resume);
+      resume(
+        Exit.isFailure(exit)
+          ? Effect.failCause(exit.cause)
+          : Effect.succeed(through),
+      );
+    }
+    if (!waiting.size) waiters.delete(id);
+  }
+
+  // Each due subscriber gets one turn per round. A completed turn frees its
+  // slot immediately, even when another Chain still owes a reply.
+  function start() {
+    // A synchronous delivery can settle before its launcher returns.
+    if (filling) return;
+    filling = true;
+    try {
+      while (inFlight.size < 4) {
+        if (!round.length) {
+          const now = Date.now();
+          round = due()
+            .filter(
+              id =>
+                !inFlight.has(id) && (failures.get(id)?.retryAt ?? 0) <= now,
+            )
+            .reverse();
+        }
+        const id = round.pop();
+        if (id === undefined) return;
+        failures.delete(id);
+        inFlight.add(id);
+        recoveryRegistry.start(
+          deliver(id).pipe(
+            Effect.onExit(exit =>
+              Effect.sync(() => {
+                settle(id, exit);
+                start();
+              }),
+            ),
+            Effect.asVoid,
+          ),
+        );
+      }
+    } finally {
+      filling = false;
+    }
+  }
+  // The alarm must still see due work while every recipient is cooling down.
+  recoveryRegistry.registerDrain(
+    'selectionFanout',
+    () => due(1).length > 0,
+    start,
+  );
+
+  // Read the bound and install the waiter in the same synchronous turn.
+  // Cancelling it only detaches the caller. The Repo owns all delivery work.
+  return Effect.fn('SelectionFanout.catchup')((binding: ISelectionBinding) =>
+    Effect.callback<number, unknown>(resume => {
+      const row = db
+        .select({
+          subscriberId: subscriptions.subscriberId,
+          acknowledgedIndex: subscriptions.acknowledgedIndex,
+          through: selections.tip,
+        })
+        .from(subscriptions)
+        .innerJoin(
+          selections,
+          eq(subscriptions.selectionId, selections.selectionId),
+        )
+        .where(
+          and(
+            subscriptionWhere(subscriptions, binding),
+            eq(selections.actorName, binding.actorName),
+            eq(selections.actorVersion, binding.actorVersion),
+            eq(selections.aggregateId, binding.aggregateId),
+          ),
+        )
+        .get();
+      if (!row) {
+        resume(Effect.fail(makeZerospinError('selection-binding-mismatch')));
+        return;
+      }
+      const { subscriberId, acknowledgedIndex, through } = row;
+      if (acknowledgedIndex !== null && acknowledgedIndex >= through) {
+        resume(Effect.succeed(through));
+        return;
+      }
+      const failure = failures.get(subscriberId);
+      if (failure && failure.retryAt > Date.now()) {
+        resume(Effect.failCause(failure.cause));
+        return;
+      }
+      const waiting = waiters.get(subscriberId) ?? new Map<IResume, number>();
+      waiters.set(subscriberId, waiting);
+      waiting.set(resume, through);
+      start();
+      return Effect.sync(() => {
+        waiting.delete(resume);
+        if (!waiting.size) waiters.delete(subscriberId);
+      });
+    }),
+  );
+}

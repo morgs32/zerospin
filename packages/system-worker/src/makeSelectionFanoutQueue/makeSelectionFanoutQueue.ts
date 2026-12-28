@@ -15,12 +15,12 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { makeAbbreviationIdSchema } from '@zerospin/shapes';
 import { and, asc, eq, gt, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
-import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import { isEqual, pick } from 'es-toolkit';
 
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 
+import { makeSelectionDeliveryDrain } from './makeSelectionDeliveryDrain.js';
 import {
   selectionBindingColumns,
   subscriptionWhere,
@@ -68,7 +68,7 @@ const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
   }
   const { acknowledgedIndex, selectionId } = subscription;
   if (acknowledgedIndex !== null) {
-    if (acknowledgedIndex === selection.tip) return;
+    if (acknowledgedIndex === selection.tip) return acknowledgedIndex;
     const row = tx
       .select()
       .from(pendingChanges)
@@ -194,10 +194,11 @@ const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
 
 export function makeSelectionFanoutQueue(props: {
   db: IDb;
-  release: IRelease;
+  getRelease: () => IRelease;
+  recoveryRegistry: IRecoveryRegistry;
   admit: (delivery: ISelectionDelivery) => Effect.Effect<unknown, unknown>;
 }) {
-  const { db, release, admit } = props;
+  const { db, getRelease, recoveryRegistry, admit } = props;
   const due = (limit = -1) =>
     db
       .select({ subscriberId: subscriptions.subscriberId })
@@ -219,8 +220,11 @@ export function makeSelectionFanoutQueue(props: {
   const deliver = Effect.fn('SelectionFanout.deliver')(function* (
     subscriberId: number,
   ) {
-    const delivery = yield* readDeliveryTx(db, { subscriberId, release });
-    if (!delivery) return;
+    const delivery = yield* readDeliveryTx(db, {
+      subscriberId,
+      release: getRelease(),
+    });
+    if (typeof delivery === 'number') return delivery;
     const assignment = yield* Schema.decodeUnknownEffect(AssignmentSchema)(
       yield* admit(delivery),
       { onExcessProperty: 'error' },
@@ -231,24 +235,13 @@ export function makeSelectionFanoutQueue(props: {
       }),
     );
     yield* acknowledgeTx(db, { subscriberId, delivery, assignment });
+    return assignment.sourceIndex;
   });
-  function register(registry: IRecoveryRegistry) {
-    registry.register(
-      'selectionFanout',
-      Effect.gen(function* () {
-        const results = yield* Effect.forEach(
-          due(),
-          id => Effect.exit(deliver(id)),
-          { concurrency: 4 },
-        );
-        for (const result of results) {
-          if (Exit.isFailure(result)) {
-            return yield* Effect.failCause(result.cause);
-          }
-        }
-      }),
-      () => due(1).length > 0,
-    );
-  }
-  return { due, deliver, register };
+  const catchup = makeSelectionDeliveryDrain({
+    db,
+    recoveryRegistry,
+    due,
+    deliver,
+  });
+  return { due, deliver, catchup };
 }

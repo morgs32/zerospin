@@ -1,0 +1,313 @@
+import { describe, expect, it } from '@effect/vitest';
+import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
+import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IAnyModels } from '@zerospin/core/models/types';
+import { openHarnessDb } from '@zerospin/core/testing/systemHarness/openHarnessDb';
+import { makeSelectionFanoutQueue } from '@zerospin/system-worker/makeSelectionFanoutQueue/makeSelectionFanoutQueue';
+import { eq } from 'drizzle-orm';
+import { Clock, Deferred, Effect, Exit, Fiber } from 'effect';
+import * as TestClock from 'effect/testing/TestClock';
+import { vi } from 'vitest';
+
+/* oxlint-disable eslint/no-restricted-imports -- Exercise source recovery against Team Chatroom storage. */
+import {
+  enrollSelectionTx,
+  selectionDbConfig,
+} from '../../../packages/system-worker/src/makeSelectionFanoutQueue/selectionStorage.ts';
+import { teamV2 } from '../src/zerospin/teamV2.ts';
+/* oxlint-enable eslint/no-restricted-imports */
+
+import { openSelectionAlarms } from './selection/openSelectionAlarms.ts';
+
+const users = {
+  systemId: 'chatroom',
+  aggregateName: 'team',
+  aggregateVersion: 2,
+  aggregateId: 'acme',
+  serviceName: 'users',
+  serviceVersion: 1,
+  actorName: 'invitationDirectory',
+  actorVersion: 1,
+  namespace: 'teamInvitations',
+};
+const models: IAnyModels = teamV2.models;
+const openTeam = openHarnessDb(
+  makeResourceDbConfig({ models, otherTables: selectionDbConfig.tables }),
+);
+
+const { subscriptions, selections, pendingChanges } = selectionDbConfig.schema;
+
+function advance(db: IDb, previousSourceIndex: number, sourceIndex: number) {
+  return Effect.gen(function* () {
+    const { selectionId } = db
+      .update(selections)
+      .set({ tip: sourceIndex })
+      .returning()
+      .get()!;
+    db.insert(pendingChanges)
+      .values(
+        yield* selectionDbConfig.tables.pendingChanges.encodeRow({
+          selectionId,
+          sourceIndex,
+          previousSourceIndex,
+          changes: {
+            upserted: [],
+            deleted: [{ modelName: 'teamInvitation', id: 'inv_old' }],
+          },
+        }),
+      )
+      .run();
+  });
+}
+
+describe('Bounded selection catch-up', () => {
+  it.effect(
+    'waits at zero, isolates cancellation and shares the active delivery with the alarm',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
+        const entered = yield* Deferred.make<void>();
+        const admitted = yield* Deferred.make<void>();
+        let attempts = 0;
+        const queue = makeSelectionFanoutQueue({
+          db,
+          getRelease: () => teamV2,
+          recoveryRegistry,
+          admit: ({ binding, input }) =>
+            Effect.gen(function* () {
+              attempts++;
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(admitted);
+              return {
+                binding,
+                id: 'cmd_initial',
+                destinationIndex: 1,
+                sourceIndex: input.sourceIndex,
+              };
+            }),
+        });
+        yield* alarms.commitWithRecovery(enrollSelectionTx(db, users));
+        const refused = yield* Effect.exit(
+          queue.catchup({ ...users, namespace: 'unregistered' }),
+        );
+        expect(Exit.findErrorOption(refused)).toMatchObject({
+          value: { code: 'selection-binding-mismatch' },
+        });
+        expect(attempts).toBe(0);
+        const cancelled = yield* Effect.forkChild(queue.catchup(users));
+        yield* Deferred.await(entered);
+        const waiting = yield* queue
+          .catchup(users)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* alarms.run();
+        yield* Fiber.interrupt(cancelled);
+        expect(Exit.hasInterrupts(yield* Fiber.await(cancelled))).toBe(true);
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(admitted, undefined);
+        expect(yield* Fiber.join(waiting)).toBe(0);
+        expect(yield* queue.catchup(users)).toBe(0);
+        expect(attempts).toBe(1);
+        expect(queue.due()).toEqual([]);
+      }),
+  );
+  it.effect(
+    'refills a freed slot fairly while Search has a backlog and other calls remain stalled',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
+        const search = { ...users, serviceName: 'search' };
+        const stalled = ['archive', 'alerts', 'audit'].map(serviceName => ({
+          ...users,
+          serviceName,
+        }));
+        const feed = { ...users, serviceName: 'feed' };
+        for (const binding of [search, ...stalled, users, feed]) {
+          yield* alarms.commitWithRecovery(enrollSelectionTx(db, binding));
+        }
+        db.update(subscriptions)
+          .set({ acknowledgedIndex: 40 })
+          .where(eq(subscriptions.serviceName, 'search'))
+          .run();
+        yield* advance(db, 40, 41);
+        yield* advance(db, 41, 42);
+
+        const full = yield* Deferred.make<void>();
+        const admit41 = yield* Deferred.make<void>();
+        const admitRest = yield* Deferred.make<void>();
+        const search42 = yield* Deferred.make<void>();
+        const observed: string[] = [];
+        const queue = makeSelectionFanoutQueue({
+          db,
+          getRelease: () => teamV2,
+          recoveryRegistry,
+          admit: ({ binding, input }) =>
+            Effect.gen(function* () {
+              const { serviceName } = binding;
+              observed.push(serviceName + input.sourceIndex);
+              if (observed.length === 4) {
+                yield* Deferred.succeed(full, undefined);
+              }
+              if (serviceName === 'search' && input.sourceIndex === 42) {
+                yield* Deferred.succeed(search42, undefined);
+              }
+              if (serviceName !== 'users' && serviceName !== 'feed') {
+                yield* Deferred.await(
+                  input.sourceIndex === 41 ? admit41 : admitRest,
+                );
+              }
+              return {
+                binding,
+                id: 'cmd_initial',
+                destinationIndex: 1,
+                sourceIndex: input.sourceIndex,
+              };
+            }),
+        });
+        const waiting = yield* Effect.forkChild(queue.catchup(search));
+        yield* Deferred.await(full);
+        const healthy = yield* Effect.forkChild(queue.catchup(users));
+        yield* alarms.run();
+        expect(observed).toEqual([
+          'search41',
+          'archive42',
+          'alerts42',
+          'audit42',
+        ]);
+        yield* Deferred.succeed(admit41, undefined);
+        yield* Deferred.await(search42);
+        expect(yield* Fiber.join(healthy)).toBe(42);
+        expect(yield* queue.catchup(feed)).toBe(42);
+        expect(observed.slice(4)).toEqual(['users42', 'feed42', 'search42']);
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(admitRest, undefined);
+        expect(yield* Fiber.join(waiting)).toBe(42);
+        for (const binding of stalled) {
+          expect(yield* queue.catchup(binding)).toBe(42);
+        }
+        expect(queue.due()).toEqual([]);
+      }),
+  );
+  it.effect(
+    'keeps a failed Search visible to the alarm while Users succeeds and recovers Search after cooldown',
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { alarms, recoveryRegistry, wakeAt, settled } =
+          yield* openSelectionAlarms;
+        const clock = yield* Clock.Clock;
+        const now = vi
+          .spyOn(Date, 'now')
+          .mockImplementation(() => clock.currentTimeMillisUnsafe());
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            now.mockRestore();
+          }),
+        );
+        const search = { ...users, serviceName: 'search' };
+        for (const binding of [search, users]) {
+          yield* alarms.commitWithRecovery(enrollSelectionTx(db, binding));
+        }
+        let attempts = 0;
+        const queue = makeSelectionFanoutQueue({
+          db,
+          getRelease: () => teamV2,
+          recoveryRegistry,
+          admit: ({ binding, input }) => {
+            if (binding.serviceName === 'search' && ++attempts === 1) {
+              return Effect.fail('search offline');
+            }
+            return Effect.succeed({
+              binding,
+              id: 'cmd_initial',
+              destinationIndex: 1,
+              sourceIndex: input.sourceIndex,
+            });
+          },
+        });
+        const [searchId] = queue.due();
+        const failure = yield* Effect.exit(queue.catchup(search));
+        expect(Exit.findErrorOption(failure)).toMatchObject({
+          value: 'search offline',
+        });
+        expect(yield* queue.catchup(users)).toBe(0);
+        yield* TestClock.adjust('999 millis');
+        yield* alarms.run();
+        yield* settled;
+        expect(queue.due()).toEqual([searchId]);
+        expect(wakeAt()).not.toBeNull();
+        expect(attempts).toBe(1);
+        const cooling = yield* Effect.exit(queue.catchup(search));
+        expect(Exit.findErrorOption(cooling)).toMatchObject({
+          value: 'search offline',
+        });
+        yield* TestClock.adjust(1);
+        yield* alarms.run();
+        yield* settled;
+        expect(attempts).toBe(2);
+        expect(queue.due()).toEqual([]);
+        yield* alarms.run();
+        expect(wakeAt()).toBeNull();
+      }),
+  );
+  for (const [timeline, initial] of [
+    ['releases 42 while delivery of 43 is blocked', 42],
+    ['covers 42 with an initial admission at 43', 43],
+  ] as const) {
+    it.effect(timeline, () =>
+      Effect.gen(function* () {
+        const db = yield* openTeam;
+        const { alarms, recoveryRegistry } = yield* openSelectionAlarms;
+        const offered = yield* Deferred.make<void>();
+        const reply = yield* Deferred.make<void>();
+        const delta = yield* Deferred.make<void>();
+        const admitDelta = yield* Deferred.make<void>();
+        const queue = makeSelectionFanoutQueue({
+          db,
+          getRelease: () => teamV2,
+          recoveryRegistry,
+          admit: ({ binding, input }) =>
+            Effect.gen(function* () {
+              if (input._tag === 'Initial') {
+                expect(input.sourceIndex).toBe(42);
+                yield* Deferred.succeed(offered, undefined);
+                yield* Deferred.await(reply);
+                return {
+                  binding,
+                  id: 'cmd_initial',
+                  destinationIndex: 1,
+                  sourceIndex: initial,
+                };
+              }
+              yield* Deferred.succeed(delta, undefined);
+              yield* Deferred.await(admitDelta);
+              return {
+                binding,
+                id: 'cmd_delta',
+                destinationIndex: 2,
+                sourceIndex: input.sourceIndex,
+              };
+            }),
+        });
+        yield* alarms.commitWithRecovery(enrollSelectionTx(db, users));
+        yield* advance(db, 0, 42);
+        const first = yield* Effect.forkChild(queue.catchup(users));
+        yield* Deferred.await(offered);
+        yield* advance(db, 42, 43);
+        const later = yield* queue
+          .catchup(users)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(reply, undefined);
+        expect(yield* Fiber.join(first)).toBe(42);
+        if (initial === 42) {
+          yield* Deferred.await(delta);
+          expect(later.pollUnsafe()).toBeUndefined();
+          yield* Deferred.succeed(admitDelta, undefined);
+        }
+        expect(yield* Fiber.join(later)).toBe(43);
+        expect(queue.due()).toEqual([]);
+      }),
+    );
+  }
+});
