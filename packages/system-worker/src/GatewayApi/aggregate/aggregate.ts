@@ -54,8 +54,7 @@ export const aggregate = rpcMethod({
       );
     }
     const spec = yield* findExecutableOwnerSpec({
-      aggregateName: name,
-      aggregateVersion: version,
+      release: { aggregateName: name, aggregateVersion: version },
     });
     if (spec === null) {
       yield* requireDevelopmentSystemReady();

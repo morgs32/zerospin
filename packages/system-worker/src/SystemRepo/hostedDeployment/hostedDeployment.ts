@@ -32,6 +32,7 @@ import {
 } from '../preflightAcceptedSystemSpec.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { readCurrentSystemSpecHash } from '../requireAcceptedSystemSpec.js';
+import { recordSelectionReadiness } from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
@@ -412,6 +413,7 @@ export async function hostedDeployment(props: {
         reason: failures.join('\n'),
       });
     }
+    recordSelectionReadiness(kv, spec, 'ready');
     const deploymentId = reused
       ? serving.servingDeploymentId
       : crypto.randomUUID();

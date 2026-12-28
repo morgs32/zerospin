@@ -1,3 +1,4 @@
+import type { IDb } from '@zerospin/core/drizzle/types';
 import type { IServiceSocketClientMessage } from '@zerospin/core/serviceSession/ServiceSocketProtocolSchema';
 import { encodeRpcOutcome } from '@zerospin/core/utils/encodeRpcOutcome';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -7,7 +8,9 @@ import { isEqual } from 'es-toolkit';
 import type { Connection } from 'partyserver';
 
 import { getServiceChain } from '../../ServiceChain/getServiceChain.js';
+import { accessClose } from '../authorizeSocket.js';
 import type { IServiceConnectionState } from '../connectionState.js';
+import { disposeConnection } from '../disposeConnection.js';
 import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 
 /*
@@ -21,6 +24,7 @@ import type { IServiceProjectionKey } from '../serviceActorVersionChainName.js';
 export const admitServiceSocketCommand = Effect.fn(
   'ServiceSession.admitSocketCommand',
 )(function* (props: {
+  db: IDb;
   connection: Connection<IServiceConnectionState>;
   key: IServiceProjectionKey;
   contractVersions: Readonly<Record<string, number>>;
@@ -29,7 +33,7 @@ export const admitServiceSocketCommand = Effect.fn(
     { type: 'pushServiceCommand' }
   >['command'];
 }) {
-  const { connection, key, contractVersions, command } = props;
+  const { db, connection, key, contractVersions, command } = props;
 
   // 1 — Claim synchronously so another push cannot overlap this one.
   const state = connection.state;
@@ -83,6 +87,13 @@ export const admitServiceSocketCommand = Effect.fn(
       Effect.sync(() => {
         if (!ownsClaim()) {
           return;
+        }
+        if (result._tag === 'Failure') {
+          const close = accessClose(result.failure);
+          if (close) {
+            disposeConnection({ db, connection, ...close });
+            return;
+          }
         }
         connection.send(
           JSON.stringify(

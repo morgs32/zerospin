@@ -6,8 +6,13 @@ import type { ISystemGatewayRpc } from '@zerospin/core/systemApi/ISystemGatewayR
 import { mediaLibraryStorage } from '@zerospin/media-library/server';
 import { makeSystemApi } from '@zerospin/sdk/server';
 import { newWebSocketRpcSession } from 'capnweb';
-import { runInDurableObject, SELF } from 'cloudflare:test';
-import { env } from 'cloudflare:workers';
+import {
+  evictDurableObject,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from 'cloudflare:test';
+import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
@@ -1057,6 +1062,76 @@ it('starts only the publishing release for a dormant Team during initialization'
   ]);
 });
 
+/*
+ * 1. Register a new Team while holding the SystemRepo alarm.
+ * 2. Evict SystemRepo and resume the enrollment at zero.
+ * 3. Offer an invitation and observe it in Users.
+ */
+it('recovers enrollment for a new Team after SystemRepo eviction and delivers later invitations', async () => {
+  // 1 — The registration must persist the pending enrollment.
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (_, state) => {
+    const setAlarm = state.storage.setAlarm.bind(state.storage);
+    vi.spyOn(state.storage, 'setAlarm').mockImplementation(() =>
+      setAlarm(Date.UTC(2100, 0)),
+    );
+  });
+
+  const { team, binding } = invitationSubscription('new-team');
+  const actors = instance.getAggregateApi(teamV2, team.aggregateId).actors;
+  const owner = actors.system();
+  const userId = aliceFacts.identity.userId;
+  expect(
+    (await Effect.runPromise(owner.addTeamMember({ userId }))).result._tag,
+  ).toBe('Success');
+
+  // Registration completed before the enrollment alarm could run.
+  const source = await Effect.runPromise(
+    getAggregateVersionRepo({ key: team }),
+  );
+  const subscriptions = async () =>
+    (await source.getRepoTableRows({ tableName: 'subscriptions' })).result;
+  expect(await subscriptions()).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [] },
+  });
+
+  // 2 — No new command drives initialization.
+  await evictDurableObject(catalog);
+  expect(await runDurableObjectAlarm(catalog)).toBe(true);
+  await expect.poll(subscriptions, { timeout: 8_000 }).toMatchObject({
+    _tag: 'Success',
+    success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
+  });
+
+  // 3 — The same subscription delivers subsequent changes.
+  expect(
+    (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
+      .result._tag,
+  ).toBe('Success');
+  const invitationId = 'inv_new_team';
+  const offered = await Effect.runPromise(
+    actors.admin(aliceFacts).inviteMember({
+      invitationId,
+      targetUserId: 'user_bob',
+      targetEmail: null,
+      role: 'member',
+    }),
+  );
+  expect(offered.result._tag).toBe('Success');
+  const { models } = system.services.users.releases[1];
+  const offers = api.executeServiceQuery({
+    serviceName: 'users',
+    serviceVersion: 1,
+    query: makeQueryDbVersion({ models }).findMany(models.teamInvitation, {
+      where: { aggregateId: { eq: team.aggregateId } },
+    }),
+  });
+  await expect
+    .poll(() => Effect.runPromise(offers), { timeout: 8_000 })
+    .toMatchObject([{ resourceId: invitationId, status: 'pending' }]);
+}, 25_000);
+
 function invitationSubscription(aggregateId: string) {
   const systemId = getInstanceSystemId();
   const team = {
@@ -1207,4 +1282,78 @@ it('AggregateVersionRepo.catchupSelection disconnects one caller while Users adm
     _tag: 'Success',
     success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
   });
+});
+
+it.each([
+  {
+    reason: 'a different System',
+    source: { systemId: 'sys_other' },
+    declaration: {},
+  },
+  { reason: 'another Team', source: { aggregateId: 'blue' }, declaration: {} },
+  {
+    reason: 'an undeclared namespace',
+    source: {},
+    declaration: { namespace: 'unlisted' },
+  },
+])(
+  'ServiceChain withholds Team assignments for $reason',
+  async ({ source, declaration }) => {
+    const { team, users, binding } = invitationSubscription('assignment-check');
+    const chain = Effect.runSync(getServiceChain({ key: users }));
+    const admitted = await chain.admitAggregateSelection({
+      source: team,
+      binding,
+      input: {
+        _tag: 'Initial',
+        sourceIndex: 0,
+        changes: { upserted: [], deleted: [] },
+      },
+    });
+    if (admitted.result._tag !== 'Success') {
+      throw new Error('Missing Team assignment');
+    }
+    const { id, destinationIndex, sourceIndex } = admitted.result.success;
+    const { result } = await chain.getAggregateSelectionAssignments({
+      source: { ...team, ...source },
+      binding: { ...binding, ...declaration },
+      through: 0,
+    });
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'selection-binding-mismatch' },
+    });
+    expect(result).not.toHaveProperty('success');
+    expect(
+      (
+        await chain.getAggregateSelectionAssignments({
+          source: team,
+          binding,
+          through: 0,
+        })
+      ).result,
+    ).toEqual({
+      _tag: 'Success',
+      success: [{ id, destinationIndex, sourceIndex }],
+    });
+  },
+);
+
+it('AggregateChain refuses assignment reads for the undeclared reverse subscription', async () => {
+  const { team, users, binding } = invitationSubscription('reverse-assignment');
+  const chain = Effect.runSync(AggregateChain.getRepo({ key: team }));
+  const { result } = await chain.getServiceSelectionAssignments({
+    source: users,
+    binding,
+    through: 0,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'selection-binding-mismatch' },
+  });
+  expect(result).not.toHaveProperty('success');
+  const assignments = await runInDurableObject(chain, ({ db, schema }) =>
+    db.select().from(schema.selectionAssignments).all(),
+  );
+  expect(assignments).toEqual([]);
 });

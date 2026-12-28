@@ -18,6 +18,7 @@ import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSyste
 import { getAggregateIds } from '../getAggregateIds/getAggregateIds.js';
 import { requestAgentImportAttempt } from '../registerSystemSpec/recordAgentInstallations.js';
 import { requireCurrentSystemSpec } from '../requireAcceptedSystemSpec.js';
+import { selectionReadinessKey } from '../selectionReadiness.js';
 import {
   PENDING_OWNER_INITIALIZATION,
   type IOwnerInitialization,
@@ -25,6 +26,7 @@ import {
 } from '../systemRepoDbConfig.js';
 
 import { initializeAgentRepos } from './initializeAgentRepos.js';
+import { initializeInstanceSelections } from './initializeSelections.js';
 import { retireAgentProducers } from './retireAgents.js';
 
 const readInitializationSpec = Effect.fn('SystemRepo.readInitializationSpec')(
@@ -72,14 +74,16 @@ const initializeAggregateReleases = Effect.fn(
   hosted: IOwnerInitialization['hosted'];
 }) {
   const { db, systemId, system, hosted } = props;
+  const initialized = new Set<string>();
   yield* Effect.all(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
       Effect.gen(function* () {
         // Hosted readiness covers every release. A local or self-hosted deployment
-        // only needs to open releases whose selections feed a Service.
+        // opens releases that publish or import Actor selections.
         const releases = Object.values(aggregate.releases).filter(
           release =>
             hosted !== undefined ||
+            Object.keys(release.imports ?? {}).length > 0 ||
             Object.keys(release.actors).some(name => {
               const version = release.actors[name];
               return (
@@ -108,6 +112,15 @@ const initializeAggregateReleases = Effect.fn(
                   release: `Aggregate ${aggregateName}@${release.version}`,
                 });
               }
+              // Both families have left their activation gates. Delivery can
+              // call either Chain and execution can call back into this Repo.
+              for (const release of releases) {
+                const instance = { ...key, aggregateVersion: release.version };
+                yield* initializeInstanceSelections(system, instance);
+                if (hosted && Object.keys(release.imports ?? {}).length > 0) {
+                  initialized.add(selectionReadinessKey(instance, aggregateId));
+                }
+              }
             }),
           { concurrency: 8, discard: true },
         );
@@ -115,6 +128,7 @@ const initializeAggregateReleases = Effect.fn(
     ),
     { concurrency: 1 },
   );
+  return initialized;
 });
 
 /*
@@ -253,15 +267,20 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       if ((hosted || current) && !isEqual(current, pending)) {
         return yield* makeZerospinError('system-spec-not-accepted');
       }
-      if (startOwners && current) {
-        yield* initializeAggregateReleases({ db, systemId, system, hosted });
-      }
+      const initialized =
+        startOwners && current
+          ? yield* initializeAggregateReleases({ db, systemId, system, hosted })
+          : [];
       if (hosted?.owners) {
         // A reply can be lost anywhere in Agent initialization. Retain the
         // attempt for alarm recovery, but never reopen completed owners.
         if (!isEqual(kv.get(PENDING_OWNER_INITIALIZATION), pending)) {
           return yield* makeZerospinError('system-spec-not-accepted');
         }
+        yield* requireCurrentSystemSpec(db, system.hash);
+        // Only the matching attempt can record which instances it initialized.
+        // New pins remain closed until hostedDeployment commits success.
+        for (const key of initialized) kv.put(key, 'ready');
         pending = {
           hash: system.hash,
           hosted: { ...hosted, owners: null },
@@ -295,7 +314,12 @@ export const initializeOwners = makeFn('SystemRepo.initializeOwners')(
       Effect.catchIf(
         error =>
           error._tag === 'ZerospinError' &&
-          error.code === 'hosted-owner-adapter-refused',
+          [
+            'hosted-owner-adapter-refused',
+            'selection-outcome-failed',
+            'selection-outcome-mismatch',
+            'selection-outcome-missing',
+          ].includes(error.code),
         // Keep the failed owner's watermark for the next deployment.
         error => Effect.succeed([error.message]),
       ),

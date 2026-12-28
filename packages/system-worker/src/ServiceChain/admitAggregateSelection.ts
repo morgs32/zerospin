@@ -29,26 +29,37 @@ type IAdmission = {
   registered: ISystemSpec;
 };
 
-// Recheck both addresses against the accepted declaration before disclosing
-// an assignment. Racing offers serialize here after recovery is armed.
-const admitAggregateSelectionTx = makeTx(
-  'ServiceChain.admitAggregateSelectionTx',
-)(function* (tx: ITx<typeof serviceChainDbConfig>, props: IAdmission) {
+// Admission and assignment reads both recheck the source and Chain addresses
+// against the consuming release's accepted declaration.
+export function requireAggregateSelection(
+  props: Omit<IAdmission, 'delivery'> & {
+    delivery: Pick<IAdmission['delivery'], 'source' | 'binding'>;
+  },
+) {
   const { delivery, key, registered } = props;
-  const { source, input } = delivery;
+  const { source } = delivery;
   if (source.systemId !== key.systemId) {
-    return yield* makeZerospinError('selection-binding-mismatch');
+    return Effect.fail(makeZerospinError('selection-binding-mismatch'));
   }
   const address = {
     ...source,
     ...key,
     serviceVersion: delivery.binding.serviceVersion,
   };
-  const binding = yield* requireDeclaredSelection({
+  return requireDeclaredSelection({
     key: address,
     subscriptions: getAggregateSelectionSubscriptions(registered, address),
     binding: delivery.binding,
   });
+}
+
+// Racing offers serialize here after recovery is armed.
+const admitAggregateSelectionTx = makeTx(
+  'ServiceChain.admitAggregateSelectionTx',
+)(function* (tx: ITx<typeof serviceChainDbConfig>, props: IAdmission) {
+  const { delivery, registered } = props;
+  const { input } = delivery;
+  const binding = yield* requireAggregateSelection(props);
   const actor =
     registered.aggregates[binding.aggregateName]?.actorVersions[
       binding.actorName

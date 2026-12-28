@@ -572,11 +572,6 @@ export class ServiceVersionRepo
     return this.replayCommandsFanoutSubscriber(this.key).catchup(index);
   }
 
-  async getReleaseApiMethods() {
-    await this.activate();
-    return Object.keys(this.#getRelease().api);
-  }
-
   async readReleaseApi(method: string, input: unknown) {
     return readReleaseApi({
       name: method,

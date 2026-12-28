@@ -8,6 +8,7 @@ import {
 import {
   selectionCommandPayload,
   SelectionInputSchema,
+  SelectionPositionSchema,
   type ISelectionInput,
 } from '@zerospin/core/models/selectionInput';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -31,7 +32,20 @@ export const ServiceSelectionDeliverySchema = Schema.Struct({
   source: Schema.toType(serviceVersionRepoName.keyCodec),
 });
 
-const SelectionPayload = makeCommandPayloadCodec(selectionCommandPayload);
+export const AggregateSelectionAssignmentsSchema = Schema.Struct({
+  source: AggregateSelectionDeliverySchema.fields.source,
+  binding: SelectionBindingSchema,
+  through: SelectionPositionSchema,
+});
+export const ServiceSelectionAssignmentsSchema = Schema.Struct({
+  source: ServiceSelectionDeliverySchema.fields.source,
+  binding: SelectionBindingSchema,
+  through: SelectionPositionSchema,
+});
+
+export const SelectionPayloadSchema = makeCommandPayloadCodec(
+  selectionCommandPayload,
+);
 
 export function matchesPublication(
   actor: IActorSpec | undefined,
@@ -50,7 +64,7 @@ export function encodeSelectionPayload(
   binding: ISelectionBinding,
   input: ISelectionInput,
 ) {
-  return Schema.encodeEffect(SelectionPayload)({ binding, input }).pipe(
+  return Schema.encodeEffect(SelectionPayloadSchema)({ binding, input }).pipe(
     mapParseError({
       code: 'encode-command-payload-failed',
       prefix: 'Invalid selection input',
@@ -78,7 +92,7 @@ export const checkSelectionRetry = Effect.fn('checkSelectionRetry')(
     ) {
       return yield* makeZerospinError('selection-delta-conflict');
     }
-    const original = yield* Schema.decodeUnknownEffect(SelectionPayload)(
+    const original = yield* Schema.decodeUnknownEffect(SelectionPayloadSchema)(
       retained.payload,
       { onExcessProperty: 'error' },
     ).pipe(

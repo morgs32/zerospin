@@ -44,13 +44,14 @@ const releaseUseNames = {
   ServiceActorVersionRepo: serviceActorVersionRepoNameUtils,
 };
 
-export const matchesReleaseUseOwner = Effect.fn(
-  'SystemRepo.matchesReleaseUseOwner',
-)(function* (
-  env: Cloudflare.Env,
-  systemId: string,
-  registration: IReleaseUseRegistration,
-) {
+export const resolveReleaseUseOwner = Effect.fn(
+  'SystemRepo.resolveReleaseUseOwner',
+)(function* (props: {
+  env: Cloudflare.Env;
+  systemId: string;
+  registration: IReleaseUseRegistration;
+}) {
+  const { env, systemId, registration } = props;
   const { release, repoName, repoType } = registration;
   if (
     (repoType === 'AggregateChain' &&
@@ -60,24 +61,27 @@ export const matchesReleaseUseOwner = Effect.fn(
       env.SERVICE_CHAIN.idFromName(repoName).toString() !==
         registration.durableObjectId)
   ) {
-    return false;
+    return undefined;
   }
   const key = yield* releaseUseNames[repoType].parseName(repoName);
-  if (key.systemId !== systemId) return false;
+  if (key.systemId !== systemId) return undefined;
   if ('aggregateName' in key) {
-    return (
-      'aggregateName' in release &&
-      key.aggregateName === release.aggregateName &&
-      (!('aggregateVersion' in key) ||
-        key.aggregateVersion === release.aggregateVersion)
-    );
+    if (
+      !('aggregateName' in release) ||
+      key.aggregateName !== release.aggregateName ||
+      ('aggregateVersion' in key &&
+        key.aggregateVersion !== release.aggregateVersion)
+    ) {
+      return;
+    }
+  } else if (
+    !('serviceName' in release) ||
+    key.serviceName !== release.serviceName ||
+    ('serviceVersion' in key && key.serviceVersion !== release.serviceVersion)
+  ) {
+    return;
   }
-  return (
-    'serviceName' in release &&
-    key.serviceName === release.serviceName &&
-    (!('serviceVersion' in key) ||
-      key.serviceVersion === release.serviceVersion)
-  );
+  return key;
 });
 
 export function releaseUsePrefix(release: IOwnerRelease): string {

@@ -17,6 +17,7 @@ import { identity } from 'effect/Function';
 import { admitServiceSelection } from '../../../packages/system-worker/src/AggregateChain/admitServiceSelection.ts';
 import { aggregateChainDbConfig } from '../../../packages/system-worker/src/AggregateChain/aggregateChainDbConfig.ts';
 import { readAdmittedAggregateCommand } from '../../../packages/system-worker/src/AggregateChain/readAdmittedAggregateCommand.ts';
+import { readSelectionAssignments } from '../../../packages/system-worker/src/commandOperations/selectionAssignments.ts';
 import type { IRecoveryRegistry } from '../../../packages/system-worker/src/makeRecoveryRegistry/makeRecoveryRegistry.ts';
 import { AggregateVersionChains } from '../../../packages/system-worker/src/repoServices/AggregateVersionChains.ts';
 import { ServiceVersionChains } from '../../../packages/system-worker/src/repoServices/ServiceVersionChains.ts';
@@ -98,6 +99,8 @@ const openUsers = Effect.gen(function* () {
     modelName: 'teamInvitation',
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
+    covered: (through: number, requested = binding) =>
+      readSelectionAssignments({ db: store.db, binding: requested, through }),
     admit(offer: IOffer) {
       const {
         input,
@@ -163,6 +166,8 @@ const openOrganization = Effect.gen(function* () {
     modelName: 'profile',
     reopen: store.reopen,
     assignments: () => store.db.select().from(selectionAssignments).all(),
+    covered: (through: number, requested = binding) =>
+      readSelectionAssignments({ db: store.db, binding: requested, through }),
     admit(offer: IOffer) {
       const {
         input,
@@ -203,7 +208,7 @@ describe.each([
     'keeps the first assignment after a lost reply and admits the intervening delta once',
     () =>
       Effect.gen(function* () {
-        const { admit, binding, history, modelName } = yield* open;
+        const { admit, binding, history, modelName, covered } = yield* open;
         const committed = yield* Deferred.make<void>();
         const inFlight = yield* Effect.forkChild(
           admit({
@@ -239,6 +244,14 @@ describe.each([
           destinationIndex: 2,
         });
         expect(yield* admit({ input: delta })).toEqual(next);
+        expect(covered(41)).toEqual([
+          { id: first.id, sourceIndex: 42, destinationIndex: 1 },
+        ]);
+        expect(covered(43)).toEqual([
+          { id: first.id, sourceIndex: 42, destinationIndex: 1 },
+          { id: next.id, sourceIndex: 43, destinationIndex: 2 },
+        ]);
+        expect(covered(43, { ...binding, aggregateId: 'beacon' })).toEqual([]);
         expect(history()).toMatchObject([
           { id: first.id, origin: 'selection', sourceIndex: 42 },
           { id: next.id, origin: 'selection', sourceIndex: 43 },
@@ -280,8 +293,15 @@ describe.each([
     'retains the empty input at zero through sparse advances and refuses invalid retries',
     () =>
       Effect.gen(function* () {
-        const { admit, binding, history, modelName, reopen, assignments } =
-          yield* open;
+        const {
+          admit,
+          binding,
+          history,
+          modelName,
+          reopen,
+          assignments,
+          covered,
+        } = yield* open;
         const zero = yield* admit({ input: { ...initial, sourceIndex: 0 } });
         expect(zero).toMatchObject({
           binding,
@@ -303,6 +323,9 @@ describe.each([
         yield* reopen;
         expect(yield* admit({ input: later })).toEqual(zero);
         expect(assignments()).toEqual(retained);
+        expect(covered(0)).toEqual([
+          { id: zero.id, sourceIndex: 0, destinationIndex: 1 },
+        ]);
         const before = history();
         expect(before).toMatchObject([
           { id: zero.id, origin: 'selection', sourceIndex: 0 },

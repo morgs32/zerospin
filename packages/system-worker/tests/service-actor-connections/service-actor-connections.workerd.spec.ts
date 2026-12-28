@@ -1,3 +1,4 @@
+import { it } from '@effect/vitest';
 import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import { makeServiceSessionLock } from '@zerospin/core/serviceSession/make/makeServiceSessionLock';
 import {
@@ -8,7 +9,9 @@ import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import type { IActorGatewayRpc } from '@zerospin/core/systemApi/IActorGatewayRpc';
 import { newSyncRpcSession } from '@zerospin/core/utils/getApi/newSyncRpcSession/newSyncRpcSession';
+import { makeZerospinError } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
+import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { makeActorApi, makeSystemApi } from '@zerospin/sdk/server';
 import { makeDrizzleSchemaFromTable, primitives } from '@zerospin/shapes';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
@@ -24,9 +27,10 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
 import * as Schema from 'effect/Schema';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 
 import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
+import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
 import { ServiceActorVersionArchive } from '../../src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts';
 import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
@@ -562,6 +566,58 @@ it.each([
     expect(await readLocks()).toEqual([]);
   },
 );
+
+it('keeps the same Service push retryable while application access is pending', async () => {
+  const live = await openSocket('pending_live');
+  await expect.poll(() => live.frames.at(-1)?.type).toBe('ready');
+  live.socket.send(JSON.stringify(resume));
+  await expect.poll(() => live.frames.at(-1)?.type).toBe('replay-complete');
+  const pending = vi
+    .spyOn(ServiceVersionRepo.prototype, 'checkSessionAccess')
+    .mockResolvedValue(
+      await Effect.runPromise(
+        makeWorkerRpcEnvelope(makeZerospinError('owner-release-not-ready')),
+      ),
+    );
+  const push = JSON.stringify({
+    type: 'pushServiceCommand',
+    command: {
+      ...viewer,
+      kind: 'actor',
+      pushIndex: 1,
+      commandName: 'probeCapability',
+      contractVersion: 1,
+      payload: '{}',
+    },
+  });
+  live.socket.send(push);
+  const joining = await openSocket('pending_join');
+  for (const socket of [joining, live]) {
+    await expect.poll(() => socket.closeCode).toBe(1011);
+    expect(socket.closeReason).toBe('session-access-unavailable');
+  }
+  expect(live.frames.at(-1)?.type).toBe('replay-complete');
+  expect(joining.frames).toEqual([]);
+  expect(await readLocks()).toEqual([]);
+  expect((await source.getServiceCommand({ serviceIndex: 1 })).result).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
+  pending.mockRestore();
+  const retry = await openSocket('retry');
+  await expect.poll(() => retry.frames.at(-1)?.type).toBe('ready');
+  retry.socket.send(JSON.stringify(resume));
+  await expect.poll(() => retry.frames.at(-1)?.type).toBe('replay-complete');
+  retry.socket.send(push);
+  await expect
+    .poll(() =>
+      retry.frames.find(frame => frame.type === 'serviceCommandAdmission'),
+    )
+    .toMatchObject({
+      admission: { _tag: 'Admitted' },
+      pushIndex: 1,
+    });
+});
 
 it('withholds protected Service operations, fresh admissions and live frames after revocation', async () => {
   const access = await serviceApi().admit({

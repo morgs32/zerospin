@@ -107,10 +107,6 @@ export interface IAggregateOperations {
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['catchupCommands']
   >;
-  getAggregateApiMethods: IAddressed<
-    typeof aggregateVersionRepoNameUtils.makeName,
-    IAggregateVersionRepo['getReleaseApiMethods']
-  >;
   readAggregateApi: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['readReleaseApi']
@@ -253,10 +249,6 @@ export interface IServiceOperations {
   catchupServiceCommands: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['catchupCommands']
-  >;
-  getServiceApiMethods: IAddressed<
-    typeof serviceVersionRepoNameUtils.makeName,
-    IServiceVersionRepo['getReleaseApiMethods']
   >;
   readServiceApi: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,

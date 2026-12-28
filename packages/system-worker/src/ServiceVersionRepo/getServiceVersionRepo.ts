@@ -35,8 +35,6 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
       catchupSelection: (...args) =>
         worker.catchupServiceSelection(key, ...args),
       catchupCommands: (...args) => worker.catchupServiceCommands(key, ...args),
-      getReleaseApiMethods: (...args) =>
-        worker.getServiceApiMethods(key, ...args),
       readReleaseApi: (...args) => worker.readServiceApi(key, ...args),
       readActorResource: (...args) =>
         worker.readServiceActorResource(key, ...args),
@@ -59,7 +57,6 @@ export const getServiceVersionRepo = bindReleaseRepoNamespace(
       | 'subscribeSelection'
       | 'catchupSelection'
       | 'catchupCommands'
-      | 'getReleaseApiMethods'
       | 'readReleaseApi'
       | 'readActorResource'
       | 'preflightStorage'

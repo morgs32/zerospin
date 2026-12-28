@@ -25,6 +25,7 @@ import {
   type IAnyError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
+import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, env } from 'cloudflare:workers';
 import { eq, sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
@@ -89,7 +90,11 @@ import {
 } from './preflightAcceptedSystemSpec.js';
 import { preflightRegisteredStorage } from './preflightRegisteredStorage.js';
 import { preflightRepoRegistrations } from './preflightRepoRegistrations.js';
-import { registerAggregate } from './registerAggregate/registerAggregate.js';
+import {
+  enrollRegisteredSelections,
+  hasPendingSelectionEnrollment,
+  registerAggregate,
+} from './registerAggregate/registerAggregate.js';
 import { registerHostedRepo } from './registerHostedRepo/registerHostedRepo.js';
 import { registerRepo } from './registerRepo/registerRepo.js';
 import { findAuthoredNameConflict } from './registerSystemSpec/authoredNameReservations.js';
@@ -106,10 +111,10 @@ import {
 import { prepareSystemSpecRegistration } from './registerSystemSpec/registerSystemSpecTx.js';
 import { reconcileReleaseUse } from './releaseUse/reconcileReleaseUse.js';
 import {
-  matchesReleaseUseOwner,
   registeredReleaseUses,
   releaseUseKey,
   ReleaseUseRegistration,
+  resolveReleaseUseOwner,
   type IReleaseUseRegistration,
 } from './releaseUse/releaseUse.js';
 import {
@@ -118,6 +123,7 @@ import {
 } from './requireAcceptedSystemSpec.js';
 import { isReleaseRetired } from './retireRelease/retiredRelease.js';
 import { retireRelease } from './retireRelease/retireRelease.js';
+import { selectionReadinessKey } from './selectionReadiness.js';
 import { createSessionWebSocketTicket } from './sessionWebSocketTickets/createSessionWebSocketTicket.js';
 import type { ISessionAdmission } from './sessionWebSocketTickets/SessionAdmissionSchema.js';
 import { systemRepoDbConfig } from './systemRepoDbConfig.js';
@@ -417,6 +423,11 @@ export class SystemRepo extends SystemRepoBase {
         kv: this.ctx.storage.kv,
       }),
       () => hasPendingAgentSubscriptionCleanup(this.db),
+    );
+    this.recoveryRegistry.register(
+      'enrollRegisteredSelections',
+      enrollRegisteredSelections(this.ctx.storage.kv),
+      () => hasPendingSelectionEnrollment(this.ctx.storage.kv),
     );
     this.recoveryRegistry.register(
       'initializeOwners',
@@ -790,21 +801,37 @@ export class SystemRepo extends SystemRepoBase {
   async registerReleaseUse(
     input: IReleaseUseRegistration,
     hosted?: IHostedReadIdentity,
-  ) {
+  ): Promise<IRpcEnvelope<void, IZerospinErrorJson>> {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
-        if (
-          !(yield* matchesReleaseUseOwner(
-            this.env,
-            this.key.systemId,
-            registration,
-          ))
-        ) {
+        const address = yield* resolveReleaseUseOwner({
+          env: this.env,
+          systemId: this.key.systemId,
+          registration,
+        });
+        if (!address) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
         yield* this.#activateReleaseUse({ hosted, registration });
         const { storage } = this.ctx;
+        // Chain grants are also used for initialization itself. Only the
+        // VersionRepo and Actor Repo grants expose application reads.
+        if (
+          registration.repoType !== 'AggregateChain' &&
+          registration.repoType !== 'ServiceChain' &&
+          storage.kv.get(selectionReadinessKey(registration.release)) !==
+            undefined
+        ) {
+          yield* getExecutableOwnerSpec({
+            db: this.db,
+            kv: storage.kv,
+            systemId: this.key.systemId,
+            release: registration.release,
+            aggregateId:
+              'aggregateId' in address ? address.aggregateId : undefined,
+          });
+        }
         return yield* storage.transactionSync(() => {
           if (isReleaseRetired(storage.kv, registration.release)) {
             return Effect.fail(makeZerospinError('owner-release-retired'));
@@ -828,11 +855,11 @@ export class SystemRepo extends SystemRepoBase {
         if (
           registration.repoType === 'AggregateChain' ||
           registration.repoType === 'ServiceChain' ||
-          !(yield* matchesReleaseUseOwner(
-            this.env,
-            this.key.systemId,
+          !(yield* resolveReleaseUseOwner({
+            env: this.env,
+            systemId: this.key.systemId,
             registration,
-          ))
+          }))
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
@@ -1157,12 +1184,24 @@ export class SystemRepo extends SystemRepoBase {
   }
 
   /** Look up the accepted declaration for fresh use of one exact owner release. */
-  async getExecutableOwnerSpec(input: IOwnerRelease) {
+  async getExecutableOwnerSpec(
+    input: IOwnerRelease,
+    aggregateId?: string,
+  ): Promise<IRpcEnvelope<ISystemSpec | null, IZerospinErrorJson>> {
     return runWorkerPromise(
       decodeOwnerRelease(input).pipe(
+        Effect.filterOrFail(
+          release =>
+            aggregateId === undefined ||
+            ('aggregateName' in release &&
+              Schema.is(Schema.NonEmptyString)(aggregateId)),
+          () => makeZerospinError('owner-release-invalid'),
+        ),
         Effect.tap(Effect.promise(this.activate)),
         Effect.flatMap(release =>
           getExecutableOwnerSpec({
+            systemId: this.key.systemId,
+            aggregateId,
             db: this.db,
             kv: this.ctx.storage.kv,
             release,
@@ -1331,7 +1370,14 @@ export class SystemRepo extends SystemRepoBase {
             }),
           );
         yield* Effect.promise(this.activate);
-        yield* registerAggregate(this.db, { aggregateName, aggregateId });
+        yield* registerAggregate({
+          db: this.db,
+          kv: this.ctx.storage.kv,
+          systemId: this.key.systemId,
+          aggregateName,
+          aggregateId,
+          commitWithRecovery: this.repoAlarms.commitWithRecovery,
+        });
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }

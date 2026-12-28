@@ -45,8 +45,7 @@ export const service = rpcMethod({
       );
     }
     const spec = yield* findExecutableOwnerSpec({
-      serviceName: name,
-      serviceVersion: version,
+      release: { serviceName: name, serviceVersion: version },
     });
     if (spec === null) {
       yield* requireDevelopmentSystemReady();

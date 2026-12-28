@@ -24,7 +24,10 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { checkAdmission } from '../checkAdmission.js';
-import { getAcceptedAgentSpec } from '../getSystemSpec/getSystemSpec.js';
+import {
+  findExecutableOwnerSpec,
+  getAcceptedAgentSpec,
+} from '../getSystemSpec/getSystemSpec.js';
 import { getInstanceSystemId } from '../workerConfiguration/getInstanceSystemId.js';
 import { readAuthoredWorkerConfig } from '../workerConfiguration/workerConfiguration.js';
 
@@ -240,16 +243,34 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           serviceName: input.serviceName,
           serviceVersion: input.serviceVersion,
         };
-    // The Chain matched this Agent to its active producer before the lookup and
-    // rechecks the same version in the append transaction after the owner RPC.
-    const registered =
-      'kind' in input && input.kind === 'agent'
-        ? yield* getAcceptedAgentSpec({
-            ...release,
-            agentName: input.agentName,
-            agentVersion: input.agentVersion,
-          })
-        : yield* getEmittingSystemSpec(release);
+    let registered: ISystemSpec;
+    if ('kind' in input && input.kind === 'agent') {
+      // The Chain rechecks this Agent's active producer inside the append transaction.
+      registered = yield* getAcceptedAgentSpec({
+        ...release,
+        agentName: input.agentName,
+        agentVersion: input.agentVersion,
+      });
+    } else if (
+      (input.origin === 'system' ||
+        input.origin === 'direct' ||
+        input.origin === 'session') &&
+      (env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY ||
+        env.ZEROSPIN_HOSTED_INSTANCE_ROUTING ||
+        env.ZEROSPIN_HOSTED_SERVICE_DISPATCH)
+    ) {
+      // System commands carry no claims and therefore never reach the Session check.
+      const spec = yield* findExecutableOwnerSpec({
+        release,
+        aggregateId: aggregate ? input.aggregateId : undefined,
+      });
+      if (spec === null) {
+        return yield* makeZerospinError('system-spec-not-accepted');
+      }
+      registered = spec;
+    } else {
+      registered = yield* getEmittingSystemSpec(release);
+    }
     const command =
       'kind' in input
         ? input

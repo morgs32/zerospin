@@ -1,6 +1,7 @@
 import type { IZerospinErrorJson } from '@zerospin/error';
 import { RpcTarget } from 'capnweb';
 
+import { sessionFailure } from '../../sessionFailure.js';
 import type { ServiceSessionApi } from '../ServiceSessionApi.js';
 
 /** Terminal refusal: ignore new requests and preserve the retained encoded admission outcome. */
@@ -16,7 +17,7 @@ export class ServiceSessionApiFailure<
 
   async getSnapshot(_request: Parameters<ServiceSessionApi['getSnapshot']>[0]) {
     return {
-      result: { _tag: 'Failure' as const, failure: this.#error },
+      result: sessionFailure(this.#error),
       link: null,
     };
   }
@@ -25,7 +26,7 @@ export class ServiceSessionApiFailure<
     _request: Parameters<ServiceSessionApi['registerNode']>[0],
   ) {
     return {
-      result: { _tag: 'Failure' as const, failure: this.#error },
+      result: sessionFailure(this.#error),
       link: null,
     };
   }
@@ -34,7 +35,7 @@ export class ServiceSessionApiFailure<
     _request: Parameters<ServiceSessionApi['getBrowserCommands']>[0],
   ) {
     return {
-      result: { _tag: 'Failure' as const, failure: this.#error },
+      result: sessionFailure(this.#error),
       link: null,
     };
   }
@@ -43,7 +44,7 @@ export class ServiceSessionApiFailure<
     _request: Parameters<ServiceSessionApi['createWebSocketTicket']>[0],
   ) {
     return {
-      result: { _tag: 'Failure' as const, failure: this.#error },
+      result: sessionFailure(this.#error),
       link: null,
     };
   }

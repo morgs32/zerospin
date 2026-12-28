@@ -117,6 +117,16 @@ The source checks the binding and captures the selection tip once per call. It r
 
 The consuming VersionRepo applies the whole input through one generated System command. An initial input replaces the rows for that binding, including inherited rows absent from the snapshot. A failure rolls back all its model writes. The release records its own `outcome`. On replay the command reads the retained input, so an intervening application command sees the selection at its original position. A successor that inherits an unchanged import replays those commands without receiving a second stream of deliveries.
 
+### When the application can use a selection
+
+Hosted startup opens the required owners before coordinating remote work. For each declared subscription, SystemRepo enrolls the subscriber, waits for admission through the captured tip and asks the consuming Chain for its retained assignments. Each assignment identifies a command and its destination index. SystemRepo checks the evaluation on the addressed release, including the bound Aggregate ID, the recorded input and its predecessor. The initial input and every required change must have a successful outcome. A later success cannot hide an earlier failure, even if the source has already cleaned up the pending rows.
+
+A newly pinned consumer stays closed to application queries, direct commands and retained capabilities during this work. Delivery, execution and replay can still use the accepted catalog. Session clients can retry a temporary access refusal. SystemRepo rechecks the deployment attempt before granting access. Previously ready pins keep their grants through a failed deployment and normal eviction.
+
+A new Organization can arrive after the deployment finishes. AggregateChain registers the instance with SystemRepo. In the registration transaction, SystemRepo records pending enrollments for both directions. Its alarm calls the source VersionRepos after AggregateChain can accept callbacks. Each source takes over recovery once enrollment commits.
+
+The first application request for an Organization’s profiles waits for that instance. A branch or rebuild that inherits the import uses the original subscription’s assignments and must successfully replay them on its own release. Other ready Organizations remain available while it catches up.
+
 ## How a Repo opens its database
 
 A **Repo** here is a Durable Object responsible for a particular database.
