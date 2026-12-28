@@ -162,6 +162,8 @@ describe('Invitation publication during replay', () => {
           teamV2,
           'red',
           checkpoint.caughtUpThrough,
+        ).pipe(
+          Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),
         );
         expect(readBranchImport(db).acknowledged).toBe(true);
         const pending = db.select().from(selectionPublications).all();

@@ -4,6 +4,7 @@ import type { IResourceDbConfig, ITx } from '@zerospin/core/drizzle/types';
 import { provideReleaseLayer } from '@zerospin/core/execution/provideReleaseLayer';
 import { capturePublications } from '@zerospin/core/models/reads/capturePublications';
 import type { IAnyModels } from '@zerospin/core/models/types';
+import { System } from '@zerospin/core/system/System';
 import { encodeError, makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
@@ -88,6 +89,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
     const publish =
       rebuildThrough === undefined || row.aggregateIndex === rebuildThrough
         ? yield* capturePublications({
+            system: yield* System,
             db: tx,
             release: aggregateRelease,
             aggregateId: key.aggregateId,
