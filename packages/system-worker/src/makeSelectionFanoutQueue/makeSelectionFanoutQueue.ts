@@ -1,0 +1,254 @@
+import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
+import { readEnrolledSelection } from '@zerospin/core/models/reads/readActorSelection';
+import {
+  SelectionBindingSchema,
+  type ISelectionBinding,
+} from '@zerospin/core/models/selectionBinding';
+import {
+  SelectionPositionSchema,
+  type ISelectionInput,
+} from '@zerospin/core/models/selectionInput';
+import type { IAnyServiceRelease } from '@zerospin/core/service/types';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { makeAbbreviationIdSchema } from '@zerospin/shapes';
+import { and, asc, eq, gt, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
+import * as Schema from 'effect/Schema';
+import { isEqual, pick } from 'es-toolkit';
+
+import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
+
+import {
+  selectionBindingColumns,
+  subscriptionWhere,
+} from './selectionBindingColumns.js';
+import { selectionDbConfig } from './selectionStorage.js';
+
+const { subscriptions, selections, pendingChanges } = selectionDbConfig.schema;
+const AssignmentSchema = Schema.Struct({
+  binding: SelectionBindingSchema,
+  sourceIndex: SelectionPositionSchema,
+  destinationIndex: Schema.Int.check(Schema.isGreaterThan(0)),
+  id: makeAbbreviationIdSchema('cmd'),
+});
+type IRelease = IAnyAggregateRelease | IAnyServiceRelease;
+type ISelectionDelivery = {
+  binding: ISelectionBinding;
+  input: ISelectionInput;
+};
+
+// The snapshot and tip describe one committed state. The transaction closes
+// before the Chain is called, so a concurrent command may advance the tip.
+const readDeliveryTx = makeTx('SelectionFanout.readDelivery')(function* (
+  tx: ITx,
+  props: { subscriberId: number; release: IRelease },
+) {
+  const { subscriberId, release } = props;
+  const row = tx
+    .select({ subscription: subscriptions, selection: selections })
+    .from(subscriptions)
+    .innerJoin(
+      selections,
+      eq(selections.selectionId, subscriptions.selectionId),
+    )
+    .where(eq(subscriptions.subscriberId, subscriberId))
+    .get();
+  if (!row) return yield* makeZerospinError('selection-binding-mismatch');
+  const { subscription, selection } = row;
+  const binding = pick(subscription, selectionBindingColumns);
+  if (
+    selection.actorName !== binding.actorName ||
+    selection.actorVersion !== binding.actorVersion ||
+    selection.aggregateId !== binding.aggregateId
+  ) {
+    return yield* makeZerospinError('selection-binding-mismatch');
+  }
+  const { acknowledgedIndex, selectionId } = subscription;
+  if (acknowledgedIndex !== null) {
+    if (acknowledgedIndex === selection.tip) return;
+    const row = tx
+      .select()
+      .from(pendingChanges)
+      .where(
+        and(
+          eq(pendingChanges.selectionId, selectionId),
+          gt(pendingChanges.sourceIndex, acknowledgedIndex),
+        ),
+      )
+      .orderBy(asc(pendingChanges.sourceIndex))
+      .limit(1)
+      .get();
+    if (
+      !row ||
+      row.sourceIndex > selection.tip ||
+      row.previousSourceIndex !== acknowledgedIndex
+    ) {
+      return yield* makeZerospinError('selection-predecessor-mismatch');
+    }
+    const { sourceIndex, previousSourceIndex, changes } =
+      yield* selectionDbConfig.tables.pendingChanges.decodeRow(row).pipe(
+        mapParseError({
+          code: 'selection-change-invalid',
+          prefix: 'Invalid pending selection change',
+        }),
+      );
+    return {
+      binding,
+      input: {
+        _tag: 'Delta' as const,
+        sourceIndex,
+        previousSourceIndex,
+        changes,
+      },
+    };
+  }
+  const upserted = yield* readEnrolledSelection({ db: tx, release, selection });
+  const input: ISelectionInput = {
+    _tag: 'Initial',
+    sourceIndex: selection.tip,
+    changes: { upserted, deleted: [] },
+  };
+  return { binding, input };
+});
+
+// A lost initial reply can recover an older assignment. That position must
+// date from enrollment or a retained change for this exact selection.
+const acknowledgeTx = makeTx('SelectionFanout.acknowledge')(function* (
+  tx: ITx,
+  props: {
+    subscriberId: number;
+    delivery: ISelectionDelivery;
+    assignment: typeof AssignmentSchema.Type;
+  },
+) {
+  const { subscriberId, delivery, assignment } = props;
+  const { binding, input } = delivery;
+  const { sourceIndex } = assignment;
+  const row = tx
+    .select({ subscription: subscriptions, tip: selections.tip })
+    .from(subscriptions)
+    .innerJoin(
+      selections,
+      eq(selections.selectionId, subscriptions.selectionId),
+    )
+    .where(
+      and(
+        eq(subscriptions.subscriberId, subscriberId),
+        subscriptionWhere(subscriptions, binding),
+      ),
+    )
+    .get();
+  if (!row || !isEqual(assignment.binding, binding) || sourceIndex > row.tip) {
+    return yield* makeZerospinError('selection-acknowledgement-mismatch');
+  }
+  const { selectionId, enrolledAt, acknowledgedIndex } = row.subscription;
+  if (input._tag === 'Initial') {
+    if (
+      acknowledgedIndex !== null ||
+      sourceIndex < enrolledAt ||
+      (sourceIndex !== enrolledAt &&
+        !tx
+          .select({ sourceIndex: pendingChanges.sourceIndex })
+          .from(pendingChanges)
+          .where(
+            and(
+              eq(pendingChanges.selectionId, selectionId),
+              eq(pendingChanges.sourceIndex, sourceIndex),
+            ),
+          )
+          .get())
+    ) {
+      return yield* makeZerospinError('selection-acknowledgement-mismatch');
+    }
+  } else if (
+    acknowledgedIndex !== input.previousSourceIndex ||
+    sourceIndex !== input.sourceIndex
+  ) {
+    return yield* makeZerospinError('selection-acknowledgement-mismatch');
+  }
+  tx.update(subscriptions)
+    .set({ acknowledgedIndex: sourceIndex })
+    .where(eq(subscriptions.subscriberId, subscriberId))
+    .run();
+
+  // A subscriber awaiting its first reply may need every change after enrollment.
+  // Retiring the covered prefix and advancing the cursor must commit together.
+  const through = tx
+    .select({
+      index: sql<number>`min(coalesce(${subscriptions.acknowledgedIndex}, ${subscriptions.enrolledAt}))`,
+    })
+    .from(subscriptions)
+    .where(eq(subscriptions.selectionId, selectionId));
+  tx.delete(pendingChanges)
+    .where(
+      and(
+        eq(pendingChanges.selectionId, selectionId),
+        lte(pendingChanges.sourceIndex, through),
+      ),
+    )
+    .run();
+});
+
+export function makeSelectionFanoutQueue(props: {
+  db: IDb;
+  release: IRelease;
+  admit: (delivery: ISelectionDelivery) => Effect.Effect<unknown, unknown>;
+}) {
+  const { db, release, admit } = props;
+  const due = (limit = -1) =>
+    db
+      .select({ subscriberId: subscriptions.subscriberId })
+      .from(subscriptions)
+      .innerJoin(
+        selections,
+        eq(selections.selectionId, subscriptions.selectionId),
+      )
+      .where(
+        or(
+          isNull(subscriptions.acknowledgedIndex),
+          lt(subscriptions.acknowledgedIndex, selections.tip),
+        ),
+      )
+      .orderBy(subscriptions.subscriberId)
+      .limit(limit)
+      .all()
+      .map(row => row.subscriberId);
+  const deliver = Effect.fn('SelectionFanout.deliver')(function* (
+    subscriberId: number,
+  ) {
+    const delivery = yield* readDeliveryTx(db, { subscriberId, release });
+    if (!delivery) return;
+    const assignment = yield* Schema.decodeUnknownEffect(AssignmentSchema)(
+      yield* admit(delivery),
+      { onExcessProperty: 'error' },
+    ).pipe(
+      mapParseError({
+        code: 'selection-acknowledgement-invalid',
+        prefix: 'Invalid selection admission assignment',
+      }),
+    );
+    yield* acknowledgeTx(db, { subscriberId, delivery, assignment });
+  });
+  function register(registry: IRecoveryRegistry) {
+    registry.register(
+      'selectionFanout',
+      Effect.gen(function* () {
+        const results = yield* Effect.forEach(
+          due(),
+          id => Effect.exit(deliver(id)),
+          { concurrency: 4 },
+        );
+        for (const result of results) {
+          if (Exit.isFailure(result)) {
+            return yield* Effect.failCause(result.cause);
+          }
+        }
+      }),
+      () => due(1).length > 0,
+    );
+  }
+  return { due, deliver, register };
+}
