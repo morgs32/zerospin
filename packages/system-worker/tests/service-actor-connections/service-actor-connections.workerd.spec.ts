@@ -32,6 +32,7 @@ import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
 import type { GatewayApi } from '../../src/GatewayApi/GatewayApi.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
 import { validateServiceSessionLock } from '../../src/ServiceAccessApi/authorize/authorizeServiceSession/validateServiceSessionLock/validateServiceSessionLock.ts';
+import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
 import { ServiceActorVersionArchive } from '../../src/ServiceActorVersionArchive/ServiceActorVersionArchive.ts';
 import { serviceActorVersionArchiveNameUtils } from '../../src/ServiceActorVersionArchive/serviceActorVersionArchiveName.ts';
 import type { IServiceConnectionState } from '../../src/ServiceActorVersionChain/connectionState.ts';
@@ -1684,6 +1685,114 @@ function delivered({ frames }: IJoinedSocket) {
     frame.type === 'commands' ? frame.commands : [],
   );
 }
+
+it('retains original Service submissions after compaction across sparse owner positions', async () => {
+  const registration = {
+    nodeId: viewer.nodeId,
+    sessionName: viewer.sessionName,
+    serviceVersion: release.serviceVersion,
+    ...actorIdentity,
+    claims,
+    create: true,
+  };
+  expect((await source.registerNode(registration)).result._tag).toBe('Success');
+  const work = {
+    ...release,
+    ...actorIdentity,
+    claims,
+    kind: 'actor',
+    commandName: 'performReservationWork',
+    contractVersion: 1,
+  } as const;
+  const success = { mode: 'noop', reservationId: 'rsv_selected', expiresAt: 7 };
+  const failure = { ...success, mode: 'failure' };
+  const commands = [success, failure].map((payload, index) => ({
+    ...viewer,
+    ...work,
+    sessionId: 'sesn_writer' as const,
+    sessionIndex: index + 1,
+    pushIndex: index + 1,
+    payload: JSON.stringify(payload),
+  }));
+  const admitted = await source.admitFromServiceNode({ commands });
+  expect(admitted.result).toMatchObject({
+    _tag: 'Success',
+    success: [{ _tag: 'Admitted' }, { _tag: 'Admitted' }],
+  });
+  const bob = { ...claims, identity: { userId: 'rsv_bob' } };
+  for (const [facts, payload] of [
+    [claims, success],
+    [bob, success],
+    [claims, failure],
+  ] as const) {
+    const direct = await source.admitDirectCommand({
+      command: {
+        ...work,
+        origin: 'direct',
+        claims: facts,
+        payload: JSON.stringify(payload),
+      },
+    });
+    expect(direct.result._tag).toBe('Success');
+  }
+  expect((await source.executeCommandsThrough(5)).result._tag).toBe('Success');
+  await expect
+    .poll(() => source.getRepoTableRows({ tableName: 'finalizedPosition' }))
+    .toMatchObject({
+      result: {
+        _tag: 'Success',
+        success: { rows: [{ compactedThroughIndex: 5 }] },
+      },
+    });
+
+  const history = Effect.runSync(
+    getServiceActorChain({
+      key: {
+        systemId: key.systemId,
+        serviceName: key.serviceName,
+        actorName: key.actorName,
+        identity: claims.identity,
+      },
+    }),
+  );
+  const expected = [];
+  for (const [actorCommandIndex, serviceIndex, sessionIndex, payload, tag] of [
+    [4, 5, null, failure, 'Failure'],
+    [3, 3, null, success, 'Success'],
+    [2, 2, 2, failure, 'Failure'],
+    [1, 1, 1, success, 'Success'],
+  ] as const) {
+    const { result } = await source.getServiceCommand({ serviceIndex });
+    if (result._tag === 'Failure' || !result.success?.outcome) {
+      expect.fail('Missing original outcome');
+    }
+    const { id, outcome } = result.success;
+    expect(outcome.result._tag).toBe(tag);
+    expected.push({
+      id,
+      serviceIndex,
+      actorCommandIndex,
+      serviceVersion: 1,
+      ...actorIdentity,
+      commandName: work.commandName,
+      contractVersion: 1,
+      sessionId: sessionIndex === null ? null : 'sesn_writer',
+      sessionIndex,
+      payload,
+      outcome: {
+        phase: 'execution',
+        ...outcome.result,
+        finalizedAt: outcome.finalizedAt,
+      },
+    });
+  }
+  await expect
+    .poll(async () => (await history.readPage({ limit: 10 })).result)
+    .toEqual({
+      _tag: 'Success',
+      success: { hasOlder: false, commands: expected },
+    });
+});
 
 it('filters real Actor selections and private failures while isolating broadcast teardown from committed history', async () => {
   const reader = await openSocket('reader');

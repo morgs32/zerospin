@@ -20,7 +20,7 @@ import { afterEach, assert, beforeEach, expect, vi } from 'vitest';
 
 import type { IOwnerReleaseWorkerBinding } from '../../src/ownerOperations/ownerReleaseWorkerBindings.ts';
 import { makeWorkerRpcEnvelope } from '../../src/runWorkerInvocation/runWorkerInvocation.ts';
-import { getServiceActorCommandChain } from '../../src/ServiceActorCommandChain/getServiceActorCommandChain.ts';
+import { getServiceActorChain } from '../../src/ServiceActorChain/getServiceActorChain.ts';
 import { getServiceChain } from '../../src/ServiceChain/getServiceChain.ts';
 import {
   advanceDispositionChainHash,
@@ -505,7 +505,7 @@ historical(
       success: { id: loser.id, outcome: { result: { _tag: 'Success' } } },
     });
     const history = Effect.runSync(
-      getServiceActorCommandChain({
+      getServiceActorChain({
         key: {
           ...serviceKey,
           actorName: actor.actorName,

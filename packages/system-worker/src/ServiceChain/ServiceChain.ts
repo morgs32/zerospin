@@ -79,7 +79,7 @@ import {
   makeWorkerRpcEnvelope,
   runWorkerInvocation,
 } from '../runWorkerInvocation/runWorkerInvocation.js';
-import { getServiceActorCommandChain } from '../ServiceActorCommandChain/getServiceActorCommandChain.js';
+import { getServiceActorChain } from '../ServiceActorChain/getServiceActorChain.js';
 import {
   prepareServiceReplayInput,
   type IServiceReplayRequest,
@@ -301,11 +301,11 @@ export class ServiceChain
             actorName: command.actorName,
             identity,
           };
-          const destination = yield* getServiceActorCommandChain({
+          const destination = yield* getServiceActorChain({
             key: sourceKey,
           });
           yield* Effect.promise(() =>
-            destination.append({ sourceKey, command }),
+            destination.appendOriginalCommand({ sourceKey, command }),
           ).pipe(Effect.flatMap(readRpcEnvelope));
         }),
     });
