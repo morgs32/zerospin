@@ -1,9 +1,10 @@
-import { encodeShape, primitives } from '@zerospin/shapes';
+import { encodeShape } from '@zerospin/shapes';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
 import {
+  aggregateSelectionAddress,
   selectionCommandName,
   selectionPayload,
 } from '../models/importAggregateSelection.ts';
@@ -17,10 +18,7 @@ export function matchesPublishedAggregateModel(
   source: IModelSpec,
   imported: IModelSpec,
 ) {
-  const address = encodeShape({
-    aggregateId: primitives.text(),
-    resourceId: primitives.id({ abbreviation: source.abbreviation }),
-  });
+  const address = encodeShape(aggregateSelectionAddress(source.abbreviation));
   return matchesPublishedModel(source, imported, address);
 }
 

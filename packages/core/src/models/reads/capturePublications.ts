@@ -34,21 +34,21 @@ export const capturePublications = Effect.fn('capturePublications')(
   function* (props: {
     db: ITx;
     system: ISystem;
+    systemId: string;
     release: IAnyAggregateRelease;
     aggregateId: string;
     snapshot?: boolean;
   }) {
-    const { db, system, release, aggregateId, snapshot } = props;
+    const { db, system, systemId, release, aggregateId, snapshot } = props;
     const changes: ISelectionPublication[] = [];
     if (!Object.values(release.actors).some(actor => actor.publication)) {
       return Effect.succeed(changes);
     }
 
-    // The harness has a single System. This release pins one version of
-    // each Actor and this execution already pins its Aggregate instance.
+    // The release and instance are fixed, so one read per Actor serves every subscriber.
     const spec = makeSystemSpec({ system });
     const key = {
-      systemId: system.name,
+      systemId,
       aggregateName: release.name,
       aggregateVersion: release.version,
       aggregateId,

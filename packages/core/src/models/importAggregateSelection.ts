@@ -62,6 +62,13 @@ type IAggregateImportAttributes<MODEL extends IModel> =
     };
   };
 
+export function aggregateSelectionAddress(abbreviation: string) {
+  return {
+    aggregateId: primitives.text(),
+    resourceId: primitives.id({ abbreviation }),
+  };
+}
+
 /** A Service can query the published fields and address the original Aggregate row. */
 export function importAggregateSelection<const MODEL extends IModel>(
   props: IAggregateSelectionImport<MODEL>,
@@ -84,10 +91,7 @@ export function importAggregateSelection(
   )(props);
   const imported = makeSelectionImport({
     model: source.model,
-    address: {
-      aggregateId: primitives.text(),
-      resourceId: primitives.id({ abbreviation: source.model.abbreviation }),
-    },
+    address: aggregateSelectionAddress(source.model.abbreviation),
   });
   imports.set(imported, Object.freeze(source));
   return imported;

@@ -296,6 +296,7 @@ const executeCommandTx = makeTx('executeHarnessCommand')(function* (
       ? yield* capturePublications({
           db: tx,
           system,
+          systemId: 'harness',
           release: store.release,
           aggregateId: store.aggregateId,
         })

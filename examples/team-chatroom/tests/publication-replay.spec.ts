@@ -160,7 +160,7 @@ describe('Invitation publication during replay', () => {
         yield* completeAggregateBranch(
           db,
           teamV2,
-          'red',
+          { systemId: 'sys_test', aggregateId: 'red' },
           checkpoint.caughtUpThrough,
         ).pipe(
           Effect.provide(Layer.effectContext(managedRuntime.contextEffect)),

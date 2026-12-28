@@ -90,6 +90,7 @@ const materialize = makeTx('AggregateVersionRepo.materializeCommandTx')(
       rebuildThrough === undefined || row.aggregateIndex === rebuildThrough
         ? yield* capturePublications({
             system: yield* System,
+            systemId: key.systemId,
             db: tx,
             release: aggregateRelease,
             aggregateId: key.aggregateId,

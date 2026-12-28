@@ -80,7 +80,7 @@ export const completeAggregateBranch = makeTx(
 )(function* (
   tx: ITx,
   release: IAnyAggregateRelease,
-  aggregateId: string,
+  key: { systemId: string; aggregateId: string },
   sourceIndex: number,
 ) {
   if (sourceIndex > 0) {
@@ -88,7 +88,8 @@ export const completeAggregateBranch = makeTx(
       system: yield* System,
       db: tx,
       release,
-      aggregateId,
+      systemId: key.systemId,
+      aggregateId: key.aggregateId,
       snapshot: true,
     });
     yield* retainPublications(tx, sourceIndex, yield* snapshot);

@@ -192,11 +192,6 @@ const importAggregateBranch = Effect.fn(
     }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
   yield* props.commitWithRecovery(
-    completeAggregateBranch(
-      db,
-      release,
-      key.aggregateId,
-      checkpoint.caughtUpThrough,
-    ),
+    completeAggregateBranch(db, release, key, checkpoint.caughtUpThrough),
   );
 });
