@@ -1025,12 +1025,18 @@ it('starts only the publishing release for a dormant Team during initialization'
   ]);
 });
 
+/*
+ * 1. Register a new Team while holding the SystemRepo alarm.
+ * 2. Evict SystemRepo and resume the enrollment at zero.
+ * 3. Offer an invitation and observe it in Users.
+ */
 it('recovers enrollment for a new Team after SystemRepo eviction and delivers later invitations', async () => {
+  // 1 — The registration must persist the pending enrollment.
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (_, state) => {
     const setAlarm = state.storage.setAlarm.bind(state.storage);
     vi.spyOn(state.storage, 'setAlarm').mockImplementation(() =>
-      setAlarm(Date.now() + 60_000),
+      setAlarm(Date.UTC(2100, 0)),
     );
   });
 
@@ -1052,6 +1058,8 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
     _tag: 'Success',
     success: { rows: [] },
   });
+
+  // 2 — No new command drives initialization.
   await evictDurableObject(catalog);
   expect(await runDurableObjectAlarm(catalog)).toBe(true);
   await expect.poll(subscriptions, { timeout: 8_000 }).toMatchObject({
@@ -1059,6 +1067,7 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
     success: { rows: [{ ...binding, enrolledAt: 0, acknowledgedIndex: 0 }] },
   });
 
+  // 3 — The same subscription delivers subsequent changes.
   expect(
     (await Effect.runPromise(owner.setTeamAdmin({ userId, admin: true })))
       .result._tag,

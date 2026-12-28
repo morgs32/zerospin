@@ -134,9 +134,9 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
 export const verifyAggregateSelection = Effect.fn(
   'SystemRepo.verifyAggregateSelection',
 )(function* (
-  props: ISelectionWait,
+  props: ISelectionWait & { serviceVersion?: number },
 ): Effect.fn.Return<void, IAnyError | IZerospinErrorJson> {
-  const { binding, through } = props;
+  const { binding, through, serviceVersion = binding.serviceVersion } = props;
   const source = pick(binding, [
     'systemId',
     'aggregateName',
@@ -148,7 +148,9 @@ export const verifyAggregateSelection = Effect.fn(
   const assignments = yield* Effect.promise(() =>
     chain.getAggregateSelectionAssignments({ source, binding, through }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  const repo = yield* getServiceVersionRepo({ key });
+  const repo = yield* getServiceVersionRepo({
+    key: { ...key, serviceVersion },
+  });
   yield* verifySelectionOutcomes({
     binding,
     through,
@@ -174,9 +176,13 @@ export const verifyAggregateSelection = Effect.fn(
 export const verifyServiceSelection = Effect.fn(
   'SystemRepo.verifyServiceSelection',
 )(function* (
-  props: ISelectionWait,
+  props: ISelectionWait & { aggregateVersion?: number },
 ): Effect.fn.Return<void, IAnyError | IZerospinErrorJson> {
-  const { binding, through } = props;
+  const {
+    binding,
+    through,
+    aggregateVersion = binding.aggregateVersion,
+  } = props;
   const source = pick(binding, ['systemId', 'serviceName', 'serviceVersion']);
   const key = pick(binding, [
     'systemId',
@@ -188,7 +194,9 @@ export const verifyServiceSelection = Effect.fn(
   const assignments = yield* Effect.promise(() =>
     chain.getServiceSelectionAssignments({ source, binding, through }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  const repo = yield* getAggregateVersionRepo({ key });
+  const repo = yield* getAggregateVersionRepo({
+    key: { ...key, aggregateVersion },
+  });
   yield* verifySelectionOutcomes({
     binding,
     through,

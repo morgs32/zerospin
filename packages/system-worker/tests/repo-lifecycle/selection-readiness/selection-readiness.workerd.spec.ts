@@ -1,9 +1,10 @@
-import { upgradeAggregate } from '@zerospin/core/aggregate/make/makeAggregate';
-import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { makeQueryDbVersion } from '@zerospin/core/models/make/makeQueryDbVersion';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
+import { getServiceSelectionSubscriptions } from '@zerospin/core/system/selectionSubscriptions';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, exports, withEnv } from 'cloudflare:workers';
+import * as Cause from 'effect/Cause';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AggregateChain } from '../../../src/AggregateChain/AggregateChain.ts';
 import { aggregateVersionRepoNameUtils } from '../../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateVersionRepo } from '../../../src/AggregateVersionRepo/getAggregateVersionRepo.ts';
+import { getNativeSystemApi } from '../../../src/getNativeSystemApi/getNativeSystemApi.ts';
 import { getServiceVersionRepo } from '../../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { SystemRepo } from '../../../src/SystemRepo/SystemRepo.ts';
 import {
@@ -20,7 +22,7 @@ import {
 import { getInstanceSystemId } from '../../../src/workerConfiguration/getInstanceSystemId.ts';
 
 /* oxlint-enable eslint/no-restricted-imports */
-import { system } from './system.ts';
+import { system, upgraded } from './system.ts';
 
 const organization = { aggregateName: 'organization', aggregateVersion: 1 };
 const users = { serviceName: 'users', serviceVersion: 1 };
@@ -29,7 +31,9 @@ const blocked = {
   _tag: 'Failure',
   failure: { code: 'owner-release-not-ready' },
 };
+const branch = { ...organization, aggregateVersion: 2 };
 const modules = [
+  { release: branch, buildSha256: 'd'.repeat(64) },
   { release: users, buildSha256: 'a'.repeat(64) },
   { release: organization, buildSha256: 'b'.repeat(64) },
 ];
@@ -44,6 +48,7 @@ const pins = modules.map(module => ({
 }));
 
 afterEach(async () => {
+  delete env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
   vi.restoreAllMocks();
   await reset();
 });
@@ -63,7 +68,7 @@ function hostedFixture(state: DurableObjectState) {
   // alarm armed without letting the default facade race the same attempt.
   const setAlarm = state.storage.setAlarm.bind(state.storage);
   vi.spyOn(state.storage, 'setAlarm').mockImplementation(() =>
-    setAlarm(Date.now() + 60_000),
+    setAlarm(Date.UTC(2100, 0)),
   );
   const routing = { ...env, ZEROSPIN_HOSTED_DEPLOYMENT_KEY: credential };
   return { routing, repo: new SystemRepo(state, routing) };
@@ -78,6 +83,15 @@ const begin = {
   expectedCatalogOrder: 0,
 };
 const commit = { action: 'commit', ...attempt, pins };
+const next = { ...organization, aggregateVersion: 3 };
+const candidate = makeSystemSpec({ system: upgraded });
+const added = { release: next, buildSha256: 'c'.repeat(64) };
+const nextPin = {
+  ...added,
+  installationId: crypto.randomUUID(),
+  versionId: 'v3',
+  namespaceIds: { Repo: 'branch' },
+};
 
 /*
  * 1. Install the catalog for an existing Organization.
@@ -90,7 +104,8 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (_, state) => {
     const { repo, routing } = hostedFixture(state);
-    // 1. The selected instance already exists when pins are installed.
+
+    // 1 — The selected instance already exists when pins are installed.
     await repo.awaitStartup();
     await repo.registerAggregate({
       aggregateName: 'organization',
@@ -99,6 +114,29 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     expect(
       await withEnv(routing, () => repo.hostedDeployment(credential, begin)),
     ).toMatchObject({ status: 'ready' });
+    const chain = Effect.runSync(AggregateChain.getRepo({ key: acme }));
+    // Admission arms recovery. Hold its alarm until the foreground waiter
+    // can drive execution, leaving a durable, unevaluated command.
+    await runInDurableObject(chain, (_, state) => {
+      const set = state.storage.setAlarm.bind(state.storage);
+      vi.spyOn(state.storage, 'setAlarm').mockImplementation(() =>
+        set(Date.UTC(2100, 0)),
+      );
+    });
+    const api = getNativeSystemApi(getInstanceSystemId());
+    const organizationV2 = system.aggregates.organization.releases[2];
+    const { models } = organizationV2;
+    const read = api.executeAggregateQuery({
+      ...branch,
+      aggregateId: 'acme',
+      query: makeQueryDbVersion({ models }).findMany(models.profile),
+    });
+    const write = api.executeSystemAggregateCommand(organizationV2, {
+      aggregateId: 'acme',
+      contractName: 'receiveCommand',
+      payload: {},
+    });
+    env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY = credential;
     let admitted = false;
     const release = Promise.withResolvers<void>();
     const admit = AggregateChain.prototype.admitServiceSelection;
@@ -114,9 +152,25 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     const deployment = withEnv(routing, () =>
       repo.hostedDeployment(credential, commit),
     );
-    // 2. Catalog availability is needed for admission, while public access is closed.
+
+    // 2 — Catalog availability is needed for admission, while public access is closed.
     try {
       await expect.poll(() => admitted).toBe(true);
+      for (const operation of [read, write]) {
+        const exit = await Effect.runPromiseExit(operation);
+        if (exit._tag !== 'Failure')
+          expect.fail('Application accessed an uninitialized subscription');
+        expect(Cause.squash(exit.cause)).toMatchObject({
+          code: 'owner-release-not-ready',
+        });
+      }
+      expect(
+        (await chain.getRepoTableRows({ tableName: 'commandProgress' })).result,
+      ).toMatchObject({
+        success: {
+          rows: [{ admittedThroughIndex: 1, finalizedThroughIndex: 0 }],
+        },
+      });
       expect(
         (await repo.getExecutableOwnerSpec(organization, 'acme')).result,
       ).toMatchObject(blocked);
@@ -132,26 +186,19 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     } finally {
       release.resolve();
     }
-    // 3. Observe the durable completion fence.
+
+    // 3 — Observe the durable completion fence.
     expect(await deployment).toMatchObject({ outcome: 'activated' });
+    expect(await Effect.runPromise(read)).toEqual([]);
+    expect((await Effect.runPromise(write)).result._tag).toBe('Success');
+    delete env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
     expect((await repo.registerReleaseUse(pin)).result._tag).toBe('Success');
     expect((await repo.releaseReleaseUse(pin)).result._tag).toBe('Success');
     expect(
       (await repo.getExecutableOwnerSpec(organization)).result,
     ).toMatchObject(visible);
 
-    // 4. A later catalog installs both pins, then its new release fails startup.
-    const next = { ...organization, aggregateVersion: 2 };
-    const previous = system.aggregates.organization.releases[1];
-    const branch = upgradeAggregate({ branchFrom: previous, version: 2 });
-    const candidate = makeSystemSpec({
-      system: makeSystem({
-        name: system.name,
-        services: system.services,
-        aggregates: { organization: { releases: { 1: previous, 2: branch } } },
-      }),
-    });
-    const added = { release: next, buildSha256: 'c'.repeat(64) };
+    // 4 — The next catalog installs its pins, then the new release fails startup.
     const nextAttempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
     Reflect.set(routing, getOwnerReleaseBindingName(next), {
       async awaitAggregateStartup() {
@@ -175,15 +222,7 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
         repo.hostedDeployment(credential, {
           action: 'commit',
           ...nextAttempt,
-          pins: [
-            ...pins,
-            {
-              ...added,
-              installationId: crypto.randomUUID(),
-              versionId: 'v2',
-              namespaceIds: { Repo: 'branch' },
-            },
-          ],
+          pins: [...pins, nextPin],
         }),
       ),
     ).toMatchObject({ outcome: 'failed' });
@@ -204,7 +243,7 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     },
   });
 
-  // 5. The new ID must receive its own initial selection. While that call is
+  // 5 — The new ID must receive its own initial selection. While that call is
   // pending the previously ready Organization remains available.
   const hold = Promise.withResolvers<void>();
   let beaconAdmitted = false;
@@ -310,7 +349,8 @@ it.each(['missing', 'failed', 'superseded'] as const)(
       const deployment = withEnv(routing, () =>
         repo.hostedDeployment(credential, commit),
       );
-      // 1. The accepted pin is not itself a grant.
+
+      // 1 — The accepted pin is not itself a grant.
       try {
         await started.promise;
         expect(
@@ -322,7 +362,8 @@ it.each(['missing', 'failed', 'superseded'] as const)(
       } finally {
         open.resolve();
       }
-      // 2. The source has already released its pending work. A read and a
+
+      // 2 — The source has already released its pending work. A read and a
       // retained capability must still wait for the destination outcome.
       try {
         await awaiting.promise;
@@ -364,7 +405,8 @@ it.each(['missing', 'failed', 'superseded'] as const)(
       } finally {
         confirm.resolve();
       }
-      // 3. No result from the old or unsuccessful attempt grants access.
+
+      // 3 — No result from the old or unsuccessful attempt grants access.
       if (fault === 'superseded') {
         await expect(deployment).rejects.toMatchObject({
           code: 'system-spec-not-accepted',
@@ -381,3 +423,75 @@ it.each(['missing', 'failed', 'superseded'] as const)(
     });
   },
 );
+
+/*
+ * 1. Activate both releases before Beacon exists.
+ * 2. Address the branch first and inspect its inherited selection.
+ * 3. Check that the original and the branch share one admission.
+ */
+it('replays the initial input before opening a new Organization on a branch', async () => {
+  const catalog = exports.SystemRepo.getByName('system');
+  await runInDurableObject(catalog, async (_, state) => {
+    const { repo, routing } = hostedFixture(state);
+
+    // 1 — Neither release has initialized Beacon.
+    await repo.awaitStartup();
+    expect(
+      await withEnv(routing, () => repo.hostedDeployment(credential, begin)),
+    ).toMatchObject({ status: 'ready' });
+    expect(
+      await withEnv(routing, () => repo.hostedDeployment(credential, commit)),
+    ).toMatchObject({ outcome: 'activated' });
+
+    // 2 — The new instance must initialize even though the branch cannot receive fresh input.
+    const key = { systemId, ...branch, aggregateId: 'beacon' };
+    const source = await Effect.runPromise(
+      getServiceVersionRepo({ key: { systemId, ...users } }),
+    );
+    expect(
+      (await repo.getExecutableOwnerSpec(branch, key.aggregateId)).result,
+    ).toMatchObject({ _tag: 'Success', success: { hash: spec.hash } });
+    expect(
+      (await source.getRepoTableRows({ tableName: 'subscriptions' })).result,
+    ).toMatchObject({
+      success: {
+        rows: [
+          { aggregateId: 'beacon', aggregateVersion: 1, acknowledgedIndex: 0 },
+        ],
+      },
+    });
+
+    const [binding] = getServiceSelectionSubscriptions(spec, {
+      ...key,
+      aggregateVersion: 1,
+    });
+    if (!binding) expect.fail('Missing declared Organization subscription');
+    const assignments = { source: { systemId, ...users }, binding, through: 0 };
+    const chain = Effect.runSync(AggregateChain.getRepo({ key }));
+    expect(
+      (
+        await chain.getServiceSelectionAssignments({
+          ...assignments,
+          source: { ...assignments.source, systemId: 'other' },
+        })
+      ).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'selection-binding-mismatch' },
+    });
+
+    // 3 — Both releases apply the command addressed to v1.
+    expect(
+      (await repo.getExecutableOwnerSpec(organization, key.aggregateId)).result
+        ._tag,
+    ).toBe('Success');
+    expect(
+      (await chain.getRepoTableRows({ tableName: 'selectionAssignments' }))
+        .result,
+    ).toMatchObject({
+      success: {
+        rows: [{ aggregateVersion: 1, sourceIndex: 0, destinationIndex: 1 }],
+      },
+    });
+  });
+});

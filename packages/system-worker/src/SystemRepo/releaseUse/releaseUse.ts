@@ -46,11 +46,12 @@ const releaseUseNames = {
 
 export const resolveReleaseUseOwner = Effect.fn(
   'SystemRepo.resolveReleaseUseOwner',
-)(function* (
-  env: Cloudflare.Env,
-  systemId: string,
-  registration: IReleaseUseRegistration,
-) {
+)(function* (props: {
+  env: Cloudflare.Env;
+  systemId: string;
+  registration: IReleaseUseRegistration;
+}) {
+  const { env, systemId, registration } = props;
   const { release, repoName, repoType } = registration;
   if (
     (repoType === 'AggregateChain' &&

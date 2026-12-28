@@ -805,11 +805,11 @@ export class SystemRepo extends SystemRepoBase {
     return runWorkerPromise(
       Effect.gen({ self: this }, function* () {
         const registration = yield* decodeReleaseUseRegistration(input);
-        const address = yield* resolveReleaseUseOwner(
-          this.env,
-          this.key.systemId,
+        const address = yield* resolveReleaseUseOwner({
+          env: this.env,
+          systemId: this.key.systemId,
           registration,
-        );
+        });
         if (!address) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }
@@ -855,11 +855,11 @@ export class SystemRepo extends SystemRepoBase {
         if (
           registration.repoType === 'AggregateChain' ||
           registration.repoType === 'ServiceChain' ||
-          !(yield* resolveReleaseUseOwner(
-            this.env,
-            this.key.systemId,
+          !(yield* resolveReleaseUseOwner({
+            env: this.env,
+            systemId: this.key.systemId,
             registration,
-          ))
+          }))
         ) {
           return yield* makeZerospinError('release-use-registration-invalid');
         }

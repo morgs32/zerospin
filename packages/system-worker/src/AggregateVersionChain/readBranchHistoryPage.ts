@@ -2,16 +2,10 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 
-import { aggregateChainNameUtils } from '../AggregateChain/aggregateChainName.js';
-import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
+import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import { getAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
 
 import type { aggregateVersionChainNameUtils } from './aggregateVersionChainName.js';
-
-const getAggregateChain = bindRepoNamespace(
-  aggregateChainNameUtils,
-  'AGGREGATE_CHAIN',
-);
 
 /** Hosted releases bind the shared Chain. Self-hosted releases bind their predecessor directly. */
 export const readBranchHistoryPage = Effect.fn(

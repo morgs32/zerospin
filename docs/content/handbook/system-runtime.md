@@ -123,7 +123,9 @@ Hosted startup opens the required owners before coordinating remote work. For ea
 
 A newly pinned consumer stays closed to application queries, direct commands and retained capabilities during this work. Delivery, execution and replay can still use the accepted catalog. Session clients can retry a temporary access refusal. SystemRepo rechecks the deployment attempt before granting access. Previously ready pins keep their grants through a failed deployment and normal eviction.
 
-A new Organization can arrive after the deployment finishes. The first request for its profiles initializes that Organization’s subscription. Other ready Organizations remain available while it catches up.
+A new Organization can arrive after the deployment finishes. AggregateChain registers the instance with SystemRepo. In the registration transaction, SystemRepo records pending enrollments for both directions. Its alarm calls the source VersionRepos after AggregateChain can accept callbacks. Each source takes over recovery once enrollment commits.
+
+The first application request for an Organization’s profiles waits for that instance. A branch or rebuild that inherits the import uses the original subscription’s assignments and must successfully replay them on its own release. Other ready Organizations remain available while it catches up.
 
 ## How a Repo opens its database
 

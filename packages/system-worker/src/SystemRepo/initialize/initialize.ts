@@ -79,7 +79,7 @@ const initializeAggregateReleases = Effect.fn(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
       Effect.gen(function* () {
         // Hosted readiness covers every release. A local or self-hosted deployment
-        // only needs to open releases whose selections feed a Service.
+        // opens releases that publish or import Actor selections.
         const releases = Object.values(aggregate.releases).filter(
           release =>
             hosted !== undefined ||

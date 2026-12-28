@@ -477,8 +477,24 @@ const fixturePlacements: Readonly<
   'repo-lifecycle': { releases: lifecycleReleases, runner: 'system' },
   'selection-readiness': {
     releases: [
-      aggregateRelease('organization', 1, './system.ts', 'organization'),
-      serviceRelease('users', 1, './system.ts', 'profileService'),
+      aggregateRelease(
+        'organization',
+        1,
+        '../../../../../examples/team-chatroom/tests/selection/organizationV1.ts',
+        'organization',
+      ),
+      aggregateRelease(
+        'organization',
+        2,
+        './organizationV2.ts',
+        'organizationV2',
+      ),
+      serviceRelease(
+        'users',
+        1,
+        '../../../../../examples/team-chatroom/tests/selection/profileServiceV1.ts',
+        'profileService',
+      ),
     ],
     runner: 'system',
   },

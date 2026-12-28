@@ -19,6 +19,7 @@ import { aggregateAgentRepoDbConfig } from '../AggregateAgentRepo/aggregateAgent
 import { aggregateAgentRepoMigratableDORepoConfig } from '../AggregateAgentRepo/aggregateAgentRepoMigratableDORepoConfig.js';
 import { aggregateChainDbConfig } from '../AggregateChain/aggregateChainDbConfig.js';
 import { aggregateChainNameUtils } from '../AggregateChain/aggregateChainName.js';
+import { getAggregateChain } from '../AggregateChain/getAggregateChain.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjection/aggregateProjectionDbConfig.js';
 import { aggregateSessionChainDbConfig } from '../aggregateSessionChain/aggregateSessionChainDbConfig.js';
 import { aggregateVersionArchiveDbConfig } from '../AggregateVersionArchive/aggregateVersionArchiveDbConfig.js';
@@ -28,7 +29,6 @@ import { aggregateVersionChainNameUtils } from '../AggregateVersionChain/aggrega
 import { aggregateVersionRepoDbConfig } from '../AggregateVersionRepo/aggregateVersionRepoDbConfig.js';
 import { aggregateVersionRepoNameUtils } from '../AggregateVersionRepo/aggregateVersionRepoName.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
-import { bindRepoNamespace } from '../makeDORepo/bindRepoNamespace.js';
 import type { IRepoNameUtils } from '../makeDORepo/makeRepoNameUtils.js';
 import {
   getAggregateActorVersionArchive,
@@ -62,11 +62,6 @@ import { serviceVersionRepoDbConfig } from '../ServiceVersionRepo/serviceVersion
 import { serviceVersionRepoNameUtils } from '../ServiceVersionRepo/serviceVersionRepoName.js';
 
 import { systemRepoDbConfig } from './systemRepoDbConfig.js';
-
-const getAggregateChain = bindRepoNamespace(
-  aggregateChainNameUtils,
-  'AGGREGATE_CHAIN',
-);
 
 interface IStorageReader {
   preflightStorage(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
