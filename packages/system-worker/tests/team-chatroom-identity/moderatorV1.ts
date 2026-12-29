@@ -76,8 +76,8 @@ export const moderatorV1 = makeActor({
     }),
 
   db,
+  exposedModels: models,
   session: {
-    exposedModels: models,
     initialize: props =>
       Effect.gen(function* () {
         const { aggregateId, identity, executeCommand } = props;

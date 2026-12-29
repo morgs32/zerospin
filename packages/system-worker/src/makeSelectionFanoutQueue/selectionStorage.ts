@@ -71,13 +71,13 @@ const { selections, subscriptions } = selectionDbConfig.schema;
 
 /** The caller verifies both addresses against the accepted declarations and
  * arms recovery first. Keep that binding for delivery after eviction, when
- * only the publisher's release is loaded. */
+ * only the source release is loaded. */
 export const enrollSelectionTx = makeTx('enrollSelectionTx')(function* (
   tx: ITx,
   binding: ISelectionBinding,
 ) {
   const { actorName, actorVersion, aggregateId } = binding;
-  // The source VersionRepo fixes the System and publishing release. SQLite
+  // The source VersionRepo fixes the System and release. SQLite
   // assigns local integer keys so pending changes can share a compact index.
   const selection =
     tx

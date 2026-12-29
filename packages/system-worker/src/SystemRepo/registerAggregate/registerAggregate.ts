@@ -81,13 +81,13 @@ function readSubscriptionCatalogs(
         FROM ${table} AS c, json_each(c.spec, '$.aggregates') AS owner,
              json_each(owner.value, '$.releases') AS release
         WHERE owner.key = ${aggregateName}
-          AND json_type(release.value, '$.imports') = 'object'
+          AND json_type(release.value, '$.subscriptions') = 'object'
         GROUP BY release.key HAVING max(c.hash = ${hash}) = 0
         UNION
         SELECT max(c.rowid)
         FROM ${table} AS c, json_each(c.spec, '$.services') AS owner,
              json_each(owner.value, '$.releases') AS release,
-             json_each(release.value, '$.imports') AS subscription
+             json_each(release.value, '$.subscriptions') AS subscription
         WHERE json_extract(subscription.value, '$.aggregateName') = ${aggregateName}
         GROUP BY owner.key, release.key HAVING max(c.hash = ${hash}) = 0
       )

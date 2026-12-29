@@ -26,7 +26,8 @@ export const userActorV1 = server.makeActor({
   definition: server.defineAggregateActor({ name: 'user' }),
   version: 1,
   db,
-  session: { exposedModels: db.models },
+  exposedModels: db.models,
+  session: {},
   authentication: shoppingLogin,
   authorize: ({ identity, aggregateId }) =>
     identity.userId === aggregateId

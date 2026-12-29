@@ -1,3 +1,4 @@
+import { isSubscriptionActor } from '@zerospin/core/actor/isSubscriptionActor';
 import { makeCommandPayloadCodec } from '@zerospin/core/contracts/makeCommandPayloadCodec';
 import type { ICommand } from '@zerospin/core/contracts/types';
 import type { IActorSpec } from '@zerospin/core/declaration/ReleaseSpecSchemas';
@@ -49,16 +50,25 @@ export const SelectionPayloadSchema = makeCommandPayloadCodec(
   selectionCommandPayload,
 );
 
-export function matchesPublication(
+export function matchesActorSelection(
   actor: IActorSpec | undefined,
   input: ISelectionInput,
 ) {
-  const exposed = actor?.publication?.exposedModels;
+  if (!isSubscriptionActor(actor)) return false;
+  const exposed = actor.exposedModels;
   const { upserted, deleted } = input.changes;
   return (
-    exposed !== undefined &&
-    upserted.every(row => exposed[row.modelName]?.version === row.version) &&
-    deleted.every(row => Object.hasOwn(exposed, row.modelName))
+    upserted.every(row => {
+      const model = exposed[row.modelName];
+      // The Chain retains the full payload, even when execution later fails.
+      // Reject private fields before assigning a destination position.
+      return (
+        model?.version === row.version &&
+        Object.keys(row).every(field =>
+          Object.hasOwn(model.propertiesShape, field),
+        )
+      );
+    }) && deleted.every(row => Object.hasOwn(exposed, row.modelName))
   );
 }
 
@@ -75,14 +85,16 @@ export function resolveSelectionGrant(props: {
   const release = consumer?.releases[version];
   const actorVersion = release?.actors.system;
   const commandName = selectionCommandName(namespace);
+  const contractVersion = release?.contracts[commandName];
   if (
     actorVersion === undefined ||
-    release?.contracts[commandName] !== 1 ||
-    consumer?.actorVersions.system?.[actorVersion]?.contracts[commandName] !== 1
+    contractVersion !== version ||
+    consumer?.actorVersions.system?.[actorVersion]?.contracts[commandName] !==
+      contractVersion
   ) {
     return Effect.fail(makeZerospinError('command-admission-grant-invalid'));
   }
-  return Effect.succeed({ actorVersion, commandName });
+  return Effect.succeed({ actorVersion, commandName, contractVersion });
 }
 
 export function encodeSelectionPayload(

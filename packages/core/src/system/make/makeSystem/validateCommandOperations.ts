@@ -23,11 +23,8 @@ export function validateCommandOperations(system: ISystem): void {
           ? system.aggregates
           : system.services
       )[owner.name]?.releases[destination.version];
-      if (
-        registered &&
-        isSelectionCommand(registered.models, contract.commandName)
-      ) {
-        throw new Error('Command operations cannot invoke a selection import');
+      if (registered && isSelectionCommand(contract.commandName)) {
+        throw new Error('Command operations cannot invoke a subscription');
       }
       const destinationContract =
         registered?.actors.system?.contracts[contract.commandName];

@@ -36,8 +36,8 @@ export const respondToInvitationV1 = sdk.makeContract({
   models: {
     ...emailCheckModels,
     address: { model: addressV1, fields: ['userId'] },
-    teamInvitation: {
-      model: teamInvitations,
+    teamInvitations_teamInvitation: {
+      model: teamInvitations.teamInvitation,
       fields: [
         'aggregateId',
         'resourceId',
@@ -80,7 +80,7 @@ export const respondToInvitationV1 = sdk.makeContract({
         message: 'This response ID has already been used.',
       });
     }
-    const offer = yield* db.findFirst(teamInvitations, {
+    const offer = yield* db.findFirst(teamInvitations.teamInvitation, {
       where: { aggregateId: { eq: teamId }, resourceId: { eq: invitationId } },
     });
     const now = yield* Clock.currentTimeMillis;

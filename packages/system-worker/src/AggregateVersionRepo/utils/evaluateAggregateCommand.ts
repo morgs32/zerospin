@@ -17,18 +17,12 @@ export const evaluateAggregateCommand = makeFn(
   executionAggregateRelease: Parameters<typeof resolveAggregateExecution>[1],
   execution: Effect.Success<ReturnType<typeof resolveAggregateExecution>>,
 ) {
-  const {
-    executionContract: contract,
-    actorName,
-    actorClaims,
-    invocation,
-  } = execution;
+  const { executionContract: contract, actorClaims, invocation } = execution;
   const selection = yield* validateAggregateCommand({
     aggregateRelease: executionAggregateRelease,
-    actorName,
+    command: invocation.command,
     contract,
     db: tx,
-    aggregateId: invocation.command.aggregateId,
     payload: invocation.payload,
     claims: actorClaims,
     actorAccess: invocation.command.actorAccess,

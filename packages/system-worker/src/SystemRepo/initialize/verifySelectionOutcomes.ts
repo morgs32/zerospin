@@ -59,6 +59,7 @@ function selectionOutcomeError(error: IAnyError | IZerospinErrorJson) {
 const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
   function* (
     props: ISelectionWait & {
+      contractVersion: number;
       assignments: unknown;
       read: (
         index: number,
@@ -98,7 +99,7 @@ const verifySelectionOutcomes = Effect.fn('SystemRepo.verifySelectionOutcomes')(
         command.origin !== 'selection' ||
         command.actorName !== 'system' ||
         command.commandName !== selectionCommandName(binding.namespace) ||
-        command.contractVersion !== 1 ||
+        command.contractVersion !== props.contractVersion ||
         command.sourceIndex !== sourceIndex
       ) {
         return yield* makeZerospinError('selection-outcome-mismatch');
@@ -154,6 +155,7 @@ export const verifyAggregateSelection = Effect.fn(
   yield* verifySelectionOutcomes({
     binding,
     through,
+    contractVersion: binding.serviceVersion,
     assignments,
     read: serviceIndex =>
       Effect.gen(function* () {
@@ -200,6 +202,7 @@ export const verifyServiceSelection = Effect.fn(
   yield* verifySelectionOutcomes({
     binding,
     through,
+    contractVersion: binding.aggregateVersion,
     assignments,
     read: aggregateIndex =>
       Effect.gen(function* () {

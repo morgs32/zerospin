@@ -42,7 +42,7 @@ const aggregateSessionLock = makeAggregateSessionLock({
   identity: reader.authentication.identity,
   claimsSchema: reader.claimsSchema,
   contracts: reader.contracts,
-  models: reader.session.exposedModels,
+  models: reader.exposedModels,
   modelNames: ['organization', 'repository'],
 });
 

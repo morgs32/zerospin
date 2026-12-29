@@ -1,6 +1,6 @@
 import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { mapValues, omit } from 'es-toolkit';
+import { mapValues } from 'es-toolkit';
 
 import {
   AggregateActorReleaseSchema,
@@ -8,13 +8,13 @@ import {
 } from '../../actor/constructActor.ts';
 import { assertSameCoreInstance } from '../../assertSameCoreInstance.ts';
 import { defineAggregateContract } from '../../contracts/defineAggregateContract.ts';
-import '@zerospin/server-only';
-
 import { isAggregateContract } from '../../contracts/make/constructContractRelease.ts';
 import {
   isAggregateContractExtension,
   type IAggregateContractExtension,
 } from '../../contracts/makeAggregateContractExtension.ts';
+import '@zerospin/server-only';
+
 import type {
   IAggregateContracts,
   IGrantedContracts,
@@ -33,6 +33,15 @@ import {
   type IReleaseApi,
   type IReleaseApiDefinition,
 } from '../../declaration/releaseApi.ts';
+import {
+  bindSubscriptions,
+  aggregateDeclarations as declarations,
+  inheritedSelectionGrants,
+  ServiceSubscriptionSchema,
+  subscriptionModels,
+  validateSubscriptionModels,
+  type IServiceSubscriptions,
+} from '../../declaration/subscriptions.ts';
 import {
   predecessor,
   upgradeRelease,
@@ -57,19 +66,19 @@ import {
 } from '../../execution/ownerReleaseLayer.ts';
 import { assertValidModels } from '../../models/assertValidModels.ts';
 import { Model } from '../../models/defineModel.ts';
-import {
-  groupSelectionImports,
-  inheritedSelectionContract,
-  selectionActorProps,
-} from '../../models/groupSelectionImports.ts';
-import { getServiceSelectionImport } from '../../models/importServiceSelection.ts';
 import { isModel } from '../../models/make/makeModel.ts';
 import { makeSelectionContract } from '../../models/makeSelectionContract.ts';
 import {
-  assertNoSelectionWrites,
-  isSelectionImport,
-} from '../../models/makeSelectionImport.ts';
-import { isSelectionCommand } from '../../models/selectionInput.ts';
+  needsSelectionActor,
+  selectionActorProps,
+  selectionGroups,
+} from '../../models/selectionGroups.ts';
+import {
+  NamespaceSchema,
+  serviceSelectionModels,
+  type IFlatModels,
+  type ISubscriptionModels,
+} from '../../models/selectionModels.ts';
 import type {
   IAnyModels,
   IAssertValidModels,
@@ -85,15 +94,7 @@ import {
 } from '../AggregateReleaseSchema.ts';
 import type { IAggregateRelease, IAnyAggregateRelease } from '../types.ts';
 
-// Patch authored declarations independently of the generated import grants.
-const declarations = new WeakMap<
-  AggregateRelease,
-  {
-    models: IAnyModels;
-    imports: IAnyModels;
-    actors: IAnyAggregateRelease['actors'];
-  }
->();
+type ISelections<S> = ISubscriptionModels<S, false>;
 
 const CanonicalModelSchema = Schema.declare((input: unknown): input is IModel =>
   isModel(input),
@@ -102,10 +103,6 @@ const CanonicalContractSchema = Schema.declare(
   (input: unknown): input is IAggregateContracts[string] =>
     isAggregateContract(input),
 );
-
-type ISelectionModels = Readonly<
-  Record<string, IModel & { readonly operations: never }>
->;
 
 const AggregateReleasePropsSchema = Schema.Struct({
   aggregateApiGrants: Schema.optionalKey(Schema.Array(AggregateApiGrantSchema)),
@@ -120,8 +117,8 @@ const AggregateReleasePropsSchema = Schema.Struct({
   models: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalModelSchema),
   ),
-  imports: Schema.optionalKey(
-    Schema.Record(Schema.String, CanonicalModelSchema),
+  subscriptions: Schema.optionalKey(
+    Schema.Record(NamespaceSchema, ServiceSubscriptionSchema),
   ),
   external: Schema.optionalKey(
     Schema.Record(Schema.String, CanonicalContractSchema),
@@ -149,8 +146,10 @@ export function makeAggregate<
   const EXTENSIONS extends Readonly<
     Record<string, IAggregateContractExtension>
   > = {},
-  const IMPORTS extends ISelectionModels = {},
-  const API extends IReleaseApi<NoInfer<MODELS & IMPORTS>> = {},
+  const SOURCES extends IServiceSubscriptions = {},
+  const API extends IReleaseApi<
+    NoInfer<MODELS & IFlatModels<ISelections<SOURCES>>>
+  > = {},
   const LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
 >(
   props: {
@@ -160,10 +159,13 @@ export function makeAggregate<
     rebuildFrom?: never;
     version: VERSION;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
-    api?: IReleaseApiDefinition<MODELS & IMPORTS, API>;
+    api?: IReleaseApiDefinition<
+      MODELS & IFlatModels<ISelections<SOURCES>>,
+      API
+    >;
     contracts?: CONTRACTS;
     models?: MODELS & IAssertValidModels<NoInfer<MODELS>>;
-    imports?: IMPORTS & IAssertValidModels<NoInfer<IMPORTS>>;
+    subscriptions?: SOURCES;
     external?: EXTERNAL & IUnscheduledGrants<NoInfer<EXTERNAL>>;
     extensions?: EXTENSIONS & {
       [K in keyof EXTENSIONS]: { source: { commandName: K } };
@@ -173,8 +175,8 @@ export function makeAggregate<
         name: K;
         capturedSelections: {
           [M in keyof ACTORS[K]['capturedSelections']]: {
-            model: M extends keyof (MODELS & IMPORTS)
-              ? (MODELS & IMPORTS)[M]
+            model: M extends keyof (MODELS & IFlatModels<ISelections<SOURCES>>)
+              ? (MODELS & IFlatModels<ISelections<SOURCES>>)[M]
               : never;
           };
         };
@@ -195,7 +197,7 @@ export function makeAggregate<
   >,
 ): IAggregateRelease<
   NAME,
-  MODELS & IMPORTS,
+  MODELS & IFlatModels<ISelections<SOURCES>>,
   ACTORS,
   VERSION,
   IGrantedContracts<
@@ -208,7 +210,9 @@ export function makeAggregate<
   { readonly branchFrom?: never; readonly rebuildFrom?: never },
   API,
   LAYER,
-  EXTENSIONS
+  EXTENSIONS,
+  ISelections<SOURCES>,
+  SOURCES
 >;
 
 export function makeAggregate({
@@ -223,12 +227,18 @@ export function makeAggregate({
   return constructAggregate(definition, props);
 }
 
+type INextSubscriptions<FROM extends IAnyAggregateRelease, SOURCES> = Omit<
+  FROM['subscriptions'],
+  keyof SOURCES
+> &
+  ISelections<SOURCES>;
+
 export function upgradeAggregate<
   const VERSION extends number,
   const BRANCH extends IAnyAggregateRelease = never,
   const REBUILD extends IAnyAggregateRelease = never,
   const MODELS extends IPatch<IAnyModels> = {},
-  const IMPORTS extends IPatch<ISelectionModels> = {},
+  const SOURCES extends IPatch<IServiceSubscriptions> = {},
   const BINDINGS extends IAnyAggregateRelease['actors'] = {},
   const ACTORS extends IActorChanges<IAnyAggregateRelease['actors'][string]> =
     {},
@@ -241,10 +251,11 @@ export function upgradeAggregate<
     FROM,
     ACTORS
   >,
-  NEXT_MODELS extends IAnyModels = IPatched<
+  NEXT_MODELS extends IAnyModels = Omit<
     IReleaseModels<FROM, NEXT_ACTORS, MODELS>,
-    IMPORTS
-  >,
+    keyof IFlatModels<FROM['subscriptions']>
+  > &
+    IFlatModels<INextSubscriptions<FROM, SOURCES>>,
   NEXT_EXTERNAL extends IAggregateContracts = IPatched<
     FROM['external'],
     EXTERNAL
@@ -270,7 +281,7 @@ export function upgradeAggregate<
     layer?: LAYER;
     aggregateApiGrants?: readonly IAggregateApiGrant[];
     models?: MODELS & IExistingRemovals<FROM['models'], MODELS>;
-    imports?: IMPORTS & IExistingRemovals<FROM['models'], IMPORTS>;
+    subscriptions?: SOURCES & IExistingRemovals<FROM['subscriptions'], SOURCES>;
     // Infer the guard inputs before TypeScript contextually types selection callbacks.
     actors?: ACTORS & {
       [K in keyof BINDINGS]: { actor: BINDINGS[K] } | BINDINGS[K] | null;
@@ -313,45 +324,34 @@ export function upgradeAggregate<
     : { readonly rebuildFrom: FROM; readonly branchFrom?: never },
   IPatched<FROM['api'], API>,
   LAYER,
-  NEXT_EXTENSIONS
+  NEXT_EXTENSIONS,
+  INextSubscriptions<FROM, SOURCES>,
+  IPatched<NonNullable<FROM['__subscriptionSources']>, SOURCES>
 >;
 export function upgradeAggregate(
-  props: IPredecessor<IAnyAggregateRelease> & { imports?: unknown },
+  props: IPredecessor<IAnyAggregateRelease> & { subscriptions?: unknown },
 ): unknown {
   const from = Schema.decodeUnknownSync(AggregateReleaseSchema)(
     predecessor(props),
   );
-  const { branchFrom, rebuildFrom, imports: patch, ...changes } = props;
+  const { branchFrom, rebuildFrom, subscriptions: patch, ...changes } = props;
   const declaration = declarations.get(from);
-  const imports = patchRecord(
-    declaration?.imports ?? {},
+  const sources = patchRecord(
+    declaration?.sources ?? {},
     Schema.decodeUnknownSync(
-      Schema.Record(Schema.String, Schema.NullOr(CanonicalModelSchema)),
+      Schema.Record(NamespaceSchema, Schema.NullOr(ServiceSubscriptionSchema)),
+      { onExcessProperty: 'error' },
     )(patch ?? {}),
   );
   const inherited = upgradeRelease(
-    declaration
-      ? {
-          ...from,
-          ...declaration,
-          contracts: omit(
-            from.contracts,
-            Object.keys(from.contracts).filter(name =>
-              isSelectionCommand(declaration.imports, name),
-            ),
-          ),
-        }
-      : from,
+    from,
     changes,
     AggregateActorReleaseSchema,
+    declaration,
   );
-  // An Actor's query database may also reference an imported model.
-  mapValues(imports, (model, name) => {
-    if (inherited.models[name] === model) delete inherited.models[name];
-  });
   return constructAggregate(from.definition, {
     ...inherited,
-    imports,
+    subscriptions: sources,
     ...(branchFrom === undefined ? { rebuildFrom } : { branchFrom }),
   });
 }
@@ -390,53 +390,42 @@ function constructAggregate(
     rebuildFrom,
     actors: declaredActors,
     models: owned = {},
-    imports = {},
+    subscriptions: sources = {},
     contracts: declaredContracts = {},
     external = {},
     extensions = {},
   } = decodedRelease;
-  const models = { ...owned, ...imports };
-  mapValues(owned, (model, key) => {
-    if (isSelectionImport(model)) {
-      throw new Error(
-        `An Aggregate cannot own imported selection ${key}. Declare it in Aggregate imports`,
-      );
-    }
-  });
-  mapValues(imports, (model, key) => {
-    if (!getServiceSelectionImport(model) || key !== model.modelName) {
-      throw new Error(
-        `Aggregate import ${key} must name its imported Service selection`,
-      );
-    }
-    if (Object.hasOwn(owned, key)) {
-      throw new Error(`Aggregate import ${key} conflicts with an owned model`);
-    }
-  });
+  const subscriptions = bindSubscriptions(sources, serviceSelectionModels);
+  const selected = subscriptionModels(subscriptions);
+  const models = { ...owned, ...selected };
   assertValidModels({ models, context: `Aggregate ${name}@${version}` });
   const declared = assembleOwnerContracts({
     actors: declaredActors,
     declaredContracts,
     external,
   });
-  assertNoSelectionWrites({ imports, contracts: declared, extensions });
-  const previous = branchFrom ?? rebuildFrom;
-  const system = declaredActors.system;
-  const groups = groupSelectionImports({
-    imports,
-    system,
+  validateSubscriptionModels({
+    owned,
+    selected,
     contracts: declared,
     extensions,
-    getSource: getServiceSelectionImport,
   });
+  const previous = branchFrom ?? rebuildFrom;
+  const system = declaredActors.system;
+  const inherited = inheritedSelectionGrants(
+    sources,
+    previous && declarations.get(previous),
+    source => source.service,
+    system,
+    previous?.actors.system,
+  );
+  const groups = selectionGroups({ subscriptions, system });
   const generated = mapValues(
     groups,
     (selection, command) =>
-      inheritedSelectionContract(
-        previous?.actors.system?.contracts[command],
-        selection,
-      ) ??
+      inherited.contracts[command] ??
       makeSelectionContract({
+        version,
         definition: defineAggregateContract(command),
         selection,
         // Each Aggregate has its own tables, so the Service row ID is already unique.
@@ -445,23 +434,19 @@ function constructAggregate(
       }),
   );
   const actors = { ...declaredActors };
-  if (Object.keys(imports).length) {
-    const original = previous && declarations.get(previous);
-    const inherited =
-      original &&
-      original.actors.system === system &&
-      Object.keys(original.imports).length === Object.keys(imports).length &&
-      Object.values(imports).every(
-        model => original.imports[model.modelName] === model,
-      )
-        ? previous?.actors.system
-        : undefined;
+  if (needsSelectionActor(subscriptions, system, previous)) {
     actors.system =
-      inherited ??
+      inherited.system ??
       Schema.decodeUnknownSync(AggregateActorReleaseSchema)(
         constructAggregateActor(
           'system',
-          selectionActorProps({ system, version, imports, generated }),
+          selectionActorProps({
+            system,
+            version,
+            previousVersion: previous?.actors.system?.version,
+            selected,
+            generated,
+          }),
           system,
         ),
       );
@@ -473,6 +458,7 @@ function constructAggregate(
     external,
   );
   const fields = {
+    subscriptions,
     aggregateApiGrants: decodedRelease.aggregateApiGrants ?? [],
     api: { ...decodedRelease.api },
     definition: identity,
@@ -489,10 +475,10 @@ function constructAggregate(
   };
   validateReleaseContinuations(fields, declaredContracts);
   const aggregateRelease = Object.assign(new AggregateRelease(), fields);
-  if (Object.keys(imports).length) {
+  if (Object.keys(subscriptions).length) {
     declarations.set(aggregateRelease, {
       models: owned,
-      imports,
+      sources,
       actors: declaredActors,
     });
   }

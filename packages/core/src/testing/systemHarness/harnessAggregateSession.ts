@@ -77,10 +77,10 @@ function validateSessionCapabilities<D extends IAggregateSessionDefinition>(
   return Effect.try({
     try: () => {
       const { models, contracts, actorName, sessionName } = definition;
-      if (!actor.session || !actor.authentication) {
+      if (!actor.session || !actor.authentication || !actor.exposedModels) {
         throw makeZerospinError('actor-capability-mismatch');
       }
-      const { exposedModels } = actor.session;
+      const { exposedModels } = actor;
       mapValues(models, (model, name) => {
         if (
           !Object.hasOwn(exposedModels, name) ||

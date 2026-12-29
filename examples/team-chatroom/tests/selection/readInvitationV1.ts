@@ -1,15 +1,26 @@
-import { defineServiceContract, makeContract } from '@zerospin/sdk';
+import {
+  aggregateSelectionModels,
+  defineServiceContract,
+  makeContract,
+} from '@zerospin/sdk';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { teamInvitation } from './directoryImports.ts';
+import { directory } from './directoryV1.ts';
+
+export const { teamInvitation } = aggregateSelectionModels(
+  'directory',
+  directory.exposedModels,
+);
 
 export const readInvitation = makeContract({
   definition: defineServiceContract('readInvitation'),
   version: 1,
   payload: {},
   result: Schema.String,
-  models: { teamInvitation: { model: teamInvitation, fields: ['status'] } },
+  models: {
+    directory_teamInvitation: { model: teamInvitation, fields: ['status'] },
+  },
   operations: {},
   program: Effect.fn('readInvitation')(function* (props) {
     const { db } = props;

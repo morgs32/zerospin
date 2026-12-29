@@ -129,8 +129,8 @@ For shared authoring, provider recovery, or originating-chain delivery, read
 
 Source replay, additional parallel releases, projections, optimistic rebasing and
 retry recovery create no fresh authored command operations, external requests or
-destination command IDs. A publishing Actor records selected changes when its
-source release first materializes them.
+destination command IDs. For an Actor subscription, the source VersionRepo
+records selection changes when it first materializes them.
 See [parallel models](../zerospin-parallel-models/SKILL.md). Frozen
 delivery retries reuse their original command. Destination releases replay their
 own admitted command history. Changing historical derivation does not regenerate

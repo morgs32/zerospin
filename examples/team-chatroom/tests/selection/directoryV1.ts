@@ -2,9 +2,9 @@ import { makeQueryDbVersion } from '@zerospin/sdk';
 import { defineAggregateActor, makeActor } from '@zerospin/sdk/server';
 import { sql } from 'drizzle-orm';
 
-/* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom's published invitation and membership models. */
+/* oxlint-disable eslint/no-restricted-imports -- Exercise Team Chatroom's exposed invitation and membership models. */
+import { invitationDirectoryModels } from '../../src/zerospin/models/invitationDirectoryModels.ts';
 import { membershipV1 } from '../../src/zerospin/models/membershipV1.ts';
-import { publishedInvitationV1 } from '../../src/zerospin/models/publishedInvitationV1.ts';
 import { teamInvitationV1 } from '../../src/zerospin/models/teamInvitationV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
@@ -19,11 +19,9 @@ export const directory = makeActor({
   definition: defineAggregateActor({ name: 'directory' }),
   version: 1,
   db: directoryDb,
-  publication: {
-    exposedModels: {
-      teamInvitation: publishedInvitationV1,
-      membership: membershipV1,
-    },
+  exposedModels: {
+    teamInvitation: invitationDirectoryModels.teamInvitation,
+    membership: membershipV1,
   },
   selections: {
     teamInvitation: directoryDb.findMany(teamInvitationV1, {

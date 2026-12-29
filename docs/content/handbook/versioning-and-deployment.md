@@ -102,7 +102,7 @@ For example, a Shopping author can grant Wishlist to a new user Actor and choose
 ```ts
 export const userWithWishlist = upgradeActor({
   from: userActorV1,
-  session: { exposedModels: { wishlist: wishlistV1 } },
+  exposedModels: { wishlist: wishlistV1 },
   contracts: { addToWishlist: addToWishlistV1 },
 });
 ```

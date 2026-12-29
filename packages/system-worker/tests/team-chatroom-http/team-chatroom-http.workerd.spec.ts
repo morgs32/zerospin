@@ -269,7 +269,7 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
   const offers = api.executeServiceQuery({
     serviceName: 'users',
     serviceVersion: 1,
-    query: db.findMany(users.models.teamInvitation, {
+    query: db.findMany(users.subscriptions.teamInvitations.teamInvitation, {
       where: { aggregateId: { eq: teamId } },
     }),
   });
@@ -298,7 +298,7 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
   const selection = {
     actorName: 'account',
     actorVersion: 1,
-    modelName: 'teamInvitation',
+    modelName: 'teamInvitations_teamInvitation',
     id: row!.id,
   };
   expect(
@@ -357,6 +357,24 @@ it('retries a lost selection acknowledgement and exposes only the recipient’s 
     source: { ...first.source, aggregateId: 'different' },
   });
   expect(forged.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'selection-binding-mismatch' },
+  });
+  const [invitation] = first.input.changes.upserted;
+  if (!invitation) expect.fail('Missing source invitation');
+  const leaked = await chain.admitAggregateSelection({
+    ...first,
+    input: {
+      _tag: 'Delta',
+      previousSourceIndex: first.input.sourceIndex,
+      sourceIndex: first.input.sourceIndex + 1,
+      changes: {
+        upserted: [{ ...invitation, requestedByUserId: userId }],
+        deleted: [],
+      },
+    },
+  });
+  expect(leaked.result).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'selection-binding-mismatch' },
   });
@@ -823,8 +841,8 @@ const sessionRequest = {
     ...owner,
     sessionName,
     claimsSchema: member.claimsSchema,
-    models: member.session.exposedModels,
-    modelNames: Object.keys(member.session.exposedModels),
+    models: member.exposedModels,
+    modelNames: Object.keys(member.exposedModels),
     contracts: member.contracts,
   }),
 };
@@ -1012,7 +1030,7 @@ it('rejects a stale grant and a forged sender before admitting the verified memb
   }
 });
 
-it('keeps Users available for Team publications even when no invitation is in flight', async () => {
+it('keeps Users available for Team subscriptions even when no invitation is in flight', async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');
   const release = { serviceName: 'users', serviceVersion: 1 };
   expect((await catalog.retireRelease(release)).result).toEqual({
@@ -1035,7 +1053,7 @@ it('keeps Users available for Team publications even when no invitation is in fl
   });
 });
 
-it('starts only the publishing release for a dormant Team during initialization', async () => {
+it('starts only the release with a subscriber when initializing a dormant Team', async () => {
   const aggregateId = 'dormant';
   const catalog = env.SYSTEM_REPO.getByName('system');
   for (const aggregateName of ['team', 'user']) {
@@ -1121,11 +1139,12 @@ it('recovers enrollment for a new Team after SystemRepo eviction and delivers la
     }),
   );
   expect(offered.result._tag).toBe('Success');
-  const { models } = system.services.users.releases[1];
+  const users = system.services.users.releases[1];
+  const db = makeQueryDbVersion({ models: users.models });
   const offers = api.executeServiceQuery({
     serviceName: 'users',
     serviceVersion: 1,
-    query: makeQueryDbVersion({ models }).findMany(models.teamInvitation, {
+    query: db.findMany(users.subscriptions.teamInvitations.teamInvitation, {
       where: { aggregateId: { eq: team.aggregateId } },
     }),
   });
@@ -1204,7 +1223,7 @@ it.each(refusedCatchups)(
       'subscriber-' + code,
     );
     const repo = await Effect.runPromise(getServiceVersionRepo({ key: users }));
-    // Users is already running and this Team has no reverse import.
+    // Users is already running and this Team has no reverse subscription.
     const lookup = vi.spyOn(SystemRepo.prototype, 'getAcceptedSystemSpec');
     const delivery = vi.spyOn(
       AggregateChain.prototype,
@@ -1293,6 +1312,16 @@ it.each([
     declaration: {},
   },
   { reason: 'another Team', source: { aggregateId: 'blue' }, declaration: {} },
+  {
+    reason: 'another source release',
+    source: { aggregateVersion: 1 },
+    declaration: { aggregateVersion: 1 },
+  },
+  {
+    reason: 'a signed-in Actor',
+    source: {},
+    declaration: { actorName: 'member', actorVersion: 2 },
+  },
   {
     reason: 'an undeclared namespace',
     source: {},

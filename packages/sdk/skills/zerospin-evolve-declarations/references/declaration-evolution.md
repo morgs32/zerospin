@@ -154,7 +154,7 @@ operations remain bound to exact owner versions.
 rechecks inherited or replaced indexes. Removing an indexed attribute requires
 fixing that index. Rebind operation definitions to the new model and upgrade
 contracts when their mutation or projected read requirements change. Then update
-Actor databases and selections. Both families select canonical rows through `db`. A Session chooses from `session.exposedModels` and the active grants that fit those models.
+Actor databases and selections. Both families select canonical rows through `db`. A Session chooses from the Actor’s `exposedModels` and the active grants that fit those models.
 
 In `upgradeActor`, omitted entries survive. Deprecate a grant with `deprecated: { contracts: { sendMessage: sendMessageV2 } }`. This withdraws it from active use while preserving its guard and selections for replay. In a subsequent Actor version, remove it with `deprecated: { contracts: { sendMessage: null } }`. Adopt the new Actor through `upgradeAggregate` or `upgradeService`, naming one predecessor with `branchFrom` or `rebuildFrom`. The owner retains its executable contract.
 Owner and actor versions used by a live session are fixed; initialize a new

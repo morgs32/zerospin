@@ -16,8 +16,8 @@ export const authenticatedViewerV1 = makeActor({
   definition: defineServiceActor({ name: 'authenticatedViewer' }),
   version: 1,
   db: noteQueries,
+  exposedModels: { reservationNote },
   session: {
-    exposedModels: { reservationNote },
     initialize: props =>
       Effect.gen(function* () {
         const { identity, claims, executeCommand } = props;

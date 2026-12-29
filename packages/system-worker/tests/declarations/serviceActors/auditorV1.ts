@@ -12,7 +12,8 @@ export const auditorV1 = makeActor({
   definition: defineServiceActor({ name: 'auditor' }),
   version: 1,
   db: reservationQueries,
-  session: { exposedModels: { reservation } },
+  exposedModels: { reservation },
+  session: {},
   authentication: operator.authentication,
   contracts: {},
   selections: {

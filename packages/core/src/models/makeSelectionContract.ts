@@ -2,7 +2,7 @@ import { makeZerospinError, mapParseError } from '@zerospin/error';
 import type { IInferIdFromAbbreviation, IShape } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, mapValues, pick } from 'es-toolkit';
+import { isEqual, mapKeys, mapValues, pick } from 'es-toolkit';
 
 import type { IContractDefinition } from '../contracts/definition.ts';
 import { makeContract } from '../contracts/make/makeContract.ts';
@@ -37,6 +37,7 @@ export function makeSelectionContract<
   DEFINITION extends IContractDefinition,
 >(props: {
   definition: DEFINITION;
+  version: number;
   selection: Record<string, ISelectionModel>;
   initialWhere: (aggregateId: string) => { aggregateId?: { eq: string } };
   address: (
@@ -50,16 +51,20 @@ export function makeSelectionContract<
 }) {
   const { definition, selection, initialWhere, address } = props;
   const operations: ISelectionOperations = Object.create(null);
-  const models = mapValues(selection, ({ model }, name) => {
-    const definitions = modelOperationDefinitions(model);
-    operations[`create_${name}`] = definitions.create;
-    operations[`update_${name}`] = definitions.update;
-    operations[`remove_${name}`] = definitions.delete;
-    return { model, fields: Object.keys(model.attributes) };
-  });
+  const models = mapValues(
+    mapKeys(selection, ({ model }) => model.modelName),
+    ({ model }) => {
+      const name = model.modelName;
+      const definitions = modelOperationDefinitions(model);
+      operations[`create_${name}`] = definitions.create;
+      operations[`update_${name}`] = definitions.update;
+      operations[`remove_${name}`] = definitions.delete;
+      return { model, fields: Object.keys(model.attributes) };
+    },
+  );
   return makeContract({
     definition,
-    version: 1,
+    version: props.version,
     payload: selectionCommandPayload,
     models,
     operations,
@@ -84,7 +89,7 @@ export function makeSelectionContract<
         const { model } = entry;
         const { resourceId } = address(model, id, aggregateId);
         if (yield* db.findFirst(model, { where: { id: { eq: resourceId } } })) {
-          yield* operations[`remove_${modelName}`]!({ resourceId });
+          yield* operations[`remove_${model.modelName}`]!({ resourceId });
         }
       }
       for (const resource of upserted) {
@@ -106,7 +111,7 @@ export function makeSelectionContract<
           ),
           mapParseError({
             code: 'projection-projected-resource-invalid',
-            prefix: 'Invalid published resource',
+            prefix: 'Invalid selected resource',
           }),
         );
         const { resourceId, fields } = address(model, id, aggregateId);
@@ -119,15 +124,21 @@ export function makeSelectionContract<
           where: { id: { eq: resourceId } },
         });
         if (!current) {
-          yield* operations[`create_${modelName}`]!({ resourceId, attributes });
+          yield* operations[`create_${model.modelName}`]!({
+            resourceId,
+            attributes,
+          });
         } else if (
           !isEqual(pick(current, Object.keys(model.attributes)), attributes)
         ) {
-          yield* operations[`update_${modelName}`]!({ resourceId, attributes });
+          yield* operations[`update_${model.modelName}`]!({
+            resourceId,
+            attributes,
+          });
         }
       }
       if (!retained) return;
-      for (const { model } of Object.values(selection)) {
+      for (const { model, exposed } of Object.values(selection)) {
         const rows = yield* db.findMany(model, {
           where: initialWhere(aggregateId),
           columns: { id: true },
@@ -139,7 +150,7 @@ export function makeSelectionContract<
               'projection-projected-resource-invalid',
             );
           }
-          if (!retained[model.modelName]!.has(id)) {
+          if (!retained[exposed.modelName]!.has(id)) {
             yield* operations[`remove_${model.modelName}`]!({ resourceId: id });
           }
         }

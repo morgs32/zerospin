@@ -3,7 +3,7 @@ import * as Schema from 'effect/Schema';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 
 // Both directions bind the same verified Aggregate instance. The receiving
-// domain method determines which release publishes the Actor.
+// domain method determines the source of the Actor selection.
 export const SelectionBindingSchema = Schema.Struct({
   systemId: Schema.NonEmptyString,
   aggregateName: Schema.NonEmptyString,

@@ -14,7 +14,8 @@ export const viewerV1 = makeActor({
   definition: defineAggregateActor({ name: 'viewer' }),
   version: 1,
   db: accountQueries,
-  session: { exposedModels: {} },
+  exposedModels: {},
+  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),

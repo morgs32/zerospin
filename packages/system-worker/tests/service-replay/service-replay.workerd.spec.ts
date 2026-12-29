@@ -337,11 +337,7 @@ async function openServiceReservations() {
 
 async function observeOperator(nodeId: string, serviceVersion = 2) {
   const key = { ...operatorKey, serviceVersion };
-  const {
-    claimsSchema,
-    contracts,
-    session: { exposedModels },
-  } = operatorV1;
+  const { claimsSchema, contracts, exposedModels } = operatorV1;
   const lock = makeServiceSessionLock({
     identity: makeIdentity({ userId: primitives.text() }),
     kind: 'service',

@@ -24,10 +24,10 @@ export const resolveAggregateProjectionView = Effect.fn(
     { [aggregateRelease.version]: aggregateRelease },
     key,
   );
-  if (!actor.session) {
+  if (!actor.session || !actor.exposedModels) {
     return yield* makeZerospinError('actor-capability-mismatch');
   }
-  const { exposedModels } = actor.session;
+  const { exposedModels } = actor;
   yield* validateActorIdentity({ actor, identity: key.identity });
   const projection = yield* bindProjection({ actor, identity: key.identity });
   return (db: IDb) =>

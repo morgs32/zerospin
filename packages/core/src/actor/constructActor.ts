@@ -28,6 +28,8 @@ import {
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
+import { isSubscriptionActor } from './isSubscriptionActor.ts';
+
 class ActorRelease {
   constructor(
     readonly kind: 'aggregate' | 'service',
@@ -65,7 +67,6 @@ const ExposedModelsSchema = Schema.Record(
   Schema.declare(isModel),
 );
 const SessionSchema = Schema.Struct({
-  exposedModels: ExposedModelsSchema,
   initialize: Schema.optionalKey(FunctionSchema),
 });
 const ActorFields = {
@@ -82,11 +83,7 @@ const ActorFields = {
   aggregateApis: Schema.optionalKey(
     Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
   ),
-  publication: Schema.optionalKey(
-    Schema.Struct({
-      exposedModels: ExposedModelsSchema.check(Schema.isMinProperties(1)),
-    }),
-  ),
+  exposedModels: Schema.optionalKey(ExposedModelsSchema),
 };
 const AggregateProps = Schema.Struct({
   ...ActorFields,
@@ -160,7 +157,10 @@ export function constructServiceActor(
     ),
     decoded,
     previous,
-    address: decoded.publication ? { aggregateId: Schema.String } : {},
+    address:
+      decoded.exposedModels && !decoded.authentication
+        ? { aggregateId: Schema.String }
+        : {},
     makeClaims: actorIdentityClaims,
   });
 }
@@ -216,18 +216,9 @@ function captureActor(props: {
     guards,
     capturedSelections,
   });
-  if (decoded.publication) {
-    if (
-      name === 'system' ||
-      authentication ||
-      session ||
-      authorize ||
-      decoded.aggregateApis ||
-      Object.keys(contracts).length ||
-      Object.keys(deprecated.contracts).length ||
-      Object.keys(guards).length
-    ) {
-      throw new Error('Publication requires a read-only Actor');
+  if (decoded.exposedModels && !(authentication && session)) {
+    if (!isSubscriptionActor(captured)) {
+      throw new Error('Subscription requires a read-only Actor');
     }
     return captured;
   }
@@ -241,6 +232,9 @@ function captureActor(props: {
   }
   if (!authentication) {
     throw new Error(`Actor ${name} requires authentication with makeIdentity`);
+  }
+  if (session && !decoded.exposedModels) {
+    throw new Error('Session requires exposedModels on the Actor');
   }
   if (decoded.aggregateApis && !authorize) {
     throw new Error(

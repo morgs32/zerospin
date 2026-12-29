@@ -13,6 +13,8 @@ import type {
   IQueryDbVersion,
   IQuerySelections,
 } from '../models/make/makeQueryDbVersion.ts';
+import { isSelectionCommand } from '../models/selectionInput.ts';
+import { selectionSource } from '../models/selectionModels.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
@@ -122,6 +124,7 @@ export function upgradeRelease<A extends IActor>(
   from: IRelease,
   changes: unknown,
   actorSchema: Schema.Decoder<A>,
+  authored?: Pick<IRelease, 'models' | 'actors'>,
 ) {
   const { models, actors, contracts, external, api, extensions, ...fields } =
     Schema.decodeUnknownSync(ChangesSchema, { onExcessProperty: 'error' })(
@@ -151,16 +154,26 @@ export function upgradeRelease<A extends IActor>(
     }
     return decodeActor(value);
   });
-  const nextActors = patchRecord<IActor>(from.actors, replacements);
-  mapValues(from.actors, (actor, name) => {
+  const current = authored ?? from;
+  const nextActors = patchRecord<IActor>(current.actors, replacements);
+  mapValues(current.actors, (actor, name) => {
     assertActorGrantTransition(actor, nextActors[name]);
   });
   const nextExternal = patchRecord<unknown>(from.external, external);
   const inventory = patchRecord<unknown>(from.contracts, contracts);
+  if (authored) {
+    for (const name of Object.keys(from.contracts)) {
+      if (isSelectionCommand(name) && !Object.hasOwn(contracts ?? {}, name)) {
+        delete inventory[name];
+      }
+    }
+  }
   const actorModels: Record<string, unknown> = Object.create(null);
   const grants = new Set([...Object.keys(nextExternal)]);
   mapValues(nextActors, actor => {
-    Object.assign(actorModels, actor.db.models);
+    mapValues(actor.db.models, (model, name) => {
+      if (!selectionSource(model)) actorModels[name] = model;
+    });
     for (const key of Object.keys(actor.contracts)) grants.add(key);
     for (const key of Object.keys(actor.deprecated.contracts)) grants.add(key);
   });
@@ -178,7 +191,7 @@ export function upgradeRelease<A extends IActor>(
     ...fields,
     actors: nextActors,
     contracts: inventory,
-    models: patchRecord<unknown>({ ...actorModels, ...from.models }, models),
+    models: patchRecord<unknown>({ ...actorModels, ...current.models }, models),
     external: nextExternal,
     api: patchRecord<unknown>(from.api, api),
     extensions: patchRecord<unknown>(from.extensions, extensions),

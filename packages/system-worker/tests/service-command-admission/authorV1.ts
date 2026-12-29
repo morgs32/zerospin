@@ -19,5 +19,6 @@ export const authorV1 = makeActor({
       Effect.succeed({ identity: { userId: 'one' }, claims: {} }),
   },
   contracts: { recordAuthor: recordAuthorV1 },
-  session: { exposedModels: {} },
+  exposedModels: {},
+  session: {},
 });

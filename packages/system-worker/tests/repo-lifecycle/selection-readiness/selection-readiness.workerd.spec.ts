@@ -140,7 +140,9 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     const read = api.executeAggregateQuery({
       ...branch,
       aggregateId: 'acme',
-      query: makeQueryDbVersion({ models }).findMany(models.profile),
+      query: makeQueryDbVersion({ models }).findMany(
+        organizationV2.subscriptions.members.profile,
+      ),
     });
     const write = api.executeSystemAggregateCommand(organizationV2, {
       aggregateId: 'acme',
@@ -636,7 +638,7 @@ it('resolves an omitted Organization subscription through the pinned Users issue
   });
 });
 
-it('does not enqueue an Organization enrollment once its publishing Service retires', async () => {
+it('does not enqueue an Organization enrollment once its source Service retires', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
     deferCatalogAlarm(storage);
@@ -661,7 +663,7 @@ it('does not enqueue an Organization enrollment once its publishing Service reti
   });
 });
 
-it('refuses a retained Organization import missing its namespace before changing the serving catalog', async () => {
+it('refuses a retained Organization subscription missing its Actor version before changing the serving catalog', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   await runInDurableObject(catalog, async (repo, { storage }) => {
     deferCatalogAlarm(storage);
@@ -669,10 +671,10 @@ it('refuses a retained Organization import missing its namespace before changing
       'Success',
     );
     const retained = { ...structuredClone(spec) };
-    const profile =
-      retained.aggregates.organization?.releases[1]?.imports?.profile;
-    if (!profile) expect.fail('Missing Organization profile import');
-    Reflect.deleteProperty(profile, 'namespace');
+    const members =
+      retained.aggregates.organization?.releases[1]?.subscriptions?.members;
+    if (!members) expect.fail('Missing Organization subscription');
+    Reflect.deleteProperty(members, 'actorVersion');
     retained.hash = hashSystemSpec(retained);
     storage.sql.exec(
       'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
@@ -685,7 +687,7 @@ it('refuses a retained Organization import missing its namespace before changing
       _tag: 'Failure',
       failure: {
         code: 'system-spec-invalid',
-        message: expect.stringContaining('namespace'),
+        message: expect.stringContaining('actorVersion'),
       },
     };
     expect((await repo.preflightDeployment(candidate)).result).toMatchObject(

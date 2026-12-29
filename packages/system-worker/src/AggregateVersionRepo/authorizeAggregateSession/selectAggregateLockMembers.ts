@@ -34,7 +34,7 @@ export const selectAggregateLockMembers = Effect.fn(
         reason,
       },
     });
-  const exposedModels = actor.session?.exposedModels ?? {};
+  const exposedModels = actor.exposedModels ?? {};
   const models = yield* Effect.all(
     mapValues(lock.models, (requested, modelName) =>
       Effect.gen(function* () {

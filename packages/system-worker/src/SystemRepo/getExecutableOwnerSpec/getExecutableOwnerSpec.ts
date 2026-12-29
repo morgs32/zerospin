@@ -4,7 +4,7 @@ import { makeZerospinError } from '@zerospin/error';
 import { makeFn } from '@zerospin/logger';
 
 import { getAcceptedSystemSpec } from '../getAcceptedSystemSpec/getAcceptedSystemSpec.js';
-import { initializeAggregateImports } from '../initialize/initializeSelections.js';
+import { initializeAggregateSubscriptions } from '../initialize/initializeSelections.js';
 import { isReleaseRetired } from '../retireRelease/retiredRelease.js';
 import { selectionReadinessKey } from '../selectionReadiness.js';
 import type { systemRepoDbConfig } from '../systemRepoDbConfig.js';
@@ -40,7 +40,7 @@ export const getExecutableOwnerSpec = makeFn(
   // Initialize only that instance, without reopening any existing grant.
   const key = selectionReadinessKey(release, aggregateId);
   if (kv.get(key) === 'ready') return spec;
-  yield* initializeAggregateImports(spec, {
+  yield* initializeAggregateSubscriptions(spec, {
     systemId,
     ...release,
     aggregateId,

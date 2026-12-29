@@ -2473,7 +2473,8 @@ describe('Actor SQL selections', () => {
         definition: defineServiceActor({ name: 'reader' }),
         version: 1,
         db,
-        session: { exposedModels: db.models },
+        exposedModels: db.models,
+        session: {},
         authentication,
         authorize: () => Effect.void,
         selections: {
@@ -2589,7 +2590,8 @@ describe('Contract read projections', () => {
         definition: defineServiceActor({ name: 'reader' }),
         version: 1,
         db: graphDb,
-        session: { exposedModels: { ...folderModels, entry: limited } },
+        exposedModels: { ...folderModels, entry: limited },
+        session: {},
         authentication: {
           identity: makeIdentity({ userId: primitives.text() }),
           credentialsSchema: Schema.String,

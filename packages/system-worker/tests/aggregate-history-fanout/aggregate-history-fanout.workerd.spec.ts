@@ -74,7 +74,7 @@ const aggregateSessionLock = makeAggregateSessionLock({
   sessionName: 'viewer',
   claimsSchema: declaration.claimsSchema,
   contracts: declaration.contracts,
-  models: declaration.session.exposedModels,
+  models: declaration.exposedModels,
   modelNames: [],
 });
 

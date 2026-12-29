@@ -1,7 +1,7 @@
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
-import { isEqual, uniqBy } from 'es-toolkit';
+import { isEqual } from 'es-toolkit';
 
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import {
@@ -18,25 +18,22 @@ type IAggregateKey = Pick<
 >;
 type ISelectionRoute = Omit<ISelectionBinding, 'systemId' | 'aggregateId'>;
 
-// A successor replays unchanged imports from retained history. It is not a
+// A successor replays unchanged subscriptions from retained history. It is not a
 // second subscriber just because it can still execute the same command.
-function freshImports<RELEASE extends IAggregateSpec | IServiceSpec>(
+function newSubscriptions<RELEASE extends IAggregateSpec | IServiceSpec>(
   releases: Readonly<Record<string, RELEASE>>,
   release: RELEASE,
 ) {
   const predecessor = release.branchFrom ?? release.rebuildFrom;
   const previous =
     predecessor === undefined ? undefined : releases[predecessor];
-  const imports = release.imports ?? {};
-  return uniqBy(
-    Object.keys(imports).flatMap(name => {
-      const source = imports[name];
-      return source && !isEqual(source, previous?.imports?.[name])
-        ? [source]
-        : [];
-    }),
-    source => source.namespace,
-  );
+  const subscriptions = release.subscriptions ?? {};
+  return Object.keys(subscriptions).flatMap(namespace => {
+    const source = subscriptions[namespace];
+    return source && !isEqual(source, previous?.subscriptions?.[namespace])
+      ? [{ ...source, namespace }]
+      : [];
+  });
 }
 
 export function getAggregateSelectionConsumers(
@@ -46,7 +43,7 @@ export function getAggregateSelectionConsumers(
   const consumers: ISelectionRoute[] = [];
   for (const { releases } of Object.values(spec.services)) {
     for (const release of Object.values(releases)) {
-      for (const declaration of freshImports(releases, release)) {
+      for (const declaration of newSubscriptions(releases, release)) {
         if (
           'aggregateName' in declaration &&
           declaration.aggregateName === source.aggregateName &&
@@ -71,7 +68,7 @@ export function getServiceSelectionConsumers(
   const consumers: ISelectionRoute[] = [];
   for (const { releases } of Object.values(spec.aggregates)) {
     for (const release of Object.values(releases)) {
-      for (const declaration of freshImports(releases, release)) {
+      for (const declaration of newSubscriptions(releases, release)) {
         if (
           'serviceName' in declaration &&
           declaration.serviceName === source.serviceName &&
@@ -108,7 +105,7 @@ export function getServiceSelectionSubscriptions(
   const releases = spec.aggregates[aggregateName]?.releases;
   const release = releases?.[aggregateVersion];
   if (!release || !releases) return [];
-  return freshImports(releases, release).flatMap(source =>
+  return newSubscriptions(releases, release).flatMap(source =>
     'serviceName' in source
       ? [{ ...source, systemId, aggregateName, aggregateVersion, aggregateId }]
       : [],

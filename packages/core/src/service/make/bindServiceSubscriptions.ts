@@ -7,71 +7,61 @@ import {
 } from '../../actor/constructActor.ts';
 import { defineServiceContract } from '../../contracts/defineServiceContract.ts';
 import type { IAnyContracts } from '../../contracts/types.ts';
-import {
-  groupSelectionImports,
-  inheritedSelectionContract,
-  selectionActorProps,
-} from '../../models/groupSelectionImports.ts';
-import { getAggregateSelectionImport } from '../../models/importAggregateSelection.ts';
+import { validateSubscriptionModels } from '../../declaration/subscriptions.ts';
 import { makeSelectionContract } from '../../models/makeSelectionContract.ts';
-import {
-  assertNoSelectionWrites,
-  isSelectionImport,
-} from '../../models/makeSelectionImport.ts';
 import { prefixId } from '../../models/prefixId.ts';
+import {
+  needsSelectionActor,
+  selectionActorProps,
+  selectionGroups,
+} from '../../models/selectionGroups.ts';
+import type { INamespaces } from '../../models/selectionModels.ts';
 import type { IAnyModels } from '../../models/types.ts';
 import type { IAnyServiceRelease } from '../types.ts';
 
-/** Compile grants after author validation so only the framework can bind import operations. */
-export function bindSelectionImports(props: {
+/** Compile grants after author validation so only the framework can write subscribed models. */
+export function bindServiceSubscriptions(props: {
   version: number;
-  imports: IAnyModels;
+  subscriptions: INamespaces;
+  selected: IAnyModels;
   models: IAnyModels;
   actors: IAnyServiceRelease['actors'];
   contracts: IAnyContracts;
   extensions: IAnyServiceRelease['extensions'];
   previous: IAnyServiceRelease | undefined;
-  inheritedSystem: IAnyServiceRelease['actors'][string] | undefined;
+  inherited: {
+    system: IAnyServiceRelease['actors'][string] | undefined;
+    contracts: Readonly<Record<string, IAnyContracts[string] | undefined>>;
+  };
 }) {
   const {
     actors,
     contracts,
     extensions,
-    imports,
+    selected,
+    subscriptions,
     models,
     previous,
-    inheritedSystem,
+    inherited,
     version,
   } = props;
-  mapValues(models, (model, name) => {
-    if (isSelectionImport(model)) {
-      throw new Error(`Declare imported selection ${name} in Service imports`);
-    }
-  });
-  assertNoSelectionWrites({ imports, contracts, extensions });
-  if (!Object.keys(imports).length) return { models, actors, contracts };
-
-  const system = actors.system;
-  mapValues(imports, (_, name) => {
-    if (Object.hasOwn(models, name)) {
-      throw new Error(`Service import ${name} conflicts with an owned model`);
-    }
-  });
-  const groups = groupSelectionImports({
-    imports,
-    system,
+  validateSubscriptionModels({
+    owned: models,
+    selected,
     contracts,
     extensions,
-    getSource: getAggregateSelectionImport,
   });
+  const system = actors.system;
+  if (!needsSelectionActor(subscriptions, system, previous)) {
+    return { models, actors, contracts };
+  }
+  const groups = selectionGroups({ subscriptions, system });
   const generated = mapValues(
     groups,
     (selection, command) =>
-      inheritedSelectionContract(
-        previous?.actors.system?.contracts[command],
-        selection,
-      ) ??
+      inherited.contracts[command] ??
       makeSelectionContract({
+        version,
         definition: defineServiceContract(command),
         selection,
         // Identical IDs from two different Aggregates must never overlap.
@@ -86,18 +76,19 @@ export function bindSelectionImports(props: {
       }),
   );
   return {
-    models: { ...models, ...imports },
+    models: { ...models, ...selected },
     actors: {
       ...actors,
       system:
-        inheritedSystem ??
+        inherited.system ??
         Schema.decodeUnknownSync(ServiceActorReleaseSchema)(
           constructServiceActor(
             'system',
             selectionActorProps({
               system,
               version,
-              imports,
+              previousVersion: previous?.actors.system?.version,
+              selected,
               generated,
             }),
             system,

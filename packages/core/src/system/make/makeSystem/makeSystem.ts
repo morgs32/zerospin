@@ -23,20 +23,21 @@ import {
   type ICheckedServiceApiDependencies,
 } from './validatePinnedApiReads.ts';
 import { validateReleaseRegistries } from './validateReleaseRegistries.ts';
-import { validateSelectionPublications } from './validateSelectionPublications.ts';
 import { validateServiceContractVersions } from './validateServiceContractVersions.ts';
 import { validateServiceModelOwnership } from './validateServiceModelOwnership.ts';
+import {
+  validateSubscriptions,
+  type ICheckedSubscriptions,
+} from './validateSubscriptions.ts';
 
 type ICheckedAggregateReleases<NAME extends string, RELEASES, SERVICES> = {
-  [V in keyof RELEASES]: ICheckedServiceApiDependencies<
-    RELEASES[V],
-    SERVICES
-  > & {
-    name: NAME;
-    version: V extends number ? V : never;
-    branchFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
-    rebuildFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
-  };
+  [V in keyof RELEASES]: ICheckedServiceApiDependencies<RELEASES[V], SERVICES> &
+    ICheckedSubscriptions<RELEASES[V], SERVICES, 'service'> & {
+      name: NAME;
+      version: V extends number ? V : never;
+      branchFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
+      rebuildFrom?: IAggregateReleaseIdentity<NAME, keyof RELEASES & number>;
+    };
 };
 
 export function makeSystem<
@@ -70,10 +71,15 @@ export function makeSystem<
         [V in keyof SERVICES[N]['releases']]: ICheckedServiceApiDependencies<
           SERVICES[N]['releases'][V],
           NoInfer<SERVICES>
-        > & {
-          name: N;
-          version: V extends number ? V : never;
-        };
+        > &
+          ICheckedSubscriptions<
+            SERVICES[N]['releases'][V],
+            NoInfer<AGGREGATES>,
+            'aggregate'
+          > & {
+            name: N;
+            version: V extends number ? V : never;
+          };
       };
       agents?: ICheckedAgentGrants<
         NoInfer<SERVICES[N]>,
@@ -103,7 +109,7 @@ export function makeSystem(props: unknown): ISystem {
 
   // 2 — A valid version in isolation can still refer to an unregistered command,
   // read method or model in this composition.
-  validateSelectionPublications(system);
+  validateSubscriptions(system);
   validateCommandOperations(system);
   validatePinnedApiReads(system);
   validateActorVersions(system);

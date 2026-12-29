@@ -22,7 +22,6 @@ import { serviceChainDbConfig } from '../../../packages/system-worker/src/Servic
 import { serviceVersionRepoDbConfig } from '../../../packages/system-worker/src/ServiceVersionRepo/serviceVersionRepoDbConfig.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
-import { membership, teamInvitation } from './selection/directoryImports.ts';
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
 import { directoryUsers } from './selection/directoryUsersV1.ts';
 import { directoryUsersV2 } from './selection/directoryUsersV2.ts';
@@ -43,6 +42,7 @@ const source = {
 };
 const key = { systemId: system.name, serviceName: 'users' };
 const current = { ...key, serviceVersion: 1 };
+const { membership, teamInvitation } = directoryUsers.subscriptions.directory;
 const models: IAnyModels = directoryUsers.models;
 const openUsers = openHarnessDb(
   makeResourceDbConfig({
@@ -267,7 +267,10 @@ describe('Users directory history', () => {
             _tag: 'Failure',
             failure: {
               code: 'operation-unique-conflict',
-              extra: { modelName: 'membership', operationName: 'create' },
+              extra: {
+                modelName: 'directory_membership',
+                operationName: 'create',
+              },
             },
           },
         },

@@ -4348,7 +4348,8 @@ it('accepts and rereads normalized metadata whose repeated Actor bodies would ex
     definition: defineServiceActor({ name: 'viewer' }),
     version: 1,
     db: queries,
-    session: { exposedModels: { largeNote: note } },
+    exposedModels: { largeNote: note },
+    session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Literal('viewer'),

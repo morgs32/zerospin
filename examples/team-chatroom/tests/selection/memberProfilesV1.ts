@@ -10,7 +10,7 @@ export const memberProfiles = server.makeActor({
   definition: server.defineServiceActor({ name: 'memberProfiles' }),
   version: 1,
   db,
-  publication: { exposedModels: { profile: exposed } },
+  exposedModels: { profile: exposed },
   selections: {
     profile: db.findMany(profile, {
       where: { organizationId: { eq: sql.placeholder('aggregateId') } },

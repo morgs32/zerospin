@@ -89,7 +89,8 @@ pending work or continuation history in application models.
    support independently. New commands use the exact contract version registered
    on their addressed release; replay may adapt historical payloads. An Actor grants
    active commands in `contracts`. Its Session selects a subset compatible
-   with `session.exposedModels`. Use `session.initialize` for fresh-open
+   with the Actor’s `exposedModels`. Enable the Session with `session: {}`
+   or supply `session.initialize` for fresh-open
    provisioning through an exact `actors.system.contracts` grant and check
    the returned `outcome.result`.
    Assemble owners with `makeAggregate` or `makeService`, then register them in

@@ -11,7 +11,7 @@ export const ProjectionValues = Schema.Record(Schema.String, Schema.String);
 
 export type IProjectionActor = Pick<
   IAnyAggregateActorRelease | IAnyServiceActorRelease,
-  'capturedSelections' | 'session' | 'authentication'
+  'capturedSelections' | 'exposedModels' | 'session' | 'authentication'
 >;
 
 /** Only exposed queries need identity bindings. The Aggregate address already binds aggregateId. */
@@ -21,7 +21,7 @@ export const bindProjection = Effect.fn('bindProjection')(function* (props: {
 }) {
   const { actor, identity } = props;
   const fields = new Set<string>();
-  for (const model of Object.keys(actor.session?.exposedModels ?? {})) {
+  for (const model of Object.keys(actor.exposedModels ?? {})) {
     const selection = actor.capturedSelections[model];
     if (!selection) {
       return yield* makeZerospinError('actor-capability-mismatch');

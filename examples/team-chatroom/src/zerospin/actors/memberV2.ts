@@ -22,7 +22,7 @@ export const memberV2 = server.upgradeActor({
   from: memberV1,
   version: 2,
   db,
-  session: { exposedModels: { teamAdmin: teamAdminV1 } },
+  exposedModels: { teamAdmin: teamAdminV1 },
   selections: {
     teamAdmin: db.findMany(teamAdminV1, {
       where: { userId: { eq: sql.placeholder('userId') } },

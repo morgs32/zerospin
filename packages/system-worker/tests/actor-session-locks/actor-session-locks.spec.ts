@@ -70,7 +70,8 @@ const shared = {
   authentication,
   db,
   selections,
-  session: { exposedModels },
+  exposedModels,
+  session: {},
 };
 const send = {
   version: 2,

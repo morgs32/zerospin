@@ -24,8 +24,9 @@ apply its model-data invariant throughout this task.
    selection maps, or assemble them through selection builders. Keep actor-specific
    identity and SQL predicate constants in the same actor file; each actor owns its
    read policy even when another actor currently selects the same rows.
-   Keep the actor query database canonical. Declare `session.exposedModels` separately for
-   exposed fields, using valid limited models when hiding attributes. Selections
+   Keep the Actor query database canonical. For a Session declare `exposedModels`
+   on the authenticated Actor alongside `session: {}` or `session: { initialize }`.
+   Use limited models to hide attributes. Selections
    use canonical `findMany` queries returning complete rows; no `columns`, `with`
    or `extras`. Bind Drizzle placeholders to verified string identity fields
    and, for Aggregates, `aggregateId`. Within an Actor and owner release,
@@ -46,7 +47,7 @@ apply its model-data invariant throughout this task.
    Neither shared callbacks nor extensions receive `kind` or `claims`. Extensions
    retain `commandId`. Freeze any business identity needed later in payload.
 6. Use `upgradeActor({ from, ... })` for changes to `db`, selections,
-   `session.exposedModels`, guards or grants. Move an active grant into
+   `exposedModels`, guards or grants. Move an active grant into
    `deprecated.contracts` to withdraw it while retaining replay support.
    A later upgrade can set that deprecated entry to `null`. Adopt the Actor
    with `upgradeAggregate` or `upgradeService`. Other releases and the owner’s

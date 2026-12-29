@@ -11,17 +11,11 @@ import {
   readProjectionRequirement,
 } from '../contracts/readProjection.ts';
 import type { IAnyContracts } from '../contracts/types.ts';
-import {
-  getAggregateSelectionImport,
-  type IAggregateSelectionImport,
-} from '../models/importAggregateSelection.ts';
-import {
-  getServiceSelectionImport,
-  type IServiceSelectionImport,
-} from '../models/importServiceSelection.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 import type { IAnyServiceRelease } from '../service/types.ts';
 import { projectSortedRecord } from '../system/project/projectSortedRecord.ts';
+
+import { aggregateDeclarations, serviceDeclarations } from './subscriptions.ts';
 
 type IAggregateSpecDeclaration = Pick<
   IAnyAggregateRelease,
@@ -61,20 +55,17 @@ type IAgentSpecDeclaration = {
 export function makeAggregateSpec(
   release: IAggregateSpecDeclaration,
 ): IAggregateSpec {
-  const sources: Record<string, IServiceSelectionImport> = Object.create(null);
-  mapValues(release.models, (model, key) => {
-    const source = getServiceSelectionImport(model);
-    if (source) sources[key] = source;
-  });
-  const imports = projectSortedRecord(sources, source => ({
-    serviceName: source.service.name,
-    serviceVersion: source.serviceVersion,
-    actorName: source.actorName,
-    actorVersion: source.actorVersion,
-    namespace: source.namespace,
-  }));
+  const subscriptions = projectSortedRecord(
+    aggregateDeclarations.get(release)?.sources ?? {},
+    source => ({
+      serviceName: source.service.name,
+      serviceVersion: source.version,
+      actorName: source.actor.name,
+      actorVersion: source.actor.version,
+    }),
+  );
   return {
-    ...(Object.keys(imports).length ? { imports } : {}),
+    ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
     name: release.name,
     version: release.version,
@@ -101,21 +92,17 @@ export function makeAggregateSpec(
 export function makeServiceSpec(
   release: IServiceSpecDeclaration,
 ): IServiceSpec {
-  const sources: Record<string, IAggregateSelectionImport> =
-    Object.create(null);
-  mapValues(release.models, (model, key) => {
-    const source = getAggregateSelectionImport(model);
-    if (source) sources[key] = source;
-  });
-  const imports = projectSortedRecord(sources, source => ({
-    aggregateName: source.aggregate.name,
-    aggregateVersion: source.aggregateVersion,
-    actorName: source.actorName,
-    actorVersion: source.actorVersion,
-    namespace: source.namespace,
-  }));
+  const subscriptions = projectSortedRecord(
+    serviceDeclarations.get(release)?.sources ?? {},
+    source => ({
+      aggregateName: source.aggregate.name,
+      aggregateVersion: source.version,
+      actorName: source.actor.name,
+      actorVersion: source.actor.version,
+    }),
+  );
   return {
-    ...(Object.keys(imports).length ? { imports } : {}),
+    ...(Object.keys(subscriptions).length ? { subscriptions } : {}),
     ...projectReleaseApi(release),
     name: release.name,
     version: release.version,

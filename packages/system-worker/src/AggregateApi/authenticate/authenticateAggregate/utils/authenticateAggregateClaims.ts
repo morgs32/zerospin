@@ -17,10 +17,9 @@ export const authenticateAggregateClaims = Effect.fn(
 )(function* (props: {
   actor: Pick<
     IAnyAggregateActorRelease,
-    | 'claimsSchema'
     | 'authentication'
     | 'identityBindings'
-    | 'session'
+    | 'exposedModels'
     | 'capturedSelections'
   >;
   request: IAggregateAuthenticationRequest;

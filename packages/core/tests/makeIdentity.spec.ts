@@ -61,7 +61,8 @@ describe('makeIdentity', () => {
       return Effect.void;
     },
     db: makeQueryDbVersion({ models: {} }),
-    session: { exposedModels: {} },
+    exposedModels: {},
+    session: {},
     selections: {},
     contracts: { send },
   });
@@ -205,6 +206,7 @@ describe('makeIdentity', () => {
     });
     expect(removed.deprecated.contracts).toEqual({});
     expect(removed.session).toBeUndefined();
+    expect(removed).not.toHaveProperty('exposedModels');
     expect(removed.identityBindings).toEqual({});
     expect(() =>
       upgradeActor({
@@ -214,7 +216,7 @@ describe('makeIdentity', () => {
       }),
     ).toThrow('both active and deprecated');
     expect(member.contracts.send).toBe(send);
-    expect(member.session?.exposedModels).toEqual({});
+    expect(member.exposedModels).toEqual({});
   });
 
   it('compiles a renamed source into both portable inventories and checks the grant version', () => {
@@ -311,14 +313,15 @@ describe('makeIdentity', () => {
     },
   );
 
-  it('requires identity even for read-only Actors', () => {
+  it('requires identity even for read-only Sessions', () => {
     expect(() =>
       makeActor({
         definition: defineAggregateActor({ name: 'guest' }),
         version: 1,
         db: member.db,
         selections: {},
-        session: { exposedModels: {} },
+        exposedModels: {},
+        session: {},
         // @ts-expect-error A credentials schema cannot stand in for identity.
         authentication: {
           credentialsSchema: Schema.String,
@@ -330,7 +333,7 @@ describe('makeIdentity', () => {
 
   it.each([
     { authentication: member.authentication },
-    { session: { exposedModels: {} } },
+    { session: {} },
     { authorize: () => Effect.void },
   ])('rejects System Actor policy facts %o', facts => {
     const props = {
@@ -351,7 +354,8 @@ describe('makeIdentity', () => {
       definition: defineServiceActor({ name: 'viewer' }),
       version: 1,
       db,
-      session: { exposedModels: db.models },
+      exposedModels: db.models,
+      session: {},
       authentication: {
         identity: chat,
         credentialsSchema: Schema.String,
@@ -371,13 +375,13 @@ describe('makeIdentity', () => {
     });
     const limited = upgradeActor({
       from: viewer,
-      session: { exposedModels: { receipt } },
+      exposedModels: { receipt },
     });
     expect(limited.db.models.receipt).toBe(receiptV1);
     expect(limited.capturedSelections.receipt).toBe(
       viewer.capturedSelections.receipt,
     );
-    expect(limited.session.exposedModels.receipt).toBe(receipt);
+    expect(limited.exposedModels.receipt).toBe(receipt);
     const mail = makeService({
       definition: { name: 'mail' },
       version: 1,
@@ -433,7 +437,7 @@ describe('makeIdentity', () => {
     expect(registered?.contracts).toEqual({ send: 2 });
     expect(registered?.deprecated.contracts).toEqual({ reportAbuse: 1 });
     expect(registered?.identityBindings?.reportAbuse?.contractVersion).toBe(1);
-    expect(registered?.session?.exposedModels).toEqual({});
+    expect(registered?.exposedModels).toEqual({});
     const unselected = structuredClone(spec);
     Reflect.deleteProperty(
       unselected.aggregates.team!.actorVersions.member![4]!.selections,
@@ -599,7 +603,8 @@ describe('makeIdentity', () => {
     const policy = {
       version: 1,
       db,
-      session: { exposedModels: db.models },
+      exposedModels: db.models,
+      session: {},
       contracts: {},
       selections: {
         receipt: db.findMany(receiptV1, {
@@ -716,7 +721,8 @@ describe('makeIdentity', () => {
             }),
         },
         db: makeQueryDbVersion({ models: {} }),
-        session: { exposedModels: {} },
+        exposedModels: {},
+        session: {},
         selections: {},
         authorize: ({ claims }) => Effect.succeed({ role: claims.role }),
         guards: {

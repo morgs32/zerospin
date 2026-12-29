@@ -1,11 +1,17 @@
 import { defineService } from '@zerospin/sdk';
 import { makeService } from '@zerospin/sdk/server';
 
-import { membership, teamInvitation } from './directoryImports.ts';
+/* oxlint-disable eslint/no-restricted-imports -- Subscribe to Team Chatroom's registered directory. */
+import { team } from '../../src/zerospin/team.ts';
+/* oxlint-enable eslint/no-restricted-imports */
+
+import { directory } from './directoryV1.ts';
 
 export const directorySearchV1 = makeService({
   definition: defineService({ name: 'search' }),
   version: 1,
   models: {},
-  imports: { membership, teamInvitation },
+  subscriptions: {
+    directory: { aggregate: team, version: 2, actor: directory },
+  },
 });

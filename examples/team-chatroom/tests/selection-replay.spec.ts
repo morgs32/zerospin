@@ -79,7 +79,7 @@ const openTeam = Effect.gen(function* () {
   return db;
 });
 
-describe('Invitation publication during replay', () => {
+describe('Invitation selection during replay', () => {
   it.effect(
     'refuses fresh deliveries to a release that only inherits the import for replay',
     () =>
@@ -183,7 +183,7 @@ describe('Invitation publication during replay', () => {
       }),
   );
   it.effect(
-    'retains a shared multi-model delta on first replay and never republishes a restored evaluation',
+    'retains a shared multi-model delta on first replay and never resends a restored evaluation',
     () =>
       Effect.gen(function* () {
         const release = upgradeAggregate({

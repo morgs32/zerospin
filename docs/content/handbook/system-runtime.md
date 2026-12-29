@@ -97,7 +97,7 @@ and clears only the pending request it covered. See
 
 ## Deliver an Actor selection
 
-An Aggregate can [publish a directory to several Services](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service). A Service can publish a different selection to each subscribing Aggregate instance. The source VersionRepo identifies a selection by Actor name, Actor version and bound identity values. The subscription also identifies the System, both releases, the Aggregate instance and the import namespace. Both the source and the consuming Chain check the declared binding against their addresses.
+Several Services can [subscribe to the same Aggregate directory](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). A Service Actor can select different rows for each subscribing Aggregate instance. The source VersionRepo identifies a selection by Actor name, Actor version and bound identity values. The subscription also identifies the System, both releases, the Aggregate instance and the namespace chosen by the consuming release. Both the source and the consuming Chain check the declared binding against their addresses.
 
 ### Enrollment and capture
 
@@ -115,13 +115,15 @@ The Repo alarm and `catchupSelection({ subscriber, binding })` use the same boun
 
 The source checks the binding and captures the selection tip once per call. It returns that bound when the subscription has a non-null acknowledgement at or beyond it. At zero the subscriber still needs an initial admission. A first admission at 43 covers a wait through 42, and a new change at 43 cannot extend a wait already captured at 42.
 
-The consuming VersionRepo applies the whole input through one generated System command. An initial input replaces the rows for that binding, including inherited rows absent from the snapshot. A failure rolls back all its model writes. The release records its own `outcome`. On replay the command reads the retained input, so an intervening application command sees the selection at its original position. A successor that inherits an unchanged import replays those commands without receiving a second stream of deliveries.
+The consuming VersionRepo applies the whole input through one generated System command. An initial input replaces the rows for that binding, including inherited rows absent from the snapshot. A failure rolls back all its model writes. The release records its own `outcome`. On replay the command reads the retained input, so an intervening application command sees the selection at its original position. A successor that inherits an unchanged subscription replays those commands without receiving a second stream of deliveries.
+
+The generated contract takes the version of the consuming release that first declares the binding. Changing the source or restoring a removed namespace starts a new subscription at the new release version. The consuming VersionRepo refuses earlier inputs for that namespace during replay, even if the old and new sources expose identical models.
 
 ### When the application can use a selection
 
 Hosted startup opens the required owners before coordinating remote work. For each declared subscription, SystemRepo enrolls the subscriber, waits for admission through the captured tip and asks the consuming Chain for its retained assignments. Each assignment identifies a command and its destination index. SystemRepo checks the evaluation on the addressed release, including the bound Aggregate ID, the recorded input and its predecessor. The initial input and every required change must have a successful outcome. A later success cannot hide an earlier failure, even if the source has already cleaned up the pending rows.
 
-When release Workers run behind a hosted router, the router must forward `subscribeAggregateSelection` and `catchupAggregateSelection` to the publishing Aggregate release. For a Service publication it must forward `subscribeServiceSelection` and `catchupServiceSelection`. Each call carries the source address and the complete subscription. The catch-up calls also carry the caller’s lifetime stream so a disconnection releases only that wait.
+When release Workers run behind a hosted router, the router must forward `subscribeAggregateSelection` and `catchupAggregateSelection` to the source Aggregate release. It forwards `subscribeServiceSelection` and `catchupServiceSelection` to the source Service release. Each call carries the source address and the complete subscription. The catch-up calls also carry the caller’s lifetime stream so a disconnection releases only that wait.
 
 For a subscription lookup, the hosted registration issuer must pass both the source Worker’s version ID and the requested subscriber from `getAcceptedSystemSpec(versionId, subscriber)` to `InstanceWorker.getHostedSystemSpec(scope, versionId, subscriber)`. SystemRepo can then check both pins and the declaration in the subscriber’s retained catalog, even when the serving catalog omits that subscriber.
 
@@ -129,7 +131,7 @@ A newly pinned consumer stays closed to application queries, direct commands and
 
 A new Organization can arrive after the deployment finishes. AggregateChain registers the instance with SystemRepo. In the registration transaction, SystemRepo records pending enrollments for both directions. Its alarm calls the source VersionRepos after AggregateChain can accept callbacks. Each source takes over recovery once enrollment commits.
 
-The first application request for an Organization’s profiles waits for that instance. A branch or rebuild that inherits the import uses the original subscription’s assignments and must successfully replay them on its own release. Other ready Organizations remain available while it catches up.
+The first application request for an Organization’s profiles waits for that instance. A branch or rebuild that inherits the subscription uses its original assignments and must successfully replay them on its own release. Other ready Organizations remain available while it catches up.
 
 ## How a Repo opens its database
 

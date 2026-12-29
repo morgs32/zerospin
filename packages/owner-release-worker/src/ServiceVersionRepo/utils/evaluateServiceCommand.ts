@@ -21,7 +21,7 @@ export const evaluateServiceCommand = makeFn(
   const { executionContract: contract, actorClaims, invocation } = execution;
   const selection = yield* validateServiceCommand({
     serviceRelease: executionRelease,
-    actorName: command.kind === 'actor' ? command.actorName : undefined,
+    command,
     contract,
     db: tx,
     payload: invocation.payload,

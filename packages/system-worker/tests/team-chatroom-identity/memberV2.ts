@@ -43,7 +43,8 @@ export const memberV2 = makeActor({
       if (!member) return yield* new ActorAccessDenied();
     }),
   db,
-  session: { exposedModels: models },
+  exposedModels: models,
+  session: {},
   selections: {
     membership: db.findMany(membershipV1),
     message: db.findMany(messageV1),

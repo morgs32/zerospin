@@ -1,6 +1,6 @@
 import { mapValues } from 'es-toolkit';
 
-import { getAggregateSelectionImport } from '../../../models/importAggregateSelection.ts';
+import { selectionSource } from '../../../models/selectionModels.ts';
 import type { IModel } from '../../../models/types.ts';
 import type { ISystem } from '../../types.ts';
 
@@ -11,7 +11,7 @@ export function validateServiceModelOwnership(system: ISystem): void {
     mapValues(serviceRegistry.releases, serviceRelease => {
       mapValues(serviceRelease.models, (model, modelName) => {
         // Each consumer owns its own copy of the selected rows.
-        if (getAggregateSelectionImport(model)) return;
+        if (selectionSource(model)) return;
         const priorServiceName = serviceNameBySourceModel.get(model);
         if (
           priorServiceName !== undefined &&

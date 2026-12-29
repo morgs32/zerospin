@@ -19,7 +19,8 @@ export const writerV1 = makeActor({
     authenticate: ({ credentials }) =>
       Effect.succeed({ identity: credentials, claims: {} }),
   },
-  session: { exposedModels: { message: messageV1 } },
+  exposedModels: { message: messageV1 },
+  session: {},
   selections: { message: db.findMany(messageV1) },
   contracts: { post: postV1 },
 });

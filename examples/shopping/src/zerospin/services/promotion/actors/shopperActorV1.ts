@@ -13,7 +13,8 @@ export const shopperActorV1 = server.makeActor({
   definition: server.defineServiceActor({ name: 'shopper' }),
   version: 1,
   db,
-  session: { exposedModels: db.models },
+  exposedModels: db.models,
+  session: {},
   authentication: shoppingLogin,
   contracts: {},
   selections: {

@@ -2,6 +2,7 @@ import { encodedShapeSchema } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues, pick } from 'es-toolkit';
 
+import { isSubscriptionActor } from '../actor/isSubscriptionActor.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import { CommandOperationSpecSchema } from '../contracts/ContractOperationsSchema.ts';
 import {
@@ -16,7 +17,7 @@ import { SelectionDefinitionSchema } from '../models/SelectionDefinitionSchema.t
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 import { AuthoredNameSchema } from './AuthoredNameSchema.ts';
-import { checkSelectionImports } from './checkSelectionImports.ts';
+import { checkSubscriptionGrants } from './checkSubscriptionGrants.ts';
 import { VersionSchema } from './VersionSchema.ts';
 
 const jsonSchema = Schema.Unknown.check(
@@ -51,19 +52,10 @@ export const ActorSpecSchema = Schema.Struct({
       claimsJsonSchema: jsonSchema,
     }),
   ),
-  publication: Schema.optionalKey(
-    Schema.Struct({
-      exposedModels: Schema.Record(Schema.String, ModelSpecSchema).check(
-        Schema.isMinProperties(1),
-      ),
-    }),
+  exposedModels: Schema.optionalKey(
+    Schema.Record(Schema.String, ModelSpecSchema),
   ),
-  session: Schema.optionalKey(
-    Schema.Struct({
-      exposedModels: Schema.Record(Schema.String, ModelSpecSchema),
-      initialize: Schema.Boolean,
-    }),
-  ),
+  session: Schema.optionalKey(Schema.Struct({ initialize: Schema.Boolean })),
   selections: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -195,7 +187,8 @@ export function checkActorSpec(
   addressFields: readonly string[],
 ) {
   const fields = new Set(addressFields);
-  if (actor.publication) fields.add('aggregateId');
+  const subscription = isSubscriptionActor(actor);
+  if (subscription) fields.add('aggregateId');
   const identity = actor.authentication?.identity;
   if (
     fields.has('aggregateId') &&
@@ -211,16 +204,14 @@ export function checkActorSpec(
   });
   const all = { ...actor.contracts, ...actor.deprecated.contracts };
   if (
-    actor.publication &&
-    (actor.name === 'system' ||
-      actor.authentication ||
-      actor.session ||
-      actor.authorize ||
-      actor.identityBindings ||
-      Object.keys(all).length ||
-      actor.guards.length)
+    actor.exposedModels &&
+    !subscription &&
+    !(actor.authentication && actor.session)
   ) {
-    return 'Publication requires a read-only Actor';
+    return 'Subscription requires a read-only Actor';
+  }
+  if (actor.session && !actor.exposedModels) {
+    return 'Session requires exposedModels on the Actor';
   }
   if (
     Object.keys(actor.contracts).some(name =>
@@ -280,8 +271,7 @@ export function checkActorSpec(
       }
     }
   }
-  const exposedModels =
-    actor.session?.exposedModels ?? actor.publication?.exposedModels ?? {};
+  const exposedModels = actor.exposedModels ?? {};
   for (const name of Object.keys(actor.models)) {
     const version = actor.models[name];
     const model = version === undefined ? undefined : models[name]?.[version];
@@ -312,7 +302,7 @@ export function checkActorSpec(
   ) {
     return 'Invalid Actor selection';
   }
-  if (actor.publication) return true;
+  if (subscription) return true;
   if (actor.name === 'system') {
     return actor.authentication ||
       actor.session ||
@@ -437,7 +427,7 @@ export const ReleaseSpecSchema = Schema.Union([
       );
       if (valid !== true) return valid;
     }
-    return checkSelectionImports(
+    return checkSubscriptionGrants(
       release,
       Object.values(spec.actors),
       spec.contracts,

@@ -112,7 +112,7 @@ it('enrolls a new Team once for each executable Service even when the catalog om
   });
 });
 
-it('keeps Search pinned when a later catalog adds it to an unchanged Team publication', async () => {
+it('keeps Search pinned when a later catalog adds it to an unchanged Team selection', async () => {
   const catalog = exports.SystemRepo.getByName('system');
   const search = { serviceName: 'search', serviceVersion: 1 };
   const team = { aggregateName: 'team', aggregateVersion: 2 };
@@ -501,8 +501,10 @@ function spec(
 function unboundRelease(
   owner: ISystemSpec['aggregates'][string] | ISystemSpec['services'][string],
 ) {
-  const { imports, ...release } = owner.releases[1]!;
-  if (imports) throw new Error('Expected a release without selection imports');
+  const { subscriptions, ...release } = owner.releases[1]!;
+  if (subscriptions) {
+    throw new Error('Expected a release without subscriptions');
+  }
   return { ...owner, releases: { 1: release } };
 }
 

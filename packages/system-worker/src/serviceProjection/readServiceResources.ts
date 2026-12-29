@@ -15,10 +15,10 @@ export const readServiceResources = Effect.fn('readServiceResources')(
     actor: IAnyServiceActorRelease,
     identity: Readonly<Record<string, unknown>>,
   ) {
-    if (!actor.session) {
+    if (!actor.session || !actor.exposedModels) {
       return yield* makeZerospinError('actor-capability-mismatch');
     }
-    const { exposedModels } = actor.session;
+    const { exposedModels } = actor;
     return yield* readSelectedResources({
       db,
       models: serviceRelease.models,

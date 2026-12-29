@@ -10,30 +10,34 @@ import { runAuthoredCallback } from '../execution/runAuthoredCallback.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
-import type { IContractRelease } from './types.ts';
+import { supportsAggregateInput } from './selectionCommand.ts';
+import type { IAggregateCommand, IContractRelease } from './types.ts';
 
 /** Run the Actor guard and bind the selection for the shared reads and writes. */
 export const validateAggregateCommand = Effect.fn('validateAggregateCommand')(
   function* (props: {
     aggregateRelease: IAnyAggregateRelease;
-    actorName: string | undefined;
+    command: IAggregateCommand;
     contract: IContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
-    aggregateId: string;
     payload: unknown;
     actorAccess?: IActorAccess | undefined;
     claims: Readonly<Record<string, unknown>> | undefined;
   }) {
     const {
       aggregateRelease,
-      actorName,
+      command,
       contract,
       db,
-      aggregateId,
       payload,
       claims,
       actorAccess,
     } = props;
+    if (!supportsAggregateInput(aggregateRelease, command, payload)) {
+      return yield* makeZerospinError('aggregate-contract-unsupported');
+    }
+    const actorName = command.kind === 'actor' ? command.actorName : undefined;
+    const { aggregateId } = command;
     if (actorName === undefined) return;
     const actor = aggregateRelease.actors[actorName];
     if (!actor) {

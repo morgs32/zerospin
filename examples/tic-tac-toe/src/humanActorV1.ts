@@ -48,7 +48,8 @@ export const human = makeActor({
     aggregateId.split('.')[0] === identity.userId
       ? Effect.void
       : Effect.fail(new ActorAccessDenied()),
-  session: { exposedModels: db.models },
+  exposedModels: db.models,
+  session: {},
   selections: {
     game: db.findMany(game, {
       where: { RAW: (row, { eq }) => eq(row.id, aggregateGameId) },

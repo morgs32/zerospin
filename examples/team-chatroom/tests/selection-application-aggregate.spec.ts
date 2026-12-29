@@ -145,7 +145,10 @@ describe('Organization profile history', () => {
           expect(evaluated?.outcome.result._tag).toBe('Success');
           for (const db of [original, replay]) {
             expect(
-              db.select().from(organization.models.profile.drizzleSchema).all(),
+              db
+                .select()
+                .from(organization.subscriptions.members.profile.drizzleSchema)
+                .all(),
             ).toMatchObject(
               row.aggregateIndex === 1
                 ? []

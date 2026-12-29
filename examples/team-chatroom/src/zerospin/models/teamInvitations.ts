@@ -1,14 +1,8 @@
-import * as sdk from '@zerospin/sdk';
+import { aggregateSelectionModels } from '@zerospin/sdk';
 
-import { team } from '../team.ts';
+import { invitationDirectoryModels } from './invitationDirectoryModels.ts';
 
-import { publishedInvitationV1 } from './publishedInvitationV1.ts';
-
-export const teamInvitations = sdk.importAggregateSelection({
-  aggregate: team,
-  aggregateVersion: 2,
-  actorName: 'invitationDirectory',
-  namespace: 'teamInvitations',
-  actorVersion: 1,
-  model: publishedInvitationV1,
-});
+export const teamInvitations = aggregateSelectionModels(
+  'teamInvitations',
+  invitationDirectoryModels,
+);

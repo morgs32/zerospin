@@ -1,4 +1,5 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
+import { getAggregateSelectionConsumers } from '@zerospin/core/system/selectionSubscriptions';
 import type { ISystemSpec } from '@zerospin/core/system/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError } from '@zerospin/error';
@@ -64,7 +65,7 @@ const awaitOwnerStartup = Effect.fn('SystemRepo.awaitOwnerStartup')(
   },
 );
 
-/** A dormant Aggregate may never receive a command to start a new publisher's replay. */
+/** A dormant Aggregate needs to deliver its initial selection without another command. */
 const initializeAggregateReleases = Effect.fn(
   'SystemRepo.initializeAggregateReleases',
 )(function* (props: {
@@ -79,18 +80,15 @@ const initializeAggregateReleases = Effect.fn(
     mapValues(system.aggregates, (aggregate, aggregateName) =>
       Effect.gen(function* () {
         // Hosted readiness covers every release. A local or self-hosted deployment
-        // opens releases that publish or import Actor selections.
+        // opens only releases participating in subscriptions.
         const releases = Object.values(aggregate.releases).filter(
           release =>
             hosted !== undefined ||
-            Object.keys(release.imports ?? {}).length > 0 ||
-            Object.keys(release.actors).some(name => {
-              const version = release.actors[name];
-              return (
-                version !== undefined &&
-                aggregate.actorVersions[name]?.[version]?.publication
-              );
-            }),
+            Object.keys(release.subscriptions ?? {}).length > 0 ||
+            getAggregateSelectionConsumers(system, {
+              aggregateName,
+              aggregateVersion: release.version,
+            }).length > 0,
         );
         if (releases.length === 0) return;
         const ids = yield* getAggregateIds({ db, aggregateName });
@@ -117,7 +115,10 @@ const initializeAggregateReleases = Effect.fn(
               for (const release of releases) {
                 const instance = { ...key, aggregateVersion: release.version };
                 yield* initializeInstanceSelections(system, instance);
-                if (hosted && Object.keys(release.imports ?? {}).length > 0) {
+                if (
+                  hosted &&
+                  Object.keys(release.subscriptions ?? {}).length > 0
+                ) {
                   initialized.add(selectionReadinessKey(instance, aggregateId));
                 }
               }

@@ -35,7 +35,7 @@ describe('Actor inputs in the System harness', () => {
           aggregateName: 'organization',
           aggregateVersion: 1,
           aggregateId: 'acme',
-          query: db.findMany(organization.models.profile),
+          query: db.findMany(organization.subscriptions.members.profile),
         };
         const beacon = { ...acme, aggregateId: 'beacon' };
         yield* systemApi.executeAggregateQuery(acme);
@@ -75,7 +75,7 @@ describe('Actor inputs in the System harness', () => {
         const db = makeQueryDbVersion({ models: organization.models });
         const query = {
           ...address,
-          query: db.findMany(organization.models.profile),
+          query: db.findMany(organization.subscriptions.members.profile),
         };
         yield* systemApi.executeAggregateQuery(query);
         yield* flush();

@@ -339,7 +339,7 @@ export function actorGrantExamples() {
     db: shared.db,
     selections: {},
     // @ts-expect-error System cannot authenticate or expose a Session.
-    session: { exposedModels: {} },
+    session: {},
   });
   const withdrawn = upgradeActor({
     from: member,
@@ -361,7 +361,8 @@ export function serviceActorAuthorizationExamples() {
     definition: defineServiceActor({ name: 'reader' }),
     version: 1,
     db: makeQueryDbVersion({ models: { cartItem: models.cartItem } }),
-    session: { exposedModels: {} },
+    exposedModels: {},
+    session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.Struct({ token: Schema.String }),

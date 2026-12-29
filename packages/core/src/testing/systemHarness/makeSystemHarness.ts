@@ -317,7 +317,9 @@ export function makeSystemHarness(
                             ]?.actors.system,
                         };
                   const { destination, actor } = consumer;
-                  if (!actor) {
+                  const commandName = selectionCommandName(namespace);
+                  const contract = actor?.contracts[commandName];
+                  if (!actor || !contract) {
                     return yield* makeZerospinError(
                       'command-admission-grant-invalid',
                     );
@@ -339,8 +341,8 @@ export function makeSystemHarness(
                     origin: 'selection',
                     actorName: 'system',
                     actorVersion: actor.version,
-                    commandName: selectionCommandName(namespace),
-                    contractVersion: 1,
+                    commandName,
+                    contractVersion: contract.version,
                     sourceIndex,
                     payload: { binding, input },
                   });

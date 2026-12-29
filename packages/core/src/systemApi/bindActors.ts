@@ -44,9 +44,11 @@ type IAssertedFacts<ACTOR extends IActor> = {
   expiresAt?: number;
 };
 type IInvocableActorNames<ACTORS extends IActors> = {
-  [K in keyof ACTORS]: ACTORS[K] extends { readonly publication: unknown }
-    ? never
-    : K;
+  [K in keyof ACTORS]: K extends 'system'
+    ? K
+    : ACTORS[K] extends { readonly authentication: unknown }
+      ? K
+      : never;
 }[keyof ACTORS];
 export type ITrustedActors<ACTORS extends IActors> = {
   readonly [K in IInvocableActorNames<ACTORS>]: (
@@ -113,7 +115,9 @@ export function bindActors(actors: IActors, submit: ISubmit): unknown {
   return mapValues(
     pick(
       actors,
-      Object.keys(actors).filter(name => !actors[name]?.publication),
+      Object.keys(actors).filter(
+        name => name === 'system' || actors[name]?.authentication,
+      ),
     ),
     actor =>
       (...args: unknown[]) =>
@@ -177,7 +181,7 @@ function bindCommands<A>(
       ? pick(
           actor.contracts,
           Object.keys(actor.contracts).filter(
-            name => !isSelectionCommand(actor.db.models, name),
+            name => !isSelectionCommand(name),
           ),
         )
       : actor.contracts;

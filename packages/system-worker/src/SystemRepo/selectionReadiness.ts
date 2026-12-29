@@ -25,7 +25,7 @@ export function recordSelectionReadiness(
   for (const release of getHostedReleases(spec)) {
     if ('agentName' in release) continue;
     const { declared } = getDeclaredOwnerRelease(spec, release);
-    if (!Object.keys(declared.imports ?? {}).length) continue;
+    if (!Object.keys(declared.subscriptions ?? {}).length) continue;
     const key = selectionReadinessKey(release);
     if (kv.get(key) !== 'ready') kv.put(key, phase);
   }

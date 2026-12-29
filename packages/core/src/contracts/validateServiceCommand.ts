@@ -10,13 +10,14 @@ import type { IAnyServiceRelease } from '../service/types.ts';
 
 import { validateFailure } from './failureCodec.ts';
 import { makeContractReadDb } from './make/makeContractReadDb.ts';
-import type { IServiceContractRelease } from './types.ts';
+import { supportsServiceInput } from './selectionCommand.ts';
+import type { IServiceCommand, IServiceContractRelease } from './types.ts';
 
 /** Run the resolved Actor’s guard and bind its selection for shared reads and writes. */
 export const validateServiceCommand = Effect.fn('validateServiceCommand')(
   function* (props: {
     serviceRelease: IAnyServiceRelease;
-    actorName: string | undefined;
+    command: IServiceCommand;
     contract: IServiceContractRelease;
     db: Readonly<Pick<IDb, 'query'>>;
     payload: unknown;
@@ -25,13 +26,17 @@ export const validateServiceCommand = Effect.fn('validateServiceCommand')(
   }) {
     const {
       serviceRelease,
-      actorName,
+      command,
       contract,
       db,
       payload,
       claims,
       actorAccess,
     } = props;
+    if (!supportsServiceInput(serviceRelease, command, payload)) {
+      return yield* makeZerospinError('service-contract-unsupported');
+    }
+    const actorName = command.kind === 'actor' ? command.actorName : undefined;
     if (actorName === undefined) {
       return;
     }

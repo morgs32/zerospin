@@ -23,7 +23,8 @@ export const authorV1 = makeActor({
       Effect.succeed({ identity: { userId: credentials }, claims: {} }),
   },
   authorize: () => Effect.void,
-  session: { exposedModels: { draft: draftV1 } },
+  exposedModels: { draft: draftV1 },
+  session: {},
   contracts: { createDraft: createDraftV1, editDraft: editDraftV1 },
   selections: {
     draft: db.findMany(draftV1, {

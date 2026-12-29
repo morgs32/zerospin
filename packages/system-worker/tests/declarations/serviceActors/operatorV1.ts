@@ -16,7 +16,8 @@ export const operatorV1 = makeActor({
   definition: defineServiceActor({ name: 'operator' }),
   version: 1,
   db: reservationQueries,
-  session: { exposedModels: { reservation } },
+  exposedModels: { reservation },
+  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('operator') }),

@@ -178,11 +178,9 @@ const mentorV1 = {
   guards: [],
   deprecated: { contracts: {} },
   models: { roster: 1 },
-  session: {
-    initialize: false,
-    exposedModels: {
-      roster: { ...rosterV1, propertiesShape: { displayName: textProperty } },
-    },
+  session: { initialize: false },
+  exposedModels: {
+    roster: { ...rosterV1, propertiesShape: { displayName: textProperty } },
   },
   contracts: {},
   selections: {
@@ -192,13 +190,10 @@ const mentorV1 = {
 const mentorV2 = {
   ...mentorV1,
   version: 2,
-  session: {
-    initialize: false,
-    exposedModels: {
-      roster: {
-        ...rosterV2,
-        propertiesShape: { displayName: textProperty, email: textProperty },
-      },
+  exposedModels: {
+    roster: {
+      ...rosterV2,
+      propertiesShape: { displayName: textProperty, email: textProperty },
     },
   },
   models: { roster: 2 },

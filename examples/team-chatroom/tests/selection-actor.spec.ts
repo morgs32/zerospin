@@ -12,17 +12,15 @@ import {
   validateAggregateSelectionBinding,
 } from '@zerospin/core/system/selectionSubscriptions';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
-import * as sdk from '@zerospin/sdk';
 import * as server from '@zerospin/sdk/server';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 
-/* oxlint-disable eslint/no-restricted-imports -- Exercise the Team’s own publication and grants. */
+/* oxlint-disable eslint/no-restricted-imports -- Exercise the Team’s own selection and grants. */
 import { adminV1 } from '../src/zerospin/actors/adminV1.ts';
 import { invitationDirectoryV1 } from '../src/zerospin/actors/invitationDirectoryV1.ts';
-import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
-import { publishedInvitationV1 } from '../src/zerospin/models/publishedInvitationV1.ts';
+import { invitationDirectoryModels } from '../src/zerospin/models/invitationDirectoryModels.ts';
 import { system } from '../src/zerospin/system.ts';
 import { team } from '../src/zerospin/team.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
@@ -31,12 +29,13 @@ import { usersV1 } from '../src/zerospin/usersV1.ts';
 /* oxlint-enable eslint/no-restricted-imports */
 
 import { directoryTeamV2 } from './selection/directoryTeamV2.ts';
-import { directoryTeamV3 } from './selection/directoryTeamV3.ts';
+import { directory } from './selection/directoryV1.ts';
 import { invitationSearchV1 } from './selection/invitationSearchV1.ts';
 
-describe('Team invitation publication', () => {
-  const { name, version, db, selections, publication } = invitationDirectoryV1;
-  const declaration = { version, db, selections, publication };
+describe('Team invitation subscription', () => {
+  const { name, version, db, selections, exposedModels } =
+    invitationDirectoryV1;
+  const declaration = { version, db, selections, exposedModels };
   const key = {
     systemId: 'sys_chatroom',
     aggregateName: 'team',
@@ -48,8 +47,8 @@ describe('Team invitation publication', () => {
 
   it('shares a directory across independent consumers without pinning either on the Actor', () => {
     const next = server.upgradeActor({ from: invitationDirectoryV1 });
-    expect(next.publication.exposedModels.teamInvitation).toBe(
-      publishedInvitationV1,
+    expect(next.exposedModels.teamInvitation).toBe(
+      invitationDirectoryModels.teamInvitation,
     );
     expect(next).not.toHaveProperty('authentication');
     expect(next).not.toHaveProperty('session');
@@ -76,14 +75,14 @@ describe('Team invitation publication', () => {
     );
   });
 
-  it('keeps publication and generated grants out of the direct and credential APIs', () => {
+  it('keeps selection Actors and generated grants out of the direct and credential APIs', () => {
     const url = 'https://example.org';
     const direct = server.makeSystemApi({ url, secretKey: 'test' });
     const credential = server.makeActorApi({ url });
     for (const api of [direct, credential]) {
       const actors = api.getAggregateApi(teamV2, 'red').actors;
       expect(actors).toHaveProperty('admin');
-      // @ts-expect-error The publishing Actor is absent from both APIs.
+      // @ts-expect-error The selection Actor is absent from both APIs.
       expect(actors.invitationDirectory).toBeUndefined();
     }
     const service = direct.getServiceApi(usersV1);
@@ -99,41 +98,60 @@ describe('Team invitation publication', () => {
   it.each([
     ['authentication', { authentication: adminV1.authentication }],
     ['authorization', { authorize: adminV1.authorize }],
+    ['aggregateApis', { aggregateApis: { team: teamV2 } }],
+    ['a command guard', { guards: { inviteMember: () => Effect.void } }],
     ['Session', { session: adminV1.session }],
     ['grants', { contracts: adminV1.contracts }],
     ['deprecated grants', { deprecated: { contracts: adminV1.contracts } }],
-  ] as const)('refuses publication with %s', (_, fields) => {
+  ] as const)('refuses an unauthenticated selection with %s', (_, fields) => {
     expect(() =>
       constructAggregateActor(name, { ...declaration, ...fields }),
-    ).toThrow('Publication requires a read-only Actor');
+    ).toThrow('Subscription requires a read-only Actor');
   });
 
-  it('refuses publications from both System Actors', () => {
+  it('refuses exposed models on both System Actors', () => {
     expect(() => constructAggregateActor('system', declaration)).toThrow(
-      'Publication requires a read-only Actor',
+      'Subscription requires a read-only Actor',
     );
     expect(() => constructServiceActor('system', declaration)).toThrow(
-      'Publication requires a read-only Actor',
+      'Subscription requires a read-only Actor',
     );
   });
 
-  it('keeps the portable release limited to the published invitation fields', () => {
+  it('rejects portable identity bindings on a background selection', () => {
     const spec = makeReleaseSpec(teamV2);
     const actor = spec.actors[name];
-    assert(actor?.publication);
+    assert(actor);
+    expect(() =>
+      Schema.decodeUnknownSync(ReleaseSpecSchema)({
+        ...spec,
+        actors: {
+          ...spec.actors,
+          [name]: { ...actor, identityBindings: adminV1.identityBindings },
+        },
+      }),
+    ).toThrow('Subscription requires a read-only Actor');
+  });
+
+  it('keeps the portable release limited to the exposed invitation fields', () => {
+    const spec = makeReleaseSpec(teamV2);
+    const actor = spec.actors[name];
+    assert(actor?.exposedModels);
     expect(Schema.is(ReleaseSpecSchema)(spec)).toBe(true);
-    expect(actor.publication).toMatchObject({
+    expect(actor).toMatchObject({
       exposedModels: {
         teamInvitation: {
-          attributes: Object.keys(publishedInvitationV1.attributes).sort(),
+          attributes: Object.keys(
+            invitationDirectoryModels.teamInvitation.attributes,
+          ).sort(),
         },
       },
     });
     for (const invalid of [
-      { session: { exposedModels: {}, initialize: false } },
+      { session: { initialize: false } },
       { contracts: { inviteMember: 1 } },
       { selections: {} },
-      { publication: { ...actor.publication, exposedModels: {} } },
+      { exposedModels: {} },
     ]) {
       expect(
         Schema.is(ReleaseSpecSchema)({
@@ -144,59 +162,20 @@ describe('Team invitation publication', () => {
     }
   });
 
-  it('requires a complete import from the exact published release and namespace', () => {
-    const pin = {
-      aggregate: team,
-      aggregateVersion: 2,
-      actorName: 'directory',
-      actorVersion: 1,
-      namespace: 'offers',
-    };
-    const teamInvitation = sdk.importAggregateSelection({
-      ...pin,
-      model: publishedInvitationV1,
-    });
-    const membership = sdk.importAggregateSelection({
-      ...pin,
-      model: membershipV1,
-    });
-    const consumer = { definition: users, version: 1, models: {} } as const;
+  it('binds the complete directory through a single namespace and grant', () => {
     const aggregates = { team: { releases: { 2: directoryTeamV2 } } };
-    const partial = server.makeService({
-      ...consumer,
-      imports: { teamInvitation },
-    });
-    expect(() =>
-      server.makeSystem({
-        name: 'chatroom',
-        aggregates,
-        services: { users: { releases: { 1: partial } } },
-      }),
-    ).toThrow('Import offers must include the whole directory selection');
-    const split = server.makeService({
-      ...consumer,
-      imports: {
-        teamInvitation,
-        membership: sdk.importAggregateSelection({
-          ...pin,
-          aggregateVersion: 3,
-          model: membershipV1,
-        }),
+    const complete = server.makeService({
+      definition: users,
+      version: 1,
+      models: {},
+      subscriptions: {
+        offers: { aggregate: team, version: 2, actor: directory },
       },
     });
-    expect(() =>
-      server.makeSystem({
-        name: 'chatroom',
-        aggregates: {
-          team: { releases: { 2: directoryTeamV2, 3: directoryTeamV3 } },
-        },
-        services: { users: { releases: { 1: split } } },
-      }),
-    ).toThrow('Conflicting selection namespace offers');
-    const complete = server.makeService({
-      ...consumer,
-      imports: { teamInvitation, membership },
-    });
+    expect(Object.keys(complete.subscriptions.offers).sort()).toEqual([
+      'membership',
+      'teamInvitation',
+    ]);
     const spec = server.makeSystemSpec({
       system: server.makeSystem({
         name: 'chatroom',
@@ -223,12 +202,10 @@ describe('Team invitation publication', () => {
         contractVersion: 1,
       },
     ]);
-    const imported = spec.services.users?.releases[1]?.imports?.membership;
-    assert(imported);
-    Object.assign(imported, { namespace: 'members' });
-    expect(() => Schema.decodeUnknownSync(SystemSpecSchema)(spec)).toThrow(
-      'must match its exact Aggregate publication',
-    );
+    const models = spec.services.users?.releases[1]?.models;
+    assert(models);
+    Reflect.deleteProperty(models, 'offers_membership');
+    expect(Schema.is(SystemSpecSchema)(spec)).toBe(false);
   });
 
   it.effect.each([
@@ -263,8 +240,9 @@ describe('Team invitation publication', () => {
   );
 
   it('refuses a consumer without its registered Aggregate source', () => {
+    // @ts-expect-error Users requires its registered Team Aggregate.
     expect(() => server.makeSystem({ ...system, aggregates: {} })).toThrow(
-      'Service import teamInvitation requires the exact registered Aggregate team@2',
+      'Service subscription teamInvitations requires the exact registered Aggregate team@2',
     );
   });
 
@@ -272,7 +250,7 @@ describe('Team invitation publication', () => {
     ['branch', { branchFrom: usersV1 }],
     ['rebuild', { rebuildFrom: usersV1 }],
   ] as const)(
-    'allows a Users %s to replay its inherited Team import',
+    'allows a Users %s to replay its inherited Team subscription',
     (_, predecessor) => {
       const usersV2 = server.upgradeService({ ...predecessor, version: 2 });
       const upgraded = server.makeSystem({
@@ -281,9 +259,9 @@ describe('Team invitation publication', () => {
       });
       const spec = server.makeSystemSpec({ system: upgraded });
       const releases = spec.services.users?.releases;
-      const inherited = releases?.[2]?.imports?.teamInvitation;
+      const inherited = releases?.[2]?.subscriptions?.teamInvitations;
       assert(inherited);
-      expect(inherited).toEqual(releases?.[1]?.imports?.teamInvitation);
+      expect(inherited).toEqual(releases?.[1]?.subscriptions?.teamInvitations);
       const decode = Schema.decodeUnknownSync(SystemSpecSchema);
       expect(() => decode(spec)).not.toThrow();
       expect(
@@ -293,7 +271,7 @@ describe('Team invitation publication', () => {
       ).toEqual([1]);
       Object.assign(inherited, { aggregateVersion: 1 });
       expect(() => decode(spec)).toThrow(
-        'Service import teamInvitation must match its exact Aggregate publication',
+        'Service subscription teamInvitations must match its exact Aggregate Actor',
       );
     },
   );
@@ -315,26 +293,26 @@ describe('Team invitation publication', () => {
     ).toEqual([]);
   });
 
-  it('rejects a portable Service pin or model that differs from the publication', () => {
+  it('rejects a portable Service pin or model that differs from the Actor selection', () => {
     const spec = server.makeSystemSpec({ system });
     const service = spec.services.users;
-    const imported = service?.releases[1]?.imports?.teamInvitation;
-    const model = service?.modelVersions.teamInvitation?.[1];
-    assert(imported && model);
+    const subscription = service?.releases[1]?.subscriptions?.teamInvitations;
+    const model = service?.modelVersions.teamInvitations_teamInvitation?.[1];
+    assert(subscription && model);
     const decode = Schema.decodeUnknownSync(SystemSpecSchema);
     expect(() => decode(spec)).not.toThrow();
     const mismatch =
-      'Service import teamInvitation must match its exact Aggregate publication';
-    Object.assign(imported, { actorVersion: 2 });
+      'Service subscription teamInvitations must match its exact Aggregate Actor';
+    Object.assign(subscription, { actorVersion: 2 });
     expect(() => decode(spec)).toThrow(mismatch);
-    Object.assign(imported, { actorVersion: 1 });
+    Object.assign(subscription, { actorVersion: 1 });
     Object.assign(model, {
       attributes: [...model.attributes, 'requestedByUserId'],
     });
     expect(() => decode(spec)).toThrow(mismatch);
   });
 
-  it('prevents authored commands from invoking the import grant or writing the imported model', () => {
+  it('prevents authored commands from invoking a subscription grant or writing its models', () => {
     const spec = server.makeSystemSpec({ system });
     const respond =
       spec.services.users?.contractVersions.respondToInvitation?.[1];
@@ -354,16 +332,16 @@ describe('Team invitation publication', () => {
       ],
     });
     expect(() => decode(spec)).toThrow(
-      'Command operations cannot invoke a selection import',
+      'Command operations cannot invoke a subscription',
     );
     Object.assign(respond, {
       operations: [
         {
           operationName: 'delete',
-          model: { modelName: 'teamInvitation', version: 1 },
+          model: { modelName: 'teamInvitations_teamInvitation', version: 1 },
         },
       ],
     });
-    expect(() => decode(spec)).toThrow('Imported selections are read-only');
+    expect(() => decode(spec)).toThrow('Subscribed models are read-only');
   });
 });

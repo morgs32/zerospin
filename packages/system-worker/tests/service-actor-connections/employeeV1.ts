@@ -58,6 +58,7 @@ export const employeeV1 = makeActor({
       where: { id: { eq: sql.placeholder('employee') } },
     }),
   },
-  session: { exposedModels: { reservation: employeeReservationV1 } },
+  exposedModels: { reservation: employeeReservationV1 },
+  session: {},
   contracts: { rejectProbeObservation },
 });

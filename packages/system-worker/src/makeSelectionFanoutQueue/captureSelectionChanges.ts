@@ -1,3 +1,4 @@
+import { isSubscriptionActor } from '@zerospin/core/actor/isSubscriptionActor';
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeSelectedResourceDelta } from '@zerospin/core/models/reads/makeSelectedResourceDelta';
@@ -21,7 +22,7 @@ export const captureSelectionChanges = Effect.fn('captureSelectionChanges')(
     sourceIndex: number;
   }) {
     const { tx, release, sourceIndex } = props;
-    if (!Object.values(release.actors).some(actor => actor.publication)) {
+    if (!Object.values(release.actors).some(isSubscriptionActor)) {
       return Effect.void;
     }
     const graphs = yield* Effect.forEach(

@@ -12,7 +12,7 @@ import { readSelectionPosition } from '../commandOperations/selectionAssignments
 import {
   checkSelectionRetry,
   encodeSelectionPayload,
-  matchesPublication,
+  matchesActorSelection,
   resolveSelectionGrant,
   type AggregateSelectionAssignmentsSchema,
   type AggregateSelectionDeliverySchema,
@@ -61,7 +61,7 @@ export const requireAggregateSelection = Effect.fn(
       registered.aggregates[binding.aggregateName]?.actorVersions[
         binding.actorName
       ]?.[binding.actorVersion];
-    if (!matchesPublication(actor, delivery.input)) {
+    if (!matchesActorSelection(actor, delivery.input)) {
       return yield* makeZerospinError('selection-binding-mismatch');
     }
   }
@@ -79,7 +79,7 @@ const admitAggregateSelectionTx = makeTx(
   if (prior) return { assignment: { binding, ...prior }, retry: true };
 
   const { serviceName, serviceVersion } = binding;
-  const { actorVersion, commandName } = yield* resolveSelectionGrant({
+  const grant = yield* resolveSelectionGrant({
     consumer: registered.services[serviceName],
     version: serviceVersion,
     namespace: binding.namespace,
@@ -91,10 +91,8 @@ const admitAggregateSelectionTx = makeTx(
     kind: 'actor',
     origin: 'selection',
     actorName: 'system',
-    actorVersion,
+    ...grant,
     sourceIndex: input.sourceIndex,
-    commandName,
-    contractVersion: 1,
     payload,
   });
   const position = {

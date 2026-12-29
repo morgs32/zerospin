@@ -92,7 +92,8 @@ type ICheckedActor<
     ? { systemName: S['name'] }
     : Actors[P['actorName']] extends {
           version: infer Version;
-          session: { exposedModels: infer Models };
+          session: object;
+          exposedModels: infer Models;
           authentication: { identity: infer Identity };
           contracts: infer Contracts;
         }

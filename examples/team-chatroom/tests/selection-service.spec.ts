@@ -14,17 +14,25 @@ const source = sdk.makeLimitedModel({
   attributes: { username: sdk.primitives.text({ unique: true }) },
   indexes: [],
 });
-const publication = {
-  service: users,
-  serviceVersion: 2,
-  actorName: 'memberProfiles',
-  actorVersion: 3,
-  namespace: 'members',
-  model: source,
-};
+const db = sdk.makeQueryDbVersion({ models: { profile: source } });
+const memberProfiles = server.makeActor({
+  definition: server.defineServiceActor({ name: 'memberProfiles' }),
+  version: 3,
+  db,
+  exposedModels: db.models,
+  selections: { profile: db.findMany(source) },
+});
+const first = server.makeAggregate({
+  definition: team,
+  version: 1,
+  actors: {},
+  subscriptions: {
+    members: { service: users, version: 2, actor: memberProfiles },
+  },
+});
 
-describe('Service selection imports', () => {
-  it('pins the Aggregate grant as a dependency of the publishing Service', () => {
+describe('Service selection subscriptions', () => {
+  it('pins the Aggregate grant as a dependency of the source Service', () => {
     expect(
       getReleaseDependencies(profileSpec, {
         serviceName: 'users',
@@ -42,13 +50,10 @@ describe('Service selection imports', () => {
   });
 
   it('keeps the bound Service selection read-only through Aggregate upgrades', () => {
-    const profile = sdk.importServiceSelection(publication);
-    const first = server.makeAggregate({
-      definition: team,
-      version: 1,
-      imports: { profile },
-      actors: {},
-    });
+    const { profile } = sdk.serviceSelectionModels(
+      'members',
+      memberProfiles.exposedModels,
+    );
     const next = server.upgradeAggregate({ branchFrom: first, version: 2 });
     expect(makeAggregateSpec(first).contracts).toEqual({
       importSelection_members: 1,
@@ -56,56 +61,74 @@ describe('Service selection imports', () => {
     expect(makeAggregateSpec(next).contracts).toEqual({
       importSelection_members: 1,
     });
-    expect(next.models.profile).toBe(profile);
+    expect(next.subscriptions.members.profile).toBe(profile);
     expect(profile.attributes).toEqual({ username: sdk.primitives.text() });
     expect(() => profile.operations).toThrow(
-      'Imported selection profile is read-only',
+      'Subscribed model members_profile is read-only',
     );
-    expect(makeAggregateSpec(next).imports).toEqual({
-      profile: {
+    expect(makeAggregateSpec(next).subscriptions).toEqual({
+      members: {
         serviceName: 'users',
         serviceVersion: 2,
         actorName: 'memberProfiles',
         actorVersion: 3,
-        namespace: 'members',
       },
     });
     const rebuilt = server.upgradeAggregate({
       rebuildFrom: next,
       version: 3,
-      imports: { profile: null },
+      subscriptions: { members: null },
     });
-    expect(makeAggregateSpec(rebuilt).imports).toBeUndefined();
+    expect(makeAggregateSpec(rebuilt).subscriptions).toBeUndefined();
     expect(rebuilt.models).toEqual({});
     expect(rebuilt.contracts).toEqual({});
     expect(rebuilt.actors).toEqual({});
   });
 
-  it('refuses a caller-selected Aggregate ID and a republished import', () => {
-    const forged = { ...publication, aggregateId: 'beacon' };
-    expect(() => sdk.importServiceSelection(forged)).toThrow('aggregateId');
-    const profile = sdk.importServiceSelection(publication);
+  it('refuses a caller-selected Aggregate ID and using a subscribed model as a source', () => {
+    const forged = {
+      service: users,
+      version: 2,
+      actor: memberProfiles,
+      aggregateId: 'beacon',
+    };
     expect(() =>
-      sdk.importServiceSelection({ ...publication, model: profile }),
-    ).toThrow('An imported selection cannot itself be published');
+      server.makeAggregate({
+        definition: team,
+        version: 1,
+        actors: {},
+        subscriptions: { members: forged },
+      }),
+    ).toThrow('aggregateId');
+    const { profile } = first.subscriptions.members;
+    expect(() =>
+      sdk.serviceSelectionModels('copy', { members_profile: profile }),
+    ).toThrow('Expected a canonical exposed model');
   });
 
-  it('rejects authored writes through a source model with the same name', () => {
-    const profile = sdk.importServiceSelection(publication);
+  it('rejects writes through a different model naming the subscribed table', () => {
+    const forged = sdk.makeModel({
+      definition: { name: 'members_profile', abbreviation: 'pro' },
+      version: 1,
+      attributes: { username: sdk.primitives.text() },
+      indexes: [],
+    });
     const write = sdk.makeContract({
       definition: sdk.defineAggregateContract('write'),
       version: 1,
       payload: {},
-      operations: { create: source.operations.create },
+      operations: { create: forged.operations.create },
     });
     expect(() =>
       server.makeAggregate({
         definition: team,
         version: 1,
-        imports: { profile },
         actors: {},
+        subscriptions: {
+          members: { service: users, version: 2, actor: memberProfiles },
+        },
         contracts: { write },
       }),
-    ).toThrow('Imported selection profile is read-only');
+    ).toThrow('Subscribed model members_profile is read-only');
   });
 });

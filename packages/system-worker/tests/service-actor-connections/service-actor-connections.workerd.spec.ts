@@ -1794,7 +1794,7 @@ const employeeLock = makeServiceSessionLock({
   sessionName: 'employees',
   identity: employeeActor.authentication.identity,
   claimsSchema: employeeActor.claimsSchema,
-  models: employeeActor.session.exposedModels,
+  models: employeeActor.exposedModels,
   modelNames: ['reservation'],
   contracts: employeeActor.contracts,
 });

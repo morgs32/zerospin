@@ -57,7 +57,7 @@ function subscribe<SUBSCRIPTION extends ISubscription>(
   );
 }
 
-/** The Service consumes a single Aggregate instance's publication. */
+/** The Service consumes a single Aggregate instance’s selection. */
 export const subscribeAggregateSelection = Effect.fn(
   'SystemRepo.subscribeAggregateSelection',
 )(function* (binding: ISelectionBinding) {
@@ -96,25 +96,18 @@ export const subscribeServiceSelection = Effect.fn(
 });
 
 // A branch or rebuild shares its predecessor's assignment until it changes
-// the import. Each release still owes its own evaluation at that position.
+// the subscription. Each release still owes its own evaluation at that position.
 function consumingVersions(
   releases: Readonly<Record<string, IAggregateSpec | IServiceSpec>>,
   subscriberVersion: number,
   namespace: string,
 ) {
-  const subscriber = releases[subscriberVersion];
-  const declaration = Object.values(subscriber?.imports ?? {}).find(
-    item => item.namespace === namespace,
-  );
+  const declaration = releases[subscriberVersion]?.subscriptions?.[namespace];
   if (!declaration) return [];
   return Object.values(releases).flatMap(release => {
     let current: IAggregateSpec | IServiceSpec | undefined = release;
     while (current && current.version !== subscriberVersion) {
-      if (
-        !Object.values(current.imports ?? {}).some(source =>
-          isEqual(source, declaration),
-        )
-      ) {
+      if (!isEqual(current.subscriptions?.[namespace], declaration)) {
         return [];
       }
       const predecessor: number | undefined =
@@ -161,7 +154,7 @@ const initializeServiceSelection = Effect.fn(
 
 /** A new Aggregate can first be opened through a successor. Resolve its
  * original subscriptions while keeping the readiness grant instance-local. */
-export function initializeAggregateImports(
+export function initializeAggregateSubscriptions(
   system: ISystemSpec,
   key: IInstance,
 ) {
@@ -190,13 +183,13 @@ export function initializeInstanceSelections(
   system: ISystemSpec,
   key: IInstance,
 ) {
-  const publications = getAggregateSelectionSubscriptions(system, key);
-  const imports = getServiceSelectionSubscriptions(system, key);
+  const aggregateSelections = getAggregateSelectionSubscriptions(system, key);
+  const serviceSelections = getServiceSelectionSubscriptions(system, key);
   const aggregates = system.aggregates[key.aggregateName]!.releases;
   return Effect.all(
     [
       Effect.forEach(
-        publications,
+        aggregateSelections,
         binding => initializeAggregateSelection({ system, binding }),
         {
           concurrency: 8,
@@ -204,7 +197,7 @@ export function initializeInstanceSelections(
         },
       ),
       Effect.forEach(
-        imports,
+        serviceSelections,
         binding =>
           initializeServiceSelection({
             binding,

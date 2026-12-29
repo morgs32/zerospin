@@ -10,7 +10,6 @@ import * as TestClock from 'effect/testing/TestClock';
 import { VerifiedEmailProvider } from '../src/zerospin/contracts/readVerifiedEmailsV1.ts';
 import { invitationActionV1 } from '../src/zerospin/models/invitationActionV1.ts';
 import { membershipV1 } from '../src/zerospin/models/membershipV1.ts';
-import { teamInvitations } from '../src/zerospin/models/teamInvitations.ts';
 import { system } from '../src/zerospin/system.ts';
 import { teamV2 } from '../src/zerospin/teamV2.ts';
 import { usersV1 } from '../src/zerospin/usersV1.ts';
@@ -93,7 +92,10 @@ const addresses = {
   ...users,
   query: usersDb.findMany(usersV1.models.address),
 };
-const offers = { ...users, query: usersDb.findMany(teamInvitations) };
+const offers = {
+  ...users,
+  query: usersDb.findMany(usersV1.subscriptions.teamInvitations.teamInvitation),
+};
 const direct = {
   ...invite,
   payload: { ...offer, targetEmail: null, targetUserId: 'bob' },
@@ -190,7 +192,7 @@ it.effect(
 );
 
 it.effect(
-  'denies an invitation from a demoted administrator before publishing anything',
+  'denies an invitation from a demoted administrator before sending any invitation',
   () =>
     Effect.gen(function* () {
       const { push, flush, systemApi } = yield* setup;

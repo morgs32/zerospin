@@ -166,11 +166,7 @@ function projectDeclarationSection(
         card.scopes.push(
           projectDeclarationScope({
             version: actor.version,
-            models: Object.values(
-              actor.session?.exposedModels ??
-                actor.publication?.exposedModels ??
-                {},
-            ),
+            models: Object.values(actor.exposedModels ?? {}),
             contracts: actor.contracts,
             contractVersions,
           }),

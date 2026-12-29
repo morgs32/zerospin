@@ -40,7 +40,6 @@ import {
 import type { IValidActorContracts } from './makeActor.ts';
 import type {
   IActorContracts,
-  IActorPublication,
   IActorRelease,
   IAddress,
   IAuthorization,
@@ -69,7 +68,7 @@ type IUpdatedDb<
       >
     >;
 
-type IExposed<ACTOR extends IActor> = ACTOR['session'] extends {
+type IExposed<ACTOR extends IActor> = ACTOR extends {
   exposedModels: infer M extends IAnyModels;
 }
   ? M
@@ -154,10 +153,12 @@ export function upgradeActor<
           DEPENDENCIES
         >;
     aggregateApis?: ACTOR['name'] extends 'system' ? never : DEPENDENCIES;
+    exposedModels?: ACTOR['name'] extends 'system'
+      ? never
+      : MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
     session?: ACTOR['name'] extends 'system'
       ? never
       : null | {
-          exposedModels?: MODELS & IExistingRemovals<IExposed<ACTOR>, MODELS>;
           initialize?: IInitialization<
             ACTOR['kind'],
             DB['models'],
@@ -187,9 +188,9 @@ export function upgradeActor<
           ACCESS
         >
       >;
-  } & (ACTOR extends { readonly publication: IActorPublication }
-      ? {
-          publication?: IActorPublication;
+  } & (ACTOR extends { authentication: unknown } | { name: 'system' }
+      ? unknown
+      : {
           up?: never;
           down?: never;
           authentication?: never;
@@ -199,8 +200,7 @@ export function upgradeActor<
           contracts?: never;
           deprecated?: never;
           guards?: never;
-        }
-      : { publication?: never }) &
+        }) &
     (Exclude<keyof ACTOR['guards'], keyof GUARDS> extends never
       ? unknown
       : Effect.Success<IPreviousAuthorization<ACTOR>> extends void
@@ -221,30 +221,27 @@ export function upgradeActor<
   DB,
   CHANGES extends { session: null }
     ? undefined
-    : CHANGES extends { session: object }
+    : ACTOR extends { exposedModels: IAnyModels }
       ? IPatched<IExposed<ACTOR>, MODELS>
-      : ACTOR['session'] extends undefined
-        ? undefined
-        : IExposed<ACTOR>,
+      : CHANGES extends { session: object }
+        ? IPatched<{}, MODELS>
+        : undefined,
   IPatched<ACTOR['selections'], SELECTIONS>,
   IUpdatedGrants<ACTOR, CONTRACTS, DEPRECATED>,
   IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>,
   IPatched<ACTOR['guards'], GUARDS>,
-  [CREDENTIALS] extends [never]
-    ? ILogin<ACTOR>['credentialsSchema']
-    : CREDENTIALS,
+  ACTOR extends { authentication: unknown }
+    ? [CREDENTIALS] extends [never]
+      ? ILogin<ACTOR>['credentialsSchema']
+      : CREDENTIALS
+    : never,
   IDENTITY,
   CLAIMS,
   ACCESS,
   R,
   CHANGES extends { authorize: unknown }
     ? DEPENDENCIES
-    : NonNullable<ACTOR['aggregateApis']>,
-  CHANGES extends { readonly publication: infer P extends IActorPublication }
-    ? P
-    : ACTOR extends { readonly publication: infer P extends IActorPublication }
-      ? P
-      : undefined
+    : NonNullable<ACTOR['aggregateApis']>
 >;
 export function upgradeActor(props: { from: IActor }): unknown {
   const { from, ...changes } = props;
@@ -255,15 +252,12 @@ const PatchSchema = Schema.Record(Schema.String, Schema.Unknown);
 const ActorChangesSchema = Schema.Struct({
   version: Schema.optionalKey(Schema.Number),
   db: Schema.optionalKey(Schema.Unknown),
-  publication: Schema.optionalKey(Schema.Unknown),
+  exposedModels: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
+  ),
   session: Schema.optionalKey(
     Schema.NullOr(
-      Schema.Struct({
-        exposedModels: Schema.optionalKey(
-          Schema.Record(Schema.String, Schema.NullOr(Schema.declare(isModel))),
-        ),
-        initialize: Schema.optionalKey(Schema.Unknown),
-      }),
+      Schema.Struct({ initialize: Schema.optionalKey(Schema.Unknown) }),
     ),
   ),
   up: Schema.optionalKey(ActorAdapter),
@@ -314,6 +308,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
   )(from);
   const {
     version = actor.version + 1,
+    exposedModels,
     session,
     selections,
     contracts,
@@ -325,26 +320,26 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
   } = Schema.decodeUnknownSync(ActorChangesSchema, {
     onExcessProperty: 'error',
   })(changes);
-  if ('publication' in fields && !actor.publication) {
-    throw new Error('Only a publishing Actor can change its publication');
-  }
-  if ((up || down) && !actor.authentication) {
+  if (
+    !actor.authentication &&
+    (up || down || session !== undefined || 'authentication' in fields)
+  ) {
     throw new Error(
-      actor.publication
-        ? 'Publishing Actor has no facts to adapt'
-        : 'System Actor has no facts to adapt',
+      'Only an authenticated Actor can update its identity or Session',
     );
+  }
+  if (session === null && exposedModels) {
+    throw new Error('Cannot change exposed models while removing a Session');
   }
   if ('aggregateApis' in fields && !('authorize' in fields)) {
     throw new Error(
       'Declare the authorization policy with its pinned Aggregate APIs',
     );
   }
-  const models = session?.exposedModels;
   let db = actor.db;
-  if (models && !('db' in fields)) {
+  if (exposedModels && !('db' in fields)) {
     const queryModels = { ...actor.db.models };
-    mapValues(models, (model, name) => {
+    mapValues(exposedModels, (model, name) => {
       if (model !== null && model.version !== queryModels[name]?.version) {
         queryModels[name] = model;
       }
@@ -356,14 +351,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
       ? undefined
       : session === undefined
         ? actor.session
-        : {
-            ...actor.session,
-            ...session,
-            exposedModels: patchRecord(
-              actor.session?.exposedModels ?? {},
-              models,
-            ),
-          };
+        : { ...actor.session, ...session };
   mapValues(contracts ?? {}, (contract, name) => {
     if (contract === null) {
       throw new Error(
@@ -388,7 +376,10 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     ...(actor.aggregateApis && !('authorize' in fields)
       ? { aggregateApis: actor.aggregateApis }
       : {}),
-    ...(actor.publication ? { publication: actor.publication } : {}),
+    ...(session !== null &&
+    (actor.exposedModels || exposedModels || nextSession)
+      ? { exposedModels: patchRecord(actor.exposedModels ?? {}, exposedModels) }
+      : {}),
     ...(nextSession ? { session: nextSession } : {}),
     ...fields,
     selections: patchRecord<unknown>(actor.selections, selections),

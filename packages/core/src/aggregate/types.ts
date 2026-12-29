@@ -3,6 +3,7 @@ import type { IAggregateContractExtension } from '../contracts/makeAggregateCont
 import type { IAggregateContracts } from '../contracts/types.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
+import type { INamespaces } from '../models/selectionModels.ts';
 import type { IAnyModels } from '../models/types.ts';
 import type { IAggregateApiGrant } from '../system/aggregateApiGrants.ts';
 
@@ -35,7 +36,11 @@ export type IAggregateRelease<
   LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
   EXTENSIONS extends Readonly<Record<string, IAggregateContractExtension>> =
     Readonly<Record<string, IAggregateContractExtension>>,
+  SUBSCRIPTIONS extends INamespaces = INamespaces,
+  SOURCES extends object = object,
 > = {
+  readonly subscriptions: SUBSCRIPTIONS;
+  readonly __subscriptionSources?: SOURCES;
   readonly layer?: LAYER;
   readonly definition: Readonly<{ name: NAME }>;
   readonly name: NAME;
@@ -50,6 +55,8 @@ export type IAggregateRelease<
 } & HISTORY;
 
 export type IAnyAggregateRelease = {
+  readonly subscriptions: INamespaces;
+  readonly __subscriptionSources?: object;
   readonly layer?: IOwnerReleaseLayer;
   readonly definition: Readonly<{ name: string }>;
   readonly name: string;

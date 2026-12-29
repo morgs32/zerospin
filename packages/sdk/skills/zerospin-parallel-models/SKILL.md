@@ -64,13 +64,22 @@ their recorded model operations. External observations become model data only
 through a recorded command continuation; running a provider request is not a
 model write.
 
-Declare a read-only Actor with `publication: { exposedModels }`. Each consuming
-release pins the source release and Actor. Import all exposed models in one
-namespace with `sdk.importAggregateSelection` on a Service or
-`sdk.importServiceSelection` on an Aggregate. The framework binds the subscribing
-Aggregate ID for Service selections. Keep imports read-only. The consuming
-release executes or replays admitted inputs from its own Chain. Keep business
-decisions such as accepting an invitation in explicit contracts.
+Declare `exposedModels` and `selections` on a read-only Actor without a
+Session, authentication, authorization or grants. On a consuming Service,
+declare `subscriptions: { organizations: { aggregate: organizationAggregate, version: 3, actor: directoryV1 } }`.
+On a consuming Aggregate, use
+`subscriptions: { profiles: { service: usersService, version: 1, actor: memberProfilesV1 } }`.
+Use the exact source definition and standalone Actor registered on that release.
+The framework binds the subscribing Aggregate ID for Service selections.
+
+Each namespace exposes every selected model in the Actor’s `exposedModels`.
+Use `release.subscriptions.profiles.profile` for a read-only profile model.
+For browser-safe sharing, call `sdk.serviceSelectionModels('profiles', exposedModels)`
+or `sdk.aggregateSelectionModels('organizations', exposedModels)` with the
+same exposed model declarations. Keep user authentication and authorization
+on the consuming Actor. Only the consuming release’s generated command
+applies or replays the admitted input. Keep business decisions such as
+accepting an invitation in explicit contracts.
 
 For cross-owner actions, an ordinary program or recorded continuation may record
 `makeCommandOperation({ destination: { service: ownerDefinition, version }, contract })`

@@ -22,8 +22,8 @@ export const userActorV1 = makeActor({
     aggregateId === avatarDemoAggregateId && identity.userId === userId
       ? Effect.void
       : Effect.fail(new ActorAccessDenied()),
+  exposedModels: { user: userV1 },
   session: {
-    exposedModels: { user: userV1 },
     initialize: ({ db, executeCommand }) =>
       Effect.gen(function* () {
         const user = yield* db.findFirst(userV1, {

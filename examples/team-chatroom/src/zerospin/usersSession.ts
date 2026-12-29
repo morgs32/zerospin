@@ -18,7 +18,7 @@ export const usersSession = makeServiceSessionDefinition({
   sessionName: 'users',
   models: {
     address: addressV1,
-    teamInvitation: teamInvitations,
+    teamInvitations_teamInvitation: teamInvitations.teamInvitation,
     emailCheck: emailCheckV1,
     invitationAction: invitationActionV1,
   },

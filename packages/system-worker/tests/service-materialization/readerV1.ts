@@ -39,7 +39,8 @@ export const reader = makeActor({
       return { role, permissions: [role] };
     }),
   selections: { reservation: queries.findMany(reservation) },
-  session: { exposedModels: { reservation } },
+  exposedModels: { reservation },
+  session: {},
   contracts: { reserve },
   guards: {
     reserve: props =>

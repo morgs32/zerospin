@@ -325,10 +325,9 @@ describe('Tic-Tac-Toe board and computer move', () => {
         expect(Exit.findErrorOption(local)).toMatchObject({ value: { code } });
         const canonical = yield* validateAggregateCommand({
           aggregateRelease,
-          actorName: 'human',
+          command: { ...actor, ...command, id: 'cmd_move' },
           contract: playX,
           db,
-          aggregateId: command.aggregateId,
           payload,
           claims: { ...human.claims, claims: identity },
         }).pipe(Effect.provideContext(noServices), Effect.exit);

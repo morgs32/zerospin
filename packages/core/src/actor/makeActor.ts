@@ -23,7 +23,6 @@ import {
 } from './constructActor.ts';
 import type {
   IActorContracts,
-  IActorPublication,
   IActorRelease,
   IAddress,
   IAuthorization,
@@ -65,23 +64,19 @@ export function makeActor<
   const CONTRACTS extends IActorContracts<K> = {},
   const DEPRECATED extends IActorContracts<K> = {},
   const MODELS extends IAnyModels | undefined = undefined,
-  const CREDENTIALS extends Schema.Codec<unknown, unknown> = Schema.Codec<
-    unknown,
-    unknown
-  >,
+  const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = IIdentityShape,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
   ACCESS extends void | Schema.JsonObject = void,
   R = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const DEPENDENCIES extends IAggregateApiDependencies = {},
-  const PUBLICATION extends IActorPublication | undefined = undefined,
 >(
   props: {
     definition: DEFINITION;
     version: VERSION;
     db: DB;
-    publication?: PUBLICATION;
+    exposedModels?: MODELS;
     selections: SELECTIONS & IValidQuerySelections<DB['models'], SELECTIONS>;
     contracts?: CONTRACTS &
       IValidActorContracts<NoInfer<CONTRACTS>, DB['models']>;
@@ -101,41 +96,45 @@ export function makeActor<
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS | keyof DEPRECATED>, never>;
   } & (DEFINITION['name'] extends 'system'
-    ? IUnauthenticated & { publication?: never }
-    : PUBLICATION extends IActorPublication
-      ? IUnauthenticated & {
-          publication: PUBLICATION;
-          contracts?: never;
-          deprecated?: never;
-          guards?: never;
-        }
-      : {
-          authentication: IAuthentication<
-            IAddress<K>,
-            CREDENTIALS,
-            EXTRA,
-            IDENTITY
-          >;
-          authorize?: IAuthorization<
-            K,
-            DB['models'],
-            IDENTITY,
-            EXTRA['Type'],
-            ACCESS,
-            R,
-            DEPENDENCIES
-          >;
-          session?: {
-            exposedModels: MODELS;
-            initialize?: IInitialization<
+    ? IUnauthenticated & { exposedModels?: never }
+    :
+        | (IUnauthenticated & {
+            exposedModels: IAnyModels;
+            contracts?: never;
+            deprecated?: never;
+            guards?: never;
+          })
+        | ({
+            authentication: IAuthentication<
+              IAddress<K>,
+              CREDENTIALS,
+              EXTRA,
+              IDENTITY
+            >;
+            authorize?: IAuthorization<
               K,
               DB['models'],
               IDENTITY,
-              EXTRA['Type']
+              EXTRA['Type'],
+              ACCESS,
+              R,
+              DEPENDENCIES
             >;
-          };
-          aggregateApis?: DEPENDENCIES;
-        }),
+            aggregateApis?: DEPENDENCIES;
+          } & (
+            | { session?: never; exposedModels?: never }
+            | {
+                exposedModels: IAnyModels;
+                session: {
+                  initialize?: IInitialization<
+                    K,
+                    DB['models'],
+                    IDENTITY,
+                    EXTRA['Type']
+                  >;
+                };
+              }
+          ))),
 ): NoInfer<
   IActorRelease<
     K,
@@ -152,8 +151,7 @@ export function makeActor<
     EXTRA,
     ACCESS,
     R,
-    DEPENDENCIES,
-    PUBLICATION
+    DEPENDENCIES
   >
 >;
 export function makeActor(input: { definition: IDefinition }): unknown {

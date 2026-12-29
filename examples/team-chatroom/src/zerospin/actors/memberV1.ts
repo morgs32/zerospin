@@ -23,7 +23,8 @@ export const memberV1 = makeActor({
   version: 1,
   authentication,
   db,
-  session: { exposedModels: models },
+  exposedModels: models,
+  session: {},
   contracts: { sendMessage: sendMessageV2 },
   authorize: ({ db, identity }) =>
     Effect.gen(function* () {

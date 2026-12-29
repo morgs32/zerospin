@@ -61,7 +61,8 @@ export function makeInbox() {
     definition: defineAggregateActor({ name: 'web' }),
     version: 1,
     db: makeQueryDbVersion({ models: {} }),
-    session: { exposedModels: {} },
+    exposedModels: {},
+    session: {},
     authentication: {
       identity: makeIdentity({ userId: primitives.text() }),
       credentialsSchema: Schema.String,

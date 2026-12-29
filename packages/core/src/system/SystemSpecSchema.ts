@@ -2,6 +2,7 @@ import { PrimitiveKind } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
+import { isSubscriptionActor } from '../actor/isSubscriptionActor.ts';
 import { AgentReleaseSpecSchema } from '../agent/AgentReleaseSpecSchema.ts';
 import { AggregateSpecSchema } from '../aggregate/AggregateSpecSchema.ts';
 import {
@@ -15,10 +16,10 @@ import {
   makeAuthoredNameRegistry,
 } from '../declaration/AuthoredNameSchema.ts';
 import {
-  checkSelectionImports,
-  matchesPublishedAggregateModel,
-  matchesPublishedModel,
-} from '../declaration/checkSelectionImports.ts';
+  checkSubscriptionGrants,
+  matchesSelectedAggregateModel,
+  matchesSelectedModel,
+} from '../declaration/checkSubscriptionGrants.ts';
 import {
   ActorSpecSchema,
   checkActorSpec,
@@ -27,6 +28,7 @@ import {
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { ModelSpecSchema } from '../models/ModelSpecSchema.ts';
 import { selectionCommandName } from '../models/selectionInput.ts';
+import { selectionModelName } from '../models/selectionModels.ts';
 import { ServiceSpecSchema } from '../service/ServiceSpecSchema.ts';
 
 const modelVersions = Schema.Record(
@@ -397,12 +399,12 @@ function validateOwner(
       const { contractName, contractVersion } = operation;
       if (
         binding &&
-        'imports' in binding &&
-        Object.values(binding.imports ?? {}).some(
-          source => selectionCommandName(source.namespace) === contractName,
+        'subscriptions' in binding &&
+        Object.keys(binding.subscriptions ?? {}).some(
+          namespace => selectionCommandName(namespace) === contractName,
         )
       ) {
-        reject('Command operations cannot invoke a selection import');
+        reject('Command operations cannot invoke a subscription');
       }
       if (
         systemVersion === undefined ||
@@ -513,8 +515,7 @@ function validateOwner(
         return;
       }
       actors.push(actor);
-      const exposedModels =
-        actor.session?.exposedModels ?? actor.publication?.exposedModels ?? {};
+      const exposedModels = actor.exposedModels ?? {};
       mapValues(exposedModels, (model, modelName) => {
         if (release.models[modelName] !== model.version) {
           reject(
@@ -535,14 +536,12 @@ function validateOwner(
       );
       validateGrants(actor.contracts, 'Actor grant', false, actor);
     });
-    if ('imports' in release) {
-      const valid = checkSelectionImports(
-        release,
-        actors,
-        owner.contractVersions,
-      );
-      if (valid !== true) reject(valid);
-    }
+    const grants = checkSubscriptionGrants(
+      release,
+      actors,
+      owner.contractVersions,
+    );
+    if (grants !== true) reject(grants);
     mapValues(release.contracts, (contractVersion, commandName) => {
       const contract = owner.contractVersions[commandName]?.[contractVersion];
       for (const operation of contract?.operations ?? []) {
@@ -566,36 +565,52 @@ function validateOwner(
   return failure;
 }
 
-function matchesPublication(props: {
+function matchesSubscription(props: {
   consumer: IRelease;
   owner: IOwner;
   name: string;
-  source: NonNullable<IRelease['imports']>[string];
-  publisher: IOwner | undefined;
+  source: NonNullable<IRelease['subscriptions']>[string];
+  provider: IOwner | undefined;
   version: number;
-  matchesModel: typeof matchesPublishedAggregateModel;
+  matchesModel: typeof matchesSelectedAggregateModel;
 }) {
-  const { consumer, owner, name, source, publisher, version, matchesModel } =
+  const { consumer, owner, name, source, provider, version, matchesModel } =
     props;
   const { actorName, actorVersion } = source;
-  const release = publisher?.releases[version];
-  const actor = publisher?.actorVersions[actorName]?.[actorVersion];
-  const exposed = actor?.publication?.exposedModels;
-  const model = exposed?.[name];
-  const imported = model && owner.modelVersions[name]?.[model.version];
+  const release = provider?.releases[version];
+  const actor = provider?.actorVersions[actorName]?.[actorVersion];
+  if (
+    release?.actors[actorName] !== actorVersion ||
+    !isSubscriptionActor(actor)
+  ) {
+    return false;
+  }
+  const command = selectionCommandName(name);
+  const predecessor = consumer.branchFrom ?? consumer.rebuildFrom;
+  const previous =
+    predecessor === undefined ? undefined : owner.releases[predecessor];
+  const expected =
+    previous && isEqual(previous.subscriptions?.[name], source)
+      ? previous.contracts[command]
+      : consumer.version;
+  if (expected === undefined || consumer.contracts[command] !== expected) {
+    return false;
+  }
+  const grant = owner.contractVersions[command]?.[expected];
+  const exposed = actor.exposedModels;
   return (
-    release?.actors[actorName] === actorVersion &&
-    exposed &&
-    model &&
-    imported &&
-    consumer.models[name] === model.version &&
-    matchesModel(model, imported) &&
-    Object.keys(exposed).every(key =>
-      isEqual(consumer.imports?.[key], source),
-    ) &&
-    Object.values(consumer.imports ?? {}).every(
-      pin => pin.namespace !== source.namespace || isEqual(pin, source),
-    )
+    grant &&
+    Object.keys(grant.models).length === Object.keys(exposed).length &&
+    Object.values(exposed).every(model => {
+      const key = selectionModelName(name, model.modelName);
+      const selected = owner.modelVersions[key]?.[model.version];
+      return (
+        Object.hasOwn(grant.models, key) &&
+        selected?.modelName === key &&
+        consumer.models[key] === model.version &&
+        matchesModel(model, selected)
+      );
+    })
   );
 }
 
@@ -612,19 +627,19 @@ function validateReferences(spec: typeof bodySchema.Type) {
       ...Object.values(owner.releases).map(release => release.version),
     );
     mapValues(owner.releases, release => {
-      mapValues(release.imports ?? {}, (source, name) => {
+      mapValues(release.subscriptions ?? {}, (source, name) => {
         if (
-          !matchesPublication({
+          !matchesSubscription({
             consumer: release,
             owner,
             name,
             source,
-            publisher: spec.services[source.serviceName],
+            provider: spec.services[source.serviceName],
             version: source.serviceVersion,
-            matchesModel: matchesPublishedModel,
+            matchesModel: matchesSelectedModel,
           })
         ) {
-          failure ??= `Aggregate import ${name} must match its exact Service publication`;
+          failure ??= `Aggregate subscription ${name} must match its exact Service Actor`;
         }
       });
       const predecessor = release.branchFrom ?? release.rebuildFrom;
@@ -654,19 +669,26 @@ function validateReferences(spec: typeof bodySchema.Type) {
       serviceVersions.length === 0 ? undefined : Math.min(...serviceVersions);
     mapValues(owner.releases, release => {
       const predecessor = release.branchFrom ?? release.rebuildFrom;
-      mapValues(release.imports ?? {}, (source, name) => {
+      mapValues(release.subscriptions ?? {}, (source, name) => {
         if (
-          !matchesPublication({
+          release.branchFrom !== undefined &&
+          owner.releases[release.branchFrom]?.subscriptions?.[name]
+            ?.aggregateName !== source.aggregateName
+        ) {
+          failure ??= `Service subscription ${name} requires rebuildFrom to change Aggregate`;
+        }
+        if (
+          !matchesSubscription({
             consumer: release,
             owner,
             name,
             source,
-            publisher: spec.aggregates[source.aggregateName],
+            provider: spec.aggregates[source.aggregateName],
             version: source.aggregateVersion,
-            matchesModel: matchesPublishedAggregateModel,
+            matchesModel: matchesSelectedAggregateModel,
           })
         ) {
-          failure ??= `Service import ${name} must match its exact Aggregate publication`;
+          failure ??= `Service subscription ${name} must match its exact Aggregate Actor`;
         }
       });
       if (

@@ -32,7 +32,7 @@ The Team’s `AggregateVersionRepo` checks membership and the ready attachment i
 
 ## Invite someone to read Team attachments
 
-Sign in as Red and invite Blue by user ID or email. Choose the member or administrator role. Red’s Team records the invitation. Zerospin [publishes the Team’s invitation selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service) to Users. Switch to Blue to see it in the app. Invitations expire after seven days. The example does not send email.
+Sign in as Red and invite Blue by user ID or email. Choose the member or administrator role. Red’s Team records the invitation. Users [subscribes to each Team’s invitation directory](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection). Switch to Blue to see it in the app. Invitations expire after seven days. The example does not send email.
 
 An email invitation can predate the account. When the recipient opens or refreshes the inbox, Users checks the signed-in user’s verified Clerk addresses. Verifying a matching address makes the pending invitation visible without another Team command. Users checks the address again when the recipient responds. Direct invitations match the signed-in user ID and skip that check.
 

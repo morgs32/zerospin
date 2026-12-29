@@ -20,9 +20,9 @@ export const moderatorIdentity = makeIdentity({
 
 Using `chatIdentity.userId` for the contract’s `senderUserId` binds that payload key to the verified user on both Actors. Two independently created text fields cannot establish this binding. Each protected field needs exactly one source, even after an upgrade.
 
-Keep canonical models in `db`. Omit `session` for a direct-only Actor. For a browser Session, choose public models in `session.exposedModels`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
+Keep canonical models in `db`. Omit `session` and `exposedModels` for a direct-only Actor. For a browser Session, declare `exposedModels` on the authenticated Actor alongside `session: {}` or `session: { initialize }`. Use `makeLimitedModel` to expose fewer fields while retaining the canonical model name, version and field descriptors. The browser Session definition imports the identity shape and selects models and contracts. A read-only Session still supplies `identity`. Keep authentication, authorization, initialization, guards and selection queries in server modules.
 
-A publishing Actor uses `publication.exposedModels` to limit the fields subscribers can read. It has no user credentials, Session or command grants. When a Service [imports an Aggregate selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service), its authenticated Actors decide which imported fields and rows a signed-in user can see. In the other direction, a Service Actor can select rows by the subscribing Aggregate’s verified ID. For example, `Users.memberProfiles` can limit each Organization to its own profiles.
+A [subscription](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection) lets a consuming release read a complete selection in the background. Within one trusted System, the validated subscription grants this access without a user token or extra credentials. The source Actor declares `exposedModels` and `selections` and has no authentication, authorization policy, Session or command grants. The consuming release’s authenticated Actors still decide which rows and fields each signed-in user can see. A Service Actor serving an Aggregate subscription can restrict rows to the verified subscribing instance using `sql.placeholder('aggregateId')`.
 
 ## Authenticate credentials on the server
 
@@ -113,7 +113,7 @@ Node enrollment, snapshots, resume, catch-up, live delivery and fresh command
 admission and original execution. The policy receives the verified `identity` and `claims`, a read-only
 `db` over the Actor's declared models and any named `aggregateApis`. Only an
 Aggregate Actor receives `aggregateId`. Keep membership private by leaving it
-out of `session.exposedModels`.
+out of the Actor’s `exposedModels`.
 
 For a Mailbox with one membership row per user, add this policy to `makeActor`.
 Import `ActorAccessDenied` from `@zerospin/sdk/server` and `Effect` from `effect`.
@@ -273,7 +273,7 @@ Give every shared read and mutation an explicit selection, including write-only 
 
 A Session can choose any subset of active grants, including none. Each chosen command must be able to read its declared fields and mutate its exact models within the selected public models. For example, a Session can select `sendMessage` while `reportAbuse` writes a private report and remains direct-only. Registration and Session locks carry exact versions and the protected field mapping.
 
-Use `upgradeActor` to patch `session.exposedModels`, `contracts`, `deprecated.contracts`, `selections` and `guards` by key. Moving an inherited grant to `deprecated.contracts` removes it from active grants. A command cannot appear explicitly in both maps. Removing Session exposure leaves the Actor’s canonical query database and selections intact. A read-only Session can remain. To withdraw the whole Actor, deprecate all remaining grants and set `session: null`. A [later upgrade](/handbook/versioning-and-deployment#withdraw-an-actor-grant) can remove each deprecated grant explicitly. The same grant lifecycle applies to `system`.
+Use `upgradeActor` to patch `exposedModels`, `contracts`, `deprecated.contracts`, `selections` and `guards` by key. Moving an inherited grant to `deprecated.contracts` removes it from active grants. A command cannot appear explicitly in both maps. Use `exposedModels: { membership: null }` to hide a model while retaining its canonical query database entry and selection. A Session with no active grants remains read-only. To withdraw the whole Actor, deprecate all remaining grants and set `session: null`. This also removes the authenticated Actor’s exposed models. A [later upgrade](/handbook/versioning-and-deployment#withdraw-an-actor-grant) can remove each deprecated grant explicitly. The same grant lifecycle applies to `system`.
 
 Once an Actor has no active grants, you can remove it from a later owner release with `actors: { member: null }`. This ends replay for all of that Actor’s remaining grants in that release. The owner keeps the executable contracts. Replacing the Actor with a new declaration that silently omits those grants is invalid.
 

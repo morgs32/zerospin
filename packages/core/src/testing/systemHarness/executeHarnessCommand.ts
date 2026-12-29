@@ -69,7 +69,7 @@ export const resolveHarnessPrincipal = Effect.fn(
       message: `No ${command.kind} grant for ${command.commandName}@${command.contractVersion}`,
     });
   if (
-    isSelectionCommand(store.release.models, command.commandName) !==
+    isSelectionCommand(command.commandName) !==
     (command.kind === 'actor' && command.origin === 'selection')
   ) {
     return yield* forbidden();
@@ -80,13 +80,14 @@ export const resolveHarnessPrincipal = Effect.fn(
       actor === undefined ||
       !actor.claimsSchema ||
       !actor.session ||
+      !actor.exposedModels ||
       actor.version !== command.actorVersion ||
       actor.contracts[command.commandName] !== contract ||
       !isOrdinaryContract(contract)
     ) {
       return yield* forbidden();
     }
-    const { exposedModels } = actor.session;
+    const { exposedModels } = actor;
     yield* Effect.try({
       try: () =>
         validateContractModels({
@@ -167,7 +168,7 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
     principal: IHarnessPrincipal;
   }) {
     const { tx, store, command, principal } = props;
-    const { actor, claims, contract } = principal;
+    const { claims, contract } = principal;
     if (!isAggregateContract(contract)) {
       return yield* makeZerospinError('contract-family-mismatch');
     }
@@ -180,10 +181,9 @@ const evaluateAggregate = Effect.fn('evaluateHarnessAggregateCommand')(
     });
     const selection = yield* validateAggregateCommand({
       aggregateRelease: store.release,
-      actorName: actor?.name,
+      command,
       contract,
       db: tx,
-      aggregateId: invocation.command.aggregateId,
       payload: invocation.payload,
       claims,
       actorAccess: principal.actorAccess,
@@ -214,7 +214,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
     principal: IHarnessPrincipal;
   }) {
     const { tx, store, command, principal } = props;
-    const { actor, claims, contract } = principal;
+    const { claims, contract } = principal;
     if (!isServiceContract(contract)) {
       return yield* makeZerospinError('contract-family-mismatch');
     }
@@ -227,7 +227,7 @@ const evaluateService = Effect.fn('evaluateHarnessServiceCommand')(
     });
     const selection = yield* validateServiceCommand({
       serviceRelease: store.release,
-      actorName: actor?.name,
+      command,
       contract,
       db: tx,
       payload: invocation.payload,

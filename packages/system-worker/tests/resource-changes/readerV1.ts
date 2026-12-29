@@ -12,9 +12,8 @@ export const readerV1 = makeActor({
   version: 1,
   authentication,
   db,
-  session: {
-    exposedModels: { organization: organizationV1, repository: repositoryV1 },
-  },
+  exposedModels: { organization: organizationV1, repository: repositoryV1 },
+  session: {},
   selections: {
     organization: db.findMany(organizationV1, {
       where: { admin: { eq: sql.placeholder('userId') } },

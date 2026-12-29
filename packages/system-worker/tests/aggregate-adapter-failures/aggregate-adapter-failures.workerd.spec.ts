@@ -1218,11 +1218,7 @@ async function observeBooker(nodeId: string, aggregateVersion = 2) {
     create: true,
   });
   expect(registration.result).toEqual({ _tag: 'Success', success: true });
-  const {
-    claimsSchema,
-    contracts,
-    session: { exposedModels },
-  } = bookerV1;
+  const { claimsSchema, contracts, exposedModels } = bookerV1;
   const lock = makeAggregateSessionLock({
     identity: makeIdentity({ userId: primitives.text() }),
     ...key,

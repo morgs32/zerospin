@@ -10,7 +10,8 @@ export const viewerV1 = makeActor({
   version: 1,
   db: viewer.db,
   authentication: viewer.authentication,
-  session: { exposedModels: {} },
+  exposedModels: {},
+  session: {},
   selections: {},
   contracts: { afterRefusal: afterRefusalV1 },
 });

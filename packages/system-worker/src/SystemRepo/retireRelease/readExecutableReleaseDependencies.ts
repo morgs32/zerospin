@@ -40,7 +40,7 @@ function* executableReleaseDependencies(
         sources.push({ serviceName, serviceVersion: version }),
       ),
     );
-    // An unchanged publisher can gain subscribers in a later catalog.
+    // An unchanged source release can gain subscribers in a later catalog.
     // Deduplicate the resulting blockers only after visiting every snapshot.
     for (const source of sources) {
       const key = ownerReleaseKey(source);

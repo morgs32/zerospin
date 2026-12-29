@@ -9,7 +9,7 @@ For a tenant-scoped Service, verify the credential’s subject and return `{ ide
 predicates as well. An unfiltered `db.findMany(model)` selects every row of that model.
 
 Read privacy has two independent parts. `selections` choose rows from the
-canonical query database; `session.exposedModels` chooses exposed fields. To hide a secret
+canonical query database. The Actor’s `exposedModels` chooses exposed fields. To hide a secret
 attribute, construct a limited model with `makeLimitedModel`, retaining
 the canonical name, abbreviation, version, framework fields and exact visible
 descriptors/codecs. Keep public reference relationships within the exposed model

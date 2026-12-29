@@ -37,7 +37,9 @@ export function InvitationInbox(props: {
   const { data: invitations } = useLiveQuery({
     session,
     query: db =>
-      db.findMany(teamInvitations, { orderBy: { createdAt: 'desc' } }),
+      db.findMany(teamInvitations.teamInvitation, {
+        orderBy: { createdAt: 'desc' },
+      }),
   });
   const { data: actions } = useLiveQuery({
     session,

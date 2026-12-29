@@ -160,8 +160,8 @@ const viewerLock = makeAggregateSessionLock({
   ...viewerAddress,
   sessionName: 'reader',
   claimsSchema: viewer.claimsSchema,
-  models: viewer.session.exposedModels,
-  modelNames: Object.keys(viewer.session.exposedModels),
+  models: viewer.exposedModels,
+  modelNames: Object.keys(viewer.exposedModels),
   contracts: viewer.contracts,
 });
 const viewerRequest = {
@@ -203,8 +203,8 @@ const operatorLock = makeServiceSessionLock({
   ...operatorAddress,
   sessionName: 'operator',
   claimsSchema: operator.claimsSchema,
-  models: operator.session.exposedModels,
-  modelNames: Object.keys(operator.session.exposedModels),
+  models: operator.exposedModels,
+  modelNames: Object.keys(operator.exposedModels),
   contracts: operator.contracts,
 });
 const operatorRequest = {
@@ -329,8 +329,8 @@ describeSystem?.('Organization access to Mailbox', () => {
       ...webAddress,
       sessionName: 'reader',
       claimsSchema: web.claimsSchema,
-      models: web.session.exposedModels,
-      modelNames: Object.keys(web.session.exposedModels),
+      models: web.exposedModels,
+      modelNames: Object.keys(web.exposedModels),
       contracts: web.contracts,
     }),
   };
@@ -2243,8 +2243,8 @@ describeHolder?.('Account holder access', () => {
     ...definition,
     sessionName: 'reader',
     claimsSchema: actor.claimsSchema,
-    models: actor.session.exposedModels,
-    modelNames: Object.keys(actor.session.exposedModels),
+    models: actor.exposedModels,
+    modelNames: Object.keys(actor.exposedModels),
     contracts: actor.contracts,
   });
 
@@ -3803,8 +3803,8 @@ aggregateTest.each(['framework', 'forged', 'copied'] as const)(
       authentication: original.actors.viewer.authentication,
       selections: original.actors.viewer.selections,
       contracts: {},
+      exposedModels: original.actors.viewer.exposedModels,
       session: {
-        exposedModels: original.actors.viewer.session.exposedModels,
         initialize: ({ executeCommand }) => {
           if (mode === 'forged') {
             return Effect.fail(

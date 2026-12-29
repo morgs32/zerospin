@@ -24,7 +24,8 @@ export const bookerV1 = makeActor({
     authenticate: ({ credentials }) =>
       Effect.succeed({ identity: { reservationId: credentials }, claims: {} }),
   },
-  session: { exposedModels: { reservation: reservationV1 } },
+  exposedModels: { reservation: reservationV1 },
+  session: {},
   selections: {
     reservation: db.findMany(reservationV1, {
       where: { id: { eq: sql.placeholder('reservationId') } },

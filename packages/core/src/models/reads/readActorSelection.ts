@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { pick } from 'es-toolkit';
 
+import { isSubscriptionActor } from '../../actor/isSubscriptionActor.ts';
 import { AggregateReleaseSchema } from '../../aggregate/AggregateReleaseSchema.ts';
 import type { IAnyAggregateRelease } from '../../aggregate/types.ts';
 import type { IAnyServiceRelease } from '../../service/types.ts';
@@ -53,10 +54,13 @@ export const readEnrolledSelection = Effect.fn('readEnrolledSelection')(
   }) {
     const { db, release, selection } = props;
     const actor = release.actors[selection.actorName];
-    if (!actor?.publication || actor.version !== selection.actorVersion) {
+    if (
+      !isSubscriptionActor(actor) ||
+      actor.version !== selection.actorVersion
+    ) {
       return yield* makeZerospinError('selection-binding-mismatch');
     }
-    const { exposedModels } = actor.publication;
+    const { exposedModels } = actor;
     return yield* readSelectedResources({
       db,
       models: release.models,

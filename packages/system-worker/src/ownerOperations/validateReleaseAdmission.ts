@@ -78,7 +78,7 @@ export const validateNativeAggregateAdmission = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-chain-command-invalid');
   }
-  if (release && isSelectionCommand(release.models, command.commandName)) {
+  if (release && isSelectionCommand(command.commandName)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   if (!matchesAgentInvocation(command, contract.agentResource)) {
@@ -145,7 +145,7 @@ export const validateNativeServiceAdmission = Effect.fn(
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   // Selection commands can only originate from a verified subscription.
-  if (release && isSelectionCommand(release.models, command.commandName)) {
+  if (release && isSelectionCommand(command.commandName)) {
     return yield* makeZerospinError('command-admission-grant-invalid');
   }
   const payload = yield* checkAdmission({ command, contract });

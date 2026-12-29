@@ -3,28 +3,29 @@ import { isEqual, mapValues, pick } from 'es-toolkit';
 
 import type { IAggregateSpec } from '../aggregate/AggregateSpecSchema.ts';
 import type { ContractSpecSchema } from '../contracts/ContractSpecSchema.ts';
-import { aggregateSelectionAddress } from '../models/importAggregateSelection.ts';
 import {
+  isSelectionCommand,
   selectionCommandName,
   selectionCommandPayload,
 } from '../models/selectionInput.ts';
+import { aggregateSelectionAddress } from '../models/selectionModels.ts';
 import type { IModelSpec } from '../models/types.ts';
 import type { IServiceSpec } from '../service/ServiceSpecSchema.ts';
 
 import type { IActorSpec } from './ReleaseSpecSchemas.ts';
 
-/** Importing flattens Aggregate-local relationships and adds the original row address. */
-export function matchesPublishedAggregateModel(
+/** A subscription flattens Aggregate-local relationships and adds the original row address. */
+export function matchesSelectedAggregateModel(
   source: IModelSpec,
-  imported: IModelSpec,
+  selected: IModelSpec,
 ) {
   const address = encodeShape(aggregateSelectionAddress(source.abbreviation));
-  return matchesPublishedModel(source, imported, address);
+  return matchesSelectedModel(source, selected, address);
 }
 
-export function matchesPublishedModel(
+export function matchesSelectedModel(
   source: IModelSpec,
-  imported: IModelSpec,
+  selected: IModelSpec,
   address: ReturnType<typeof encodeShape> = {},
 ) {
   const { abbreviation, attributesShape, propertiesShape } = source;
@@ -44,37 +45,37 @@ export function matchesPublishedModel(
     ...address,
   };
   return (
-    source.version === imported.version &&
-    abbreviation === imported.abbreviation &&
+    source.version === selected.version &&
+    abbreviation === selected.abbreviation &&
     !Object.keys(address).some(name => Object.hasOwn(attributesShape, name)) &&
-    isEqual(Object.keys(attributes).sort(), imported.attributes) &&
-    isEqual(imported.attributesShape, attributes) &&
-    isEqual(imported.propertiesShape, { ...framework, ...attributes }) &&
-    imported.indexes.length === 0
+    isEqual(Object.keys(attributes).sort(), selected.attributes) &&
+    isEqual(selected.attributesShape, attributes) &&
+    isEqual(selected.propertiesShape, { ...framework, ...attributes }) &&
+    selected.indexes.length === 0
   );
 }
 
 /** Only the generated System grant can write the models in one namespace. */
-export function checkSelectionImports(
+export function checkSubscriptionGrants(
   release: IServiceSpec | IAggregateSpec,
   actors: readonly IActorSpec[],
   contracts: Readonly<
     Record<string, Readonly<Record<number, typeof ContractSpecSchema.Type>>>
   >,
 ) {
-  const { imports } = release;
-  if (!imports) return true;
   const system = actors.find(actor => actor.name === 'system');
-  for (const name of Object.keys(imports)) {
-    const pin = imports[name];
-    if (!pin || !Object.hasOwn(release.models, name)) {
-      return 'Unknown selection import';
-    }
-    const command = selectionCommandName(pin.namespace);
-    const contract = contracts[command]?.[1];
+  const writers = new Map<string, string>();
+  const grants = new Set<string>();
+  for (const namespace of Object.keys(release.subscriptions ?? {})) {
+    const command = selectionCommandName(namespace);
+    grants.add(command);
+    const version = release.contracts[command];
+    const contract =
+      version === undefined ? undefined : contracts[command]?.[version];
     if (
-      system?.contracts[command] !== 1 ||
-      release.contracts[command] !== 1 ||
+      version === undefined ||
+      version > release.version ||
+      system?.contracts[command] !== version ||
       system.guards.includes(command) ||
       release.extensions?.[command] ||
       actors.some(
@@ -85,38 +86,49 @@ export function checkSelectionImports(
       ) ||
       !contract ||
       !isEqual(contract.payloadShape, encodeShape(selectionCommandPayload)) ||
-      !isEqual(
-        contract.operations
-          .filter(
-            operation =>
-              'model' in operation && operation.model.modelName === name,
-          )
-          .map(operation => operation.operationName)
-          .sort(),
-        ['create', 'delete', 'update'],
-      ) ||
+      !Object.keys(contract.models).length ||
       contract.operations.some(
         operation =>
           !('model' in operation) ||
-          imports[operation.model.modelName]?.namespace !== pin.namespace ||
+          !Object.hasOwn(contract.models, operation.model.modelName) ||
           operation.model.version !== release.models[operation.model.modelName],
       )
     ) {
-      return `Selection import ${name} requires its generated System grant`;
+      return `Subscription ${namespace} requires its generated System grant`;
+    }
+    for (const name of Object.keys(contract.models)) {
+      if (
+        !name.startsWith(`${namespace}_`) ||
+        !isEqual(
+          contract.operations
+            .filter(
+              operation =>
+                'model' in operation && operation.model.modelName === name,
+            )
+            .map(operation => operation.operationName)
+            .sort(),
+          ['create', 'delete', 'update'],
+        )
+      ) {
+        return `Subscription ${namespace} requires its generated System grant`;
+      }
+      writers.set(name, command);
     }
   }
   for (const command of Object.keys(release.contracts)) {
+    if (isSelectionCommand(command) && !grants.has(command)) {
+      return `Missing subscription for ${command}`;
+    }
     const version = release.contracts[command];
     const contract =
       version === undefined ? undefined : contracts[command]?.[version];
     for (const operation of contract?.operations ?? []) {
       if (
         'model' in operation &&
-        Object.hasOwn(imports, operation.model.modelName) &&
-        selectionCommandName(imports[operation.model.modelName]!.namespace) !==
-          command
+        writers.has(operation.model.modelName) &&
+        writers.get(operation.model.modelName) !== command
       ) {
-        return 'Imported selections are read-only';
+        return 'Subscribed models are read-only';
       }
     }
   }
@@ -124,11 +136,10 @@ export function checkSelectionImports(
     if (
       extension.operations.some(
         operation =>
-          'model' in operation &&
-          Object.hasOwn(imports, operation.model.modelName),
+          'model' in operation && writers.has(operation.model.modelName),
       )
     ) {
-      return 'Imported selections are read-only';
+      return 'Subscribed models are read-only';
     }
   }
   return true;

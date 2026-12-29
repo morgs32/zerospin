@@ -23,7 +23,7 @@ it('patches Wishlist without changing the previous descriptor', () => {
 it('adopts Wishlist once, then withdraws the grant without deleting inventory', () => {
   const userWithWishlist = upgradeActor({
     from: userActorV1,
-    session: { exposedModels: { wishlist: wishlistV1 } },
+    exposedModels: { wishlist: wishlistV1 },
     contracts: { addToWishlist: addToWishlistV1 },
     guards: {
       addToWishlist: ({ payload }) =>

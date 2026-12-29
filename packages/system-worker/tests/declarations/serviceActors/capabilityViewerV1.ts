@@ -19,7 +19,8 @@ export const capabilityViewerV1 = makeActor({
   definition: defineServiceActor({ name: 'capabilityViewer' }),
   version: 1,
   db: reservationQueries,
-  session: { exposedModels: { reservation } },
+  exposedModels: { reservation },
+  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ token: Schema.Literal('reader') }),

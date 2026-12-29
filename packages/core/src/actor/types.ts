@@ -32,10 +32,6 @@ import type {
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyModels } from '../models/types.ts';
 
-export type IActorPublication = {
-  readonly exposedModels: IAnyModels;
-};
-
 export type IAddress<K> = K extends 'aggregate' ? { aggregateId: string } : {};
 export type IActorContracts<K> = K extends 'aggregate'
   ? IAggregateContracts
@@ -93,7 +89,6 @@ export type IActorRelease<
   ACCESS,
   R,
   DEPENDENCIES extends IAggregateApiDependencies,
-  PUBLICATION extends IActorPublication | undefined = undefined,
 > = {
   readonly kind: K;
   readonly name: NAME;
@@ -109,9 +104,8 @@ export type IActorRelease<
   readonly __contractRequirements?: IInferContractExecutionRequirements<
     CONTRACTS[keyof CONTRACTS]
   >;
-} & (PUBLICATION extends IActorPublication
-  ? { readonly publication: PUBLICATION }
-  : NAME extends 'system'
+} & (MODELS extends IAnyModels ? { readonly exposedModels: MODELS } : {}) &
+  ([CREDENTIALS] extends [never]
     ? {}
     : {
         readonly authentication: IAuthentication<
@@ -137,7 +131,6 @@ export type IActorRelease<
         readonly __authorizeRequirements?: R;
         readonly session: MODELS extends IAnyModels
           ? {
-              readonly exposedModels: MODELS;
               readonly initialize?: IInitialization<
                 K,
                 DB['models'],
@@ -160,7 +153,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly deprecated: { readonly contracts: IActorContracts<K> };
   readonly guards: Readonly<Record<string, IAnyOwnerGuard | undefined>>;
   readonly __contractRequirements?: unknown;
-  readonly publication?: IActorPublication;
+  readonly exposedModels?: IAnyModels;
   readonly authentication?: IAuthentication<
     IAddress<K>,
     Schema.Codec<unknown, unknown>,
@@ -171,7 +164,6 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
   readonly identityBindings?: IIdentityBindings;
   readonly session?:
     | {
-        readonly exposedModels: IAnyModels;
         readonly initialize?: {
           bivarianceHack(props: unknown): Effect.Effect<void, IAnyError>;
         }['bivarianceHack'];

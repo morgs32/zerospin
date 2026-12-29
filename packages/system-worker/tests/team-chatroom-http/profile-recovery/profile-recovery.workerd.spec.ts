@@ -54,7 +54,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
       subscription: { subscriber, binding },
       binding,
       assignments: () => rows(chain, 'selectionAssignments'),
-      profiles: () => rows(repo, 'profile'),
+      profiles: () => rows(repo, 'members_profile'),
       async command(aggregateIndex: number) {
         const { result } = await chain.getAggregateCommand({ aggregateIndex });
         if (result._tag === 'Failure') {

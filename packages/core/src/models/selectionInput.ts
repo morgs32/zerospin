@@ -2,10 +2,7 @@ import { primitives } from '@zerospin/shapes';
 import * as Schema from 'effect/Schema';
 
 import { ActorDeltaSchema } from './ActorDeltaSchema.ts';
-import { getAggregateSelectionImport } from './importAggregateSelection.ts';
-import { getServiceSelectionImport } from './importServiceSelection.ts';
 import { SelectionBindingSchema } from './selectionBinding.ts';
-import type { IAnyModels } from './types.ts';
 
 // A never-changed selection still needs an explicit initial admission at zero.
 export const SelectionPositionSchema = Schema.Int.check(
@@ -40,11 +37,6 @@ export function selectionCommandName(namespace: string) {
   return `${selectionPrefix}${namespace}`;
 }
 
-export function isSelectionCommand(models: IAnyModels, commandName: string) {
-  if (!commandName.startsWith(selectionPrefix)) return false;
-  return Object.values(models).some(model => {
-    const source =
-      getAggregateSelectionImport(model) ?? getServiceSelectionImport(model);
-    return source && selectionCommandName(source.namespace) === commandName;
-  });
+export function isSelectionCommand(commandName: string) {
+  return commandName.startsWith(selectionPrefix);
 }

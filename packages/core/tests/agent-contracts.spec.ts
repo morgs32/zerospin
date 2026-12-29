@@ -813,7 +813,8 @@ it('rejects an inherited Service guard after removing its grant or a required fa
       authenticate: ({ credentials }) =>
         Effect.succeed({ identity: { userId: credentials }, claims: {} }),
     },
-    session: { exposedModels: {} },
+    exposedModels: {},
+    session: {},
     db: makeQueryDbVersion({ models: {} }),
     selections: {},
     contracts: { reserve },

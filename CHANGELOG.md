@@ -1,6 +1,6 @@
 ## Unreleased
 
-An Actor can publish a whole selection to multiple subscribers. Declare `publication.exposedModels` and import every exposed model under one namespace with `importAggregateSelection` or `importServiceSelection`. The consuming Chain admits the complete initial selection once and orders subsequent changes for replay.
+Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. To subscribe to a read-only Actor, name a namespace in the consuming release’s `subscriptions` and supply the source definition, release version and Actor. Each subscriber receives every exposed model. The consuming Chain admits the complete initial selection once and orders subsequent changes for replay.
 
 Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 23 database.
 

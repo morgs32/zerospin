@@ -72,7 +72,7 @@ src/zerospin/
 In `system.ts`, import the release values and export
 `const system = makeSystem({ ... })`. Team Chatroom registers Team Aggregate
 versions 1 and 2, User Aggregate version 1 and Users Service version 1.
-The [invitation selection](/handbook/aggregates-and-services#publish-an-aggregate-selection-to-a-service)
+The [invitation subscription](/handbook/aggregates-and-services#subscribe-to-an-aggregate-selection)
 connects Team version 2 to Users version 1.
 
 In the root `zerospin.config.ts`, import `system` and pass it to `makeConfig`

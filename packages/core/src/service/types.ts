@@ -2,6 +2,7 @@ import type { IServiceContractExtension } from '../contracts/makeServiceContract
 import type { IServiceContracts } from '../contracts/types.ts';
 import type { IReleaseApi } from '../declaration/releaseApi.ts';
 import type { IOwnerReleaseLayer } from '../execution/ownerReleaseLayer.ts';
+import type { INamespaces } from '../models/selectionModels.ts';
 import type { IAnyModels } from '../models/types.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 import type { IAggregateApiGrant } from '../system/aggregateApiGrants.ts';
@@ -35,7 +36,11 @@ export type IServiceRelease<
   LAYER extends IOwnerReleaseLayer = IOwnerReleaseLayer,
   EXTENSIONS extends Readonly<Record<string, IServiceContractExtension>> =
     Readonly<Record<string, IServiceContractExtension>>,
+  SUBSCRIPTIONS extends INamespaces = INamespaces,
+  SOURCES extends object = object,
 > = {
+  readonly subscriptions: SUBSCRIPTIONS;
+  readonly __subscriptionSources?: SOURCES;
   readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: API;
   readonly extensions: Readonly<EXTENSIONS>;
@@ -49,6 +54,8 @@ export type IServiceRelease<
   readonly external: Readonly<EXTERNAL>;
 } & HISTORY;
 export type IAnyServiceRelease = {
+  readonly subscriptions: INamespaces;
+  readonly __subscriptionSources?: object;
   readonly aggregateApiGrants?: readonly IAggregateApiGrant[];
   readonly api: IReleaseApi;
   readonly extensions: Readonly<Record<string, IServiceContractExtension>>;

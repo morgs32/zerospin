@@ -16,7 +16,8 @@ export const member = makeActor({
   db: viewerV1.db,
   authentication: viewerV1.authentication,
   selections: {},
-  session: { exposedModels: {} },
+  exposedModels: {},
+  session: {},
   contracts: { update },
   aggregateApis: { directory },
   authorize: ({ aggregateId, identity, aggregateApis }) =>

@@ -2,7 +2,7 @@ import * as sdk from '@zerospin/sdk';
 
 import { teamInvitation, teamInvitationV1 } from './teamInvitationV1.ts';
 
-export const publishedInvitationV1 = sdk.makeLimitedModel({
+const exposedInvitationV1 = sdk.makeLimitedModel({
   definition: teamInvitation,
   version: 1,
   attributes: {
@@ -15,3 +15,7 @@ export const publishedInvitationV1 = sdk.makeLimitedModel({
   },
   indexes: [],
 });
+
+export const invitationDirectoryModels = {
+  teamInvitation: exposedInvitationV1,
+};

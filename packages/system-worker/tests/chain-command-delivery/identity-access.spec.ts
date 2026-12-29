@@ -45,7 +45,8 @@ const moderator = makeActor({
   definition: defineAggregateActor({ name: 'moderator' }),
   version: 1,
   db: viewerV1.db,
-  session: { exposedModels: {}, initialize },
+  exposedModels: {},
+  session: { initialize },
   selections: {},
   contracts: {},
   authentication: {

@@ -106,7 +106,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
       subscription: { subscriber, binding },
       binding,
       assignments: () => rows(chain, 'selectionAssignments'),
-      invitations: () => rows(repo, 'teamInvitation'),
+      invitations: () => rows(repo, 'teamInvitations_teamInvitation'),
       async command(serviceIndex: number) {
         const { result } = await chain.getServiceCommand({ serviceIndex });
         if (result._tag === 'Failure') {

@@ -19,7 +19,8 @@ export const holderV1 = makeActor({
   definition: defineAggregateActor({ name: 'holder' }),
   version: 1,
   db: accountQueries,
-  session: { exposedModels: { agentReservation: agentReservationV1 } },
+  exposedModels: { agentReservation: agentReservationV1 },
+  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),

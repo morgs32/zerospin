@@ -17,7 +17,8 @@ export const webV1 = makeActor({
   definition: defineAggregateActor({ name: 'web' }),
   version: 1,
   db: queries,
-  session: { exposedModels: { mailbox: mailboxModelV1 } },
+  exposedModels: { mailbox: mailboxModelV1 },
+  session: {},
   authentication: {
     identity: makeIdentity({ userId: primitives.text() }),
     credentialsSchema: Schema.Struct({ userId: Schema.String }),
