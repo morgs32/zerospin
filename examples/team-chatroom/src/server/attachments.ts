@@ -81,8 +81,8 @@ export async function uploadPersonalAsset(
         });
         const user = api.getAggregateApi(userV1, userId);
         const outcome = yield* user.actors.system().registerAsset({ assetId });
-        if (outcome.result._tag === 'Failure') {
-          return yield* Effect.fail(outcome.result.failure);
+        if (outcome._tag === 'Failure') {
+          return yield* Effect.fail(outcome.failure);
         }
       }).pipe(Effect.provide(env.storage)),
     );

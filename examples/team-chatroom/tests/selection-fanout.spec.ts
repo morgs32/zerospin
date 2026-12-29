@@ -256,7 +256,7 @@ describe('Whole Actor selection delivery', () => {
             outcome: null,
           },
         });
-        expect(result?.outcome.result._tag).toBe('Success');
+        expect(result?.outcome._tag).toBe('Success');
         yield* Deferred.succeed(loseReply, undefined);
         expect(Exit.findErrorOption(yield* Fiber.await(first))).toMatchObject({
           value: 'lost initial reply',

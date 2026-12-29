@@ -83,10 +83,12 @@ transfer data between locks. Choose this only when the application's task
 requires a reset; it discards that partition's standalone data and retained
 history.
 
-A standalone definition must include both models of every `modelRef`. A fixed
-partition with an incompatible version or missing foreign key fails to open.
-Preserve its rows and originals. Neither `discardUnrestorable` nor `reset()`
-upgrades its schema.
+A standalone definition must include both models of every `modelRef`.
+The fixed schema requires version 24 for `standaloneCommandOutcomes`.
+Opening version 23 reports `node-storage-reset-required` without changing
+the stored rows or originals. There is no migration. A missing foreign key
+also blocks opening. Neither `discardUnrestorable` nor `reset()` upgrades
+the schema.
 
 For disposable local documents, constructor inputs may set
 `discardUnrestorable: true` (default false). Attachment may reset once per

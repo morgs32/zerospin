@@ -218,8 +218,8 @@ changing `system.ts`. The agent may then make the approved changes.
    Check the proposed remaining registered graph and retained-history behavior
    before recommending removal.
 
-`dispositionChainHash` commits the previous hash, command position, command ID
-and `outcome.result._tag` for each admitted command. Equality does not prove
+`dispositionChainHash` commits `[previousHash, index, commandId, disposition]`
+with `outcome._tag` as the disposition for each admitted command. Equality does not prove
 equal result values, failure details, operations or resource state. Establish the
 required validation criterion explicitly; hash agreement and progress alone do
 not certify replay correctness.

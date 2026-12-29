@@ -37,19 +37,18 @@ const organization = {
 };
 const changes = { upserted: [], deleted: [] };
 const success: ICommandOutcome = {
-  result: { _tag: 'Success', success: null },
+  _tag: 'Success',
+  success: null,
   finalizedAt: new Date(0),
 };
 const failure = {
-  result: {
-    _tag: 'Failure',
-    failure: {
-      _tag: 'ZerospinError',
-      code: 'import-failed',
-      message: 'Import failed',
-      status: null,
-      extra: null,
-    },
+  _tag: 'Failure',
+  failure: {
+    _tag: 'ZerospinError',
+    code: 'import-failed',
+    message: 'Import failed',
+    status: null,
+    extra: null,
   },
   finalizedAt: new Date(0),
 } satisfies ICommandOutcome;
@@ -60,7 +59,7 @@ const later = { sourceIndex: 42, destinationIndex: 8, id: 'cmd_later' };
 function reply(value: unknown, error?: string) {
   return {
     result: error
-      ? { _tag: 'Failure', failure: { ...failure.result.failure, code: error } }
+      ? { _tag: 'Failure', failure: { ...failure.failure, code: error } }
       : { _tag: 'Success', success: value },
     telemetry: { logs: [], spans: [], links: [] },
   };

@@ -37,12 +37,12 @@ export const userActorV1 = makeActor({
           payload: { id: userId },
         });
         if (
-          outcome.result._tag === 'Failure' &&
-          outcome.result.failure.code !== 'user-already-exists'
+          outcome._tag === 'Failure' &&
+          outcome.failure.code !== 'user-already-exists'
         ) {
           return yield* makeZerospinError({
             code: 'username-user-creation-failed',
-            message: outcome.result.failure.message,
+            message: outcome.failure.message,
           });
         }
       }),

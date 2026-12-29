@@ -92,7 +92,7 @@ pending work or continuation history in application models.
    with the Actor’s `exposedModels`. Enable the Session with `session: {}`
    or supply `session.initialize` for fresh-open
    provisioning through an exact `actors.system.contracts` grant and check
-   the returned `outcome.result`.
+   `outcome._tag` for a failure before completing open.
    Assemble owners with `makeAggregate` or `makeService`, then register them in
    `makeSystem`. Preserve the deployed `systemId`. Keep authentication, Actor
    guards, providers and continuation implementations on the backend.

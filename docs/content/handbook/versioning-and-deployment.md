@@ -214,6 +214,11 @@ changes or compatibility is unknown. The pre-release policy requires empty
 affected storage unless a supported upgrade path is explicitly approved.
 Identify the affected stores before deciding how to proceed. [Deployment storage preflight](/guides/develop-and-deploy#inspect-storage-before-a-framework-rollout)
 
+Standalone Aggregate storage uses a fixed schema. Version 24 stores the flat
+command outcome in `standaloneCommandOutcomes`. Opening version 23 fails
+with `node-storage-reset-required` and leaves the original data intact.
+There is no migration between these versions. [Standalone storage](/reference/browser#worker-entry-and-storage)
+
 Connected browser AggregateNode and ServiceNode storage has two upgrade paths.
 A change to a selected resource table or the code that materializes its rows
 rebuilds that view from a retained checkpoint and history or an authenticated

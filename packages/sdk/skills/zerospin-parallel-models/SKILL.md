@@ -34,7 +34,9 @@ published history.
 For example, a session bound to User release 2 can execute its granted
 `starTask` command. If release 1 lacks the contract, it records an unsupported
 replay outcome and applies no star.
-Release 2 retains its own outcome and operations.
+Release 2 retains its own outcome and operations. Both releases use the
+original `outcome.finalizedAt`. Only the addressed release supplies the
+original `outcome` for the submission.
 
 **Owner Chains stay in place across authored releases on compatible storage.**
 The AggregateChain identity is the System, Aggregate name, and Aggregate ID.

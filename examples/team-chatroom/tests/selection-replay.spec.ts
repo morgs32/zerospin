@@ -236,7 +236,8 @@ describe('Invitation selection during replay', () => {
               observedAt: 1,
             }),
             outcome: {
-              result: { _tag: 'Success', success: 'accepted' },
+              _tag: 'Success',
+              success: 'accepted',
               finalizedAt: new Date(1),
             },
           },
@@ -272,7 +273,7 @@ describe('Invitation selection during replay', () => {
 
         const first = yield* materializeCommandTx(db, accept);
         assert.isDefined(first);
-        expect(first.outcome.result._tag).toBe('Success');
+        expect(first.outcome).toEqual(accept.row.outcome);
         const original = db.select().from(pendingChanges).all();
         expect(original).toHaveLength(1);
         expect(
@@ -297,7 +298,8 @@ describe('Invitation selection during replay', () => {
             contractVersion: 2,
             payload: JSON.stringify({ userId: 'bob' }),
             outcome: {
-              result: { _tag: 'Success', success: null },
+              _tag: 'Success',
+              success: null,
               finalizedAt: new Date(2),
             },
           },

@@ -133,7 +133,7 @@ describe('Organization profile history', () => {
             row,
           });
           assert.isDefined(executed);
-          expect(executed.outcome.result._tag).toBe('Success');
+          expect(executed.outcome._tag).toBe('Success');
           const evaluated = yield* materializeCommandTx(replay, {
             key: { ...key, aggregateVersion: 2 },
             aggregateRelease: rebuiltOrganizationV2,
@@ -142,7 +142,7 @@ describe('Organization profile history', () => {
             row: executed,
             retainedCommand: null,
           });
-          expect(evaluated?.outcome.result._tag).toBe('Success');
+          expect(evaluated?.outcome._tag).toBe('Success');
           for (const db of [original, replay]) {
             expect(
               db

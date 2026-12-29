@@ -235,7 +235,8 @@ the complete batch and result without applying writes. Optimistic staging and
 canonical execution use the same ordinary program. Actor commands retain selected
 rows and exposed columns, and reads do not see earlier recorded model operations.
 The owning canonical transaction prepares complete outgoing intents and encodes the
-result before committing its model changes and `outcome`. Failure retains no
+result as `outcome.success` before committing its model changes and `outcome`.
+Failure retains no
 successful output or dispatchable work. See [contracts and operations](/handbook/contracts-and-operations)
 and [external work](/handbook/external-work).
 
@@ -280,9 +281,9 @@ Outside a program, `definition.make(props)` returns a lazy Effect producing the 
 
 The source Chain logs an explicit terminal admission refusal with the source operation position, destination address and refusal code, then consumes its pending row. Transport errors, lost replies and admission capacity leave delivery pending. For executed commands, the source Chain retains the destination’s finalized outcome on `commandOperationOutbox` until it admits the continuation and deletes that row atomically. The branch payload Effect receives the frozen outgoing payload and the decoded success or recorded destination failure. Authors choose the business facts to preserve in the continuation payload.
 
-Declared ordinary command failures finalize in `outcome.result`. AggregateChain
-or ServiceChain retains that outcome. Execution defects leave the admitted
-command pending for recovery.
+AggregateChain or ServiceChain retains a declared command failure as
+`outcome.failure` with `outcome._tag === 'Failure'`. Execution defects leave
+the admitted command pending for recovery.
 
 `useAggregateCommandOutcome({ session, submission })` from `@zerospin/react` observes an exact `{ sessionId, sessionIndex }` returned by staging. It reports `pending` until materialization, then `succeeded` or `failed` with the Aggregate index and, on failure, the public failure. Missing, replaced, or differently bound session rows report `unknown`; neither optimistic staging nor an absent row proves success. This observation is scoped to the live replica, not a durable outcome lookup across a recreated session.
 
@@ -349,8 +350,9 @@ command and evaluation could still finish. The SDK never resubmits automatically
 `AggregateChain` or `ServiceChain` assigns a fresh command `id` on each
 admission. Use a stable business ID to handle repetition safely.
 
-A finalized command yields `ICommandOutcome` with `{ result, finalizedAt }`.
-Inspect `outcome.result._tag` for a business refusal. The call waits for
+A finalized command yields `ICommandOutcome`. Inspect `outcome._tag` and read
+`outcome.success` or `outcome.failure`. Both branches carry the original
+`outcome.finalizedAt` as a `Date`. The call waits for
 external continuations and their external descendants, then returns the
 original outcome. An attachment can fail after a successful message send.
 Ordinary outgoing commands proceed independently. A disconnect ends the wait
@@ -420,7 +422,18 @@ scheduled behavior in scoped disposable SQLite. Follow
 | `prettyUnknownFailure`                          | Unknown failure/cause                                             | Bounded diagnostic text for logging                                                    |
 | `getBackendTrace`                               | Unknown error                                                     | Backend `{ traceId, spanId }` reference if present, otherwise `null`                   |
 
-Direct `IResult` envelopes use `_tag: 'Success'` with `success` or `_tag: 'Failure'` with `failure`. A retained canonical `ICommandOutcome` is `{ result: Success | Failure, finalizedAt }`; select the branch with `outcome.result._tag`. `finalizedAt` sits outside both result branches. `ZerospinSuccess` is an authored domain value that can appear inside a result. Local staging returns the command with `stagingOutcome: { result, completedAt }`; session notifications can report later admission/execution refusals. See [failures and recovery](/handbook/failures-and-recovery).
+`IResult<S, F>` uses `_tag: 'Success'` with `success` or `_tag: 'Failure'` with
+`failure`. `ICommandOutcome<S, F>` adds `readonly finalizedAt: Date` to each
+branch. The defaults are JSON for `S` and the public failure type for `F`.
+The wire format encodes the timestamp as a string. A command with no result
+codec succeeds with `success: null`. To decode a retained success, pass
+`outcome.success` as `result` to `resolveContractResult` with the exact
+`commandName` and `contractVersion`.
+
+`ZerospinSuccess` is an authored domain value that can appear inside a result.
+Local staging returns the command with `stagingOutcome: { result, completedAt }`.
+Session notifications can report later admission or execution refusals.
+See [failures and recovery](/handbook/failures-and-recovery).
 
 ## Exported types
 
@@ -435,7 +448,7 @@ These type-only exports support application boundaries without hand-writing shap
 | `ICommand`, `IAggregateCommand`, `IServiceCommand`                                       | Commands carrying contract and owner provenance; command identity is `id`              |
 | `ISystemApi`                                                                             | Trusted release bindings for direct Actor commands and named reads                     |
 | `ISeedProgram`                                                                           | Named CLI `seeds` function: `(api: ISystemApi) => Effect.Effect<void, unknown, never>` |
-| `ICommandOutcome`                                                                        | Retained canonical result and its `finalizedAt` time                                   |
+| `ICommandOutcome<S, F>`                                                                  | `IResult<S, F>` with the original `finalizedAt` on both branches                       |
 | `IBrowserCommand`                                                                        | Browser-selected command shape                                                         |
 | `IAnyAggregateActorRelease`, `IAggregateActorAuthorization`, `IAggregateQuerySelections` | Aggregate capability declaration/authorization/query types                             |
 | `IAnyServiceActorRelease`, `IServiceActorAuthorization`, `IServiceQuerySelections`       | Corresponding shared-service capability types                                          |

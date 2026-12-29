@@ -17,8 +17,8 @@ export const seeds: sdk.ISeedProgram = api =>
       cartItemId,
       product: { id: 'prd_release', name: 'Coffee Mug', price: 1400 },
     });
-    if (outcome.result._tag === 'Failure') {
-      return yield* Effect.fail(outcome.result.failure);
+    if (outcome._tag === 'Failure') {
+      return yield* Effect.fail(outcome.failure);
     }
     const item = yield* user.queries.cartItemQuantity({ cartItemId });
     if (item._tag === 'Failure') return yield* Effect.fail(item.failure);

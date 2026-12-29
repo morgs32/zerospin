@@ -25,15 +25,15 @@ export const seeds: ISeedProgram = api =>
     ] as const) {
       const team = api.getAggregateApi(teamV2, aggregateId);
       const outcome = yield* team.actors.system().addTeamMember({ userId });
-      if (outcome.result._tag === 'Failure') {
-        return yield* Effect.fail(outcome.result.failure);
+      if (outcome._tag === 'Failure') {
+        return yield* Effect.fail(outcome.failure);
       }
       const admin = yield* team.actors.system().setTeamAdmin({
         userId,
         admin: true,
       });
-      if (admin.result._tag === 'Failure') {
-        return yield* Effect.fail(admin.result.failure);
+      if (admin._tag === 'Failure') {
+        return yield* Effect.fail(admin.failure);
       }
     }
     const user = api.getAggregateApi(userV1, red);
@@ -52,8 +52,8 @@ export const seeds: ISeedProgram = api =>
       const registration = yield* user.actors
         .system()
         .registerAsset({ assetId });
-      if (registration.result._tag === 'Failure') {
-        return yield* Effect.fail(registration.result.failure);
+      if (registration._tag === 'Failure') {
+        return yield* Effect.fail(registration.failure);
       }
       attachments.push({ assetId });
     }
@@ -65,8 +65,8 @@ export const seeds: ISeedProgram = api =>
       body: 'Here are the notes and image for our team.',
       attachments,
     });
-    if (sent.result._tag === 'Failure') {
-      return yield* Effect.fail(sent.result.failure);
+    if (sent._tag === 'Failure') {
+      return yield* Effect.fail(sent.failure);
     }
     const result = yield* team.queries.welcomeAttachments({ messageId });
     if (result._tag === 'Failure') {

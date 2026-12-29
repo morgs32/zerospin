@@ -132,7 +132,11 @@ describe('Shopping cart', () => {
             contractName: 'addToCart',
             payload,
           });
-          expect(added.result._tag).toBe('Success');
+          expect(added).toEqual({
+            _tag: 'Success',
+            success: null,
+            finalizedAt: expect.any(Date),
+          });
           expect(yield* carts).toMatchObject([
             { id: 'crt_one', items: [{ ...line, quantity }] },
           ]);
@@ -142,7 +146,7 @@ describe('Shopping cart', () => {
           contractName: 'updateCartItemQuantity',
           payload: { cartItemId: 'cit_one', quantity: 4 },
         });
-        expect(updated.result._tag).toBe('Success');
+        expect(updated._tag).toBe('Success');
         expect(yield* carts).toMatchObject([
           { id: 'crt_one', items: [{ ...line, quantity: 4 }] },
         ]);

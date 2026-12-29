@@ -165,8 +165,8 @@ The destination Chain resolves its own System Actor version. It records
 `kind: 'actor'`, `actorName: 'system'`, `origin: 'recorded'` and the source
 operation position, even when a continuation emitted the command. Source
 Actor claims stay with the source. The source transaction freezes the
-destination, release, contract and encoded
-payload with its model changes, result and outcome. The receiving Chain assigns
+destination, release, contract and encoded payload with its model changes
+and `outcome`. The receiving Chain assigns
 the destination command ID on first admission. Source refusal
 retains no pending commands.
 

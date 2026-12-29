@@ -259,9 +259,13 @@ so a retained projection has no entries for the rows already in view.
 
 Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
 Each owner Chain needs durable pending deliveries for private command history.
-Earlier split Actor Chains lack the combined history tables. Standalone Aggregate storage separately
-requires fixed schema version 23 for `standaloneCommandOutcomes`. Use empty
-affected Standalone storage only after approval. Connected Node storage follows
+Earlier split Actor Chains lack the combined history tables.
+
+Standalone Aggregate storage requires fixed schema version 24. The
+`standaloneCommandOutcomes` table stores the flat outcome as JSON. Opening
+version 23 reports `node-storage-reset-required` and preserves the stored
+commands. There is no migration. Use empty affected Standalone storage and
+obtain separate approval for any reset. Connected Node storage follows
 the [browser upgrade policy](/reference/browser#connected-browser-storage-upgrades).
 
 Both `AggregateVersionRepo` and `ServiceVersionRepo` store selection tips,

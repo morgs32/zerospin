@@ -216,7 +216,7 @@ a command after a successful check. The release saves the access facts
 even in that case. Its transaction commits any resource changes, the
 checkpoint with `dispositionChainHash` and the complete evaluation pending
 publication together. The VersionChain retains the evaluated command.
-A retry after commit returns the saved `outcome` and `finalizedAt` without
+A retry after commit returns the saved `outcome`, including `outcome.finalizedAt`, without
 checking current access again. Replay uses the recorded decision and
 never repeats the original external dispatch.
 
@@ -281,7 +281,7 @@ Both families reuse an inherited capture as long as its original database models
 
 ## Provision through an owner command during authorization
 
-Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact `actors.system.contracts` grant. Check `outcome.result` before completing open.
+Use `authorize` for read-only checks against the declared database, verified identity and claims. Aggregate policies also receive the bound address. Put provisioning in `session.initialize`. On a fresh Aggregate or Service open, the initializer can issue a command through `executeCommand({ commandName, contractVersion, payload })` using an exact `actors.system.contracts` grant. Check `outcome._tag` and handle `outcome.failure` before completing open.
 
 Two concurrent opens can request the same welcome message. Give it a stable ID and check the existing content in the command transaction. An identical retry can succeed without emitting operations. Reject conflicting content and fail that open. A failed open cannot undo a command that already committed.
 

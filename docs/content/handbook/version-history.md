@@ -15,7 +15,11 @@ An [admitted command](/handbook/command-lifecycle) keeps its original release an
 | `AggregateVersionChain` or `ServiceVersionChain`     | Published head, Archive directory, inherited boundary and subscriber positions     | Each subscriber acknowledges its own progress            |
 | `AggregateVersionArchive` or `ServiceVersionArchive` | Complete evaluated commands for a physical range                                   | An exact retry can verify a previously written position  |
 
-The materialization head pairs the last applied position with `dispositionChainHash`. Each new hash incorporates the previous hash, position, command ID and outcome. It identifies a release’s sequence of results. Comparing complete evaluated commands on publication also catches disagreements in operations.
+The materialization head pairs the last applied position with `dispositionChainHash`.
+The hash input is `[previousHash, index, commandId, disposition]`, where
+`disposition` is `outcome._tag`. This identifies a release’s sequence of
+successes and failures. On publication, comparing complete evaluated commands
+also catches disagreements in payloads, finalization times and operations.
 
 ## Start a release
 

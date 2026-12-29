@@ -117,8 +117,9 @@ A matching final position can resolve an original even when no selected rows
 changed. A null `failure` alone proves neither resolution nor execution success.
 The selected command carries `failure: PublicFailure | null`. Private refusal
 disclosure requires the originating Actor identity, Node and Session binding.
-AggregateVersionChain or ServiceVersionChain retains each
-release's evaluated command and its `outcome: { result: Success | Failure, finalizedAt }`.
+AggregateVersionChain or ServiceVersionChain retains each release's evaluated
+command with `outcome._tag`, `outcome.success` or `outcome.failure`, and
+`outcome.finalizedAt`.
 AggregateChain or ServiceChain independently records the original execution's
 `outcome`. The Session preserves the original `stagingOutcome.result`. See [selected history](/handbook/selected-views#from-selected-history-to-a-session).
 
@@ -398,12 +399,14 @@ storage access failures, foreign identity, invalid input seeds, or a failed
 attempt's replacement. A page reload opens the same partition with a new owner.
 Explicit standalone `reset()` replaces rows on a compatible partition.
 
-On open, the standalone owner checks the fixed SQLite version and physical
-schema, including [model references](/handbook/models-and-ids#choose-a-local-reference-or-a-typed-id).
+On open, `StandaloneAggregateNode.initialize` calls
+`AggregateNodeStorage.initializeFixed` to check SQLite version 24 and the
+physical schema, including [model references](/handbook/models-and-ids#choose-a-local-reference-or-a-typed-id).
 A version conflict reports `node-storage-reset-required`. A missing foreign
 key reports `node-storage-upgrade-schema-mismatch`. Both leave the stored rows
-and original commands intact, even with `discardUnrestorable: true`. Incompatible
-partitions require empty storage or a separately approved upgrade.
+and original commands intact, even with `discardUnrestorable: true`. There is
+no migration from version 23. Use empty affected storage with separate approval
+for any reset.
 
 After an automatic replacement succeeds and its new snapshot validates, affected
 live connections receive the nonterminal `standalone-state-reset` notice through

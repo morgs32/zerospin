@@ -166,8 +166,8 @@ async function uploadAvatar(
     }),
   );
   if (reservation instanceof Response) return reservation;
-  if (reservation.result._tag === 'Failure') {
-    return new Response(reservation.result.failure.message, { status: 409 });
+  if (reservation._tag === 'Failure') {
+    return new Response(reservation.failure.message, { status: 409 });
   }
   const written = await env.AVATARS.put(objectKey, bytes, {
     onlyIf: new Headers({ 'If-None-Match': '*' }),
@@ -189,15 +189,15 @@ async function uploadAvatar(
   }
   const ready = await callApi(assets.markAssetReady({ assetId: id }));
   if (ready instanceof Response) return ready;
-  if (ready.result._tag === 'Failure') {
-    return new Response(ready.result.failure.message, { status: 503 });
+  if (ready._tag === 'Failure') {
+    return new Response(ready.failure.message, { status: 503 });
   }
   const selected = await callApi(
     user.actors.system().setAvatar({ assetId: id }),
   );
   if (selected instanceof Response) return selected;
-  if (selected.result._tag === 'Failure') {
-    return new Response(selected.result.failure.message, { status: 503 });
+  if (selected._tag === 'Failure') {
+    return new Response(selected.failure.message, { status: 503 });
   }
   return new Response(null, { status: 204 });
 }
