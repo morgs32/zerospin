@@ -34,7 +34,9 @@ export const executeDirectCommand = Effect.fn(
   },
 ) {
   const command = yield* props.admission;
-  const evaluate = Effect.fn(function* (position: ICommandPosition) {
+  const evaluate = Effect.fn('ServiceChain.evaluateDirectCommand')(function* (
+    position: ICommandPosition,
+  ) {
     const { id, serviceIndex, serviceVersion } = position;
     const evaluated = yield* executeCommand({
       db: props.db,
@@ -51,7 +53,7 @@ export const executeDirectCommand = Effect.fn(
     }
     return evaluated;
   });
-  const settle = Effect.fn(function* (
+  const settle = Effect.fn('ServiceChain.settleDirectCommand')(function* (
     position: IExternalOperationPosition,
     parent: ICommandPosition,
   ) {

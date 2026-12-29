@@ -704,7 +704,11 @@ export class ServiceChain
           }),
         );
         yield* Effect.promise(this.activate);
-        return yield* readServiceCommand(this.db, this.key, serviceIndex).pipe(
+        return yield* readServiceCommand({
+          db: this.db,
+          key: this.key,
+          serviceIndex,
+        }).pipe(
           Effect.provideService(ServiceVersionChains, {
             getRepo: getServiceVersionChain,
           }),

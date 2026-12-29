@@ -1349,7 +1349,9 @@ it('waits through published descendants and returns the parent outcome when the 
     await control.holdParentEvaluation(false);
   }
   const outcome = await foreground;
-  expect(await control.getCompletedEvaluations()).toEqual([1, 2, 3]);
+  // The published children are read directly from history.
+  expect(await control.getCompletedEvaluations()).not.toContain(2);
+  expect(await control.getCompletedEvaluations()).not.toContain(3);
 
   // 2. A refused grandchild cannot replace the original outcome.
   const parent = await readCommand(1);
@@ -1358,7 +1360,23 @@ it('waits through published descendants and returns the parent outcome when the 
   expect(fetch).toHaveBeenCalledTimes(1);
   const observation = await readCommand(2);
   const child = await readCommand(3);
-  if (!observation || !child) expect.fail('Missing external continuation');
+  if (!parent || !observation || !child)
+    expect.fail('Missing external continuation');
+  expect(observation).toMatchObject({
+    externalOrigin: { parentCommandId: parent.id, operationIndex: 1 },
+  });
+  expect(
+    await control.getInspectionCount({
+      parentCommandId: parent.id,
+      operationIndex: 1,
+    }),
+  ).toBeGreaterThan(0);
+  expect(
+    await control.getInspectionCount({
+      parentCommandId: observation.id,
+      operationIndex: 0,
+    }),
+  ).toBeGreaterThan(0);
   expect(child).toMatchObject({
     kind: 'continuation',
     origin: 'external',

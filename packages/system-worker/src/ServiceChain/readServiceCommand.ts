@@ -15,11 +15,12 @@ import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 /** Read an admitted command from published history or the local suffix. */
 export const readServiceCommandEvidence = Effect.fn(
   'ServiceChain.readServiceCommandEvidence',
-)(function* (
-  db: IDb<typeof serviceChainDbConfig>,
-  key: { systemId: string; serviceName: string },
-  serviceIndex: number,
-) {
+)(function* (props: {
+  db: IDb<typeof serviceChainDbConfig>;
+  key: { systemId: string; serviceName: string };
+  serviceIndex: number;
+}) {
+  const { db, key, serviceIndex } = props;
   const { commands, admissionPosition, finalizedPosition } =
     serviceChainDbConfig.schema;
   const admittedThrough =
@@ -39,12 +40,12 @@ export const readServiceCommandEvidence = Effect.fn(
     if (evaluated === null) {
       return yield* makeZerospinError('service-finalized-history-missing');
     }
-    return yield* decodePublishedInput(
+    return yield* decodePublishedInput({
       key,
-      serviceIndex,
+      serviceIndex: serviceIndex,
       publisherVersion,
-      evaluated,
-    );
+      reply: evaluated,
+    });
   }
   const row = db
     .select()
@@ -61,12 +62,13 @@ export const readServiceCommandEvidence = Effect.fn(
 
 /** Consumers of admitted history receive the original outcome without release operations. */
 export const readServiceCommand = Effect.fn('ServiceChain.readServiceCommand')(
-  function* (
-    db: IDb<typeof serviceChainDbConfig>,
-    key: { systemId: string; serviceName: string },
-    serviceIndex: number,
-  ) {
-    const evidence = yield* readServiceCommandEvidence(db, key, serviceIndex);
-    return evidence ? yield* readOriginalInput(key, evidence) : null;
+  function* (props: Parameters<typeof readServiceCommandEvidence>[0]) {
+    const { db, key, serviceIndex } = props;
+    const evidence = yield* readServiceCommandEvidence({
+      db,
+      key,
+      serviceIndex,
+    });
+    return evidence ? yield* readOriginalInput({ key, evidence }) : null;
   },
 );

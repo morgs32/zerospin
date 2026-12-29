@@ -60,6 +60,7 @@ import {
   genesisDispositionChainHash,
 } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { prepareAggregateReplaySource } from '../../src/aggregateReplayAdapter/prepareAggregateReplaySource.ts';
+import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import {
   decodeAggregateEvaluatedCommandRow,
   type IEvaluatedAggregateCommand,
@@ -1267,6 +1268,60 @@ const reserveInput = {
 const firstSlot = JSON.stringify({ reservationId: 'rsv_a', expiresAt: 7 });
 const sameSlot = JSON.stringify({ reservationId: 'rsv_b', expiresAt: 7 });
 
+testAccountV2.each([
+  ['command ID', { id: 'cmd_other' }],
+  ['position', { aggregateIndex: 2 }],
+  ['name', { aggregateName: 'another' }],
+  ['aggregate ID', { aggregateId: 'acc_other' }],
+  ['release', { aggregateVersion: 1 }],
+  ['payload', { payload: sameSlot }],
+  [
+    'finalization time',
+    {
+      outcome: {
+        _tag: 'Success' as const,
+        success: null,
+        finalizedAt: new Date(0),
+      },
+    },
+  ],
+] as const)(
+  'rejects a conflicting original Aggregate %s after compaction',
+  async (_, change) => {
+    const { source, repo } = await openAggregateReservations();
+    using session = await observeBooker(booker.nodeId);
+    const admission = await source.admitFromAggregateNode({
+      commands: [{ ...reserveInput, payload: firstSlot }],
+    });
+    expect(admission.result._tag).toBe('Success');
+    const position = { aggregateIndex: 1 };
+    const original = await Effect.runPromise(
+      readRpcEnvelope(await source.executeCommand(position)),
+    );
+    await expect
+      .poll(() => readRows(source, 'commandProgress'))
+      .toMatchObject([{ compactedThroughIndex: 1 }]);
+    const get = AggregateVersionChain.prototype.getEvaluatedCommand;
+    const read = vi
+      .spyOn(AggregateVersionChain.prototype, 'getEvaluatedCommand')
+      .mockImplementation(async function (this: AggregateVersionChain, props) {
+        if (this.key.aggregateVersion !== 2) return get.call(this, props);
+        return Effect.runPromise(
+          makeWorkerRpcEnvelope(Effect.succeed({ ...original, ...change })),
+        );
+      });
+    expect((await source.executeCommand(position)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-command-identity-mismatch' },
+    });
+    read.mockRestore();
+    expect((await repo.readEvaluatedCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: original,
+    });
+  },
+);
+
 /*
  * 1. Race two Sessions for one unique slot.
  * 2. Check atomic rollback at the losing position.
@@ -1377,23 +1432,13 @@ testAccountV2(
       AggregateVersionRepo.prototype,
       'readEvaluatedCommand',
     );
-    for (const change of [
-      { aggregateId: 'acc_other' },
-      { aggregateVersion: 1 },
-      { outcome: { ...loser.outcome, finalizedAt: new Date(0) } },
-    ]) {
-      read.mockResolvedValueOnce(
-        await Effect.runPromise(
-          makeWorkerRpcEnvelope(Effect.succeed({ ...loser, ...change })),
-        ),
-      );
-      expect(
-        (await source.executeCommand({ aggregateIndex: 2 })).result,
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'aggregate-command-identity-mismatch' },
-      });
-    }
+    expect((await source.executeCommand({ aggregateIndex: 2 })).result).toEqual(
+      {
+        _tag: 'Success',
+        success: loser,
+      },
+    );
+    expect(read).not.toHaveBeenCalled();
     read.mockRestore();
     expect(await readRows(source, 'externalOperationOutbox')).toMatchObject([
       { parentCommandId: winner.id },

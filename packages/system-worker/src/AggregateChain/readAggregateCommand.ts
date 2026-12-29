@@ -42,12 +42,12 @@ export const readAggregateCommandEvidence = Effect.fn(
     if (evaluated === null) {
       return yield* makeZerospinError('aggregate-history-missing');
     }
-    return yield* decodePublishedInput(
+    return yield* decodePublishedInput({
       key,
-      aggregateIndex,
+      aggregateIndex: aggregateIndex,
       publisherVersion,
-      evaluated,
-    );
+      reply: evaluated,
+    });
   }
   const row = db
     .select()
@@ -68,6 +68,11 @@ export const readAggregateCommandEvidence = Effect.fn(
 export const readAggregateCommand = Effect.fn(
   'AggregateChain.readAggregateCommand',
 )(function* (props: Parameters<typeof readAggregateCommandEvidence>[0]) {
-  const evidence = yield* readAggregateCommandEvidence(props);
-  return evidence ? yield* readOriginalInput(props.key, evidence) : null;
+  const { db, key, aggregateIndex } = props;
+  const evidence = yield* readAggregateCommandEvidence({
+    db,
+    key,
+    aggregateIndex,
+  });
+  return evidence ? yield* readOriginalInput({ key, evidence }) : null;
 });

@@ -17,10 +17,14 @@ export const executeCommand = Effect.fn('ServiceChain.executeCommand')(
       return yield* makeZerospinError('service-execution-index-invalid');
     }
     yield* executeCommandsThrough(props);
-    const evidence = yield* readServiceCommandEvidence(db, key, serviceIndex);
+    const evidence = yield* readServiceCommandEvidence({
+      db,
+      key,
+      serviceIndex,
+    });
     if (!evidence || evidence.command.outcome === null) {
       return yield* makeZerospinError('service-finalized-history-missing');
     }
-    return yield* readOriginalEvaluation(key, evidence);
+    return yield* readOriginalEvaluation({ key, evidence });
   },
 );

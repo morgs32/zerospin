@@ -28,6 +28,7 @@ import {
 } from '../../src/serviceDispositionChainHash/serviceDispositionChainHash.ts';
 import { prepareServiceReplaySource } from '../../src/serviceReplayAdapter/prepareServiceReplaySource.ts';
 import { decodeServiceEvaluatedCommandRow } from '../../src/ServiceVersionChain/evaluatedServiceCommand.ts';
+import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import { getServiceVersionRepo } from '../../src/ServiceVersionRepo/getServiceVersionRepo.ts';
 import { serviceVersionRepoNameUtils } from '../../src/ServiceVersionRepo/serviceVersionRepoName.ts';
 import type { IServiceVersionRepo } from '../../src/ServiceVersionRepo/types.ts';
@@ -428,6 +429,60 @@ const sameSlot = JSON.stringify({
   expiresAt: 7,
 });
 
+historical.each([
+  ['command ID', { id: 'cmd_other' }],
+  ['position', { serviceIndex: 2 }],
+  ['name', { serviceName: 'another' }],
+
+  ['release', { serviceVersion: 1 }],
+  ['payload', { payload: sameSlot }],
+  [
+    'finalization time',
+    {
+      outcome: {
+        _tag: 'Success' as const,
+        success: null,
+        finalizedAt: new Date(0),
+      },
+    },
+  ],
+] as const)(
+  'rejects a conflicting original Service %s after compaction',
+  async (_, change) => {
+    const { source, repo } = await openServiceReservations();
+    using session = await observeOperator(actor.nodeId);
+    const admission = await source.admitFromServiceNode({
+      commands: [{ ...performReservationWorkInput, payload: firstSlot }],
+    });
+    expect(admission.result._tag).toBe('Success');
+    const position = { serviceIndex: 1 };
+    const original = await runtime.runPromise(
+      readRpcEnvelope(await source.executeCommand(position)),
+    );
+    await expect
+      .poll(() => rows(source, 'finalizedPosition'))
+      .toMatchObject([{ compactedThroughIndex: 1 }]);
+    const get = ServiceVersionChain.prototype.getEvaluatedCommand;
+    const read = vi
+      .spyOn(ServiceVersionChain.prototype, 'getEvaluatedCommand')
+      .mockImplementation(async function (this: ServiceVersionChain, props) {
+        if (this.key.serviceVersion !== 2) return get.call(this, props);
+        return Effect.runPromise(
+          makeWorkerRpcEnvelope(Effect.succeed({ ...original, ...change })),
+        );
+      });
+    expect((await source.executeCommand(position)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-command-identity-mismatch' },
+    });
+    read.mockRestore();
+    expect((await repo.readEvaluatedCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: original,
+    });
+  },
+);
+
 /*
  * 1. Race two Sessions for one unique slot.
  * 2. Check atomic rollback at the losing position.
@@ -552,39 +607,11 @@ historical(
       success: { rows: [{ id: loser.id, outcome: loser.outcome }] },
     });
     const read = vi.spyOn(ServiceVersionRepo.prototype, 'readEvaluatedCommand');
-    for (const change of [
-      { id: winner.id },
-      { serviceIndex: 1 },
-      { payload: winner.payload },
-      { serviceName: 'another' },
-      { serviceVersion: 1 },
-      { outcome: { ...loser.outcome, finalizedAt: new Date(0) } },
-    ]) {
-      read.mockResolvedValueOnce(
-        await Effect.runPromise(
-          makeWorkerRpcEnvelope(Effect.succeed({ ...loser, ...change })),
-        ),
-      );
-      expect(
-        (await source.executeCommand({ serviceIndex: 2 })).result,
-      ).toMatchObject({
-        _tag: 'Failure',
-        failure: { code: 'service-command-identity-mismatch' },
-      });
-    }
-    read.mockResolvedValueOnce(
-      await Effect.runPromise(
-        makeWorkerRpcEnvelope(
-          Effect.fail(makeZerospinError('service-committed-result-missing')),
-        ),
-      ),
-    );
-    expect(
-      (await source.executeCommand({ serviceIndex: 2 })).result,
-    ).toMatchObject({
-      _tag: 'Failure',
-      failure: { code: 'service-committed-result-missing' },
+    expect((await source.executeCommand({ serviceIndex: 2 })).result).toEqual({
+      _tag: 'Success',
+      success: loser,
     });
+    expect(read).not.toHaveBeenCalled();
     read.mockRestore();
     const history = Effect.runSync(
       getServiceActorChain({

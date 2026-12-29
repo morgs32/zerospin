@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
@@ -15,6 +16,7 @@ import type { IServiceCommandOccurrence } from './types.js';
 type ICommandEvidence = {
   command: IServiceCommandOccurrence;
   publisherVersion?: number;
+  published?: IEvaluatedServiceCommand;
 };
 
 function admittedInput(
@@ -44,19 +46,36 @@ const decodeEvaluation = (reply: unknown) =>
  */
 export const readOriginalEvaluation = Effect.fn(
   'ServiceChain.readOriginalEvaluation',
-)(function* (
-  key: { systemId: string; serviceName: string },
-  evidence: ICommandEvidence,
-) {
-  const { command, publisherVersion } = evidence;
+)(function* (props: {
+  key: { systemId: string; serviceName: string };
+  evidence: ICommandEvidence;
+}) {
+  const { key, evidence } = props;
+  const { command, publisherVersion, published } = evidence;
   const { serviceIndex, serviceVersion } = command;
-  const repo = yield* getServiceVersionRepo({
-    key: { ...key, serviceVersion },
+  // A published original remains readable even if activating this release
+  // would fail while evaluating a later position.
+  if (published && publisherVersion === serviceVersion) {
+    return published;
+  }
+  const releaseKey = { ...key, serviceVersion };
+  const history = yield* (yield* ServiceVersionChains).getRepo({
+    key: releaseKey,
   });
-  const reply = yield* Effect.promise(() =>
-    repo.readEvaluatedCommand({ serviceIndex, command }),
+  const retained = yield* Effect.promise(() =>
+    history.getEvaluatedCommand({ serviceIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  const original = yield* decodeEvaluation(reply);
+  let original: IEvaluatedServiceCommand;
+  if (retained !== null) {
+    original = yield* decodeEvaluation(retained);
+  } else {
+    // The original may still be in the release's pending publication outbox.
+    const repo = yield* getServiceVersionRepo({ key: releaseKey });
+    const reply = yield* Effect.promise(() =>
+      repo.readEvaluatedCommand({ serviceIndex, command }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    original = yield* decodeEvaluation(reply);
+  }
   const { outcome: recordedOutcome, ...input } = command;
   const { outcome: originalOutcome, ...originalInput } =
     admittedInput(original);
@@ -74,12 +93,13 @@ export const readOriginalEvaluation = Effect.fn(
 /** A published replay locates the admitted release, but its local result can differ. */
 export const decodePublishedInput = Effect.fn(
   'ServiceChain.decodePublishedInput',
-)(function* (
-  key: { systemId: string; serviceName: string },
-  serviceIndex: number,
-  publisherVersion: number,
-  reply: unknown,
-) {
+)(function* (props: {
+  key: { systemId: string; serviceName: string };
+  serviceIndex: number;
+  publisherVersion: number;
+  reply: unknown;
+}) {
+  const { key, serviceIndex, publisherVersion, reply } = props;
   const published = yield* decodeEvaluation(reply);
   if (
     published.serviceIndex !== serviceIndex ||
@@ -87,15 +107,16 @@ export const decodePublishedInput = Effect.fn(
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
   }
-  return { command: admittedInput(published), publisherVersion };
+  return { command: admittedInput(published), publisherVersion, published };
 });
 
 /** Replay and admission recovery need only the original input and outcome. */
 export const readOriginalInput = Effect.fn('ServiceChain.readOriginalInput')(
-  function* (
-    key: { systemId: string; serviceName: string },
-    evidence: ICommandEvidence,
-  ) {
+  function* (props: {
+    key: { systemId: string; serviceName: string };
+    evidence: ICommandEvidence;
+  }) {
+    const { key, evidence } = props;
     const { command, publisherVersion } = evidence;
     if (
       publisherVersion === undefined ||
@@ -103,6 +124,6 @@ export const readOriginalInput = Effect.fn('ServiceChain.readOriginalInput')(
     ) {
       return command;
     }
-    return admittedInput(yield* readOriginalEvaluation(key, evidence));
+    return admittedInput(yield* readOriginalEvaluation({ key, evidence }));
   },
 );

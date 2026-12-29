@@ -82,7 +82,11 @@ export const admitRecordedServiceCommand = Effect.fn(
     destinationIndex,
   };
   if (id !== null) return { ...acknowledgement, id };
-  const retained = yield* readServiceCommand(db, key, destinationIndex);
+  const retained = yield* readServiceCommand({
+    db,
+    key,
+    serviceIndex: destinationIndex,
+  });
   if (!retained) {
     return yield* makeZerospinError('service-admitted-history-missing');
   }

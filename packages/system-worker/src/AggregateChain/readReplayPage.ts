@@ -57,13 +57,13 @@ export const readReplayPage = Effect.fn('AggregateChain.readReplayPage')(
         if (index > throughIndex || rows.length >= 64) {
           return yield* makeZerospinError('aggregate-history-missing');
         }
-        const evidence = yield* decodePublishedInput(
+        const evidence = yield* decodePublishedInput({
           key,
-          index,
+          aggregateIndex: index,
           publisherVersion,
-          evaluated,
-        );
-        const row = yield* readOriginalInput(key, evidence);
+          reply: evaluated,
+        });
+        const row = yield* readOriginalInput({ key, evidence });
         const rowBytes = new TextEncoder().encode(
           JSON.stringify(row),
         ).byteLength;

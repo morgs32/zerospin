@@ -19,6 +19,10 @@ import { ServiceChain } from '../ServiceChain/ServiceChain.js';
 import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import type { ICommandDelivery } from './makeCommandDeliveryQueue.js';
+import {
+  aggregateCommandProducer,
+  serviceCommandProducer,
+} from './recordedCommandProducer.js';
 
 type IProducerAcknowledgement = {
   id: `cmd_${string}`;
@@ -113,8 +117,9 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     delivery: ICommandDelivery;
     progress: IProducerAcknowledgement;
     evaluated: IEvaluatedAggregateCommand | IEvaluatedServiceCommand;
+    source: string;
   }) {
-    const { delivery, progress, evaluated } = props;
+    const { delivery, progress, evaluated, source } = props;
     const { destinationIndex } = progress;
     // 3 — An inconsistent response cannot release the destination queue.
     const recorded = delivery.command;
@@ -137,6 +142,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
       evaluated.payload !== recorded.command.payload ||
       evaluated.kind !== 'actor' ||
       evaluated.origin !== 'recorded' ||
+      evaluated.source !== source ||
       evaluated.sourceIndex !== delivery.sourceIndex ||
       evaluated.operationIndex !== delivery.operationIndex
     ) {
@@ -192,6 +198,7 @@ export const admitRecordedCommandFromAggregateChain: (
         repo.executeCommand({ aggregateIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
       return yield* observeDestinationOutcome({
+        source: aggregateCommandProducer.address(source),
         delivery,
         progress: admission.progress,
         evaluated,
@@ -221,6 +228,7 @@ export const admitRecordedCommandFromAggregateChain: (
       repo.executeCommand({ serviceIndex }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     return yield* observeDestinationOutcome({
+      source: aggregateCommandProducer.address(source),
       delivery,
       progress: admission.progress,
       evaluated,
@@ -265,6 +273,7 @@ export const admitRecordedCommandFromServiceChain: (
         repo.executeCommand({ aggregateIndex }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
       return yield* observeDestinationOutcome({
+        source: serviceCommandProducer.address(source),
         delivery,
         progress: admission.progress,
         evaluated,
@@ -294,6 +303,7 @@ export const admitRecordedCommandFromServiceChain: (
       repo.executeCommand({ serviceIndex }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
     return yield* observeDestinationOutcome({
+      source: serviceCommandProducer.address(source),
       delivery,
       progress: admission.progress,
       evaluated,

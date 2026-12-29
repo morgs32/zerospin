@@ -25,6 +25,6 @@ export const executeCommand = Effect.fn('AggregateChain.executeCommand')(
     if (!evidence || evidence.command.outcome === null) {
       return yield* makeZerospinError('aggregate-history-missing');
     }
-    return yield* readOriginalEvaluation(key, evidence);
+    return yield* readOriginalEvaluation({ key, evidence });
   },
 );

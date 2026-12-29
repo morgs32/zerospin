@@ -519,7 +519,18 @@ it.each([
   async ({ expiresAt, expected, commandName, fields, mapperFailureCode }) => {
     const source = serviceChain('dispatcher');
     const destination = serviceChain('reservations');
-    await env.BUCKET.put('chain-delivery/destination-outcome', 'blocked');
+    const execute = ServiceChain.prototype.executeCommand;
+    let held = true;
+    const observed: number[] = [];
+    vi.spyOn(ServiceChain.prototype, 'executeCommand').mockImplementation(
+      async function (this: ServiceChain, position) {
+        if (this.key.serviceName === 'reservations') {
+          if (held) throw new Error('Destination reply unavailable');
+          observed.push(position.serviceIndex);
+        }
+        return execute.call(this, position);
+      },
+    );
     const publish = vi.spyOn(
       ServiceActorChain.prototype,
       'appendOriginalCommand',
@@ -557,7 +568,7 @@ it.each([
         sql`CREATE TRIGGER fixture_command_continuation BEFORE DELETE ON commandOperationOutbox BEGIN SELECT RAISE(ABORT, 'fixture-command-continuation'); END`,
       );
     });
-    await env.BUCKET.put('chain-delivery/destination-outcome', 'observe');
+    held = false;
     await runDurableObjectAlarm(source);
     expect((await destination.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
@@ -708,13 +719,7 @@ it.each([
       success: { id: expect.stringMatching(/^cmd_reservations_/u) },
     });
     await runInDurableObject(source, instance => instance.onAlarm());
-    expect(
-      (
-        await env.BUCKET.list({
-          prefix: 'chain-delivery/destination-observation/',
-        })
-      ).objects,
-    ).toHaveLength(1);
+    expect(observed).toEqual([1]);
     if (mapperFailureCode !== undefined) {
       expect(await readOffsetPayloadBuilds()).toEqual([expiresAt]);
     }

@@ -729,11 +729,11 @@ it('restores the branch predecessor through enrollment and evaluates the next co
         },
       }),
     );
-    expect(settled).toMatchObject({ outcome: { result: originalResult } });
+    expect(settled).toMatchObject({ outcome: originalResult });
     expect((await child.catchupCommands(3)).result._tag).toBe('Success');
     const replay = await child.readEvaluatedCommand({ serviceIndex: 3 });
     expect(replay.result).toMatchObject({
-      success: { outcome: { result: childResult } },
+      success: { outcome: childResult },
     });
     const fresh = await source.executeDirectCommand({
       command: {

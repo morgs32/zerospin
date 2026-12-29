@@ -655,7 +655,7 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
       ).result;
       expect(originalEvaluation).toMatchObject({
         _tag: 'Success',
-        success: { ...command, id, outcome: { result: original } },
+        success: { ...command, id, outcome: original },
       });
       expect(
         (await source.getAggregateCommand({ aggregateIndex })).result,

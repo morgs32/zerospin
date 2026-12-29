@@ -1277,11 +1277,6 @@ async function makeFixturePlacement(
                     pauseServiceOriginals: true,
                   }
                 : {}),
-              ...(project === 'chain-command-delivery' &&
-              'serviceName' in owner.release &&
-              owner.release.serviceName === 'reservations'
-                ? { gateDestinationOutcome: true }
-                : {}),
               ...(project === 'service-replay'
                 ? { observeServiceReplayFrom: owner.sourcePath }
                 : {}),
@@ -2110,13 +2105,11 @@ async function bundleTestWorker(
     evaluateConfig?: boolean;
     pauseServiceOriginals?: boolean;
     observeServiceReplayFrom?: string;
-    gateDestinationOutcome?: boolean;
   },
 ): Promise<string> {
   const wrapOwner =
     options?.withOwnerFaults ||
     options?.agentOwner ||
-    options?.gateDestinationOutcome ||
     options?.observeServiceReplayFrom !== undefined;
   const { outputFiles } = await build({
     ...(wrapOwner
@@ -2202,26 +2195,6 @@ async function bundleTestWorker(
                       throw new Error('Lost retirement reply');
                     }
                     return reply;
-                  }
-                }
-              `
-                  : ''
-              }
-              ${
-                options?.gateDestinationOutcome
-                  ? `
-                import { ServiceVersionRepo as ReleaseRepo } from 'pinned-owner';
-                export class ServiceVersionRepo extends ReleaseRepo {
-                  async readEvaluatedCommand(input) {
-                    const marker = await env.BUCKET.get('chain-delivery/destination-outcome');
-                    const mode = await marker?.text();
-                    if (mode === 'blocked') {
-                      throw new Error('Await destination execution after the parent leaves the source Chain');
-                    }
-                    if (mode === 'observe') {
-                      await env.BUCKET.put('chain-delivery/destination-observation/' + crypto.randomUUID(), '');
-                    }
-                    return super.readEvaluatedCommand(input);
                   }
                 }
               `

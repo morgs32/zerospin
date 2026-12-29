@@ -54,13 +54,13 @@ export const readReplayCommandsPage = Effect.fn(
       if (index > throughIndex || rows.length >= 64) {
         return yield* makeZerospinError('service-finalized-history-missing');
       }
-      const evidence = yield* decodePublishedInput(
+      const evidence = yield* decodePublishedInput({
         key,
-        index,
+        serviceIndex: index,
         publisherVersion,
-        evaluated,
-      );
-      const row = yield* readOriginalInput(key, evidence);
+        reply: evaluated,
+      });
+      const row = yield* readOriginalInput({ key, evidence });
       const rowBytes = new TextEncoder().encode(JSON.stringify(row)).byteLength;
       if (rows.length > 0 && bytes + rowBytes > 1_048_576) break;
       rows.push({ row, index });

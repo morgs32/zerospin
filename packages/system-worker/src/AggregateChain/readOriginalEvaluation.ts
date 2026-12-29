@@ -9,12 +9,14 @@ import {
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
+import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
 
 import type { IAdmittedAggregateCommand } from './types.js';
 
 type ICommandEvidence = {
   command: IAdmittedAggregateCommand;
   publisherVersion?: number;
+  published?: IEvaluatedAggregateCommand;
 };
 
 function admittedInput(
@@ -44,19 +46,36 @@ const decodeEvaluation = (reply: unknown) =>
  */
 export const readOriginalEvaluation = Effect.fn(
   'AggregateChain.readOriginalEvaluation',
-)(function* (
-  key: { systemId: string; aggregateName: string; aggregateId: string },
-  evidence: ICommandEvidence,
-) {
-  const { command, publisherVersion } = evidence;
+)(function* (props: {
+  key: { systemId: string; aggregateName: string; aggregateId: string };
+  evidence: ICommandEvidence;
+}) {
+  const { key, evidence } = props;
+  const { command, publisherVersion, published } = evidence;
   const { aggregateIndex, aggregateVersion } = command;
-  const repo = yield* getAggregateVersionRepo({
-    key: { ...key, aggregateVersion },
+  // A published original remains readable even if activating this release
+  // would fail while evaluating a later position.
+  if (published && publisherVersion === aggregateVersion) {
+    return published;
+  }
+  const releaseKey = { ...key, aggregateVersion };
+  const history = yield* (yield* AggregateVersionChains).getRepo({
+    key: releaseKey,
   });
-  const reply = yield* Effect.promise(() =>
-    repo.readEvaluatedCommand({ aggregateIndex, command }),
+  const retained = yield* Effect.promise(() =>
+    history.getEvaluatedCommand({ aggregateIndex }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  const original = yield* decodeEvaluation(reply);
+  let original: IEvaluatedAggregateCommand;
+  if (retained !== null) {
+    original = yield* decodeEvaluation(retained);
+  } else {
+    // The original may still be in the release's pending publication outbox.
+    const repo = yield* getAggregateVersionRepo({ key: releaseKey });
+    const reply = yield* Effect.promise(() =>
+      repo.readEvaluatedCommand({ aggregateIndex, command }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    original = yield* decodeEvaluation(reply);
+  }
   const { outcome: recordedOutcome, ...input } = command;
   const { outcome: originalOutcome, ...originalInput } =
     admittedInput(original);
@@ -75,12 +94,13 @@ export const readOriginalEvaluation = Effect.fn(
 /** A published replay locates the admitted release, but its local result can differ. */
 export const decodePublishedInput = Effect.fn(
   'AggregateChain.decodePublishedInput',
-)(function* (
-  key: { systemId: string; aggregateName: string; aggregateId: string },
-  aggregateIndex: number,
-  publisherVersion: number,
-  reply: unknown,
-) {
+)(function* (props: {
+  key: { systemId: string; aggregateName: string; aggregateId: string };
+  aggregateIndex: number;
+  publisherVersion: number;
+  reply: unknown;
+}) {
+  const { key, aggregateIndex, publisherVersion, reply } = props;
   const published = yield* decodeEvaluation(reply);
   if (
     published.aggregateIndex !== aggregateIndex ||
@@ -89,15 +109,16 @@ export const decodePublishedInput = Effect.fn(
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
   }
-  return { command: admittedInput(published), publisherVersion };
+  return { command: admittedInput(published), publisherVersion, published };
 });
 
 /** Replay and admission recovery need only the original input and outcome. */
 export const readOriginalInput = Effect.fn('AggregateChain.readOriginalInput')(
-  function* (
-    key: { systemId: string; aggregateName: string; aggregateId: string },
-    evidence: ICommandEvidence,
-  ) {
+  function* (props: {
+    key: { systemId: string; aggregateName: string; aggregateId: string };
+    evidence: ICommandEvidence;
+  }) {
+    const { key, evidence } = props;
     const { command, publisherVersion } = evidence;
     if (
       publisherVersion === undefined ||
@@ -105,6 +126,6 @@ export const readOriginalInput = Effect.fn('AggregateChain.readOriginalInput')(
     ) {
       return command;
     }
-    return admittedInput(yield* readOriginalEvaluation(key, evidence));
+    return admittedInput(yield* readOriginalEvaluation({ key, evidence }));
   },
 );

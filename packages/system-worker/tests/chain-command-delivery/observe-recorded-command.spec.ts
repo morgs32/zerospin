@@ -14,7 +14,9 @@ vi.mock('../../src/ServiceChain/ServiceChain.js', () => ({
   },
 }));
 vi.mock('../../src/AggregateChain/AggregateChain.js', () => ({
-  AggregateChain: {},
+  AggregateChain: {
+    getRepo: () => Effect.succeed({ admitFromServiceChain, executeCommand }),
+  },
 }));
 
 const assignment = {
@@ -78,6 +80,28 @@ describe('Recorded Service command acknowledgements', () => {
 
   it.effect.each([
     {
+      changed: { serviceName: 'other' },
+      code: 'command-delivery-result-conflict',
+    },
+    {
+      changed: { commandName: 'cancel' },
+      code: 'command-delivery-result-conflict',
+    },
+    {
+      changed: { contractVersion: 2 },
+      code: 'command-delivery-result-conflict',
+    },
+    { changed: { kind: 'external' }, code: 'command-delivery-result-conflict' },
+    {
+      changed: { origin: 'session' },
+      code: 'command-delivery-result-conflict',
+    },
+    {
+      changed: { source: '["shop","other"]' },
+      code: 'command-delivery-result-conflict',
+    },
+    { changed: { sourceIndex: 8 }, code: 'command-delivery-result-conflict' },
+    {
       changed: { id: 'cmd_another' },
       code: 'command-delivery-result-conflict',
     },
@@ -96,7 +120,7 @@ describe('Recorded Service command acknowledgements', () => {
     },
     { changed: { outcome: null }, code: 'command-delivery-outcome-invalid' },
   ])(
-    'refuses an inconsistent destination result with $code',
+    'leaves a conflicting Service result unsettled for $changed',
     ({ changed, code }) =>
       Effect.gen(function* () {
         executeCommand.mockResolvedValueOnce(
@@ -106,10 +130,12 @@ describe('Recorded Service command acknowledgements', () => {
             ...delivery.delivery.command.command,
             kind: 'actor',
             origin: 'recorded',
+            source: '["shop","checkout"]',
             sourceIndex: delivery.delivery.sourceIndex,
             operationIndex: delivery.delivery.operationIndex,
             outcome: {
-              result: { _tag: 'Success', success: null },
+              _tag: 'Success',
+              success: null,
               finalizedAt: new Date(0),
             },
             ...changed,
@@ -123,5 +149,55 @@ describe('Recorded Service command acknowledgements', () => {
           serviceIndex: 9,
         });
       }),
+  );
+
+  it.effect.each([
+    { aggregateId: 'acc_wrong' },
+    { aggregateName: 'other' },
+    { aggregateVersion: 2 },
+    { aggregateIndex: 10 },
+    { id: 'cmd_another' },
+    { source: '["shop","other"]' },
+    { serviceIndex: 9, aggregateIndex: undefined },
+  ])('leaves a conflicting Aggregate result unsettled for %o', changed =>
+    Effect.gen(function* () {
+      const recorded = {
+        type: 'aggregate',
+        command: {
+          aggregateId: 'acc_one',
+          aggregateName: 'account',
+          aggregateVersion: 1,
+          commandName: 'reserve',
+          contractVersion: 1,
+          payload: '{}',
+        },
+      } as const;
+      executeCommand.mockResolvedValueOnce(
+        success({
+          id: assignment.id,
+          aggregateIndex: assignment.destinationIndex,
+          ...recorded.command,
+          kind: 'actor',
+          origin: 'recorded',
+          source: '["shop","checkout"]',
+          sourceIndex: delivery.delivery.sourceIndex,
+          operationIndex: delivery.delivery.operationIndex,
+          outcome: { _tag: 'Success', success: null, finalizedAt: new Date(0) },
+          ...changed,
+        }),
+      );
+      const rejected = yield* Effect.exit(
+        admitRecordedCommandFromServiceChain({
+          ...delivery,
+          delivery: { ...delivery.delivery, command: recorded },
+        }),
+      );
+      expect(Exit.findError(rejected)).toMatchObject({
+        success: { code: 'command-delivery-result-conflict' },
+      });
+      expect(executeCommand).toHaveBeenCalledExactlyOnceWith({
+        aggregateIndex: 9,
+      });
+    }),
   );
 });
