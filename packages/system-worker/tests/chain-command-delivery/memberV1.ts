@@ -3,6 +3,7 @@ import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { viewerV1 } from '../declarations/aggregateActors/viewerV1.ts';
 import { directory } from '../declarations/aggregates/directoryV1.ts';
@@ -20,13 +21,14 @@ export const member = makeActor({
   session: {},
   contracts: { update },
   aggregateApis: { directory },
+  accessSchema: Schema.Struct({ role: Schema.NonEmptyString }),
   authorize: ({ aggregateId, identity, aggregateApis }) =>
     Effect.gen(function* () {
       const role = yield* aggregateApis
         .directory(aggregateId)
         .role({ userId: identity.userId });
       if (role === 'removed') return yield* new ActorAccessDenied();
-      return { role };
+      return { role, ignored: identity.userId };
     }),
   guards: {
     update: props =>

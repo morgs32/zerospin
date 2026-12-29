@@ -64,13 +64,14 @@ Omit `session` and `exposedModels` for direct-only grants. For a Session declare
 
 Both families use [`authorize`](/handbook/actors-and-authorization#check-ongoing-actor-access)
 with read-only `db`, verified `identity` and `claims`, and `aggregateApis`.
-Aggregate policies also receive `aggregateId`. Succeed with `void` or private
-access facts in a JSON object. An Actor guard reads each fact as an Effect,
+Aggregate policies also receive `aggregateId`. Succeed with `void` or declare
+`accessSchema: Schema.Struct({ role: Schema.String })` on the Actor and return
+matching private facts. An Actor guard reads each declared field as an Effect,
 for example `yield* access.role`. Shared contracts and extensions receive
 neither `kind` nor `claims`. Extensions retain `commandId`. Yield `new ActorAccessDenied()` from `@zerospin/sdk/server` for a definitive
 denial. Other failures withhold the operation for retry. Declare named Aggregate
 releases in `aggregateApis` beside the policy to infer their read methods, inputs
-and results. `upgradeActor` inherits the policy and its pins together. When
+and results. `upgradeActor` inherits the access schema, policy and pins together. When
 replacing the policy, declare the pins it needs.
 
 `upgradeActor` keeps omitted `authorize`, `session.initialize` and guard

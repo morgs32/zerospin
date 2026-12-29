@@ -72,6 +72,7 @@ const moderator = makeActor({
       }),
   },
 
+  accessSchema: Schema.Struct({ limit: Schema.Finite }),
   authorize: Effect.fn('moderator.authorize')(function* (props) {
     const { identity, claims } = props;
     yield* completeAuthorizationRead();
@@ -80,6 +81,7 @@ const moderator = makeActor({
     if (identity.organization !== 'red' || claims.role !== 'active') {
       return yield* new ActorAccessDenied();
     }
+    return { limit: 1 };
   }),
 });
 const account = makeAggregate({

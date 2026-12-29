@@ -30,13 +30,17 @@ export const reader = makeActor({
       }),
   },
   aggregateApis: { directory },
+  accessSchema: Schema.Struct({
+    role: Schema.NonEmptyString,
+    permissions: Schema.mutable(Schema.Array(Schema.NonEmptyString)),
+  }),
   authorize: ({ identity, claims, aggregateApis }) =>
     Effect.gen(function* () {
       const role = yield* aggregateApis
         .directory(claims.organization)
         .role({ userId: identity.userId });
       if (role === 'removed') return yield* new ActorAccessDenied();
-      return { role, permissions: [role] };
+      return { role, permissions: [role], ignored: claims.organization };
     }),
   selections: { reservation: queries.findMany(reservation) },
   exposedModels: { reservation },

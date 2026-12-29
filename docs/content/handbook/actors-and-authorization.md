@@ -116,9 +116,10 @@ Aggregate Actor receives `aggregateId`. Keep membership private by leaving it
 out of the Actor’s `exposedModels`.
 
 For a Mailbox with one membership row per user, add this policy to `makeActor`.
-Import `ActorAccessDenied` from `@zerospin/sdk/server` and `Effect` from `effect`.
+Import `ActorAccessDenied` from `@zerospin/sdk/server`. Import `Effect` and `Schema` from `effect`.
 
 ```ts
+accessSchema: Schema.Struct({ role: Schema.String }),
 authorize: props => Effect.gen(function* () {
   const { db, identity } = props;
   const member = yield* db.findFirst(mailboxMemberV1, {
@@ -129,7 +130,13 @@ authorize: props => Effect.gen(function* () {
 }),
 ```
 
-Succeed with `void` or return private access facts as a JSON object. Yield
+Omit `accessSchema` for a policy that succeeds with `void`. To return private
+access facts, declare their JSON fields in `accessSchema`. Use nonempty
+structs and refinements with a JSON Schema representation. Zerospin validates
+the result, including refinements, and discards extra fields before guards
+run or execution records the facts. Invalid output withholds the operation
+for retry. The schema is part of the Actor version even without pinned reads.
+Use `upgradeActor` for a schema change. Yield
 `new ActorAccessDenied()` only when the verified user has no access.
 Let other failures propagate so an outage withholds the operation and
 leaves pending work available for retry.
@@ -243,7 +250,7 @@ Selections alone do not authorize commands. The admission path verifies that the
 Declare `guards` on the Actor in both families. Each guard receives
 `payload`, `failures` and the Actor’s canonical read-only `db`. Aggregate
 guards also receive `aggregateId`. Authenticated guards receive verified
-`identity` and `claims`. Each fact returned by `authorize` is available as
+`identity` and `claims`. Each field declared in `accessSchema` is available as
 an Effect. For example, a Mailbox guard can use the role from the membership
 check above.
 

@@ -100,8 +100,13 @@ import {
   systemRepoDbConfig,
 } from '../../src/SystemRepo/systemRepoDbConfig.ts';
 import { aggregateExpiryV2 } from '../agent-node-aggregate/aggregateExpiryV2.ts';
+import { memberAccountV1 } from '../chain-command-delivery/memberAccountV1.ts';
+import { memberAccountV2 } from '../chain-command-delivery/memberAccountV2.ts';
+import { directory } from '../declarations/aggregates/directoryV1.ts';
 import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { agentReservationsV1 } from '../declarations/services/agentReservationsV1.ts';
+import { reservations as readerReservationsV1 } from '../service-materialization/reservationsV1.ts';
+import { reservationsV2 as readerReservationsV2 } from '../service-materialization/reservationsV2.ts';
 import { testIn } from '../workerdProject.ts';
 
 import { readRepoStorage } from './readRepoStorage.ts';
@@ -2026,6 +2031,15 @@ aggregateTest(
     expect(
       (await catalog.registerSystemSpec({ spec: catalogSpec })).result._tag,
     ).toBe('Success');
+    const drift = { ...structuredClone(catalogSpec) };
+    Object.assign(drift.aggregates.account!.actorVersions.viewer![1]!, {
+      accessJsonSchema: changedAccess,
+    });
+    drift.hash = hashSystemSpec(drift);
+    expect((await catalog.preflightDeployment(drift)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-version-mismatch' },
+    });
     expect((await repo.authorizeAggregateSession(valid)).result).toMatchObject({
       _tag: 'Success',
       success: { aggregateSessionLock },
@@ -2122,6 +2136,15 @@ serviceTest(
     expect(
       (await catalog.registerSystemSpec({ spec: catalogSpec })).result._tag,
     ).toBe('Success');
+    const drift = { ...structuredClone(catalogSpec) };
+    Object.assign(drift.services.reservations!.actorVersions.operator![1]!, {
+      accessJsonSchema: changedAccess,
+    });
+    drift.hash = hashSystemSpec(drift);
+    expect((await catalog.preflightDeployment(drift)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-version-mismatch' },
+    });
     expect((await repo.checkSessionAccess(subject)).result._tag).toBe(
       'Success',
     );
@@ -3167,6 +3190,145 @@ it.each([
     });
   },
 );
+
+const accessOwners = {
+  aggregates: {
+    account: { releases: { 1: memberAccountV1 } },
+    directory: { releases: { 1: directory } },
+  },
+  services: { reservations: { releases: { 1: readerReservationsV1 } } },
+};
+const accessCatalog = makeSystemSpec({
+  system: makeSystem({ name: system.name, ...accessOwners }),
+});
+const upgradedAccessCatalog = makeSystemSpec({
+  system: makeSystem({
+    name: system.name,
+    aggregates: {
+      ...accessOwners.aggregates,
+      account: { releases: { 1: memberAccountV1, 2: memberAccountV2 } },
+    },
+    services: {
+      reservations: {
+        releases: { 1: readerReservationsV1, 2: readerReservationsV2 },
+      },
+    },
+  }),
+});
+const changedAccess = Schema.toJsonSchemaDocument(
+  Schema.Struct({ role: Schema.String, canRead: Schema.Boolean }),
+);
+
+it.each(
+  [
+    {
+      owner: ['aggregate', 'account', 'actor', 'member'],
+      actor: (spec: typeof accessCatalog, version: number) =>
+        spec.aggregates.account!.actorVersions.member![version]!,
+      release: { aggregateName: 'account', aggregateVersion: 1 },
+    },
+    {
+      owner: ['service', 'reservations', 'actor', 'reader'],
+      actor: (spec: typeof accessCatalog, version: number) =>
+        spec.services.reservations!.actorVersions.reader![version]!,
+      release: { serviceName: 'reservations', serviceVersion: 1 },
+    },
+  ].flatMap(row => [false, true].map(pinned => ({ ...row, pinned }))),
+)(
+  'rejects same-version $owner access schema drift with pinned APIs = $pinned',
+  async ({ owner, actor, release, pinned }) => {
+    const incumbent = structuredClone(accessCatalog);
+    const current = actor(incumbent, 1);
+    expect(current.accessJsonSchema).toBeDefined();
+    expect(current.authorize?.aggregateApis.directory).toBeDefined();
+    if (!pinned) Reflect.deleteProperty(current, 'authorize');
+    const spec = { ...incumbent, hash: hashSystemSpec(incumbent) };
+    const candidate = structuredClone(spec);
+    Object.assign(actor(candidate, 1), { accessJsonSchema: changedAccess });
+    candidate.hash = hashSystemSpec(candidate);
+
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    const repo = await openCatalog(spec);
+    clock.mockRestore();
+    const before = await runInDurableObject(repo, (_, { storage }) =>
+      readPreflightState(storage),
+    );
+    const { result } = await repo.preflightDeployment(candidate);
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code: 'system-spec-version-mismatch',
+        message: expect.stringContaining(JSON.stringify([...owner, '1'])),
+      },
+    });
+    await runInDurableObject(repo, async (_, state) => {
+      const bootstrap = new SystemRepo(state, {
+        ...env,
+        ZEROSPIN_DEPLOYMENT_BOOTSTRAP: true,
+      });
+      const startup = vi.spyOn(bootstrap, 'onRepoStartup');
+      expect(
+        (await bootstrap.registerSystemSpec({ spec: candidate })).result,
+      ).toEqual(result);
+      expect(startup).not.toHaveBeenCalled();
+      expect(readPreflightState(state.storage)).toEqual(before);
+    });
+    expect((await repo.getExecutableOwnerSpec(release)).result).toEqual({
+      _tag: 'Success',
+      success: spec,
+    });
+
+    const upgraded = { ...structuredClone(upgradedAccessCatalog) };
+    if (!pinned) {
+      Reflect.deleteProperty(actor(upgraded, 1), 'authorize');
+      Reflect.deleteProperty(actor(upgraded, 2), 'authorize');
+    }
+    Object.assign(actor(upgraded, 2), { accessJsonSchema: changedAccess });
+    upgraded.hash = hashSystemSpec(upgraded);
+    expect((await repo.preflightDeployment(upgraded)).result._tag).toBe(
+      'Success',
+    );
+    expect(
+      (await repo.registerSystemSpec({ spec: upgraded })).result._tag,
+    ).toBe('Success');
+  },
+);
+
+it('rechecks access schemas after a concurrent catalog acceptance under the write guard', async () => {
+  const candidate = { ...structuredClone(upgradedAccessCatalog) };
+  Object.assign(candidate.aggregates.account!.actorVersions.member![2]!, {
+    accessJsonSchema: changedAccess,
+  });
+  candidate.hash = hashSystemSpec(candidate);
+  const concurrent = upgradedAccessCatalog;
+  const repo = await openCatalog(accessCatalog);
+  expect((await repo.preflightDeployment(candidate)).result._tag).toBe(
+    'Success',
+  );
+  await runInDurableObject(repo, async (instance, state) => {
+    const guard = state.blockConcurrencyWhile.bind(state);
+    let changed: ReturnType<typeof readPreflightState> | undefined;
+    vi.spyOn(state, 'blockConcurrencyWhile').mockImplementationOnce(
+      callback => {
+        state.storage.sql.exec(
+          'INSERT INTO acceptedSystemSpecs (hash, spec, ownerReleases) VALUES (?, ?, ?)',
+          concurrent.hash,
+          JSON.stringify(concurrent),
+          '[]',
+        );
+        changed = readPreflightState(state.storage);
+        return guard(callback);
+      },
+    );
+    expect(
+      (await instance.registerSystemSpec({ spec: candidate })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'system-spec-version-mismatch' },
+    });
+    expect(readPreflightState(state.storage)).toEqual(changed);
+  });
+});
 
 const emptyStorage = { tables: [], markers: [] };
 

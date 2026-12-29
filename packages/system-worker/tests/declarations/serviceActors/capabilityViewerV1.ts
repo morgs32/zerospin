@@ -31,6 +31,7 @@ export const capabilityViewerV1 = makeActor({
         claims: { role: 'reader' },
       }),
   },
+  accessSchema: Schema.Struct({ role: Schema.String }),
   authorize: props =>
     Effect.gen(function* () {
       const { db, identity, claims } = props;

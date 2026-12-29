@@ -4,7 +4,7 @@ import type * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
-import type { IAddress } from '../actor/types.ts';
+import type { IAccessSchema, IAddress } from '../actor/types.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
 import type { IAnyModels, IInferCommandPayload } from '../models/types.ts';
 
@@ -64,11 +64,12 @@ export const OwnerGuardsSchema = Schema.Record(
 
 type IGuardActor = {
   readonly name: string;
+  readonly accessSchema?: IAccessSchema | undefined;
   readonly contracts: IAnyContracts;
   readonly deprecated: { contracts: IAnyContracts };
 };
 
-/** Guards can still use every payload field and failure they were authored against. */
+/** Guards can still use every access field, payload field and failure they were authored against. */
 export function assertInheritedGuardInputs(
   previous: IGuardActor,
   next: IGuardActor,
@@ -83,6 +84,22 @@ export function assertInheritedGuardInputs(
     const context = `Inherited guard ${previous.name}.${command}`;
     if (!before || !after) {
       throw new Error(`${context} requires its original grant`);
+    }
+    if (previous.accessSchema && previous.accessSchema !== next.accessSchema) {
+      mapValues(previous.accessSchema.fields, (field, name) => {
+        const replacement = next.accessSchema?.fields[name];
+        if (
+          !replacement ||
+          !isEqual(
+            Schema.toJsonSchemaDocument(Schema.toType(field)),
+            Schema.toJsonSchemaDocument(Schema.toType(replacement)),
+          )
+        ) {
+          throw new Error(
+            `${context} requires its original access field ${name}`,
+          );
+        }
+      });
     }
     if (before === after) return;
     mapValues(before.payload, (field, name) => {
