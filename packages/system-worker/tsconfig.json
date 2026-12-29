@@ -46,7 +46,6 @@
     "worker-configuration.d.ts",
     "env-types.d.ts"
   ],
-  "exclude": [],
   "references": [
     {
       "path": "../shapes"

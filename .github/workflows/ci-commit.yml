@@ -21,15 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.validate.outputs.version }}
-    environment: ${{ github.event_name == 'push' && 'nx-cloud-main' || 'nx-cloud-pr' }}
+    environment: &cloud-environment ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.commit == github.sha && 'nx-cloud-main' || 'nx-cloud-pr' }}
     timeout-minutes: 60
     env:
       CI: true
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NX_CLOUD_CONTINUOUS_ASSIGNMENT: true
-      # Distributed workers check out the triggering revision. An earlier release
-      # in the same push runs its complete check graph on its own runner.
-      NX_NO_CLOUD: ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
+      # Schedule the full graph on this runner and retain remote caching on trusted runs.
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
+      NX_NO_CLOUD: &no-cloud ${{ (inputs.commit != github.sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -54,8 +52,11 @@ jobs:
       - name: Add workspace tools to PATH
         run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
-      - name: Require Nx Cloud access token
+      - &require-cloud
+        name: Require Nx Cloud access token
         if: env.NX_NO_CLOUD != 'true'
+        env: &cloud-token
+          NX_CLOUD_ACCESS_TOKEN: ${{ env.NX_NO_CLOUD != 'true' && secrets.NX_CLOUD_ACCESS_TOKEN || '' }}
         run: |
           if [ -z "$NX_CLOUD_ACCESS_TOKEN" ]; then
             echo "::error::Configure the read-only repository and main-only read-write NX_CLOUD_ACCESS_TOKEN secrets before running trusted CI."
@@ -65,23 +66,14 @@ jobs:
       - name: Check formatting
         run: pnpm format:check
 
-      - name: Start Nx Workers
-        if: env.NX_NO_CLOUD != 'true'
-        run: nx-cloud start-workers --config .nx/pipelines/ci.yaml
+      # The root package excludes recursive run-many scripts via nx.includedScripts
+      # so its test-types task can share this graph with the package builds.
+      - name: Lint, typecheck, build and package List System for iOS
+        env: *cloud-token
+        run: pnpm exec nx run-many -t lint ts lib build test-types package:ios --exclude=@zerospin/swift --nxBail
 
-      - name: Lint
-        run: nx run-many -t lint --all --exclude=zerospin
-
-      - name: Typecheck
-        run: nx run-many -t ts --all --exclude=zerospin --nxBail
-
-      - name: Build libraries and applications
-        run: nx run-many -t lib build --all --exclude=zerospin,@zerospin/swift
-
-      - name: Typecheck tests
-        env:
-          NX_NO_CLOUD: 'true'
-        run: pnpm exec nx run zerospin:test:types --outputStyle=stream
+      - name: Verify List System for iOS
+        run: unzip -t examples/list-system/dist/zerospin-system.zip
 
       - name: Validate published skills
         run: pnpm skills:check
@@ -120,15 +112,34 @@ jobs:
           compression-level: 0
 
   vitest:
-    name: Vitest ${{ matrix.shard }}/4
+    name: Vitest · ${{ matrix.name }}
     runs-on: ubuntu-latest
+    environment: *cloud-environment
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        include:
+          - name: System Worker · Service
+            group: service
+          - name: System Worker · Agents and Actor access
+            group: agents
+          - name: System Worker · Aggregate
+            group: aggregate
+          - name: System Worker · Runtime
+            group: runtime
+          - name: Core and Browser
+            group: core
+          - name: CLI, SDK and Native
+            group: tools
+          - name: Examples and remaining packages
+            group: remaining
     env:
-      NX_NO_CLOUD: 'true'
+      NX_NO_CLOUD: *no-cloud
+      # Keep the GitHub execution ID and isolate each group from the checks graph.
+      NX_CI_EXECUTION_ENV: vitest-${{ matrix.group }}
+      NX_CLOUD_DISTRIBUTED_EXECUTION: 'false'
+      ZEROSPIN_VITEST_RUN: ${{ inputs.commit }}/${{ github.run_id }}/${{ github.run_attempt }}
       VITEST_MAX_WORKERS: '2'
     steps:
       - &checkout
@@ -147,12 +158,19 @@ jobs:
           cache: pnpm
       - &install
         run: pnpm install --frozen-lockfile
-      - name: Run Vitest shard
-        run: pnpm exec nx run zerospin:test:vitest --outputStyle=stream -- --shard=${{ matrix.shard }}/4
+      - *require-cloud
+      - name: Run Vitest group
+        env: *cloud-token
+        run: pnpm exec nx run zerospin:ci-vitest --outputStyle=stream -- ${{ matrix.group }}
 
   browser:
+    name: Browser ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       NX_NO_CLOUD: 'true'
       VITEST_MAX_WORKERS: '2'
@@ -167,25 +185,31 @@ jobs:
           echo '127.0.0.1 tic-tac-toe.zerospin.localhost' | sudo tee -a /etc/hosts
           pnpm exec portless proxy start --port 443 --https --wildcard
       - name: Run browser tests
-        run: pnpm exec nx run zerospin:test:browser --outputStyle=stream
+        run: pnpm exec nx run zerospin:ci-browser --outputStyle=stream -- --shard=${{ matrix.shard }}/3
 
   swift:
     runs-on: macos-26
     timeout-minutes: 30
-    env:
-      NX_NO_CLOUD: 'true'
     steps:
-      - uses: actions/checkout@v7
+      - *checkout
+      - *pnpm
+      - uses: actions/setup-node@v7
         with:
-          ref: ${{ inputs.commit }}
-      - uses: ./.github/actions/release-tools
+          node-version: 24.14.1
+          package-manager-cache: false
+      - name: Read Bun version
+        id: bun
+        run: node -p '"version=" + require("./package.json").devEngines.runtime.version' >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
         with:
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Build Swift and package List System for iOS
-        run: |
-          pnpm exec nx run-many -p @zerospin/swift @zerospin/list-system-example -t build package:ios
-          unzip -t examples/list-system/dist/zerospin-system.zip
+          bun-version: ${{ steps.bun.outputs.version }}
+          no-cache: true
+
+      - name: Build Swift resources
+        run: bun --no-install packages/native/scripts/buildSwiftResources.mjs
+
+      - name: Build Swift package
+        run: swift build --package-path packages/swift
 
       - name: Build Zerospin for iOS Simulator
         run: |

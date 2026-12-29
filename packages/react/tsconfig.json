@@ -33,10 +33,9 @@
         "name": "@effect/language-service"
       }
     ],
-    "types": ["node"]
+    "types": ["node", "vite/client"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
-  "exclude": [],
   "references": [
     {
       "path": "../browser"

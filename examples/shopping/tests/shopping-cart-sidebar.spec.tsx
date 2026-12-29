@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // @vitest-environment-options {"url":"https://shopping.zerospin.localhost/"}
 
 import { useEffect } from 'react';

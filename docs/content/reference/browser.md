@@ -224,6 +224,12 @@ sanitized module URL, and acquisition client ID. Worker-local records include
 caught bootstrap failures and available uncaught error/rejection evidence. Use
 the client ID to correlate both consoles when bootstrap reached the worker.
 
+If a standalone document fails to open, the SharedWorker also reports which
+attachment step failed, such as `storage.open`, `node.initialize`, or
+`owner.snapshot`. The Session keeps the startup error even when closing the
+RPC connection triggers a disconnect. A disconnected worker can still be the
+first failure.
+
 For example, a record with `reason: 'startup-timeout'`,
 `phase: 'client.bootstrap'`, and `lastCompletedPhase: 'worker.construct'` means
 construction completed but bootstrap acceptance did not finish before the
@@ -307,6 +313,15 @@ export async function openGameSession(
 ```
 
 The caller owns the returned session and calls `await session.dispose()` when its screen/application lifetime ends. Keep the instance initialized while it is needed; disposing immediately after staging is not a durability handshake. React applications normally let `useConnectedAggregateSession(definition, options)` own this lifetime and publish its handle through `SessionProvider` instead.
+
+After `await session.initialize()`, read `session.identity` for the decoded fields declared by the Actor.
+Connected Sessions use the verified identity, including when restored offline. Mock and standalone
+Sessions use the identity captured at construction. For a team Aggregate, `session.identity.userId`
+identifies the member and `session.aggregateId` identifies the team. Service Sessions have no Aggregate ID.
+
+These properties are readonly. Reading them before initialization, while readiness is withdrawn or
+after disposal throws `session-not-initialized`. Renewal preserves identity. Open a new Session to
+change identity.
 
 | Member                                | Behavior                                                                                                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -409,7 +424,7 @@ Standalone sessions register their pure session definitions in an authored worke
 
 ```ts title="src/guest.worker.ts"
 import { makeSharedWorker } from '@zerospin/browser/makeSharedWorker';
-import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url';
+import sqliteWasmUrl from '@zerospin/browser/sqlite.wasm?url&inline';
 import { guestGameSessionDefinition } from './guestGameSessionDefinition';
 
 makeSharedWorker({
@@ -418,7 +433,7 @@ makeSharedWorker({
 });
 ```
 
-This standalone example uses Vite's `?url` asset handling. Give each session its own worker entry. See [guest-to-account transfer](/guides/guest-to-account) for the complete standalone session definition and [React and Next.js](/guides/react-and-nextjs) for browser bundling and client boundaries.
+Vite's `?url&inline` bundles durable SQLite with the standalone worker so opening local storage does not depend on a separate network request. Give each session its own worker entry. See [guest-to-account transfer](/guides/guest-to-account) for the complete standalone session definition and [React and Next.js](/guides/react-and-nextjs) for browser bundling and client boundaries.
 
 The tab projection, durable SharedWorker SQLite state, and backend projection are
 separate persistence boundaries. Connected Aggregate and Service recovery runs in

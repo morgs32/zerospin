@@ -29,10 +29,12 @@ globalThis.fetch = async (input, init) => {
     input instanceof Request ? input.url : String(input),
     globalThis.location.href,
   );
-  if (
-    url.origin !== globalThis.location.origin ||
-    !url.pathname.endsWith('.wasm')
-  ) {
+  // Only the in-memory engine has a separate asset. Opening durable storage
+  // must still work when the worker cannot fetch another file.
+  const memoryAsset =
+    url.origin === globalThis.location.origin &&
+    url.pathname.endsWith('/wa-sqlite.wasm');
+  if (!memoryAsset && !url.href.startsWith('data:application/wasm;base64,')) {
     backendRequests.push(url.pathname);
     throw new Error('Standalone Session attempted a backend request');
   }
@@ -91,6 +93,32 @@ export const definition = makeAggregateSessionDefinition<ISystem>()({
     archiveFile: archiveFileV1,
   },
 });
+
+// The worker sends this separately from the RPC rejection. Either can arrive first.
+export function observeAttachmentFailure(runId: string) {
+  const channel = new BroadcastChannel(`standalone-sync-probe:${runId}`);
+  const failure = Promise.withResolvers<{
+    phase: string;
+    generation: string;
+  } | null>();
+  channel.onmessage = ({ data }) => {
+    if (data.id !== undefined || !data.attachmentFailure) return;
+    const { phase, generation } = data.attachmentFailure;
+    failure.resolve({ phase, generation });
+  };
+  return {
+    async read() {
+      // Only wait after rejection. A dead worker cannot send diagnostics.
+      const timer = setTimeout(() => failure.resolve(null), 1000);
+      try {
+        return await failure.promise;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    close: () => channel.close(),
+  };
+}
 
 /** Use the same run ID for two documents and their replacement owner. */
 export async function openCounter(

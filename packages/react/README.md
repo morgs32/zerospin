@@ -137,6 +137,14 @@ The reset notice says, “Your saved local document could not be restored and wa
 reset to its initial state.” The existing `onFailure` observer handles it; there is
 no public `onReset` callback.
 
+## Error pages
+
+Import `ZerospinErrorPage` from `@zerospin/react/ZerospinErrorPage` to show a
+failure and supply an `onRetry` action, even if Session initialization failed.
+React Router apps can use `@zerospin/react/ZerospinRouteErrorBoundary` to
+handle route errors and reload on retry. Only this adapter requires
+`react-router`. See the [React reference](../../docs/content/reference/react.md#error-pages).
+
 ## Seeded mock sessions
 
 ```tsx
@@ -167,7 +175,7 @@ separately to the Aggregate hook. Omit protected fields from each command payloa
 The Session binds them from `identity`. Mocks never contact a Chain or provider.
 
 `useLiveQuery({ session, key?, query })` returns `{ data, updatedAt }`. Put changing
-inputs in `key`. An optional read succeeds with `undefined` for a missing row. Use `useClaims(session)` only in readiness-gated content.
+inputs in `key`. An optional read succeeds with `undefined` for a missing row.
 
 ## Commands and application Effects
 
@@ -260,13 +268,18 @@ cannot be reused. Explicit browser offline recovery and deliberate sign-out stay
 quiet. Later command rejection reaches the originating initialized session after
 committed rollback.
 
-## Claims
+## Session identity
 
-`useClaims(session)` returns admitted aggregate claims or published service
-claims. Call it inside explicitly readiness-gated UI. Aggregate claims retain one detached
-snapshot per initialized session reference: progress updates preserve it, a new
-admission refreshes it, and disposal clears it. Service claims retain their
-published snapshot. Unpublished claims throw `session-not-initialized`.
+Inside `SessionReady`, read the Actor’s readonly fields from `session.identity`.
+Only Aggregate Sessions expose `session.aggregateId`.
+
+```tsx
+const team = useSession(teamSession);
+const memberId = team.identity.userId;
+const teamId = team.aggregateId;
+```
+
+See [Session identity](../../docs/content/reference/react.md#session-identity) for the Service example.
 
 ## DevTools
 

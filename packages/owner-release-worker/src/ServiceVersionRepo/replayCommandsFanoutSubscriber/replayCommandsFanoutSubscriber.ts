@@ -4,7 +4,7 @@ import type { IFanoutDelivery } from '@zerospin/system-worker/makeFanoutQueue/ma
 import { makeFanoutSubscriber } from '@zerospin/system-worker/makeFanoutSubscriber/makeFanoutSubscriber';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IWorkerRpcEncoder } from '@zerospin/system-worker/runWorkerInvocation/runWorkerInvocation';
-import { env, type RpcTarget } from 'cloudflare:workers';
+import type { RpcTarget } from 'cloudflare:workers';
 import type * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import type * as ManagedRuntime from 'effect/ManagedRuntime';
@@ -50,7 +50,6 @@ export function replayCommandsFanoutSubscriber<E, R>(props: {
       });
     }
     const sourceRepos = yield* ServiceChains;
-    const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
     return makeFanoutSubscriber({
       RpcTarget: RpcTargetClass,
       managedRuntime,
@@ -69,18 +68,6 @@ export function replayCommandsFanoutSubscriber<E, R>(props: {
             }),
           })),
         ),
-      ...(issuer === undefined
-        ? {}
-        : {
-            openReplayPage: async () => {
-              const rpc = await issuer.getReleaseRpc();
-              return {
-                getPage: ({ afterIndex, maxIndex }) =>
-                  rpc.readReplayPage(afterIndex, maxIndex),
-                [Symbol.dispose]: () => rpc[Symbol.dispose](),
-              };
-            },
-          }),
       getCurrentIndex: props.getCurrentIndex,
       receive,
     });

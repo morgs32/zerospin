@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/sdk",
-  "version": "1.0.0-alpha.30",
+  "version": "1.0.0-alpha.33",
   "private": false,
   "description": "Zerospin shared declarations and server authoring",
   "files": [
@@ -34,6 +34,7 @@
     "./agent-rules": "./skills/zerospin-parallel-models/SKILL.md",
     "./server": {
       "types": "./dist/server/index.d.ts",
+      "zerospin-native": "./dist/server/index.js",
       "workerd": "./dist/server/index.js",
       "node": "./dist/server/index.js"
     }

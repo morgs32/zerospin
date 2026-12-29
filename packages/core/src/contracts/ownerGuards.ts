@@ -5,9 +5,7 @@ import * as Schema from 'effect/Schema';
 import { isEqual, mapValues } from 'es-toolkit';
 
 import type { IAddress } from '../actor/types.ts';
-import { assertInheritedActorClaims } from '../identity/actorClaimsSchema.ts';
 import type { IIdentityShape } from '../identity/makeIdentity.ts';
-import type { IClaimsSchema } from '../identity/types.ts';
 import type { IAnyModels, IInferCommandPayload } from '../models/types.ts';
 
 import type { IFailureType } from './failures.ts';
@@ -67,11 +65,10 @@ export const OwnerGuardsSchema = Schema.Record(
 type IGuardActor = {
   readonly name: string;
   readonly contracts: IAnyContracts;
-  readonly claimsSchema?: IClaimsSchema;
   readonly deprecated: { contracts: IAnyContracts };
 };
 
-/** Guards can still use every field, failure and claim they were authored against. */
+/** Guards can still use every payload field and failure they were authored against. */
 export function assertInheritedGuardInputs(
   previous: IGuardActor,
   next: IGuardActor,
@@ -86,13 +83,6 @@ export function assertInheritedGuardInputs(
     const context = `Inherited guard ${previous.name}.${command}`;
     if (!before || !after) {
       throw new Error(`${context} requires its original grant`);
-    }
-    if (
-      previous.claimsSchema &&
-      next.claimsSchema &&
-      previous.claimsSchema !== next.claimsSchema
-    ) {
-      assertInheritedActorClaims(previous.claimsSchema, next.claimsSchema);
     }
     if (before === after) return;
     mapValues(before.payload, (field, name) => {

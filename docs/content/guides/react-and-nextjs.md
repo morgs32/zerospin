@@ -92,7 +92,7 @@ Each session has its own worker entry. That entry imports the same pure session 
 
 Verify the emitted worker and WASM requests in your application's browser build, including its deployment base path and same-origin hosting. Apply the application's CSP requirements to those assets. This docs site's Next renderer does not itself initialize Zerospin browser sessions.
 
-Standalone hooks still receive their own SharedWorker URL and entry because the worker executes their authored contracts. Follow [the standalone guide](/guides/guest-to-account) and configure your bundler to emit that entry and the exported `@zerospin/browser/sqlite.wasm` asset. The guide's `?url` import is Vite-specific; another bundler must resolve its equivalent asset URL.
+Standalone hooks still receive their own SharedWorker URL and entry because the worker executes their authored contracts. The [standalone guide](/guides/guest-to-account) uses Vite's `?url&inline` to bundle `@zerospin/browser/sqlite.wasm` as a data URL in that entry. With another bundler, use its equivalent and check that the worker's content security policy allows fetching the data URL. Supplying a separate asset URL makes each new storage owner depend on its availability.
 
 ## Read, submit, and clean up
 

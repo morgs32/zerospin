@@ -27,7 +27,6 @@
     "@zerospin/core": "workspace:*",
     "@zerospin/devtools": "workspace:*",
     "@zerospin/error": "workspace:*",
-    "@zerospin/error-boundary": "workspace:*",
     "@zerospin/react": "workspace:*",
     "@zerospin/sdk": "workspace:*",
     "class-variance-authority": "^0.7.1",

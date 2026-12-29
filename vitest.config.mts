@@ -1,12 +1,31 @@
+import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
+import type { Reporter } from 'vitest/node';
 
 import { workerdProjects } from './vitest.workerd.config.mts';
 
 export default defineConfig(props => {
   const { mode } = props;
+  const owner = process.env.ZEROSPIN_TEST_OWNER;
+  const scriptsOnly = owner === 'scripts';
+  const scope = owner ?? '{packages,examples}/*';
+  const shopping = 'examples/shopping';
+  const components = shopping + '/{src,tests}/**/*.spec.tsx';
   const profile = mode === 'profile';
+  const run = process.env.ZEROSPIN_VITEST_RUN;
+  const github = process.env.GITHUB_ACTIONS === 'true';
+  const execution: Reporter = {
+    onTestModuleEnd(module) {
+      if (module.state() !== 'passed' && module.state() !== 'failed') return;
+      const pair = {
+        projectName: module.project.name,
+        file: relative(process.cwd(), module.moduleId),
+      };
+      console.log(`vitest-module ${run} ${JSON.stringify(pair)}`);
+    },
+  };
   const env = { ZEROSPIN_PROFILE: profile ? '1' : '0' };
   const workerConditions = [
     'module',
@@ -19,12 +38,13 @@ export default defineConfig(props => {
 
   return {
     test: {
-      ...(process.env.GITHUB_ACTIONS === 'true'
-        ? {
-            reporters: ['verbose', 'github-actions'],
-            silent: 'passed-only' as const,
-          }
-        : {}),
+      ...(github && { silent: 'passed-only' as const }),
+      ...((github || run) && {
+        reporters: [
+          ...(github ? ['verbose', 'github-actions'] : ['default']),
+          ...(run ? [execution] : []),
+        ],
+      }),
       projects: [
         {
           ...(profile
@@ -58,23 +78,17 @@ export default defineConfig(props => {
             name: 'node',
             environment: 'node',
             env,
-            exclude: [...configDefaults.exclude, '**/*.workerd.spec.ts'],
+            exclude: [
+              ...configDefaults.exclude,
+              '**/*.workerd.spec.ts',
+              components,
+              scope + '/tests/browser/**/*.spec.mjs',
+            ],
             include: [
-              'scripts/*.spec.mjs',
-              'examples/shopping/tests/*.spec.ts',
-              'examples/team-chatroom/tests/*.spec.ts',
-              'examples/tic-tac-toe/tests/*.spec.ts',
-              'examples/username/tests/*.spec.ts',
-              'packages/sdk/tests/*.spec.mjs',
-              'packages/core/tests/*.spec.ts',
-              'examples/error-contracts/tests/*.spec.ts',
-              'packages/browser/tests/*.spec.ts',
-              'packages/native/tests/*.spec.ts',
-              'packages/media-library/tests/*.spec.ts',
-              'packages/cli/tests/*.spec.ts',
-              'packages/react/tests/*.spec.tsx',
-              'packages/storybook/tests/*.spec.{ts,tsx}',
-              'packages/system-worker/tests/**/*.spec.ts',
+              ...(!owner || scriptsOnly ? ['scripts/*.spec.mjs'] : []),
+              ...(scriptsOnly
+                ? []
+                : [scope + '/{src,tests}/**/*.spec.{ts,tsx,mjs}']),
             ],
           },
         },
@@ -89,7 +103,7 @@ export default defineConfig(props => {
           test: {
             name: 'shopping-components',
             environment: 'jsdom',
-            include: ['examples/shopping/tests/*.spec.tsx'],
+            include: !owner || owner === shopping ? [components] : [],
           },
         },
         ...workerdProjects.map(project =>

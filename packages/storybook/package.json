@@ -1,6 +1,6 @@
 {
   "name": "@zerospin/storybook",
-  "version": "1.0.0-alpha.30",
+  "version": "1.0.0-alpha.33",
   "private": false,
   "description": "Explore authored Zerospin models in React and Vite Storybook",
   "type": "module",
@@ -21,8 +21,7 @@
     "lib": "rimraf dist tsconfig.tsbuildinfo && tsc -b tsconfig.json && cp src/styles.css dist/styles.css",
     "ts": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint src tests",
-    "prepublishOnly": "pnpm run lib",
-    "test": "vitest run --root ../.. --project node packages/storybook/tests"
+    "prepublishOnly": "pnpm run lib"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

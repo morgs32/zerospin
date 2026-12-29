@@ -89,6 +89,7 @@ export type IActorRelease<
   ACCESS,
   R,
   DEPENDENCIES extends IAggregateApiDependencies,
+  POLICIES extends 'authorize' | 'initialize',
 > = {
   readonly kind: K;
   readonly name: NAME;
@@ -129,6 +130,7 @@ export type IActorRelease<
         >;
         readonly aggregateApis?: DEPENDENCIES;
         readonly __authorizeRequirements?: R;
+        readonly __authoredPolicies?: POLICIES;
         readonly session: MODELS extends IAnyModels
           ? {
               readonly initialize?: IInitialization<
@@ -180,4 +182,5 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
     >;
   }['bivarianceHack'];
   readonly __authorizeRequirements?: unknown;
+  readonly __authoredPolicies?: 'authorize' | 'initialize';
 };

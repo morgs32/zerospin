@@ -176,14 +176,16 @@ Supplied services remain available through the returned session's typed executio
 methods. Initialize and dispose each mock facade with its owning UI lifetime.
 
 A standalone session uses the same single `sessionDefinition` in its own worker
-entry. The worker name's standalone kind selects that runtime. Host configuration does
+entry. In Vite, import `@zerospin/browser/sqlite.wasm?url&inline` for this
+entry so the durable SQLite binary loads with the worker. The worker name's
+standalone kind selects that runtime. Host configuration does
 not install worker programs by itself. Keep credentials, API configuration,
 notifications and other host-only wiring outside these session definition files.
 
 The `?sharedworker&url` and `?url` imports use Vite's bundler handling. Pass that
 worker URL string as `sharedWorkerUrl`. Connection resolves it against the page
 and opens a module SharedWorker, then checks that URL against the running worker.
-Other bundlers must emit an executable module worker URL and served SQLite WASM;
+Other bundlers must emit an executable module worker URL and supply SQLite WASM;
 a generic raw TypeScript asset URL is insufficient. Keep worker/WASM assets from
 the same installed browser package.
 

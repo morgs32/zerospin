@@ -19,7 +19,6 @@ import {
   useSessionState,
   ConnectedUserProvider,
   useConnectedUser,
-  useClaims,
   useLiveQuery,
   useCommandHistory,
   loadDevtools,
@@ -129,6 +128,44 @@ before initialization and ends with the owned lifetime. Terminal errors appear
 through `SessionReady`; successful preservation is silent. No subscription should
 be hidden behind a readiness gate merely to display notifications.
 
+## Error pages
+
+`ZerospinErrorPage` displays errors without requiring a router, application
+providers, or global CSS. The host supplies its recovery action.
+
+```tsx
+'use client';
+
+import { ZerospinErrorPage } from '@zerospin/react/ZerospinErrorPage';
+
+export default function ErrorPage(props: {
+  error: Error & { digest?: string };
+}) {
+  const { error } = props;
+  return (
+    <ZerospinErrorPage
+      error={error}
+      retryLabel="Reload page"
+      onRetry={() => window.location.reload()}
+    />
+  );
+}
+```
+
+`defaultDetailsOpen` defaults to `false`. Pass `true` to initially expand the
+diagnostic details. The page displays available backend trace and span IDs.
+Those IDs do not guarantee that a provider received or indexed the trace.
+The page also displays available Next.js digests and includes them in copied
+diagnostics. Redacted server errors remain redacted.
+
+Next.js `global-error.tsx` can render the same page inside its own `<html>` and
+`<body>`. The error page does not read initialized-session hooks.
+
+React Router applications can use `ZerospinRouteErrorBoundary` from
+`@zerospin/react/ZerospinRouteErrorBoundary` as their route error handler.
+It reads the route error, preserves the response status and payload, and
+reloads the application on retry. Only this adapter requires `react-router`.
+
 ## Connected user
 
 Mount the provider when the application knows how to open its private route:
@@ -195,7 +232,7 @@ separately to the Aggregate hook. Omit protected fields from each command payloa
 The Session binds them from `identity`. Mocks never contact a Chain or provider.
 
 `useLiveQuery({ session, key?, query })` returns `{ data, updatedAt }`. Put changing
-inputs in `key`. An optional read succeeds with `undefined` for a missing row. Use `useClaims(session)` only in readiness-gated content.
+inputs in `key`. An optional read succeeds with `undefined` for a missing row.
 
 ## useLiveQuery
 
@@ -217,9 +254,25 @@ Call the hook inside `SessionReady` after reading its Session with `useSession(d
 
 [The query guide](/guides/query-data) expands this into lists, detail selection, and reactive state after writes. [The hook source](https://github.com/morgs32/zerospin/blob/main/packages/react/src/useLiveQuery.ts) documents the aggregate/service overloads.
 
-## useClaims
+## Session identity
 
-`useClaims(session)` subscribes to the Session’s public identity, payload bindings and optional expiry. Aggregate Sessions also carry `aggregateId` and projection values. Call it inside `SessionReady`. An unpublished store throws `session-not-initialized`.
+Inside the matching `SessionReady`, read the Actor’s readonly identity from the ready Session.
+An Aggregate Session also exposes its readonly address. The user and team IDs can differ.
+
+```tsx
+const team = useSession(teamSession);
+const { userId } = team.identity;
+const teamId = team.aggregateId;
+```
+
+A Service Session exposes only the identity of the Actor.
+
+```tsx
+const catalog = useSession(catalogSessionDefinition);
+const shopperId = catalog.identity.userId;
+```
+
+When the account changes, the gate hides the old content until the replacement Session is ready.
 
 The Actor verifies the connected identity. Backend policy claims and access decisions remain private. A local Session uses the identity you supply. Use `useConnectedUser` to select a route before opening its Sessions. See [authentication](/guides/authenticate).
 

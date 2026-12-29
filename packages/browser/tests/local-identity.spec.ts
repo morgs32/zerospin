@@ -97,6 +97,26 @@ it('keeps the verified identity in a read-only Service Session', () => {
   ).toThrow('claimsSchema');
 });
 
+it('reads the captured member and team only while the Aggregate is ready', async () => {
+  allowOnlyLocalSqliteWasm();
+  const identity = { ...aggregate.identity };
+  const session = makeMockAggregateSession({ ...aggregate, identity });
+  const unavailable = expect.objectContaining({
+    code: 'session-not-initialized',
+  });
+  expect(() => session.aggregateId).toThrow(unavailable);
+  identity.userId = 'changed';
+  try {
+    await session.initialize();
+    expect(session.identity).toEqual({ userId: 'alice' });
+    expect(session.aggregateId).toBe('red');
+  } finally {
+    await session.dispose();
+  }
+  expect(() => session.identity).toThrow(unavailable);
+  expect(() => session.aggregateId).toThrow(unavailable);
+});
+
 it('binds the mock Service sender before validation, prediction and journal insertion', async () => {
   allowOnlyLocalSqliteWasm();
   predictions.length = 0;
@@ -114,7 +134,13 @@ it('binds the mock Service sender before validation, prediction and journal inse
   const session = makeMockServiceSession({ definition, identity });
   identity.handle = 'changed';
   onTestFinished(() => session.dispose());
+  expect(() => session.identity).toThrow(
+    expect.objectContaining({ code: 'session-not-initialized' }),
+  );
   await session.initialize();
+  expect(session.identity).toEqual(service.identity);
+  expect('aggregateId' in session).toBe(false);
+  Object.assign(session.identity, { handle: 'mallory' });
   const initialized = session.store.getState().initialized;
   if (!initialized) expect.fail('Missing Service replica');
   const { db, schema } = initialized;
@@ -172,4 +198,8 @@ it('binds the mock Service sender before validation, prediction and journal inse
     ...payload,
     senderUserId: 'alice',
   });
+  await session.dispose();
+  expect(() => session.identity).toThrow(
+    expect.objectContaining({ code: 'session-not-initialized' }),
+  );
 });

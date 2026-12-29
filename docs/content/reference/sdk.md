@@ -10,7 +10,7 @@ order: 1
 import * as sdk from '@zerospin/sdk';
 ```
 
-Use [`@zerospin/sdk`](/reference/browser#browser-sdk) to share model and contract declarations, identity and command helpers, and inference types across browser and backend code. Import executable Actor, Aggregate, Service, Agent and System authoring, configuration, contract extensions and external implementations from `@zerospin/sdk/server`. That entry resolves in Node and workerd, but not in a plain Vite browser build, even through an application re-export. A browser Session can still use `import type { system }` to infer its types from a backend module. React bindings live in `@zerospin/react`.
+Use [`@zerospin/sdk`](/reference/browser#browser-sdk) to share model and contract declarations, identity and command helpers, and inference types across browser and backend code. Import executable Actor, Aggregate, Service, Agent and System authoring, configuration, contract extensions and external implementations from `@zerospin/sdk/server`. That entry resolves in Node and workerd. When [packaging an iPhone System](/reference/cli#package-an-iphone-system), the CLI enables the `zerospin-native` export condition to bundle these declarations for JavaScriptCore. A plain Vite browser build rejects the entry even through an application re-export. A browser Session can still use `import type { system }` to infer its types from a backend module. React bindings live in `@zerospin/react`.
 
 This reference follows the [shared barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/index.ts) and [server barrel](https://github.com/morgs32/zerospin/blob/main/packages/sdk/src/server/index.ts) and current unreleased workspace source. Use matching workspace packages rather than assuming a registry version has these APIs. A declaration factory normally runs at module evaluation; an Effect is a description of work to run later; canonical operation definitions expose codecs and lazy constructors, named program methods record deferred descriptions, and programs return only their domain result.
 
@@ -72,6 +72,12 @@ denial. Other failures withhold the operation for retry. Declare named Aggregate
 releases in `aggregateApis` beside the policy to infer their read methods, inputs
 and results. `upgradeActor` inherits the policy and its pins together. When
 replacing the policy, declare the pins it needs.
+
+`upgradeActor` keeps omitted `authorize`, `session.initialize` and guard
+callbacks when the upgraded identity and claims still supply their inputs.
+For example, keeping the same `modelId` prefix preserves the identity field.
+If you change the prefix or remove a required claim, replace the affected
+callbacks. You can also remove a guard or the entire Session with `null`.
 
 Selections can bind declared string identity fields with Drizzle placeholders. An Aggregate Actor can also use `sql.placeholder('aggregateId')`. Declare a selection for each shared read and mutation, including private models and deprecated grants. Use `db.findMany(model)` for all rows.
 
@@ -408,7 +414,7 @@ scheduled behavior in scoped disposable SQLite. Follow
 | `ContractError`, `ActorError`, `AggregateError` | `.schema({ code, extra?, ... })` declaration                      | Scoped business failure constructors/codecs used at the corresponding policy use site  |
 | `ZerospinError` / `makeZerospinError`           | Error props or a code string                                      | Framework error class and constructor; errors are yieldable in Effect programs         |
 | `ensureZerospinError`                           | `{ code, error, message?, preferCauseMessage?, extra?, status? }` | Returns an existing ZerospinError unchanged, or constructs one using the fallback code |
-| `isZerospinError`                               | Unknown value                                                     | Type guard for a Zerospin error                                                        |
+| `isZerospinError`                               | Unknown value                                                     | Recognizes live errors across bundled copies. Decode public JSON separately.           |
 | `encodeError`                                   | Error                                                             | Effect converting an error into public transport JSON                                  |
 | `matchZerospinErrorCode`                        | `{ failure, onMatch, onUnknown }`                                 | Typed dispatch over recognized codes; always provide the unknown handler               |
 | `prettyUnknownFailure`                          | Unknown failure/cause                                             | Bounded diagnostic text for logging                                                    |

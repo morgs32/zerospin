@@ -6,6 +6,24 @@ Use `useCommandHistory` or the DevTools **Command History** tab to follow a subm
 
 Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v1` for Aggregate Archive lookups and Actor selection paging. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
 
+## 1.0.0-alpha.33
+
+`upgradeActor` now inherits `authorize`, `session.initialize` and guards when an identity field uses an unchanged `modelId`. TypeScript flags inherited policies that would lose required identity fields or claims.
+
+## 1.0.0-alpha.32
+
+Standalone sessions now preserve the original startup error when attachment fails. In Vite standalone SharedWorker entries, import `@zerospin/browser/sqlite.wasm?url&inline` to bundle durable SQLite with the worker and avoid a separate network request when opening or reopening a document.
+
+## 1.0.0-alpha.31
+
+Aggregate external request handlers now receive the owning `aggregateId` alongside `payload` and `serviceApis`. The recorded payload and Service request input are unchanged.
+
+Replace `@zerospin/sdk/browser` imports with `@zerospin/sdk`. Import executable declarations such as `makeSystem`, `makeActor` and `makeAggregate` from `@zerospin/sdk/server`.
+
+Inside `SessionReady`, replace `useClaims(session)` with `session.identity` for Actor fields and `session.aggregateId` for the Aggregate ID.
+
+Move `ZerospinErrorPage` and `ZerospinRouteErrorBoundary` imports from `@zerospin/error-boundary` to the same subpaths under `@zerospin/react` (React 19 or newer). Use `isZerospinError` to recognize live errors across separately bundled copies.
+
 ## 1.0.0-alpha.30
 
 Use the `make*` and `upgrade*` factories for declarations. Move trusted command grants into a versioned `actors.system` Actor. For authenticated Actors, declare identity with `makeIdentity`, share it with the Session, and omit identity-bound payload fields when calling commands. Replace `sessionAccess` with `authorize` and use `ActorAccessDenied` for an explicit refusal.

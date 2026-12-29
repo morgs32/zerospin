@@ -1,4 +1,9 @@
 {
+  "exclude": [
+    "packages/*/src/**/*.spec.ts",
+    "packages/*/src/**/*.spec.tsx",
+    "packages/*/src/**/*.spec.mjs"
+  ],
   "compilerOptions": {
     "disableSourceOfProjectReferenceRedirect": true,
     "disableReferencedProjectLoad": true,

@@ -9,7 +9,7 @@ import * as Effect from 'effect/Effect';
 
 import type { IExpectedAgentInstallation } from '../../agentRepo/agentRuntimeTypes.js';
 
-/** Register a child Repo after requiring its accepted SystemSpec hash. */
+/** Register a child Repo against its hosted installation or its accepted SystemSpec hash. */
 export const registerRepoWithSystem = Effect.fn(
   'DORepo.registerRepoWithSystem',
 )(function* (props: {
@@ -20,34 +20,20 @@ export const registerRepoWithSystem = Effect.fn(
   systemSpecHash: string | undefined;
 }) {
   const { repoType, name, schema, systemSpecHash } = props;
-  const tableNames = Object.values(schema).map(getTableName);
-  if (env.ZEROSPIN_HOSTED_REGISTRATION) {
-    const issuer = env.ZEROSPIN_HOSTED_REGISTRATION;
-    const versionId = env.ZEROSPIN_VERSION_METADATA?.id;
-    if (!versionId) throw new Error('Missing hosted Worker version');
-    return yield* Effect.promise(() =>
-      issuer.registerRepo({ repoType, repoName: name, tableNames }, versionId),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-  }
-  const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
-  if (
-    issuer !== undefined &&
-    (repoType === 'ServiceVersionRepo' ||
-      repoType === 'ServiceVersionChain' ||
-      repoType === 'ServiceVersionArchive')
-  ) {
-    yield* Effect.promise(async () => {
-      using rpc = await issuer.getReleaseRpc();
-      return await rpc.registerRepo({ repoType, repoName: name, tableNames });
-    }).pipe(Effect.flatMap(readRpcEnvelope));
-    return;
-  }
-  if (!systemSpecHash) throw new Error('Missing accepted SystemSpec hash');
   const registration: IRepoRegistration = {
     repoType,
     repoName: name,
-    tableNames,
+    tableNames: Object.values(schema).map(getTableName),
   };
+  const installation = env.ZEROSPIN_HOSTED_REGISTRATION;
+  if (installation) {
+    const versionId = env.ZEROSPIN_VERSION_METADATA?.id;
+    if (!versionId) throw new Error('Missing hosted Worker version');
+    return yield* Effect.promise(() =>
+      installation.registerRepo(registration, versionId),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+  }
+  if (!systemSpecHash) throw new Error('Missing accepted SystemSpec hash');
   const systemRepo: {
     registerRepo(props: {
       registration: IRepoRegistration;

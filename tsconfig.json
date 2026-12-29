@@ -44,9 +44,6 @@
       "path": "./packages/zod"
     },
     {
-      "path": "./packages/error-boundary"
-    },
-    {
       "path": "./packages/agent-worker"
     },
     {

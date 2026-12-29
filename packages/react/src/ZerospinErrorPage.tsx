@@ -1,7 +1,7 @@
 'use client';
 
-import { getErrorDiagnostic } from './errorDiagnostic.js';
-import { ErrorPage } from './ErrorPage.js';
+import { getErrorDiagnostic } from './errorPage/errorDiagnostic.js';
+import { ErrorPage } from './errorPage/ErrorPage.js';
 
 export function ZerospinErrorPage(props: {
   error: unknown;

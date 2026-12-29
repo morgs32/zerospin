@@ -6,7 +6,6 @@ import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { ServiceChains } from '@zerospin/system-worker/repoServices/ServiceChains';
 import type { IServiceCommandOccurrence } from '@zerospin/system-worker/ServiceChain/types';
-import { env } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
@@ -23,28 +22,19 @@ export const validateCommandIdentity = Effect.fn(
     serviceVersion: number;
   },
 ) {
-  const issuer = env.ZEROSPIN_HOSTED_RELEASE_RPC;
-  const input =
-    admittedCommand ??
-    (yield* Effect.gen(function* () {
-      const afterIndex = retained.serviceIndex - 1;
-      const maxIndex = retained.serviceIndex;
-      const page =
-        issuer !== undefined
-          ? yield* Effect.promise(async () => {
-              using rpc = await issuer.getReleaseRpc();
-              return await rpc.readReplayPage(afterIndex, maxIndex);
-            }).pipe(Effect.flatMap(readRpcEnvelope))
-          : yield* Effect.gen(function* () {
-              const chain = yield* (yield* ServiceChains).getRepo({ key });
-              return yield* Effect.promise(() =>
-                chain.readReplayPage({ afterIndex, maxIndex }),
-              ).pipe(Effect.flatMap(readRpcEnvelope));
-            });
-      return page.rows[0] ?? null;
-    }));
+  let input = admittedCommand;
+  if (input === undefined) {
+    const chain = yield* (yield* ServiceChains).getRepo({ key });
+    const page = yield* Effect.promise(() =>
+      chain.readReplayPage({
+        afterIndex: retained.serviceIndex - 1,
+        maxIndex: retained.serviceIndex,
+      }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    input = page.rows[0];
+  }
   if (
-    input === null ||
+    input === undefined ||
     input.serviceIndex !== retained.serviceIndex ||
     input.serviceName !== key.serviceName
   ) {

@@ -1,13 +1,14 @@
 /** Compile-only checks for Agent grants, command results and selected rows. */
 import { expectTypeOf } from '@effect/vitest';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
+import { useSession } from '@zerospin/react';
 import type { IInferCommandPayload } from '@zerospin/sdk';
 import type { ISystemApi } from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
 
 import { reservationsAgentV1 } from '../src/zerospin/agents/reservationsAgentV1.ts';
-import type { promotionSessionDefinition } from '../src/zerospin/promotionSessionDefinition.ts';
+import { promotionSessionDefinition } from '../src/zerospin/promotionSessionDefinition.ts';
 import { promotionReservationV1 } from '../src/zerospin/services/promotion/models/promotionReservation/PromotionReservationV1.ts';
 import type { PromotionDecisionSchema } from '../src/zerospin/services/promotion/promotionDecision.ts';
 import type { promotionServiceReleaseV1 } from '../src/zerospin/services/promotion/promotionServiceReleaseV1.ts';
@@ -98,4 +99,20 @@ export function shopperSessionDefinitionExamples() {
           .addReleaseCartItem,
     },
   });
+}
+
+export function useReadySessionExamples() {
+  const shopper = useSession(shopperSessionDefinition);
+  const promotion = useSession(promotionSessionDefinition);
+  expectTypeOf(shopper.identity).toEqualTypeOf<{ readonly userId: string }>();
+  expectTypeOf(promotion.identity).toEqualTypeOf<{ readonly userId: string }>();
+  expectTypeOf(shopper.aggregateId).toEqualTypeOf<string>();
+  // @ts-expect-error Aggregate selection is fixed for this Session.
+  shopper.aggregateId = 'another';
+  // @ts-expect-error The Session owns its identity.
+  shopper.identity = { userId: 'another' };
+  // @ts-expect-error Verified fields are readonly.
+  promotion.identity.userId = 'another';
+  // @ts-expect-error Services have no Aggregate address.
+  promotion.aggregateId;
 }

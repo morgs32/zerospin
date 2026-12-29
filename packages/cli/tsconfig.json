@@ -42,7 +42,6 @@
     }
   },
   "include": ["src"],
-  "exclude": [],
   "references": [
     {
       "path": "../sdk"

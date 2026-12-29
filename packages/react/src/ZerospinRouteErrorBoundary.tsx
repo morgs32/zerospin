@@ -6,8 +6,8 @@ import { isRouteErrorResponse, useRouteError } from 'react-router';
 import {
   getErrorDiagnostic,
   type IErrorDiagnostic,
-} from './errorDiagnostic.js';
-import { ErrorPage } from './ErrorPage.js';
+} from './errorPage/errorDiagnostic.js';
+import { ErrorPage } from './errorPage/ErrorPage.js';
 
 export function ZerospinRouteErrorBoundary() {
   const error = useRouteError();
@@ -40,7 +40,7 @@ export function ZerospinRouteErrorBoundary() {
     <ErrorPage
       diagnostic={diagnostic}
       onRetry={() => window.location.reload()}
-      defaultDetailsOpen={import.meta.env.DEV}
+      defaultDetailsOpen={import.meta.env?.DEV === true}
       retryLabel="Reload application"
     />
   );

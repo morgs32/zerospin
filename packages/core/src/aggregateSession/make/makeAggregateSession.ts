@@ -4,6 +4,7 @@ import {
 } from '@zerospin/logger';
 import { createStore } from 'zustand/vanilla';
 
+import { requireInitialized } from '../../sessionExecution/requireInitialized.ts';
 import type { ISessionExecution } from '../../sessionExecution/types.ts';
 import { isolateSessionStoreObservers } from '../../sessionFailure/isolateSessionStoreObservers.ts';
 import { makeSessionFailureReporter } from '../../sessionFailure/makeSessionFailureReporter.ts';
@@ -166,6 +167,13 @@ export function makeAggregateSession<
         pushIndex: null,
         nodeState: null,
       });
+    },
+    get aggregateId() {
+      return requireInitialized(store.getState().initialized).aggregateId;
+    },
+    get identity() {
+      const { claims } = requireInitialized(store.getState().initialized);
+      return claims.identity as DEFINITION['claimsSchema']['Type']['identity'];
     },
     get sessionId() {
       return store.getState().initialized?.sessionId ?? null;

@@ -231,11 +231,7 @@ export function makeDORepo<
     invariant(name, 'DORepo must be accessed via getByName');
 
     const key = yield* nameUtils.parseName(name);
-    if (
-      repoType !== undefined &&
-      !env.ZEROSPIN_HOSTED_REGISTRATION &&
-      !env.ZEROSPIN_HOSTED_RELEASE_RPC
-    ) {
+    if (repoType !== undefined && !env.ZEROSPIN_HOSTED_REGISTRATION) {
       yield* validateRepoSystemId({
         key,
         configuredSystemId: getInstanceSystemId(),
@@ -342,11 +338,7 @@ export function makeDORepo<
         const startup = Effect.gen({ self: this }, function* () {
           // 1 — A hosted binding can resolve the System asynchronously. Check its
           // identity and any retained schema before registering a child.
-          if (
-            repoType !== undefined &&
-            (env.ZEROSPIN_HOSTED_RELEASE_RPC ||
-              env.ZEROSPIN_HOSTED_REGISTRATION)
-          ) {
+          if (repoType !== undefined && env.ZEROSPIN_HOSTED_REGISTRATION) {
             yield* validateRepoSystemId({
               key,
               configuredSystemId: yield* Effect.promise(resolveReleaseSystemId),

@@ -6,10 +6,6 @@
     "lib": {
       "inputs": ["default", "^default", "{projectRoot}/tsconfig.json"],
       "outputs": ["{projectRoot}/dist"]
-    },
-    "test": {
-      "dependsOn": ["lib"],
-      "cache": true
     }
   }
 }

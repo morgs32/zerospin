@@ -7,6 +7,7 @@ import * as Effect from 'effect/Effect';
 import { createStore } from 'zustand/vanilla';
 
 import type { IAnyModels } from '../../models/types.ts';
+import { requireInitialized } from '../../sessionExecution/requireInitialized.ts';
 import type { ISessionExecution } from '../../sessionExecution/types.ts';
 import { isolateSessionStoreObservers } from '../../sessionFailure/isolateSessionStoreObservers.ts';
 import { makeSessionFailureReporter } from '../../sessionFailure/makeSessionFailureReporter.ts';
@@ -207,6 +208,12 @@ export function makeServiceSession<
     },
     sessionDefinition,
     models,
+    get identity() {
+      const { claims } = requireInitialized(store.getState().initialized);
+      return structuredClone(
+        claims.identity,
+      ) as DEFINITION['claimsSchema']['Type']['identity'];
+    },
     get sessionId() {
       return store.getState().initialized?.sessionId ?? null;
     },

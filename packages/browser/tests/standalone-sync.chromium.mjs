@@ -1,14 +1,7 @@
 import { afterAll, beforeAll, beforeEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  rm,
-  rmdir,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,7 +12,7 @@ import { fileURLToPath } from 'node:url';
  *   pnpm nx run @zerospin/browser:test:standalone-sync
  */
 import * as Bun from 'bun';
-import { build } from 'esbuild';
+import { build } from 'vite';
 
 import {
   serveBrowserFixture,
@@ -31,44 +24,46 @@ const createdPublicDir = await mkdir(publicDir, { recursive: true });
 const assets = await mkdtemp(join(publicDir, 'standalone-sync-'));
 const url = `${ticTacToeOrigin}/${basename(assets)}`;
 let runId;
+let openNumber;
 let server;
 
 beforeEach(() => {
+  openNumber = 0;
   runId = `standalone-sync-${randomUUID()}`;
 });
 
 beforeAll(async () => {
-  await mkdir(join(assets, 'dist'));
-  const output = await build({
-    absWorkingDir: root,
-    entryPoints: [
-      'packages/browser/tests/standalone-sync.browser.ts',
-      'packages/browser/tests/standalone-sync.worker.ts',
-    ],
-    outdir: join(assets, 'fixture'),
-    bundle: true,
-    minify: true,
-    platform: 'browser',
-    format: 'esm',
-    target: 'chrome130',
-    metafile: true,
+  const { output } = await build({
+    root,
+    configFile: false,
+    publicDir: false,
+    base: './',
+    build: {
+      outDir: join(assets, 'fixture'),
+      target: 'chrome130',
+      rolldownOptions: {
+        input: [
+          join(root, 'packages/browser/tests/standalone-sync.browser.ts'),
+          join(root, 'packages/browser/tests/standalone-sync.worker.ts'),
+        ],
+        preserveEntrySignatures: 'strict',
+        output: {
+          entryFileNames: '[name].js',
+          chunkFileNames: '[name]-[hash].js',
+          assetFileNames: '[name][extname]',
+        },
+      },
+    },
   });
   assert.ok(
-    Object.keys(output.metafile.inputs).some(name =>
-      name.endsWith('/StandaloneNode/StandaloneAggregateNode.js'),
+    output.some(
+      file =>
+        file.type === 'chunk' &&
+        file.moduleIds.some(name =>
+          name.endsWith('/StandaloneNode/StandaloneAggregateNode.js'),
+        ),
     ),
     'Fixture must include the compiled StandaloneAggregateNode',
-  );
-  await copyFile(
-    join(root, 'packages/browser/dist/sqlite.wasm'),
-    join(assets, 'dist/sqlite.wasm'),
-  );
-  await copyFile(
-    join(
-      root,
-      'packages/core/node_modules/@livestore/wa-sqlite/dist/wa-sqlite.wasm',
-    ),
-    join(assets, 'fixture/wa-sqlite.wasm'),
   );
   await writeFile(
     join(assets, 'index.html'),
@@ -101,21 +96,39 @@ const open = async (handle = 'alice') => {
     },
     console,
   });
-  await page.navigate(`${url}/index.html`);
-  await evaluate(
-    page,
-    async ({ url, runId, handle }) => {
-      globalThis.fixture = await import(
-        `${url}/fixture/standalone-sync.browser.js`
-      );
-      globalThis.counter = await globalThis.fixture.openCounter(
-        runId,
-        `${url}/fixture/standalone-sync.worker.js?run=${runId}`,
-        handle,
-      );
-    },
-    { url, runId, handle },
-  );
+  const attempt = ++openNumber;
+  try {
+    await page.navigate(`${url}/index.html`);
+    await evaluate(
+      page,
+      async ({ url, runId, handle, attempt }) => {
+        globalThis.fixture = await import(
+          `${url}/fixture/standalone-sync.browser.js`
+        );
+        const failure = globalThis.fixture.observeAttachmentFailure(runId);
+        try {
+          globalThis.counter = await globalThis.fixture.openCounter(
+            runId,
+            `${url}/fixture/standalone-sync.worker.js?run=${runId}`,
+            handle,
+          );
+        } catch (error) {
+          const detail = await failure.read();
+          console.error(
+            'Standalone open failed',
+            JSON.stringify({ attempt, ...detail }),
+          );
+          throw error;
+        } finally {
+          failure.close();
+        }
+      },
+      { url, runId, handle, attempt },
+    );
+  } catch (error) {
+    page.close();
+    throw error;
+  }
   return page;
 };
 const inspect = (page, action = 'inspect') =>
@@ -289,6 +302,14 @@ test('paused tabs converge after manual execution and reopen without duplicating
   await Promise.all([visible(first, 9, 2, 3), visible(second, 10, 2, 3)]);
   const pendingRestart = await inspect(second);
   await first.close();
+  assert.equal(
+    (
+      await evaluate(second, () =>
+        globalThis.counter.controls().getPushPaused(),
+      )
+    ).success,
+    true,
+  );
   await evaluate(
     second,
     original => globalThis.counter.initialJournal.write(original),
@@ -386,6 +407,7 @@ test('standalone retains the bound sender and address across reopen', async () =
   const observed = await evaluate(page, async () => {
     const { session, read, initialJournal, setPushPaused } = globalThis.counter;
     await setPushPaused({ pushPaused: true });
+    Object.assign(session.identity, { handle: 'mallory' });
     const payload = { id: 'fil_note', amount: 12 };
     const denied = ['alice', 'other', undefined].map(senderUserId => {
       const supplied = { ...payload, senderUserId };
@@ -410,6 +432,8 @@ test('standalone retains the bound sender and address across reopen', async () =
       before,
       staged,
       predicted: read().sender,
+      identity: session.identity,
+      aggregateId: session.aggregateId,
       original: initialJournal.read()[0],
     };
   });
@@ -421,6 +445,8 @@ test('standalone retains the bound sender and address across reopen', async () =
   assert.equal(observed.staged.success.sessionIndex, 1);
   assert.equal(observed.staged.success.payload.senderUserId, 'alice');
   assert.equal(observed.predicted, 'alice');
+  assert.deepEqual(observed.identity, { handle: 'alice', folder: 'drafts' });
+  assert.equal(observed.aggregateId, runId);
   assert.equal(observed.original.aggregateId, runId);
   assert.equal(JSON.parse(observed.original.payload).senderUserId, 'alice');
   await visible(page, 12, 0, 1);
@@ -918,9 +944,33 @@ test('a failed write retries on the same producer and only a committed reset ret
     globalThis.readPauseBeforeReset =
       globalThis.counter.controls().getPushPaused;
   });
-  await assert.rejects(
-    evaluate(failing, () => globalThis.counter.session.reset()),
+  const rejected = await evaluate(
+    failing,
+    async runId => {
+      const { session } = globalThis.counter;
+      const failure = globalThis.fixture.observeAttachmentFailure(runId);
+      try {
+        await session.reset();
+      } catch (error) {
+        const state = session.store.getState();
+        return {
+          code: error.code,
+          stored: state.failure?.code,
+          status: state.status,
+          detail: await failure.read(),
+        };
+      } finally {
+        failure.close();
+      }
+    },
+    runId,
   );
+  assert.deepEqual(rejected, {
+    code: 'node-persistence-failed',
+    stored: 'node-persistence-failed',
+    status: 'failed',
+    detail: { generation: beforeReset.generation, phase: 'owner.reset' },
+  });
   assert.equal(
     (await evaluate(observer, () => globalThis.readPauseBeforeReset())).failure
       ?.code,

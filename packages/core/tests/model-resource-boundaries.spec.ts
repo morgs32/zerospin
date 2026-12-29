@@ -2496,6 +2496,7 @@ describe('Actor SQL selections', () => {
         Effect.succeed({ identity: { userId: 'reader' }, claims: {} }),
     };
     expect(() =>
+      // @ts-expect-error The inherited authorizer requires department.
       upgradeActor({
         from: actor,
         version: 2,

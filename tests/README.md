@@ -13,10 +13,64 @@ The full command runs Vitest in Node, jsdom and Workerd, then the SharedWorker
 host checks and two-tab Standalone sync. Bun.WebView drives headless Chromium.
 A failed check fails the full run.
 
-CI runs `pnpm nx run zerospin:test:types` once in the checks job. Four runners
-split Vitest by file with `pnpm nx run zerospin:test:vitest -- --shard=1/4`
-through `--shard=4/4`. The browser job runs `pnpm nx run zerospin:test:browser`
-for SharedWorker checks and Standalone sync.
+## Test one package or example
+
+```sh
+pnpm nx test @zerospin/core
+pnpm nx test shopping
+pnpm nx test @zerospin/system-worker -- --project workerd/service-publication
+```
+
+Nx infers a test command from the first `*.spec.ts`, `*.spec.tsx` or `*.spec.mjs` under
+an owner's `src/` or `tests/` and removes it when the last spec goes away.
+The Bun.WebView specs under `tests/browser/` stay in the separate browser suite.
+Put single-method specs beside the method. Keep behavior suites in the
+owner's `tests/` directory. No package script or Vitest config is needed.
+
+The command builds dependencies, typechecks that owner's tests and runs
+its Vitest suites. Additional filters narrow the selection. The shared
+[root configuration](../vitest.config.mts) selects Node, Shopping's jsdom
+environment and the isolated workerd variants. Workerd fixtures still need
+their runtime declarations. Keep compile-only assertions under `tests/`
+in files such as `contracts.typecheck.ts`.
+
+Use `pnpm nx run zerospin:test` for a single full workspace run.
+With `pnpm nx run-many -t test` each owner runs its own Vitest suites and
+the root runs workspace script tests, workspace typing and browser checks.
+
+One Linux runner schedules the full checks graph. Nx runs `zerospin:test-types`
+once alongside lint, typechecks, builds and `@zerospin/list-system-example:package:ios`.
+`docs:build` waits for `docs:ts` to finish because `next build` clears
+`.next/types` while `tsc` needs the route types written there by `next typegen`.
+Trusted runs use the Nx Cloud cache. After Nx completes, the runner
+checks the generated or restored archive with
+`unzip -t examples/list-system/dist/zerospin-system.zip`. The independent macOS
+job [generates its Swift resources](../packages/native/README.md#generate-swift-resources-from-a-clean-checkout)
+from the same revision, then builds SwiftPM, both simulator apps and the
+Tic-Tac-Toe UI tests.
+
+Seven runners each execute Vitest once per attempt. Run a group locally with
+`pnpm nx run zerospin:ci-vitest -- service`, replacing `service` with the group name.
+
+| Group       | Scope                                                          |
+| ----------- | -------------------------------------------------------------- |
+| `service`   | System Worker `service-*` directories except `service-actor-*` |
+| `agents`    | System Worker `agent-*` and `service-actor-*` directories      |
+| `aggregate` | System Worker `aggregate-*` directories                        |
+| `runtime`   | Remaining System Worker tests, including Native API            |
+| `core`      | Core and Browser                                               |
+| `tools`     | CLI, SDK and Native                                            |
+| `remaining` | Examples, scripts and all other packages                       |
+
+Nx can reuse the library builds. Only the head of a main push uses the
+read-write environment. Trusted PRs use read-only access. Forks and earlier
+revisions in a push run without Nx Cloud.
+
+Three runners split the browser suite by file with
+`pnpm nx run zerospin:ci-browser -- --shard=1/3` through `--shard=3/3`.
+Each runner builds the fixture and runs its share of the connected Session,
+Team Chatroom workerd and Standalone sync tests. Run the full suite locally
+with `pnpm nx run zerospin:test:browser`.
 
 | Owner                                                   | Runtime coverage                                                                                                                                           |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -48,6 +102,50 @@ For Service, `installServiceNodeView` restores both inverses when a delta
 removes the destination folder. Replay keeps the predicted move even when
 the destination is no longer visible.
 The next delivery covers the command and clears the stored inverses.
+
+## Verify Vitest coverage across runners
+
+Use the exact revision shown by **Check revision** (the merge commit for a PR).
+With dependencies installed, build the test prerequisites and compare discovery
+from each Nx owner plus root scripts and from the seven CI groups with unsharded
+Vitest discovery.
+
+```sh
+pnpm nx run zerospin:test-types
+node scripts/verify-vitest.mjs owners
+node scripts/verify-vitest.mjs groups
+```
+
+Use a current GitHub CLI to compare each completed attempt with the same
+discovery. If every pair is missing, check that `gh run view --log` includes
+the reusable workflow’s Vitest jobs. Version 2.36.0 omitted them in testing.
+Supply the workflow run ID and attempt number.
+
+```sh
+run=123456789
+attempt=1
+gh run view "$run" --attempt "$attempt" --log |
+  node scripts/verify-vitest.mjs "$(git rev-parse HEAD)/$run/$attempt"
+```
+
+Set `ZEROSPIN_VITEST_RUN` to the same `commit/run/attempt` value on all
+execution units. The reporter records the Vitest project and repository-relative
+path when a module passes or fails. The comparison rejects missing, unexpected
+and repeated pairs, including variants sharing a file. It checks execution
+separately from test success. Check the job results and Nx cache summaries too.
+
+For local comparisons, use a fresh identifier for each run. Nx includes it
+in the local test cache key so that only library builds can replay across runs.
+
+```sh
+logs=$(mktemp -d)
+run=$(uuidgen)
+ZEROSPIN_VITEST_RUN=$run pnpm nx run zerospin:test --outputStyle=stream > "$logs/workspace.log"
+node scripts/verify-vitest.mjs "$run" < "$logs/workspace.log"
+run=$(uuidgen)
+ZEROSPIN_VITEST_RUN=$run pnpm nx run-many -t test --outputStyle=stream > "$logs/owners.log"
+node scripts/verify-vitest.mjs "$run" < "$logs/owners.log"
+```
 
 ## Choosing recovery cases
 

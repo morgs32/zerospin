@@ -16,7 +16,7 @@ import { VersionSchema } from '../declaration/VersionSchema.ts';
 import {
   actorIdentityClaims,
   aggregateIdentityClaims,
-  assertInheritedActorClaims,
+  assertInheritedActorPolicy,
   selectionFields,
 } from '../identity/actorClaimsSchema.ts';
 import { AuthenticationPolicySchema } from '../identity/AuthenticationPolicySchema.ts';
@@ -241,18 +241,18 @@ function captureActor(props: {
       'Declare the authorization policy with its pinned Aggregate APIs',
     );
   }
-  const claims = authentication.claimsSchema ?? Schema.Struct({});
-  const claimsSchema = makeClaims(authentication.identity, claims);
   if (
-    previous?.claimsSchema &&
+    previous?.authentication &&
     ((authorize && authorize !== allow && authorize === previous.authorize) ||
       (session?.initialize &&
-        session.initialize === previous.session?.initialize))
+        session.initialize === previous.session?.initialize) ||
+      Object.keys(guards).some(name => guards[name] === previous.guards[name]))
   ) {
-    assertInheritedActorClaims(previous.claimsSchema, claimsSchema);
+    assertInheritedActorPolicy(previous.authentication, authentication);
   }
+  const claims = authentication.claimsSchema ?? Schema.Struct({});
   return Object.assign(captured, {
-    claimsSchema,
+    claimsSchema: makeClaims(authentication.identity, claims),
     authorize: authorize ?? allow,
   });
 }

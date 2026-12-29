@@ -183,7 +183,7 @@ function openFixture(
         const { status, initialized, nodeState, failure } = store.getState();
         return { status, initialized, nodeState, failure };
       };
-      return { ...observed, receiver, lifecycle, readState };
+      return { ...observed, receiver, lifecycle, readState, session };
     });
     return { ...(yield* attach), attach, db, readStorage };
   });
@@ -238,6 +238,27 @@ describe('Service browser replica', () => {
         }),
     );
   }
+
+  it.effect('admits renewed expiry and keeps the verified identity', () =>
+    Effect.gen(function* () {
+      const { receiver, session } = yield* openFixture();
+      const renewed = { ...claims, expiresAt: 2_000_000_000_000 };
+      receiver.view({ ...initial, identity: { ...identity, claims: renewed } });
+      expect(session.identity).toEqual(claims.identity);
+      Object.assign(session.identity, { userId: 'changed' });
+      expect(session.identity).toEqual(claims.identity);
+      expect(() =>
+        receiver.view({
+          ...initial,
+          identity: {
+            ...identity,
+            claims: { ...renewed, identity: { userId: 'other' } },
+          },
+        }),
+      ).toThrow(expect.objectContaining({ code: conflict }));
+      expect(session.identity).toEqual(claims.identity);
+    }),
+  );
 
   it.effect.each(changedBinding)(
     'isolates callback mutations and rejects a new $field',
@@ -305,6 +326,7 @@ describe('Service browser replica', () => {
     () =>
       Effect.gen(function* () {
         const {
+          session,
           receiver,
           db,
           lifecycle,
@@ -324,8 +346,13 @@ describe('Service browser replica', () => {
         yield* Effect.promise(() => receiver.reset({ preservePending: true }));
         expect(receiver.readSubscriptionRows()).toEqual(originals);
         expect(readState().initialized).toBeNull();
+        const unavailable = expect.objectContaining({
+          code: 'session-not-initialized',
+        });
+        expect(() => session.identity).toThrow(unavailable);
         receiver.view(initial);
         receiver.attachmentReady();
+        expect(session.identity).toEqual(claims.identity);
         expect(readStorage().commands).toEqual(originals);
         expect(originatingCommands.get(key)).toBe('increment');
         expect(reports).toEqual([]);

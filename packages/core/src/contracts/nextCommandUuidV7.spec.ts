@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { nextCommandUuidV7 } from '../src/contracts/nextCommandUuidV7.ts';
+import { nextCommandUuidV7 } from './nextCommandUuidV7.ts';
 
 it('resumes a UUIDv7 sequence across clock stalls, regressions and exhaustion', () => {
   const previous = '00000000-002a-7ffd-89ab-000000000000';

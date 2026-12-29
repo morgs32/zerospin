@@ -220,6 +220,7 @@ export class ServiceVersionRepo
 
   override onRepoStartup() {
     return initializeServiceBranch(this.db, this.ctx.storage, this.key).pipe(
+      Effect.provideService(ServiceChains, { getRepo: getServiceChain }),
       Effect.andThen(catchupMaterialization({ repo: this, key: this.key })),
     );
   }

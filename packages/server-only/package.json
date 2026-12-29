@@ -1,11 +1,12 @@
 {
   "name": "@zerospin/server-only",
-  "version": "1.0.0-alpha.30",
+  "version": "1.0.0-alpha.33",
   "private": false,
   "type": "module",
   "exports": {
     ".": {
       "react-server": "./empty.js",
+      "zerospin-native": "./empty.js",
       "workerd": "./empty.js",
       "node": "./empty.js",
       "default": "./index.js"

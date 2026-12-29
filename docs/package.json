@@ -15,6 +15,13 @@
     "storybook": "storybook dev --port ${PORT:-12020} --no-open",
     "build-storybook": "storybook build"
   },
+  "nx": {
+    "targets": {
+      "build": {
+        "dependsOn": ["^lib", "ts"]
+      }
+    }
+  },
   "portless": {
     "name": "docs.zerospin",
     "script": "dev:app",

@@ -2,7 +2,7 @@
 name: zerospin-react
 description: >-
   Use when acquiring a managed Zerospin React session, publishing a handle,
-  reading claims or live queries, changing identity, or cleaning up an owner.
+  reading identity or live queries, changing identity, or cleaning up an owner.
 metadata:
   purpose: Connect explicit initialization, typed UI context and live reads.
   type: core
@@ -33,7 +33,8 @@ Load `@zerospin/sdk#zerospin-parallel-models` first. Model edits after seed use 
 4. Gate database readers and command controls with `<SessionReady
 definition={definition} fallback={...}>`.
    The loading fallback defaults to null. The gate throws terminal errors to the nearest app error boundary. Use `useSession(definition)` inside ready content, then
-   ordinary useLiveQuery, command functions and useClaims. `useSessionState(definition)`
+   read `session.identity` and, for Aggregates, `session.aggregateId` directly.
+   Use `useLiveQuery` for model reads and command functions for writes. `useSessionState(definition)`
    reads isEnabled/isReady/error outside the gate without suspension.
 5. The handle exposes isEnabled, isReady, error and a ready-only session.
    Readiness can withdraw during recovery. Service readiness does not guarantee

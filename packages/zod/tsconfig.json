@@ -39,7 +39,6 @@
     "types": ["node"]
   },
   "include": ["src/**/*.ts"],
-  "exclude": [],
   "references": [
     {
       "path": "../shapes"
