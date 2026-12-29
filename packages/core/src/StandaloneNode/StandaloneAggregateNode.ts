@@ -210,11 +210,7 @@ export class StandaloneAggregateNode {
             ...historySubmission(command, null),
             aggregateVersion: command.aggregateVersion,
             aggregateIndex: execution?.aggregateIndex ?? null,
-            outcome: outcome && {
-              phase: 'execution',
-              ...outcome.result,
-              finalizedAt: outcome.finalizedAt,
-            },
+            outcome: outcome && { phase: 'execution', ...outcome },
           });
         }
         if (!page || rows.length < 100) return { commands, hasOlder: false };

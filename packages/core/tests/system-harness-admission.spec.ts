@@ -114,11 +114,12 @@ describe('Service harness admission', () => {
           concurrency: 2,
         });
 
-        const success = { _tag: 'Success', success: 'executed' };
-        expect(outcomes.map(({ result }) => result)).toEqual([
-          success,
-          success,
-        ]);
+        const success = {
+          _tag: 'Success',
+          success: 'executed',
+          finalizedAt: expect.any(Date),
+        };
+        expect(outcomes).toEqual([success, success]);
         const id = expect.stringMatching(
           /^cmd_orders_[0-9a-f]{8}-[0-9a-f]{4}-7/u,
         );
@@ -241,9 +242,10 @@ describe('Aggregate harness admission', () => {
       yield* Deferred.await(admissionChecked);
       state.access = Effect.succeed(false);
       yield* Deferred.succeed(release, true);
-      expect((yield* Fiber.join(pending)).result).toMatchObject({
+      expect(yield* Fiber.join(pending)).toMatchObject({
         _tag: 'Failure',
         failure: { code: 'actor-access-denied' },
+        finalizedAt: expect.any(Date),
       });
 
       expect(state.executions).toBe(0);

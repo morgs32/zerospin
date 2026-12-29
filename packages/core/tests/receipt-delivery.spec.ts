@@ -40,6 +40,7 @@ import { runHarnessExternal } from '@zerospin/core/testing/systemHarness/runHarn
 import { makeZerospinError } from '@zerospin/error';
 import { CuidFactory, encodeShape, primitives } from '@zerospin/shapes';
 import { Context, Effect, Exit, Layer, Schema } from 'effect';
+import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
 
 import { openTestDb } from '../../../tests/support/openTestDb.ts';
@@ -1137,10 +1138,10 @@ describe('Receipt continuations', () => {
           payload: null,
         });
         expect(result.outcome.finalizedAt).toBeInstanceOf(Date);
-        if (result.outcome.result._tag !== 'Failure') {
+        if (result.outcome._tag !== 'Failure') {
           expect.fail('Expected a mapper refusal');
         }
-        const { failure } = result.outcome.result;
+        const { failure } = result.outcome;
         expect(failure.code).toBe('external-continuation-payload-failed');
         const retained = {
           kind: 'continuation' as const,
@@ -1159,6 +1160,7 @@ describe('Receipt continuations', () => {
         expect(conflict).toMatchObject({
           code: 'system-harness-command-identity-conflict',
         });
+        yield* TestClock.adjust('1 second');
         const retry = yield* executor.executeContinuation(store, retained);
         expect(retry.command).toEqual(result.command);
         expect(retry.outcome).toEqual(result.outcome);

@@ -787,7 +787,11 @@ describe('makeIdentity', () => {
           contractName: 'send',
           payload: { body: 'hello' },
         });
-        expect(outcome.result).toEqual({ _tag: 'Success', success: 'alice' });
+        expect(outcome).toEqual({
+          _tag: 'Success',
+          success: 'alice',
+          finalizedAt: expect.any(Date),
+        });
       }),
   );
 

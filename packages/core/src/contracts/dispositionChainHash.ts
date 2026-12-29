@@ -11,7 +11,7 @@ export function encodeDispositionTuple(props: {
 }): string {
   const { previousHash, index, commandId, outcome } = props;
 
-  return JSON.stringify([previousHash, index, commandId, outcome.result._tag]);
+  return JSON.stringify([previousHash, index, commandId, outcome._tag]);
 }
 
 export async function hashDispositionChain(preimage: string): Promise<string> {

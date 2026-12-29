@@ -1926,7 +1926,7 @@ describe('Standalone execution tables', () => {
         await first.stop();
         await first.closeStorage();
         if (conflict === 'storage version') {
-          await db.run(sql`PRAGMA user_version = 0`);
+          await db.run(sql`PRAGMA user_version = 23`);
         } else {
           const unbound = compileSqliteTableDefinition(note.drizzleSchema, {
             foreignKeys: false,
@@ -2055,8 +2055,23 @@ describe('Standalone authoritative execution controls', () => {
             claims: { ...gameRequest.claims, identity: { userId: 'another' } },
           });
           await attachment.node.accept({ ...input, sessionIndex: 3 });
+          const pending = await attachment.node.readHistory({
+            expectedNodeId: attachment.boundNodeId,
+            claims: gameRequest.claims,
+          });
+          expect(pending.commands.map(command => command.outcome)).toEqual([
+            null,
+            null,
+          ]);
         });
         yield* first.drainProgram();
+        const originalPage = yield* Effect.promise(() =>
+          attachment.node.readHistory({
+            expectedNodeId: attachment.boundNodeId,
+            claims: gameRequest.claims,
+            page: { limit: 2 },
+          }),
+        );
         yield* Effect.promise(async () => {
           await first.stop();
           await first.closeStorage();
@@ -2090,10 +2105,18 @@ describe('Standalone authoritative execution controls', () => {
             commands: [
               {
                 sessionIndex: 1,
-                outcome: { phase: 'execution', _tag: 'Success' },
+                outcome: {
+                  phase: 'execution',
+                  _tag: 'Success',
+                  success: null,
+                  finalizedAt: expect.any(Date),
+                },
               },
             ],
           });
+          expect([...latest.commands, ...older.commands]).toEqual(
+            originalPage.commands,
+          );
           expect(older.commands[0]).not.toHaveProperty('claims');
           expect(await api.readHistorySubmissions()).toEqual([]);
         });

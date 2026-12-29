@@ -32,7 +32,7 @@ completion. Only a sole typed failure is shown as that error. Mixed Causes retai
 the full Cause in the unexpected-error diagnostic. Seed modules export a named
 `seeds` program with the shape `(api: ISystemApi) => Effect<void, unknown, never>`.
 The program executes typed System-granted commands in its authored order, checks each
-canonical `outcome.result`, and stops on business Failure. Stable command IDs recover
+`outcome._tag`, and stops on business Failure. Stable command IDs recover
 previously admitted outcomes when rerun; earlier command transactions remain committed
 if a later command fails. The CLI reports “Seed program completed” for successful void
 completion and does not count submitted commands.

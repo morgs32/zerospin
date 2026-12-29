@@ -232,7 +232,7 @@ export function makeAgentViewMaterialization(agent: IAgentRelease) {
       let previousIndex = -1;
       for (const output of operations) {
         if (
-          outcome.result._tag !== 'Success' ||
+          outcome._tag !== 'Success' ||
           output.operationIndex <= previousIndex
         ) {
           return yield* makeZerospinError('projection-operation-invalid');

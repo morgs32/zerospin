@@ -172,12 +172,12 @@ export function makeHarnessExecutor(props: {
       );
     yield* agents.catchUp(store);
     if (previous !== undefined) {
-      if (previous.outcome.result._tag === 'Success') {
+      if (previous.outcome._tag === 'Success') {
         const value =
           contract.result === undefined
             ? undefined
             : yield* Schema.decodeUnknownEffect(contract.result)(
-                previous.outcome.result.success,
+                previous.outcome.success,
               ).pipe(
                 Effect.updateContext<never, never>(() => Context.empty()),
                 mapParseError({
@@ -214,13 +214,15 @@ export function makeHarnessExecutor(props: {
     let resultExit: IHarnessExecution['exit'];
     if (Exit.isSuccess(exit)) {
       outcome = {
-        result: { _tag: 'Success', success: exit.value.encodedResult },
+        _tag: 'Success',
+        success: exit.value.encodedResult,
         finalizedAt,
       };
       resultExit = Exit.succeed(exit.value.value);
     } else if (denied) {
       outcome = {
-        result: { _tag: 'Failure', failure: yield* encodeError(denied) },
+        _tag: 'Failure',
+        failure: yield* encodeError(denied),
         finalizedAt,
       };
       resultExit = exit;
@@ -229,7 +231,7 @@ export function makeHarnessExecutor(props: {
         contract,
         cause: exit.cause,
       });
-      outcome = { result: { _tag: 'Failure', failure }, finalizedAt };
+      outcome = { _tag: 'Failure', failure, finalizedAt };
       resultExit = Exit.failCause(exit.cause);
     }
     const execution: IHarnessExecution = {
@@ -393,7 +395,8 @@ export function makeHarnessExecutor(props: {
         command: structuredClone(retained),
         exit: Exit.fail(makeZerospinError(failure)),
         outcome: {
-          result: { _tag: 'Failure', failure: structuredClone(failure) },
+          _tag: 'Failure',
+          failure: structuredClone(failure),
           finalizedAt: new Date(yield* Clock.currentTimeMillis),
         },
       };

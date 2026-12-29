@@ -40,7 +40,6 @@ export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
     if (release.version !== continuation.ownerVersion) {
       return yield* makeZerospinError('command-continuation-owner-mismatch');
     }
-    const result = outcome.result;
     const operations = getCommandOperationDeclarations(
       release,
       continuation.declaration,
@@ -66,7 +65,7 @@ export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
       return yield* makeZerospinError('command-continuation-unregistered');
     }
     const { onSuccess, onFailure } = operation;
-    const branch = result._tag === 'Success' ? onSuccess : onFailure;
+    const branch = outcome._tag === 'Success' ? onSuccess : onFailure;
     if (branch === undefined) return null;
     if (release.contracts[branch.contract.commandName] !== branch.contract) {
       return yield* makeZerospinError('command-continuation-unregistered');
@@ -82,12 +81,12 @@ export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
       }),
     );
     let build: () => Effect.Effect<unknown, unknown, unknown>;
-    if (result._tag === 'Success' && onSuccess !== undefined) {
+    if (outcome._tag === 'Success' && onSuccess !== undefined) {
       const success =
         operation.contract.result === undefined
           ? null
           : yield* Schema.decodeUnknownEffect(operation.contract.result)(
-              result.success,
+              outcome.success,
             ).pipe(
               mapParseError({
                 code: 'command-continuation-result-invalid',
@@ -95,8 +94,8 @@ export const buildCommandContinuation = Effect.fn('buildCommandContinuation')(
               }),
             );
       build = () => onSuccess.payload({ payload, success });
-    } else if (result._tag === 'Failure' && onFailure !== undefined) {
-      build = () => onFailure.payload({ payload, failure: result.failure });
+    } else if (outcome._tag === 'Failure' && onFailure !== undefined) {
+      build = () => onFailure.payload({ payload, failure: outcome.failure });
     } else {
       return yield* makeZerospinError('command-continuation-unregistered');
     }

@@ -929,7 +929,8 @@ describe('Scheduled Agent commands', () => {
     },
   });
   const outcome = {
-    result: { _tag: 'Success', success: null },
+    _tag: 'Success',
+    success: null,
     finalizedAt: updatedAt,
   } as const;
   const position = (index: number) => ({
@@ -1151,42 +1152,43 @@ describe('Scheduled Agent commands', () => {
   const failed = {
     _tag: 'Failure',
     failure: RowNotFound.make().toJson(),
+    finalizedAt: updatedAt,
   } as const;
   const missing = { ...updateReservation(20), resourceId: 'res_missing' };
   it.effect.each([
     {
       problem: 'operations on failure',
       operations: [updateReservation(25)],
-      result: failed,
+      outcome: failed,
       code: 'projection-operation-invalid',
     },
     {
       problem: 'duplicate operation index',
       operations: [updateReservation(10), updateReservation(25)],
-      result: outcome.result,
+      outcome,
       code: 'projection-operation-invalid',
     },
     {
       problem: 'missing update row',
       operations: [missing],
-      result: outcome.result,
+      outcome,
       code: 'operation-row-not-found',
     },
     {
       problem: 'missing deletion row',
       operations: [{ ...missing, operationName: 'delete', body: '{}' }],
-      result: outcome.result,
+      outcome,
       code: 'operation-row-not-found',
     },
     {
       problem: 'wrong model version',
       operations: [{ ...updateReservation(25), modelVersion: 2 }],
-      result: outcome.result,
+      outcome,
       code: 'replay-current-applied-operation-invalid',
     },
   ] as const)(
     'preserves the projection and checkpoint on $problem',
-    ({ operations, result, code }) =>
+    ({ operations, outcome, code }) =>
       Effect.gen(function* () {
         const db = yield* openAgentDb;
         const view = makeAgentViewMaterialization(expirationAgent);
@@ -1207,7 +1209,7 @@ describe('Scheduled Agent commands', () => {
         const before = stored();
         const command = {
           ...position(1),
-          outcome: { ...outcome, result },
+          outcome,
           operations,
         };
         const exit = yield* Effect.exit(

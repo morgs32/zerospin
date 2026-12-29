@@ -15,7 +15,10 @@ import type {
   IAggregateSessionDefinition,
 } from '../aggregateSession/types.ts';
 import { applyOperationTx } from '../contracts/applyOperationTx.ts';
-import { CommandOutcomeSchema } from '../contracts/CommandOutcomeSchema.ts';
+import {
+  CommandOutcomeSchema,
+  type ICommandOutcome,
+} from '../contracts/CommandOutcomeSchema.ts';
 import { decodeAndAdaptPayload } from '../contracts/decodeAndAdaptPayload/decodeAndAdaptPayload.ts';
 import {
   encodeDispositionTuple,
@@ -180,14 +183,11 @@ export const executeStandaloneCommand = makeFn(
 
   // 4 — A refusal advances the checkpoint with an empty delta.
   const finalizedAt = new Date();
-  const outcome = {
-    result: Exit.isSuccess(exit)
-      ? { _tag: 'Success' as const, success: exit.value.result }
-      : failure === null
-        ? yield* Effect.die(new Error('Missing standalone command outcome'))
-        : { _tag: 'Failure' as const, failure },
-    finalizedAt,
-  };
+  const outcome: ICommandOutcome = Exit.isSuccess(exit)
+    ? { _tag: 'Success', success: exit.value.result, finalizedAt }
+    : failure === null
+      ? yield* Effect.die(new Error('Missing standalone command outcome'))
+      : { _tag: 'Failure', failure, finalizedAt };
   const aggregateIndex = checkpoint.aggregateIndex + 1;
   // The selected final carries only a failure and resource delta. Persist the
   // actual result before the outer transaction advances the checkpoint.
