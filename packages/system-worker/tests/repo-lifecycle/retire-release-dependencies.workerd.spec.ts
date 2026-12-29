@@ -33,16 +33,16 @@ import { system as directory } from '../team-chatroom-http/directory-recovery/sy
 import { system as chatroom } from '../team-chatroom-http/system.ts';
 
 import { accountV1 } from './accountV1.ts';
-import { bookingsV1 } from './bookingsV1.ts';
-import { bookingsV2 } from './bookingsV2.ts';
+import { eventsV1 } from './eventsV1.ts';
+import { eventsV2 } from './eventsV2.ts';
 import { reportsV1 } from './reportsV1.ts';
 import { system } from './system.ts';
 
 const original = makeSystemSpec({ system });
-const withBookings = makeSystemSpec({
+const withEvents = makeSystemSpec({
   system: makeSystem({
     ...system,
-    services: { ...system.services, bookings: { releases: { 1: bookingsV1 } } },
+    services: { ...system.services, events: { releases: { 1: eventsV1 } } },
   }),
 });
 const updated = makeSystemSpec({
@@ -50,22 +50,26 @@ const updated = makeSystemSpec({
     ...system,
     services: {
       ...system.services,
-      bookings: { releases: { 1: bookingsV1, 2: bookingsV2 } },
+      events: { releases: { 1: eventsV1, 2: eventsV2 } },
     },
   }),
 });
 const reservations = { serviceName: 'reservations', serviceVersion: 1 };
-const bookings = { serviceName: 'bookings', serviceVersion: 1 };
+const reservationsV2Release = {
+  serviceName: 'reservations',
+  serviceVersion: 2,
+};
+const eventsV1Release = { serviceName: 'events', serviceVersion: 1 };
 const dependency = {
   status: 'dependency',
-  source: bookings,
-  caller: 'book',
+  source: eventsV1Release,
+  caller: 'approveEvent',
   binding: 'extension',
   release: reservations,
   contractName: 'createReservation',
   contractVersion: 1,
 };
-const blockedByBooking = {
+const blockedByApproval = {
   _tag: 'Success',
   success: { status: 'blocked', release: reservations, blockers: [dependency] },
 };
@@ -147,9 +151,9 @@ it('observes a new extension committed during Chain inspection and keeps its pin
   const systemId = getInstanceSystemId();
   const pin = {
     systemId,
-    release: bookings,
-    specHash: withBookings.hash,
-    versionId: 'bookings-v1-worker',
+    release: eventsV1Release,
+    specHash: withEvents.hash,
+    versionId: 'events-v1-worker',
   };
   expect(
     (await catalog.registerSystemSpec({ spec: original })).result._tag,
@@ -167,26 +171,29 @@ it('observes a new extension committed during Chain inspection and keeps its pin
     ).result._tag,
   ).toBe('Success');
 
-  let inspectedIdle = false;
-  const resume = Promise.withResolvers<void>();
   const inspect = ServiceChain.prototype.inspectReleaseWork;
+  let inspected: Awaited<ReturnType<typeof inspect>> | undefined;
+  const resume = Promise.withResolvers<void>();
   vi.spyOn(ServiceChain.prototype, 'inspectReleaseWork').mockImplementationOnce(
     async function (this: ServiceChain, version, registrationId) {
       const result = await inspect.call(this, version, registrationId);
-      inspectedIdle =
-        result.result._tag === 'Success' &&
-        result.result.success.work.length === 0;
+      inspected = result;
       await resume.promise;
       return result;
     },
   );
   const retirement = catalog.retireRelease(reservations);
   try {
-    await expect.poll(() => inspectedIdle).toBe(true);
+    await expect
+      .poll(() => inspected?.result)
+      .toMatchObject({
+        _tag: 'Success',
+        success: { work: [] },
+      });
     expect(
       (
         await catalog.registerSystemSpec({
-          spec: withBookings,
+          spec: withEvents,
           ownerReleases: [pin],
         })
       ).result._tag,
@@ -194,59 +201,84 @@ it('observes a new extension committed during Chain inspection and keeps its pin
   } finally {
     resume.resolve();
   }
-  expect((await retirement).result).toEqual(blockedByBooking);
+  expect((await retirement).result).toEqual(blockedByApproval);
 
   await evictDurableObject(catalog);
-  // Neither upgrading nor omitting Bookings retires its older accepted release.
+  // Neither upgrading nor omitting Events retires its older accepted release.
   for (const spec of [updated, original]) {
     expect((await catalog.registerSystemSpec({ spec })).result._tag).toBe(
       'Success',
     );
     expect((await catalog.retireRelease(reservations)).result).toEqual(
-      blockedByBooking,
+      blockedByApproval,
     );
   }
-  for (const release of [bookings, reservations]) {
+  for (const release of [eventsV1Release, reservations]) {
     expect((await catalog.retireRelease(release)).result).toEqual({
       _tag: 'Success',
       success: { status: 'retired', release },
     });
   }
+  expect((await catalog.retireRelease(reservationsV2Release)).result).toEqual({
+    _tag: 'Success',
+    success: {
+      status: 'blocked',
+      release: reservationsV2Release,
+      blockers: [
+        {
+          ...dependency,
+          source: { serviceName: 'events', serviceVersion: 2 },
+          release: reservationsV2Release,
+        },
+      ],
+    },
+  });
   expect((await catalog.preflightDeployment(updated)).result).toMatchObject({
     _tag: 'Success',
     success: { acceptedOwnerReleases: [pin] },
   });
 });
 
-it('keeps the Bookings v1 command pin when the catalog first accepts Reservations v2', async () => {
+it('keeps the Events v1 extension pin when the catalog first accepts Reservations v2', async () => {
   const catalog = exports.SystemRepo.getByName('system');
-  const body = structuredClone(withBookings);
+  const body = structuredClone(withEvents);
   Reflect.deleteProperty(body.services.reservations!.releases, 2);
-  const initialWithBookings = { ...body, hash: hashSystemSpec(body) };
-  const reservationsV2 = { serviceName: 'reservations', serviceVersion: 2 };
+  const initialWithEvents = { ...body, hash: hashSystemSpec(body) };
   expect(
-    (await catalog.registerSystemSpec({ spec: initialWithBookings })).result
-      ._tag,
+    (await catalog.registerSystemSpec({ spec: initialWithEvents })).result._tag,
   ).toBe('Success');
-  expect((await catalog.getAcceptedSystemSpec(reservationsV2)).result).toEqual({
+  expect(
+    (await catalog.getAcceptedSystemSpec(reservationsV2Release)).result,
+  ).toEqual({
     _tag: 'Success',
     success: null,
   });
   expect((await catalog.retireRelease(reservations)).result).toEqual(
-    blockedByBooking,
+    blockedByApproval,
   );
 
   expect(
-    (await catalog.registerSystemSpec({ spec: withBookings })).result._tag,
+    (await catalog.registerSystemSpec({ spec: withEvents })).result._tag,
   ).toBe('Success');
   expect(
-    (await catalog.getAcceptedSystemSpec(reservationsV2)).result,
+    (await catalog.getAcceptedSystemSpec(reservationsV2Release)).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { hash: withBookings.hash },
+    success: { hash: withEvents.hash },
   });
   expect((await catalog.retireRelease(reservations)).result).toEqual(
-    blockedByBooking,
+    blockedByApproval,
+  );
+
+  // The later catalog omits both Services, including their V1 releases.
+  const omitted = makeSystemSpec({
+    system: makeSystem({ name: system.name, aggregates: {} }),
+  });
+  expect(
+    (await catalog.registerSystemSpec({ spec: omitted })).result._tag,
+  ).toBe('Success');
+  expect((await catalog.retireRelease(reservations)).result).toEqual(
+    blockedByApproval,
   );
 });
 
@@ -255,7 +287,7 @@ it('rejects an extension whose destination retires between deployment preflight 
   expect(
     (await catalog.registerSystemSpec({ spec: original })).result._tag,
   ).toBe('Success');
-  expect((await catalog.preflightDeployment(withBookings)).result._tag).toBe(
+  expect((await catalog.preflightDeployment(withEvents)).result._tag).toBe(
     'Success',
   );
   expect((await catalog.retireRelease(reservations)).result).toEqual({
@@ -267,12 +299,12 @@ it('rejects an extension whose destination retires between deployment preflight 
     failure: { code: 'owner-release-retired', extra: dependency },
   };
   expect(
-    (await catalog.registerSystemSpec({ spec: withBookings })).result,
+    (await catalog.registerSystemSpec({ spec: withEvents })).result,
   ).toMatchObject(rejection);
-  expect(
-    (await catalog.preflightDeployment(withBookings)).result,
-  ).toMatchObject(rejection);
-  expect(await catalog.hasAcceptedSystemSpec(withBookings.hash)).toBe(false);
+  expect((await catalog.preflightDeployment(withEvents)).result).toMatchObject(
+    rejection,
+  );
+  expect(await catalog.hasAcceptedSystemSpec(withEvents.hash)).toBe(false);
   expect((await catalog.getAcceptedSystemSpec()).result).toMatchObject({
     _tag: 'Success',
     success: { hash: original.hash },
@@ -286,7 +318,7 @@ it('rejects an extension whose destination retires between deployment preflight 
  */
 it('keeps pending hosted dependencies executable and rejects a retired dependency before acceptance', async () => {
   const catalog = exports.SystemRepo.getByName('system');
-  const modules = getHostedReleases(withBookings).map(release => ({
+  const modules = getHostedReleases(withEvents).map(release => ({
     release,
     buildSha256: 'a'.repeat(64),
   }));
@@ -332,7 +364,7 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
 
     // 2. An unfinished addition protects its dependency until the upload fails.
     const attempt = { attemptId: crypto.randomUUID(), acceptanceOrder: 2 };
-    const candidate = { spec: withBookings, modules };
+    const candidate = { spec: withEvents, modules };
     expect(
       await execute({
         ...attempt,
@@ -343,7 +375,7 @@ it('keeps pending hosted dependencies executable and rejects a retired dependenc
       }),
     ).toEqual({ status: 'ready' });
     expect((await instance.retireRelease(reservations)).result).toEqual(
-      blockedByBooking,
+      blockedByApproval,
     );
     await execute({
       ...attempt,
