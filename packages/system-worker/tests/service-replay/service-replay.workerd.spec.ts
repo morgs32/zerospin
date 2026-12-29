@@ -430,6 +430,7 @@ const sameSlot = JSON.stringify({
 });
 
 historical.each([
+  ['missing authorization decision', {}],
   ['command ID', { id: 'cmd_other' }],
   ['position', { serviceIndex: 2 }],
   ['name', { serviceName: 'another' }],
@@ -448,7 +449,7 @@ historical.each([
   ],
 ] as const)(
   'rejects a conflicting original Service %s after compaction',
-  async (_, change) => {
+  async (field, change) => {
     const { source, repo } = await openServiceReservations();
     using session = await observeOperator(actor.nodeId);
     const admission = await source.admitFromServiceNode({
@@ -467,13 +468,25 @@ historical.each([
       .spyOn(ServiceVersionChain.prototype, 'getEvaluatedCommand')
       .mockImplementation(async function (this: ServiceVersionChain, props) {
         if (this.key.serviceVersion !== 2) return get.call(this, props);
+        const { actorAccess: _actorAccess, ...withoutDecision } = original;
         return Effect.runPromise(
-          makeWorkerRpcEnvelope(Effect.succeed({ ...original, ...change })),
+          makeWorkerRpcEnvelope(
+            Effect.succeed(
+              field === 'missing authorization decision'
+                ? withoutDecision
+                : { ...original, ...change },
+            ),
+          ),
         );
       });
     expect((await source.executeCommand(position)).result).toMatchObject({
       _tag: 'Failure',
-      failure: { code: 'service-command-identity-mismatch' },
+      failure: {
+        code:
+          field === 'missing authorization decision'
+            ? 'service-evaluated-command-invalid'
+            : 'service-command-identity-mismatch',
+      },
     });
     read.mockRestore();
     expect((await repo.readEvaluatedCommand(position)).result).toEqual({
@@ -486,7 +499,8 @@ historical.each([
 /*
  * 1. Race two Sessions for one unique slot.
  * 2. Check atomic rollback at the losing position.
- * 3. Advance the Chain and inspect both live Sessions.
+ * 3. Compare original recovery with the other release after compaction.
+ * 4. Inspect both live Sessions.
  */
 historical(
   'finalizes one Service slot conflict and resolves only the losing Session with its failure',

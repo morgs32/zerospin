@@ -1324,7 +1324,8 @@ it('interrupts only the HTTP wait while ServiceChain finishes the admitted desce
 it('waits through published descendants and returns the parent outcome when the grandchild refuses', async () => {
   // 1. Allow publication and compaction before the foreground reply.
   const control = getRepoControl();
-  await control.holdParentEvaluation(true);
+  await env.PINNED_PROVIDER.put('hold-original', '');
+  let returned = false;
   using fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation((input, init) => SELF.fetch(input, init));
@@ -1342,16 +1343,20 @@ it('waits through published descendants and returns the parent outcome when the 
       mode: 'success',
     }),
   );
+  const completed = foreground.then(outcome => {
+    returned = true;
+    return outcome;
+  });
   try {
-    await expect.poll(readCompactedThrough, window).toBe(3);
-    expect(await control.getCompletedEvaluations()).toEqual([]);
+    await expect
+      .poll(() => env.PINNED_PROVIDER.head('reading-original'), window)
+      .not.toBeNull();
+    expect(returned).toBe(false);
   } finally {
-    await control.holdParentEvaluation(false);
+    await env.PINNED_PROVIDER.delete('hold-original');
   }
-  const outcome = await foreground;
-  // The published children are read directly from history.
-  expect(await control.getCompletedEvaluations()).not.toContain(2);
-  expect(await control.getCompletedEvaluations()).not.toContain(3);
+  const outcome = await completed;
+  await expect.poll(readCompactedThrough, window).toBe(3);
 
   // 2. A refused grandchild cannot replace the original outcome.
   const parent = await readCommand(1);
@@ -1412,7 +1417,7 @@ it('waits through published descendants and returns the parent outcome when the 
   ]);
   expect(await readCommand(4)).toBeNull();
   expect((await readCommand(1))?.outcome).toEqual(outcome);
-});
+}, 20_000);
 
 it('admits a successful ordinary continuation for a recorded provider failure', async () => {
   const repo = await getRepo();

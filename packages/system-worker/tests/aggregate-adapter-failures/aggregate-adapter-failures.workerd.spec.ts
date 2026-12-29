@@ -1269,6 +1269,7 @@ const firstSlot = JSON.stringify({ reservationId: 'rsv_a', expiresAt: 7 });
 const sameSlot = JSON.stringify({ reservationId: 'rsv_b', expiresAt: 7 });
 
 testAccountV2.each([
+  ['missing authorization decision', {}],
   ['command ID', { id: 'cmd_other' }],
   ['position', { aggregateIndex: 2 }],
   ['name', { aggregateName: 'another' }],
@@ -1287,7 +1288,7 @@ testAccountV2.each([
   ],
 ] as const)(
   'rejects a conflicting original Aggregate %s after compaction',
-  async (_, change) => {
+  async (field, change) => {
     const { source, repo } = await openAggregateReservations();
     using session = await observeBooker(booker.nodeId);
     const admission = await source.admitFromAggregateNode({
@@ -1306,13 +1307,25 @@ testAccountV2.each([
       .spyOn(AggregateVersionChain.prototype, 'getEvaluatedCommand')
       .mockImplementation(async function (this: AggregateVersionChain, props) {
         if (this.key.aggregateVersion !== 2) return get.call(this, props);
+        const { actorAccess: _actorAccess, ...withoutDecision } = original;
         return Effect.runPromise(
-          makeWorkerRpcEnvelope(Effect.succeed({ ...original, ...change })),
+          makeWorkerRpcEnvelope(
+            Effect.succeed(
+              field === 'missing authorization decision'
+                ? withoutDecision
+                : { ...original, ...change },
+            ),
+          ),
         );
       });
     expect((await source.executeCommand(position)).result).toMatchObject({
       _tag: 'Failure',
-      failure: { code: 'aggregate-command-identity-mismatch' },
+      failure: {
+        code:
+          field === 'missing authorization decision'
+            ? 'aggregate-evaluated-command-invalid'
+            : 'aggregate-command-identity-mismatch',
+      },
     });
     read.mockRestore();
     expect((await repo.readEvaluatedCommand(position)).result).toEqual({
@@ -1325,7 +1338,8 @@ testAccountV2.each([
 /*
  * 1. Race two Sessions for one unique slot.
  * 2. Check atomic rollback at the losing position.
- * 3. Advance the Chain and inspect both live Sessions.
+ * 3. Compare original recovery with the other release after compaction.
+ * 4. Inspect both live Sessions.
  */
 testAccountV2(
   'finalizes one Aggregate slot conflict and resolves only the losing Session with its failure',

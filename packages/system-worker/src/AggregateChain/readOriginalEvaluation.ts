@@ -9,15 +9,17 @@ import {
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
+import { validOriginalAccess } from '../commandProvenance.js';
 import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
 
 import type { IAdmittedAggregateCommand } from './types.js';
 
 type ICommandEvidence = {
   command: IAdmittedAggregateCommand;
-  publisherVersion?: number;
-  published?: IEvaluatedAggregateCommand;
-};
+} & (
+  | { publisherVersion?: never; published?: never }
+  | { publisherVersion: number; published: IEvaluatedAggregateCommand }
+);
 
 function admittedInput(
   evaluated: IEvaluatedAggregateCommand,
@@ -76,6 +78,9 @@ export const readOriginalEvaluation = Effect.fn(
     ).pipe(Effect.flatMap(readRpcEnvelope));
     original = yield* decodeEvaluation(reply);
   }
+  if (!validOriginalAccess(original)) {
+    return yield* makeZerospinError('aggregate-evaluated-command-invalid');
+  }
   const { outcome: recordedOutcome, ...input } = command;
   const { outcome: originalOutcome, ...originalInput } =
     admittedInput(original);
@@ -108,6 +113,12 @@ export const decodePublishedInput = Effect.fn(
     published.aggregateId !== key.aggregateId
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');
+  }
+  if (
+    published.aggregateVersion === publisherVersion &&
+    !validOriginalAccess(published)
+  ) {
+    return yield* makeZerospinError('aggregate-evaluated-command-invalid');
   }
   return { command: admittedInput(published), publisherVersion, published };
 });

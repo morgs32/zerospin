@@ -1230,6 +1230,14 @@ async function makeFixturePlacement(
             },
           });
         }
+        if (owner === externalDeliveryOlder) {
+          Object.assign(options.durableObjects, {
+            SERVICE_VERSION_CHAIN: {
+              ...workerOptions.durableObjects.SERVICE_VERSION_CHAIN,
+              className: 'ExternalDeliveryHistory',
+            },
+          });
+        }
         if (holdUsernameReply) {
           contents += `\nexport { HeldUsernameReplyRepo } from ${JSON.stringify(externalDeliveryTestWorkers)};`;
         }
@@ -1257,7 +1265,7 @@ async function makeFixturePlacement(
                     owner === externalDeliveryNewer
                   ? contents +
                     '\n' +
-                    `export { ExternalDeliveryControls${owner === externalDeliveryOlder ? ', ExternalDeliveryRepo' : ''} } from ${JSON.stringify(externalDeliveryTestWorkers)};`
+                    `export { ExternalDeliveryControls${owner === externalDeliveryOlder ? ', ExternalDeliveryRepo, ExternalDeliveryHistory' : ''} } from ${JSON.stringify(externalDeliveryTestWorkers)};`
                   : contents,
             },
             configPath,

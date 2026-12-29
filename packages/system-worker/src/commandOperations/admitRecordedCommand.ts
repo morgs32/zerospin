@@ -1,7 +1,4 @@
-import {
-  CommandOutcomeSchema,
-  type ICommandOutcome,
-} from '@zerospin/core/contracts/CommandOutcomeSchema';
+import { type ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
   makeZerospinError,
@@ -14,9 +11,15 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { AggregateChain } from '../AggregateChain/AggregateChain.js';
-import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
+import {
+  EvaluatedAggregateCommandSchema,
+  type IEvaluatedAggregateCommand,
+} from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { ServiceChain } from '../ServiceChain/ServiceChain.js';
-import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
+import {
+  EvaluatedServiceCommandSchema,
+  type IEvaluatedServiceCommand,
+} from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import type { ICommandDelivery } from './makeCommandDeliveryQueue.js';
 import {
@@ -119,7 +122,20 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     evaluated: IEvaluatedAggregateCommand | IEvaluatedServiceCommand;
     source: string;
   }) {
-    const { delivery, progress, evaluated, source } = props;
+    const { delivery, progress, evaluated: reply, source } = props;
+    const evaluated = yield* Schema.decodeUnknownEffect(
+      Schema.toType(
+        Schema.Union([
+          EvaluatedAggregateCommandSchema,
+          EvaluatedServiceCommandSchema,
+        ]),
+      ),
+    )(reply, { onExcessProperty: 'error' }).pipe(
+      mapParseError({
+        code: 'command-delivery-outcome-invalid',
+        prefix: 'Invalid destination evaluation',
+      }),
+    );
     const { destinationIndex } = progress;
     // 3 — An inconsistent response cannot release the destination queue.
     const recorded = delivery.command;
@@ -148,15 +164,7 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     ) {
       return yield* makeZerospinError('command-delivery-result-conflict');
     }
-    const outcome = yield* Schema.decodeUnknownEffect(
-      Schema.toType(CommandOutcomeSchema),
-    )(evaluated.outcome).pipe(
-      mapParseError({
-        code: 'command-delivery-outcome-invalid',
-        prefix: 'Invalid destination outcome',
-      }),
-    );
-    return { outcome };
+    return { outcome: evaluated.outcome };
   },
 );
 

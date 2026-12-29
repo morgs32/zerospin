@@ -408,6 +408,81 @@ it('refuses a prior ServiceVersionChain registration without writing', async () 
   });
 });
 
+function select(spec: typeof older) {
+  env.ZEROSPIN_SYSTEM_SPEC_HASH = spec.hash;
+  configureServingSystemSpec(
+    JSON.stringify({ spec, ownerReleases: listPinnedOwnerReleases() }),
+  );
+}
+
+it('returns the original recorded result when V2 evaluates the same position differently', async () => {
+  const { key, source, openRepo } = openService();
+  const catalog = env.SYSTEM_REPO.getByName('system');
+  const active = readServingSystemSpec();
+  if (active === undefined) expect.fail('Missing active SystemSpec');
+  try {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    expect(
+      (await catalog.registerSystemSpec({ spec: active })).result._tag,
+    ).toBe('Success');
+    select(older);
+    expect(
+      (await catalog.registerSystemSpec({ spec: older })).result._tag,
+    ).toBe('Success');
+    clock.mockRestore();
+    expect((await catalog.initialize()).result._tag).toBe('Success');
+    select(active);
+    expect(
+      (await catalog.registerSystemSpec({ spec: active })).result._tag,
+    ).toBe('Success');
+    expect(
+      (
+        await source.enrollServiceReleases({
+          attemptId: crypto.randomUUID(),
+          acceptanceOrder: 10,
+          catalogOrder: 1,
+          releases: [{ version: 1 }, { version: 2, branchFrom: 1 }],
+        })
+      ).result._tag,
+    ).toBe('Success');
+    const child = await openRepo(2);
+    expect((await child.awaitStartup()).result._tag).toBe('Success');
+    const settled = await Effect.runPromise(
+      admitRecordedCommandFromServiceChain({
+        source: key,
+        delivery: {
+          sourceIndex: 1,
+          operationIndex: 0,
+          destinationOutcome: null,
+          command: {
+            type: 'service',
+            command: {
+              serviceName: key.serviceName,
+              serviceVersion: 1,
+              commandName: 'createReservation',
+              contractVersion: 1,
+              payload: JSON.stringify({
+                expiresAt: 60_000,
+                reservationId: 'rsv_recorded',
+              }),
+            },
+          },
+        },
+      }),
+    );
+    expect(settled).toMatchObject({
+      outcome: { _tag: 'Success', success: null },
+    });
+    expect((await child.catchupCommands(1)).result._tag).toBe('Success');
+    const replay = await child.readEvaluatedCommand({ serviceIndex: 1 });
+    expect(replay.result).toMatchObject({
+      success: { outcome: { _tag: 'Success', success: 'evaluated-by-v2' } },
+    });
+  } finally {
+    select(active);
+  }
+});
+
 // 1. Compact V1. 2. Omit V2. 3. Recover import. 4. Relist V2. 5. Retry the inherited checkpoint.
 it('restores the branch predecessor through enrollment and evaluates the next command on the child release', async () => {
   const { key, source, rows, compactedThrough, subscriber, openRepo } =
@@ -415,12 +490,6 @@ it('restores the branch predecessor through enrollment and evaluates the next co
   const catalog = env.SYSTEM_REPO.getByName('system');
   const current = readServingSystemSpec();
   if (current === undefined) expect.fail('Expected the stable System Worker');
-  const select = (spec: typeof current) => {
-    env.ZEROSPIN_SYSTEM_SPEC_HASH = spec.hash;
-    configureServingSystemSpec(
-      JSON.stringify({ spec, ownerReleases: listPinnedOwnerReleases() }),
-    );
-  };
   const first = { reservationId: 'rsv_branch_1', expiresAt: 60_000 };
   try {
     // 1. Register both releases, start V1 and compact its first command.
@@ -706,42 +775,13 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       (await history.initializeBranchHistory(checkpoint)).result._tag,
     ).toBe('Success');
     expect((await history.getInputCheckpoint()).result).toEqual(tip);
-    const settled = await Effect.runPromise(
-      admitRecordedCommandFromServiceChain({
-        source: key,
-        delivery: {
-          sourceIndex: 2,
-          operationIndex: 0,
-          destinationOutcome: null,
-          command: {
-            type: 'service',
-            command: {
-              serviceName: key.serviceName,
-              serviceVersion: 1,
-              commandName: 'createReservation',
-              contractVersion: 1,
-              payload: JSON.stringify({
-                ...first,
-                reservationId: 'rsv_recorded',
-              }),
-            },
-          },
-        },
-      }),
-    );
-    expect(settled).toMatchObject({ outcome: originalResult });
-    expect((await child.catchupCommands(3)).result._tag).toBe('Success');
-    const replay = await child.readEvaluatedCommand({ serviceIndex: 3 });
-    expect(replay.result).toMatchObject({
-      success: { outcome: childResult },
-    });
     const fresh = await source.executeDirectCommand({
       command: {
         ...reservationCommand,
         serviceVersion: 2,
         actorVersion: 2,
         contractVersion: 2,
-        payload: JSON.stringify({ ...first, reservationId: 'rsv_branch_4' }),
+        payload: JSON.stringify({ ...first, reservationId: 'rsv_branch_3' }),
       },
     });
     expect(fresh.result).toMatchObject({

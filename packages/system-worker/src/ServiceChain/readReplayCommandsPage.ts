@@ -1,8 +1,9 @@
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
-import { makeZerospinError } from '@zerospin/error';
+import { makeZerospinError, mapParseError } from '@zerospin/error';
 import { and, asc, eq, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import * as Schema from 'effect/Schema';
 
 import { getPublishedServiceHistory } from './getPublishedServiceHistory.js';
 import {
@@ -38,12 +39,25 @@ export const readReplayCommandsPage = Effect.fn(
       key,
       throughIndex,
     });
-    const retained = yield* Effect.promise(() =>
+    const reply = yield* Effect.promise(() =>
       history.getEvaluatedCommandPage({
         afterIndex: page.afterIndex,
         maxIndex: throughIndex,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
+    const retained = yield* Schema.decodeUnknownEffect(
+      Schema.Struct({
+        rows: Schema.Array(Schema.Unknown),
+        lastIndex: Schema.Int.check(
+          Schema.isGreaterThanOrEqualTo(throughIndex),
+        ),
+      }),
+    )(reply, { onExcessProperty: 'error' }).pipe(
+      mapParseError({
+        code: 'service-history-page-invalid',
+        prefix: 'Invalid Service history page',
+      }),
+    );
     if (retained.rows.length === 0) {
       return yield* makeZerospinError('service-finalized-history-missing');
     }

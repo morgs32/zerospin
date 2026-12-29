@@ -42,7 +42,7 @@ export const readServiceCommandEvidence = Effect.fn(
     }
     return yield* decodePublishedInput({
       key,
-      serviceIndex: serviceIndex,
+      serviceIndex,
       publisherVersion,
       reply: evaluated,
     });

@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
+import { validOriginalAccess } from '../commandProvenance.js';
 import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import {
   EvaluatedServiceCommandSchema,
@@ -15,9 +16,10 @@ import type { IServiceCommandOccurrence } from './types.js';
 
 type ICommandEvidence = {
   command: IServiceCommandOccurrence;
-  publisherVersion?: number;
-  published?: IEvaluatedServiceCommand;
-};
+} & (
+  | { publisherVersion?: never; published?: never }
+  | { publisherVersion: number; published: IEvaluatedServiceCommand }
+);
 
 function admittedInput(
   evaluated: IEvaluatedServiceCommand,
@@ -76,13 +78,16 @@ export const readOriginalEvaluation = Effect.fn(
     ).pipe(Effect.flatMap(readRpcEnvelope));
     original = yield* decodeEvaluation(reply);
   }
+  if (!validOriginalAccess(original)) {
+    return yield* makeZerospinError('service-evaluated-command-invalid');
+  }
   const { outcome: recordedOutcome, ...input } = command;
   const { outcome: originalOutcome, ...originalInput } =
     admittedInput(original);
   if (
     !isEqual(originalInput, input) ||
     !isEqual(originalOutcome?.finalizedAt, recordedOutcome?.finalizedAt) ||
-    ((publisherVersion === undefined || publisherVersion === serviceVersion) &&
+    (publisherVersion === undefined &&
       !isEqual(originalOutcome, recordedOutcome))
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
@@ -106,6 +111,12 @@ export const decodePublishedInput = Effect.fn(
     published.serviceName !== key.serviceName
   ) {
     return yield* makeZerospinError('service-command-identity-mismatch');
+  }
+  if (
+    published.serviceVersion === publisherVersion &&
+    !validOriginalAccess(published)
+  ) {
+    return yield* makeZerospinError('service-evaluated-command-invalid');
   }
   return { command: admittedInput(published), publisherVersion, published };
 });

@@ -91,10 +91,10 @@ describe('Recorded Service command acknowledgements', () => {
       changed: { contractVersion: 2 },
       code: 'command-delivery-result-conflict',
     },
-    { changed: { kind: 'external' }, code: 'command-delivery-result-conflict' },
+    { changed: { kind: 'external' }, code: 'command-delivery-outcome-invalid' },
     {
       changed: { origin: 'session' },
-      code: 'command-delivery-result-conflict',
+      code: 'command-delivery-outcome-invalid',
     },
     {
       changed: { source: '["shop","other"]' },
@@ -119,6 +119,7 @@ describe('Recorded Service command acknowledgements', () => {
       code: 'command-delivery-result-conflict',
     },
     { changed: { outcome: null }, code: 'command-delivery-outcome-invalid' },
+    { changed: { operations: null }, code: 'command-delivery-outcome-invalid' },
   ])(
     'leaves a conflicting Service result unsettled for $changed',
     ({ changed, code }) =>
@@ -130,6 +131,10 @@ describe('Recorded Service command acknowledgements', () => {
             ...delivery.delivery.command.command,
             kind: 'actor',
             origin: 'recorded',
+            actorName: 'system',
+            actorVersion: 1,
+            operations: [],
+            dispositionChainHash: '0'.repeat(64),
             source: '["shop","checkout"]',
             sourceIndex: delivery.delivery.sourceIndex,
             operationIndex: delivery.delivery.operationIndex,
@@ -151,6 +156,18 @@ describe('Recorded Service command acknowledgements', () => {
       }),
   );
 
+  it.effect('keeps an empty destination reply pending', () =>
+    Effect.gen(function* () {
+      executeCommand.mockResolvedValueOnce(success(null));
+      const rejected = yield* Effect.exit(
+        admitRecordedCommandFromServiceChain(delivery),
+      );
+      expect(Exit.findError(rejected)).toMatchObject({
+        success: { code: 'command-delivery-outcome-invalid' },
+      });
+    }),
+  );
+
   it.effect.each([
     { aggregateId: 'acc_wrong' },
     { aggregateName: 'other' },
@@ -158,7 +175,6 @@ describe('Recorded Service command acknowledgements', () => {
     { aggregateIndex: 10 },
     { id: 'cmd_another' },
     { source: '["shop","other"]' },
-    { serviceIndex: 9, aggregateIndex: undefined },
   ])('leaves a conflicting Aggregate result unsettled for %o', changed =>
     Effect.gen(function* () {
       const recorded = {
@@ -179,6 +195,10 @@ describe('Recorded Service command acknowledgements', () => {
           ...recorded.command,
           kind: 'actor',
           origin: 'recorded',
+          actorName: 'system',
+          actorVersion: 1,
+          operations: [],
+          dispositionChainHash: '0'.repeat(64),
           source: '["shop","checkout"]',
           sourceIndex: delivery.delivery.sourceIndex,
           operationIndex: delivery.delivery.operationIndex,

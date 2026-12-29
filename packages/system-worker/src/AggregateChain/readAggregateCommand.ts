@@ -44,7 +44,7 @@ export const readAggregateCommandEvidence = Effect.fn(
     }
     return yield* decodePublishedInput({
       key,
-      aggregateIndex: aggregateIndex,
+      aggregateIndex,
       publisherVersion,
       reply: evaluated,
     });

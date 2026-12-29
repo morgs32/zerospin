@@ -4,6 +4,7 @@ import { env, WorkerEntrypoint } from 'cloudflare:workers';
 import { sql } from 'drizzle-orm';
 import * as Schema from 'effect/Schema';
 
+import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
 import {
   recordReservationWorkFailures,
   recordReservationWorkRequests,
@@ -61,6 +62,22 @@ export class ExternalDeliveryControls extends WorkerEntrypoint {
   }
 }
 
+/** Hold the actual history read in the pinned release's Worker. */
+export class ExternalDeliveryHistory extends ServiceVersionChain {
+  override async getEvaluatedCommand(position: { serviceIndex: number }) {
+    if (
+      position.serviceIndex === 1 &&
+      (await env.PINNED_PROVIDER.head('hold-original'))
+    ) {
+      await env.PINNED_PROVIDER.put('reading-original', '');
+      while (await env.PINNED_PROVIDER.head('hold-original')) {
+        await scheduler.wait(10);
+      }
+    }
+    return super.getEvaluatedCommand(position);
+  }
+}
+
 /** Fault the same Repo transaction used by the reservation release. */
 export class ExternalDeliveryRepo extends ServiceVersionRepo {
   readonly #activation = crypto.randomUUID();
@@ -84,26 +101,6 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
 
   readBackgroundErrors() {
     return this.#backgroundErrors;
-  }
-
-  #holdParentEvaluation = false;
-  readonly #completedEvaluations: number[] = [];
-
-  holdParentEvaluation(hold: boolean) {
-    this.#holdParentEvaluation = hold;
-  }
-
-  getCompletedEvaluations() {
-    return this.#completedEvaluations;
-  }
-
-  override async readEvaluatedCommand(props: { serviceIndex: number }) {
-    const result = await super.readEvaluatedCommand(props);
-    while (props.serviceIndex === 1 && this.#holdParentEvaluation) {
-      await scheduler.wait(10);
-    }
-    this.#completedEvaluations.push(props.serviceIndex);
-    return result;
   }
 
   readonly #inspectionCounts = new Map<string, number>();
