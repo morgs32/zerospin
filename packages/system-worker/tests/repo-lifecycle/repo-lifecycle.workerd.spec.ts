@@ -2846,7 +2846,7 @@ it.each([
         callback => {
           state.storage.kv.delete(storageKey);
           if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-            state.storage.kv.put(storageKey, 'aggregate-recovery-v2');
+            state.storage.kv.put(storageKey, 'aggregate-recovery-v1');
           }
           changed = readPreflightState(state.storage);
           return guard(callback);

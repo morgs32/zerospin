@@ -2,9 +2,9 @@
 
 Declare `exposedModels` on the Actor and keep `session: {}` or `session: { initialize }` for authenticated Sessions. To subscribe to a read-only Actor, name a namespace in the consuming release’s `subscriptions` and supply the source definition, release version and Actor. Each subscriber receives every exposed model. The consuming Chain admits the complete initial selection once and orders subsequent changes for replay.
 
-Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 23 database.
+Use `useCommandHistory` or the DevTools **Command History** tab to follow a submission from local staging to its original execution. Connected history follows the verified Actor identity across Sessions and releases. Standalone history stays on the device. Standalone Aggregate storage now requires an empty version 24 database.
 
-Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v1` for Aggregate Archive lookups and Actor selection paging. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
+Run [deployment preflight](docs/content/guides/develop-and-deploy.md#inspect-storage-before-a-framework-rollout) before upgrading. The SystemWorker requires `aggregate-recovery-v1-flat-outcome-v1` for Aggregate Archive lookups, Actor selection paging and flat command outcomes. Preserve incompatible storage and keep the serving release in place until empty affected storage is available.
 
 ## 1.0.0-alpha.33
 

@@ -8,7 +8,7 @@ import { sha256 } from '../utils/sha256.ts';
 
 /** Aggregate recovery indexes and flat command outcomes must agree from the first write. */
 export const SYSTEM_WORKER_STORAGE_LAYOUT =
-  'aggregate-recovery-v2-flat-outcome-v1';
+  'aggregate-recovery-v1-flat-outcome-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

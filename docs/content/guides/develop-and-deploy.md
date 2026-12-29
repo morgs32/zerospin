@@ -250,7 +250,7 @@ changes fixed storage or its compatibility is unknown.
 
 ### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `aggregate-recovery-v1`.
+The SystemWorker requires the fixed layout `aggregate-recovery-v1-flat-outcome-v1`.
 Check the private lookup tables in `AggregateVersionArchive`, the matching
 directories in `AggregateVersionChain` and the live selection index in
 `AggregateActorVersionRepo`. The earlier `actor-chain-v1` layout lacks these
@@ -260,6 +260,11 @@ so a retained projection has no entries for the rows already in view.
 Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
 Each owner Chain needs durable pending deliveries for private command history.
 Earlier split Actor Chains lack the combined history tables.
+
+The layout marker also covers the flat command outcomes in both Chains,
+pending deliveries and retained release history. Reject older layouts before
+an owner opens its first Chain. Native Systems check SQLite `user_version`
+on the System catalog. Version 1 identifies the current outcome format.
 
 Standalone Aggregate storage requires fixed schema version 24. The
 `standaloneCommandOutcomes` table stores the flat outcome as JSON. Opening
