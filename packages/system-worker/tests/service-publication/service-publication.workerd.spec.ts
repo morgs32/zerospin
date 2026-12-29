@@ -1,6 +1,7 @@
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import { emptyTelemetryBatch, type IRpcEnvelope } from '@zerospin/logger';
+import { ServiceVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -190,6 +191,22 @@ testV1(
       head: [position],
       outbox: [{ id, serviceIndex: 1, serviceVersion: 1 }],
     });
+    // The Archive is still unavailable. Recover the committed evaluation from
+    // the cold VersionRepo before retrying publication.
+    await evictDurableObject(repo);
+    const startup = vi.spyOn(ServiceVersionRepo.prototype, 'onRepoStartup');
+    expect((await source.executeCommand(position)).result).toEqual(original);
+    expect((await repo.readEvaluatedCommand(position)).result).toEqual(
+      original,
+    );
+    expect((await history.getEvaluatedCommand(position)).result).toEqual({
+      _tag: 'Success',
+      success: null,
+    });
+    expect(reservationEvaluations).toEqual(['rsv_one']);
+    expect(startup).not.toHaveBeenCalled();
+    startup.mockRestore();
+    expect(await materialization()).toEqual(pending);
     archiveFault = 'after commit';
     await evictDurableObject(repo);
     await runDurableObjectAlarm(repo);

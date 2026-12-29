@@ -112,7 +112,7 @@ evaluation. A finalized `outcome` has one of two shapes.
 Branch on `outcome._tag`. Recovery and replay preserve the original
 `outcome.finalizedAt` even when a parallel release reaches a different result.
 
-Direct execution uses `AggregateChain.executeCommand({ aggregateIndex })` or `ServiceChain.executeCommand({ serviceIndex })`. The Chain advances unfinished originals through that position and retrieves the complete evaluation from the admitted release. For published originals it reads the addressed VersionChain directly. If publication is pending it reads the VersionRepo outbox. After compaction another release’s history can identify the original release, even when its own result differs.
+Direct execution uses `AggregateChain.executeCommand({ aggregateIndex })` or `ServiceChain.executeCommand({ serviceIndex })`. The Chain advances unfinished originals through that position and retrieves the complete evaluation from the admitted release. The addressed VersionRepo checks its publication outbox before reading the VersionChain. The Chain can also use a compacted row directly when its publisher is the admitted release. After compaction another release’s history can identify the original release, even when its own result differs.
 
 The caller checks the ID and index before using the outcome or following external operations. Recorded delivery also verifies the producer address, source and operation positions, destination, contract and payload. [Foreground System execution](/handbook/external-work#foreground-execution-and-alarm-recovery) checks each admitted external continuation by ID and index.
 

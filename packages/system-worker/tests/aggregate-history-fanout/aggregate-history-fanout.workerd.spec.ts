@@ -759,12 +759,12 @@ it('recovers the committed Aggregate command after eviction while its Archive is
   const repo = versionRepo(aggregateId);
 
   // 1 — The Archive fails before it can acknowledge the pending publication.
-  const publicationAttempted = Promise.withResolvers<void>();
+  let publicationAttempted = false;
   vi.spyOn(
     AggregateVersionArchive.prototype,
     'appendEvaluatedCommands',
   ).mockImplementation(async () => {
-    publicationAttempted.resolve();
+    publicationAttempted = true;
     throw new Error('Archive unavailable');
   });
   const admission = await source.admitFromServiceChain({
@@ -779,7 +779,7 @@ it('recovers the committed Aggregate command after eviction while its Archive is
     _tag: 'Success',
     success: { aggregateId, outcome: { _tag: 'Success' } },
   });
-  await publicationAttempted.promise;
+  await expect.poll(() => publicationAttempted, { timeout: 4_000 }).toBe(true);
   const { result } = await source.getAggregateCommand(position);
   if (result._tag === 'Failure' || !result.success) {
     expect.fail('Expected the finalized Aggregate command');
@@ -790,6 +790,22 @@ it('recovers the committed Aggregate command after eviction while its Archive is
   expect((await source.executeCommand(position)).result).toEqual(committed);
   expect(startup).not.toHaveBeenCalled();
 
+  const snapshot = async () => {
+    const catalog = await env.SYSTEM_REPO.getByName('system').getRepoTableRows({
+      tableName: 'repos',
+    });
+    if (catalog.result._tag === 'Failure')
+      expect.fail(catalog.result.failure.message);
+    return {
+      catalog: catalog.result.success,
+      state: await runInDurableObject(repo, ({ db, schema }) => ({
+        head: db.select().from(schema.materializationHead).all(),
+        outbox: db.select().from(schema.aggregateVersionChainOutbox).all(),
+      })),
+    };
+  };
+  const retained = await snapshot();
+  expect(retained.state.outbox).toHaveLength(1);
   // 3 — A matching position alone cannot prove command identity.
   expect(
     (
@@ -802,12 +818,16 @@ it('recovers the committed Aggregate command after eviction while its Archive is
     _tag: 'Failure',
     failure: { code: 'aggregate-command-identity-mismatch' },
   });
+  expect(startup).not.toHaveBeenCalled();
+  expect(await snapshot()).toEqual(retained);
   expect(
     (await repo.readEvaluatedCommand({ aggregateIndex: 2 })).result,
   ).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'aggregate-committed-result-missing' },
   });
+  expect(startup).not.toHaveBeenCalled();
+  expect(await snapshot()).toEqual(retained);
 });
 
 it.each([
@@ -834,6 +854,7 @@ it.each([
     const registrations = await catalog.getRepoTableRows({
       tableName: 'repos',
     });
+    expect(registrations.result._tag).toBe('Success');
     await evictDurableObject(repo);
     expect(
       (await repo.readEvaluatedCommand({ aggregateIndex: 1 })).result,
@@ -948,6 +969,18 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     aggregateVersion: 1,
     acknowledgedAggregateIndex: 0,
   });
+  // The Archive already committed, but the lost publication reply left
+  // the complete evaluation in the outbox. A read outage must not hide it.
+  const unavailable = vi
+    .spyOn(AggregateVersionArchive.prototype, 'getPage')
+    .mockRejectedValue(new Error('Archive read unavailable'));
+  const recovered = await source.executeCommand({ aggregateIndex: 1 });
+  unavailable.mockRestore();
+  expect(recovered.result).toMatchObject({
+    _tag: 'Success',
+    success: original.success,
+  });
+  expect(await pendingPublicationIndices()).toEqual([1]);
   dropAvcReply.mockRestore();
   await evictDurableObject(history);
   await evictDurableObject(avr);

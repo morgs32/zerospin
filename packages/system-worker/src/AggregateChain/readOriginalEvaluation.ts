@@ -10,7 +10,6 @@ import {
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
 import { validOriginalAccess } from '../commandProvenance.js';
-import { AggregateVersionChains } from '../repoServices/AggregateVersionChains.js';
 
 import type { IAdmittedAggregateCommand } from './types.js';
 
@@ -60,24 +59,15 @@ export const readOriginalEvaluation = Effect.fn(
   if (published && publisherVersion === aggregateVersion) {
     return published;
   }
-  const releaseKey = { ...key, aggregateVersion };
-  const history = yield* (yield* AggregateVersionChains).getRepo({
-    key: releaseKey,
+  // The addressed VersionRepo reads its pending publication first. A lost
+  // acknowledgement can leave both a published row and a pending copy.
+  const repo = yield* getAggregateVersionRepo({
+    key: { ...key, aggregateVersion },
   });
-  const retained = yield* Effect.promise(() =>
-    history.getEvaluatedCommand({ aggregateIndex }),
+  const reply = yield* Effect.promise(() =>
+    repo.readEvaluatedCommand({ aggregateIndex, command }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  let original: IEvaluatedAggregateCommand;
-  if (retained !== null) {
-    original = yield* decodeEvaluation(retained);
-  } else {
-    // The original may still be in the release's pending publication outbox.
-    const repo = yield* getAggregateVersionRepo({ key: releaseKey });
-    const reply = yield* Effect.promise(() =>
-      repo.readEvaluatedCommand({ aggregateIndex, command }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-    original = yield* decodeEvaluation(reply);
-  }
+  const original = yield* decodeEvaluation(reply);
   if (!validOriginalAccess(original)) {
     return yield* makeZerospinError('aggregate-evaluated-command-invalid');
   }
@@ -87,8 +77,7 @@ export const readOriginalEvaluation = Effect.fn(
   if (
     !isEqual(originalInput, input) ||
     !isEqual(originalOutcome?.finalizedAt, recordedOutcome?.finalizedAt) ||
-    ((publisherVersion === undefined ||
-      publisherVersion === aggregateVersion) &&
+    (publisherVersion === undefined &&
       !isEqual(originalOutcome, recordedOutcome))
   ) {
     return yield* makeZerospinError('aggregate-command-identity-mismatch');

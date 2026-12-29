@@ -479,9 +479,9 @@ export function makeDORepo<
       // activation. It can use retained history when no local tables exist.
       this[readCommittedStorage] = Effect.fn('DORepo.readCommittedStorage')(
         function* () {
-          const active = activation;
-          if (active !== undefined) {
-            yield* Effect.promise(() => active);
+          const activationPromise = activation;
+          if (activationPromise !== undefined) {
+            yield* Effect.promise(() => activationPromise);
             return db;
           }
           const { hasCurrentSchema } = yield* validateAndRegister;

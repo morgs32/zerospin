@@ -165,8 +165,9 @@ VersionRepos even though they share an AggregateChain.
 `ServiceVersionRepo.readEvaluatedCommand` can read a committed command after
 eviction. They check the physical owner, schema and registration before
 reading the publication outbox or VersionChain history. A cold read skips
-schema initialization and replay so an unavailable Archive cannot block
-recovery of a matching outbox row. The next ordinary request or alarm runs
+schema initialization and replay. The VersionRepo checks its pending outbox
+before reading published history, so an Archive outage can leave an original
+readable from the pending copy. The next ordinary request or alarm runs
 the full activation gate.
 
 ## Why work resumes after eviction

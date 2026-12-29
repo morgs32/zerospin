@@ -5,7 +5,6 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { validOriginalAccess } from '../commandProvenance.js';
-import { ServiceVersionChains } from '../repoServices/ServiceVersionChains.js';
 import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,
@@ -60,24 +59,15 @@ export const readOriginalEvaluation = Effect.fn(
   if (published && publisherVersion === serviceVersion) {
     return published;
   }
-  const releaseKey = { ...key, serviceVersion };
-  const history = yield* (yield* ServiceVersionChains).getRepo({
-    key: releaseKey,
+  // The addressed VersionRepo reads its pending publication first. A lost
+  // acknowledgement can leave both a published row and a pending copy.
+  const repo = yield* getServiceVersionRepo({
+    key: { ...key, serviceVersion },
   });
-  const retained = yield* Effect.promise(() =>
-    history.getEvaluatedCommand({ serviceIndex }),
+  const reply = yield* Effect.promise(() =>
+    repo.readEvaluatedCommand({ serviceIndex, command }),
   ).pipe(Effect.flatMap(readRpcEnvelope));
-  let original: IEvaluatedServiceCommand;
-  if (retained !== null) {
-    original = yield* decodeEvaluation(retained);
-  } else {
-    // The original may still be in the release's pending publication outbox.
-    const repo = yield* getServiceVersionRepo({ key: releaseKey });
-    const reply = yield* Effect.promise(() =>
-      repo.readEvaluatedCommand({ serviceIndex, command }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
-    original = yield* decodeEvaluation(reply);
-  }
+  const original = yield* decodeEvaluation(reply);
   if (!validOriginalAccess(original)) {
     return yield* makeZerospinError('service-evaluated-command-invalid');
   }

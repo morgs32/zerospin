@@ -1351,6 +1351,7 @@ it('waits through published descendants and returns the parent outcome when the 
     await expect
       .poll(() => env.PINNED_PROVIDER.head('reading-original'), window)
       .not.toBeNull();
+    await expect.poll(readCompactedThrough, window).toBe(3);
     expect(returned).toBe(false);
   } finally {
     await env.PINNED_PROVIDER.delete('hold-original');
