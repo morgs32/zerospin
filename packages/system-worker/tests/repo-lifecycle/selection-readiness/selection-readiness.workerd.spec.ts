@@ -334,10 +334,11 @@ it.each(['missing', 'failed', 'replay-failed', 'superseded'] as const)(
               await open.promise;
               return owner.awaitStartup();
             },
-            async awaitEvaluatedCommand(position: { aggregateIndex: number }) {
+            catchupCommands: (index: number) => owner.catchupCommands(index),
+            async readEvaluatedCommand(position: { aggregateIndex: number }) {
               awaiting.resolve();
               await confirm.promise;
-              const reply = await owner.awaitEvaluatedCommand(position);
+              const reply = await owner.readEvaluatedCommand(position);
               if (
                 reply.result._tag === 'Failure' ||
                 fault === 'superseded' ||

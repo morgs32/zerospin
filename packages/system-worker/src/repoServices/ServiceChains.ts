@@ -15,6 +15,7 @@ export class ServiceChains extends Context.Service<
         | 'admitExternalContinuation'
         | 'admitDirectCommand'
         | 'executeDirectCommand'
+        | 'executeCommand'
         | 'admitFromAggregateChain'
         | 'admitFromServiceChain'
         | 'admitFromServiceAgentNode'

@@ -1,4 +1,7 @@
-import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
+import {
+  AdmittedAggregateCommandSchema,
+  type IExternalOperationPosition,
+} from '@zerospin/core/contracts/CommandSchema';
 import { makeResourceDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import { OWNER_RELEASE_BINDING_PREFIX } from '@zerospin/core/system/ownerReleaseDeployment';
@@ -90,7 +93,6 @@ import {
   authorizeAggregateSession,
   decodeAggregateSession,
 } from './authorizeAggregateSession/authorizeAggregateSession.js';
-import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import {
   checkSessionAccess,
@@ -100,6 +102,7 @@ import {
 import { executeAggregateQuery } from './executeAggregateQuery/executeAggregateQuery.js';
 import { finalizeCommandRows } from './finalizeCommand/finalizeCommandRows.js';
 import { initializeAggregatePredecessor } from './initializeAggregatePredecessor.js';
+import { readEvaluatedCommand } from './readEvaluatedCommand/readEvaluatedCommand.js';
 import { readPage } from './readPage.js';
 import type { replayCommand } from './replayCommands/replayCommand.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
@@ -143,6 +146,14 @@ type IOriginalCommandProgram = Effect.Effect<
     AggregateChains | AggregateVersionChains
   >
 >;
+
+const ReadEvaluatedCommandInputSchema = Schema.Struct({
+  aggregateIndex: Schema.Number.check(
+    Schema.isInt(),
+    Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+  ),
+  command: Schema.optionalKey(Schema.toType(AdmittedAggregateCommandSchema)),
+});
 
 export class AggregateVersionRepo
   extends makeMigratableDORepo(DurableObject<Cloudflare.Env>, {
@@ -454,19 +465,37 @@ export class AggregateVersionRepo
     return this.#finalizeCommandSubscriber;
   }
 
-  /** Request bounded originals, then recover this version's replayed result. */
-  async awaitEvaluatedCommand(props: {
+  /** Recover this release's evaluation without advancing execution or replay. */
+  async readEvaluatedCommand(props: {
     aggregateIndex: number;
+    command?: IAdmittedAggregateCommand;
   }): Promise<IRpcEnvelope<IEvaluatedAggregateCommand, IZerospinErrorJson>> {
-    await this.activate();
-    const { aggregateIndex } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      awaitEvaluatedCommand({
-        aggregateIndex,
-        db: this.db,
-        key: this.key,
-        replayThrough: index =>
-          this.replayCommandsFanoutSubscriber(this.key).catchup(index),
+      Effect.gen({ self: this }, function* () {
+        const request = yield* Schema.decodeUnknownEffect(
+          ReadEvaluatedCommandInputSchema,
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-execution-index-invalid',
+            prefix: 'Invalid Aggregate evaluation request',
+          }),
+        );
+        if (
+          request.command &&
+          (request.command.aggregateIndex !== request.aggregateIndex ||
+            request.command.aggregateVersion !== this.key.aggregateVersion ||
+            request.command.outcome === null)
+        ) {
+          return yield* makeZerospinError(
+            'aggregate-command-identity-mismatch',
+          );
+        }
+        yield* Effect.promise(this.activate);
+        return yield* readEvaluatedCommand({
+          ...request,
+          db: this.db,
+          key: this.key,
+        });
       }).pipe(
         Effect.provideService(AggregateVersionChains, {
           getRepo: getAggregateVersionChain,

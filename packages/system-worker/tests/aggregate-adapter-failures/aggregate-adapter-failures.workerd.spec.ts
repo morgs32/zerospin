@@ -351,8 +351,9 @@ testPinnedOwners.each([
       },
     });
     expect(admission.result).toMatchObject({ success: { aggregateIndex: 1 } });
+    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
     const parent = await Effect.runPromise(
-      readRpcEnvelope(await newer.awaitEvaluatedCommand({ aggregateIndex: 1 })),
+      readRpcEnvelope(await newer.readEvaluatedCommand({ aggregateIndex: 1 })),
     );
     const request = parent.operations[0];
     assert(request?.operationName === 'external');
@@ -379,8 +380,9 @@ testPinnedOwners.each([
       });
     const child = await owners.readChain(2);
     assert(child?.outcome);
+    expect((await older.catchupCommands(2)).result._tag).toBe('Success');
     expect(
-      (await older.awaitEvaluatedCommand({ aggregateIndex: 2 })).result._tag,
+      (await older.readEvaluatedCommand({ aggregateIndex: 2 })).result._tag,
     ).toBe('Success');
     for (const history of [owners.olderHistory, owners.newerHistory]) {
       await expect
@@ -421,7 +423,7 @@ testPinnedOwners(
     expect(request.result).toMatchObject({ success: { aggregateIndex: 1 } });
     expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
     const parent = await Effect.runPromise(
-      readRpcEnvelope(await newer.awaitEvaluatedCommand({ aggregateIndex: 1 })),
+      readRpcEnvelope(await newer.readEvaluatedCommand({ aggregateIndex: 1 })),
     );
     const operation = parent.operations[0];
     assert(operation?.operationName === 'external');
@@ -439,8 +441,9 @@ testPinnedOwners(
         commandName: 'reviewPayment',
         contractVersion: 1,
       });
+    expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');
     expect(
-      (await newer.awaitEvaluatedCommand({ aggregateIndex: 2 })).result,
+      (await newer.readEvaluatedCommand({ aggregateIndex: 2 })).result,
     ).toMatchObject({ success: { outcome: success } });
     await expect
       .poll(() => readHistory(owners.olderHistory, 2), recovery)
@@ -468,7 +471,8 @@ testPinnedOwners(
       },
     });
     expect(admission.result).toMatchObject({ success: { aggregateIndex: 3 } });
-    const pulled = await older.awaitEvaluatedCommand({ aggregateIndex: 3 });
+    expect((await chain.executeCommandsThrough(3)).result._tag).toBe('Success');
+    const pulled = await older.catchupCommands(3);
     expect(pulled.result).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'aggregate-replay-adapter-failed' },
@@ -494,8 +498,9 @@ testPinnedOwners(
     expect(await readRows(older, 'materializationHead')).toEqual(before);
     await env.PINNED_PROVIDER.delete('replay-source-unavailable');
     const finish = { commandName: 'finishCheckout', outcome: success };
+    expect((await older.catchupCommands(3)).result._tag).toBe('Success');
     expect(
-      (await older.awaitEvaluatedCommand({ aggregateIndex: 3 })).result,
+      (await older.readEvaluatedCommand({ aggregateIndex: 3 })).result,
     ).toMatchObject({ success: finish });
     for (const [repo, history] of [
       [older, owners.olderHistory],
@@ -1309,10 +1314,10 @@ testAccountV2(
     });
     // 2 — Only the earlier admission keeps its writes and outgoing work.
     const winner = await Effect.runPromise(
-      readRpcEnvelope(await repo.awaitEvaluatedCommand({ aggregateIndex: 1 })),
+      readRpcEnvelope(await repo.readEvaluatedCommand({ aggregateIndex: 1 })),
     );
     const loser = await Effect.runPromise(
-      readRpcEnvelope(await repo.awaitEvaluatedCommand({ aggregateIndex: 2 })),
+      readRpcEnvelope(await repo.readEvaluatedCommand({ aggregateIndex: 2 })),
     );
     expect(winner.outcome.result._tag).toBe('Success');
     assert(
@@ -1340,6 +1345,61 @@ testAccountV2(
       },
       operations: [],
     });
+    const older = await Effect.runPromise(
+      getAggregateVersionRepo({ key: { ...accountKey, aggregateVersion: 1 } }),
+    );
+    expect((await older.catchupCommands(2)).result._tag).toBe('Success');
+    expect(
+      (await older.readEvaluatedCommand({ aggregateIndex: 2 })).result,
+    ).toMatchObject({
+      success: { id: loser.id, outcome: success },
+    });
+    await expect
+      .poll(() => readRows(source, 'commandProgress'))
+      .toMatchObject([{ compactedThroughIndex: 2 }]);
+    expect((await source.executeCommand({ aggregateIndex: 2 })).result).toEqual(
+      {
+        _tag: 'Success',
+        success: loser,
+      },
+    );
+    expect(
+      (await source.getAggregateCommand({ aggregateIndex: 2 })).result,
+    ).toMatchObject({
+      success: { id: loser.id, outcome: loser.outcome },
+    });
+    expect(
+      (await source.readReplayPage({ afterIndex: 1, maxIndex: 2 })).result,
+    ).toMatchObject({
+      success: { rows: [{ id: loser.id, outcome: loser.outcome }] },
+    });
+    const malformed = { aggregateIndex: 2, unexpected: true };
+    expect((await repo.readEvaluatedCommand(malformed)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-execution-index-invalid' },
+    });
+    const read = vi.spyOn(
+      AggregateVersionRepo.prototype,
+      'readEvaluatedCommand',
+    );
+    for (const change of [
+      { aggregateId: 'acc_other' },
+      { aggregateVersion: 1 },
+      { outcome: { ...loser.outcome, finalizedAt: new Date(0) } },
+    ]) {
+      read.mockResolvedValueOnce(
+        await Effect.runPromise(
+          makeWorkerRpcEnvelope(Effect.succeed({ ...loser, ...change })),
+        ),
+      );
+      expect(
+        (await source.executeCommand({ aggregateIndex: 2 })).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'aggregate-command-identity-mismatch' },
+      });
+    }
+    read.mockRestore();
     expect(await readRows(source, 'externalOperationOutbox')).toMatchObject([
       { parentCommandId: winner.id },
     ]);
@@ -1375,7 +1435,7 @@ testAccountV2(
       'Success',
     );
     expect(
-      (await repo.awaitEvaluatedCommand({ aggregateIndex: 3 })).result,
+      (await repo.readEvaluatedCommand({ aggregateIndex: 3 })).result,
     ).toMatchObject({
       _tag: 'Success',
       success: { outcome: { result: { _tag: 'Success' } } },
@@ -1431,10 +1491,9 @@ testAccountV2(
     expect(original?.outcome?.result._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
-    using replay = await repo.replayCommandsFanoutSubscriber(accountKey);
-    expect((await replay.catchup()).result._tag).toBe('Success');
+    expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
     const evaluated = await Effect.runPromise(
-      readRpcEnvelope(await repo.awaitEvaluatedCommand(position)),
+      readRpcEnvelope(await repo.readEvaluatedCommand(position)),
     );
     expect(evaluated).toMatchObject({
       id: original?.id,
@@ -2272,7 +2331,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           payload: JSON.stringify({ reservationId }),
         },
       });
-      const parent = (await repo.awaitEvaluatedCommand({ aggregateIndex: 1 }))
+      const parent = (await repo.readEvaluatedCommand({ aggregateIndex: 1 }))
         .result;
       assert(parent._tag === 'Success');
       const operation = parent.success.operations[0];

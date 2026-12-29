@@ -216,13 +216,13 @@ export function makeAggregateReleaseWorker(
       return ownerReply(repo.authorizeAggregateSession(...args));
     }
 
-    async awaitAggregateEvaluatedCommand(
+    async readAggregateEvaluatedCommand(
       ...[key, ...args]: Parameters<
-        IAggregateOperations['awaitAggregateEvaluatedCommand']
+        IAggregateOperations['readAggregateEvaluatedCommand']
       >
-    ): ReturnType<IAggregateOperations['awaitAggregateEvaluatedCommand']> {
+    ): ReturnType<IAggregateOperations['readAggregateEvaluatedCommand']> {
       const repo = this.#getAggregateVersionRepo(key);
-      return ownerReply(repo.awaitEvaluatedCommand(...args));
+      return ownerReply(repo.readEvaluatedCommand(...args));
     }
 
     async readAggregatePage(

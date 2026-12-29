@@ -154,12 +154,6 @@ const source = () =>
       }),
     ),
   );
-async function awaitOwnerCommandResult(serviceIndex: number) {
-  const repo = await Effect.runPromise(
-    getServiceVersionRepo({ key: ownerKey }),
-  );
-  return repo.awaitEvaluatedCommand({ serviceIndex });
-}
 beforeEach(async ({ task }) => {
   await reset();
   // Registration arms recovery immediately in a separate Worker. Keep that
@@ -964,7 +958,9 @@ testWithSeparateAgentWorker(
         ...expiry,
         payload: JSON.stringify({ resourceId: 'arv_1', dueAt }),
       });
-    expect((await awaitOwnerCommandResult(2)).result._tag).toBe('Success');
+    expect(
+      (await source().executeCommand({ serviceIndex: 2 })).result._tag,
+    ).toBe('Success');
     expect(await commandAt(3)).toBeNull();
   },
   20000,
@@ -2010,7 +2006,9 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
     });
   expect((await rootInputRecords('admission')).objects).toHaveLength(1);
   // 3. The owner sees the earlier cancellation.
-  expect((await awaitOwnerCommandResult(3)).result).toMatchObject({
+  expect(
+    (await source().executeCommand({ serviceIndex: 3 })).result,
+  ).toMatchObject({
     _tag: 'Success',
     success: {
       ...expiry,
@@ -2757,7 +2755,9 @@ it('resumes the frozen delivery after redeploy without rearming its consumed wak
   publication.mockRestore();
 
   // Publication can arrive after the Chain committed admission but before the Agent heard its reply.
-  expect((await awaitOwnerCommandResult(2)).result._tag).toBe('Success');
+  expect((await source().executeCommand({ serviceIndex: 2 })).result._tag).toBe(
+    'Success',
+  );
   await expect.poll(ownerTip).toBe(2);
   await ownerHistory().onAlarm();
   await expect.poll(acknowledgedIndex, { timeout: 4000 }).toBe(2);

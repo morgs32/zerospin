@@ -110,7 +110,7 @@ it('keeps original Service delivery off shared release handles', () => {
   expectTypeOf<
     ReturnType<Cloudflare.Env['SERVICE_VERSION_REPO']['getByName']>
   >().not.toHaveProperty('executeCommandSubscriber');
-  expectTypeOf<IOrdinaryRepo['awaitEvaluatedCommand']>().toBeCallableWith({
+  expectTypeOf<IOrdinaryRepo['readEvaluatedCommand']>().toBeCallableWith({
     serviceIndex: 1,
   });
 });

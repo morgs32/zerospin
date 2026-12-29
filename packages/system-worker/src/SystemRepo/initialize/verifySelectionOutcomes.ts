@@ -157,21 +157,28 @@ export const verifyAggregateSelection = Effect.fn(
     through,
     contractVersion: binding.serviceVersion,
     assignments,
-    read: serviceIndex =>
-      Effect.gen(function* () {
-        const command = yield* Effect.promise(() =>
-          repo.awaitEvaluatedCommand({ serviceIndex }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-        if (
-          command &&
-          (command.serviceIndex !== serviceIndex ||
-            command.serviceName !== key.serviceName ||
-            command.serviceVersion !== key.serviceVersion)
-        ) {
-          return yield* makeZerospinError('selection-outcome-mismatch');
-        }
-        return command;
-      }),
+    read: Effect.fn('SystemRepo.readServiceSelectionOutcome')(function* (
+      serviceIndex: number,
+    ) {
+      yield* Effect.promise(() =>
+        chain.executeCommandsThrough(serviceIndex),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      yield* Effect.promise(() => repo.catchupCommands(serviceIndex)).pipe(
+        Effect.flatMap(readRpcEnvelope),
+      );
+      const command = yield* Effect.promise(() =>
+        repo.readEvaluatedCommand({ serviceIndex }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      if (
+        command &&
+        (command.serviceIndex !== serviceIndex ||
+          command.serviceName !== key.serviceName ||
+          command.serviceVersion !== key.serviceVersion)
+      ) {
+        return yield* makeZerospinError('selection-outcome-mismatch');
+      }
+      return command;
+    }),
   });
 });
 
@@ -204,21 +211,28 @@ export const verifyServiceSelection = Effect.fn(
     through,
     contractVersion: binding.aggregateVersion,
     assignments,
-    read: aggregateIndex =>
-      Effect.gen(function* () {
-        const command = yield* Effect.promise(() =>
-          repo.awaitEvaluatedCommand({ aggregateIndex }),
-        ).pipe(Effect.flatMap(readRpcEnvelope));
-        if (
-          command &&
-          (command.aggregateIndex !== aggregateIndex ||
-            command.aggregateName !== key.aggregateName ||
-            command.aggregateVersion !== key.aggregateVersion ||
-            command.aggregateId !== key.aggregateId)
-        ) {
-          return yield* makeZerospinError('selection-outcome-mismatch');
-        }
-        return command;
-      }),
+    read: Effect.fn('SystemRepo.readAggregateSelectionOutcome')(function* (
+      aggregateIndex: number,
+    ) {
+      yield* Effect.promise(() =>
+        chain.executeCommandsThrough(aggregateIndex),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      yield* Effect.promise(() => repo.catchupCommands(aggregateIndex)).pipe(
+        Effect.flatMap(readRpcEnvelope),
+      );
+      const command = yield* Effect.promise(() =>
+        repo.readEvaluatedCommand({ aggregateIndex }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      if (
+        command &&
+        (command.aggregateIndex !== aggregateIndex ||
+          command.aggregateName !== key.aggregateName ||
+          command.aggregateVersion !== key.aggregateVersion ||
+          command.aggregateId !== key.aggregateId)
+      ) {
+        return yield* makeZerospinError('selection-outcome-mismatch');
+      }
+      return command;
+    }),
   });
 });

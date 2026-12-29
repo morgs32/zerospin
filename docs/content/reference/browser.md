@@ -359,7 +359,7 @@ blocked work. Authentication, admission, projection, persistence and checkpoint
 failures retain their own recovery policy; see
 [failures and recovery](/handbook/failures-and-recovery).
 
-The facade has no public `accept`, `pushNow`, `awaitEvaluatedCommand`, or mutable runtime field. Lower-level worker/DevTools capabilities are separate from application session APIs. After an owner unmounts, use its replacement session rather than keeping the old one in a closure.
+The facade has no public `accept`, `pushNow`, or mutable runtime field. Lower-level worker/DevTools capabilities are separate from application session APIs. After an owner unmounts, use its replacement session rather than keeping the old one in a closure.
 
 ## Mock session instance
 

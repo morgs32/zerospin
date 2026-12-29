@@ -240,13 +240,13 @@ export function makeServiceReleaseWorker(
       return ownerReply(repo.authorizeServiceSession(...args));
     }
 
-    async awaitServiceEvaluatedCommand(
+    async readServiceEvaluatedCommand(
       ...[key, ...args]: Parameters<
-        IServiceOperations['awaitServiceEvaluatedCommand']
+        IServiceOperations['readServiceEvaluatedCommand']
       >
-    ): ReturnType<IServiceOperations['awaitServiceEvaluatedCommand']> {
+    ): ReturnType<IServiceOperations['readServiceEvaluatedCommand']> {
       const repo = await this.#getServiceVersionRepo(key);
-      return ownerReply(repo.awaitEvaluatedCommand(...args));
+      return ownerReply(repo.readEvaluatedCommand(...args));
     }
 
     async readServicePage(

@@ -125,6 +125,7 @@ import { aggregateChainMigratableDORepoConfig } from './aggregateChainMigratable
 import { compactAggregateHistory } from './compactAggregateHistory.js';
 import { pendingAggregateBranches } from './enrollAggregateRelease.js';
 import { enrollAggregateReleases } from './enrollAggregateReleases/enrollAggregateReleases.js';
+import { executeCommand } from './executeCommand/executeCommand.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectCommand } from './executeDirectCommand/executeDirectCommand.js';
 import { initializeAgentRepos } from './initializeAgentRepos.js';
@@ -852,6 +853,44 @@ export class AggregateChain
     );
   }
 
+  /** Execute through this admitted position and return its original evaluation. */
+  async executeCommand(props: {
+    aggregateIndex: number;
+  }): Promise<IRpcEnvelope<IEvaluatedAggregateCommand, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const { aggregateIndex } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            aggregateIndex: Schema.Number.check(
+              Schema.isInt(),
+              Schema.isBetween({
+                minimum: 1,
+                maximum: Number.MAX_SAFE_INTEGER,
+              }),
+            ),
+          }),
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'aggregate-execution-index-invalid',
+            prefix: 'Invalid Aggregate command position',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return yield* executeCommand({
+          db: this.db,
+          key: this.key,
+          aggregateIndex,
+          finalizeCommandOutbox: this.#finalizeCommandOutbox,
+        });
+      }).pipe(
+        Effect.provideService(AggregateVersionChains, {
+          getRepo: getAggregateVersionChain,
+        }),
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
+    );
+  }
+
   /** Capture admission once and request original progress through that bounded position. */
   async executeCommandsThrough(
     aggregateIndex?: number,
@@ -1409,7 +1448,12 @@ export class AggregateChain
         key: this.key,
         finalizeCommandOutbox: this.#finalizeCommandOutbox,
         readPage: page => this.#readReplayPage(page),
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      }).pipe(
+        Effect.provideService(AggregateVersionChains, {
+          getRepo: getAggregateVersionChain,
+        }),
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
     );
   }
 

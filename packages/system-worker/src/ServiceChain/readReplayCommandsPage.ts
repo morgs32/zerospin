@@ -5,6 +5,10 @@ import { and, asc, eq, gt, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 
 import { getPublishedServiceHistory } from './getPublishedServiceHistory.js';
+import {
+  decodePublishedInput,
+  readOriginalInput,
+} from './readOriginalEvaluation.js';
 import { readServiceCommandOccurrence } from './readServiceCommandOccurrence.js';
 import { serviceChainDbConfig } from './serviceChainDbConfig.js';
 import type { IServiceCommandOccurrence } from './types.js';
@@ -29,7 +33,7 @@ export const readReplayCommandsPage = Effect.fn(
   if (page.afterIndex >= maxIndex) return { lastIndex, rows: [] };
   if (page.afterIndex < compactedThroughIndex) {
     const throughIndex = Math.min(maxIndex, compactedThroughIndex);
-    const history = yield* getPublishedServiceHistory({
+    const { history, publisherVersion } = yield* getPublishedServiceHistory({
       db,
       key,
       throughIndex,
@@ -40,30 +44,31 @@ export const readReplayCommandsPage = Effect.fn(
         maxIndex: throughIndex,
       }),
     ).pipe(Effect.flatMap(readRpcEnvelope));
-    if (
-      retained.rows.length === 0 ||
-      retained.rows[0]?.serviceIndex !== page.afterIndex + 1
-    ) {
+    if (retained.rows.length === 0) {
       return yield* makeZerospinError('service-finalized-history-missing');
     }
     const rows: { row: IServiceCommandOccurrence; index: number }[] = [];
+    let bytes = 0;
     for (const evaluated of retained.rows) {
-      const {
-        operations: _operations,
-        dispositionChainHash: _dispositionChainHash,
-        outcome,
-        ...command
-      } = evaluated;
-      if (outcome === null) {
+      const index = page.afterIndex + rows.length + 1;
+      if (index > throughIndex || rows.length >= 64) {
         return yield* makeZerospinError('service-finalized-history-missing');
       }
-      rows.push({
-        row: { ...command, outcome },
-        index: command.serviceIndex,
-      });
+      const evidence = yield* decodePublishedInput(
+        key,
+        index,
+        publisherVersion,
+        evaluated,
+      );
+      const row = yield* readOriginalInput(key, evidence);
+      const rowBytes = new TextEncoder().encode(JSON.stringify(row)).byteLength;
+      if (rows.length > 0 && bytes + rowBytes > 1_048_576) break;
+      rows.push({ row, index });
+      bytes += rowBytes;
     }
-    return { lastIndex, rows };
+    return { rows, lastIndex };
   }
+
   const rows: { row: IServiceCommandOccurrence; index: number }[] = [];
   let afterIndex = page.afterIndex;
   let bytes = 0;

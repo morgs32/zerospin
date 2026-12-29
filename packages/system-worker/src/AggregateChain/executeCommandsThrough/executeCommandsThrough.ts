@@ -39,6 +39,7 @@ export const executeCommandsThrough = makeFn(
   if (throughIndex > admittedTip) {
     return yield* makeZerospinError('aggregate-execution-index-unavailable');
   }
+  if (throughIndex <= progress.finalizedThroughIndex) return;
   yield* finalizeCommandOutbox.drain(throughIndex);
   const finalized = db
     .select()

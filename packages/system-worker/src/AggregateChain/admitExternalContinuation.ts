@@ -198,7 +198,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
     aggregateIndex,
     outcome: _outcome,
     payloadFailure,
-    id: _id,
+    id,
     ...retainedCommand
   } = retained;
   if (aggregateIndex <= parentAggregateIndex) {
@@ -225,5 +225,9 @@ export const readAdmittedExternalContinuation = Effect.fn(
       },
     });
   }
-  return { aggregateIndex, aggregateVersion: retainedCommand.aggregateVersion };
+  return {
+    id,
+    aggregateIndex,
+    aggregateVersion: retainedCommand.aggregateVersion,
+  };
 });

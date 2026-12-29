@@ -19,8 +19,8 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
         worker.checkAggregateSessionAccess(key, ...args),
       authorizeAggregateSession: (...args) =>
         worker.authorizeAggregateSession(key, ...args),
-      awaitEvaluatedCommand: (...args) =>
-        worker.awaitAggregateEvaluatedCommand(key, ...args),
+      readEvaluatedCommand: (...args) =>
+        worker.readAggregateEvaluatedCommand(key, ...args),
       readPage: (...args) => worker.readAggregatePage(key, ...args),
       inspectInvocation: (...args) =>
         worker.inspectAggregateInvocation(key, ...args),
@@ -49,7 +49,7 @@ export const getAggregateVersionRepo = bindReleaseRepoNamespace(
       | 'executeAggregateQuery'
       | 'checkSessionAccess'
       | 'authorizeAggregateSession'
-      | 'awaitEvaluatedCommand'
+      | 'readEvaluatedCommand'
       | 'readPage'
       | 'inspectInvocation'
       | 'inspectPendingInvocations'

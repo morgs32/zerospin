@@ -59,9 +59,9 @@ export interface IAggregateOperations {
     typeof aggregateVersionRepoNameUtils.makeName,
     IAggregateVersionRepo['authorizeAggregateSession']
   >;
-  awaitAggregateEvaluatedCommand: IAddressed<
+  readAggregateEvaluatedCommand: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
-    IAggregateVersionRepo['awaitEvaluatedCommand']
+    IAggregateVersionRepo['readEvaluatedCommand']
   >;
   readAggregatePage: IAddressed<
     typeof aggregateVersionRepoNameUtils.makeName,
@@ -186,9 +186,9 @@ export interface IServiceOperations {
     typeof serviceVersionRepoNameUtils.makeName,
     IServiceVersionRepo['authorizeServiceSession']
   >;
-  awaitServiceEvaluatedCommand: IAddressed<
+  readServiceEvaluatedCommand: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,
-    IServiceVersionRepo['awaitEvaluatedCommand']
+    IServiceVersionRepo['readEvaluatedCommand']
   >;
   readServicePage: IAddressed<
     typeof serviceVersionRepoNameUtils.makeName,

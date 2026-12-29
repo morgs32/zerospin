@@ -1,4 +1,7 @@
-import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
+import {
+  AdmittedServiceCommandSchema,
+  type IExternalOperationPosition,
+} from '@zerospin/core/contracts/CommandSchema';
 import type { IReadQuery } from '@zerospin/core/models/reads/ReadQuerySchema';
 import type { IAnyServiceRelease } from '@zerospin/core/service/types';
 import { System } from '@zerospin/core/system/System';
@@ -88,11 +91,11 @@ import {
   decodeServiceAccess,
   decodeServiceSession,
 } from './authorizeServiceSession/authorizeServiceSession.js';
-import { awaitEvaluatedCommand } from './awaitEvaluatedCommand/awaitEvaluatedCommand.js';
 import { catchupMaterialization } from './catchupMaterialization/catchupMaterialization.js';
 import { executeCommandRows } from './executeCommand/executeCommandRows.js';
 import { executeServiceQuery } from './executeServiceQuery/executeServiceQuery.js';
 import { initializeServiceBranch } from './initializeServiceBranch.js';
+import { readEvaluatedCommand } from './readEvaluatedCommand.js';
 import { readPage } from './readPage.js';
 import { readServiceMaterializationHead } from './readServiceMaterializationHead.js';
 import { replayCommands } from './replayCommands/replayCommands.js';
@@ -113,6 +116,14 @@ type IOriginalCommandProgram = Effect.Effect<
     ServiceChains | ServiceVersionChains
   >
 >;
+
+const ReadEvaluatedCommandInputSchema = Schema.Struct({
+  serviceIndex: Schema.Number.check(
+    Schema.isInt(),
+    Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+  ),
+  command: Schema.optionalKey(Schema.toType(AdmittedServiceCommandSchema)),
+});
 
 export class ServiceVersionRepo
   extends makeMigratableDORepo(DurableObject<Cloudflare.Env>, {
@@ -386,26 +397,39 @@ export class ServiceVersionRepo
     return Effect.runSync(Effect.failCause(exit.cause));
   }
 
-  async awaitEvaluatedCommand(props: {
+  async readEvaluatedCommand(props: {
     serviceIndex: number;
+    command?: IServiceCommandOccurrence;
   }): Promise<
     IRpcEnvelope<
-      Effect.Success<ReturnType<typeof awaitEvaluatedCommand>>,
-      IErrorJson<Effect.Error<ReturnType<typeof awaitEvaluatedCommand>>>
+      Effect.Success<ReturnType<typeof readEvaluatedCommand>>,
+      IErrorJson<Effect.Error<ReturnType<typeof readEvaluatedCommand>>>
     >
   > {
-    await this.activate();
-    const { serviceIndex } = props;
     return authoredReleaseRepoRuntime.managedRuntime.runPromise(
-      awaitEvaluatedCommand({
-        serviceIndex,
-        db: this.db,
-        key: this.key,
-        replayThrough: index =>
-          this.replayCommandsFanoutSubscriber({
-            systemId: this.key.systemId,
-            serviceName: this.key.serviceName,
-          }).catchup(index),
+      Effect.gen({ self: this }, function* () {
+        const request = yield* Schema.decodeUnknownEffect(
+          ReadEvaluatedCommandInputSchema,
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'service-execution-index-invalid',
+            prefix: 'Invalid Service evaluation request',
+          }),
+        );
+        if (
+          request.command &&
+          (request.command.serviceIndex !== request.serviceIndex ||
+            request.command.serviceVersion !== this.key.serviceVersion ||
+            request.command.outcome === null)
+        ) {
+          return yield* makeZerospinError('service-command-identity-mismatch');
+        }
+        yield* Effect.promise(this.activate);
+        return yield* readEvaluatedCommand({
+          ...request,
+          db: this.db,
+          key: this.key,
+        });
       }).pipe(
         Effect.provideService(ServiceChains, {
           getRepo: getServiceChain,

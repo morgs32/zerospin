@@ -25,7 +25,8 @@ export const getPublishedServiceHistory = Effect.fn(
   if (publisher === undefined) {
     return yield* makeZerospinError('service-finalized-history-missing');
   }
-  return yield* (yield* ServiceVersionChains).getRepo({
+  const history = yield* (yield* ServiceVersionChains).getRepo({
     key: { ...props.key, serviceVersion: publisher.serviceVersion },
   });
+  return { history, publisherVersion: publisher.serviceVersion };
 });

@@ -12,6 +12,7 @@ import { env, exports } from 'cloudflare:workers';
 import * as Effect from 'effect/Effect';
 import { afterEach, expect, vi } from 'vitest';
 
+import { admitRecordedCommandFromServiceChain } from '../../src/commandOperations/admitRecordedCommand.ts';
 import { ServiceChain } from '../../src/ServiceChain/ServiceChain.ts';
 import { ServiceVersionArchive } from '../../src/ServiceVersionArchive/ServiceVersionArchive.ts';
 import { ServiceVersionChain } from '../../src/ServiceVersionChain/ServiceVersionChain.ts';
@@ -169,6 +170,19 @@ testV1(
     expect(await compactedThrough()).toBe(0);
     expect(lostReplies).toBe(0);
 
+    const original = (await source.executeCommand(position)).result;
+    expect(original).toMatchObject({
+      _tag: 'Success',
+      success: { id, serviceIndex: 1, operations: [expect.any(Object)] },
+    });
+    expect((await repo.readEvaluatedCommand(position)).result).toEqual(
+      original,
+    );
+    const malformed = { ...position, unexpected: true };
+    expect((await repo.readEvaluatedCommand(malformed)).result).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-execution-index-invalid' },
+    });
     const pending = await materialization();
     expect(pending).toMatchObject({
       resources: [{ id: 'rsv_one', expiresAt: 60_000 }],
@@ -200,6 +214,7 @@ testV1(
     expect(reservationEvaluations).toEqual(['rsv_one']);
     const retainedCommand = (await history.getEvaluatedCommand(position))
       .result;
+    expect(retainedCommand).toEqual(original);
     expect(retainedCommand).toMatchObject({
       _tag: 'Success',
       success: { id, serviceIndex: 1 },
@@ -228,6 +243,7 @@ testV1(
       mapping: await rows('recordedCommandCheckpoints'),
     });
     const compacted = await admissionState();
+    expect((await source.executeCommand(position)).result).toEqual(original);
     expect(compacted.mapping).toEqual([
       {
         source: JSON.stringify([key.systemId, key.serviceName]),
@@ -527,7 +543,7 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       },
     });
     expect((await child.readPage(null, 1)).result).toEqual(prefix);
-    const inheritedCommand = await child.awaitEvaluatedCommand({
+    const inheritedCommand = await child.readEvaluatedCommand({
       serviceIndex: 1,
     });
     expect(inheritedCommand.result).toMatchObject({
@@ -560,7 +576,8 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       catalogOrder: 3,
     });
     expect(relisted.result._tag).toBe('Success');
-    const replayed = await child.awaitEvaluatedCommand({ serviceIndex: 2 });
+    expect((await child.catchupCommands(2)).result._tag).toBe('Success');
+    const replayed = await child.readEvaluatedCommand({ serviceIndex: 2 });
     const childResult = { _tag: 'Success', success: 'evaluated-by-v2' };
     expect(replayed.result).toMatchObject({
       _tag: 'Success',
@@ -670,13 +687,42 @@ it('restores the branch predecessor through enrollment and evaluates the next co
       (await history.initializeBranchHistory(checkpoint)).result._tag,
     ).toBe('Success');
     expect((await history.getInputCheckpoint()).result).toEqual(tip);
+    const settled = await Effect.runPromise(
+      admitRecordedCommandFromServiceChain({
+        source: key,
+        delivery: {
+          sourceIndex: 2,
+          operationIndex: 0,
+          destinationOutcome: null,
+          command: {
+            type: 'service',
+            command: {
+              serviceName: key.serviceName,
+              serviceVersion: 1,
+              commandName: 'createReservation',
+              contractVersion: 1,
+              payload: JSON.stringify({
+                ...first,
+                reservationId: 'rsv_recorded',
+              }),
+            },
+          },
+        },
+      }),
+    );
+    expect(settled).toMatchObject({ outcome: { result: originalResult } });
+    expect((await child.catchupCommands(3)).result._tag).toBe('Success');
+    const replay = await child.readEvaluatedCommand({ serviceIndex: 3 });
+    expect(replay.result).toMatchObject({
+      success: { outcome: { result: childResult } },
+    });
     const fresh = await source.executeDirectCommand({
       command: {
         ...reservationCommand,
         serviceVersion: 2,
         actorVersion: 2,
         contractVersion: 2,
-        payload: JSON.stringify({ ...first, reservationId: 'rsv_branch_3' }),
+        payload: JSON.stringify({ ...first, reservationId: 'rsv_branch_4' }),
       },
     });
     expect(fresh.result).toMatchObject({

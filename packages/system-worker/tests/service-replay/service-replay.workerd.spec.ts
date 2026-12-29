@@ -169,7 +169,7 @@ it('restores remote retained output without evaluation and evaluates a parallel 
   expect(extensionInputs).toEqual([]);
   const position = { serviceIndex: admitted.serviceIndex };
   const evaluated = await Effect.runPromise(
-    readRpcEnvelope(await repo.awaitEvaluatedCommand(position)),
+    readRpcEnvelope(await repo.readEvaluatedCommand(position)),
   );
   await expect
     .poll(() => history.getEvaluatedCommand(position))
@@ -198,6 +198,30 @@ it('restores remote retained output without evaluation and evaluates a parallel 
     command: { ...command, payload: JSON.stringify(pendingPayload) },
   });
   const pending = await Effect.runPromise(readRpcEnvelope(pendingAdmission));
+  expect(
+    (await repo.readEvaluatedCommand({ serviceIndex: pending.serviceIndex }))
+      .result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'service-committed-result-missing' },
+  });
+  expect((await source.executeCommand({ serviceIndex: 1 })).result).toEqual({
+    _tag: 'Success',
+    success: evaluated,
+  });
+  for (const serviceIndex of [0, 3]) {
+    expect(
+      (await source.executeCommand({ serviceIndex })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: {
+        code:
+          serviceIndex === 0
+            ? 'service-execution-index-invalid'
+            : 'service-execution-index-unavailable',
+      },
+    });
+  }
   expect((await source.readReplayPage({ afterIndex: 0 })).result).toMatchObject(
     {
       _tag: 'Success',
@@ -449,10 +473,10 @@ historical(
     });
     // 2 — Only the earlier admission keeps its writes and outgoing work.
     const winner = await runtime.runPromise(
-      readRpcEnvelope(await repo.awaitEvaluatedCommand({ serviceIndex: 1 })),
+      readRpcEnvelope(await repo.readEvaluatedCommand({ serviceIndex: 1 })),
     );
     const loser = await runtime.runPromise(
-      readRpcEnvelope(await repo.awaitEvaluatedCommand({ serviceIndex: 2 })),
+      readRpcEnvelope(await repo.readEvaluatedCommand({ serviceIndex: 2 })),
     );
     expect(winner.outcome.result._tag).toBe('Success');
     assert(
@@ -507,11 +531,63 @@ historical(
     );
     expect((await replay.catchupCommands(2)).result._tag).toBe('Success');
     expect(
-      (await replay.awaitEvaluatedCommand({ serviceIndex: 2 })).result,
+      (await replay.readEvaluatedCommand({ serviceIndex: 2 })).result,
     ).toMatchObject({
       _tag: 'Success',
       success: { id: loser.id, outcome: { result: { _tag: 'Success' } } },
     });
+    await expect
+      .poll(() => rows(source, 'finalizedPosition'))
+      .toMatchObject([{ compactedThroughIndex: 2 }]);
+    expect((await source.executeCommand({ serviceIndex: 2 })).result).toEqual({
+      _tag: 'Success',
+      success: loser,
+    });
+    expect(
+      (await source.getServiceCommand({ serviceIndex: 2 })).result,
+    ).toMatchObject({
+      success: { id: loser.id, outcome: loser.outcome },
+    });
+    expect(
+      (await source.readReplayPage({ afterIndex: 1, maxIndex: 2 })).result,
+    ).toMatchObject({
+      success: { rows: [{ id: loser.id, outcome: loser.outcome }] },
+    });
+    const read = vi.spyOn(ServiceVersionRepo.prototype, 'readEvaluatedCommand');
+    for (const change of [
+      { id: winner.id },
+      { serviceIndex: 1 },
+      { payload: winner.payload },
+      { serviceName: 'another' },
+      { serviceVersion: 1 },
+      { outcome: { ...loser.outcome, finalizedAt: new Date(0) } },
+    ]) {
+      read.mockResolvedValueOnce(
+        await Effect.runPromise(
+          makeWorkerRpcEnvelope(Effect.succeed({ ...loser, ...change })),
+        ),
+      );
+      expect(
+        (await source.executeCommand({ serviceIndex: 2 })).result,
+      ).toMatchObject({
+        _tag: 'Failure',
+        failure: { code: 'service-command-identity-mismatch' },
+      });
+    }
+    read.mockResolvedValueOnce(
+      await Effect.runPromise(
+        makeWorkerRpcEnvelope(
+          Effect.fail(makeZerospinError('service-committed-result-missing')),
+        ),
+      ),
+    );
+    expect(
+      (await source.executeCommand({ serviceIndex: 2 })).result,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'service-committed-result-missing' },
+    });
+    read.mockRestore();
     const history = Effect.runSync(
       getServiceActorChain({
         key: {
@@ -563,7 +639,7 @@ historical(
       'Success',
     );
     expect(
-      (await repo.awaitEvaluatedCommand({ serviceIndex: 3 })).result,
+      (await repo.readEvaluatedCommand({ serviceIndex: 3 })).result,
     ).toMatchObject({
       _tag: 'Success',
       success: { outcome: { result: { _tag: 'Success' } } },
@@ -619,10 +695,9 @@ historical(
     expect(original?.outcome?.result._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
-    using replay = await repo.replayCommandsFanoutSubscriber(serviceKey);
-    expect((await replay.catchup()).result._tag).toBe('Success');
+    expect((await repo.catchupCommands(2)).result._tag).toBe('Success');
     const evaluated = await runtime.runPromise(
-      readRpcEnvelope(await repo.awaitEvaluatedCommand(position)),
+      readRpcEnvelope(await repo.readEvaluatedCommand(position)),
     );
     expect(evaluated).toMatchObject({
       id: original?.id,

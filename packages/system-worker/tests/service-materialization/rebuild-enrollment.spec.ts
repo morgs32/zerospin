@@ -2,6 +2,7 @@ import { expect, it } from '@effect/vitest';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
+import { vi } from 'vitest';
 
 import { ServiceVersionChains } from '../../src/repoServices/ServiceVersionChains.ts';
 import { appendServiceCommand } from '../../src/ServiceChain/appendServiceCommand.ts';
@@ -9,6 +10,10 @@ import { applyServiceMembership } from '../../src/ServiceChain/enrollServiceRele
 import { readReplayCommandsPage } from '../../src/ServiceChain/readReplayCommandsPage.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/ServiceChain/recordOriginalCommandOutcomeTx.ts';
 import { serviceChainDbConfig } from '../../src/ServiceChain/serviceChainDbConfig.ts';
+
+vi.mock('../../src/ServiceVersionRepo/getServiceVersionRepo.js', () => ({
+  getServiceVersionRepo: () => Effect.die('Suffix should still be local'),
+}));
 
 it.effect(
   'freezes a Service rebuild at admission and keeps its suffix after predecessor publication',

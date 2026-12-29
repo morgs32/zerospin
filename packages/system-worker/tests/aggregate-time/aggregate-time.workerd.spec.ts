@@ -652,9 +652,13 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
       if (admission._tag === 'Failure') expect.fail(JSON.stringify(admission));
       const { id, aggregateIndex } = admission.success;
       expect(aggregateIndex).toBe(1);
-      expect((await source.executeCommandsThrough(1)).result._tag).toBe(
-        'Success',
-      );
+      const originalEvaluation = (
+        await source.executeCommand({ aggregateIndex })
+      ).result;
+      expect(originalEvaluation).toMatchObject({
+        _tag: 'Success',
+        success: { ...command, id, outcome: { result: original } },
+      });
       expect(
         (await source.getAggregateCommand({ aggregateIndex })).result,
       ).toMatchObject({
@@ -662,7 +666,10 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
       });
 
       const repo = localRepo(aggregateId, to);
-      const { result } = await repo.awaitEvaluatedCommand({ aggregateIndex });
+      expect((await repo.catchupCommands(aggregateIndex)).result._tag).toBe(
+        'Success',
+      );
+      const { result } = await repo.readEvaluatedCommand({ aggregateIndex });
       if (result._tag === 'Failure') expect.fail(JSON.stringify(result));
       expect(result.success).toMatchObject({
         ...command,
@@ -674,6 +681,9 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
       );
       expect(operations).not.toContain('external');
       expect(operations).not.toContain('command');
+      expect((await source.executeCommand({ aggregateIndex })).result).toEqual(
+        originalEvaluation,
+      );
       expect(
         await runInDurableObject(repo, (_, { storage }) =>
           storage.sql.exec('SELECT id, value FROM counter').toArray(),

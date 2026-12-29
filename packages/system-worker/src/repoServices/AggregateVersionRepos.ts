@@ -14,7 +14,8 @@ export class AggregateVersionRepos extends Context.Service<
         IAggregateVersionRepo,
         | 'getRepoTableRows'
         | 'authorizeAggregateSession'
-        | 'awaitEvaluatedCommand'
+        | 'catchupCommands'
+        | 'readEvaluatedCommand'
         | 'executeAggregateQuery'
       >,
       Effect.Error<ReturnType<typeof aggregateVersionRepoNameUtils.makeName>>

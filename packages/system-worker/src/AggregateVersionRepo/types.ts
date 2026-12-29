@@ -120,8 +120,9 @@ export interface IAggregateVersionRepo {
       IZerospinErrorJson
     >
   >;
-  awaitEvaluatedCommand(props: {
+  readEvaluatedCommand(props: {
     aggregateIndex: number;
+    command?: IAdmittedAggregateCommand;
   }): Promise<IRpcEnvelope<IEvaluatedAggregateCommand, IZerospinErrorJson>>;
   executeAggregateQuery(
     query: IReadQuery,
