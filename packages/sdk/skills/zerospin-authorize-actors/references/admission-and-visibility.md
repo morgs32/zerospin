@@ -36,9 +36,9 @@ rechecks permission outside the write transaction. An interrupted attempt
 must recheck. Recovery after commit uses the saved evaluation.
 
 In `session.initialize` use `executeCommand({ commandName, contractVersion, payload })`
-with an exact `actors.system.contracts` grant. Check `outcome.result` before
-completing open. Enforce uniqueness inside the creation command so concurrent
-opens can safely provision the same row. Renewal and direct commands skip
-initialization.
+with an exact `actors.system.contracts` grant. Check `outcome._tag` and handle
+`outcome.failure` before completing open. Enforce uniqueness inside the creation
+command so concurrent opens can safely provision the same row. Renewal and direct
+commands skip initialization.
 
 See the Handbook on [Actors and authorization](https://github.com/morgs32/zerospin/blob/main/docs/content/handbook/actors-and-authorization.md).

@@ -40,8 +40,8 @@ apply its model-data invariant throughout this task.
    `_tag`: `Failure` carries `failure`; `Success` carries the Session submission in `success`.
    Retain `(success.sessionId, success.sessionIndex)` for correlation; it has no canonical ID. `success.stagingOutcome.result` is the local
    result. The addressed release originally executes the admitted command and
-   retains its `outcome` as `{ result: Success | Failure, finalizedAt }`. Inspect
-   `outcome.result._tag`. `finalizedAt` sits outside both result branches. A
+   retains its `outcome`. Inspect `outcome._tag` and read `outcome.success`
+   or `outcome.failure`. Both branches carry the original `outcome.finalizedAt`. A
    different release's replay outcome describes that release's evaluation.
 4. Keep the Session coordinates across handoff retries. Connected
    `AggregateNode.accept` and `ServiceNode.accept` retain the immutable original
@@ -99,8 +99,8 @@ was admitted. The SDK never retries automatically. `AggregateChain` or
 repeated business attempts.
 A recorded delivery instead recovers the first assignment at its source position.
 
-Inspect `outcome.result._tag` on the original `ICommandOutcome`. A finalized
-refusal is outcome data. Direct commands wait for evaluation of external
+Inspect `outcome._tag` on the original `ICommandOutcome`. A finalized
+refusal is available as `outcome.failure`. Direct commands wait for evaluation of external
 continuations and their external descendants. An attachment can fail after a
 successful send. Ordinary outgoing commands proceed independently. A verified
 content conflict fails the wait and preserves the original outcome.

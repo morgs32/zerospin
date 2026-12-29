@@ -88,7 +88,16 @@ The helper result is `{ _tag: 'Success', success }` or `{ _tag: 'Failure', failu
 
 Contracts can also declare **successful domain results**. Shopping's tracking refresh distinguishes `tracking-refresh-requested` from `tracking-refresh-pending`; both are successful results. Payment decline and quote refusal are retained purchase states, rather than failures of the continuation that records them.
 
-`staged.success.stagingOutcome.result` is the program's local staging result where the contract declares one. Canonical results and finalization remain on the server. Browser history carries `failure: PublicFailure | null` and selected deltas; read confirmed domain resources for server-confirmed behavior. The originating Node matches the selected final to the original push position and installs the assigned ID even when the delta is empty. See [Contracts and operations](/handbook/contracts-and-operations).
+`staged.success.stagingOutcome.result` is the program's local staging result
+where the contract declares one. The originating Node matches the selected
+final to the original push position and installs the assigned ID even when
+the delta is empty.
+
+For the original execution, read [private command history](/handbook/sessions-and-synchronization#read-private-command-history).
+When `outcome?.phase === 'execution'`, inspect `outcome._tag` and read
+`outcome.success` or `outcome.failure` alongside `outcome.finalizedAt`.
+Read confirmed domain resources for later business progress. See
+[Contracts and operations](/handbook/contracts-and-operations).
 
 ## Present later failures
 

@@ -39,7 +39,9 @@ call `harness.flush()` and query the committed row. To test a delayed delivery,
 push the Agent command with its original `{ resourceId, dueAt }` after changing
 eligibility. Check that only the intended work occurred. The Layer
 factory's `getServiceApi(release).actors.system()` exposes named commands
-that yield an `ICommandOutcome`. The harness does not verify credential authentication or distributed
+that yield an `ICommandOutcome`. Assert `outcome._tag`, the corresponding
+`outcome.success` or `outcome.failure`, and `outcome.finalizedAt` when the
+original time matters. The harness does not verify credential authentication or distributed
 admission; test those at their actual runtime boundaries.
 Contained tests verify authored behavior, not Durable Object delivery, browser
 synchronization, or production behavior.

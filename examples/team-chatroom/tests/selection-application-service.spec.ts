@@ -160,7 +160,7 @@ describe('Users directory history', () => {
             serviceRelease: directoryUsers,
           });
           assert.isDefined(result);
-          expect(result.outcome.result._tag).toBe('Success');
+          expect(result.outcome._tag).toBe('Success');
           if (row.serviceIndex === 1) {
             importBranchPage(
               inherited,
@@ -201,11 +201,14 @@ describe('Users directory history', () => {
           });
           assert.isDefined(replayed);
           if (row.serviceIndex === 2) {
-            const prior = { _tag: 'Success', success: 'pending' };
-            expect(row.outcome.result).toEqual(prior);
-            expect(replayed.outcome.result).toEqual(prior);
+            expect(row.outcome).toEqual({
+              _tag: 'Success',
+              success: 'pending',
+              finalizedAt: expect.any(Date),
+            });
+            expect(replayed.outcome).toEqual(row.outcome);
           }
-          expect(replayed.outcome.result._tag).toBe('Success');
+          expect(replayed.outcome._tag).toBe('Success');
         }
         expect(
           inherited.select().from(teamInvitation.drizzleSchema).all(),
@@ -263,14 +266,13 @@ describe('Users directory history', () => {
         serviceIndex: assignment.destinationIndex,
         operations: [],
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: {
-              code: 'operation-unique-conflict',
-              extra: {
-                modelName: 'directory_membership',
-                operationName: 'create',
-              },
+          _tag: 'Failure',
+          finalizedAt: expect.any(Date),
+          failure: {
+            code: 'operation-unique-conflict',
+            extra: {
+              modelName: 'directory_membership',
+              operationName: 'create',
             },
           },
         },

@@ -113,7 +113,9 @@ compares the previous visible rows with the rows visible after replaying
 uncovered local commands. Confirming an unchanged optimistic result causes
 no extra read. A refusal that changes a matching row updates the query.
 
-The returned `updatedAt` is a query update timestamp. For canonical execution, inspect the authoritative domain state your actor exposes; browser history supplies no complete command `outcome`. See [synchronization boundaries](/handbook/sessions-and-synchronization#know-what-success-means).
+The returned `updatedAt` is a query update timestamp. Use the Actor's selected
+resources to follow domain state. For the command's original execution,
+read `outcome` in [private command history](/handbook/sessions-and-synchronization#read-private-command-history).
 
 ## Query only the actor's selected data
 

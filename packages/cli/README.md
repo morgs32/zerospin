@@ -31,10 +31,10 @@ Unmount aborts the Effect and closes its scopes; disposed components ignore late
 completion. Only a sole typed failure is shown as that error. Mixed Causes retain
 the full Cause in the unexpected-error diagnostic. Seed modules export a named
 `seeds` program with the shape `(api: ISystemApi) => Effect<void, unknown, never>`.
-The program executes typed System-granted commands in its authored order, checks each
-`outcome._tag`, and stops on business Failure. Stable command IDs recover
-previously admitted outcomes when rerun; earlier command transactions remain committed
-if a later command fails. The CLI reports “Seed program completed” for successful void
+The program executes typed System-granted commands in its authored order and checks
+`outcome._tag` after each call. On failure it returns `Effect.fail(outcome.failure)`.
+Earlier commands remain committed if a later command fails. Each new admission
+assigns a fresh command ID. The CLI reports “Seed program completed” for successful void
 completion and does not count submitted commands.
 
 ## Self-hosted deployment

@@ -175,10 +175,11 @@ const cart = yield* harness.systemApi.executeAggregateQuery({
 });
 ```
 
-On `outcome.result._tag === 'Success'`, the addressed Aggregate's model
-changes are committed and immediately readable. An authored business rejection
-returns an `outcome` with `result._tag === 'Failure'`. Admission refusals fail
-the Effect. Call `flush()` separately when the test needs the effects of
+On `outcome._tag === 'Success'`, the addressed Aggregate's model changes
+are committed and immediately readable. Here `outcome.success` is `null`.
+An authored business rejection returns `outcome._tag === 'Failure'` and
+`outcome.failure`. Both branches include `outcome.finalizedAt`. Admission
+refusals fail the Effect. Call `flush()` separately when the test needs the effects of
 emitted commands, external work or scheduled Agent commands.
 
 ## Test a reminder across a settings change

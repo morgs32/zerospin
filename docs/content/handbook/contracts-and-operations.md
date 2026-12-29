@@ -194,7 +194,8 @@ operations in one ordered batch. Browser staging validates all entries and appli
 only model operations, preserving original sparse indexes and inverse undo order.
 It creates no destination command IDs or external requests. Original canonical
 execution alone prepares complete outgoing intents and commits them with local
-model changes, encoded result and `outcome`. Failure retains no successful output
+model changes and `outcome`, including the encoded result in `outcome.success`.
+Failure retains no successful output
 or dispatchable work. Replay, additional parallel releases and optimistic rebasing
 never produce fresh outbound work. The receiving Chain assigns an ordinary command ID on first admission. A retry uses the same source operation position and frozen input to recover that assignment.
 

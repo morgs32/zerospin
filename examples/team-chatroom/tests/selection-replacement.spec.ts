@@ -116,7 +116,7 @@ describe('Initial selection replacement across source versions', () => {
             },
           );
           assert.isDefined(result);
-          expect(result.outcome.result._tag).toBe('Success');
+          expect(result.outcome._tag).toBe('Success');
           if (previous) {
             importBranchPage(
               inherited,
@@ -144,8 +144,9 @@ describe('Initial selection replacement across source versions', () => {
               commitWithRecovery: identity,
               row: result,
             });
-            expect(replayed?.outcome.result).toMatchObject({
+            expect(replayed?.outcome).toMatchObject({
               _tag: 'Failure',
+              finalizedAt: result.outcome.finalizedAt,
               failure: { code: 'aggregate-contract-unsupported' },
             });
             expect(replayed?.operations).toEqual([]);
@@ -238,7 +239,7 @@ describe('Initial selection replacement across source versions', () => {
           },
         });
         assert.isDefined(result);
-        expect(result.outcome.result._tag).toBe('Success');
+        expect(result.outcome._tag).toBe('Success');
         expect(result.operations).toMatchObject([
           { operationName: 'delete', resourceId: 'mem_3:redmem_bob' },
         ]);
@@ -264,8 +265,9 @@ describe('Initial selection replacement across source versions', () => {
           commitWithRecovery: identity,
           row: result,
         });
-        expect(replayed?.outcome.result).toMatchObject({
+        expect(replayed?.outcome).toMatchObject({
           _tag: 'Failure',
+          finalizedAt: result.outcome.finalizedAt,
           failure: { code: 'service-contract-unsupported' },
         });
         expect(replayed?.operations).toEqual([]);

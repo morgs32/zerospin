@@ -103,7 +103,16 @@ the owner position is 5.
 
 ## Follow a result or a recorded command
 
-`outcome` contains `result` and `finalizedAt`. The caller selects the success or failure branch using `outcome.result._tag`. To wait for a specific position, `awaitEvaluatedCommand` asks the Chain to `executeCommandsThrough` that position, catches up the requested release and reads its evaluation. Ordinary replay page reads never drive pending originals. [Foreground System execution](/handbook/external-work#foreground-execution-and-alarm-recovery) can also wait for external continuations.
+An admitted command has `outcome: null` until its Chain records the original
+evaluation. A finalized `outcome` has one of two shapes.
+
+- `{ _tag: 'Success', success, finalizedAt }` includes a successful JSON value, even when that value is `null`.
+- `{ _tag: 'Failure', failure, finalizedAt }` includes the public failure.
+
+Branch on `outcome._tag`. Recovery and replay preserve the original
+`outcome.finalizedAt` even when a parallel release reaches a different result.
+
+To wait for a specific position, `awaitEvaluatedCommand` asks the Chain to `executeCommandsThrough` that position, catches up the requested release and reads its evaluation. Ordinary replay page reads never drive pending originals. [Foreground System execution](/handbook/external-work#foreground-execution-and-alarm-recovery) can also wait for external continuations.
 
 A [recorded command](/handbook/external-work#call-another-owner-through-its-command-boundary) starts another admission. For example, a purchase can request a promotion commitment from a Service.
 

@@ -28,11 +28,11 @@ position. On first admission, AggregateChain or ServiceChain assigns the canonic
 command ID in the transaction that appends the command. `StandaloneAggregateNode`
 derives its local execution ID from its own Node ID and push position.
 Staging and Node acceptance precede original execution. The addressed owner
-release retains its `outcome` as `{ result: Success | Failure, finalizedAt }`.
-Success carries `success`, Failure carries `failure`, and branch selection uses
-`outcome.result._tag`.
-`finalizedAt` is outside both branches. `dispositionChainHash` records replay
-position integrity separately from the original admitted command's `outcome`.
+release retains its `outcome` as `{ _tag: 'Success', success, finalizedAt }`
+or `{ _tag: 'Failure', failure, finalizedAt }`. Use `outcome._tag` to select
+the branch. A successful JSON `null` still has `outcome.finalizedAt`.
+`dispositionChainHash` uses `[previousHash, index, commandId, disposition]`
+with `outcome._tag` as the disposition.
 
 Validation uses disposable IDs and retains neither commands nor projection changes.
 A recognized validation refusal does not publish a session failure. Escaping defects can

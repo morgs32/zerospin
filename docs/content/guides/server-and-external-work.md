@@ -24,7 +24,7 @@ const outcome = yield* marketplace.actors.system().createProduct({
   description: 'Classic cotton tee',
   price: 2000,
 });
-if (outcome.result._tag === 'Failure') return yield* Effect.fail(outcome.result.failure);
+if (outcome._tag === 'Failure') return yield* Effect.fail(outcome.failure);
 ```
 
 To act for a member, first authenticate the user in your application. Bind
@@ -35,7 +35,7 @@ Chatroom the verified user ID supplies `senderUserId`.
 const team = api.getAggregateApi(teamV1, teamId);
 const member = team.actors.member({ identity: { userId }, claims: {} });
 const sent = yield* member.sendMessage({ messageId, body, attachments });
-if (sent.result._tag === 'Failure') return yield* Effect.fail(sent.result.failure);
+if (sent._tag === 'Failure') return yield* Effect.fail(sent.failure);
 const files = yield* team.queries.welcomeAttachments({ messageId });
 ```
 

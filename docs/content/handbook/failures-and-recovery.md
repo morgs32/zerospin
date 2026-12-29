@@ -153,7 +153,7 @@ Use `ContractError.schema`, `ActorError.schema`, or `AggregateError.schema` with
 
 The public wire failure is JSON. Recognition with the exact contract's codecs supplies a typed error when known while preserving the transported failure. `resolveFailure(contract, publicFailure)` and `resolveSessionFailure(release, commandName, publicFailure)` are Effects for that recognition boundary. Do not assume a decoded class instance is already present in an arbitrary stored or received JSON value.
 
-Browser command delivery and history carry `failure: PublicFailure | null`.
+Selected command delivery carries `failure: PublicFailure | null`.
 A private refusal is scoped to the exact Actor name and version, full verified
 identity, Session, Node and submission. Other recipients and successful occurrences receive
 `failure: null`. A peer recovering the [exact original](/handbook/selected-views#from-selected-history-to-a-session)
@@ -168,12 +168,17 @@ command from a pending row whose failure is also null.
 no optimistic result or execution callback. The owner records a failed
 `outcome` for a declared refusal even when the projected row stays unchanged.
 
-Canonical `outcome` is `{ result: Success | Failure, finalizedAt }`.
-Select its branch with `outcome.result._tag`; `finalizedAt` is outside both
-branches. The local command's `stagingOutcome: { result, completedAt }` retains
-its original preview result and time across ordinary Node view installation.
-Neither nullable private `failure` nor the latest session error replaces those
-separate facts. Canonical results and finalization remain in Chain history. `resolveContractResult(contract, saved)` checks command name/version and decodes such a retained result; browser command history supplies no authoritative result object. Failure to match the declaration is a protocol/identity error to investigate, not permission to decode with a different version until something succeeds.
+For a [finalized command](/handbook/command-lifecycle#follow-a-result-or-a-recorded-command),
+inspect `outcome._tag`. Read `outcome.failure` for a refusal or `outcome.success`
+for the encoded result. Both include `outcome.finalizedAt`. The local command's
+`stagingOutcome: { result, completedAt }` retains its original preview result
+and time across ordinary Node view installation.
+
+[Private command history](/handbook/sessions-and-synchronization#read-private-command-history)
+adds `phase: 'execution'` to the original outcome. To decode a successful
+result, pass `outcome.success` as `result` to `resolveContractResult` with
+the exact contract, `commandName` and `contractVersion`. A mismatch reports
+a protocol or identity error.
 
 ## Observe new errors within the session owner
 

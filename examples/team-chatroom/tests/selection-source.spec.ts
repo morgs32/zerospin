@@ -121,7 +121,7 @@ describe('Actor selection source', () => {
               outcome: null,
             },
           });
-          expect(result?.outcome.result._tag).toBe('Success');
+          expect(result?.outcome._tag).toBe('Success');
         }
         expect(
           db.select().from(selections).orderBy(selections.aggregateId).all(),

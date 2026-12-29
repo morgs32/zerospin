@@ -179,8 +179,8 @@ export const seeds: ISeedProgram = api =>
       description: 'Classic cotton tee',
       price: 2000,
     });
-    if (outcome.result._tag === 'Failure') {
-      return yield* Effect.fail(outcome.result.failure);
+    if (outcome._tag === 'Failure') {
+      return yield* Effect.fail(outcome.failure);
     }
   });
 ```
@@ -188,7 +188,7 @@ export const seeds: ISeedProgram = api =>
 The loader invokes the function once, validates that it returned an Effect and
 runs that program through the existing CLI failure boundary. The program owns
 the order of its [direct Actor calls](/reference/sdk#trusted-direct-commands).
-After every call it must inspect `outcome.result`; business Failure stops later
+After every call it must inspect `outcome._tag`. A business failure stops later
 submissions. A successful procedure displays “Seed program completed”, including
 when its result is void.
 
