@@ -1,3 +1,4 @@
+import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
@@ -9,7 +10,6 @@ import {
   EvaluatedAggregateCommandSchema,
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
-import { validOriginalAccess } from '../commandProvenance.js';
 
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';

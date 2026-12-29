@@ -1,3 +1,4 @@
+import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError } from '@zerospin/error';
 import { eq, sql } from 'drizzle-orm';
@@ -5,7 +6,6 @@ import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
 import { historySubmission } from '../actorCommandHistory/historySubmission.js';
-import { validOriginalAccess } from '../commandProvenance.js';
 import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,

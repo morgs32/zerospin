@@ -1,3 +1,4 @@
+import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
@@ -67,6 +68,12 @@ export const findEvaluatedCommand = Effect.fn(
   );
   if (evaluatedCommand.serviceIndex !== serviceIndex) {
     return yield* makeZerospinError('service-command-identity-mismatch');
+  }
+  if (
+    evaluatedCommand.serviceVersion === key.serviceVersion &&
+    !validOriginalAccess(evaluatedCommand)
+  ) {
+    return yield* makeZerospinError('service-evaluated-command-invalid');
   }
   yield* validateCommandIdentity(command, evaluatedCommand, key);
   return evaluatedCommand;

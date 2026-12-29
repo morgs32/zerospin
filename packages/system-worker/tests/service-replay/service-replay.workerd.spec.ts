@@ -624,12 +624,18 @@ historical(
     ).toMatchObject({
       success: { rows: [{ id: loser.id, outcome: loser.outcome }] },
     });
+    const startup = vi.spyOn(ServiceVersionRepo.prototype, 'onRepoStartup');
     const read = vi.spyOn(ServiceVersionRepo.prototype, 'readEvaluatedCommand');
     expect((await source.executeCommand({ serviceIndex: 2 })).result).toEqual({
       _tag: 'Success',
       success: loser,
     });
-    expect(read).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledExactlyOnceWith({
+      serviceIndex: 2,
+      command: expect.objectContaining({ id: loser.id, serviceVersion: 2 }),
+    });
+    expect(startup).not.toHaveBeenCalled();
+    startup.mockRestore();
     read.mockRestore();
     const history = Effect.runSync(
       getServiceActorChain({

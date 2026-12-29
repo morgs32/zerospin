@@ -1,10 +1,10 @@
+import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import { isEqual } from 'es-toolkit';
 
-import { validOriginalAccess } from '../commandProvenance.js';
 import {
   EvaluatedServiceCommandSchema,
   type IEvaluatedServiceCommand,

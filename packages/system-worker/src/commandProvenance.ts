@@ -1,8 +1,4 @@
-import {
-  ActorAccessSchema,
-  type IActorAccess,
-} from '@zerospin/core/actor/ActorAccessSchema';
-import type { ICommandOutcome } from '@zerospin/core/contracts/CommandOutcomeSchema';
+import { ActorAccessSchema } from '@zerospin/core/actor/ActorAccessSchema';
 import {
   OperationDeclarationSchema,
   type CommandSchema,
@@ -67,22 +63,6 @@ export function encodeCommandProvenance(command: typeof CommandSchema.Type) {
     branch: command.kind === 'continuation' ? command.branch : null,
     declaration: 'declaration' in command ? command.declaration : null,
   };
-}
-
-// Only an authenticated original has a decision. A denial bypasses the entire program.
-export function validOriginalAccess(command: {
-  actorAccess?: IActorAccess;
-  outcome: ICommandOutcome;
-  operations: readonly unknown[];
-}) {
-  if (!('claims' in command)) return command.actorAccess === undefined;
-  if (!command.actorAccess) return false;
-  return (
-    command.actorAccess._tag === 'Authorized' ||
-    (command.outcome._tag === 'Failure' &&
-      command.outcome.failure.code === 'actor-access-denied' &&
-      command.operations.length === 0)
-  );
 }
 
 /** Keep every populated column so strict decoding rejects contradictory provenance. */

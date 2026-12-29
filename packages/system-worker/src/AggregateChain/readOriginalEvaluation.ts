@@ -1,3 +1,4 @@
+import { validOriginalAccess } from '@zerospin/core/actor/ActorAccessSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
@@ -9,7 +10,6 @@ import {
   type IEvaluatedAggregateCommand,
 } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
-import { validOriginalAccess } from '../commandProvenance.js';
 
 import type { IAdmittedAggregateCommand } from './types.js';
 

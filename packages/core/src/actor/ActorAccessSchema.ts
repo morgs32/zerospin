@@ -3,6 +3,8 @@ import * as Schema from 'effect/Schema';
 import * as SchemaRepresentation from 'effect/SchemaRepresentation';
 import { mapValues } from 'es-toolkit';
 
+import type { ICommandOutcome } from '../contracts/CommandOutcomeSchema.ts';
+
 import type { IAccessSchema } from './types.ts';
 
 function checkRefinement(check: SchemaRepresentation.Check): void {
@@ -94,4 +96,20 @@ export function guardAccess(decision: IActorAccess | undefined) {
         ),
       }
     : {};
+}
+
+// Only an authenticated original has a decision. A denial bypasses the entire program.
+export function validOriginalAccess(command: {
+  actorAccess?: IActorAccess;
+  outcome: ICommandOutcome;
+  operations: readonly unknown[];
+}) {
+  if (!('claims' in command)) return command.actorAccess === undefined;
+  if (!command.actorAccess) return false;
+  return (
+    command.actorAccess._tag === 'Authorized' ||
+    (command.outcome._tag === 'Failure' &&
+      command.outcome.failure.code === 'actor-access-denied' &&
+      command.operations.length === 0)
+  );
 }

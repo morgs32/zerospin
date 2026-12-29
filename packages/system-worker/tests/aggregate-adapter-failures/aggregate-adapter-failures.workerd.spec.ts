@@ -1446,6 +1446,7 @@ testAccountV2(
       _tag: 'Failure',
       failure: { code: 'aggregate-execution-index-invalid' },
     });
+    const startup = vi.spyOn(AggregateVersionRepo.prototype, 'onRepoStartup');
     const read = vi.spyOn(
       AggregateVersionRepo.prototype,
       'readEvaluatedCommand',
@@ -1456,7 +1457,12 @@ testAccountV2(
         success: loser,
       },
     );
-    expect(read).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledExactlyOnceWith({
+      aggregateIndex: 2,
+      command: expect.objectContaining({ id: loser.id, aggregateVersion: 2 }),
+    });
+    expect(startup).not.toHaveBeenCalled();
+    startup.mockRestore();
     read.mockRestore();
     expect(await readRows(source, 'externalOperationOutbox')).toMatchObject([
       { parentCommandId: winner.id },
