@@ -4,6 +4,7 @@ import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbCon
 import { makeTable, primitives } from '@zerospin/shapes';
 
 import { actorEnrollmentDbConfig } from '../projection/actorEnrollmentDbConfig.js';
+import { actorResourceChangeIndex } from '../resourceBranch/resourceChangeIndex.js';
 
 const materializationHead = makeTable({
   name: 'materializationHead',
@@ -18,6 +19,7 @@ const materializationHead = makeTable({
 export const aggregateProjectionDbConfig = makeDbConfig({
   tables: {
     ...actorEnrollmentDbConfig.tables,
+    resourceChangeIndex: actorResourceChangeIndex,
     exposedCommandOutbox: makeTable({
       name: 'exposedCommandOutbox',
       shape: {

@@ -18,6 +18,10 @@ import { afterAll } from 'vitest';
 import { openMemory } from '../../../../tests/support/openTestDb.ts';
 import { aggregateActorVersionRepoNameUtils } from '../../src/AggregateActorVersionRepo/aggregateActorVersionRepoName.ts';
 import { authenticateAggregate } from '../../src/AggregateApi/authenticate/authenticateAggregate/authenticateAggregate.ts';
+import {
+  advanceDispositionChainHash,
+  genesisDispositionChainHash,
+} from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import { aggregateProjectionDbConfig } from '../../src/aggregateProjection/aggregateProjectionDbConfig.ts';
 import { applyEvaluatedCommandsTx as projectAggregate } from '../../src/aggregateProjection/applyEvaluatedCommands/applyEvaluatedCommandsTx.ts';
 import { resolveAggregateProjectionView } from '../../src/aggregateProjection/resolveAggregateProjectionView.ts';
@@ -25,12 +29,12 @@ import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/agg
 import { materializeCommandTx as materializeAggregate } from '../../src/AggregateVersionRepo/materializeCommandTx.ts';
 import { applyEvaluatedCommandsTx as projectService } from '../../src/serviceProjection/applyEvaluatedCommandsTx.ts';
 import { serviceProjectionDbConfig } from '../../src/serviceProjection/serviceProjectionDbConfig.ts';
+import { organizationV1 } from '../declarations/models/organizationV1.ts';
+import { repositoryV1 } from '../declarations/models/repositoryV1.ts';
 
 import { accountV1 as account } from './actor-selections/accountV1.ts';
 import { hostingV1 as hosting } from './actor-selections/hostingV1.ts';
-import { organizationV1 } from './actor-selections/organizationV1.ts';
 import { repositorySession } from './actor-selections/repositorySession.ts';
-import { repositoryV1 } from './actor-selections/repositoryV1.ts';
 
 const aggregateModels: IAnyModels = account.models;
 const serviceModels: IAnyModels = hosting.models;
@@ -444,6 +448,152 @@ describe('Actor selections during command execution', () => {
       }).pipe(Effect.provide(runtime)),
   );
 
+  it.effect(
+    'keeps each publication when an indirect exit and re-entry cancel in one batch',
+    () =>
+      Effect.gen(function* () {
+        const { schema, tables } = aggregateProjectionDbConfig;
+        const db = yield* openHarnessDb(
+          makeResourceDbConfig({
+            models: aggregateModels,
+            otherTables: tables,
+          }),
+        );
+        yield* seed({ db, admin: 'alice' });
+        db.insert(schema.resourceChangeIndex)
+          .values({
+            modelName: 'repository',
+            resourceId: 'rep_one',
+            lastIndex: 0,
+            deleted: false,
+          })
+          .run();
+        const input = {
+          aggregateRelease: account,
+          key: {
+            ...aggregateExecution.key,
+            identity: { userId: 'alice' },
+            actorName: 'member',
+            actorVersion: 1,
+          },
+        };
+        const rows = [];
+        const outcome = {
+          result: { _tag: 'Success' as const, success: null },
+          finalizedAt: new Date(2000),
+        };
+        let hash = genesisDispositionChainHash();
+        for (const [index, admin] of ['bob', 'alice'].entries()) {
+          const aggregateIndex = index + 1;
+          const id = `cmd_${aggregateIndex}` as const;
+          hash = advanceDispositionChainHash({
+            aggregateIndex,
+            commandId: id,
+            previousDispositionChainHash: hash,
+            outcome,
+          });
+          rows.push({
+            ...original,
+            ...aggregateAddress,
+            id,
+            aggregateIndex,
+            dispositionChainHash: hash,
+            payload: '{}',
+            outcome,
+            operations: [
+              {
+                operationName: 'update' as const,
+                modelName: 'organization',
+                modelVersion: 1,
+                operationIndex: 0,
+                resourceId: 'org_source',
+                body: JSON.stringify({ attributes: { admin } }),
+              },
+            ],
+          });
+        }
+        const state = () => ({
+          head: db.select().from(schema.materializationHead).get(),
+          keys: db.select().from(schema.resourceChangeIndex).all(),
+          organizations: db.select().from(organizationV1.drizzleSchema).all(),
+          repositories: db.select().from(repositoryV1.drizzleSchema).all(),
+          pending: db
+            .select()
+            .from(schema.exposedCommandOutbox)
+            .orderBy(schema.exposedCommandOutbox.aggregateIndex)
+            .all(),
+        });
+        const before = state();
+        const badTail = yield* Effect.result(
+          projectAggregate(db, {
+            ...input,
+            rows: [
+              rows[0]!,
+              {
+                ...rows[1]!,
+                dispositionChainHash: genesisDispositionChainHash(),
+              },
+            ],
+          }),
+        );
+        expect(badTail).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'projection-disposition-chain-hash-mismatch' },
+        });
+        expect(state()).toEqual(before);
+
+        const range = yield* projectAggregate(db, { ...input, rows });
+        const through = { aggregateIndex: 2, dispositionChainHash: hash };
+        expect(range).toEqual({
+          from: {
+            aggregateIndex: 0,
+            dispositionChainHash: genesisDispositionChainHash(),
+          },
+          through,
+          delta: { upserted: [], deleted: [] },
+        });
+        const after = state();
+        expect(after.head).toMatchObject(through);
+        expect(after.keys).toEqual(before.keys);
+        expect(after.pending).toHaveLength(2);
+        const exit = yield* tables.exposedCommandOutbox.decodeRow(
+          after.pending[0]!,
+        );
+        const reentry = yield* tables.exposedCommandOutbox.decodeRow(
+          after.pending[1]!,
+        );
+        expect(exit.delta).toEqual(transferDelta);
+        expect(reentry.delta).toMatchObject({
+          deleted: [],
+          upserted: [
+            {
+              modelName: 'repository',
+              id: 'rep_one',
+              ownerId: 'org_source',
+              name: 'first',
+            },
+          ],
+        });
+        expect(yield* projectAggregate(db, { ...input, rows })).toBeNull();
+        const conflict = yield* Effect.result(
+          projectAggregate(db, {
+            ...input,
+            rows: [
+              {
+                ...rows[1]!,
+                dispositionChainHash: genesisDispositionChainHash(),
+              },
+            ],
+          }),
+        );
+        expect(conflict).toMatchObject({
+          _tag: 'Failure',
+          failure: { code: 'projection-disposition-chain-hash-mismatch' },
+        });
+        expect(state()).toEqual(after);
+      }).pipe(Effect.provide(runtime)),
+  );
+
   it.effect.each(denials)(
     'Aggregate rejects $reason, then commits a transfer that removes the repository from the projection',
     denied =>
@@ -506,7 +656,7 @@ describe('Actor selections during command execution', () => {
             ).toMatchObject([{ name: 'edited', ownerId: 'org_destination' }]);
           }
         }
-        yield* projectAggregate(projection, {
+        const range = yield* projectAggregate(projection, {
           rows,
           aggregateRelease: account,
           key: {
@@ -515,6 +665,17 @@ describe('Actor selections during command execution', () => {
             actorName: 'member',
             actorVersion: 1,
           },
+        });
+        expect(range).toEqual({
+          from: {
+            aggregateIndex: 0,
+            dispositionChainHash: genesisDispositionChainHash(),
+          },
+          through: {
+            aggregateIndex: 2,
+            dispositionChainHash: rows[1]!.dispositionChainHash,
+          },
+          delta: transferDelta,
         });
         const outbox = aggregateProjectionDbConfig.schema.exposedCommandOutbox;
         const publication = projection

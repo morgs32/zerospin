@@ -85,7 +85,7 @@ it.effect(
         const enrollment = makeActorEnrollment({
           db,
           indexColumn: materializationHead.aggregateIndex,
-          models: Effect.succeed({ reservation: reservationV1 }),
+          resources: Effect.succeed({ models: { reservation: reservationV1 } }),
           actor: sourceKey,
           recoveryRegistry: {
             commitWithRecovery: effect => effect,

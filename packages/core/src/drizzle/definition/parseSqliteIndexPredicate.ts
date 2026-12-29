@@ -1,28 +1,33 @@
-import type { IDrizzleIndexConfig } from '@zerospin/shapes';
+import type { IDrizzleTableIndexConfig } from '@zerospin/shapes';
 
-/** The fixed table contract supports one column's null phase, without arbitrary SQL expressions. */
+/** The fixed table contract supports a single null or zero check, without arbitrary SQL expressions. */
 export function parseSqliteIndexPredicate(
   sql: string,
-): IDrizzleIndexConfig['where'] {
+): IDrizzleTableIndexConfig['where'] {
   const trimmed = sql.trim();
-  // Drizzle renders null predicates inside one expression wrapper.
+  // Drizzle renders some predicates inside one expression wrapper.
   const expression =
     trimmed.startsWith('(') && trimmed.endsWith(')')
       ? trimmed.slice(1, -1).trim()
       : trimmed;
   const match =
-    /^\s*(?:"((?:[^"]|"")+)"|([a-z_][a-z0-9_]*))\s+IS\s+(NOT\s+)?NULL\s*;?\s*$/i.exec(expression);
+    /^\s*(?:"((?:[^"]|"")+)"|([a-z_][a-z0-9_]*))(?:\s+IS\s+(NOT\s+)?NULL|\s*=\s*(0))\s*;?\s*$/i.exec(expression);
   if (match === null) return undefined;
   return Object.freeze({
     column: match[1]?.replaceAll('""', '"') ?? match[2]!,
-    condition: match[3] === undefined ? 'isNull' : 'isNotNull',
+    condition:
+      match[4] !== undefined
+        ? 'isZero'
+        : match[3] === undefined
+          ? 'isNull'
+          : 'isNotNull',
   });
 }
 
 /** SQLite exposes partial index predicates only in their retained SQL declaration. */
 export function readSqliteIndexPredicate(
   sql: string,
-): IDrizzleIndexConfig['where'] {
+): IDrizzleTableIndexConfig['where'] {
   let quote = '';
   for (let index = 0; index < sql.length; index++) {
     const character = sql[index]!;

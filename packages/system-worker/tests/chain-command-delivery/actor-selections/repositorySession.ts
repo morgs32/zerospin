@@ -1,8 +1,9 @@
 import { makeServiceSessionDefinition } from '@zerospin/core/serviceSession/make/makeServiceSessionDefinition';
 
-import { repositoryV1 } from './repositoryV1.ts';
+import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
+import { authentication } from '../../declarations/repositoryAuthentication.ts';
+
 import { serviceTransferV1 } from './serviceTransferV1.ts';
-import { authentication } from './transferRepository.ts';
 
 export const repositorySession = makeServiceSessionDefinition({
   identity: authentication.identity,

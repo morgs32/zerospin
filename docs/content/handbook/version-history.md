@@ -59,7 +59,13 @@ A fact such as an organization ID may never have been recorded. If an adapter re
 
 The VersionRepo keeps each pending page until its VersionChain acknowledges publication. The VersionChain compares old positions for exact equality and requires a contiguous new suffix.
 
-**Aggregate publication** goes directly to `AggregateVersionArchive`. `AggregateVersionChain.appendEvaluatedCommands` validates the whole page, waits for every Archive write, then commits its published head with recovery armed. A crash can leave durable rows above that head. Readers cannot see them until a successful retry advances the head.
+**Aggregate publication** goes directly to `AggregateVersionArchive`. Each Archive commits the evaluated commands and their lookup entries together. Original Session pushes are indexed by Node and push index. Session and direct submissions are indexed by Actor name, full verified identity and Aggregate position.
+
+`AggregateVersionChain.appendEvaluatedCommands` validates the page and waits for each Archive acknowledgement. It then commits the published head and both directories in one transaction with recovery armed. One directory records the first and last push index for each Node in each Archive. The other lists Archives containing each Actor identity’s submissions. The directories follow the actual boundaries after rollover. A crash can leave durable rows above the published head. Readers cannot see them until a successful retry advances the head.
+
+For example, suppose a phone has applied results through push 50. `readPushResolutions` uses the phone’s producer binding to look up pushes 51–52 in one Archive and 53–55 in another. If the requested Aggregate checkpoint falls between pushes 54 and 55, the read stops at 54. A failed push can supply a result even when the [Actor selection](/handbook/selected-views) stayed the same. Direct submissions and evaluations inherited or replayed on another release cannot resolve the phone’s pushes.
+
+Each page reads at most 64 evaluations from one candidate Archive. The Archive budgets 1 MiB for evaluations and returns an oversized first evaluation on its own so recovery can advance. Resume after the last applied push while `hasMore` is true. Always compare the returned `through` with the requested checkpoint. If publication is behind, a page with no more published results still leaves the rest of the requested range unconfirmed.
 
 **Service publication** goes directly to `ServiceVersionArchive`. `ServiceVersionChain.appendEvaluatedCommands` validates the whole page, waits for every Archive write, then commits its published head with recovery armed. `ServiceVersionRepo` keeps the page pending until that acknowledgement. If the reply is lost, it retries the same commands without re-executing them. Actor and Agent delivery use their own cursors and never read beyond the published head.
 

@@ -1,4 +1,4 @@
-import type { IDb } from '@zerospin/core/drizzle/types';
+import type { IDb, ITx } from '@zerospin/core/drizzle/types';
 import type { IAnyModels } from '@zerospin/core/models/types';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
@@ -89,7 +89,14 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
   indexColumn: AnySQLiteColumn<{ data: number }>;
   recoveryRegistry: IRecoveryRegistry<R>;
   storage: Pick<DurableObjectStorage, 'sync'>;
-  models: Effect.Effect<IAnyModels, IEnrollmentError, R>;
+  resources: Effect.Effect<
+    {
+      models: IAnyModels;
+      seedSelection?: (tx: ITx, index: number) => void;
+    },
+    IEnrollmentError,
+    R
+  >;
   actor: KEY;
   ownerRepo: Effect.Effect<
     {
@@ -141,7 +148,7 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
     cursor: IResourceBranchCursor | null,
   ) {
     // 1 — Fetch outside SQL. A partial import must remain invisible to snapshots.
-    const models = yield* props.models;
+    const { models, seedSelection } = yield* props.resources;
     const owner = yield* props.ownerRepo;
     const page = yield* Effect.promise(() => owner.readPage(cursor)).pipe(
       Effect.flatMap(readRpcEnvelope),
@@ -170,7 +177,10 @@ export function makeActorEnrollment<R, KEY extends IEnrollingActor>(props: {
               page.checkpoint,
               props.indexColumn,
             );
+            // Drop owner staging keys before seeding the Actor's actual selection.
+            // Recovery must never observe an installed head without its initial rows.
             tx.delete(resourceChangeIndex).run();
+            seedSelection?.(tx, page.checkpoint.caughtUpThrough);
           }
           const last = page.rows.at(-1) ?? cursor;
           tx.update(actorEnrollment)

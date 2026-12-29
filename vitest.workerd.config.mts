@@ -396,6 +396,10 @@ const fixturePlacements: Readonly<
     releases: aggregateAdapterReleases,
     runner: gameV3.release,
   },
+  'resource-changes': {
+    releases: [aggregateRelease('account', 1, 'accountV1.ts', 'accountV1')],
+    runner: { aggregateName: 'account', aggregateVersion: 1 },
+  },
   'aggregate-history-fanout': {
     releases: [sharedAccountV1],
     runner: sharedAccountV1.release,

@@ -79,6 +79,45 @@ sockets. A conflicting first checkpoint or invalid imported resource leaves
 the projection in a failed state. On a later cold start, a ready Actor Repo
 publishes pending output before catching up through a captured position.
 
+## Page an Aggregate Actor selection
+
+The owner records which resources its commands changed. The Actor Repo
+records which rows entered or left the selection and which exposed values
+changed. For example, a new message can displace the oldest of the latest
+100 messages without deleting it from the Aggregate.
+
+`AggregateActorVersionRepo` seeds the selected rows at enrollment. For each
+batch it compares the selection before and after applying the ordered model
+operations. It commits resources, the latest change per model and resource ID,
+and the inclusive checkpoint together. A row leaving the selection gets a
+tombstone. It stays in the index until that row re-enters.
+
+`readResourceChanges(admission, { afterIndex: null })` starts a fresh snapshot.
+The first page captures the starting position. A partial index finds live
+rows through that position without scanning older tombstones. The next range
+includes **all** later changes, including a deletion of a row already staged.
+An incremental read starts after the confirmed position and includes
+tombstones from the start.
+
+Pages advance in `(lastIndex, modelName, resourceId)` order within the
+authorized view. If a row changes between reads, its key moves forward.
+Replace the earlier staged value, or remove it on deletion. Deleting an
+absent row is harmless. Only the final page supplies the checkpoint and
+`dispositionChainHash`, even when that page is empty. A busy view can take
+more pages to catch up because the Repo keeps accepting changes.
+
+Pass `{ cursor }` to continue each partial page. Pages carry up to 64 rows
+and 1 MiB, including the cursor or final checkpoint. A single row that
+cannot fit fails the read with `projection-resource-too-large`.
+
+Keep the final page’s `view` with the checkpoint. To resume, pass its
+`aggregateIndex` as `afterIndex` alongside `dispositionChainHash` and
+`view`. The Repo checks access again before returning the page. Two Sessions can
+share a release checkpoint while exposing different models. For example,
+a Session that adds repositories to an organization-only view needs a
+fresh snapshot to receive existing repositories. An incremental read
+would miss any repository that had stayed unchanged since that checkpoint.
+
 ## Follow command 42
 
 1. **Deliver the evaluated command.** The owner VersionChain sends a page

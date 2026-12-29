@@ -6,10 +6,11 @@ import { sql } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { organizationV1 } from '../../declarations/models/organizationV1.ts';
+import { repositoryDb as db } from '../../declarations/models/repositoryDb.ts';
+import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
+
 import { aggregateTransferV1 } from './aggregateTransferV1.ts';
-import { organizationV1 } from './organizationV1.ts';
-import { repositoryDb as db } from './repositoryDb.ts';
-import { repositoryV1 } from './repositoryV1.ts';
 
 export const employeeV1 = makeActor({
   definition: defineAggregateActor({ name: 'employee' }),

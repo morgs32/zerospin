@@ -33,8 +33,8 @@ const decodeClaims = <A extends Readonly<Record<string, unknown>>>(
   );
 
 /** Check the Session and its projection against the addressed release's declarations. */
-export const validateNativeAggregateActorSession = Effect.fn(
-  'validateNativeAggregateActorSession',
+export const resolveAggregateSessionModels = Effect.fn(
+  'resolveAggregateSessionModels',
 )(function* (admission: IAggregateActorSessionAdmission) {
   const { aggregateName, aggregateVersion, aggregateSessionLock } = admission;
   const system = yield* System;
@@ -43,7 +43,7 @@ export const validateNativeAggregateActorSession = Effect.fn(
   if (aggregateRelease === undefined) {
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
-  const { actor } = yield* validateAggregateSessionLock({
+  const { actor, models } = yield* validateAggregateSessionLock({
     aggregateRelease,
     sessionName: aggregateSessionLock.sessionName,
     aggregateSessionLock,
@@ -61,7 +61,13 @@ export const validateNativeAggregateActorSession = Effect.fn(
   ) {
     return yield* makeZerospinError('session-websocket-admission-invalid');
   }
+  return models;
 });
+
+// Ticket validation must never return executable model declarations over RPC.
+export const validateNativeAggregateActorSession = (
+  admission: IAggregateActorSessionAdmission,
+) => resolveAggregateSessionModels(admission).pipe(Effect.asVoid);
 
 export const validateNativeServiceActorSession = Effect.fn(
   'validateNativeServiceActorSession',

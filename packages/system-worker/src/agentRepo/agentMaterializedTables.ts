@@ -24,7 +24,7 @@ const SqliteIndexSchema = Schema.Struct({
   where: Schema.optional(
     Schema.Struct({
       column: Schema.String,
-      condition: Schema.Literals(['isNull', 'isNotNull']),
+      condition: Schema.Literals(['isNull', 'isNotNull', 'isZero']),
     }),
   ),
 });

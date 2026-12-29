@@ -626,9 +626,9 @@ describe('Native transaction rehearsal', () => {
       }),
   );
 
-  it.effect(
-    'reports failed rollback together with its original evaluation failure',
-    () =>
+  it.effect.each(['rehearse', 'makeTx'])(
+    '%s reports failed rollback together with its original evaluation failure',
+    operation =>
       Effect.gen(function* () {
         const { db } = yield* openTestDb(models);
         const statements = db.$client.sqlite3.statements;
@@ -647,9 +647,20 @@ describe('Native transaction rehearsal', () => {
             db.$client.sqlite3.exec(db.$client.db, 'ROLLBACK;');
           }),
         );
-        const rejected = yield* rehearse(db, () =>
-          Effect.fail(new Error('evaluation rejected')),
-        ).pipe(Effect.exit);
+        const failure = Effect.fail(new Error('evaluation rejected'));
+        // A failed rollback cannot authorize a retry in another Archive.
+        const mapFailure = vi.fn(() => makeZerospinError('storage-full'));
+        const rejected = yield* Effect.exit(
+          operation === 'rehearse'
+            ? rehearse(db, () => failure)
+            : makeTx(
+                'rejectWrite',
+                mapFailure,
+              )(function* () {
+                return yield* failure;
+              })(db),
+        );
+        expect(mapFailure).not.toHaveBeenCalled();
         if (Exit.isSuccess(rejected)) {
           throw new Error('Expected rollback failure');
         }

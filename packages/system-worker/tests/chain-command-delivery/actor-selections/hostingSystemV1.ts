@@ -1,10 +1,11 @@
 import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineServiceActor } from '@zerospin/core/serviceActor/defineServiceActor';
 
+import { organizationV1 } from '../../declarations/models/organizationV1.ts';
+import { repositoryDb as db } from '../../declarations/models/repositoryDb.ts';
+import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
+
 import { checkSystemEdit } from './editRepository.ts';
-import { organizationV1 } from './organizationV1.ts';
-import { repositoryDb as db } from './repositoryDb.ts';
-import { repositoryV1 } from './repositoryV1.ts';
 import { serviceEditV1 } from './serviceEditV1.ts';
 
 export const hostingSystemV1 = makeActor({

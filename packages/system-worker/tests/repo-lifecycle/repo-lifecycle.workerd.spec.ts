@@ -43,8 +43,10 @@ import { afterEach, expect, vi } from 'vitest';
 
 import { actorChainDbConfig } from '../../src/actorVersionHistory/actorChainDbConfig.ts';
 import { AggregateActorChain } from '../../src/AggregateActorChain/AggregateActorChain.ts';
+import { AggregateActorVersionRepo } from '../../src/AggregateActorVersionRepo/AggregateActorVersionRepo.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { aggregateChainDbConfig } from '../../src/AggregateChain/aggregateChainDbConfig.ts';
+import { AggregateVersionArchive } from '../../src/AggregateVersionArchive/AggregateVersionArchive.ts';
 import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
@@ -2439,6 +2441,35 @@ const physicalLayouts = [
   },
   {
     test: aggregateTest,
+    layout: 'AggregateVersionArchive private lookups',
+    binding: 'AGGREGATE_VERSION_ARCHIVE',
+    name: `ava_${systemId}/acc_layout/account/1/1`,
+    Repo: AggregateVersionArchive,
+    change: 'DROP TABLE nodePushes; DROP TABLE actorSubmissions',
+    conflict:
+      /Database tables differ from their declaration: expected .*actorSubmissions.*nodePushes.*found /,
+  },
+  {
+    test: aggregateTest,
+    layout: 'AggregateVersionChain private directories',
+    binding: 'AGGREGATE_VERSION_CHAIN',
+    name: `avc_${systemId}/acc_layout/account/1`,
+    Repo: AggregateVersionChain,
+    change: 'DROP TABLE nodePushArchives; DROP TABLE actorSubmissionArchives',
+    conflict:
+      /Database tables differ from their declaration: expected .*actorSubmissionArchives.*nodePushArchives.*found /,
+  },
+  {
+    test: aggregateTest,
+    layout: 'AggregateActorVersionRepo live selection index',
+    binding: 'AGGREGATE_ACTOR_VERSION_REPO',
+    name: `aavr_${systemId}/acc_layout/account/1/viewer/1/{"userId":"alice"}`,
+    Repo: AggregateActorVersionRepo,
+    change: 'DROP INDEX resource_change_live',
+    conflict: /declared index is missing/,
+  },
+  {
+    test: aggregateTest,
     layout: 'AggregateVersionChain Actor subscribers',
     binding: 'AGGREGATE_VERSION_CHAIN',
     name: `avc_${systemId}/acc_layout/account/1`,
@@ -2667,7 +2698,7 @@ it.each([
       expect(storage.sql.exec('SELECT * FROM repos').toArray()).toEqual([]);
       storage.kv.delete(storageKey);
       if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
-        storage.kv.put(storageKey, 'actor-command-history-v1');
+        storage.kv.put(storageKey, 'actor-chain-v1');
       }
       if (storageKey === AGGREGATE_BRANCH_STORAGE_KEY) {
         storage.kv.put('aggregate-branch-resource-paging', true);
@@ -2687,7 +2718,7 @@ it.each([
           code,
           ...(storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY && {
             message: expect.stringContaining(
-              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported actor-command-history-v1.`,
+              `SystemWorker storage requires ${SYSTEM_WORKER_STORAGE_LAYOUT}. SystemRepo reported actor-chain-v1.`,
             ),
           }),
         },

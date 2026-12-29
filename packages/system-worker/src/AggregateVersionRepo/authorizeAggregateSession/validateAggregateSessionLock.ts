@@ -89,6 +89,7 @@ export const validateAggregateSessionLock = Effect.fn(
   });
   return {
     actor,
+    models: selection.models,
     sessionSpec: {
       ...sessionSpec,
       aggregateSessionLock: {

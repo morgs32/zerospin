@@ -1,4 +1,6 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
+import type { IAggregateResourceRange } from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
+import type { IActorDelta } from '@zerospin/core/aggregateSession/types';
 import { applyDeferredOperationTx } from '@zerospin/core/contracts/applyOperationTx';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { ITx } from '@zerospin/core/drizzle/types';
@@ -15,6 +17,7 @@ import {
 } from '../../aggregateDispositionChainHash/aggregateDispositionChainHash.js';
 import type { IEvaluatedAggregateCommand } from '../../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { aggregateProjectionDbConfig } from '../aggregateProjectionDbConfig.js';
+import { recordSelectionChanges } from '../recordSelectionChanges.js';
 import { resolveAggregateProjectionView } from '../resolveAggregateProjectionView.js';
 
 import { prepareEvaluatedCommandForReplay } from './prepareEvaluatedCommandForReplay.js';
@@ -51,14 +54,17 @@ export const applyEvaluatedCommandsTx = makeTx(
     .from(schema.materializationHead)
     .where(eq(schema.materializationHead.singletonId, 1))
     .get();
-  let cursor = head?.aggregateIndex ?? 0;
-  let dispositionChainHash =
-    head?.dispositionChainHash ?? genesisDispositionChainHash();
+  const from = {
+    aggregateIndex: head?.aggregateIndex ?? 0,
+    dispositionChainHash:
+      head?.dispositionChainHash ?? genesisDispositionChainHash(),
+  };
+  let through = from;
 
   // 1 — Retried positions consume no space. A fresh refusal still needs a row.
   const freshCount = new Set(
     rows
-      .filter(row => row.aggregateIndex > cursor)
+      .filter(row => row.aggregateIndex > from.aggregateIndex)
       .map(row => row.aggregateIndex),
   ).size;
   if (freshCount > 64) {
@@ -74,7 +80,10 @@ export const applyEvaluatedCommandsTx = makeTx(
   }
 
   // 2 — A relation can change visibility even for a row the command never touched.
-  let previousSelectedResources = yield* readResources(tx);
+  const before = yield* readResources(tx);
+  let after = before;
+  const empty: IActorDelta = { upserted: [], deleted: [] };
+  let batchDelta: IActorDelta | undefined = empty;
 
   // 3 — Validate before skipping duplicates. Repeating outgoing operations here
   // would dispatch work already owned by the original execution.
@@ -83,13 +92,23 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* prepareEvaluatedCommandForReplay({ input, aggregateRelease, key });
     const { aggregateIndex, id, commandName, outcome } = evaluatedCommand;
     // AggregateVersionChain has already fixed command identity at repeated positions.
-    if (aggregateIndex <= cursor) continue;
-    if (aggregateIndex !== cursor + 1) {
+    if (aggregateIndex <= through.aggregateIndex) {
+      if (
+        aggregateIndex === through.aggregateIndex &&
+        evaluatedCommand.dispositionChainHash !== through.dispositionChainHash
+      ) {
+        return yield* makeZerospinError(
+          'projection-disposition-chain-hash-mismatch',
+        );
+      }
+      continue;
+    }
+    if (aggregateIndex !== through.aggregateIndex + 1) {
       return yield* makeZerospinError('projection-result-index-gap');
     }
 
     const nextDispositionChainHash = advanceDispositionChainHash({
-      previousDispositionChainHash: dispositionChainHash,
+      previousDispositionChainHash: through.dispositionChainHash,
       aggregateIndex,
       commandId: id,
       outcome,
@@ -103,37 +122,46 @@ export const applyEvaluatedCommandsTx = makeTx(
       yield* applyDeferredOperationTx({ tx, operation, appliedAt });
     }
 
-    // 4 — An empty delta can resolve an Actor push and advance the projection checkpoint.
-    const nextSelectedResources = yield* readResources(tx);
-    const delta = makeSelectedResourceDelta({
-      before: previousSelectedResources,
-      after: nextSelectedResources,
-    });
-    const checkpoint = {
+    through = {
       aggregateIndex,
       dispositionChainHash: nextDispositionChainHash,
     };
-    const publication = { ...checkpoint, id, commandName, delta };
-    const commandResolution = aggregateCommandResolution({
-      key,
-      command: evaluatedCommand,
-    });
+
+    // AggregateActorChain still publishes each intermediate position. Only
+    // mutations can change that position's selected resources.
+    let delta = empty;
+    if (modelOperations.length > 0) {
+      const previous = after;
+      after = yield* readResources(tx);
+      delta = makeSelectedResourceDelta({ before: previous, after });
+      // A single mutating command already compared both batch boundaries.
+      batchDelta = previous === before ? delta : undefined;
+    }
     const row = yield* tables.exposedCommandOutbox
-      .encodeRow({ ...publication, commandResolution })
+      .encodeRow({
+        ...through,
+        id,
+        commandName,
+        delta,
+        commandResolution: aggregateCommandResolution({
+          key,
+          command: evaluatedCommand,
+        }),
+      })
       .pipe(Effect.orDie);
     tx.insert(schema.exposedCommandOutbox).values(row).run();
-
-    // Advancing without the frozen publication would skip this delta on retry.
-    tx.insert(schema.materializationHead)
-      .values({ singletonId: 1, ...checkpoint })
-      .onConflictDoUpdate({
-        target: schema.materializationHead.singletonId,
-        set: checkpoint,
-      })
-      .run();
-
-    cursor = aggregateIndex;
-    dispositionChainHash = nextDispositionChainHash;
-    previousSelectedResources = nextSelectedResources;
   }
+
+  // 4 — A retry has no new range. An empty net delta still advances the head.
+  if (through === from) return null;
+  const delta = batchDelta ?? makeSelectedResourceDelta({ before, after });
+  recordSelectionChanges(tx, through.aggregateIndex, delta);
+  tx.insert(schema.materializationHead)
+    .values({ singletonId: 1, ...through })
+    .onConflictDoUpdate({
+      target: schema.materializationHead.singletonId,
+      set: through,
+    })
+    .run();
+  return { from, through, delta } satisfies IAggregateResourceRange;
 });

@@ -3,7 +3,7 @@ import { makeContract } from '@zerospin/core/contracts/make/makeContract';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
-import { organizationV1 } from './organizationV1.ts';
+import { organizationV1 } from '../../declarations/models/organizationV1.ts';
 
 export const listOrganizationsV1 = makeContract({
   definition: defineServiceContract('listOrganizations'),

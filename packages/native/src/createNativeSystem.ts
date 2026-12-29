@@ -24,13 +24,13 @@ import {
 import {
   admitDirectAggregateCommandTx,
   aggregateChainDbConfig,
-  aggregateVersionArchiveDbConfig,
   aggregateVersionRepoDbConfig,
-  appendEvaluatedCommandsTx,
+  appendNativeEvaluatedCommandTx,
   compactAggregateHistory,
   decodeAggregateEvaluatedCommandRow,
   decodeAggregateHistoryCommand,
   materializeCommandTx,
+  nativeAggregateArchiveDbConfig,
   readAdmittedAggregateCommand,
   recordOriginalCommandOutcomeTx,
 } from '@zerospin/system-worker/nativeAggregateSystem';
@@ -200,7 +200,7 @@ export function createNativeSystem(system: ISystem) {
     {
       chain: IOpenedDb<typeof aggregateChainDbConfig>;
       repo: IOpenedDb<typeof resourcesConfig>;
-      archive: IOpenedDb<typeof aggregateVersionArchiveDbConfig>;
+      archive: IOpenedDb<typeof nativeAggregateArchiveDbConfig>;
     }
   >();
   let systemId: string | undefined;
@@ -244,7 +244,7 @@ export function createNativeSystem(system: ISystem) {
     };
     check(`chain_${suffix}`, aggregateChainDbConfig);
     check(`resource_${suffix}`, resourcesConfig);
-    check(`history_${suffix}`, aggregateVersionArchiveDbConfig);
+    check(`history_${suffix}`, nativeAggregateArchiveDbConfig);
   }
 
   function validateRetainedIdentity(
@@ -290,7 +290,7 @@ export function createNativeSystem(system: ISystem) {
       opened.push(repo);
       const archive = openDb(
         `history_${suffix}`,
-        aggregateVersionArchiveDbConfig,
+        nativeAggregateArchiveDbConfig,
       );
       opened.push(archive);
       if (
@@ -325,7 +325,7 @@ export function createNativeSystem(system: ISystem) {
       Effect.runSync(
         provisionDb({
           db: archive.db,
-          definition: aggregateVersionArchiveDbConfig.definition,
+          definition: nativeAggregateArchiveDbConfig.definition,
         }),
       );
       chain.db.transaction(tx => {
@@ -462,10 +462,7 @@ export function createNativeSystem(system: ISystem) {
         [evaluatedCommand],
         key,
       );
-      appendEvaluatedCommandsTx(archive.db, {
-        commands: [evaluatedCommand],
-        firstAggregateIndex: 1,
-      });
+      appendNativeEvaluatedCommandTx(archive.db, evaluatedCommand);
 
       // 3 — Only archived positions can advance the subscriber and free Chain space.
       chain.db.transaction(tx => {
@@ -510,10 +507,7 @@ export function createNativeSystem(system: ISystem) {
       ) {
         throw new Error('Native System publication progress is inconsistent');
       }
-      appendEvaluatedCommandsTx(archive.db, {
-        commands: [evaluatedCommand],
-        firstAggregateIndex: 1,
-      });
+      appendNativeEvaluatedCommandTx(archive.db, evaluatedCommand);
       repo.db
         .delete(aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox)
         .where(
@@ -670,10 +664,10 @@ export function createNativeSystem(system: ISystem) {
       // 3 — A completed drain may already have compacted the admitted command.
       const archived = value.archive.db
         .select()
-        .from(aggregateVersionArchiveDbConfig.schema.commands)
+        .from(nativeAggregateArchiveDbConfig.schema.commands)
         .where(
           eq(
-            aggregateVersionArchiveDbConfig.schema.commands.aggregateIndex,
+            nativeAggregateArchiveDbConfig.schema.commands.aggregateIndex,
             admittedCommand.aggregateIndex,
           ),
         )
@@ -682,7 +676,7 @@ export function createNativeSystem(system: ISystem) {
         throw new Error('Native System outcome was not retained');
       }
       const evaluatedCommand = decodeAggregateHistoryCommand(
-        aggregateVersionArchiveDbConfig,
+        nativeAggregateArchiveDbConfig,
         archived,
       );
       return {

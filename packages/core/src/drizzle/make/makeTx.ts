@@ -24,7 +24,10 @@ let inTxAlready = false;
  * 3. Roll back failures and publish committed changes.
  * 4. Return the result to the caller.
  */
-export function makeTx(name: string) {
+export function makeTx<SQL_ERROR extends IZerospinError = never>(
+  name: string,
+  mapTransactionError?: (error: unknown) => SQL_ERROR,
+) {
   return function <
     CONFIG extends IDbConfig,
     ARGS extends unknown[],
@@ -45,6 +48,7 @@ export function makeTx(name: string) {
           : [YIELD] extends [Effect.Effect<unknown, infer E, unknown>]
             ? E
             : never)
+      | SQL_ERROR
       | IZerospinError<'drizzle-transaction-failed'>;
     type ITransactionServices = [YIELD] extends [never]
       ? never
@@ -116,6 +120,11 @@ export function makeTx(name: string) {
             }
           },
           catch: error => {
+            // Classify a driver error before formatting loses nested causes. Keep both
+            // failures when SQLite failed to roll back a failed program.
+            if (mapTransactionError && captured === undefined) {
+              return mapTransactionError(error);
+            }
             return makeZerospinError({
               code: 'drizzle-transaction-failed',
               message: `Failed to run database transaction: ${error}`,

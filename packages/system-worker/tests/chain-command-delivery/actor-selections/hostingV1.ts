@@ -2,11 +2,11 @@ import { makeServiceContractExtension } from '@zerospin/core/contracts/makeServi
 import { makeService } from '@zerospin/core/service/make/makeService';
 
 import { agentReservationV1 } from '../../declarations/models/agentReservationV1.ts';
+import { organizationV1 } from '../../declarations/models/organizationV1.ts';
+import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 
 import { hostingMemberV1 } from './hostingMemberV1.ts';
 import { hostingSystemV1 } from './hostingSystemV1.ts';
-import { organizationV1 } from './organizationV1.ts';
-import { repositoryV1 } from './repositoryV1.ts';
 import { serviceTransferV1 } from './serviceTransferV1.ts';
 import { changeOwner } from './transferRepository.ts';
 

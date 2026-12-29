@@ -250,7 +250,13 @@ changes fixed storage or its compatibility is unknown.
 
 ### Check Actor and Agent storage
 
-The SystemWorker requires the fixed layout `actor-chain-v1`.
+The SystemWorker requires the fixed layout `aggregate-recovery-v1`.
+Check the private lookup tables in `AggregateVersionArchive`, the matching
+directories in `AggregateVersionChain` and the live selection index in
+`AggregateActorVersionRepo`. The earlier `actor-chain-v1` layout lacks these
+structures. Its Actor projection used the change index only during enrollment,
+so a retained projection has no entries for the rows already in view.
+
 Check for `AggregateActorChain`, `ServiceActorChain` and their Archives.
 Each owner Chain needs durable pending deliveries for private command history.
 Earlier split Actor Chains lack the combined history tables. Standalone Aggregate storage separately

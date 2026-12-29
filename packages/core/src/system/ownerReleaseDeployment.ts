@@ -6,8 +6,8 @@ import { ReleaseSpecSchema } from '../declaration/ReleaseSpecSchemas.ts';
 import { VersionSchema } from '../declaration/VersionSchema.ts';
 import { sha256 } from '../utils/sha256.ts';
 
-/** Owner Chains retain pending private deliveries and Session commands retain their originating positions. */
-export const SYSTEM_WORKER_STORAGE_LAYOUT = 'actor-chain-v1';
+/** Aggregate publication and Actor paging require their indexes from the first write. */
+export const SYSTEM_WORKER_STORAGE_LAYOUT = 'aggregate-recovery-v1';
 export function systemWorkerStorageLayoutMismatch(
   source: string,
   observed: unknown,

@@ -1,9 +1,14 @@
 import type { IAnyAggregateRelease } from '@zerospin/core/aggregate/types';
 import { operationCodecs } from '@zerospin/core/contracts/operationCodecs';
+import type { IDb } from '@zerospin/core/drizzle/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
+import { desc, eq } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { originalSessionPush } from '../AggregateVersionArchive/aggregateSubmission.js';
+
+import { aggregateVersionChainDbConfig } from './aggregateVersionChainDbConfig.js';
 import type { IEvaluatedAggregateCommand } from './evaluatedAggregateCommand.js';
 
 /** Validate the complete fresh suffix before any Archive can commit part of it. */
@@ -13,11 +18,16 @@ export const validateEvaluatedCommandPublication = Effect.fn(
   commands: readonly IEvaluatedAggregateCommand[];
   aggregateRelease: IAnyAggregateRelease | undefined;
   publishedThrough: number;
+  aggregateVersion: number;
+  db: IDb<typeof aggregateVersionChainDbConfig>;
 }) {
-  const { commands, aggregateRelease, publishedThrough } = props;
+  const { db, commands, aggregateRelease, aggregateVersion, publishedThrough } =
+    props;
   if (commands.length > 64) {
     return yield* makeZerospinError('aggregate-publication-batch-too-large');
   }
+  const { nodePushArchives } = aggregateVersionChainDbConfig.schema;
+  const pushes = new Map<string, number>();
   let tip = publishedThrough;
   for (const evaluatedCommand of commands) {
     if (
@@ -27,6 +37,31 @@ export const validateEvaluatedCommandPublication = Effect.fn(
       return yield* makeZerospinError(
         'aggregate-evaluated-command-operations-invalid',
       );
+    }
+    if (
+      'claims' in evaluatedCommand &&
+      !Schema.is(Schema.JsonObject)(evaluatedCommand.claims.identity)
+    ) {
+      return yield* makeZerospinError('aggregate-submission-identity-invalid');
+    }
+    // A duplicate across two Archives would bypass either Archive's unique index.
+    const push = originalSessionPush(evaluatedCommand, aggregateVersion);
+    if (push) {
+      const { nodeId, pushIndex } = push;
+      const last =
+        pushes.get(nodeId) ??
+        db
+          .select({ last: nodePushArchives.lastPushIndex })
+          .from(nodePushArchives)
+          .where(eq(nodePushArchives.nodeId, nodeId))
+          .orderBy(desc(nodePushArchives.lastPushIndex))
+          .limit(1)
+          .get()?.last ??
+        0;
+      if (pushIndex !== last + 1) {
+        return yield* makeZerospinError('aggregate-push-order-invalid');
+      }
+      pushes.set(nodeId, pushIndex);
     }
     let previous = -1;
     for (const operation of evaluatedCommand.operations) {

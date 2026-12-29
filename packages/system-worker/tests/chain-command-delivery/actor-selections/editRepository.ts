@@ -8,10 +8,9 @@ import * as Effect from 'effect/Effect';
 
 import { accountAggregate } from '../../declarations/aggregates/accountAggregate.ts';
 import { receiveCommandV1 } from '../../declarations/contracts/receiveCommandV1.ts';
-
-import { organizationV1 } from './organizationV1.ts';
-import type { repositoryDb } from './repositoryDb.ts';
-import { repositoryV1 } from './repositoryV1.ts';
+import { organizationV1 } from '../../declarations/models/organizationV1.ts';
+import type { repositoryDb } from '../../declarations/models/repositoryDb.ts';
+import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
 
 export function checkSystemEdit(input: {
   db: IContractReadDb<typeof repositoryDb.models>;

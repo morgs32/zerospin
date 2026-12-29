@@ -21,8 +21,14 @@ import { readDeliverableAggregateCommand } from '../../src/AggregateChain/readDe
 import { readReplayPage } from '../../src/AggregateChain/readReplayPage.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
 import { advanceDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
-import { aggregateVersionArchiveDbConfig } from '../../src/AggregateVersionArchive/aggregateVersionArchiveDbConfig.ts';
-import { appendEvaluatedCommandsTx } from '../../src/AggregateVersionArchive/appendEvaluatedCommandsTx.ts';
+import {
+  aggregateVersionArchiveDbConfig,
+  nativeAggregateArchiveDbConfig,
+} from '../../src/AggregateVersionArchive/aggregateVersionArchiveDbConfig.ts';
+import {
+  appendEvaluatedCommandsTx,
+  appendNativeEvaluatedCommandTx,
+} from '../../src/AggregateVersionArchive/appendEvaluatedCommandsTx.ts';
 import { readLocalAggregateHistoryCommand } from '../../src/AggregateVersionChain/aggregateHistoryStorage.ts';
 import { aggregateVersionRepoDbConfig } from '../../src/AggregateVersionRepo/aggregateVersionRepoDbConfig.ts';
 import { readAggregateMaterializationHead } from '../../src/AggregateVersionRepo/readAggregateMaterializationHead.ts';
@@ -44,6 +50,56 @@ const system = makeSystem({
     account: { releases: { 1: first, 2: second } },
   },
   services: {},
+});
+
+describe('Native System Archive', () => {
+  it.effect('keeps Native System retries in the commands-only Archive', () =>
+    Effect.gen(function* () {
+      const db = yield* makeProvisionedInMemorySqljsDb({
+        dbConfig: nativeAggregateArchiveDbConfig,
+      });
+      const outcome = {
+        result: { _tag: 'Success' as const, success: null },
+        finalizedAt: new Date(1000),
+      };
+      const command = {
+        id: 'cmd_native' as const,
+        kind: 'actor' as const,
+        origin: 'system' as const,
+        actorName: 'system' as const,
+        actorVersion: 1,
+        aggregateName: 'account',
+        aggregateVersion: 1,
+        aggregateId: 'acc_native',
+        aggregateIndex: 1,
+        commandName: 'receiveCommand',
+        contractVersion: 1,
+        payload: '{}',
+        dispositionChainHash: 'a'.repeat(64),
+        outcome,
+        operations: [],
+      };
+      appendNativeEvaluatedCommandTx(db, command);
+      appendNativeEvaluatedCommandTx(db, command);
+      expect(
+        readLocalAggregateHistoryCommand(nativeAggregateArchiveDbConfig, db, 1),
+      ).toEqual(command);
+      expect(() =>
+        appendNativeEvaluatedCommandTx(db, {
+          ...command,
+          actorName: 'member',
+          origin: 'direct',
+          claims: { identity: { userId: 'one' }, claims: {} },
+          aggregateIndex: 2,
+        }),
+      ).toThrow(
+        expect.objectContaining({ code: 'native-aggregate-command-invalid' }),
+      );
+      expect(
+        readLocalAggregateHistoryCommand(nativeAggregateArchiveDbConfig, db, 2),
+      ).toBeNull();
+    }),
+  );
 });
 
 describe('Aggregate original execution', () => {
@@ -424,7 +480,8 @@ describe('Aggregate original execution', () => {
         const archive = yield* makeProvisionedInMemorySqljsDb({
           dbConfig: aggregateVersionArchiveDbConfig,
         });
-        appendEvaluatedCommandsTx(archive, {
+        yield* appendEvaluatedCommandsTx(archive, {
+          aggregateVersion: committed.aggregateVersion,
           firstAggregateIndex: 1,
           commands: [committed, denied, refused],
         });

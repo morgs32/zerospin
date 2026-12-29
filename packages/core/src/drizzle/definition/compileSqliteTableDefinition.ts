@@ -59,12 +59,14 @@ export function compileSqliteTableDefinition(table: SQLiteTable, options?: { for
       if (!('name' in column) || typeof column.name !== 'string') throw new Error(`Unsupported expression index "${index.config.name}"`);
       return column.name;
     });
+    const predicate = where === undefined ? '' :
+      ` WHERE ${quoteSqliteIdentifier(where.column)} ${where.condition === 'isZero' ? '= 0' : where.condition === 'isNotNull' ? 'IS NOT NULL' : 'IS NULL'}`;
     return Object.freeze({
       name: index.config.name,
       columns: Object.freeze(columnNames),
       unique: index.config.unique,
       where,
-      sql: `CREATE ${index.config.unique ? 'UNIQUE ' : ''}INDEX ${quoteSqliteIdentifier(index.config.name)} ON ${quoteSqliteIdentifier(config.name)} (${columnNames.map(quoteSqliteIdentifier).join(', ')})${where === undefined ? '' : ` WHERE ${quoteSqliteIdentifier(where.column)} IS ${where.condition === 'isNotNull' ? 'NOT ' : ''}NULL`};`,
+      sql: `CREATE ${index.config.unique ? 'UNIQUE ' : ''}INDEX ${quoteSqliteIdentifier(index.config.name)} ON ${quoteSqliteIdentifier(config.name)} (${columnNames.map(quoteSqliteIdentifier).join(', ')})${predicate};`,
     });
   });
   return Object.freeze({

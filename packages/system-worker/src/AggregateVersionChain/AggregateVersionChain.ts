@@ -8,7 +8,7 @@ import {
 } from '@zerospin/error';
 import type { IRpcEnvelope } from '@zerospin/logger';
 import { DurableObject, RpcTarget } from 'cloudflare:workers';
-import { asc, desc, eq, gt, lte } from 'drizzle-orm';
+import { desc, eq, lte } from 'drizzle-orm';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
@@ -61,7 +61,17 @@ import {
   type IEvaluatedAggregateCommand,
 } from './evaluatedAggregateCommand.js';
 import { initializeBranchHistory } from './initializeBranchHistory/initializeBranchHistory.js';
+import {
+  publishEvaluatedCommandsTx,
+  type IArchiveAppend,
+} from './publishEvaluatedCommandsTx.js';
+import { readArchiveEnd } from './readArchiveEnd.js';
 import { readBranchHistoryPage } from './readBranchHistoryPage.js';
+import {
+  readPushResolutions,
+  type IPushResolutionPage,
+} from './readPushResolutions.js';
+import type { PushResolutionRequest } from './resolveAggregatePushes.js';
 import { validateEvaluatedCommandPublication } from './validateEvaluatedCommandPublication.js';
 import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 
@@ -303,19 +313,9 @@ export class AggregateVersionChain extends makeMigratableDORepo(
     if (range === undefined) {
       throw makeZerospinError('aggregate-archive-directory-missing');
     }
-    const next = this.db
-      .select()
-      .from(archives)
-      .where(gt(archives.firstAggregateIndex, range.firstAggregateIndex))
-      .orderBy(asc(archives.firstAggregateIndex))
-      .limit(1)
-      .get();
     return {
       firstAggregateIndex: range.firstAggregateIndex,
-      lastAggregateIndex:
-        next === undefined
-          ? Number.MAX_SAFE_INTEGER
-          : next.firstAggregateIndex - 1,
+      lastAggregateIndex: readArchiveEnd(this.db, range.firstAggregateIndex),
     };
   }
 
@@ -392,6 +392,7 @@ export class AggregateVersionChain extends makeMigratableDORepo(
    */
   #appendToArchives(fresh: readonly IEvaluatedAggregateCommand[]) {
     return Effect.gen({ self: this }, function* () {
+      const appends: IArchiveAppend[] = [];
       let remaining = fresh;
       while (remaining.length > 0) {
         // 1 — A previous attempt may already have committed a successor route.
@@ -458,8 +459,13 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         // 3 — An uncertain reply leaves this batch eligible for exact redelivery.
         // A new route here could give one position two physical owners.
         if (result._tag === 'Failure') return yield* Effect.fail(result.error);
+        appends.push({
+          firstAggregateIndex: range.firstAggregateIndex,
+          commands,
+        });
         remaining = remaining.slice(commands.length);
       }
+      return appends;
     });
   }
 
@@ -584,32 +590,35 @@ export class AggregateVersionChain extends makeMigratableDORepo(
         yield* validateEvaluatedCommandPublication({
           commands: fresh,
           publishedThrough: head,
+          db: this.db,
+          aggregateVersion: this.key.aggregateVersion,
           aggregateRelease,
         });
-        yield* this.#appendToArchives(fresh);
+        const appends = yield* this.#appendToArchives(fresh);
 
         // 4 — Arm recovery before committing the head. Only this acknowledgement
         // lets AggregateVersionRepo remove the pending page.
-        const published = yield* Effect.sync(() =>
-          this.db.transaction(tx =>
-            tx
-              .update(historyHead)
-              .set({
-                aggregateIndex: last.aggregateIndex,
-                commandId: last.id,
-                dispositionChainHash: last.dispositionChainHash,
-              })
-              .where(eq(historyHead.singletonId, 1))
-              .returning({ aggregateIndex: historyHead.aggregateIndex })
-              .get(),
-          ),
-        ).pipe(this.repoAlarms.commitWithRecovery);
-        if (published === undefined) {
-          return yield* makeZerospinError('aggregate-history-missing');
-        }
+        yield* publishEvaluatedCommandsTx(this.db, {
+          aggregateVersion: this.key.aggregateVersion,
+          appends,
+          last,
+        }).pipe(this.repoAlarms.commitWithRecovery);
       }).pipe(this.#append.withPermits(1), effect =>
         makeWorkerRpcEnvelope(effect),
       ),
+    );
+  }
+
+  async readPushResolutions(
+    request: typeof PushResolutionRequest.Type,
+  ): Promise<IRpcEnvelope<IPushResolutionPage, IZerospinErrorJson>> {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      readPushResolutions({
+        key: this.key,
+        db: this.db,
+        activate: this.activate,
+        request,
+      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

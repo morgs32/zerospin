@@ -93,14 +93,14 @@ export class ServiceActorVersionRepo extends makeMigratableDORepo(
     recoveryRegistry: this.recoveryRegistry,
     storage: this.ctx.storage,
     indexColumn: this.schema.materializationHead.serviceIndex,
-    models: Effect.gen({ self: this }, function* () {
+    resources: Effect.gen({ self: this }, function* () {
       const system = yield* System;
       const release = yield* getByKeyOrThrow({
         record: system.services[this.key.serviceName]?.releases ?? {},
         key: this.key.serviceVersion,
         recordKind: 'service versions',
       });
-      return release.models;
+      return { models: release.models };
     }),
     actor: this.key,
     ownerRepo: getServiceVersionRepo({ key: this.key }),

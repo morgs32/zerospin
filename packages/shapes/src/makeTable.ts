@@ -5,7 +5,7 @@ import { captureShape } from './captureDescriptor.ts';
 import { makeEffectSchema } from './primitiveMaps.ts';
 import { resolvePrimaryKey } from './resolvePrimaryKey.ts';
 import type {
-  IDrizzleIndexConfig,
+  IDrizzleTableIndexConfig,
   IInferDecodedRow,
   IInferEncodedRow,
   IShape,
@@ -19,13 +19,13 @@ export class Table<
   declare private readonly tableBrand: void;
   readonly name: TABLE_NAME;
   readonly shape: SHAPE;
-  readonly indexes: readonly IDrizzleIndexConfig<string>[];
+  readonly indexes: readonly IDrizzleTableIndexConfig<string>[];
   readonly codec: ReturnType<typeof makeEffectSchema<SHAPE>>;
 
   constructor(props: {
     name: TABLE_NAME;
     shape: SHAPE;
-    indexes?: readonly IDrizzleIndexConfig<keyof SHAPE & string>[];
+    indexes?: readonly IDrizzleTableIndexConfig<keyof SHAPE & string>[];
   }) {
     const { name, shape: inputShape, indexes: inputIndexes } = props;
     if (typeof name !== 'string' || name === '') {
@@ -40,7 +40,8 @@ export class Table<
         (index.where !== undefined &&
           (!Object.hasOwn(shape, index.where.column) ||
             (index.where.condition !== 'isNull' &&
-              index.where.condition !== 'isNotNull')))
+              index.where.condition !== 'isNotNull' &&
+              index.where.condition !== 'isZero')))
       ) {
         throw new Error(`Invalid index "${index.name}" on table "${name}"`);
       }
@@ -82,7 +83,7 @@ export function makeTable<
 >(props: {
   name: TABLE_NAME;
   shape: SHAPE;
-  indexes?: readonly IDrizzleIndexConfig<keyof SHAPE & string>[];
+  indexes?: readonly IDrizzleTableIndexConfig<keyof SHAPE & string>[];
 }): ITable<TABLE_NAME, SHAPE> {
   return new Table(props);
 }

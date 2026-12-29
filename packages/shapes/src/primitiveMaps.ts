@@ -1,4 +1,4 @@
-import { getTableColumns, isNotNull, isNull } from 'drizzle-orm';
+import { getTableColumns, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { ColumnBuilderBase } from 'drizzle-orm/column-builder';
 import {
   integer as drizzleInteger,
@@ -21,8 +21,8 @@ import { makeShapeCodecs } from './makeShapeCodecs.ts';
 import { PrimitiveKind } from './primitiveKind.ts';
 import type {
   IAnyDrizzleSchema,
-  IDrizzleIndexConfig,
   IDrizzleSchema,
+  IDrizzleTableIndexConfig,
   IInferDecodedRow,
   IInferDrizzleColumnBuilderFromDescriptor,
   IInferDrizzleColumnBuildersFromShape,
@@ -234,7 +234,10 @@ export function makeDrizzleSchemaFromTable<
     descriptor: IPrimitiveDescriptor & { references: IReference },
   ) => () => AnySQLiteColumn,
   decodeJson?: DECODED,
-  physical?: { name: string; indexes: readonly IDrizzleIndexConfig<string>[] },
+  physical?: {
+    name: string;
+    indexes: readonly IDrizzleTableIndexConfig<string>[];
+  },
 ): IDrizzleSchema<TABLE_NAME, SHAPE, DECODED>;
 export function makeDrizzleSchemaFromTable(
   table: ITable<string, IShape>,
@@ -242,40 +245,16 @@ export function makeDrizzleSchemaFromTable(
     descriptor: IPrimitiveDescriptor & { references: IReference },
   ) => () => AnySQLiteColumn,
   decodeJson = false,
-  physical?: { name: string; indexes: readonly IDrizzleIndexConfig<string>[] },
+  physical?: {
+    name: string;
+    indexes: readonly IDrizzleTableIndexConfig<string>[];
+  },
 ): IAnyDrizzleSchema {
   const { shape } = table;
   const { indexes, name } = physical ?? table;
   const columns = buildDrizzleColumnsFromShape(shape, resolveReference);
   const result = sqliteTable(name, columns, tableColumns =>
-    indexes.map(indexConfig => {
-      const [firstColumnName, ...otherColumnNames] = indexConfig.columns;
-      const indexedTableColumns = tableColumns as Record<
-        string,
-        (typeof tableColumns)[keyof typeof tableColumns]
-      >;
-      const firstColumn = indexedTableColumns[firstColumnName]!;
-      const otherColumns = otherColumnNames.map(
-        columnName => indexedTableColumns[columnName]!,
-      );
-      const builder =
-        indexConfig.unique === true
-          ? uniqueIndex(indexConfig.name)
-          : index(indexConfig.name);
-      const declaredIndex = builder.on(firstColumn, ...otherColumns);
-      if (indexConfig.where === undefined) return declaredIndex;
-      const predicateColumn = indexedTableColumns[indexConfig.where.column];
-      if (predicateColumn === undefined) {
-        throw new Error(
-          `Missing index predicate column ${indexConfig.where.column}`,
-        );
-      }
-      return declaredIndex.where(
-        indexConfig.where.condition === 'isNull'
-          ? isNull(predicateColumn)
-          : isNotNull(predicateColumn),
-      );
-    }),
+    buildIndexes(tableColumns, indexes),
   );
   if (decodeJson) {
     const resultColumns = getTableColumns(result);
@@ -294,7 +273,7 @@ export function makeDrizzleSchemaFromTable(
 export function makeDrizzleSchemaFromEncodedTable(props: {
   name: string;
   shape: IEncodedShape;
-  indexes: readonly IDrizzleIndexConfig<string>[];
+  indexes: readonly IDrizzleTableIndexConfig<string>[];
 }): IAnyDrizzleSchema {
   const { indexes, name, shape } = props;
   const columns: Record<string, ColumnBuilderBase> = mapValues(
@@ -306,33 +285,39 @@ export function makeDrizzleSchemaFromEncodedTable(props: {
     return sqliteTable(name, columns);
   }
   return sqliteTable(name, columns, tableColumns =>
-    indexes.map(indexConfig => {
-      const [firstColumnName, ...otherColumnNames] = indexConfig.columns;
-      const indexedTableColumns = tableColumns as Record<
-        string,
-        (typeof tableColumns)[keyof typeof tableColumns]
-      >;
-      const firstColumn = indexedTableColumns[firstColumnName]!;
-      const otherColumns = otherColumnNames.map(
-        columnName => indexedTableColumns[columnName]!,
-      );
-      const builder =
-        indexConfig.unique === true
-          ? uniqueIndex(indexConfig.name)
-          : index(indexConfig.name);
-      const declaredIndex = builder.on(firstColumn, ...otherColumns);
-      if (indexConfig.where === undefined) return declaredIndex;
-      const predicateColumn = indexedTableColumns[indexConfig.where.column];
-      if (predicateColumn === undefined) {
-        throw new Error(
-          `Missing index predicate column ${indexConfig.where.column}`,
-        );
-      }
-      return declaredIndex.where(
-        indexConfig.where.condition === 'isNull'
-          ? isNull(predicateColumn)
-          : isNotNull(predicateColumn),
-      );
-    }),
+    buildIndexes(tableColumns, indexes),
   );
+}
+
+function buildIndexes(
+  tableColumns: Record<string, AnySQLiteColumn>,
+  indexes: readonly IDrizzleTableIndexConfig[],
+) {
+  return indexes.map(indexConfig => {
+    const [firstColumnName, ...otherColumnNames] = indexConfig.columns;
+    const firstColumn = tableColumns[firstColumnName]!;
+    const otherColumns = otherColumnNames.map(
+      columnName => tableColumns[columnName]!,
+    );
+    const builder =
+      indexConfig.unique === true
+        ? uniqueIndex(indexConfig.name)
+        : index(indexConfig.name);
+    const declaredIndex = builder.on(firstColumn, ...otherColumns);
+    if (indexConfig.where === undefined) return declaredIndex;
+    const predicateColumn = tableColumns[indexConfig.where.column];
+    if (predicateColumn === undefined) {
+      throw new Error(
+        `Missing index predicate column ${indexConfig.where.column}`,
+      );
+    }
+    if (indexConfig.where.condition === 'isZero') {
+      return declaredIndex.where(sql`${predicateColumn} = 0`);
+    }
+    return declaredIndex.where(
+      indexConfig.where.condition === 'isNull'
+        ? isNull(predicateColumn)
+        : isNotNull(predicateColumn),
+    );
+  });
 }

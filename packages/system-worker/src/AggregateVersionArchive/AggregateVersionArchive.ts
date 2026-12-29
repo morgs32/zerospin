@@ -31,14 +31,7 @@ import '../SystemRepo/registerRepo/systemRepoNamespaces.js';
 import { aggregateVersionArchiveDbConfig } from './aggregateVersionArchiveDbConfig.js';
 import { aggregateVersionArchiveName } from './aggregateVersionArchiveName.js';
 import { appendEvaluatedCommandsTx } from './appendEvaluatedCommandsTx.js';
-
-function isStorageFull(error: unknown) {
-  let cause = error;
-  while (cause instanceof Error && cause.cause instanceof Error) {
-    cause = cause.cause;
-  }
-  return cause instanceof Error && /\bSQLITE_FULL\b/u.test(cause.message);
-}
+import { NodePushPageRequest, readNodePushPage } from './readNodePushPage.js';
 
 /** Physical immutable evaluated history; the source Chain owns Archive routing and delivery progress. */
 export class AggregateVersionArchive extends makeMigratableDORepo(
@@ -98,20 +91,17 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
           );
         }
         yield* Effect.promise(this.activate);
-        yield* Effect.try({
-          try: () =>
-            // 2 — Exact repeats leave retained rows untouched. A conflicting repeat
-            // or a gap rolls back the fresh part of this page.
-            appendEvaluatedCommandsTx(this.db, {
-              commands,
-              firstAggregateIndex: this.key.firstAggregateIndex,
-            }),
-          catch: error =>
-            // 3 — Read the durable end again. An index from the failed write could
-            // leave a hole between this range and its successor.
-            isStorageFull(error)
+        // 2 — Exact repeats leave retained rows untouched. A conflict rolls back this page.
+        yield* appendEvaluatedCommandsTx(this.db, {
+          commands,
+          aggregateVersion: this.key.aggregateVersion,
+          firstAggregateIndex: this.key.firstAggregateIndex,
+        }).pipe(
+          Effect.mapError(error =>
+            // 3 — After rollback, only the durable end can identify the next Archive.
+            error.code === 'aggregate-version-archive-full'
               ? makeZerospinError({
-                  code: 'aggregate-version-archive-full',
+                  code: error.code,
                   extra: {
                     lastAggregateIndex: readAggregateArchiveTip(
                       aggregateVersionArchiveDbConfig,
@@ -120,12 +110,42 @@ export class AggregateVersionArchive extends makeMigratableDORepo(
                     ),
                   },
                 })
-              : ensureZerospinError({
-                  code: 'aggregate-version-archive-append-failed',
-                  error,
-                }),
-        });
+              : error,
+          ),
+        );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Internal lookup. AggregateVersionChain supplies both published bounds. */
+  async getNodePushPage(
+    props: typeof NodePushPageRequest.Type,
+  ): Promise<
+    IRpcEnvelope<ReturnType<typeof readNodePushPage>, IZerospinErrorJson>
+  > {
+    return authoredReleaseRepoRuntime.managedRuntime.runPromise(
+      Effect.fn('AggregateVersionArchive.getNodePushPage')(
+        { self: this },
+        function* () {
+          const request = yield* Schema.decodeUnknownEffect(
+            NodePushPageRequest,
+          )(props, { onExcessProperty: 'error' }).pipe(
+            mapParseError({
+              code: 'aggregate-version-archive-read-failed',
+              prefix: 'Invalid Node push page',
+            }),
+          );
+          yield* Effect.promise(this.activate);
+          return yield* Effect.try({
+            try: () => readNodePushPage(this.db, request),
+            catch: error =>
+              ensureZerospinError({
+                code: 'aggregate-version-archive-read-failed',
+                error,
+              }),
+          });
+        },
+      )().pipe(effect => makeWorkerRpcEnvelope(effect)),
     );
   }
 

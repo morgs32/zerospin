@@ -1,17 +1,17 @@
 import type { IContractReadDb } from '@zerospin/core/contracts/make/makeContractReadDb';
 import type { IProjectedReadModels } from '@zerospin/core/contracts/readProjection';
 import type { IContractProgramInput } from '@zerospin/core/contracts/types';
-import { makeIdentity } from '@zerospin/core/identity/makeIdentity';
 import type { IInferCommandPayload } from '@zerospin/core/models/types';
 import { makeZerospinError } from '@zerospin/error';
 import { primitives } from '@zerospin/shapes';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
+import { organizationV1 } from '../../declarations/models/organizationV1.ts';
+import type { repositoryDb } from '../../declarations/models/repositoryDb.ts';
+import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
+
 import { editRepository } from './editRepository.ts';
-import { organizationV1 } from './organizationV1.ts';
-import type { repositoryDb } from './repositoryDb.ts';
-import { repositoryV1 } from './repositoryV1.ts';
 
 const transferPayload = {
   destination: primitives.id({ abbreviation: 'org' }),
@@ -19,14 +19,6 @@ const transferPayload = {
   fail: primitives.boolean(),
 };
 type ITransfer = IInferCommandPayload<typeof transferPayload>;
-export const authentication = {
-  identity: makeIdentity({ userId: primitives.text() }),
-  credentialsSchema: Schema.String,
-  authenticate: (props: { credentials: string }) => {
-    const { credentials } = props;
-    return Effect.succeed({ identity: { userId: credentials }, claims: {} });
-  },
-};
 export const checkTransfer = Effect.fn('checkTransfer')(function* (props: {
   db: IContractReadDb<typeof repositoryDb.models>;
   payload: ITransfer;

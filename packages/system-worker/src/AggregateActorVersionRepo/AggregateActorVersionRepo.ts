@@ -1,4 +1,9 @@
+import type {
+  IAggregateResourcePage,
+  IAggregateResourceRequest,
+} from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import type { IAggregateSessionSnapshot } from '@zerospin/core/aggregateSession/types';
+import type { ITx } from '@zerospin/core/drizzle/types';
 import { System } from '@zerospin/core/system/System';
 import { getByKeyOrThrow } from '@zerospin/core/utils/getByKeyOrThrow';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
@@ -17,6 +22,8 @@ import {
   makeExposedCommandOutbox,
   type IExposedCommandOutbox,
 } from '../aggregateProjection/makeExposedCommandOutbox.js';
+import { recordSelectionChanges } from '../aggregateProjection/recordSelectionChanges.js';
+import { resolveAggregateProjectionView } from '../aggregateProjection/resolveAggregateProjectionView.js';
 import type {
   IAggregateActorProjectionSnapshotRequest,
   IAggregateProjectionSubscriber,
@@ -26,6 +33,7 @@ import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVer
 import { makeMigratableDORepo } from '../makeMigratableDORepo/makeMigratableDORepo.js';
 import { makeRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
 import { getLocalAggregateVersionChain } from '../ownerOperations/releaseRepoNamespaces.js';
+import type { IAggregateActorSessionAdmission } from '../ownerOperations/validateNativeActorSession.js';
 import {
   makeActorEnrollment,
   type IActorInitializationStatus,
@@ -40,6 +48,10 @@ import { makePinnedReads } from '../SystemRepo/releaseUse/makePinnedReads.js';
 import { authoredReleaseRepoRuntime } from '../workerConfiguration/workerConfiguration.js';
 
 import { aggregateActorVersionRepoMigratableDORepoConfig } from './aggregateActorVersionRepoMigratableDORepoConfig.js';
+import {
+  authorizeResourceRead,
+  readResourceChanges,
+} from './readResourceChanges.js';
 
 /** Materialize the exact actor view and durably publish selected deltas to its history Chain. */
 export class AggregateActorVersionRepo extends makeMigratableDORepo(
@@ -93,14 +105,26 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
     recoveryRegistry: this.recoveryRegistry,
     storage: this.ctx.storage,
     indexColumn: this.schema.materializationHead.aggregateIndex,
-    models: Effect.gen({ self: this }, function* () {
+    resources: Effect.gen({ self: this }, function* () {
       const system = yield* System;
       const release = yield* getByKeyOrThrow({
         record: system.aggregates[this.key.aggregateName]?.releases ?? {},
         key: this.key.aggregateVersion,
         recordKind: 'aggregate versions',
       });
-      return release.models;
+      const select = yield* resolveAggregateProjectionView({
+        key: this.key,
+        aggregateRelease: release,
+      });
+      return {
+        models: release.models,
+        seedSelection(tx: ITx, index: number) {
+          recordSelectionChanges(tx, index, {
+            upserted: Effect.runSync(select(tx)),
+            deleted: [],
+          });
+        },
+      };
     }),
     actor: this.key,
     ownerRepo: getAggregateVersionRepo({ key: this.key }),
@@ -156,7 +180,7 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
                   rows,
                   db: this.db,
                   key: this.key,
-                }).pipe(this.repoAlarms.commitWithRecovery),
+                }).pipe(this.repoAlarms.commitWithRecovery, Effect.asVoid),
                 outbox: this.#exposedCommandOutbox,
                 currentIndex: () => this.#materializedIndex(),
               }),
@@ -173,6 +197,37 @@ export class AggregateActorVersionRepo extends makeMigratableDORepo(
       }
     }
     return Effect.runSync(Effect.failCause(exit.cause));
+  }
+
+  async readResourceChanges(
+    admission: IAggregateActorSessionAdmission,
+    request: IAggregateResourceRequest,
+  ): Promise<IRpcEnvelope<IAggregateResourcePage, IZerospinErrorJson>> {
+    const { managedRuntime } = authoredReleaseRepoRuntime;
+    const input = await managedRuntime.runPromise(
+      Effect.result(
+        authorizeResourceRead({ key: this.key, admission, request }),
+      ),
+    );
+    if (input._tag === 'Failure') {
+      return managedRuntime.runPromise(
+        makeWorkerRpcEnvelope(Effect.fail(input.failure)),
+      );
+    }
+    await this.activate();
+    return this.#pinnedReads.run('readResourceChanges', () =>
+      managedRuntime.runPromise(
+        makeWorkerRpcEnvelope(
+          this.#enrollment
+            .requireReady()
+            .pipe(
+              Effect.andThen(
+                readResourceChanges({ db: this.db, input: input.success }),
+              ),
+            ),
+        ),
+      ),
+    );
   }
 
   async getSnapshot(

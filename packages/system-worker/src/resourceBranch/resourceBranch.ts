@@ -1,20 +1,21 @@
+import type {
+  ResourceChangeKeySchema,
+  ResourceChangeRowSchema,
+} from '@zerospin/core/aggregateSession/AggregateResourceChangesSchema';
 import { makeDbConfig } from '@zerospin/core/drizzle/make/makeDbConfig/makeDbConfig';
 import type { ITx } from '@zerospin/core/drizzle/types';
 import { makeTable, primitives } from '@zerospin/shapes';
 
-export type IResourceBranchCursor = {
-  lastIndex: number;
-  modelName: string;
-  resourceId: string;
-};
+import { resourceChangeIndex } from './resourceChangeIndex.js';
+
+export type IResourceBranchCursor = typeof ResourceChangeKeySchema.Type;
 
 export type IResourceBranchCheckpoint = {
   caughtUpThrough: number;
   dispositionChainHash: string;
 };
 
-export type IResourceBranchRow = IResourceBranchCursor &
-  ({ deleted: true; resource: null } | { deleted: false; resource: string });
+export type IResourceBranchRow = typeof ResourceChangeRowSchema.Type;
 
 export type IResourceBranchPage = {
   rows: readonly IResourceBranchRow[];
@@ -23,28 +24,7 @@ export type IResourceBranchPage = {
 
 export const resourceBranchDbConfig = makeDbConfig({
   tables: {
-    resourceChangeIndex: makeTable({
-      name: 'resourceChangeIndex',
-      shape: {
-        modelName: primitives.text(),
-        resourceId: primitives.text(),
-        lastIndex: primitives.integer(),
-        deleted: primitives.boolean(),
-        // Staged until the complete resource import can satisfy cross-page references.
-        pendingResource: primitives.text({ nullable: true }),
-      },
-      indexes: [
-        {
-          name: 'resource_change_identity',
-          columns: ['modelName', 'resourceId'],
-          unique: true,
-        },
-        {
-          name: 'resource_change_page',
-          columns: ['lastIndex', 'modelName', 'resourceId'],
-        },
-      ],
-    }),
+    resourceChangeIndex,
     branchImport: makeTable({
       name: 'branchImport',
       shape: {

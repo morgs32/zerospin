@@ -3,7 +3,7 @@ import { makeTable, primitives } from '@zerospin/shapes';
 
 import { resourceBranchDbConfig } from '../resourceBranch/resourceBranch.js';
 
-/** The actor uses the change index for staging only and empties it at installation. */
+/** Both Actors stage owner rows here. Aggregate installation replaces them with selected keys. */
 export const actorEnrollmentDbConfig = makeDbConfig({
   tables: {
     resourceChangeIndex: resourceBranchDbConfig.tables.resourceChangeIndex,

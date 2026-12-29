@@ -6,7 +6,7 @@ export { readAdmittedAggregateCommand } from './AggregateChain/readAdmittedAggre
 export { recordOriginalCommandOutcomeTx } from './AggregateChain/recordOriginalCommandOutcomeTx.js';
 export { aggregateVersionRepoDbConfig } from './AggregateVersionRepo/aggregateVersionRepoDbConfig.js';
 export { materializeCommandTx } from './AggregateVersionRepo/materializeCommandTx.js';
-export { aggregateVersionArchiveDbConfig } from './AggregateVersionArchive/aggregateVersionArchiveDbConfig.js';
-export { appendEvaluatedCommandsTx } from './AggregateVersionArchive/appendEvaluatedCommandsTx.js';
+export { nativeAggregateArchiveDbConfig } from './AggregateVersionArchive/aggregateVersionArchiveDbConfig.js';
+export { appendNativeEvaluatedCommandTx } from './AggregateVersionArchive/appendEvaluatedCommandsTx.js';
 export { decodeAggregateHistoryCommand } from './AggregateVersionChain/aggregateHistoryStorage.js';
 export { decodeAggregateEvaluatedCommandRow } from './AggregateVersionChain/evaluatedAggregateCommand.js';

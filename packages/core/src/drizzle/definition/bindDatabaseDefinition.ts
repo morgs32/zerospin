@@ -1,4 +1,12 @@
-import { PrimitiveKind, resolvePrimaryKey, Table, type IPrimitiveDescriptor, type IAnyTable, type IAnyTables, type IDrizzleIndexConfig } from '@zerospin/shapes';
+import {
+  PrimitiveKind,
+  resolvePrimaryKey,
+  Table,
+  type IAnyTable,
+  type IAnyTables,
+  type IDrizzleTableIndexConfig,
+  type IPrimitiveDescriptor,
+} from '@zerospin/shapes';
 import { mapValues } from 'es-toolkit';
 
 import type { IAnyModels } from '../../models/types.ts';
@@ -9,7 +17,7 @@ export type IBoundTable = Readonly<{
   physicalName: string;
   projected: boolean;
   primaryKeyColumn: string | undefined;
-  indexes: readonly Readonly<IDrizzleIndexConfig>[];
+  indexes: readonly Readonly<IDrizzleTableIndexConfig>[];
 }>;
 export type IBoundReference = Readonly<{
   source: IBoundTable;

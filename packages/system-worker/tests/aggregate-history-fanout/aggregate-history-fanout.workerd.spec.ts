@@ -4,6 +4,7 @@ import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import type { IRepoTableData } from '@zerospin/core/system/types';
 import { emptyTelemetryBatch, type IRpcEnvelope } from '@zerospin/logger';
+import { AggregateVersionRepo } from '@zerospin/owner-release-worker/VersionRepos';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -37,6 +38,7 @@ import { AggregateVersionArchive } from '../../src/AggregateVersionArchive/Aggre
 import { aggregateVersionArchiveNameUtils } from '../../src/AggregateVersionArchive/aggregateVersionArchiveName.ts';
 import { AggregateVersionChain } from '../../src/AggregateVersionChain/AggregateVersionChain.ts';
 import { aggregateVersionChainNameUtils } from '../../src/AggregateVersionChain/aggregateVersionChainName.ts';
+import { resolveAggregatePushes } from '../../src/AggregateVersionChain/resolveAggregatePushes.ts';
 import { aggregateVersionRepoNameUtils } from '../../src/AggregateVersionRepo/aggregateVersionRepoName.ts';
 import { getAggregateActorVersionRepo } from '../../src/ownerOperations/releaseRepoNamespaces.ts';
 import {
@@ -1023,26 +1025,661 @@ it.each([{ aggregateId: 'acc_other' }, { aggregateName: 'other' }])(
   },
 );
 
-it('rolls Aggregate Archives over without losing retries, checkpoints, or archived pages after eviction', async () => {
+async function registerPhone(aggregateId: string) {
   await registerAccount();
-  const history = versionChain('acc_archive');
-  const firstArchive = versionArchive('acc_archive', 1);
-  const commands = dispositions(3).map(row => ({
-    ...systemInput,
-    ...row,
-    aggregateId: 'acc_archive',
+  const { claims } = viewerIdentity(aggregateId);
+  const source = aggregateChain(aggregateId);
+  const phone = { nodeId: 'phone', sessionName: 'viewer', ...actor };
+  const registration = await source.registerNode({
+    ...phone,
+    claims,
+    aggregateVersion: 1,
+    create: true,
+  });
+  expect(registration.result).toEqual({ _tag: 'Success', success: true });
+  return {
+    phone,
+    source,
+    history: versionChain(aggregateId),
+    binding: {
+      systemId: getInstanceSystemId(),
+      nodeId: phone.nodeId,
+      claims,
+      aggregateSessionLock,
+    },
+  };
+}
+
+it('rejects a malformed submission identity before any Archive commits', async () => {
+  const aggregateId = 'acc_malformed';
+  const { phone, history, binding } = await registerPhone(aggregateId);
+  const rows = dispositions(2);
+  const append = vi.spyOn(
+    AggregateVersionArchive.prototype,
+    'appendEvaluatedCommands',
+  );
+  const { result } = await history.appendEvaluatedCommands({
+    commands: [
+      { ...systemInput, ...rows[0]!, aggregateId },
+      {
+        ...phone,
+        ...receive,
+        ...rows[1]!,
+        aggregateId,
+        kind: 'actor',
+        origin: 'session',
+        claims: { ...binding.claims, identity: null },
+        sessionId: 'sesn_broken',
+        sessionIndex: 1,
+        pushIndex: 1,
+        operations: [],
+      },
+    ],
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-submission-identity-invalid' },
+  });
+  expect(append).not.toHaveBeenCalled();
+  expect(
+    (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: { rows: [], lastIndex: 0 },
+  });
+});
+
+it('recovers only the phone pushes after compaction across full Archives', async () => {
+  const aggregateId = 'acc_phone';
+  const { phone, source, history, binding } = await registerPhone(aggregateId);
+  const commands = Array.from({ length: 55 }, (_, i) => ({
+    ...phone,
+    claims: binding.claims,
+    ...receive,
+    aggregateId,
+    kind: 'actor' as const,
+    sessionId: 'sesn_phone' as const,
+    sessionIndex: i + 1,
+    pushIndex: i + 1,
   }));
+  const compacted = async () => {
+    const { result }: IRpcEnvelope<IRepoTableData> =
+      await source.getRepoTableRows({
+        tableName: 'commandProgress',
+      });
+    if (result._tag === 'Failure') expect.fail(JSON.stringify(result.failure));
+    return result.success.rows[0];
+  };
+  const full = async (first: number) =>
+    runInDurableObject(versionArchive(aggregateId, first), instance => {
+      vi.spyOn(instance.db, 'transaction').mockImplementationOnce(() => {
+        throw new Error('SQLITE_FULL');
+      });
+    });
+
+  const prefix = await source.admitFromAggregateNode({
+    commands: commands.slice(0, 50),
+  });
+  expect(prefix.result._tag).toBe('Success');
+  await expect
+    .poll(compacted, { timeout: 15000 })
+    .toMatchObject({ compactedThroughIndex: 50 });
+  await full(1);
+  const middle = await source.admitFromAggregateNode({
+    commands: commands.slice(50, 52),
+  });
+  expect(middle.result._tag).toBe('Success');
+  await expect.poll(compacted).toMatchObject({ compactedThroughIndex: 52 });
+  await full(51);
+  const unrelated = await source.admitDirectCommand({
+    command: {
+      ...receive,
+      aggregateId,
+      kind: 'actor',
+      origin: 'system',
+      actorName: 'system',
+      actorVersion: 1,
+    },
+  });
+  expect(unrelated.result._tag).toBe('Success');
+  await expect.poll(compacted).toMatchObject({ compactedThroughIndex: 53 });
+  await full(53);
+  const suffix = await source.admitFromAggregateNode({
+    commands: commands.slice(52),
+  });
+  expect(suffix.result._tag).toBe('Success');
+  await expect.poll(compacted).toMatchObject({ compactedThroughIndex: 56 });
+  await evictDurableObject(history);
+  const visited: number[] = [];
+  const read = AggregateVersionArchive.prototype.getNodePushPage;
+  const pages = vi
+    .spyOn(AggregateVersionArchive.prototype, 'getNodePushPage')
+    .mockImplementation(function (this: AggregateVersionArchive, props) {
+      visited.push(this.key.firstAggregateIndex);
+      return read.call(this, props);
+    });
+
+  const request = { ...binding, afterPushIndex: 50, through: 56 };
+  const first = await history.readPushResolutions(request);
+  expect(first.result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      through: 56,
+      hasMore: true,
+      resolutions: [{ pushIndex: 51 }, { pushIndex: 52 }],
+    },
+  });
+  const second = await history.readPushResolutions({
+    ...request,
+    afterPushIndex: 52,
+  });
+  expect(second.result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      through: 56,
+      hasMore: false,
+      resolutions: [{ pushIndex: 53 }, { pushIndex: 54 }, { pushIndex: 55 }],
+    },
+  });
+  expect(visited).toEqual([51, 54]);
+  const lower = await history.readPushResolutions({
+    ...request,
+    afterPushIndex: 52,
+    through: 55,
+  });
+  expect(lower.result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      through: 55,
+      hasMore: false,
+      resolutions: [
+        { pushIndex: 53, aggregateIndex: 54 },
+        { pushIndex: 54, aggregateIndex: 55 },
+      ],
+    },
+  });
+  expect(visited).toEqual([51, 54, 54]);
+  const clipped = await history.readPushResolutions({
+    ...request,
+    through: 51,
+  });
+  expect(clipped.result).toMatchObject({
+    _tag: 'Success',
+    success: { resolutions: [{ pushIndex: 51 }], hasMore: false },
+  });
+  // The unrelated Archive starts at 53, so a read through 53 must finish Archive 51.
+  pages.mockImplementationOnce(
+    async function (this: AggregateVersionArchive, props) {
+      return read.call(this, { ...props, through: 51 });
+    },
+  );
+  const truncated = await history.readPushResolutions({
+    ...request,
+    through: 53,
+  });
+  expect(truncated.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-history-missing' },
+  });
+  expect(visited).toEqual([51, 54, 54, 51]);
+}, 30000);
+
+const mismatch = 'aggregate-push-binding-mismatch';
+const producerMismatch = 'node-admission-identity-mismatch';
+const { origin: lockOrigin } = aggregateSessionLock;
+it.each([
+  { name: 'System', change: { systemId: 'other' }, code: mismatch },
+  { name: 'Aggregate', claims: { aggregateId: 'acc_other' }, code: mismatch },
+  { name: 'release', lock: { aggregateVersion: 2 }, code: mismatch },
+  {
+    name: 'Actor',
+    lock: { contracts: {}, origin: { ...lockOrigin, actorName: 'auditor' } },
+    code: producerMismatch,
+  },
+  {
+    name: 'Actor version',
+    lock: { origin: { ...lockOrigin, actorVersion: 2 } },
+    code: 'actor-version-unsupported',
+  },
+  {
+    name: 'identity',
+    claims: { identity: { userId: 'other' } },
+    code: producerMismatch,
+  },
+  {
+    name: 'expired access',
+    claims: { expiresAt: 1 },
+    code: 'session-access-expired',
+  },
+  {
+    name: 'identity bindings',
+    claims: {
+      identityBindings: { other: { contractVersion: 1, identityBindings: {} } },
+    },
+    code: mismatch,
+  },
+  { name: 'Session', lock: { sessionName: 'other' }, code: producerMismatch },
+  {
+    name: 'Node',
+    change: { nodeId: 'unregistered' },
+    code: 'node-producer-not-registered',
+  },
+])(
+  'rejects a mismatched $name before private recovery',
+  async ({ change, claims, lock, code }) => {
+    const { history, binding } = await registerPhone('acc_binding');
+    const page = await history.readPushResolutions({
+      ...binding,
+      ...change,
+      claims: { ...binding.claims, ...claims },
+      aggregateSessionLock: { ...aggregateSessionLock, ...lock },
+      afterPushIndex: 0,
+      through: 1,
+    });
+    expect(page.result).toMatchObject({ _tag: 'Failure', failure: { code } });
+  },
+);
+
+it('resolves an empty-delta failure only for the registered Session and refuses a gap before append', async () => {
+  const aggregateId = 'acc_failure';
+  const { phone, history, binding } = await registerPhone(aggregateId);
+  const { claims } = binding;
+  const outcome = {
+    result: { _tag: 'Failure' as const, failure: denied },
+    finalizedAt: new Date(1001),
+  };
+  const evidence = {
+    ...phone,
+    ...receive,
+    aggregateId,
+    kind: 'actor' as const,
+    pushIndex: 1,
+    sessionId: 'sesn_phone' as const,
+    sessionIndex: 7,
+    id: 'cmd_failed' as const,
+    aggregateIndex: 1,
+    outcome,
+    dispositionChainHash: advanceDispositionChainHash({
+      previousDispositionChainHash: genesisDispositionChainHash(),
+      aggregateIndex: 1,
+      commandId: 'cmd_failed',
+      outcome,
+    }),
+  };
+  const command = {
+    ...evidence,
+    origin: 'session' as const,
+    claims,
+    operations: [],
+  };
+  const reply = await history.appendEvaluatedCommands({ commands: [command] });
+  expect(reply.result._tag).toBe('Success');
+  const request = { ...binding, afterPushIndex: 0, through: 2 };
+  const resolved = {
+    _tag: 'Success',
+    success: {
+      through: 1,
+      hasMore: false,
+      resolutions: [{ ...evidence, identity: claims.identity }],
+    },
+  };
+  expect((await history.readPushResolutions(request)).result).toEqual(resolved);
+  const restricted = await history.readPushResolutions({
+    ...request,
+    aggregateSessionLock: { ...aggregateSessionLock, contracts: {} },
+  });
+  expect(restricted.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-push-binding-mismatch' },
+  });
+  const gap = await history.appendEvaluatedCommands({
+    commands: [{ ...command, id: 'cmd_gap', aggregateIndex: 2, pushIndex: 3 }],
+  });
+  expect(gap.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-push-order-invalid' },
+  });
+  const archive = versionArchive(aggregateId, 1);
+  expect(
+    (await archive.getEvaluatedCommand({ aggregateIndex: 2 })).result,
+  ).toEqual({ _tag: 'Success', success: null });
+
+  // The Archive already belongs to both directories. Its unacknowledged tail must stay hidden.
+  const next = {
+    ...command,
+    id: 'cmd_next' as const,
+    aggregateIndex: 2,
+    pushIndex: 2,
+    sessionIndex: 8,
+  };
+  expect(
+    (await archive.appendEvaluatedCommands({ commands: [next] })).result._tag,
+  ).toBe('Success');
+  const conflict = await history.appendEvaluatedCommands({
+    commands: [{ ...next, id: 'cmd_changed' }],
+  });
+  expect(conflict.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-version-archive-command-mismatch' },
+  });
+  const page = await history.getEvaluatedCommandPage({ afterIndex: 1 });
+  expect(page.result).toEqual({
+    _tag: 'Success',
+    success: { rows: [], lastIndex: 1 },
+  });
+  expect((await history.readPushResolutions(request)).result).toEqual(resolved);
+});
+
+const phoneInput = {
+  ...receive,
+  kind: 'actor' as const,
+  origin: 'session' as const,
+  sessionId: 'sesn_phone' as const,
+  operations: [],
+};
+
+it('returns one indivisible evaluation over 1 MiB and resumes at the next push', async () => {
+  const aggregateId = 'acc_large';
+  const { history, binding, phone } = await registerPhone(aggregateId);
+  const commands = dispositions(3).map(row => ({
+    ...phoneInput,
+    ...phone,
+    ...row,
+    aggregateId,
+    claims: binding.claims,
+    payload:
+      row.aggregateIndex === 2 ? JSON.stringify('é'.repeat(512 * 1024)) : '{}',
+    sessionIndex: row.aggregateIndex,
+    pushIndex: row.aggregateIndex,
+  }));
+  const published = await history.appendEvaluatedCommands({ commands });
+  expect(published.result._tag).toBe('Success');
+  for (const afterPushIndex of [0, 1, 2]) {
+    const { result } = await history.readPushResolutions({
+      ...binding,
+      afterPushIndex,
+      through: 3,
+    });
+    if (result._tag === 'Failure') expect.fail(result.failure.message);
+    expect(result.success.resolutions.map(row => row.pushIndex)).toEqual([
+      afterPushIndex + 1,
+    ]);
+    expect(result.success.hasMore).toBe(afterPushIndex < 2);
+  }
+});
+
+it('rolls back commands and both indexes when an Archive push position conflicts', async () => {
+  const aggregateId = 'acc_conflict';
+  const { binding, phone } = await registerPhone(aggregateId);
+  const archive = versionArchive(aggregateId, 1);
+  const { result } = await archive.appendEvaluatedCommands({
+    commands: dispositions(2).map(row => ({
+      ...phoneInput,
+      ...phone,
+      ...row,
+      aggregateId,
+      claims: binding.claims,
+      sessionIndex: row.aggregateIndex,
+      pushIndex: 1,
+    })),
+  });
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-version-archive-append-failed' },
+  });
+  const retained = await runInDurableObject(archive, ({ db, schema }) => ({
+    commands: db.select().from(schema.commands).all(),
+    nodes: db.select().from(schema.nodePushes).all(),
+    actors: db.select().from(schema.actorSubmissions).all(),
+  }));
+  expect(retained).toEqual({ commands: [], nodes: [], actors: [] });
+});
+
+it('bounds reads within one Archive and rejects a truncated or overlapping reply', async () => {
+  const aggregateId = 'acc_page';
+  const { history, binding, phone } = await registerPhone(aggregateId);
+  const commands = dispositions(65).map(row => ({
+    ...phoneInput,
+    ...phone,
+    ...row,
+    aggregateId,
+    claims: binding.claims,
+    sessionIndex: row.aggregateIndex,
+    pushIndex: row.aggregateIndex,
+  }));
+  for (const page of [commands.slice(0, 64), commands.slice(64)]) {
+    const result = await history.appendEvaluatedCommands({ commands: page });
+    expect(result.result._tag).toBe('Success');
+  }
+  const first = await history.readPushResolutions({
+    ...binding,
+    afterPushIndex: 0,
+    through: 65,
+  });
+  if (first.result._tag === 'Failure') {
+    expect.fail(first.result.failure.message);
+  }
+  expect(first.result.success.hasMore).toBe(true);
+  expect(first.result.success.resolutions).toHaveLength(64);
+  const request = { ...binding, afterPushIndex: 64, through: 65 };
+  const last = await history.readPushResolutions(request);
+  expect(last.result).toMatchObject({
+    _tag: 'Success',
+    success: { resolutions: [{ pushIndex: 65 }], hasMore: false },
+  });
+  const read = vi.spyOn(AggregateVersionArchive.prototype, 'getNodePushPage');
+  for (const { reason, rows } of [
+    { reason: 'truncated', rows: [] },
+    { reason: 'overlapping', rows: commands.slice(63) },
+  ]) {
+    read.mockResolvedValueOnce({
+      result: { _tag: 'Success', success: { commands: rows, hasMore: false } },
+      telemetry: emptyTelemetryBatch(),
+    });
+    expect(
+      (await history.readPushResolutions(request)).result,
+      reason,
+    ).toMatchObject({
+      _tag: 'Failure',
+      failure: { code: 'aggregate-history-missing' },
+    });
+  }
+});
+
+function liveBinding() {
+  const key = versionKey('acc_overlap');
+  const { claims } = viewerIdentity(key.aggregateId);
+  const request = {
+    systemId: key.systemId,
+    claims,
+    aggregateSessionLock,
+    nodeId: 'phone',
+    afterPushIndex: 1,
+    through: 5,
+  };
+  return { key, request };
+}
+
+it('returns only the missing contiguous pushes from an overlapping live batch', () => {
+  const { key, request } = liveBinding();
+  const [covered, missing] = dispositions(2).map(row => ({
+    ...phoneInput,
+    ...actor,
+    ...row,
+    aggregateId: key.aggregateId,
+    nodeId: request.nodeId,
+    claims: request.claims,
+    sessionName: 'viewer',
+    sessionIndex: row.aggregateIndex,
+    pushIndex: row.aggregateIndex,
+  }));
+  const next = { ...missing!, aggregateIndex: 5 };
+  const batch = [
+    covered!,
+    { ...next, aggregateVersion: 2, aggregateIndex: 2 },
+    { ...next, nodeId: 'peer', aggregateIndex: 3 },
+    { ...systemInput, ...dispositions(4)[3]!, aggregateId: key.aggregateId },
+    next,
+  ];
+  expect(
+    Effect.runSync(resolveAggregatePushes({ key, request, commands: batch })),
+  ).toMatchObject([{ id: next.id, pushIndex: 2, aggregateIndex: 5 }]);
+});
+
+it.each([
+  {
+    name: 'identity on an already covered push',
+    change: {
+      pushIndex: 1,
+      claims: { identity: { userId: 'one', extra: 'other' } },
+    },
+    code: mismatch,
+  },
+  { name: 'contract version', change: { contractVersion: 2 }, code: mismatch },
+  {
+    name: 'push gap',
+    change: { pushIndex: 3 },
+    code: 'aggregate-push-order-invalid',
+  },
+  {
+    name: 'index beyond the requested cut',
+    change: { aggregateIndex: 6 },
+    code: 'aggregate-push-order-invalid',
+  },
+])('rejects an invalid $name during live recovery', ({ change, code }) => {
+  const { key, request } = liveBinding();
+  const command = {
+    ...phoneInput,
+    ...actor,
+    ...dispositions(2)[1]!,
+    aggregateId: key.aggregateId,
+    nodeId: request.nodeId,
+    sessionName: 'viewer',
+    sessionIndex: 2,
+    pushIndex: 2,
+    ...change,
+    claims: { ...request.claims, ...change.claims },
+  };
+  expect(
+    Effect.runSyncExit(
+      resolveAggregatePushes({ key, request, commands: [command] }),
+    ),
+  ).toMatchObject({
+    _tag: 'Failure',
+    cause: { reasons: [{ error: { code } }] },
+  });
+});
+
+it('withholds an empty recovery page if access changes during activation', async () => {
+  const { history, binding } = await registerPhone('acc_revoke');
+  vi.spyOn(AggregateVersionRepo.prototype, 'checkSessionAccess')
+    .mockResolvedValueOnce({
+      result: { _tag: 'Success', success: 0 },
+      telemetry: emptyTelemetryBatch(),
+    })
+    .mockResolvedValueOnce({
+      result: { _tag: 'Success', success: null },
+      telemetry: emptyTelemetryBatch(),
+    });
+  const page = await history.readPushResolutions({
+    ...binding,
+    afterPushIndex: 0,
+    through: 0,
+  });
+  expect(page.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'session-access-revoked' },
+  });
+});
+
+it('rolls Aggregate Archives over without losing retries, checkpoints, or archived pages after eviction', async () => {
+  const { history, binding, phone } = await registerPhone('acc_archive');
+  const firstArchive = versionArchive('acc_archive', 1);
+  const request = { ...binding, afterPushIndex: 0, through: 3 };
+  const rows = dispositions(3);
+  const common = {
+    ...receive,
+    ...actor,
+    kind: 'actor' as const,
+    aggregateId: 'acc_archive',
+    operations: [],
+  };
+  const commands = [
+    {
+      ...common,
+      ...rows[0]!,
+      ...phone,
+      claims: binding.claims,
+      origin: 'session' as const,
+      sessionId: 'sesn_phone' as const,
+      pushIndex: 1,
+      sessionIndex: 1,
+    },
+    {
+      ...common,
+      ...rows[1]!,
+      origin: 'direct' as const,
+      claims: { identity: { userId: 'one', team: 'other' }, claims: {} },
+    },
+    {
+      ...common,
+      ...rows[2]!,
+      ...phone,
+      claims: binding.claims,
+      origin: 'session' as const,
+      sessionId: 'sesn_replayed' as const,
+      aggregateVersion: 2,
+      nodeId: 'other',
+      pushIndex: 1,
+      sessionIndex: 1,
+    },
+  ];
+  const published = () =>
+    runInDurableObject(history, ({ db, schema }) => ({
+      head: db.select().from(schema.historyHead).get()?.aggregateIndex,
+      nodes: db.select().from(schema.nodePushArchives).all(),
+      actors: db
+        .select()
+        .from(schema.actorSubmissionArchives)
+        .orderBy(
+          schema.actorSubmissionArchives.firstAggregateIndex,
+          schema.actorSubmissionArchives.identityKey,
+        )
+        .all(),
+    }));
+  const indexes = (first: number) =>
+    runInDurableObject(
+      versionArchive('acc_archive', first),
+      ({ db, schema }) => ({
+        nodes: db.select().from(schema.nodePushes).all(),
+        actors: db
+          .select()
+          .from(schema.actorSubmissions)
+          .orderBy(schema.actorSubmissions.aggregateIndex)
+          .all(),
+      }),
+    );
+  const one = { actorName: 'viewer', identityKey: '{"userId":"one"}' };
+  const other = {
+    actorName: 'viewer',
+    identityKey: '{"team":"other","userId":"one"}',
+  };
   // The first Archive committed index 1, but AVC has not received that acknowledgement.
   expect(
     (await firstArchive.appendEvaluatedCommands({ commands: [commands[0]!] }))
       .result._tag,
   ).toBe('Success');
   await runInDurableObject(firstArchive, instance => {
-    vi.spyOn(instance.db, 'transaction').mockImplementationOnce(() => {
-      throw new Error('Failed query: insert into commands', {
-        cause: new Error('database or disk is full: SQLITE_FULL'),
-      });
-    });
+    const transaction = instance.db.transaction.bind(instance.db);
+    vi.spyOn(instance.db, 'transaction').mockImplementationOnce(program =>
+      transaction(tx => {
+        // Fail after both writes, before commit. Rollover must use the durable tip after rollback.
+        program(tx);
+        throw new Error('Failed query: insert into commands', {
+          cause: new Error('database or disk is full: SQLITE_FULL'),
+        });
+      }),
+    );
   });
   const secondArchive = versionArchive('acc_archive', 2);
   expect((await secondArchive.awaitStartup()).result._tag).toBe('Success');
@@ -1060,6 +1697,12 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
   expect(
     (await history.getEvaluatedCommandPage({ afterIndex: 0 })).result,
   ).toEqual({ _tag: 'Success', success: { rows: [], lastIndex: 0 } });
+  expect(
+    (await firstArchive.getEvaluatedCommand({ aggregateIndex: 2 })).result,
+  ).toEqual({
+    _tag: 'Success',
+    success: null,
+  });
   const unpublished = await runInDurableObject(history, instance =>
     instance.actorVersionRepoFanout.getPage({ afterIndex: 0 }),
   );
@@ -1094,6 +1737,22 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
     (await history.getEvaluatedCommand({ aggregateIndex: 3 })).result,
   ).toEqual({ _tag: 'Success', success: null });
   dropAvaReply.mockRestore();
+  expect(await indexes(1)).toEqual({
+    nodes: [{ nodeId: 'phone', pushIndex: 1, aggregateIndex: 1 }],
+    actors: [{ ...one, aggregateIndex: 1 }],
+  });
+  expect(await indexes(2)).toEqual({
+    nodes: [],
+    actors: [
+      { ...other, aggregateIndex: 2 },
+      { ...one, aggregateIndex: 3 },
+    ],
+  });
+  expect(await published()).toEqual({ head: 0, nodes: [], actors: [] });
+  expect((await history.readPushResolutions(request)).result).toEqual({
+    _tag: 'Success',
+    success: { through: 0, resolutions: [], hasMore: false },
+  });
   await evictDurableObject(history);
   expect(
     (await history.appendEvaluatedCommands({ commands })).result._tag,
@@ -1117,6 +1776,31 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
   expect(
     (await history.appendEvaluatedCommands({ commands })).result._tag,
   ).toBe('Success');
+  const complete = {
+    head: 3,
+    nodes: [
+      {
+        nodeId: 'phone',
+        firstAggregateIndex: 1,
+        firstPushIndex: 1,
+        lastPushIndex: 1,
+      },
+    ],
+    actors: [
+      { ...one, firstAggregateIndex: 1 },
+      { ...other, firstAggregateIndex: 2 },
+      { ...one, firstAggregateIndex: 2 },
+    ],
+  };
+  expect(await published()).toEqual(complete);
+  expect((await history.readPushResolutions(request)).result).toMatchObject({
+    _tag: 'Success',
+    success: {
+      through: 3,
+      resolutions: [{ pushIndex: 1, id: commands[0]!.id }],
+      hasMore: false,
+    },
+  });
   const changed = { ...commands[0]!, payload: '{"changed":true}' };
   const conflict = await history.appendEvaluatedCommands({
     commands: [changed],
@@ -1125,6 +1809,7 @@ it('rolls Aggregate Archives over without losing retries, checkpoints, or archiv
     _tag: 'Failure',
     failure: { code: 'aggregate-evaluated-command-mismatch' },
   });
+  expect(await published()).toEqual(complete);
   const gap = await history.appendEvaluatedCommands({
     commands: [{ ...commands[2]!, aggregateIndex: 5 }],
   });
@@ -1893,7 +2578,7 @@ it('bounds real Actor projection publications, including empty deltas, and drain
       ...origin,
       kind: 'actor' as const,
       origin: 'session' as const,
-      nodeId: index === 3 ? 'node_other' : 'node_pending',
+      nodeId: index === 0 ? 'node_pending' : `node_peer_${index}`,
       sessionName: 'viewer',
       sessionId: `sesn_history_${index}` as const,
       sessionIndex: 1,

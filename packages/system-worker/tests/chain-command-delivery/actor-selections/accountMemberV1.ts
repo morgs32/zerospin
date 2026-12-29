@@ -2,10 +2,12 @@ import { makeActor } from '@zerospin/core/actor/makeActor';
 import { defineAggregateActor } from '@zerospin/core/aggregateActor/defineAggregateActor';
 import { sql } from 'drizzle-orm';
 
+import { repositoryDb as db } from '../../declarations/models/repositoryDb.ts';
+import { repositoryV1 } from '../../declarations/models/repositoryV1.ts';
+import { authentication } from '../../declarations/repositoryAuthentication.ts';
+
 import { aggregateTransferV1 } from './aggregateTransferV1.ts';
-import { repositoryDb as db } from './repositoryDb.ts';
-import { repositoryV1 } from './repositoryV1.ts';
-import { authentication, checkTransfer } from './transferRepository.ts';
+import { checkTransfer } from './transferRepository.ts';
 
 export const accountMemberV1 = makeActor({
   definition: defineAggregateActor({ name: 'member' }),

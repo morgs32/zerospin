@@ -73,14 +73,20 @@ export type IPrimitiveFactories = {
 export type IShape = Record<string, IPrimitiveDescriptor>;
 export type IAnyShapes = Record<string, IShape>;
 
-export type IDrizzleIndexConfig<COLUMN_NAME extends string = string> = {
+type INullCondition = 'isNull' | 'isNotNull';
+type IIndexConfig<COLUMN_NAME extends string, CONDITION extends string> = {
   name: string;
   columns: readonly [COLUMN_NAME, ...COLUMN_NAME[]];
   unique?: boolean;
-  where?: Readonly<{ column: COLUMN_NAME; condition: 'isNull' | 'isNotNull' }>;
+  where?: Readonly<{ column: COLUMN_NAME; condition: CONDITION }>;
 };
+export type IDrizzleIndexConfig<COLUMN_NAME extends string = string> =
+  IIndexConfig<COLUMN_NAME, INullCondition>;
+/** Fixed tables can index a zero flag without extending authored model predicates. */
+export type IDrizzleTableIndexConfig<COLUMN_NAME extends string = string> =
+  IIndexConfig<COLUMN_NAME, INullCondition | 'isZero'>;
 export type IDrizzleTableConfig<SHAPE extends IShape = IShape> = {
-  indexes?: readonly IDrizzleIndexConfig<keyof SHAPE & string>[];
+  indexes?: readonly IDrizzleTableIndexConfig<keyof SHAPE & string>[];
 };
 export type ITable<
   TABLE_NAME extends string = string,
