@@ -744,6 +744,104 @@ it('recovers a delivered Aggregate original after a lost acknowledgement without
   expect((await subscriber.receive([command])).result).toEqual(result);
 });
 
+/**
+ * 1. Finalize an Aggregate command while the Archive refuses publication.
+ * 2. Evict the VersionRepo and recover the original without replay.
+ * 3. Reject conflicting input and a position with no committed output.
+ */
+it('recovers the committed Aggregate command after eviction while its Archive is unavailable', async () => {
+  await registerAccount();
+  const aggregateId = 'acc_recovery';
+  const source = aggregateChain(aggregateId);
+  const repo = versionRepo(aggregateId);
+
+  // 1 — The Archive fails before it can acknowledge the pending publication.
+  const publicationAttempted = Promise.withResolvers<void>();
+  vi.spyOn(
+    AggregateVersionArchive.prototype,
+    'appendEvaluatedCommands',
+  ).mockImplementation(async () => {
+    publicationAttempted.resolve();
+    throw new Error('Archive unavailable');
+  });
+  const admission = await source.admitFromServiceChain({
+    source: { systemId: getInstanceSystemId(), serviceName: 'dispatcher' },
+    position: { sourceIndex: 1, operationIndex: 0 },
+    command: { ...receive, aggregateId },
+  });
+  expect(admission.result._tag).toBe('Success');
+  const position = { aggregateIndex: 1 };
+  const committed = (await source.executeCommand(position)).result;
+  expect(committed).toMatchObject({
+    _tag: 'Success',
+    success: { aggregateId, outcome: { _tag: 'Success' } },
+  });
+  await publicationAttempted.promise;
+  const { result } = await source.getAggregateCommand(position);
+  if (result._tag === 'Failure' || !result.success) {
+    expect.fail('Expected the finalized Aggregate command');
+  }
+  // 2 — Startup would pull the unpublished position and wait for the Archive.
+  await evictDurableObject(repo);
+  const startup = vi.spyOn(AggregateVersionRepo.prototype, 'onRepoStartup');
+  expect((await source.executeCommand(position)).result).toEqual(committed);
+  expect(startup).not.toHaveBeenCalled();
+
+  // 3 — A matching position alone cannot prove command identity.
+  expect(
+    (
+      await repo.readEvaluatedCommand({
+        ...position,
+        command: { ...result.success, id: 'cmd_other' },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-command-identity-mismatch' },
+  });
+  expect(
+    (await repo.readEvaluatedCommand({ aggregateIndex: 2 })).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-committed-result-missing' },
+  });
+});
+
+it.each([
+  ['an unaccepted SystemSpec', 'system-spec-not-accepted'],
+  ['unstamped storage', 'migratable-do-repo-storage-reset-required'],
+] as const)(
+  'refuses a cold evaluation read with %s before changing storage or registration',
+  async (_, code) => {
+    const catalog = env.SYSTEM_REPO.getByName('system');
+    const repo = versionRepo('acc_layout');
+    if (code === 'migratable-do-repo-storage-reset-required') {
+      await registerAccount();
+      await runInDurableObject(repo, (_, { storage }) => {
+        storage.sql.exec('CREATE TABLE legacy (id INTEGER PRIMARY KEY)');
+      });
+    }
+    const tables = () =>
+      runInDurableObject(repo, (_, { storage }) =>
+        storage.sql
+          .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .toArray(),
+      );
+    const before = await tables();
+    const registrations = await catalog.getRepoTableRows({
+      tableName: 'repos',
+    });
+    await evictDurableObject(repo);
+    expect(
+      (await repo.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+    ).toMatchObject({ _tag: 'Failure', failure: { code } });
+    expect(await tables()).toEqual(before);
+    expect(
+      (await catalog.getRepoTableRows({ tableName: 'repos' })).result,
+    ).toEqual(registrations.result);
+  },
+);
+
 it('compacts Aggregate commands only after acknowledged VersionChain publication', async () => {
   await registerAccount();
   const archive = versionArchive('acc_handoff', 1);
@@ -882,12 +980,20 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
       local: [],
     });
   expect(await pendingPublicationIndices()).toEqual([]);
-  expect(
-    (await archive.getEvaluatedCommand({ aggregateIndex: 1 })).result,
-  ).toMatchObject({
+  const retainedEvaluation = (
+    await archive.getEvaluatedCommand({ aggregateIndex: 1 })
+  ).result;
+  expect(retainedEvaluation).toMatchObject({
     _tag: 'Success',
     success: { id, aggregateIndex: 1, outcome: original.success.outcome },
   });
+  expect(
+    (await avr.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+  ).toEqual(retainedEvaluation);
+  await evictDurableObject(avr);
+  expect(
+    (await avr.readEvaluatedCommand({ aggregateIndex: 1 })).result,
+  ).toEqual(retainedEvaluation);
   await evictDurableObject(source);
   const retained = (await source.getAggregateCommand({ aggregateIndex: 1 }))
     .result;

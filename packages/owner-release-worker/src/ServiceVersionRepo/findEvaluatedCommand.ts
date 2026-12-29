@@ -20,7 +20,7 @@ export const findEvaluatedCommand = Effect.fn(
 )(function* (props: {
   serviceIndex: number;
   command?: IServiceCommandOccurrence;
-  db: IDb;
+  db: IDb | null;
   key: {
     systemId: string;
     serviceName: string;
@@ -33,7 +33,7 @@ export const findEvaluatedCommand = Effect.fn(
   }
   const table = serviceVersionRepoDbConfig.schema.serviceVersionChainOutbox;
   const row = db
-    .select()
+    ?.select()
     .from(table)
     .where(eq(table.serviceIndex, serviceIndex))
     .get();
