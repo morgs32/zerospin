@@ -138,11 +138,12 @@ const readMigrationSource = Effect.fn('MigratableDORepo.readSource')(function* <
   };
 });
 
-/** Refuse unsupported storage before its registration can change the System catalog. */
+/** Validate the physical source before registration and report whether the current tables exist. */
 export const preflightRepoStorage = Effect.fn(
   'MigratableDORepo.preflightRepoStorage',
 )(function* <CONFIG extends IDbConfig>(props: IMigrationActivation<CONFIG>) {
-  yield* readMigrationSource(props);
+  const { installed } = yield* readMigrationSource(props);
+  return installed !== null && installed.migration === undefined;
 });
 
 /**

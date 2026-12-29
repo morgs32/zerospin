@@ -57,6 +57,8 @@ declare global {
 
 /** Bound to the concrete class returned by a backend AgentWorker factory. */
 export const agentWorkerConfig = Symbol('agentWorkerConfig');
+/** Internal access to committed rows without starting owner recovery. */
+export const readCommittedStorage = Symbol('readCommittedStorage');
 export function requireAgentWorkerConfig(
   config: IAgentWorkerConfig | undefined,
 ) {
@@ -98,6 +100,11 @@ type IDORepoInstance<KEY extends object, CONFIG extends IDbConfig, SERVICES> = {
     removedAgentVersion?: number,
   ): Effect.Effect<void, IAnyError | IZerospinErrorJson, SERVICES>;
   readonly activate: () => Promise<void>;
+  readonly [readCommittedStorage]: Effect.Effect<
+    IDb<CONFIG> | null,
+    IAnyError | IZerospinErrorJson,
+    SERVICES
+  >;
   preflightStorage(): Promise<IRpcEnvelope<void, IZerospinErrorJson>>;
   awaitStartup(): Promise<IRpcEnvelope<void, never>>;
   getRepoTableRows(props: {
@@ -197,7 +204,7 @@ export function makeDORepo<
   ) => Effect.Effect<void, IAnyError>,
   preflightSchema: (
     activation: ISchemaActivation<CONFIG>,
-  ) => Effect.Effect<void, IAnyError>,
+  ) => Effect.Effect<boolean, IAnyError>,
 ): IDORepoClass<BASE, KEY, CONFIG, BINDING, SERVICES>;
 export function makeDORepo<
   KEY extends object,
@@ -213,7 +220,7 @@ export function makeDORepo<
   ) => Effect.Effect<void, IAnyError>,
   preflightSchema: (
     activation: ISchemaActivation<CONFIG>,
-  ) => Effect.Effect<void, IAnyError>,
+  ) => Effect.Effect<boolean, IAnyError>,
 ): unknown {
   const { namespaceBinding, runInvocation, encodeRpcOutcome, repoType } = props;
   const { bootstrap, dbConfig: dbConfigFn, nameUtils } = config;
@@ -280,6 +287,11 @@ export function makeDORepo<
     readonly schema: IDbConfigSchema<CONFIG>;
     readonly repoAlarms: IRepoAlarms<SERVICES>;
     readonly activate: () => Promise<void>;
+    readonly [readCommittedStorage]: IDORepoInstance<
+      KEY,
+      CONFIG,
+      SERVICES
+    >[typeof readCommittedStorage];
 
     static get [agentWorkerConfig](): IAgentWorkerConfig | undefined {
       return undefined;
@@ -320,22 +332,10 @@ export function makeDORepo<
       this.dbConfig = dbConfig;
       this.schema = schema;
 
-      /*
-       * The Repo activation gate keeps requests out until the owner can safely
-       * resume durable work. A deferred SystemRepo enters this gate on explicit
-       * activation.
-       *
-       * 1. Validate identity and storage.
-       * 2. Register the child with SystemRepo.
-       * 3. Initialize tables and bootstrap once.
-       * 4. Resume the owner and surface activation failures.
-       */
-      const start = async () => {
-        // A base constructor runs before derived field initializers. Defer all
-        // asynchronous startup so overrides may safely access those fields.
-        await Promise.resolve();
-
-        const startup = Effect.gen({ self: this }, function* () {
+      // Both activation and a cold evaluation read must validate the physical
+      // owner and its installed tables before registering the executable.
+      const validateAndRegister = Effect.fn('DORepo.validateAndRegister')(
+        function* () {
           // 1 — A hosted binding can resolve the System asynchronously. Check its
           // identity and any retained schema before registering a child.
           if (repoType !== undefined && env.ZEROSPIN_HOSTED_REGISTRATION) {
@@ -349,8 +349,8 @@ export function makeDORepo<
           }
           const isBootstrapped =
             ctx.storage.kv.get(IS_BOOTSTRAPPED_KV_KEY) === 'true';
-          const activation = { ctx, db, dbConfig, isBootstrapped };
-          yield* preflightSchema(activation);
+          const storage = { ctx, db, dbConfig, isBootstrapped };
+          const hasCurrentSchema = yield* preflightSchema(storage);
 
           // 2 — Registration checks the executable deployment or Agent
           // installation before initialization can change the child's storage.
@@ -381,13 +381,35 @@ export function makeDORepo<
             });
           }
 
+          return { storage, hasCurrentSchema, removedAgentVersion };
+        },
+      )();
+
+      /*
+       * The Repo activation gate keeps requests out until the owner can safely
+       * resume durable work. A deferred SystemRepo enters this gate on explicit
+       * activation.
+       *
+       * 1. Validate identity and storage.
+       * 2. Register the child with SystemRepo.
+       * 3. Initialize tables and bootstrap once.
+       * 4. Resume the owner and surface activation failures.
+       */
+      const start = async () => {
+        // A base constructor runs before derived field initializers. Defer all
+        // asynchronous startup so overrides may safely access those fields.
+        await Promise.resolve();
+
+        const startup = Effect.gen({ self: this }, function* () {
+          const { storage, removedAgentVersion } = yield* validateAndRegister;
+
           // 3 — Confirm the bootstrap marker and its writes before calling owner
           // code that might fail and restart activation.
           ctx.storage.sql.exec('PRAGMA foreign_keys = ON;');
 
-          yield* initializeSchema(activation);
+          yield* initializeSchema(storage);
 
-          if (bootstrap !== null && !isBootstrapped) {
+          if (bootstrap !== null && !storage.isBootstrapped) {
             yield* bootstrap({ ctx, db, dbConfig, key, name, schema });
             ctx.storage.kv.put(IS_BOOTSTRAPPED_KV_KEY, 'true');
             yield* Effect.tryPromise({
@@ -452,6 +474,20 @@ export function makeDORepo<
       let activation: Promise<void> | undefined;
       this.activate = () => (activation ??= ctx.blockConcurrencyWhile(start));
       if (repoType === undefined) void this.activate();
+
+      // A cold evaluation read needs the same owner and physical checks as
+      // activation. It can use retained history when no local tables exist.
+      this[readCommittedStorage] = Effect.fn('DORepo.readCommittedStorage')(
+        function* () {
+          const active = activation;
+          if (active !== undefined) {
+            yield* Effect.promise(() => active);
+            return db;
+          }
+          const { hasCurrentSchema } = yield* validateAndRegister;
+          return hasCurrentSchema ? db : null;
+        },
+      )();
     }
 
     onRepoStartup(
@@ -484,7 +520,7 @@ export function makeDORepo<
           dbConfig: this.dbConfig,
           isBootstrapped:
             this.ctx.storage.kv.get(IS_BOOTSTRAPPED_KV_KEY) === 'true',
-        }).pipe(encodeRpcOutcome),
+        }).pipe(Effect.asVoid, encodeRpcOutcome),
       );
     }
 

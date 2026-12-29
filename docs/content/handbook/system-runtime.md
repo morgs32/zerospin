@@ -161,6 +161,14 @@ VersionRepos even though they share an AggregateChain.
    storage stops activation and requires a separate migration or cutover
    decision. Never infer a reset from a failed startup.
 
+`AggregateVersionRepo.readEvaluatedCommand` and
+`ServiceVersionRepo.readEvaluatedCommand` can read a committed command after
+eviction. They check the physical owner, schema and registration before
+reading the publication outbox or VersionChain history. A cold read skips
+schema initialization and replay so an unavailable Archive cannot block
+recovery of a matching outbox row. The next ordinary request or alarm runs
+the full activation gate.
+
 ## Why work resumes after eviction
 
 A Repo has one physical alarm. `makeRecoveryRegistry` attaches delivery

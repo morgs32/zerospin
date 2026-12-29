@@ -20,7 +20,7 @@ export const findEvaluatedCommand = Effect.fn(
 )(function* (props: {
   aggregateIndex: number;
   command?: IAdmittedAggregateCommand;
-  db: IDb;
+  db: IDb | null;
   key: {
     systemId: string;
     aggregateId: string;
@@ -34,7 +34,7 @@ export const findEvaluatedCommand = Effect.fn(
   }
   const table = aggregateVersionRepoDbConfig.schema.aggregateVersionChainOutbox;
   const row = db
-    .select()
+    ?.select()
     .from(table)
     .where(eq(table.aggregateIndex, aggregateIndex))
     .get();

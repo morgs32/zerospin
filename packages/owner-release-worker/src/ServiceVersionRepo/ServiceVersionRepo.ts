@@ -23,6 +23,7 @@ import {
   ServiceInvocation,
 } from '@zerospin/system-worker/externalOperations/invocationStorage';
 import { getSystemSpec } from '@zerospin/system-worker/getSystemSpec/getSystemSpec';
+import { readCommittedStorage } from '@zerospin/system-worker/makeDORepo/makeDORepo';
 import {
   type IFanoutDelivery,
   type IFanoutEnrollmentError,
@@ -424,10 +425,9 @@ export class ServiceVersionRepo
         ) {
           return yield* makeZerospinError('service-command-identity-mismatch');
         }
-        yield* Effect.promise(this.activate);
         return yield* readEvaluatedCommand({
           ...request,
-          db: this.db,
+          db: yield* this[readCommittedStorage],
           key: this.key,
         });
       }).pipe(
