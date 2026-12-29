@@ -259,7 +259,8 @@ describe('Named Aggregate reads', () => {
             {
               ...revoke!,
               outcome: {
-                result: { _tag: 'Success', success: null },
+                _tag: 'Success',
+                success: null,
                 finalizedAt: new Date(50),
               },
               dispositionChainHash: 'a'.repeat(64),

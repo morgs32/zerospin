@@ -24,7 +24,7 @@ export default class EmailWorker extends WorkerEntrypoint {
         for (const reference of references) {
           const delivered = yield* inbound.receiveEmail(reference).pipe(
             Effect.match({
-              onSuccess: outcome => outcome.result._tag,
+              onSuccess: outcome => outcome._tag,
               onFailure: error => error.code,
             }),
           );

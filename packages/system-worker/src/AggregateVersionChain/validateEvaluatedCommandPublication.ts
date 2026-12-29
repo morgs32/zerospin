@@ -31,7 +31,7 @@ export const validateEvaluatedCommandPublication = Effect.fn(
   let tip = publishedThrough;
   for (const evaluatedCommand of commands) {
     if (
-      evaluatedCommand.outcome.result._tag === 'Failure' &&
+      evaluatedCommand.outcome._tag === 'Failure' &&
       evaluatedCommand.operations.length > 0
     ) {
       return yield* makeZerospinError(

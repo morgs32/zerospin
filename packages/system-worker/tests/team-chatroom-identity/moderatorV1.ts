@@ -103,7 +103,7 @@ export const moderatorV1 = makeActor({
             attachments: [],
           },
         });
-        if (outcome.result._tag === 'Failure') {
+        if (outcome._tag === 'Failure') {
           return yield* makeZerospinError('welcome-message-failed');
         }
       }),

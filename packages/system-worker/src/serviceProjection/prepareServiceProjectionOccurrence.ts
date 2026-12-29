@@ -34,10 +34,7 @@ export const prepareServiceProjectionOccurrence = makeFn(
   ) {
     return yield* makeZerospinError('projection-command-invalid');
   }
-  if (
-    command.outcome.result._tag !== 'Success' &&
-    command.operations.length > 0
-  ) {
+  if (command.outcome._tag !== 'Success' && command.operations.length > 0) {
     return yield* makeZerospinError('projection-operation-invalid');
   }
   const operations = [];

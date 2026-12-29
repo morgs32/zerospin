@@ -105,15 +105,12 @@ export function recordOriginalCommandOutcomeTx(
     if (
       command.payload === null &&
       (input.payloadFailure === undefined ||
-        command.outcome.result._tag !== 'Failure' ||
-        !isEqual(command.outcome.result.failure, input.payloadFailure))
+        command.outcome._tag !== 'Failure' ||
+        !isEqual(command.outcome.failure, input.payloadFailure))
     ) {
       throw makeZerospinError('aggregate-original-output-mismatch');
     }
-    if (
-      command.outcome.result._tag === 'Failure' &&
-      command.operations.length !== 0
-    ) {
+    if (command.outcome._tag === 'Failure' && command.operations.length !== 0) {
       throw makeZerospinError('aggregate-original-output-invalid');
     }
     let previous = -1;

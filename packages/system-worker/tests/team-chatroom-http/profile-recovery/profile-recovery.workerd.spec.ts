@@ -110,7 +110,7 @@ it('recovers each Organization’s own profiles without advancing the other subs
       success: { serviceIndex },
     });
   }
-  const succeeded = { result: { _tag: 'Success' } };
+  const succeeded = { _tag: 'Success' };
   for (const profile of [
     { organizationId: 'beacon', username: 'Blair' },
     { organizationId: 'acme', username: 'Alice' },

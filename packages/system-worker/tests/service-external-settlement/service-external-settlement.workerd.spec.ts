@@ -57,7 +57,8 @@ const second = {
   payload: { reservationId: 'rsv_external_7' },
 };
 const outcome = {
-  result: { _tag: 'Success', success: null },
+  _tag: 'Success',
+  success: null,
   finalizedAt: new Date('2026-10-22T12:00:00Z'),
 } as const;
 const failure = {
@@ -149,8 +150,9 @@ const wrongOutput = 'service-original-output-mismatch';
 const invalidOrder = 'service-original-operation-index-invalid';
 const invalidPayload = 'service-command-payload-failure-invalid';
 const failureOutcome = {
-  ...outcome,
-  result: { _tag: 'Failure', failure },
+  _tag: 'Failure',
+  failure,
+  finalizedAt: outcome.finalizedAt,
 } as const;
 
 it.each([

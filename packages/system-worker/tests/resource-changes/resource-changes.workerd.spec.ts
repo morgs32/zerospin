@@ -108,7 +108,8 @@ function stage(pages: readonly IAggregateResourcePage[]) {
 
 const aggregateId = 'acc_selection';
 const outcome = {
-  result: { _tag: 'Success' as const, success: null },
+  _tag: 'Success' as const,
+  success: null,
   finalizedAt: new Date(2000),
 };
 const evaluation = {

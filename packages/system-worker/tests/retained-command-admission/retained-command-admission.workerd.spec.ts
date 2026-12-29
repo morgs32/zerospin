@@ -21,7 +21,7 @@ import { reservationV1 } from '../declarations/models/reservationV1.ts';
 import { pinnedOlderConfig } from './system.ts';
 
 const retired = { _tag: 'Failure', failure: { code: 'owner-release-retired' } };
-const succeeded = { result: { _tag: 'Success' } };
+const succeeded = { _tag: 'Success' };
 beforeEach(async () => {
   const catalog = env.SYSTEM_REPO.getByName('system');
   const first = makeSystemSpec({ system: pinnedOlderConfig().system });
@@ -215,7 +215,7 @@ it('executes fresh Service work and its external continuation on the omitted rel
           operationIndex: expect.any(Number),
         },
         serviceVersion: 1,
-        outcome: { result: { _tag: 'Success', success: 'Success' } },
+        outcome: { _tag: 'Success', success: 'Success' },
       },
     });
 

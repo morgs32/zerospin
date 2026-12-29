@@ -36,9 +36,8 @@ export function historySubmission(
     sessionId: command.origin === 'session' ? command.sessionId : null,
     sessionIndex: command.origin === 'session' ? command.sessionIndex : null,
     outcome: {
-      ...command.outcome.result,
+      ...command.outcome,
       phase: 'execution' as const,
-      finalizedAt: command.outcome.finalizedAt,
     },
   };
 }

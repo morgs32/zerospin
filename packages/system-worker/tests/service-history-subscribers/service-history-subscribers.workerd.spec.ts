@@ -44,7 +44,8 @@ const actorKey = {
   identity: { userId: 'one' },
 };
 const outcome = {
-  result: { _tag: 'Success', success: null },
+  _tag: 'Success',
+  success: null,
   finalizedAt: new Date('2026-10-22T12:00:00Z'),
 } as const;
 const command = Schema.decodeUnknownSync(

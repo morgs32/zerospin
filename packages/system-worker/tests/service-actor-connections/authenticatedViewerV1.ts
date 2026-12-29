@@ -32,7 +32,7 @@ export const authenticatedViewerV1 = makeActor({
             expiresAt: claims.role === 'failed-provision' ? -2 : 60000,
           },
         });
-        if (outcome.result._tag === 'Failure') {
+        if (outcome._tag === 'Failure') {
           return yield* makeZerospinError('reservation-initialization-failed');
         }
       }),

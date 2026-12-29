@@ -1521,7 +1521,8 @@ const rpc: IRpc = {
 };
 const recordedAt = new Date('2026-10-17T12:00:00Z');
 const success = Effect.succeed({
-  result: { _tag: 'Success' as const, success: null },
+  _tag: 'Success' as const,
+  success: null,
   finalizedAt: recordedAt,
 });
 describe('SDK command preparation', () => {
@@ -1859,7 +1860,8 @@ describe('Shopping seed program', () => {
         .mockReturnValueOnce(success)
         .mockReturnValueOnce(
           Effect.succeed({
-            result: { _tag: 'Failure' as const, failure },
+            _tag: 'Failure' as const,
+            failure,
             finalizedAt: recordedAt,
           }),
         );

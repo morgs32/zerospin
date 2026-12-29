@@ -81,7 +81,7 @@ it('decodes committed Service rows, projected columns and missing results throug
       payload: { reservationId: 'rsv_queries', expiresAt: 60_000 },
     }),
   );
-  expect(outcome.result._tag).toBe('Success');
+  expect(outcome._tag).toBe('Success');
   const stored = await runInDurableObject(repo, ({ db }) =>
     db.select().from(reservation.drizzleSchema).all(),
   );
@@ -125,7 +125,7 @@ it.each([
       payload: { reservationId: 'rsv_queries', expiresAt: 60_000 },
     }),
   );
-  expect(outcome.result._tag).toBe('Success');
+  expect(outcome._tag).toBe('Success');
 
   await runInDurableObject(repo, async instance => {
     const selected = await instance.readActorResource(auditor);
@@ -149,7 +149,7 @@ it('reads notes only from the release that created them', async () => {
       payload: { reservationId: 'rsv_with_note', expiresAt: 120_000 },
     }),
   );
-  expect(outcome.result._tag).toBe('Success');
+  expect(outcome._tag).toBe('Success');
   expect(Object.keys(filterRead.models).sort()).toEqual([
     'reservation',
     'reservationNote',

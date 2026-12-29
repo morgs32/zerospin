@@ -82,7 +82,7 @@ function checkOwnerOperationReply(
         operation.contractName === recorded.command.commandName &&
         operation.contractVersion === recorded.command.contractVersion &&
         matchesBranch(
-          outcome.result._tag === 'Success'
+          outcome._tag === 'Success'
             ? operation.onSuccess
             : operation.onFailure,
           reply,

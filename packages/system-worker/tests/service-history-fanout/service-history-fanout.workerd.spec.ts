@@ -314,7 +314,8 @@ it('retains history while subscribers acknowledge independently and a committed 
     return reply;
   });
   const outcome: IEvaluatedServiceCommand['outcome'] = {
-    result: { _tag: 'Success', success: null },
+    _tag: 'Success',
+    success: null,
     finalizedAt: new Date(1_000),
   };
   const command: IEvaluatedServiceCommand = {
@@ -473,7 +474,8 @@ it('publishes full Archive pages across lost replies, eviction and range rollove
   for (let serviceIndex = 1; serviceIndex <= 129; serviceIndex++) {
     const id = `cmd_history_${String(serviceIndex).padStart(3, '0')}` as const;
     const outcome: IEvaluatedServiceCommand['outcome'] = {
-      result: { _tag: 'Success', success: null },
+      _tag: 'Success',
+      success: null,
       finalizedAt: new Date(1_000),
     };
     const dispositionChainHash = advanceDispositionChainHash({

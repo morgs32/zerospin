@@ -33,7 +33,7 @@ export class TeamBrowserWorker extends SystemWorker {
             payload: { userId },
           }),
         );
-        if (outcome.result._tag === 'Failure') {
+        if (outcome._tag === 'Failure') {
           throw new Error('Team membership failed');
         }
       }

@@ -2688,7 +2688,7 @@ for (const fixture of physicalLayouts) {
     });
     expect(executed.result).toMatchObject({
       _tag: 'Success',
-      success: { result: { _tag: 'Success' } },
+      success: { _tag: 'Success' },
     });
   });
 }
@@ -2845,6 +2845,9 @@ it.each([
       vi.spyOn(state, 'blockConcurrencyWhile').mockImplementationOnce(
         callback => {
           state.storage.kv.delete(storageKey);
+          if (storageKey === SYSTEM_WORKER_STORAGE_LAYOUT_KEY) {
+            state.storage.kv.put(storageKey, 'aggregate-recovery-v2');
+          }
           changed = readPreflightState(state.storage);
           return guard(callback);
         },
@@ -2880,7 +2883,7 @@ it.each([
     });
     expect(executed.result).toMatchObject({
       _tag: 'Success',
-      success: { result: { _tag: 'Success' } },
+      success: { _tag: 'Success' },
     });
   },
 );

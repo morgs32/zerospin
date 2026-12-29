@@ -480,7 +480,7 @@ it('resumes a paged import through 121 and first receives 122 after enrollment',
     const result = await source().executeDirectCommand({
       command: { ...change, payload },
     });
-    expect(result.result).toMatchObject({ success: { result: success } });
+    expect(result.result).toMatchObject({ success });
     if (i === 64) {
       await expect.poll(ownerTip).toBe(64);
       await expect
@@ -797,7 +797,7 @@ it('orders recorded, Node, Agent, direct and external admissions across both Ser
       }),
     },
   });
-  expect(direct.result).toMatchObject({ success: { result: success } });
+  expect(direct.result).toMatchObject({ success });
   expect((await chain.admitFromServiceChain(recorded)).result).toEqual(first);
   expect(
     (await chain.admitFromServiceNode({ commands: [original] })).result,
@@ -1411,7 +1411,8 @@ it.each([...otherOwners, ['Agent version', { agentVersion: 2 }]] as const)(
 );
 
 const outcome = {
-  result: { _tag: 'Success' as const, success: null },
+  _tag: 'Success' as const,
+  success: null,
   finalizedAt: new Date(now),
 };
 const decodeEvaluated = Schema.decodeUnknownSync(
@@ -2016,10 +2017,8 @@ it('attempts expiry when the alarm wins before a published cancellation reaches 
       ...expiry,
       pushIndex: 1,
       outcome: {
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'reservation-not-selected' },
-        },
+        _tag: 'Failure',
+        failure: { code: 'reservation-not-selected' },
       },
       operations: [],
     },

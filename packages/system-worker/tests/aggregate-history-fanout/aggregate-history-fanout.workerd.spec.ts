@@ -422,7 +422,7 @@ it('executes a system Aggregate command without enrolling a synchronized view', 
       _tag: 'Success',
       success: {
         actorName: 'system',
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
       },
     });
   expect(await runInDurableObject(history, actorCursors)).toEqual([]);
@@ -728,7 +728,7 @@ it('recovers a delivered Aggregate original after a lost acknowledgement without
   if (result._tag !== 'Success') expect.fail(JSON.stringify(result));
   const [evaluated] = result.success;
   if (!evaluated) expect.fail('Expected the evaluated Aggregate command');
-  expect(evaluated.outcome.result._tag).toBe('Success');
+  expect(evaluated.outcome._tag).toBe('Success');
   expect((await subscriber.receive([command])).result).toEqual(result);
   expect(
     (await subscriber.receive([{ ...command, payload: '{"changed":true}' }]))
@@ -806,6 +806,16 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   });
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
   // Finalization can finish before the first attempt reaches the Archive.
+  const original = (await source.getAggregateCommand({ aggregateIndex: 1 }))
+    .result;
+  if (original._tag === 'Failure' || !original.success?.outcome) {
+    expect.fail('Expected the finalized Aggregate command');
+  }
+  expect(original.success.outcome).toEqual({
+    _tag: 'Success',
+    success: null,
+    finalizedAt: expect.any(Date),
+  });
   await expect
     .poll(() => publicationFailureCode, { timeout: 4_000 })
     .toBe('aggregate-version-archive-append-failed');
@@ -876,19 +886,12 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     (await archive.getEvaluatedCommand({ aggregateIndex: 1 })).result,
   ).toMatchObject({
     _tag: 'Success',
-    success: { id, aggregateIndex: 1 },
+    success: { id, aggregateIndex: 1, outcome: original.success.outcome },
   });
   await evictDurableObject(source);
   const retained = (await source.getAggregateCommand({ aggregateIndex: 1 }))
     .result;
-  expect(retained).toMatchObject({
-    _tag: 'Success',
-    success: {
-      id,
-      aggregateIndex: 1,
-      outcome: { finalizedAt: expect.any(Date) },
-    },
-  });
+  expect(retained).toEqual(original);
   const progress = await rows('commandProgress');
   const mapping = await rows('recordedCommandCheckpoints');
   expect(mapping).toEqual([
@@ -980,7 +983,8 @@ function dispositions(count: number) {
     const id =
       `cmd_history_${String(aggregateIndex).padStart(3, '0')}` as const;
     const outcome = {
-      result: { _tag: 'Success' as const, success: null },
+      _tag: 'Success' as const,
+      success: null,
       finalizedAt: new Date(1000 + aggregateIndex),
     };
     const dispositionChainHash = advanceDispositionChainHash({
@@ -1285,7 +1289,8 @@ it('resolves an empty-delta failure only for the registered Session and refuses 
   const { phone, history, binding } = await registerPhone(aggregateId);
   const { claims } = binding;
   const outcome = {
-    result: { _tag: 'Failure' as const, failure: denied },
+    _tag: 'Failure' as const,
+    failure: denied,
     finalizedAt: new Date(1001),
   };
   const evidence = {

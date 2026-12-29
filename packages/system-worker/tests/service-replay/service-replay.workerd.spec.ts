@@ -454,7 +454,7 @@ historical(
     const loser = await runtime.runPromise(
       readRpcEnvelope(await repo.awaitEvaluatedCommand({ serviceIndex: 2 })),
     );
-    expect(winner.outcome.result._tag).toBe('Success');
+    expect(winner.outcome._tag).toBe('Success');
     assert(
       winner.kind === 'actor' &&
         winner.origin === 'session' &&
@@ -472,10 +472,8 @@ historical(
     };
     expect(loser).toMatchObject({
       outcome: {
-        result: {
-          _tag: 'Failure',
-          failure: conflict,
-        },
+        _tag: 'Failure',
+        failure: conflict,
       },
       operations: [],
     });
@@ -510,7 +508,7 @@ historical(
       (await replay.awaitEvaluatedCommand({ serviceIndex: 2 })).result,
     ).toMatchObject({
       _tag: 'Success',
-      success: { id: loser.id, outcome: { result: { _tag: 'Success' } } },
+      success: { id: loser.id, outcome: { _tag: 'Success' } },
     });
     const history = Effect.runSync(
       getServiceActorChain({
@@ -566,7 +564,7 @@ historical(
       (await repo.awaitEvaluatedCommand({ serviceIndex: 3 })).result,
     ).toMatchObject({
       _tag: 'Success',
-      success: { outcome: { result: { _tag: 'Success' } } },
+      success: { outcome: { _tag: 'Success' } },
     });
     for (const session of [first, second]) {
       await expect.poll(() => session.commands.length).toBe(3);
@@ -616,7 +614,7 @@ historical(
     const original = await runtime.runPromise(
       readRpcEnvelope(await source.getServiceCommand(position)),
     );
-    expect(original?.outcome?.result._tag).toBe('Success');
+    expect(original?.outcome?._tag).toBe('Success');
 
     // 2 — V2 applies its own unique key when catching up.
     using replay = await repo.replayCommandsFanoutSubscriber(serviceKey);
@@ -629,10 +627,8 @@ historical(
       operations: [],
       outcome: {
         finalizedAt: original?.outcome?.finalizedAt,
-        result: {
-          _tag: 'Failure',
-          failure: { code: 'operation-unique-conflict' },
-        },
+        _tag: 'Failure',
+        failure: { code: 'operation-unique-conflict' },
       },
     });
     expect(await readMaterialization(repo)).toMatchObject({
@@ -715,7 +711,8 @@ const retained = {
   origin: 'system',
   payload: JSON.stringify({ reservationId: 'rsv_historical', expiresAt: 7 }),
   outcome: {
-    result: { _tag: 'Success', success: null },
+    _tag: 'Success',
+    success: null,
     finalizedAt: new Date(1_000),
   },
 } as const;
@@ -917,7 +914,7 @@ historical(
           mode: 'original',
         }).pipe(Effect.provideService(System, originalSystem)),
       );
-      expect(evaluated?.outcome.result._tag).toBe('Success');
+      expect(evaluated?.outcome._tag).toBe('Success');
       expect(extensionInputs).toEqual([
         {
           commandId: command.id,
@@ -1092,14 +1089,12 @@ historical.each([
       expect(evaluated).toMatchObject({
         ...row,
         operations: [],
-        outcome: {
-          result: supported
-            ? { _tag: 'Success', success: 'one' }
-            : {
-                _tag: 'Failure',
-                failure: { code: 'service-contract-unsupported' },
-              },
-        },
+        outcome: supported
+          ? { _tag: 'Success', success: 'one' }
+          : {
+              _tag: 'Failure',
+              failure: { code: 'service-contract-unsupported' },
+            },
       });
       expect(
         repo.db.select().from(repo.schema.materializationHead).get(),

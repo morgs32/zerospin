@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { makeProvisionedInMemorySqljsDb } from '@zerospin/core/drizzle/make/makeProvisionedInMemorySqljsDb/makeProvisionedInMemorySqljsDb';
 import { makeConfig } from '@zerospin/core/system/make/makeConfig';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
+import { sha256 } from '@zerospin/core/utils/sha256';
 import { emptyTelemetryBatch } from '@zerospin/logger';
 import { finalizeCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/finalizeCommand/finalizeCommand';
 import { readEvaluatedCommand } from '@zerospin/owner-release-worker/AggregateVersionRepo/readEvaluatedCommand/readEvaluatedCommand';
@@ -20,7 +21,6 @@ import { readAdmittedAggregateCommand } from '../../src/AggregateChain/readAdmit
 import { readDeliverableAggregateCommand } from '../../src/AggregateChain/readDeliverableAggregateCommand.ts';
 import { readReplayPage } from '../../src/AggregateChain/readReplayPage.ts';
 import { recordOriginalCommandOutcomeTx } from '../../src/AggregateChain/recordOriginalCommandOutcomeTx.ts';
-import { advanceDispositionChainHash } from '../../src/aggregateDispositionChainHash/aggregateDispositionChainHash.ts';
 import {
   aggregateVersionArchiveDbConfig,
   nativeAggregateArchiveDbConfig,
@@ -59,7 +59,8 @@ describe('Native System Archive', () => {
         dbConfig: nativeAggregateArchiveDbConfig,
       });
       const outcome = {
-        result: { _tag: 'Success' as const, success: null },
+        _tag: 'Success' as const,
+        success: null,
         finalizedAt: new Date(1000),
       };
       const command = {
@@ -280,7 +281,11 @@ describe('Aggregate original execution', () => {
               role = 'removed';
             }).pipe(Effect.andThen(tx)),
         });
-        expect(committed.outcome.result._tag).toBe('Success');
+        expect(committed.outcome).toEqual({
+          _tag: 'Success',
+          success: null,
+          finalizedAt: new Date(10),
+        });
         expect(guardCalls).toEqual([
           {
             role: 'writer',
@@ -354,10 +359,8 @@ describe('Aggregate original execution', () => {
           actorAccess: { _tag: 'ActorAccessDenied' },
           operations: [],
           outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'actor-access-denied' },
-            },
+            _tag: 'Failure',
+            failure: { code: 'actor-access-denied' },
           },
         });
         expect(program).toHaveBeenCalledTimes(1);
@@ -376,17 +379,17 @@ describe('Aggregate original execution', () => {
           actorAccess: { _tag: 'Authorized', access: { role: 'reader' } },
           operations: [],
           outcome: {
-            result: {
-              _tag: 'Failure',
-              failure: { code: 'aggregate-guard-failed' },
-            },
+            _tag: 'Failure',
+            failure: { code: 'aggregate-guard-failed' },
           },
-          dispositionChainHash: advanceDispositionChainHash({
-            previousDispositionChainHash: denied.dispositionChainHash,
-            aggregateIndex: 3,
-            commandId: direct.id,
-            outcome: refused.outcome,
-          }),
+          dispositionChainHash: sha256(
+            JSON.stringify([
+              denied.dispositionChainHash,
+              3,
+              direct.id,
+              'Failure',
+            ]),
+          ),
         });
         recordOriginalCommandOutcomeTx(chain, [3], [refused], key);
         expect(readDeliverableAggregateCommand(chain)).toBeUndefined();

@@ -300,7 +300,7 @@ describeSystem?.('Organization access to Mailbox', () => {
   };
   const allowed = {
     _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
+    success: { _tag: 'Success' },
   };
 
   let mailbox: ReturnType<typeof aggregateChain>;
@@ -827,7 +827,7 @@ describeSystem?.('Organization access to Mailbox', () => {
           id: pending.success[0].id,
           aggregateIndex: 3,
           outcome: {
-            result,
+            ...result,
             finalizedAt: expect.any(Date),
           },
         },
@@ -839,7 +839,7 @@ describeSystem?.('Organization access to Mailbox', () => {
           })
         ).result,
       ).toMatchObject({
-        success: { outcome: { result: { _tag: 'Success' } } },
+        success: { outcome: { _tag: 'Success' } },
       });
 
       expect(
@@ -1030,7 +1030,8 @@ describeSystem?.('Native typed SystemApi', () => {
       },
     },
     outcome: {
-      result: { _tag: 'Success', success: null },
+      _tag: 'Success',
+      success: null,
       finalizedAt: new Date(0),
     },
   } as const;
@@ -1191,7 +1192,7 @@ describeSystem?.('Native typed SystemApi', () => {
             },
           },
         );
-        expect(outcome.result._tag).toBe('Success');
+        expect(outcome._tag).toBe('Success');
       }
       for (const [aggregateId, expected] of accounts) {
         const row = yield* api.executeAggregateQuery({
@@ -1278,8 +1279,8 @@ describeSystem?.('Native typed SystemApi', () => {
       delete env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
       pending.mockRestore();
     }
-    expect((await Effect.runPromise(write)).result._tag).toBe('Success');
-    expect((await Effect.runPromise(create)).result._tag).toBe('Success');
+    expect((await Effect.runPromise(write))._tag).toBe('Success');
+    expect((await Effect.runPromise(create))._tag).toBe('Success');
   });
 
   it('keeps a pending Aggregate instance and Service closed to public reads', async () => {
@@ -1566,13 +1567,23 @@ describeSystem?.('Native typed SystemApi', () => {
       ],
     ] as const) {
       const outcome = await Effect.runPromise(execution);
-      expect(outcome).toMatchObject({ result, finalizedAt: expect.any(Date) });
-      expect(Object.keys(outcome).sort()).toEqual(['finalizedAt', 'result']);
+      expect(outcome).toMatchObject({
+        ...result,
+        finalizedAt: expect.any(Date),
+      });
+      expect(Object.keys(outcome).sort()).toEqual(
+        result._tag === 'Success'
+          ? ['_tag', 'finalizedAt', 'success']
+          : ['_tag', 'failure', 'finalizedAt'],
+      );
       await expect
         .poll(() => Date.now())
         .toBeGreaterThan(outcome.finalizedAt.getTime());
       const repeated = await Effect.runPromise(execution);
-      expect(repeated.result).toEqual(outcome.result);
+      expect(repeated).toEqual({
+        ...outcome,
+        finalizedAt: repeated.finalizedAt,
+      });
       expect(repeated.finalizedAt.getTime()).toBeGreaterThan(
         outcome.finalizedAt.getTime(),
       );
@@ -1622,13 +1633,23 @@ describeSystem?.('Native typed SystemApi', () => {
       ],
     ] as const) {
       const outcome = await Effect.runPromise(execution);
-      expect(outcome).toMatchObject({ result, finalizedAt: expect.any(Date) });
-      expect(Object.keys(outcome).sort()).toEqual(['finalizedAt', 'result']);
+      expect(outcome).toMatchObject({
+        ...result,
+        finalizedAt: expect.any(Date),
+      });
+      expect(Object.keys(outcome).sort()).toEqual(
+        result._tag === 'Success'
+          ? ['_tag', 'finalizedAt', 'success']
+          : ['_tag', 'failure', 'finalizedAt'],
+      );
       await expect
         .poll(() => Date.now())
         .toBeGreaterThan(outcome.finalizedAt.getTime());
       const repeated = await Effect.runPromise(execution);
-      expect(repeated.result).toEqual(outcome.result);
+      expect(repeated).toEqual({
+        ...outcome,
+        finalizedAt: repeated.finalizedAt,
+      });
       expect(repeated.finalizedAt.getTime()).toBeGreaterThan(
         outcome.finalizedAt.getTime(),
       );
@@ -1757,7 +1778,8 @@ describeSystem?.('Native typed SystemApi', () => {
       observer.createReservation(reservationInput),
     );
     expect(refused).toMatchObject({
-      result: { _tag: 'Failure', failure: { code: 'actor-guard-failed' } },
+      _tag: 'Failure',
+      failure: { code: 'actor-guard-failed' },
       finalizedAt: expect.any(Date),
     });
     expect(
@@ -1778,7 +1800,7 @@ describeSystem?.('Native typed SystemApi', () => {
     });
     expect(fetch).not.toHaveBeenCalled();
     const outcome = await Effect.runPromise(customer.reserveSeat(payload));
-    expect(outcome.result._tag).toBe('Success');
+    expect(outcome._tag).toBe('Success');
     const admitted = await Effect.runPromise(
       readRpcEnvelope(
         await serviceChain().getServiceCommand({ serviceIndex: 1 }),
@@ -1840,7 +1862,7 @@ describeSystem?.('Native typed SystemApi', () => {
     expect(
       (await chain.getServiceCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
-      success: { outcome: { result: { _tag: 'Success' } } },
+      success: { outcome: { _tag: 'Success' } },
     });
     expect((await chain.getServiceCommand({ serviceIndex: 2 })).result).toEqual(
       { _tag: 'Success', success: null },
@@ -1879,12 +1901,12 @@ describeSystem?.('Native typed SystemApi', () => {
     const result = await Effect.runPromise(
       systemActor.performReservationWork(payload),
     );
-    expect(result.result._tag).toBe('Success');
+    expect(result._tag).toBe('Success');
     expect(fetch).toHaveBeenCalledTimes(2);
     const second = await Effect.runPromise(
       readRpcEnvelope(await chain.getServiceCommand({ serviceIndex: 2 })),
     );
-    expect(first?.outcome?.result._tag).toBe('Success');
+    expect(first?.outcome?._tag).toBe('Success');
     expect(second?.outcome).toEqual(result);
     expect(second!.id > first!.id).toBe(true);
   });
@@ -3673,7 +3695,7 @@ aggregateTest(
       });
       expect(result.result).toMatchObject({
         _tag: 'Success',
-        success: { result: { _tag: 'Success' } },
+        success: { _tag: 'Success' },
       });
       const child = (await chain.getAggregateCommand({ aggregateIndex: 2 }))
         .result;
@@ -3690,7 +3712,7 @@ aggregateTest(
       expect(child.success).toMatchObject({
         commandName: 'completeCount',
         payload: '{"count":0}',
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
       });
       expect(
         (await repo.inspectInvocation(child.success.externalOrigin)).result,

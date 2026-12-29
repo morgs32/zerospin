@@ -20,10 +20,9 @@ export const makeEvaluatedAggregateCommand = makeFn(
 ) {
   const { command, finalizedAt } = commandContext;
   const outcome = {
-    result:
-      execution.kind === 'failure'
-        ? { _tag: 'Failure' as const, failure: execution.failure }
-        : { _tag: 'Success' as const, success: execution.result },
+    ...(execution.kind === 'failure'
+      ? { _tag: 'Failure' as const, failure: execution.failure }
+      : { _tag: 'Success' as const, success: execution.result }),
     finalizedAt,
   };
   const dispositionChainHash = advanceDispositionChainHash({

@@ -122,12 +122,10 @@ it('replays reservations at their original time but refuses new ones at expiry',
   expect(original.id).toBe(first.success.id);
   expect(original.outcome).toEqual({
     finalizedAt: new Date(now),
-    result: {
-      _tag: 'Success',
-      success: {
-        currentTimeMillis: now,
-        currentTimeNanos: String(BigInt(now) * 1_000_000n),
-      },
+    _tag: 'Success',
+    success: {
+      currentTimeMillis: now,
+      currentTimeNanos: String(BigInt(now) * 1_000_000n),
     },
   });
   const committed = await readRows();
@@ -160,7 +158,8 @@ it('replays reservations at their original time but refuses new ones at expiry',
   expect(expired.id).toBe(second.success.id);
   expect(expired.outcome).toMatchObject({
     finalizedAt: new Date(expiresAt),
-    result: { _tag: 'Failure', failure: { code: 'reservation-expired' } },
+    _tag: 'Failure',
+    failure: { code: 'reservation-expired' },
   });
   expect(expired.operations).toEqual([]);
   expect(await readRows()).toEqual(committed);
@@ -261,7 +260,8 @@ testReplayClock.each(['original', 'replay'] as const)(
           ? null
           : {
               finalizedAt: new Date(1_000),
-              result: { _tag: 'Success', success: 1_000 },
+              _tag: 'Success',
+              success: 1_000,
             },
     };
     const wallTime = mode === 'original' ? 1_000 : 90_000;
@@ -295,7 +295,8 @@ testReplayClock.each(['original', 'replay'] as const)(
     expect(evaluated.command).toMatchObject({
       ...occurrence,
       outcome: {
-        result: { _tag: 'Success', success: 1_000 },
+        _tag: 'Success',
+        success: 1_000,
         finalizedAt: new Date(1_000),
       },
     });

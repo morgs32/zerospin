@@ -200,7 +200,7 @@ it('gates a hosted Organization on its profile outcome and retains readiness thr
     // 3 — Observe the durable completion fence.
     expect(await deployment).toMatchObject({ outcome: 'activated' });
     expect(await Effect.runPromise(read)).toEqual([]);
-    expect((await Effect.runPromise(write)).result._tag).toBe('Success');
+    expect((await Effect.runPromise(write))._tag).toBe('Success');
     delete env.ZEROSPIN_HOSTED_DEPLOYMENT_KEY;
     expect((await repo.registerReleaseUse(pin)).result._tag).toBe('Success');
     expect((await repo.releaseReleaseUse(pin)).result._tag).toBe('Success');
@@ -350,16 +350,14 @@ it.each(['missing', 'failed', 'replay-failed', 'superseded'] as const)(
                 fault === 'missing'
                   ? undefined
                   : {
-                      ...evaluated.outcome,
-                      result: {
-                        _tag: 'Failure',
-                        failure: {
-                          _tag: 'ZerospinError',
-                          code: 'fixture-refused',
-                          message: 'fixture refused',
-                          status: null,
-                          extra: null,
-                        },
+                      finalizedAt: evaluated.outcome.finalizedAt,
+                      _tag: 'Failure',
+                      failure: {
+                        _tag: 'ZerospinError',
+                        code: 'fixture-refused',
+                        message: 'fixture refused',
+                        status: null,
+                        extra: null,
                       },
                     };
               return {
@@ -725,6 +723,6 @@ it('refuses a retained Organization subscription missing its Actor version befor
   });
   expect(saved.result).toMatchObject({
     _tag: 'Success',
-    success: { result: { _tag: 'Success' } },
+    success: { _tag: 'Success' },
   });
 });

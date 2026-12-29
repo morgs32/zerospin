@@ -158,7 +158,7 @@ it('recovers Acme’s directory for Users while Search stalls and loses its repl
   );
   expect(await users.assignments()).toEqual(empty);
 
-  const succeeded = { result: { _tag: 'Success' } };
+  const succeeded = { _tag: 'Success' };
   await expect
     .poll(() => users.command(1))
     .toMatchObject({

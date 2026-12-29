@@ -53,7 +53,7 @@ export const EvaluatedAggregateCommandSchema =
       (command.payload !== null && command.payloadFailure === undefined) ||
       (command.payload === null &&
         command.payloadFailure !== undefined &&
-        command.outcome.result._tag === 'Failure' &&
+        command.outcome._tag === 'Failure' &&
         command.operations.length === 0)
         ? undefined
         : 'A command with a missing payload must retain a failure with no operations',

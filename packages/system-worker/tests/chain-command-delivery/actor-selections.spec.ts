@@ -141,12 +141,12 @@ describe('Actor selections during command execution', () => {
               payload: JSON.stringify({ action: 'update' }),
             },
           });
-          expect(command?.outcome.result).toMatchObject({
+          expect(command?.outcome).toMatchObject({
             _tag: 'Failure',
             failure: { code: 'operation-row-not-found' },
           });
           expect(command?.operations).toEqual([]);
-          results.push(command?.outcome.result);
+          results.push(command?.outcome);
           expect(
             db.select().from(repositoryV1.drizzleSchema).all(),
           ).toMatchObject(hidden ? [{ name: 'first' }] : []);
@@ -173,12 +173,12 @@ describe('Actor selections during command execution', () => {
               payload: JSON.stringify({ action: 'update' }),
             },
           });
-          expect(command?.outcome.result).toMatchObject({
+          expect(command?.outcome).toMatchObject({
             _tag: 'Failure',
             failure: { code: 'operation-row-not-found' },
           });
           expect(command?.operations).toEqual([]);
-          results.push(command?.outcome.result);
+          results.push(command?.outcome);
           expect(
             db.select().from(repositoryV1.drizzleSchema).all(),
           ).toMatchObject(hidden ? [{ name: 'first' }] : []);
@@ -218,10 +218,10 @@ describe('Actor selections during command execution', () => {
             db.select().from(schema.materializationHead).get()?.aggregateIndex,
           ).toBe(index + 1);
           if (success) {
-            expect(command?.outcome.result._tag, action).toBe('Success');
+            expect(command?.outcome._tag, action).toBe('Success');
             expect(command?.operations[0]?.operationName).toBe('command');
           } else {
-            expect(command?.outcome.result, action).toMatchObject({
+            expect(command?.outcome, action).toMatchObject({
               _tag: 'Failure',
               failure: { code: 'operation-row-not-found' },
             });
@@ -262,10 +262,10 @@ describe('Actor selections during command execution', () => {
             db.select().from(schema.materializationHead).get()?.serviceIndex,
           ).toBe(index + 1);
           if (success) {
-            expect(command?.outcome.result._tag, action).toBe('Success');
+            expect(command?.outcome._tag, action).toBe('Success');
             expect(command?.operations[0]?.operationName).toBe('command');
           } else {
-            expect(command?.outcome.result, action).toMatchObject({
+            expect(command?.outcome, action).toMatchObject({
               _tag: 'Failure',
               failure: { code: 'operation-row-not-found' },
             });
@@ -320,7 +320,7 @@ describe('Actor selections during command execution', () => {
             payload: '{}',
           },
         });
-        expect(command?.outcome.result).toEqual({
+        expect(command?.outcome).toMatchObject({
           _tag: 'Success',
           success: [{ id: 'org_source', admin: 'alice' }],
         });
@@ -479,7 +479,8 @@ describe('Actor selections during command execution', () => {
         };
         const rows = [];
         const outcome = {
-          result: { _tag: 'Success' as const, success: null },
+          _tag: 'Success' as const,
+          success: null,
           finalizedAt: new Date(2000),
         };
         let hash = genesisDispositionChainHash();
@@ -633,7 +634,7 @@ describe('Actor selections during command execution', () => {
             db.select().from(schema.materializationHead).get()?.aggregateIndex,
           ).toBe(index + 1);
           if (failure) {
-            expect(command.outcome.result).toMatchObject({
+            expect(command.outcome).toMatchObject({
               _tag: 'Failure',
               failure: {
                 code: failure === 'guard' ? 'aggregate-guard-failed' : failure,
@@ -644,7 +645,7 @@ describe('Actor selections during command execution', () => {
               db.select().from(repositoryV1.drizzleSchema).all(),
             ).toMatchObject([{ name: 'first', ownerId: 'org_source' }]);
           } else {
-            expect(command.outcome.result).toEqual({
+            expect(command.outcome).toMatchObject({
               _tag: 'Success',
               success: ['id', 'name'],
             });
@@ -731,7 +732,7 @@ describe('Actor selections during command execution', () => {
             db.select().from(schema.materializationHead).get()?.serviceIndex,
           ).toBe(index + 1);
           if (failure) {
-            expect(command.outcome.result).toMatchObject({
+            expect(command.outcome).toMatchObject({
               _tag: 'Failure',
               failure: {
                 code: failure === 'guard' ? 'actor-guard-failed' : failure,
@@ -742,7 +743,7 @@ describe('Actor selections during command execution', () => {
               db.select().from(repositoryV1.drizzleSchema).all(),
             ).toMatchObject([{ name: 'first', ownerId: 'org_source' }]);
           } else {
-            expect(command.outcome.result).toEqual({
+            expect(command.outcome).toMatchObject({
               _tag: 'Success',
               success: ['id', 'name'],
             });

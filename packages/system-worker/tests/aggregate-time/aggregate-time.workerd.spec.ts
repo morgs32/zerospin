@@ -288,7 +288,7 @@ testSystem(
           (await history.getEvaluatedCommand({ aggregateIndex: 2 })).result,
       )
       .toMatchObject({
-        success: { commandName: 'observeTime', outcome: { result: success } },
+        success: { commandName: 'observeTime', outcome: success },
       });
     expect(await readReservations(child)).toEqual({ ...resources, through: 2 });
     expect(
@@ -302,7 +302,7 @@ testSystem(
     ).toMatchObject({
       success: {
         commandName: 'reserveBatch',
-        outcome: { result: unsupported },
+        outcome: unsupported,
         operations: [],
       },
     });
@@ -344,7 +344,7 @@ testSystem(
         contractVersion: 2,
       },
     });
-    expect(fresh.result).toMatchObject({ success: { result: success } });
+    expect(fresh.result).toMatchObject({ success });
 
     // The same grant is still active on V1 after V2 withdraws it.
     const later = await source.admitDirectCommand({ command });
@@ -440,7 +440,7 @@ testV2(
     ).result;
     expect(original).toMatchObject({
       _tag: 'Success',
-      success: { id: admittedId, outcome: { result: success } },
+      success: { id: admittedId, outcome: success },
     });
     using subscriber = await child.replayCommandsFanoutSubscriber(
       aggregateKey('acc_pending', 2),
@@ -453,10 +453,8 @@ testV2(
       success: {
         id: admittedId,
         outcome: {
-          result: {
-            _tag: 'Failure',
-            failure: { code: 'aggregate-guard-failed' },
-          },
+          _tag: 'Failure',
+          failure: { code: 'aggregate-guard-failed' },
         },
         operations: [],
       },
@@ -548,7 +546,7 @@ testSystem(
         id: second.id,
         aggregateVersion: 2,
         outcome: {
-          result: { _tag: 'Success' },
+          _tag: 'Success',
           finalizedAt: expect.any(Date),
         },
       },
@@ -591,7 +589,7 @@ testV3(
         const applied = await config.managedRuntime.runPromise(
           materializeCommandTx(db, { ...original, row: command }),
         );
-        expect(applied?.outcome.result._tag).toBe('Success');
+        expect(applied?.outcome._tag).toBe('Success');
         const committed = counter();
         expect(committed).toEqual([{ id: 'ctr_good', value: 2 }]);
 
@@ -607,7 +605,7 @@ testV3(
           }),
         );
         expect(refused).toMatchObject({
-          outcome: { result: refusal },
+          outcome: refusal,
           operations: [],
         });
         expect(counter()).toEqual(committed);
@@ -658,7 +656,7 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
       expect(
         (await source.getAggregateCommand({ aggregateIndex })).result,
       ).toMatchObject({
-        success: { ...command, id, outcome: { result: original } },
+        success: { ...command, id, outcome: original },
       });
 
       const repo = localRepo(aggregateId, to);
@@ -667,7 +665,7 @@ for (const { from, to, fail, original, replay, value } of extensionReplays) {
       expect(result.success).toMatchObject({
         ...command,
         id,
-        outcome: { result: replay },
+        outcome: replay,
       });
       const operations = result.success.operations.map(
         operation => operation.operationName,
@@ -713,7 +711,7 @@ testV6('decodes source JSON once during server materialization', async () => {
         mode: 'original',
       }),
     );
-    expect(retained?.outcome.result._tag).toBe('Success');
+    expect(retained?.outcome._tag).toBe('Success');
   });
   expect(codecCounts).toEqual({ encodes: 0, decodes: 1 });
 });
@@ -799,7 +797,8 @@ testV2.each(['original', 'replay'] as const)(
         mode === 'replay'
           ? {
               finalizedAt: new Date(1_000),
-              result: { _tag: 'Success', success: 1_000 },
+              _tag: 'Success',
+              success: 1_000,
             }
           : null,
     };
@@ -836,7 +835,8 @@ testV2.each(['original', 'replay'] as const)(
     expect(evaluated.command).toMatchObject({
       ...command,
       outcome: {
-        result: { _tag: 'Success', success: 1_000 },
+        _tag: 'Success',
+        success: 1_000,
         finalizedAt: new Date(1_000),
       },
       operations: [],
@@ -938,7 +938,8 @@ testV2(
     expect((await child.awaitStartup()).result._tag).toBe('Success');
     const id = 'cmd_inherit';
     const outcome = {
-      result: { _tag: 'Success' as const, success: 1 },
+      _tag: 'Success' as const,
+      success: 1,
       finalizedAt: new Date(1234),
     };
     const checkpoint = {

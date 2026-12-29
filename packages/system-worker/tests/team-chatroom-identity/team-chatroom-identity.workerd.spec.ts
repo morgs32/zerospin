@@ -226,9 +226,9 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
   const joined = await Effect.runPromise(
     team.actors.system().addTeamMember({ userId: directIdentity.userId }),
   );
-  expect(joined.result._tag).toBe('Success');
+  expect(joined._tag).toBe('Success');
   const outcome = await Effect.runPromise(send);
-  expect(outcome.result._tag).toBe('Success');
+  expect(outcome._tag).toBe('Success');
   const history = await teamHistory(aggregateId);
   const { result } = await history.getEvaluatedCommandPage({ afterIndex: 1 });
   if (result._tag === 'Failure') expect.fail(result.failure.message);
@@ -246,7 +246,7 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
   });
   const conflict = { ...directInput, body: 'Conflicting text' };
   const refused = await Effect.runPromise(moderator.sendMessage(conflict));
-  expect(refused.result).toMatchObject({
+  expect(refused).toMatchObject({
     _tag: 'Failure',
     failure: { code: 'message-id-conflict' },
   });
@@ -272,11 +272,11 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
         commands: [
           {
             aggregateIndex: 3,
-            outcome: { ...refused.result, finalizedAt: refused.finalizedAt },
+            outcome: { ...refused, phase: 'execution' },
           },
           {
             aggregateIndex: 2,
-            outcome: { ...outcome.result, finalizedAt: outcome.finalizedAt },
+            outcome: { ...outcome, phase: 'execution' },
           },
         ],
       },
@@ -330,7 +330,7 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
     expect.fail(published.result.failure.message);
   }
   const originals = published.result.success.rows;
-  expect(originals.map(row => row.outcome.result._tag)).toEqual([
+  expect(originals.map(row => row.outcome._tag)).toEqual([
     'Success',
     'Failure',
     'Success',
@@ -360,8 +360,7 @@ it('binds trusted moderator sends without a welcome and retains direct and Sessi
             },
             outcome: {
               phase: 'execution',
-              ...outcome.result,
-              finalizedAt: outcome.finalizedAt,
+              ...outcome,
             },
           }))
           .reverse(),
@@ -383,7 +382,7 @@ it('refuses an open under backpressure and creates one welcome across concurrent
       payload: { userId: 'user_bob' },
     }),
   );
-  expect(member.result._tag).toBe('Success');
+  expect(member._tag).toBe('Success');
   const moderator = new AggregateApi(moderatorTeamSession);
   const access = await moderator.authenticate({
     aggregateId,
@@ -463,7 +462,7 @@ it('refuses an open under backpressure and creates one welcome across concurrent
     actorName: 'system',
     actorVersion: 2,
     commandName: 'sendMessage',
-    outcome: { result: { _tag: 'Success' } },
+    outcome: { _tag: 'Success' },
   };
   expect(result.success.rows).toMatchObject([welcome, welcome]);
   expect(result.success.rows.flatMap(row => row.operations)).toMatchObject([
@@ -484,7 +483,7 @@ it('refuses to open when the welcome conflicts with an existing message', async 
       payload: { userId: 'user_bob' },
     }),
   );
-  expect(member.result._tag).toBe('Success');
+  expect(member._tag).toBe('Success');
   const existing = await Effect.runPromise(
     api.executeSystemAggregateCommand(teamV2, {
       aggregateId,
@@ -497,7 +496,7 @@ it('refuses to open when the welcome conflicts with an existing message', async 
       },
     }),
   );
-  expect(existing.result._tag).toBe('Success');
+  expect(existing._tag).toBe('Success');
   const moderator = new AggregateApi(moderatorTeamSession);
   const access = await moderator.authenticate({
     aggregateId,
@@ -524,7 +523,8 @@ it('refuses to open when the welcome conflicts with an existing message', async 
       actorVersion: 2,
       operations: [],
       outcome: {
-        result: { _tag: 'Failure', failure: { code: 'message-id-conflict' } },
+        _tag: 'Failure',
+        failure: { code: 'message-id-conflict' },
       },
     },
   });
@@ -546,7 +546,7 @@ it('binds Session and direct Team senders and copies only from the verified owne
         payload: { userId },
       }),
     );
-    expect(member.result._tag).toBe('Success');
+    expect(member._tag).toBe('Success');
     const asset = await Effect.runPromise(
       api.executeSystemAggregateCommand(userV1, {
         aggregateId: userId,
@@ -554,7 +554,7 @@ it('binds Session and direct Team senders and copies only from the verified owne
         payload: { assetId },
       }),
     );
-    expect(asset.result._tag).toBe('Success');
+    expect(asset._tag).toBe('Success');
     await env.PUBLIC_FILES.put(`originals/${userId}/${assetId}`, userId);
   }
 
@@ -894,7 +894,7 @@ it('binds Session and direct Team senders and copies only from the verified owne
     }),
   );
   for (const outcome of [trustedOutcome, credentialedOutcome, systemOutcome]) {
-    expect(outcome.result._tag).toBe('Success');
+    expect(outcome._tag).toBe('Success');
   }
 
   // 4 — Neither a peer's position nor a direct send resolves a Session command.
@@ -967,7 +967,7 @@ it('binds Session and direct Team senders and copies only from the verified owne
       actorName,
       origin,
       contractVersion: 2,
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
       operations: [
         { resourceId: messageId },
         { resourceId: attachmentId },
@@ -1051,7 +1051,7 @@ it('renews moderator access without provisioning again or moving the expired pus
       payload: { userId: 'user_bob' },
     }),
   );
-  expect(member.result._tag).toBe('Success');
+  expect(member._tag).toBe('Success');
   const access = await moderator.authenticate({
     aggregateId,
     credentials: { assertion: 'bob-moderator' },
@@ -1117,7 +1117,7 @@ it('renews moderator access without provisioning again or moving the expired pus
       origin: 'system',
       actorName: 'system',
       actorVersion: 2,
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
     },
   ]);
 
@@ -1291,7 +1291,7 @@ it('renews moderator access without provisioning again or moving the expired pus
       ...command,
       id,
       claims: { ...result.success.claims, claims: { role: 'moderator' } },
-      outcome: { result: { _tag: 'Success' } },
+      outcome: { _tag: 'Success' },
     },
   ]);
   // Duplicate welcomes leave one message row. Count the System commands themselves.
@@ -1321,7 +1321,7 @@ it('withholds live messages from an expired idle reader until it renews and resu
       payload: { userId: 'user_bob' },
     }),
   );
-  expect(member.result._tag).toBe('Success');
+  expect(member._tag).toBe('Success');
   const credentials = { assertion: 'bob-moderator' };
   const access = await moderator.authenticate({ aggregateId, credentials });
   const session = await access.openSession(moderatorRequest);
@@ -1373,7 +1373,7 @@ it('withholds live messages from an expired idle reader until it renews and resu
       },
     }),
   );
-  expect(sent.result._tag).toBe('Success');
+  expect(sent._tag).toBe('Success');
   await vi.waitUntil(
     () => idle.closed() || idle.frames.length > before.length,
     10000,
@@ -1436,7 +1436,7 @@ it('requires the verified moderator role even for a Team member', async () => {
       payload: { userId: 'user_bob' },
     }),
   );
-  expect(member.result._tag).toBe('Success');
+  expect(member._tag).toBe('Success');
   const access = await moderator.authenticate({
     aggregateId: 'private',
     credentials: { assertion: 'bob-reader' },
@@ -1462,7 +1462,7 @@ it('permits a System sender and keeps membership and duplicate checks', async ()
       payload: { userId: senderUserId },
     }),
   );
-  expect(membership.result._tag).toBe('Success');
+  expect(membership._tag).toBe('Success');
   const payload = {
     messageId: 'msg_welcome',
     senderUserId,
@@ -1488,7 +1488,7 @@ it('permits a System sender and keeps membership and duplicate checks', async ()
         payload: input,
       }),
     );
-    expect(outcome.result).toMatchObject(expected);
+    expect(outcome).toMatchObject(expected);
   }
 });
 
@@ -1518,7 +1518,7 @@ it('withholds the welcome and ticket when a fresh open fails or expires during a
       payload: { userId: 'user_bob' },
     }),
   );
-  expect(member.result._tag).toBe('Success');
+  expect(member._tag).toBe('Success');
   const wrongLock = {
     ...moderatorRequest,
     aggregateSessionLock: {
@@ -1938,7 +1938,8 @@ it.each([false, true])(
       success: {
         id: fourth.id,
         outcome: {
-          result: { _tag: 'Failure', failure: { code: 'message-too-long' } },
+          _tag: 'Failure',
+          failure: { code: 'message-too-long' },
         },
       },
     });

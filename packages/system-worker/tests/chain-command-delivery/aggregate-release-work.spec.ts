@@ -67,7 +67,8 @@ it.effect.each([1, 2])(
         ),
       );
       const outcome: ICommandOutcome = {
-        result: { _tag: 'Success', success: null },
+        _tag: 'Success',
+        success: null,
         finalizedAt: new Date('2026-12-04T00:00:00.000Z'),
       };
       recordOriginalCommandOutcomeTx(
