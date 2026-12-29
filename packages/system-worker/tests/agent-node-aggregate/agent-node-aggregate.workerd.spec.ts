@@ -1694,15 +1694,15 @@ it('resumes subscription at the committed import and applies an overdue cancella
   expect(await acknowledgedIndex()).toBe(1);
 
   // 2. Early delivery leaves both cursors at the import.
+  const delivery = vi.spyOn(
+    AggregateAgentRepo.prototype,
+    'receiveAgentProjection',
+  );
   const payload = JSON.stringify({ ...reservation, action: 'delete' });
   await source().executeDirectCommand({
     command: { ...change, payload },
   });
   await expect.poll(ownerTip).toBe(2);
-  const delivery = vi.spyOn(
-    AggregateAgentRepo.prototype,
-    'receiveAgentProjection',
-  );
   await ownerHistory().onAlarm();
   await expect.poll(() => delivery.mock.calls.length).toBeGreaterThan(0);
   expect(await acknowledgedIndex()).toBe(1);
@@ -1802,12 +1802,12 @@ it.each([
   async retry => {
     const catalog = systemRepo();
     expect((await catalog.initialize()).result).toEqual(initialized);
+    const log = vi.spyOn(console, 'error');
+    aggregateExpiryScheduleState.fail = true;
     await source().executeDirectCommand({
       command: { ...change, payload: createPayload },
     });
     await expect.poll(ownerTip).toBe(1);
-    const log = vi.spyOn(console, 'error');
-    aggregateExpiryScheduleState.fail = true;
     await source().onAlarm();
     await expect
       .poll(() => log.mock.calls, { timeout: 4000 })
