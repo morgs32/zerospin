@@ -139,7 +139,7 @@ test('retries the offline Team original through the Gateway after a live selecti
       { actorName: 'system', operations: [{ resourceId: 'msg_welcome' }] },
       {
         actorName: 'member',
-        outcome: { result: { _tag: 'Success' } },
+        outcome: { _tag: 'Success' },
         nodeId: peer.nodeId,
         payload: peer.commands[0].payload,
         aggregateIndex: peer.commands[0].aggregateIndex,
@@ -151,7 +151,7 @@ test('retries the offline Team original through the Gateway after a live selecti
         aggregateIndex: resolved.commands[0].aggregateIndex,
         claims: { expiresAt: Date.UTC(2100, 0, 1, 1) },
         operations: [],
-        outcome: { result: { failure: { code: 'message-id-conflict' } } },
+        outcome: { _tag: 'Failure', failure: { code: 'message-id-conflict' } },
       },
     ]);
   } finally {

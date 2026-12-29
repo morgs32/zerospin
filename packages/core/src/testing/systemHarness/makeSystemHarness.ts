@@ -399,7 +399,7 @@ export function makeSystemHarness(
                       kind: 'continuation',
                       origin: 'command',
                       branch:
-                        destination.outcome.result._tag === 'Success'
+                        destination.outcome._tag === 'Success'
                           ? 'onSuccess'
                           : 'onFailure',
                       sourceIndex: work.sourceIndex,

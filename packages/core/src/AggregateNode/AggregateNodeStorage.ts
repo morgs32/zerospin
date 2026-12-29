@@ -43,7 +43,7 @@ import type {
 } from './types.ts';
 
 const fixedAggregateNodeVersion = 22;
-export const standaloneNodeVersion = 23;
+export const standaloneNodeVersion = 24;
 
 export function standaloneNodeTables(
   readTables: readonly ISqliteTableDefinition[],

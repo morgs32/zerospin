@@ -79,7 +79,7 @@ See the central [parallel-models skill](packages/sdk/skills/zerospin-parallel-mo
 
 - Avoid the ambiguous word “target” when a specific domain term is available. Name the referenced entity and qualify its identity fields. For example, use “async contract name/version, such as `processExternalPayment@1.0.0`, within the retained owner/actor context” instead of “target name/version”; that phrase could otherwise mean an actor, service, or delivery destination.
 
-- Use canonical terms consistently in code, docs, plans and explanations: **admitted command**, **`serviceIndex`**, **`outcome`** and **`dispositionChainHash`**. `outcome` is `{ result: Success | Failure, finalizedAt }`; branch selection uses `outcome.result._tag`, and `finalizedAt` sits outside both result branches. Aggregate `IEvaluatedAggregateCommand` retains the full admitted command with canonical `id`. Explain these terms without substituting informal synonyms.
+- Use canonical terms consistently in code, docs, plans and explanations: **admitted command**, **`serviceIndex`**, **`outcome`** and **`dispositionChainHash`**. A finalized command's `outcome` carries `finalizedAt` on both branches. Branch on `outcome._tag` to read `outcome.success` or `outcome.failure`. Aggregate `IEvaluatedAggregateCommand` retains the full admitted command with canonical `id`. Explain these terms without substituting informal synonyms.
 
 - Values typed as `ICommand` or any encoded, admitted, retained, or evaluated command remain commands. Never call these values “receipts” in variables, comments, documentation, or explanations. Use `admittedCommand`, `retainedCommand`, or `evaluatedCommand` as appropriate.
 

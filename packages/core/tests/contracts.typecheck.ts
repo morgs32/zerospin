@@ -831,6 +831,17 @@ export function storedModelQueryExamples(
   reads.findMany(cart, { with: { items: { orderBy: { version: 'desc' } } } });
 }
 
+export function commandOutcomeExamples(
+  outcome: ICommandOutcome<number, 'refused'>,
+) {
+  assert<Equals<typeof outcome.finalizedAt, Date>>();
+  if (outcome._tag === 'Success') {
+    assert<Equals<typeof outcome.success, number>>();
+  } else {
+    assert<Equals<typeof outcome.failure, 'refused'>>();
+  }
+}
+
 /** The selected System grant owns command names and payload inference. */
 export function systemGrantExecutionExamples(api: ISystemApi) {
   type ICatalog = typeof catalogSessionDefinition;
@@ -899,7 +910,7 @@ export function systemGrantExecutionExamples(api: ISystemApi) {
   } as const;
   const added = api.executeSystemAggregateCommand(user, cartInput);
   assert<Equals<Effect.Success<typeof added>, ICommandOutcome>>();
-  assert<Equals<keyof ICommandOutcome, 'result' | 'finalizedAt'>>();
+  assert<Equals<keyof ICommandOutcome, '_tag' | 'finalizedAt'>>();
   // @ts-expect-error AggregateChain allocates direct System IDs.
   api.executeSystemAggregateCommand(user, { ...cartInput, id: 'cmd_caller' });
   api.executeSystemAggregateCommand(user, {
