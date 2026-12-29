@@ -31,7 +31,8 @@ rules on selected rows.
 
 Keep `authorize` read-only. It receives verified `identity` and `claims`, the
 Actor's canonical `db`, pinned `aggregateApis` and, for an Aggregate, `aggregateId`.
-Return private facts in a JSON object for the Actor guard. A fresh original
+Declare private facts with `accessSchema` on the Actor. Only validated fields
+reach guards or the recorded decision. A fresh original
 rechecks permission outside the write transaction. An interrupted attempt
 must recheck. Recovery after commit uses the saved evaluation.
 

@@ -55,7 +55,7 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     readAggregateApi,
     provideLayer = provideReleaseLayer,
   } = props;
-  const { authorize } = actor;
+  const { authorize, accessSchema } = actor;
   if (!authorize) return yield* makeZerospinError('admission-policy-invalid');
   return yield* Effect.suspend(() =>
     authorize({
@@ -72,13 +72,17 @@ export const authorizeActor = Effect.fn('authorizeActor')(function* (
     program => provideLayer(release, program),
     // Check storage compatibility before admission as well as execution.
     // Invalid policy data would otherwise stall every retry at this position.
-    Effect.flatMap(facts =>
-      Schema.decodeUnknownEffect(Schema.JsonObject)(
-        facts === undefined ? {} : facts,
+    Effect.flatMap(output =>
+      (accessSchema
+        ? Schema.decodeUnknownEffect(Schema.toType(accessSchema))(output)
+        : Schema.decodeUnknownEffect(Schema.Undefined)(output).pipe(
+            Effect.as({}),
+          )
       ).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Schema.JsonObject)),
         mapParseError({
           code: 'actor-access-invalid',
-          prefix: 'Actor access facts must be a JSON object',
+          prefix: 'Invalid Actor access facts',
         }),
       ),
     ),

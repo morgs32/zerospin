@@ -25,6 +25,7 @@ const jsonSchema = Schema.Unknown.check(
 );
 
 export const ActorSpecSchema = Schema.Struct({
+  accessJsonSchema: Schema.optionalKey(jsonSchema),
   authorize: Schema.optionalKey(
     Schema.Struct({
       aggregateApis: Schema.Record(
@@ -306,6 +307,7 @@ export function checkActorSpec(
   if (actor.name === 'system') {
     return actor.authentication ||
       actor.session ||
+      actor.accessJsonSchema ||
       actor.authorize ||
       actor.identityBindings
       ? 'System Actor cannot declare authentication, authorization or a Session'

@@ -39,11 +39,14 @@ import {
 } from './constructActor.ts';
 import type { IValidActorContracts } from './makeActor.ts';
 import type {
+  IAccessFacts,
+  IAccessSchema,
   IActorContracts,
   IActorRelease,
   IAddress,
   IAuthorization,
   IInitialization,
+  IValidAuthorizationOutput,
 } from './types.ts';
 import type { IHistoricalFields } from './Unrecorded.ts';
 
@@ -88,6 +91,23 @@ type IPreviousFacts<ACTOR extends IActor> = IHistoricalFacts<
 type IPreviousAuthorization<ACTOR extends IActor> = ReturnType<
   NonNullable<ACTOR['authorize']>
 >;
+type IAccessPolicyChanges<
+  ACTOR extends IActor,
+  CHANGES,
+  ACCESS,
+> = ACTOR extends { authentication: unknown }
+  ? IValidAuthorizationOutput<
+      CHANGES extends { authorize: infer AUTHORIZE }
+        ? AUTHORIZE
+        : ACTOR['authorize'],
+      ACCESS
+    > &
+      (ACTOR['accessSchema'] extends IAccessSchema
+        ? IAccessFacts<ACCESS> extends ACTOR['accessSchema']['Type']
+          ? unknown
+          : { guards: Record<keyof ACTOR['guards'], unknown> }
+        : unknown)
+  : unknown;
 type IUpdatedGrants<ACTOR extends IActor, CONTRACTS, DEPRECATED> = Omit<
   IPatched<ACTOR['contracts'], CONTRACTS>,
   keyof IPatched<ACTOR['deprecated']['contracts'], DEPRECATED>
@@ -128,9 +148,11 @@ export function upgradeActor<
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = ILogin<ACTOR>['identity'],
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
-  ACCESS extends void | Schema.JsonObject = Effect.Success<
-    IPreviousAuthorization<ACTOR>
-  >,
+  const ACCESS extends IAccessSchema | undefined = ACTOR extends {
+    accessSchema: infer PREVIOUS extends IAccessSchema;
+  }
+    ? PREVIOUS
+    : undefined,
   R = Effect.Services<IPreviousAuthorization<ACTOR>>,
   const DEPENDENCIES extends IAggregateApiDependencies = {},
   const CHANGES extends object = {},
@@ -164,6 +186,7 @@ export function upgradeActor<
     authentication?: ACTOR['name'] extends 'system'
       ? never
       : IAuthentication<IAddress<ACTOR['kind']>, CREDENTIALS, EXTRA, IDENTITY>;
+    accessSchema?: ACTOR['name'] extends 'system' ? never : ACCESS;
     authorize?: ACTOR['name'] extends 'system'
       ? never
       : IAuthorization<
@@ -171,7 +194,7 @@ export function upgradeActor<
           DB['models'],
           IDENTITY,
           CLAIMS['Type'],
-          ACCESS,
+          IAccessFacts<NoInfer<ACCESS>>,
           R,
           DEPENDENCIES
         >;
@@ -208,7 +231,7 @@ export function upgradeActor<
           ACTOR['kind'],
           ACTOR['name'],
           IDENTITY,
-          ACCESS
+          IAccessFacts<NoInfer<ACCESS>>
         >
       >;
   } & (ACTOR extends { authentication: unknown } | { name: 'system' }
@@ -217,6 +240,7 @@ export function upgradeActor<
           up?: never;
           down?: never;
           authentication?: never;
+          accessSchema?: never;
           authorize?: never;
           aggregateApis?: never;
           session?: never;
@@ -225,13 +249,7 @@ export function upgradeActor<
           guards?: never;
         }) &
     NoInfer<IRequiredPolicyChanges<ACTOR, IDENTITY, CLAIMS>> &
-    (Exclude<keyof ACTOR['guards'], keyof GUARDS> extends never
-      ? unknown
-      : Effect.Success<IPreviousAuthorization<ACTOR>> extends void
-        ? unknown
-        : [ACCESS] extends [Effect.Success<IPreviousAuthorization<ACTOR>>]
-          ? unknown
-          : { authorize: never }) &
+    NoInfer<IAccessPolicyChanges<ACTOR, CHANGES, ACCESS>> &
     (IPatched<ACTOR['selections'], SELECTIONS> extends IValidQuerySelections<
       DB['models'],
       IPatched<ACTOR['selections'], SELECTIONS>
@@ -298,6 +316,7 @@ const ActorChangesSchema = Schema.Struct({
   selections: Schema.optionalKey(PatchSchema),
   contracts: Schema.optionalKey(PatchSchema),
   deprecated: Schema.optionalKey(Schema.Struct({ contracts: PatchSchema })),
+  accessSchema: Schema.optionalKey(Schema.Unknown),
   authorize: Schema.optionalKey(Schema.Unknown),
   aggregateApis: Schema.optionalKey(Schema.Unknown),
   guards: Schema.optionalKey(PatchSchema),
@@ -408,6 +427,7 @@ export function applyActorChanges(from: IActor, changes: unknown): unknown {
     ...(actor.aggregateApis && !('authorize' in fields)
       ? { aggregateApis: actor.aggregateApis }
       : {}),
+    ...(actor.accessSchema ? { accessSchema: actor.accessSchema } : {}),
     ...(session !== null &&
     (actor.exposedModels || exposedModels || nextSession)
       ? { exposedModels: patchRecord(actor.exposedModels ?? {}, exposedModels) }

@@ -36,7 +36,9 @@ apply its model-data invariant throughout this task.
    models and deprecated grants. A Session can choose the active commands
    whose reads and mutations fit its exposed models, including none.
 4. Use read-only `authorize` at Session open, ongoing access, command admission
-   and fresh original execution. Yield `new ActorAccessDenied()` for a definitive
+   and fresh original execution. Declare `accessSchema: Schema.Struct({ role: Schema.String })`
+   on the Actor when returning private facts. Omit it for a policy that succeeds
+   with `void`. Yield `new ActorAccessDenied()` for a definitive
    refusal. Propagate unavailable reads so pending work stays in order. For
    provisioning use `session.initialize` on fresh open. See
    [admission and visibility](references/admission-and-visibility.md).

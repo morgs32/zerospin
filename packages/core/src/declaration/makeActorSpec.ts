@@ -16,6 +16,13 @@ export function makeActorSpec(
   return {
     name: actor.name,
     version: actor.version,
+    ...(actor.accessSchema
+      ? {
+          accessJsonSchema: Schema.toJsonSchemaDocument(
+            Schema.toType(actor.accessSchema),
+          ),
+        }
+      : {}),
     ...(actor.aggregateApis
       ? {
           authorize: {

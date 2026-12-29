@@ -33,6 +33,21 @@ import type {
 import type { IAnyModels } from '../models/types.ts';
 
 export type IAddress<K> = K extends 'aggregate' ? { aggregateId: string } : {};
+export type IAccessSchema = Schema.Struct<
+  Readonly<Record<string, Schema.Codec<Schema.Json, unknown>>>
+>;
+export type IAccessFacts<ACCESS> = ACCESS extends IAccessSchema
+  ? ACCESS['Type']
+  : void;
+// Effect's void success type also accepts value-producing Effects. Check the
+// authored success value directly so an undeclared record cannot be discarded.
+export type IValidAuthorizationOutput<AUTHORIZE, ACCESS> = AUTHORIZE extends (
+  ...args: never[]
+) => infer RESULT
+  ? [Effect.Success<RESULT>] extends [IAccessFacts<ACCESS>]
+    ? unknown
+    : { authorize: never }
+  : unknown;
 export type IActorContracts<K> = K extends 'aggregate'
   ? IAggregateContracts
   : IServiceContracts;
@@ -86,7 +101,7 @@ export type IActorRelease<
   CREDENTIALS extends Schema.Codec<unknown, unknown>,
   IDENTITY extends IIdentityShape,
   EXTRA extends IClaimsSchema,
-  ACCESS,
+  ACCESS extends IAccessSchema | undefined,
   R,
   DEPENDENCIES extends IAggregateApiDependencies,
   POLICIES extends 'authorize' | 'initialize',
@@ -119,12 +134,13 @@ export type IActorRelease<
           ? ReturnType<typeof aggregateIdentityClaims<IDENTITY, EXTRA>>
           : ReturnType<typeof actorIdentityClaims<IDENTITY, EXTRA>>;
         readonly identityBindings: IIdentityBindings;
+        readonly accessSchema: ACCESS;
         readonly authorize: IAuthorization<
           K,
           DB['models'],
           IDENTITY,
           EXTRA['Type'],
-          ACCESS,
+          IAccessFacts<ACCESS>,
           R,
           DEPENDENCIES
         >;
@@ -172,6 +188,7 @@ export type IAnyActorRelease<K extends 'aggregate' | 'service'> = {
       }
     | undefined;
   readonly aggregateApis?: IAggregateApiDependencies;
+  readonly accessSchema?: IAccessSchema | undefined;
   readonly authorize?: {
     bivarianceHack(
       props: unknown,

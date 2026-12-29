@@ -28,7 +28,9 @@ import {
 } from '../models/make/makeQueryDbVersion.ts';
 import type { IAnyServiceActorRelease } from '../serviceActor/types.ts';
 
+import { validateAccessSchema } from './ActorAccessSchema.ts';
 import { isSubscriptionActor } from './isSubscriptionActor.ts';
+import type { IAccessSchema } from './types.ts';
 
 class ActorRelease {
   constructor(
@@ -79,6 +81,14 @@ const ActorFields = {
   guards: Schema.optionalKey(OwnerGuardsSchema),
   session: Schema.optionalKey(SessionSchema),
   authentication: Schema.optionalKey(AuthenticationPolicySchema),
+  accessSchema: Schema.optionalKey(
+    Schema.declare(
+      (value: unknown): value is IAccessSchema =>
+        Schema.isSchema(value) &&
+        'fields' in value &&
+        value.ast._tag === 'Objects',
+    ),
+  ),
   authorize: Schema.optionalKey(FunctionSchema),
   aggregateApis: Schema.optionalKey(
     Schema.Record(Schema.NonEmptyString, AggregateReleaseSchema),
@@ -223,7 +233,13 @@ function captureActor(props: {
     return captured;
   }
   if (name === 'system') {
-    if (authentication || session || authorize || decoded.aggregateApis) {
+    if (
+      authentication ||
+      session ||
+      authorize ||
+      decoded.accessSchema ||
+      decoded.aggregateApis
+    ) {
       throw new Error(
         'System Actor cannot declare authentication, authorization or a Session',
       );
@@ -236,6 +252,10 @@ function captureActor(props: {
   if (session && !decoded.exposedModels) {
     throw new Error('Session requires exposedModels on the Actor');
   }
+  if (decoded.accessSchema && (!authorize || authorize === allow)) {
+    throw new Error('An accessSchema requires an authorize policy');
+  }
+  if (decoded.accessSchema) validateAccessSchema(decoded.accessSchema);
   if (decoded.aggregateApis && !authorize) {
     throw new Error(
       'Declare the authorization policy with its pinned Aggregate APIs',

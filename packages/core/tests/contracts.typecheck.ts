@@ -254,6 +254,7 @@ export function actorGrantExamples() {
       authenticate: ({ credentials }) =>
         Effect.succeed({ identity: { userId: credentials }, claims: {} }),
     },
+    accessSchema: Schema.Struct({ role: Schema.String }),
     authorize: ({ identity }) => Effect.succeed({ role: identity.userId }),
     guards: {
       post: props =>
@@ -262,10 +263,38 @@ export function actorGrantExamples() {
           assert<Equals<typeof props.aggregateId, string>>();
           const role = yield* props.access.role;
           assert<Equals<typeof role, string>>();
+          // @ts-expect-error Guards only see declared access fields.
+          void props.access.unrelated;
           // @ts-expect-error The Actor guard receives no delivery metadata.
           void props.command;
         }),
     },
+  });
+  assert<
+    Equals<
+      Effect.Success<ReturnType<typeof member.authorize>>,
+      { readonly role: string }
+    >
+  >();
+  const { authentication } = member;
+  makeActor({
+    definition: defineAggregateActor({ name: 'reader' }),
+    version: 1,
+    db: member.db,
+    selections: {},
+    authentication,
+    accessSchema: Schema.Struct({ role: Schema.String }),
+    // @ts-expect-error The schema requires a string role.
+    authorize: () => Effect.succeed({ role: false }),
+  });
+  makeActor({
+    definition: defineAggregateActor({ name: 'reader' }),
+    version: 1,
+    db: member.db,
+    selections: {},
+    authentication,
+    // @ts-expect-error A void-only policy cannot return private facts.
+    authorize: () => Effect.succeed({ role: 'reader' }),
   });
   upgradeActor({
     from: member,
@@ -294,13 +323,21 @@ export function actorGrantExamples() {
   });
   upgradeActor({
     from: member,
-    // @ts-expect-error The inherited guard still reads access.role.
+    // @ts-expect-error The inherited schema requires role even with a replacement guard.
     authorize: () => Effect.succeed({ unrelated: true }),
+    guards: { post: () => Effect.void },
   });
   upgradeActor({
     from: member,
+    accessSchema: Schema.Struct({ unrelated: Schema.Boolean }),
     authorize: () => Effect.succeed({ unrelated: true }),
     guards: { post: () => Effect.void },
+  });
+  // @ts-expect-error The inherited guard still reads access.role.
+  upgradeActor({
+    from: member,
+    accessSchema: Schema.Struct({ unrelated: Schema.Boolean }),
+    authorize: () => Effect.succeed({ unrelated: true }),
   });
   upgradeActor({
     from: member,
@@ -394,6 +431,31 @@ export function serviceActorAuthorizationExamples() {
   });
   assert<Equals<typeof actor.claimsSchema.Type.identity.userId, string>>();
   assert<Equals<typeof actor.claimsSchema.Type.claims.department, string>>();
+  const withAccess = upgradeActor({
+    from: actor,
+    accessSchema: Schema.Struct({ canRead: Schema.Boolean }),
+    authorize: ({ claims }) =>
+      Effect.succeed({ canRead: claims.department === 'books' }),
+    guards: {
+      read: ({ access }) => {
+        assert<Equals<typeof access.canRead, Effect.Effect<boolean>>>();
+        return Effect.void;
+      },
+    },
+  });
+  assert<
+    Equals<typeof withAccess.accessSchema.Type, { readonly canRead: boolean }>
+  >();
+  upgradeActor({
+    from: withAccess,
+    // @ts-expect-error The Service policy must return a boolean.
+    authorize: () => Effect.succeed({ canRead: 'yes' }),
+  });
+  upgradeActor({
+    from: actor,
+    // @ts-expect-error Private facts need a declared schema.
+    authorize: () => Effect.succeed({ canRead: true }),
+  });
   const serviceWithoutUser = () => Effect.succeed({ department: 'books' });
   // @ts-expect-error Every connected Service Actor authenticates a user.
   serviceWithoutUser satisfies typeof actor.authentication.authenticate;

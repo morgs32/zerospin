@@ -266,7 +266,18 @@ describe('Aggregate original execution', () => {
           'role',
           { userId: binding.userId },
         );
+        vi.spyOn(member, 'authorize').mockReturnValueOnce(
+          Effect.succeed({ role: '' }),
+        );
+        expect(
+          yield* Effect.exit(finalizeCommand({ ...props, command })),
+        ).toMatchObject({
+          cause: {
+            reasons: [{ error: { code: 'session-access-unavailable' } }],
+          },
+        });
         expect(program).not.toHaveBeenCalled();
+        expect(guardCalls).toEqual([]);
         expect(readAggregateMaterializationHead(db).aggregateIndex).toBe(0);
         expect(pending()).toEqual(command);
         const history = readReplayPage(chain, { afterIndex: 0 }, key);
@@ -367,7 +378,7 @@ describe('Aggregate original execution', () => {
         recordOriginalCommandOutcomeTx(chain, [2], [denied], key);
 
         expect(readNamedAggregateApi).toHaveBeenCalledTimes(4);
-        expect(replayThrough.mock.calls).toEqual([[0], [0], [1], [1]]);
+        expect(replayThrough.mock.calls).toEqual([[0], [0], [0], [1], [1]]);
 
         // 4. A guard refusal still saves the facts used to evaluate the command.
         role = 'reader';

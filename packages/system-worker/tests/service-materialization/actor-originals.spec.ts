@@ -176,6 +176,17 @@ describe('Service original execution', () => {
             reasons: [{ error: { code: 'session-access-unavailable' } }],
           },
         });
+        vi.spyOn(reader, 'authorize').mockReturnValueOnce(
+          Effect.succeed({ role: 'writer', permissions: [''] }),
+        );
+        expect(
+          yield* Effect.exit(executeCommand({ ...props, command })),
+        ).toMatchObject({
+          cause: {
+            reasons: [{ error: { code: 'session-access-unavailable' } }],
+          },
+        });
+        expect(guardCalls).toEqual([]);
         expect(
           yield* Effect.exit(executeCommand({ ...props, command: next })),
         ).toMatchObject({

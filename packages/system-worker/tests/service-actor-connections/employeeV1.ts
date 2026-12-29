@@ -40,6 +40,7 @@ export const employeeV1 = makeActor({
         },
       }),
   },
+  accessSchema: Schema.Struct({ permission: Schema.String }),
   authorize: ({ db, identity, claims }) =>
     Effect.gen(function* () {
       if (

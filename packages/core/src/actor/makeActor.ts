@@ -22,11 +22,14 @@ import {
   constructServiceActor,
 } from './constructActor.ts';
 import type {
+  IAccessFacts,
+  IAccessSchema,
   IActorContracts,
   IActorRelease,
   IAddress,
   IAuthorization,
   IInitialization,
+  IValidAuthorizationOutput,
 } from './types.ts';
 
 type IDefinition = AggregateActorDefinition | ServiceActorDefinition;
@@ -34,6 +37,7 @@ type IUnauthenticated = {
   authentication?: never;
   session?: never;
   authorize?: never;
+  accessSchema?: never;
   aggregateApis?: never;
 };
 
@@ -67,7 +71,7 @@ export function makeActor<
   const CREDENTIALS extends Schema.Codec<unknown, unknown> = never,
   const IDENTITY extends IIdentityShape = IIdentityShape,
   const EXTRA extends IClaimsSchema = Schema.Struct<{}>,
-  ACCESS extends void | Schema.JsonObject = void,
+  const ACCESS extends IAccessSchema | undefined = undefined,
   R = never,
   const GUARDS extends Readonly<Record<string, unknown>> = {},
   const DEPENDENCIES extends IAggregateApiDependencies = {},
@@ -94,7 +98,7 @@ export function makeActor<
         K,
         DEFINITION['name'],
         IDENTITY,
-        ACCESS
+        IAccessFacts<NoInfer<ACCESS>>
       > &
       Record<Exclude<keyof GUARDS, keyof CONTRACTS | keyof DEPRECATED>, never>;
   } & (DEFINITION['name'] extends 'system'
@@ -113,27 +117,30 @@ export function makeActor<
               EXTRA,
               IDENTITY
             >;
+            accessSchema?: ACCESS;
             authorize?: AUTHORIZE &
               IAuthorization<
                 K,
                 DB['models'],
                 IDENTITY,
                 EXTRA['Type'],
-                ACCESS,
+                IAccessFacts<NoInfer<ACCESS>>,
                 R,
                 DEPENDENCIES
               >;
             aggregateApis?: DEPENDENCIES;
-          } & (
-            | { session?: never; exposedModels?: never }
-            | {
-                exposedModels: IAnyModels;
-                session: {
-                  initialize?: INITIALIZE &
-                    IInitialization<K, DB['models'], IDENTITY, EXTRA['Type']>;
-                };
-              }
-          ))),
+          } & NoInfer<IValidAuthorizationOutput<AUTHORIZE, ACCESS>> &
+            (ACCESS extends IAccessSchema ? { authorize: unknown } : unknown) &
+            (
+              | { session?: never; exposedModels?: never }
+              | {
+                  exposedModels: IAnyModels;
+                  session: {
+                    initialize?: INITIALIZE &
+                      IInitialization<K, DB['models'], IDENTITY, EXTRA['Type']>;
+                  };
+                }
+            ))),
 ): NoInfer<
   IActorRelease<
     K,
