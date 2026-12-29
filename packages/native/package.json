@@ -16,10 +16,10 @@
     }
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "bun --no-install scripts/build.mjs",
     "ts": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint src --deny-warnings --format stylish",
-    "lib": "tsc -p tsconfig.lib.json && node scripts/build.mjs --package"
+    "lib": "tsc -p tsconfig.lib.json && bun --no-install scripts/build.mjs --package"
   },
   "nx": {
     "targets": {
@@ -33,9 +33,9 @@
         "inputs": [
           "default",
           "^default",
-          "{workspaceRoot}/examples/tic-tac-toe/src/**/*",
-          "{workspaceRoot}/packages/sdk/src/**/*",
-          "{workspaceRoot}/packages/server-only/src/**/*"
+          "{workspaceRoot}/pnpm-workspace.yaml",
+          { "projects": "tic-tac-toe", "input": "default" },
+          { "projects": "tic-tac-toe", "input": "default", "dependencies": true }
         ]
       },
       "ts": {
@@ -59,6 +59,7 @@
         "inputs": [
           "default",
           "^default",
+          "{workspaceRoot}/pnpm-workspace.yaml",
           "{workspaceRoot}/packages/swift/Package.swift",
           "{workspaceRoot}/packages/swift/Sources/Zerospin/**/*.swift"
         ],
@@ -71,7 +72,8 @@
     }
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "resolve.exports": "^2.0.3"
   },
   "dependencies": {
     "@zerospin/browser": "workspace:*",
