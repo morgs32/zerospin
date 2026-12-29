@@ -2884,7 +2884,7 @@ describeOutbox?.('Aggregate external operation outbox', () => {
           [
             {
               outcome: {
-                ...outcome,
+                finalizedAt: outcome.finalizedAt,
                 _tag: 'Failure',
                 failure: denied,
               },

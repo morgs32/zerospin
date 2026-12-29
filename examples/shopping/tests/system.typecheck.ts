@@ -2,7 +2,7 @@
 import { expectTypeOf } from '@effect/vitest';
 import { makeAggregateSessionDefinition } from '@zerospin/browser';
 import { useSession } from '@zerospin/react';
-import type { IInferCommandPayload } from '@zerospin/sdk';
+import type { ICommandOutcome, IInferCommandPayload } from '@zerospin/sdk';
 import type { ISystemApi } from '@zerospin/sdk/server';
 import { makeSystemHarness } from '@zerospin/sdk/testing';
 import * as Effect from 'effect/Effect';
@@ -16,6 +16,17 @@ import { shopperSessionDefinition } from '../src/zerospin/shopperSessionDefiniti
 import { system } from '../src/zerospin/system.ts';
 
 import { promotion, promotionDb } from './shopping.ts';
+
+export function commandOutcomeExamples(
+  outcome: ICommandOutcome<number, 'refused'>,
+) {
+  expectTypeOf(outcome.finalizedAt).toEqualTypeOf<Date>();
+  if (outcome._tag === 'Success') {
+    expectTypeOf(outcome.success).toEqualTypeOf<number>();
+  } else {
+    expectTypeOf(outcome.failure).toEqualTypeOf<'refused'>();
+  }
+}
 
 export function agentReleaseInferenceExamples(api: ISystemApi) {
   expectTypeOf(system.services.promotion.agents.reservations).toEqualTypeOf<

@@ -1522,6 +1522,10 @@ describeSystem?.('Native typed SystemApi', () => {
     expect(await aggregateProgress(chain)).toEqual(before);
   });
 
+  const outcomeKeys = {
+    Success: ['_tag', 'finalizedAt', 'success'],
+    Failure: ['_tag', 'failure', 'finalizedAt'],
+  };
   const aggregateId = 'acc_outcomes';
   const uuidV7 =
     '[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -1571,11 +1575,7 @@ describeSystem?.('Native typed SystemApi', () => {
         ...result,
         finalizedAt: expect.any(Date),
       });
-      expect(Object.keys(outcome).sort()).toEqual(
-        result._tag === 'Success'
-          ? ['_tag', 'finalizedAt', 'success']
-          : ['_tag', 'failure', 'finalizedAt'],
-      );
+      expect(Object.keys(outcome).sort()).toEqual(outcomeKeys[result._tag]);
       await expect
         .poll(() => Date.now())
         .toBeGreaterThan(outcome.finalizedAt.getTime());
@@ -1637,11 +1637,7 @@ describeSystem?.('Native typed SystemApi', () => {
         ...result,
         finalizedAt: expect.any(Date),
       });
-      expect(Object.keys(outcome).sort()).toEqual(
-        result._tag === 'Success'
-          ? ['_tag', 'finalizedAt', 'success']
-          : ['_tag', 'failure', 'finalizedAt'],
-      );
+      expect(Object.keys(outcome).sort()).toEqual(outcomeKeys[result._tag]);
       await expect
         .poll(() => Date.now())
         .toBeGreaterThan(outcome.finalizedAt.getTime());

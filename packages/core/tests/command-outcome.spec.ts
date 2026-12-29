@@ -4,7 +4,7 @@ import { encodeDispositionTuple } from '@zerospin/core/contracts/dispositionChai
 import * as Schema from 'effect/Schema';
 
 const finalizedAt = '2026-10-27T00:00:00.000Z';
-const live = Schema.is(Schema.toType(CommandOutcomeSchema));
+const isDecodedOutcome = Schema.is(Schema.toType(CommandOutcomeSchema));
 
 it.each([
   {
@@ -31,8 +31,8 @@ it.each([
   ({ wire, tuple }) => {
     const outcome = Schema.decodeUnknownSync(CommandOutcomeSchema)(wire);
     expect(outcome).toEqual({ ...wire, finalizedAt: new Date(finalizedAt) });
-    expect(live(outcome)).toBe(true);
-    expect(live(wire)).toBe(false);
+    expect(isDecodedOutcome(outcome)).toBe(true);
+    expect(isDecodedOutcome(wire)).toBe(false);
     expect(Schema.encodeSync(CommandOutcomeSchema)(outcome)).toEqual(wire);
     expect(
       encodeDispositionTuple({

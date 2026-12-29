@@ -831,17 +831,6 @@ export function storedModelQueryExamples(
   reads.findMany(cart, { with: { items: { orderBy: { version: 'desc' } } } });
 }
 
-export function commandOutcomeExamples(
-  outcome: ICommandOutcome<number, 'refused'>,
-) {
-  assert<Equals<typeof outcome.finalizedAt, Date>>();
-  if (outcome._tag === 'Success') {
-    assert<Equals<typeof outcome.success, number>>();
-  } else {
-    assert<Equals<typeof outcome.failure, 'refused'>>();
-  }
-}
-
 /** The selected System grant owns command names and payload inference. */
 export function systemGrantExecutionExamples(api: ISystemApi) {
   type ICatalog = typeof catalogSessionDefinition;

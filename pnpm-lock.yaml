@@ -247,6 +247,9 @@ importers:
       '@zerospin/browser':
         specifier: workspace:*
         version: link:../../packages/browser
+      '@zerospin/native':
+        specifier: workspace:*
+        version: link:../../packages/native
       '@zerospin/react':
         specifier: workspace:*
         version: link:../../packages/react

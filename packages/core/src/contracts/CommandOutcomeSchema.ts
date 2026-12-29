@@ -3,9 +3,9 @@ import * as Schema from 'effect/Schema';
 
 /** Replay and delivery preserve the original result and its finalization time. */
 export type ICommandOutcome<
-  S = typeof Schema.Json.Type,
-  F = typeof PublicFailureSchema.Type,
-> = IResult<S, F> & { readonly finalizedAt: Date };
+  SUCCESS = typeof Schema.Json.Type,
+  FAILURE = typeof PublicFailureSchema.Type,
+> = IResult<SUCCESS, FAILURE> & { readonly finalizedAt: Date };
 
 export const CommandOutcomeSchema = Schema.Union([
   Schema.Struct({
