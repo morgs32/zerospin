@@ -141,7 +141,7 @@ describe('Recorded Service delivery', () => {
           return Effect.fail(unavailable);
         });
         const raced = yield* prepareRecordedServiceDelivery(request);
-        expect(raced.registered).toBeUndefined();
+        expect(raced.evidence).toBeUndefined();
         expect(validate).toHaveBeenCalledTimes(2);
         validate.mockClear();
         const retry = yield* prepareRecordedServiceDelivery(request);

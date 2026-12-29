@@ -1,6 +1,5 @@
 import { RecordedServiceInputSchema } from '@zerospin/core/contracts/CommandSchema';
 import type { IDb } from '@zerospin/core/drizzle/types';
-import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError, mapParseError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -8,6 +7,7 @@ import * as Schema from 'effect/Schema';
 import {
   deliveryPositionSchema,
   readRecordedPosition,
+  type IRecordedAdmissionEvidence,
 } from '../commandOperations/recordedCommandProducer.js';
 
 import type { serviceChainDbConfig } from './serviceChainDbConfig.js';
@@ -29,7 +29,7 @@ export const prepareRecordedServiceDelivery = Effect.fn(
     command: typeof RecordedServiceInputSchema.Type,
     source: string,
     position: typeof deliveryPositionSchema.Type,
-  ) => Effect.Effect<ISystemSpec, E, R>;
+  ) => Effect.Effect<IRecordedAdmissionEvidence, E, R>;
 }) {
   const { chain, producer, input, validateFresh } = props;
   const {
@@ -64,12 +64,12 @@ export const prepareRecordedServiceDelivery = Effect.fn(
   yield* Effect.promise(chain.activate);
   const hasPriorPosition = () =>
     readRecordedPosition(chain.db, address, position) !== undefined;
-  const registered = hasPriorPosition()
+  const evidence = hasPriorPosition()
     ? undefined
     : yield* validateFresh(command, address, position).pipe(
         Effect.catch(error =>
           hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),
         ),
       );
-  return { delivery: { source: address, position, command }, registered };
+  return { delivery: { source: address, position, command }, evidence };
 });

@@ -36,6 +36,7 @@ import {
   resolveAdmissionGrant,
 } from './admissionGrant.js';
 import { getEmittingSystemSpec } from './getEmittingSystemSpec.js';
+import { recordedAuthority, type IRecordedInput } from './recordedAuthority.js';
 import { validateSubmittedPayload } from './validateSubmittedPayload.js';
 import './ownerReleaseWorkerBindings.js';
 
@@ -191,40 +192,6 @@ export const validateNativeServiceAdmission = Effect.fn(
   }
 });
 
-type IRecordedInput =
-  | Omit<
-      typeof RecordedAggregateAdmissionSchema.Type,
-      'kind' | 'actorName' | 'actorVersion'
-    >
-  | Omit<
-      typeof RecordedServiceAdmissionSchema.Type,
-      'kind' | 'actorName' | 'actorVersion'
-    >;
-
-/** Only the addressed release selects the System Actor version for a recorded operation. */
-export const recordedAuthority = Effect.fn('recordedAuthority')(
-  function* (props: { command: IRecordedInput; registered: ISystemSpec }) {
-    const { command, registered } = props;
-    const release =
-      'aggregateName' in command
-        ? registered.aggregates[command.aggregateName]?.releases[
-            command.aggregateVersion
-          ]
-        : registered.services[command.serviceName]?.releases[
-            command.serviceVersion
-          ];
-    const actorVersion = release?.actors.system;
-    if (actorVersion === undefined) {
-      return yield* makeZerospinError('command-admission-grant-invalid');
-    }
-    return {
-      kind: 'actor' as const,
-      actorName: 'system' as const,
-      actorVersion,
-    };
-  },
-);
-
 /** Ask the addressed release before starting a root Chain transaction. */
 export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
   function* (
@@ -331,7 +298,10 @@ export const validateReleaseAdmission = Effect.fn('validateReleaseAdmission')(
           ),
       }),
     );
-    yield* readRpcEnvelope(result);
+    const validated = yield* readRpcEnvelope(result);
+    if (validated !== undefined) {
+      return yield* makeZerospinError('command-admission-release-unavailable');
+    }
     return registered;
   },
 );

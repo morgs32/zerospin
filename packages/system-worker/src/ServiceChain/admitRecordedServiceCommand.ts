@@ -1,18 +1,17 @@
 import type { RecordedServiceInputSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import {
+  checkRecordedGrant,
   readRecordedPosition,
   writeRecordedPosition,
+  type IRecordedAdmissionEvidence,
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { checkAdmissionGrant } from '../ownerOperations/admissionGrant.js';
-import { recordedAuthority } from '../ownerOperations/validateReleaseAdmission.js';
 
 import { appendServiceCommand } from './appendServiceCommand.js';
 import { readServiceCommand } from './readServiceCommand.js';
@@ -33,7 +32,7 @@ const admitRecordedCommandTx = makeTx('ServiceChain.admitRecordedCommandTx')(
   function* (
     tx: ITx<typeof serviceChainDbConfig>,
     props: Omit<IRecordedDelivery, 'commitWithRecovery'>,
-    registered: ISystemSpec | undefined,
+    evidence: IRecordedAdmissionEvidence | undefined,
   ) {
     const { key, source, position, command } = props;
     const prior = readRecordedPosition(tx, source, position);
@@ -41,21 +40,15 @@ const admitRecordedCommandTx = makeTx('ServiceChain.admitRecordedCommandTx')(
     if (command.serviceName !== key.serviceName) {
       return yield* makeZerospinError('service-command-scope-mismatch');
     }
-    if (!registered) {
+    if (!evidence) {
       return yield* makeZerospinError('command-admission-contract-unavailable');
     }
-    const recorded = {
-      ...command,
-      source,
-      ...position,
-      origin: 'recorded' as const,
-    };
-    const input = {
-      ...recorded,
-      ...(yield* recordedAuthority({ command: recorded, registered })),
-    };
-    yield* checkAdmissionGrant({ command: input, systemSpec: registered });
-    const admitted = yield* appendServiceCommand(tx, input);
+    const grant = yield* checkRecordedGrant({
+      evidence,
+      binding: { destination: key, source, position, command },
+    });
+    if ('_tag' in grant) return grant;
+    const admitted = yield* appendServiceCommand(tx, grant.input);
     const destinationIndex = admitted.serviceIndex;
     writeRecordedPosition(tx, source, position, destinationIndex);
     return { destinationIndex, id: admitted.id };
@@ -68,14 +61,16 @@ export const admitRecordedServiceCommand = Effect.fn(
 )(function* (
   db: IDb<typeof serviceChainDbConfig>,
   props: IRecordedDelivery,
-  registered: ISystemSpec | undefined,
+  evidence: IRecordedAdmissionEvidence | undefined,
 ) {
   const { command, position, key, source, commitWithRecovery } = props;
-  const { destinationIndex, id } = yield* admitRecordedCommandTx(
+  const decision = yield* admitRecordedCommandTx(
     db,
     { command, position, key, source },
-    registered,
+    evidence,
   ).pipe(commitWithRecovery);
+  if ('_tag' in decision) return decision;
+  const { destinationIndex, id } = decision;
   const acknowledgement = {
     acknowledgedSourceIndex: position.sourceIndex,
     acknowledgedOperationIndex: position.operationIndex,
@@ -91,6 +86,7 @@ export const admitRecordedServiceCommand = Effect.fn(
     return yield* makeZerospinError('service-admitted-history-missing');
   }
   if (
+    retained.serviceIndex !== destinationIndex ||
     retained.kind !== 'actor' ||
     retained.origin !== 'recorded' ||
     retained.source !== source ||

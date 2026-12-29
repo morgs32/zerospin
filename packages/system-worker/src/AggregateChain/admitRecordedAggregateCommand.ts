@@ -1,21 +1,21 @@
 import type { RecordedAggregateInputSchema } from '@zerospin/core/contracts/CommandSchema';
 import { makeTx } from '@zerospin/core/drizzle/make/makeTx';
 import type { IDb, ITx } from '@zerospin/core/drizzle/types';
-import type { ISystemSpec } from '@zerospin/core/system/types';
 import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import {
+  checkRecordedGrant,
   readRecordedPosition,
   writeRecordedPosition,
+  type IRecordedAdmissionEvidence,
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
 import type { IRecoveryRegistry } from '../makeRecoveryRegistry/makeRecoveryRegistry.js';
-import { recordedAuthority } from '../ownerOperations/validateReleaseAdmission.js';
 
 import type { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { appendAggregateCommand } from './appendAggregateCommand.js';
-import { prepareAggregateAdmission } from './prepareAggregateAdmission.js';
+import { enrollPinnedAggregatePredecessors } from './enrollAggregateRelease.js';
 import { readAggregateCommand } from './readAggregateCommand.js';
 
 type IAggregateKey = {
@@ -37,7 +37,7 @@ const admitRecordedCommandTx = makeTx('AggregateChain.admitRecordedCommandTx')(
   function* (
     tx: ITx<typeof aggregateChainDbConfig>,
     props: Omit<IRecordedDelivery, 'commitWithRecovery'>,
-    registered: ISystemSpec | undefined,
+    evidence: IRecordedAdmissionEvidence | undefined,
   ) {
     const { key, source, position, command } = props;
     const prior = readRecordedPosition(tx, source, position);
@@ -48,21 +48,21 @@ const admitRecordedCommandTx = makeTx('AggregateChain.admitRecordedCommandTx')(
     ) {
       return yield* makeZerospinError('aggregate-command-owner-mismatch');
     }
-    if (!registered) {
+    if (!evidence) {
       return yield* makeZerospinError('command-admission-contract-unavailable');
     }
-    const recorded = {
-      ...command,
-      source,
-      ...position,
-      origin: 'recorded' as const,
-    };
-    const input = {
-      ...recorded,
-      ...(yield* recordedAuthority({ command: recorded, registered })),
-    };
-    yield* prepareAggregateAdmission(tx, input, registered);
-    const admitted = yield* appendAggregateCommand(tx, input);
+    const grant = yield* checkRecordedGrant({
+      evidence,
+      binding: { destination: key, source, position, command },
+    });
+    if ('_tag' in grant) return grant;
+    enrollPinnedAggregatePredecessors(
+      tx,
+      grant.registered,
+      command.aggregateName,
+      command.aggregateVersion,
+    );
+    const admitted = yield* appendAggregateCommand(tx, grant.input);
     const destinationIndex = admitted.aggregateIndex;
     writeRecordedPosition(tx, source, position, destinationIndex);
     return { destinationIndex, id: admitted.id };
@@ -75,14 +75,16 @@ export const admitRecordedAggregateCommand = Effect.fn(
 )(function* (
   db: IDb<typeof aggregateChainDbConfig>,
   props: IRecordedDelivery,
-  registered: ISystemSpec | undefined,
+  evidence: IRecordedAdmissionEvidence | undefined,
 ) {
   const { command, position, key, source, commitWithRecovery } = props;
-  const { destinationIndex, id } = yield* admitRecordedCommandTx(
+  const decision = yield* admitRecordedCommandTx(
     db,
     { command, position, key, source },
-    registered,
+    evidence,
   ).pipe(commitWithRecovery);
+  if ('_tag' in decision) return decision;
+  const { destinationIndex, id } = decision;
   const acknowledgement = {
     acknowledgedSourceIndex: position.sourceIndex,
     acknowledgedOperationIndex: position.operationIndex,
@@ -96,6 +98,7 @@ export const admitRecordedAggregateCommand = Effect.fn(
   });
   if (!retained) return yield* makeZerospinError('aggregate-history-missing');
   if (
+    retained.aggregateIndex !== destinationIndex ||
     retained.kind !== 'actor' ||
     retained.origin !== 'recorded' ||
     retained.source !== source ||
