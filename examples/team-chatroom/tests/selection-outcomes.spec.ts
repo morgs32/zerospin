@@ -9,8 +9,9 @@ import { env } from 'cloudflare:workers';
 import { Effect, Exit } from 'effect';
 import { vi } from 'vitest';
 
-/* oxlint-disable eslint/no-restricted-imports -- Check SystemRepo readiness at its Chain and VersionRepo RPC boundaries. */
 import { encodeSelectionPayload } from '../../../packages/system-worker/src/commandOperations/selectionDelivery.ts';
+/* oxlint-disable eslint/no-restricted-imports -- Check SystemRepo readiness at its Chain and VersionRepo RPC boundaries. */
+import type { IEvaluatedServiceCommand } from '../../../packages/system-worker/src/ServiceVersionChain/evaluatedServiceCommand.ts';
 import {
   verifyAggregateSelection,
   verifyServiceSelection,
@@ -52,9 +53,21 @@ const failure = {
   },
   finalizedAt: new Date(0),
 } satisfies ICommandOutcome;
-const initial = { sourceIndex: 0, destinationIndex: 2, id: 'cmd_initial' };
-const delta = { sourceIndex: 40, destinationIndex: 5, id: 'cmd_delta' };
-const later = { sourceIndex: 42, destinationIndex: 8, id: 'cmd_later' };
+const initial = {
+  sourceIndex: 0,
+  destinationIndex: 2,
+  id: 'cmd_initial',
+} as const;
+const delta = {
+  sourceIndex: 40,
+  destinationIndex: 5,
+  id: 'cmd_delta',
+} as const;
+const later = {
+  sourceIndex: 42,
+  destinationIndex: 8,
+  id: 'cmd_later',
+} as const;
 
 function reply(value: unknown, error?: string) {
   return {
@@ -71,7 +84,7 @@ const serviceEvidence = Effect.gen(function* () {
     team,
   ).find(row => row.serviceName === 'users');
   if (!binding) throw new Error('Missing Team invitation subscription');
-  const evaluations = [
+  const evaluations: IEvaluatedServiceCommand[] = [
     {
       ...initial,
       outcome: success,
@@ -222,7 +235,7 @@ describe('SystemRepo selection outcomes', () => {
   it.effect('refuses a failed Users delta even after a later success', () =>
     Effect.gen(function* () {
       const { binding, evaluations } = yield* serviceEvidence;
-      evaluations[1]!.outcome = failure;
+      evaluations[1] = { ...evaluations[1]!, outcome: failure };
       const result = yield* Effect.exit(
         verifyAggregateSelection({ binding, through: 42 }),
       );
