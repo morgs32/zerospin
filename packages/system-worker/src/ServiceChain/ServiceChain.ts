@@ -36,6 +36,7 @@ import { admitRecordedCommandFromServiceChain } from '../commandOperations/admit
 import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDeliveryQueue.js';
 import {
   aggregateCommandProducer,
+  readRecordedAdmissionEvidence,
   serviceCommandProducer,
   type IRecordedPosition,
 } from '../commandOperations/recordedCommandProducer.js';
@@ -878,11 +879,17 @@ export class ServiceChain
     source: string,
     position: IRecordedPosition,
   ) =>
-    this.#validateFreshCommand({
-      ...command,
-      origin: 'recorded',
-      source,
-      ...position,
+    readRecordedAdmissionEvidence({
+      validate: this.#validateFreshCommand({
+        ...command,
+        origin: 'recorded',
+        source,
+        ...position,
+      }),
+      readSpec: getEmittingSystemSpec({
+        serviceName: command.serviceName,
+        serviceVersion: command.serviceVersion,
+      }),
     });
 
   // Starting a cold ServiceChain registers it and enrolls its releases.

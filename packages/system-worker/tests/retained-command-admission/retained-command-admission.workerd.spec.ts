@@ -120,6 +120,7 @@ it('executes fresh direct and recorded commands on the omitted Aggregate release
   };
   const { result: admission } = await chain.admitFromServiceChain(delivery);
   if (admission._tag === 'Failure') expect.fail(admission.failure.message);
+  if ('_tag' in admission.success) expect.fail(admission.success.diagnostic);
   const { id, destinationIndex } = admission.success;
   expect(destinationIndex).toBe(2);
   expect((await chain.executeCommandsThrough(2)).result._tag).toBe('Success');

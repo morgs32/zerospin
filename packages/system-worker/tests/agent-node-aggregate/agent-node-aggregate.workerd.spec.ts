@@ -228,6 +228,7 @@ it('orders recorded, Node, Agent, direct and external admissions across both Agg
   };
   const first = (await chain.admitFromAggregateChain(recorded)).result;
   if (first._tag === 'Failure') throw new Error(first.failure.message);
+  if ('_tag' in first.success) expect.fail(first.success.diagnostic);
   expect(first.success.destinationIndex).toBe(1);
   expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
   await expect.poll(ownerTip).toBe(1);

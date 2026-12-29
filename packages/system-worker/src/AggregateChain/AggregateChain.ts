@@ -50,6 +50,7 @@ import { makeCommandDeliveryQueue } from '../commandOperations/makeCommandDelive
 import {
   aggregateCommandProducer,
   deliveryPositionSchema,
+  readRecordedAdmissionEvidence,
   readRecordedPosition,
   serviceCommandProducer,
 } from '../commandOperations/recordedCommandProducer.js';
@@ -1019,11 +1020,17 @@ export class AggregateChain
       if (!this.#isThisAggregate(command)) {
         return yield* makeZerospinError('aggregate-command-owner-mismatch');
       }
-      return yield* this.#validateFreshCommand({
-        ...command,
-        origin: 'recorded',
-        source,
-        ...position,
+      return yield* readRecordedAdmissionEvidence({
+        validate: this.#validateFreshCommand({
+          ...command,
+          origin: 'recorded',
+          source,
+          ...position,
+        }),
+        readSpec: getEmittingSystemSpec({
+          aggregateName: command.aggregateName,
+          aggregateVersion: command.aggregateVersion,
+        }),
       }).pipe(
         Effect.catch(error =>
           hasPriorPosition() ? Effect.succeed(undefined) : Effect.fail(error),

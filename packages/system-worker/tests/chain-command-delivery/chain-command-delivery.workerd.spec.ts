@@ -3,7 +3,7 @@ import { CommandOutcomeSchema } from '@zerospin/core/contracts/CommandOutcomeSch
 import { RecordedCommandSchema } from '@zerospin/core/contracts/RecordedCommandSchema';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
 import { SystemSpecSchema } from '@zerospin/core/system/SystemSpecSchema';
-import type { ILogRecord } from '@zerospin/logger';
+import { emptyTelemetryBatch, type ILogRecord } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import {
   evictDurableObject,
@@ -24,7 +24,10 @@ import { admitFromAggregateNodeTx } from '../../src/AggregateChain/admitFromAggr
 import { admitRecordedAggregateCommand } from '../../src/AggregateChain/admitRecordedAggregateCommand.ts';
 import { AggregateChain } from '../../src/AggregateChain/AggregateChain.ts';
 import { compactAggregateHistory } from '../../src/AggregateChain/compactAggregateHistory.ts';
-import { serviceCommandProducer } from '../../src/commandOperations/recordedCommandProducer.ts';
+import {
+  aggregateCommandProducer,
+  serviceCommandProducer,
+} from '../../src/commandOperations/recordedCommandProducer.ts';
 import {
   getAggregateVersionArchive,
   getAggregateVersionChain,
@@ -1058,18 +1061,21 @@ it('resolves concurrent retries across compaction and leaves an execution defect
   });
 }, 20_000);
 
-it('logs and consumes a final Aggregate admission refusal without admitting a continuation', async () => {
+it('keeps an Aggregate operation pending when the destination receives a different address', async () => {
   const source = await openAccount('acc_admission_handler');
   const refusals = captureAdmissionRefusals();
   const admit = ServiceChain.prototype.admitFromAggregateChain;
+  let replied = false;
   vi.spyOn(
     ServiceChain.prototype,
     'admitFromAggregateChain',
   ).mockImplementation(async function (this: ServiceChain, props) {
-    return admit.call(this, {
+    const reply = await admit.call(this, {
       ...props,
       command: { ...props.command, serviceName: 'wrong-service' },
     });
+    replied = true;
+    return reply;
   });
   const submission = await source.admitDirectCommand({
     command: {
@@ -1086,27 +1092,12 @@ it('logs and consumes a final Aggregate admission refusal without admitting a co
   });
   expect(submission.result._tag).toBe('Success');
   expect((await source.executeCommandsThrough(1)).result._tag).toBe('Success');
-  await expect
-    .poll(() => refusals)
-    .toMatchObject([
-      {
-        level: 'error',
-        payload: {
-          source: {
-            systemId: getInstanceSystemId(),
-            aggregateName: 'account',
-            aggregateId: 'acc_admission_handler',
-          },
-          sourceIndex: 1,
-          operationIndex: 0,
-          destination: { serviceName: 'reservations', serviceVersion: 2 },
-          destinationCommandName: 'createReservation',
-          destinationContractVersion: 1,
-          refusalCode: 'service-command-scope-mismatch',
-        },
-      },
-    ]);
-  expect(await runInDurableObject(source, readOperations)).toEqual([]);
+  await expect.poll(() => replied).toBe(true);
+  await runDurableObjectAlarm(source);
+  expect(refusals).toEqual([]);
+  expect(await runInDurableObject(source, readOperations)).toMatchObject([
+    { aggregateIndex: 1, operationIndex: 0, destinationOutcome: null },
+  ]);
   expect(await runInDurableObject(source, aggregateIndex)).toBe(1);
   expect(
     await runInDurableObject(serviceChain('reservations'), serviceIndex),
@@ -1127,10 +1118,20 @@ it('logs and consumes a final Service admission refusal without running the cont
         return admit.call(this, props);
       }
       attempts += 1;
-      return admit.call(this, {
-        ...props,
-        command: { ...props.command, serviceName: 'wrong-service' },
-      });
+      return {
+        result: {
+          _tag: 'Success',
+          success: {
+            _tag: 'AdmissionRefused',
+            destination: this.key,
+            source: serviceCommandProducer.address(props.source),
+            position: props.position,
+            command: props.command,
+            diagnostic: 'command-admission-grant-invalid',
+          },
+        },
+        telemetry: emptyTelemetryBatch(),
+      };
     },
   );
   const submission = await source.admitDirectCommand({
@@ -1165,7 +1166,7 @@ it('logs and consumes a final Service admission refusal without running the cont
           destination: { serviceName: 'reservations', serviceVersion: 2 },
           destinationCommandName: 'confirmReservation',
           destinationContractVersion: 1,
-          refusalCode: 'service-command-scope-mismatch',
+          refusalCode: 'command-admission-grant-invalid',
         },
       },
     ]);
@@ -1185,25 +1186,43 @@ it('logs and consumes a final Service admission refusal without running the cont
 it('logs independent admission refusals from an Aggregate source', async () => {
   const source = await openAccount('acc_source');
   const refusals = captureAdmissionRefusals();
-  const admitService = ServiceChain.prototype.admitFromAggregateChain;
   vi.spyOn(
     ServiceChain.prototype,
     'admitFromAggregateChain',
   ).mockImplementation(async function (this: ServiceChain, props) {
-    return admitService.call(this, {
-      ...props,
-      command: { ...props.command, serviceName: 'wrong-service' },
-    });
+    return {
+      result: {
+        _tag: 'Success',
+        success: {
+          _tag: 'AdmissionRefused',
+          destination: this.key,
+          source: aggregateCommandProducer.address(props.source),
+          position: props.position,
+          command: props.command,
+          diagnostic: 'command-admission-grant-invalid',
+        },
+      },
+      telemetry: emptyTelemetryBatch(),
+    };
   });
-  const admitAggregate = AggregateChain.prototype.admitFromAggregateChain;
   vi.spyOn(
     AggregateChain.prototype,
     'admitFromAggregateChain',
   ).mockImplementation(async function (this: AggregateChain, props) {
-    return admitAggregate.call(this, {
-      ...props,
-      command: { ...props.command, aggregateId: 'wrong-owner' },
-    });
+    return {
+      result: {
+        _tag: 'Success',
+        success: {
+          _tag: 'AdmissionRefused',
+          destination: this.key,
+          source: aggregateCommandProducer.address(props.source),
+          position: props.position,
+          command: props.command,
+          diagnostic: 'command-admission-grant-invalid',
+        },
+      },
+      telemetry: emptyTelemetryBatch(),
+    };
   });
   const submission = await source.admitDirectCommand({
     command: {
@@ -1234,7 +1253,7 @@ it('logs independent admission refusals from an Aggregate source', async () => {
             sourceIndex: 1,
             operationIndex: 0,
             destination: { serviceName: 'reservations', serviceVersion: 2 },
-            refusalCode: 'service-command-scope-mismatch',
+            refusalCode: 'command-admission-grant-invalid',
           }),
         }),
         expect.objectContaining({
@@ -1247,7 +1266,7 @@ it('logs independent admission refusals from an Aggregate source', async () => {
               aggregateId: 'acc_destination',
               aggregateVersion: 2,
             },
-            refusalCode: 'aggregate-command-owner-mismatch',
+            refusalCode: 'command-admission-grant-invalid',
           }),
         }),
       ]),
@@ -2015,6 +2034,45 @@ it('keeps independent producer checkpoints after compaction', async () => {
       await storage.deleteAlarm();
     },
   );
+});
+
+it('proves an ungranted Aggregate operation only for the addressed producer', async () => {
+  const chain = await openAccount(receive.aggregateId);
+  const systemId = getInstanceSystemId();
+  const source = { systemId, serviceName: 'dispatcher' };
+  const delivery = {
+    source,
+    position: { sourceIndex: 7, operationIndex: 3 },
+    command: { ...receive, commandName: 'failActorCommand' },
+  };
+  const before = await runInDurableObject(chain, readAdmission);
+  expect(
+    (
+      await chain.admitFromServiceChain({
+        ...delivery,
+        source: { ...source, systemId: 'other' },
+      })
+    ).result,
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { code: 'aggregate-producer-binding-invalid' },
+  });
+  expect((await chain.admitFromServiceChain(delivery)).result).toEqual({
+    _tag: 'Success',
+    success: {
+      _tag: 'AdmissionRefused',
+      destination: {
+        systemId,
+        aggregateName: 'account',
+        aggregateId: receive.aggregateId,
+      },
+      source: serviceCommandProducer.address(source),
+      position: delivery.position,
+      command: delivery.command,
+      diagnostic: 'command-admission-grant-invalid',
+    },
+  });
+  expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
 });
 
 it('keeps the last recorded assignment reusable at Aggregate capacity', async () => {

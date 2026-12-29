@@ -2,6 +2,9 @@ import { decodeAndAdaptPayload } from '@zerospin/core/contracts/decodeAndAdaptPa
 import { prepareCommandOperation } from '@zerospin/core/contracts/prepareCommandOperation';
 import { makeSystem } from '@zerospin/core/system/make/makeSystem/makeSystem';
 import { makeSystemSpec } from '@zerospin/core/system/make/makeSystemSpec';
+import { getOwnerReleaseBindingName } from '@zerospin/core/system/ownerReleaseDeployment';
+import { encodeError, makeZerospinError } from '@zerospin/error';
+import { emptyTelemetryBatch } from '@zerospin/logger';
 import { getInstanceSystemId } from '@zerospin/system-worker/workerConfiguration/getInstanceSystemId';
 import { evictDurableObject, reset, runInDurableObject } from 'cloudflare:test';
 import { env, withEnv } from 'cloudflare:workers';
@@ -629,10 +632,27 @@ describe('ServiceChain admission', () => {
       };
       const before = readAdmission(instance);
       const refused = await config.managedRuntime.runPromise(
-        Effect.flip(admitRecordedServiceCommand(db, delivery, missingGrant)),
+        admitRecordedServiceCommand(db, delivery, missingGrant),
       );
-      expect(refused).toMatchObject({
-        code: 'command-admission-grant-invalid',
+      expect(refused).toEqual({
+        _tag: 'AdmissionRefused',
+        destination: key,
+        source: quoteSource,
+        position: quotePosition,
+        command: delivery.command,
+        diagnostic: 'command-admission-grant-invalid',
+      });
+      expect(readAdmission(instance)).toEqual(before);
+
+      const incomplete = structuredClone(shoppingSpec);
+      const actors = incomplete.services.promotion!.actorVersions.system!;
+      expect(Reflect.deleteProperty(actors, '1')).toBe(true);
+      await expect(
+        config.managedRuntime.runPromise(
+          admitRecordedServiceCommand(db, delivery, incomplete),
+        ),
+      ).rejects.toMatchObject({
+        code: 'command-admission-contract-unavailable',
       });
       expect(readAdmission(instance)).toEqual(before);
     });
@@ -690,6 +710,7 @@ describe('ServiceChain admission', () => {
       ),
     );
 
+    if ('_tag' in first) expect.fail(first.diagnostic);
     // 3. Lose the acknowledgement and recover from the durable position.
     await evictDurableObject(chain);
     await chain.awaitStartup();
@@ -777,11 +798,6 @@ describe('ServiceChain admission', () => {
       { source: {}, command: { serviceName: 'other' } },
       'service-command-scope-mismatch',
     ],
-    [
-      'ungranted System contract',
-      { source: {}, command: observation },
-      'command-admission-grant-invalid',
-    ],
   ] as const)(
     'keeps the recorded checkpoint unchanged on %s',
     async (_, change, code) => {
@@ -802,6 +818,124 @@ describe('ServiceChain admission', () => {
       expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
     },
   );
+
+  it('returns the exact ungranted Service operation without producer progress', async () => {
+    const chain = reservations();
+    const before = await runInDurableObject(chain, readAdmission);
+    const systemId = getInstanceSystemId();
+    const delivery = {
+      source: { systemId, serviceName: 'origin' },
+      position: { sourceIndex: 1, operationIndex: 0 },
+      command: { ...work, ...observation },
+    };
+    expect((await chain.admitFromServiceChain(delivery)).result).toEqual({
+      _tag: 'Success',
+      success: {
+        _tag: 'AdmissionRefused',
+        destination: { systemId, serviceName: 'reservations' },
+        source: serviceCommandProducer.address(delivery.source),
+        position: delivery.position,
+        command: delivery.command,
+        diagnostic: 'command-admission-grant-invalid',
+      },
+    });
+    expect(await runInDurableObject(chain, readAdmission)).toEqual(before);
+  });
+
+  it('leaves a remote grant error retryable when the pinned Service release grants the command', async () => {
+    const chain = reservations();
+    await chain.awaitStartup();
+    const delivery = {
+      source: { systemId: getInstanceSystemId(), serviceName: 'origin' },
+      position: { sourceIndex: 1, operationIndex: 0 },
+      command: work,
+    };
+    const failure = await Effect.runPromise(
+      encodeError(makeZerospinError('command-admission-grant-invalid')),
+    );
+    const binding = getOwnerReleaseBindingName(work);
+    await runInDurableObject(chain, async instance => {
+      const before = readAdmission(instance);
+      const reply = await withEnv(
+        {
+          ...env,
+          [binding]: {
+            validateServiceAdmission: () =>
+              Promise.resolve({
+                result: { _tag: 'Failure', failure },
+                telemetry: emptyTelemetryBatch(),
+              }),
+          },
+        },
+        () => instance.admitFromServiceChain(delivery),
+      );
+      expect(reply).toMatchObject({ result: { _tag: 'Failure', failure } });
+      expect(readAdmission(instance)).toEqual(before);
+    });
+    expect((await chain.admitFromServiceChain(delivery)).result).toMatchObject({
+      _tag: 'Success',
+      success: { destinationIndex: 1 },
+    });
+  });
+
+  it('recovers a concurrent assignment before deciding a changed grant', async () => {
+    const chain = reservations();
+    await chain.awaitStartup();
+    const denied = structuredClone(spec);
+    const grants =
+      denied.services.reservations!.actorVersions.system![1]!.contracts;
+    expect(Reflect.deleteProperty(grants, work.commandName)).toBe(true);
+    await runInDurableObject(chain, async instance => {
+      const { db, key, repoAlarms } = instance;
+      const delivery = {
+        key,
+        source: serviceCommandProducer.address({
+          systemId: key.systemId,
+          serviceName: 'dispatcher',
+        }),
+        position: { sourceIndex: 5, operationIndex: 2 },
+        command: work,
+        commitWithRecovery: repoAlarms.commitWithRecovery,
+      };
+      const readyToRefuse = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const paused = config.managedRuntime.runPromise(
+        admitRecordedServiceCommand(
+          db,
+          {
+            ...delivery,
+            commitWithRecovery: transaction =>
+              Effect.promise(() => {
+                readyToRefuse.resolve();
+                return resume.promise;
+              }).pipe(
+                Effect.andThen(repoAlarms.commitWithRecovery(transaction)),
+              ),
+          },
+          denied,
+        ),
+      );
+      await readyToRefuse.promise;
+      const assigned = await config.managedRuntime.runPromise(
+        admitRecordedServiceCommand(db, delivery, spec),
+      );
+      resume.resolve();
+      expect(assigned).toMatchObject({
+        destinationIndex: 1,
+        id: expect.any(String),
+      });
+      expect(await paused).toEqual(assigned);
+      expect(
+        await config.managedRuntime.runPromise(
+          admitRecordedServiceCommand(db, delivery, denied),
+        ),
+      ).toEqual(assigned);
+      expect(readAdmission(instance).commands).toHaveLength(1);
+      expect(readAdmission(instance).checkpoints).toEqual([
+        { source: delivery.source, ...delivery.position, destinationIndex: 1 },
+      ]);
+    });
+  });
 
   it('recovers only the latest sparse assignment at capacity without a fresh grant', async () => {
     await runInDurableObject(reservations(), async chain => {

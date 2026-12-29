@@ -253,6 +253,9 @@ testAggregateChain(
     if (admitted.result._tag === 'Failure') {
       expect.fail(admitted.result.failure.message);
     }
+    if ('_tag' in admitted.result.success) {
+      expect.fail(admitted.result.success.diagnostic);
+    }
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
     );
@@ -794,6 +797,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
   };
   const first = (await source.admitFromServiceChain(delivery)).result;
   if (first._tag === 'Failure') expect.fail(first.failure.message);
+  if ('_tag' in first.success) expect.fail(first.success.diagnostic);
   const id = first.success.id;
   expect(first).toEqual({
     _tag: 'Success',
@@ -949,6 +953,7 @@ it('compacts Aggregate commands only after acknowledged VersionChain publication
     })
   ).result;
   if (sibling._tag === 'Failure') expect.fail(sibling.failure.message);
+  if ('_tag' in sibling.success) expect.fail(sibling.success.diagnostic);
   const second = sibling.success.id;
   expect(second > id).toBe(true);
   expect((await source.executeCommandsThrough(2)).result._tag).toBe('Success');

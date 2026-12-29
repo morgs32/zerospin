@@ -4,14 +4,15 @@ import {
 } from '@zerospin/core/contracts/CommandOutcomeSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
 import {
+  encodeError,
   makeZerospinError,
   mapParseError,
-  ZerospinErrorJsonSchema,
   type IAnyError,
   type IZerospinErrorJson,
 } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import { isEqual } from 'es-toolkit';
 
 import { AggregateChain } from '../AggregateChain/AggregateChain.js';
 import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
@@ -19,13 +20,14 @@ import { ServiceChain } from '../ServiceChain/ServiceChain.js';
 import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
 
 import type { ICommandDelivery } from './makeCommandDeliveryQueue.js';
+import {
+  aggregateCommandProducer,
+  RecordedAdmissionSchema,
+  serviceCommandProducer,
+  type IProducerAcknowledgement,
+  type IRecordedAdmissionBinding,
+} from './recordedCommandProducer.js';
 
-type IProducerAcknowledgement = {
-  id: `cmd_${string}`;
-  acknowledgedSourceIndex: number;
-  acknowledgedOperationIndex: number;
-  destinationIndex: number;
-};
 export type IRecordedCommandOutcome =
   | { outcome: ICommandOutcome }
   | { admissionFailure: IZerospinErrorJson };
@@ -38,44 +40,32 @@ type IServiceChainDelivery = {
   delivery: ICommandDelivery;
 };
 
-/** Only explicit validation or identity refusals are terminal; transport and capacity remain recoverable. */
-const captureAdmission = Effect.fn('captureRecordedAdmission')(function* (
-  admission: Effect.Effect<
-    IProducerAcknowledgement,
-    IAnyError | IZerospinErrorJson
-  >,
-) {
-  return yield* admission.pipe(
-    Effect.map(progress => ({ progress })),
-    Effect.catch(error => {
-      if (
-        Schema.is(ZerospinErrorJsonSchema)(error) &&
-        [
-          'recorded-command-position-stale',
-          'command-admission-grant-invalid',
-          'command-admission-contract-unavailable',
-          'aggregate-chain-command-invalid',
-          'aggregate-command-owner-mismatch',
-          'aggregate-recorded-command-conflict',
-          'aggregate-producer-binding-invalid',
-          'aggregate-command-scope-mismatch',
-          'service-version-unsupported',
-          'service-command-invalid',
-          'service-produced-command-invalid',
-          'service-command-scope-mismatch',
-          'service-recorded-command-conflict',
-          'service-command-producer-invalid',
-          'service-command-producer-mismatch',
-          'public-async-command-forbidden',
-          'admission-contract-not-found',
-          'decode-command-payload-failed',
-        ].includes(error.code)
-      ) {
-        return Effect.succeed({ admissionFailure: error });
-      }
-      return Effect.fail(error);
+/** Only the destination's decision for this exact operation can settle a refusal. */
+const verifyRecordedAdmission = Effect.fn('verifyRecordedAdmission')(function* (
+  reply: unknown,
+  expected: IRecordedAdmissionBinding,
+): Effect.fn.Return<
+  | { progress: IProducerAcknowledgement }
+  | { admissionFailure: IZerospinErrorJson },
+  IAnyError
+> {
+  const decision = yield* Schema.decodeUnknownEffect(RecordedAdmissionSchema)(
+    reply,
+    { onExcessProperty: 'error' },
+  ).pipe(
+    mapParseError({
+      code: 'command-delivery-admission-invalid',
+      prefix: 'Invalid recorded command admission',
     }),
   );
+  if (!('_tag' in decision)) return { progress: decision };
+  const { _tag, diagnostic, ...binding } = decision;
+  if (!isEqual(binding, expected)) {
+    return yield* makeZerospinError('command-delivery-admission-invalid');
+  }
+  return {
+    admissionFailure: yield* encodeError(makeZerospinError(diagnostic)),
+  };
 });
 
 /*
@@ -166,22 +156,25 @@ export const admitRecordedCommandFromAggregateChain: (
     };
     const recorded = delivery.command;
     if (recorded.type === 'aggregate') {
-      const repo = yield* AggregateChain.getRepo({
-        key: {
-          systemId: source.systemId,
-          aggregateName: recorded.command.aggregateName,
-          aggregateId: recorded.command.aggregateId,
-        },
+      const destination = {
+        systemId: source.systemId,
+        aggregateName: recorded.command.aggregateName,
+        aggregateId: recorded.command.aggregateId,
+      };
+      const repo = yield* AggregateChain.getRepo({ key: destination });
+      const reply = yield* Effect.promise(() =>
+        repo.admitFromAggregateChain({
+          source,
+          position,
+          command: recorded.command,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      const admission = yield* verifyRecordedAdmission(reply, {
+        destination,
+        source: aggregateCommandProducer.address(source),
+        position,
+        command: recorded.command,
       });
-      const admission = yield* captureAdmission(
-        Effect.promise(() =>
-          repo.admitFromAggregateChain({
-            source,
-            position,
-            command: recorded.command,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope)),
-      );
       if ('admissionFailure' in admission) return admission;
       return yield* observeDestinationOutcome({
         systemId: source.systemId,
@@ -189,21 +182,24 @@ export const admitRecordedCommandFromAggregateChain: (
         progress: admission.progress,
       });
     }
-    const repo = yield* ServiceChain.getRepo({
-      key: {
-        systemId: source.systemId,
-        serviceName: recorded.command.serviceName,
-      },
+    const destination = {
+      systemId: source.systemId,
+      serviceName: recorded.command.serviceName,
+    };
+    const repo = yield* ServiceChain.getRepo({ key: destination });
+    const reply = yield* Effect.promise(() =>
+      repo.admitFromAggregateChain({
+        source,
+        position,
+        command: recorded.command,
+      }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    const admission = yield* verifyRecordedAdmission(reply, {
+      destination,
+      source: aggregateCommandProducer.address(source),
+      position,
+      command: recorded.command,
     });
-    const admission = yield* captureAdmission(
-      Effect.promise(() =>
-        repo.admitFromAggregateChain({
-          source,
-          position,
-          command: recorded.command,
-        }),
-      ).pipe(Effect.flatMap(readRpcEnvelope)),
-    );
     if ('admissionFailure' in admission) return admission;
     return yield* observeDestinationOutcome({
       systemId: source.systemId,
@@ -225,22 +221,25 @@ export const admitRecordedCommandFromServiceChain: (
     };
     const recorded = delivery.command;
     if (recorded.type === 'aggregate') {
-      const repo = yield* AggregateChain.getRepo({
-        key: {
-          systemId: source.systemId,
-          aggregateName: recorded.command.aggregateName,
-          aggregateId: recorded.command.aggregateId,
-        },
+      const destination = {
+        systemId: source.systemId,
+        aggregateName: recorded.command.aggregateName,
+        aggregateId: recorded.command.aggregateId,
+      };
+      const repo = yield* AggregateChain.getRepo({ key: destination });
+      const reply = yield* Effect.promise(() =>
+        repo.admitFromServiceChain({
+          source,
+          position,
+          command: recorded.command,
+        }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      const admission = yield* verifyRecordedAdmission(reply, {
+        destination,
+        source: serviceCommandProducer.address(source),
+        position,
+        command: recorded.command,
       });
-      const admission = yield* captureAdmission(
-        Effect.promise(() =>
-          repo.admitFromServiceChain({
-            source,
-            position,
-            command: recorded.command,
-          }),
-        ).pipe(Effect.flatMap(readRpcEnvelope)),
-      );
       if ('admissionFailure' in admission) return admission;
       return yield* observeDestinationOutcome({
         systemId: source.systemId,
@@ -248,21 +247,24 @@ export const admitRecordedCommandFromServiceChain: (
         progress: admission.progress,
       });
     }
-    const repo = yield* ServiceChain.getRepo({
-      key: {
-        systemId: source.systemId,
-        serviceName: recorded.command.serviceName,
-      },
+    const destination = {
+      systemId: source.systemId,
+      serviceName: recorded.command.serviceName,
+    };
+    const repo = yield* ServiceChain.getRepo({ key: destination });
+    const reply = yield* Effect.promise(() =>
+      repo.admitFromServiceChain({
+        source,
+        position,
+        command: recorded.command,
+      }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    const admission = yield* verifyRecordedAdmission(reply, {
+      destination,
+      source: serviceCommandProducer.address(source),
+      position,
+      command: recorded.command,
     });
-    const admission = yield* captureAdmission(
-      Effect.promise(() =>
-        repo.admitFromServiceChain({
-          source,
-          position,
-          command: recorded.command,
-        }),
-      ).pipe(Effect.flatMap(readRpcEnvelope)),
-    );
     if ('admissionFailure' in admission) return admission;
     return yield* observeDestinationOutcome({
       systemId: source.systemId,

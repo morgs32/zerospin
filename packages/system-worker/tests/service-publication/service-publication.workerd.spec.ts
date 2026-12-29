@@ -156,6 +156,7 @@ testV1(
     };
     const admission = (await source.admitFromServiceChain(delivery)).result;
     if (admission._tag === 'Failure') expect.fail(admission.failure.message);
+    if ('_tag' in admission.success) expect.fail(admission.success.diagnostic);
     const id = admission.success.id;
     expect((await source.executeCommandsThrough(1)).result._tag).toBe(
       'Success',
