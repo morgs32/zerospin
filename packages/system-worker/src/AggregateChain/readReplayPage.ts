@@ -7,6 +7,10 @@ import * as Effect from 'effect/Effect';
 import { aggregateChainDbConfig } from './aggregateChainDbConfig.js';
 import { getPublishedAggregateHistory } from './getPublishedAggregateHistory.js';
 import { readAdmittedAggregateCommand } from './readAdmittedAggregateCommand.js';
+import {
+  decodePublishedInput,
+  readOriginalInput,
+} from './readOriginalEvaluation.js';
 import type { IAdmittedAggregateCommand } from './types.js';
 
 /** Read one bounded portion of the finalized logical history without progressing original execution. */
@@ -30,37 +34,44 @@ export const readReplayPage = Effect.fn('AggregateChain.readReplayPage')(
     if (page.afterIndex >= maximum) return { rows: [], lastIndex };
     if (page.afterIndex < progress.compactedThroughIndex) {
       const throughIndex = Math.min(maximum, progress.compactedThroughIndex);
-      const history = yield* getPublishedAggregateHistory({
-        db,
-        key,
-        throughIndex,
-      });
+      const { history, publisherVersion } = yield* getPublishedAggregateHistory(
+        {
+          db,
+          key,
+          throughIndex,
+        },
+      );
       const retained = yield* Effect.promise(() =>
         history.getEvaluatedCommandPage({
           afterIndex: page.afterIndex,
           maxIndex: throughIndex,
         }),
       ).pipe(Effect.flatMap(readRpcEnvelope));
-      if (
-        retained.rows.length === 0 ||
-        retained.rows[0]?.aggregateIndex !== page.afterIndex + 1
-      ) {
+      if (retained.rows.length === 0) {
         return yield* makeZerospinError('aggregate-history-missing');
       }
-      return {
-        lastIndex,
-        rows: retained.rows.map<{
-          row: IAdmittedAggregateCommand;
-          index: number;
-        }>(evaluated => {
-          const {
-            operations: _operations,
-            dispositionChainHash: _dispositionChainHash,
-            ...admitted
-          } = evaluated;
-          return { row: admitted, index: admitted.aggregateIndex };
-        }),
-      };
+      const rows: { row: IAdmittedAggregateCommand; index: number }[] = [];
+      let bytes = 0;
+      for (const evaluated of retained.rows) {
+        const index = page.afterIndex + rows.length + 1;
+        if (index > throughIndex || rows.length >= 64) {
+          return yield* makeZerospinError('aggregate-history-missing');
+        }
+        const evidence = yield* decodePublishedInput(
+          key,
+          index,
+          publisherVersion,
+          evaluated,
+        );
+        const row = yield* readOriginalInput(key, evidence);
+        const rowBytes = new TextEncoder().encode(
+          JSON.stringify(row),
+        ).byteLength;
+        if (rows.length > 0 && bytes + rowBytes > 1_048_576) break;
+        rows.push({ row, index });
+        bytes += rowBytes;
+      }
+      return { rows, lastIndex };
     }
     const rows: { row: IAdmittedAggregateCommand; index: number }[] = [];
     let afterIndex = page.afterIndex;

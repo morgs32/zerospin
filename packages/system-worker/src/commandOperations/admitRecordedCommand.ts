@@ -14,9 +14,9 @@ import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import { AggregateChain } from '../AggregateChain/AggregateChain.js';
-import { getAggregateVersionRepo } from '../AggregateVersionRepo/getAggregateVersionRepo.js';
+import type { IEvaluatedAggregateCommand } from '../AggregateVersionChain/evaluatedAggregateCommand.js';
 import { ServiceChain } from '../ServiceChain/ServiceChain.js';
-import { getServiceVersionRepo } from '../ServiceVersionRepo/getServiceVersionRepo.js';
+import type { IEvaluatedServiceCommand } from '../ServiceVersionChain/evaluatedServiceCommand.js';
 
 import type { ICommandDelivery } from './makeCommandDeliveryQueue.js';
 
@@ -83,16 +83,15 @@ const captureAdmission = Effect.fn('captureRecordedAdmission')(function* (
  * the exact recorded operation before makeCommandDeliveryQueue can save it.
  *
  * 1. Check the echoed source position.
- * 2. Await execution on the addressed release.
+ * 2. Ask the destination Chain for the original evaluation.
  * 3. Match the command identity and return its outcome.
  */
-const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
+const acknowledgedPosition = Effect.fn('acknowledgedRecordedPosition')(
   function* (props: {
-    systemId: string;
     delivery: ICommandDelivery;
     progress: IProducerAcknowledgement;
   }) {
-    const { systemId, delivery, progress } = props;
+    const { delivery, progress } = props;
 
     // 1 — Several operations from one command may address the same Chain.
     // The source index alone cannot distinguish them.
@@ -105,40 +104,42 @@ const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
     ) {
       return yield* makeZerospinError('command-delivery-position-invalid');
     }
-    const recorded = delivery.command;
+    return destinationIndex;
+  },
+);
 
-    // 2 — Another release can replay the same position with a different result.
-    // Read the original from the release frozen by the source operation.
-    const evaluated =
-      recorded.type === 'aggregate'
-        ? yield* Effect.gen(function* () {
-            const repo = yield* getAggregateVersionRepo({
-              key: {
-                systemId,
-                aggregateName: recorded.command.aggregateName,
-                aggregateId: recorded.command.aggregateId,
-                aggregateVersion: recorded.command.aggregateVersion,
-              },
-            });
-            return yield* Effect.promise(() =>
-              repo.awaitEvaluatedCommand({ aggregateIndex: destinationIndex }),
-            ).pipe(Effect.flatMap(readRpcEnvelope));
-          })
-        : yield* Effect.gen(function* () {
-            const repo = yield* getServiceVersionRepo({
-              key: {
-                systemId,
-                serviceName: recorded.command.serviceName,
-                serviceVersion: recorded.command.serviceVersion,
-              },
-            });
-            return yield* Effect.promise(() =>
-              repo.awaitEvaluatedCommand({ serviceIndex: destinationIndex }),
-            ).pipe(Effect.flatMap(readRpcEnvelope));
-          });
-
+const observeDestinationOutcome = Effect.fn('observeRecordedCommandOutcome')(
+  function* (props: {
+    delivery: ICommandDelivery;
+    progress: IProducerAcknowledgement;
+    evaluated: IEvaluatedAggregateCommand | IEvaluatedServiceCommand;
+  }) {
+    const { delivery, progress, evaluated } = props;
+    const { destinationIndex } = progress;
     // 3 — An inconsistent response cannot release the destination queue.
-    if (evaluated.id !== progress.id) {
+    const recorded = delivery.command;
+    const matches =
+      recorded.type === 'aggregate'
+        ? 'aggregateIndex' in evaluated &&
+          evaluated.aggregateIndex === destinationIndex &&
+          evaluated.aggregateName === recorded.command.aggregateName &&
+          evaluated.aggregateId === recorded.command.aggregateId &&
+          evaluated.aggregateVersion === recorded.command.aggregateVersion
+        : 'serviceIndex' in evaluated &&
+          evaluated.serviceIndex === destinationIndex &&
+          evaluated.serviceName === recorded.command.serviceName &&
+          evaluated.serviceVersion === recorded.command.serviceVersion;
+    if (
+      evaluated.id !== progress.id ||
+      !matches ||
+      evaluated.commandName !== recorded.command.commandName ||
+      evaluated.contractVersion !== recorded.command.contractVersion ||
+      evaluated.payload !== recorded.command.payload ||
+      evaluated.kind !== 'actor' ||
+      evaluated.origin !== 'recorded' ||
+      evaluated.sourceIndex !== delivery.sourceIndex ||
+      evaluated.operationIndex !== delivery.operationIndex
+    ) {
       return yield* makeZerospinError('command-delivery-result-conflict');
     }
     const outcome = yield* Schema.decodeUnknownEffect(
@@ -183,10 +184,17 @@ export const admitRecordedCommandFromAggregateChain: (
         ).pipe(Effect.flatMap(readRpcEnvelope)),
       );
       if ('admissionFailure' in admission) return admission;
-      return yield* observeDestinationOutcome({
-        systemId: source.systemId,
+      const aggregateIndex = yield* acknowledgedPosition({
         delivery,
         progress: admission.progress,
+      });
+      const evaluated = yield* Effect.promise(() =>
+        repo.executeCommand({ aggregateIndex }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      return yield* observeDestinationOutcome({
+        delivery,
+        progress: admission.progress,
+        evaluated,
       });
     }
     const repo = yield* ServiceChain.getRepo({
@@ -205,10 +213,17 @@ export const admitRecordedCommandFromAggregateChain: (
       ).pipe(Effect.flatMap(readRpcEnvelope)),
     );
     if ('admissionFailure' in admission) return admission;
-    return yield* observeDestinationOutcome({
-      systemId: source.systemId,
+    const serviceIndex = yield* acknowledgedPosition({
       delivery,
       progress: admission.progress,
+    });
+    const evaluated = yield* Effect.promise(() =>
+      repo.executeCommand({ serviceIndex }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    return yield* observeDestinationOutcome({
+      delivery,
+      progress: admission.progress,
+      evaluated,
     });
   });
 
@@ -242,10 +257,17 @@ export const admitRecordedCommandFromServiceChain: (
         ).pipe(Effect.flatMap(readRpcEnvelope)),
       );
       if ('admissionFailure' in admission) return admission;
-      return yield* observeDestinationOutcome({
-        systemId: source.systemId,
+      const aggregateIndex = yield* acknowledgedPosition({
         delivery,
         progress: admission.progress,
+      });
+      const evaluated = yield* Effect.promise(() =>
+        repo.executeCommand({ aggregateIndex }),
+      ).pipe(Effect.flatMap(readRpcEnvelope));
+      return yield* observeDestinationOutcome({
+        delivery,
+        progress: admission.progress,
+        evaluated,
       });
     }
     const repo = yield* ServiceChain.getRepo({
@@ -264,9 +286,16 @@ export const admitRecordedCommandFromServiceChain: (
       ).pipe(Effect.flatMap(readRpcEnvelope)),
     );
     if ('admissionFailure' in admission) return admission;
-    return yield* observeDestinationOutcome({
-      systemId: source.systemId,
+    const serviceIndex = yield* acknowledgedPosition({
       delivery,
       progress: admission.progress,
+    });
+    const evaluated = yield* Effect.promise(() =>
+      repo.executeCommand({ serviceIndex }),
+    ).pipe(Effect.flatMap(readRpcEnvelope));
+    return yield* observeDestinationOutcome({
+      delivery,
+      progress: admission.progress,
+      evaluated,
     });
   });

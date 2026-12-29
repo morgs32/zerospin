@@ -308,29 +308,39 @@ export const ServiceSessionSubmissionSchema = Schema.Struct(
 const LowercaseSha256Schema = Schema.String.check(
   Schema.isPattern(/^[a-f0-9]{64}$/u),
 );
-const commandResults = {
+const admittedResults = {
   actorAccess: Schema.optionalKey(ActorAccessSchema),
   payloadFailure: Schema.optionalKey(PublicFailureSchema),
   outcome: Schema.NullOr(CommandOutcomeSchema),
-  dispositionChainHash: Schema.NullOr(LowercaseSha256Schema),
 };
-export const ServiceChainedCommandSchema =
+export const AdmittedServiceCommandSchema =
   RetainedServiceCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
-        ...commandResults,
+        ...admittedResults,
         serviceIndex: positiveIndexSchema,
       }),
     ),
   );
-export const AggregateChainedCommandSchema =
+export const AdmittedAggregateCommandSchema =
   RetainedAggregateCommandSchema.mapMembers(
     Tuple.map(
       Schema.fieldsAssign({
-        ...commandResults,
+        ...admittedResults,
         aggregateIndex: positiveIndexSchema,
       }),
     ),
+  );
+const disposition = {
+  dispositionChainHash: Schema.NullOr(LowercaseSha256Schema),
+};
+export const ServiceChainedCommandSchema =
+  AdmittedServiceCommandSchema.mapMembers(
+    Tuple.map(Schema.fieldsAssign(disposition)),
+  );
+export const AggregateChainedCommandSchema =
+  AdmittedAggregateCommandSchema.mapMembers(
+    Tuple.map(Schema.fieldsAssign(disposition)),
   );
 
 /** Nodes supply producer coordinates. Only the Chain can label the admitted origin. */

@@ -27,7 +27,8 @@ export const getPublishedAggregateHistory = Effect.fn(
   if (publisher === undefined) {
     return yield* makeZerospinError('aggregate-history-missing');
   }
-  return yield* (yield* AggregateVersionChains).getRepo({
+  const history = yield* (yield* AggregateVersionChains).getRepo({
     key: { ...props.key, aggregateVersion: publisher.aggregateVersion },
   });
+  return { history, publisherVersion: publisher.aggregateVersion };
 });

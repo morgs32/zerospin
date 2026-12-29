@@ -20,6 +20,7 @@ export class AggregateChains extends Context.Service<
         | 'admitDirectCommand'
         | 'inspectReleaseWork'
         | 'executeDirectCommand'
+        | 'executeCommand'
         | 'getRepoTableRows'
         | 'executeCommandsThrough'
         | 'admitFromAggregateNode'

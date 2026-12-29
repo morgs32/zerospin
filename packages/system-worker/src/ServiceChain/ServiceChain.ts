@@ -129,6 +129,7 @@ import {
   reserveServiceRelease,
   type IServiceEnrollment,
 } from './enrollServiceReleases/enrollServiceReleases.js';
+import { executeCommand } from './executeCommand/executeCommand.js';
 import { executeCommandsThrough } from './executeCommandsThrough/executeCommandsThrough.js';
 import { executeDirectCommand } from './executeDirectCommand/executeDirectCommand.js';
 import { inspectWork } from './inspectWork.js';
@@ -709,6 +710,44 @@ export class ServiceChain
           }),
         );
       }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+    );
+  }
+
+  /** Execute through this admitted position and return its original evaluation. */
+  async executeCommand(props: {
+    serviceIndex: number;
+  }): Promise<IRpcEnvelope<IEvaluatedServiceCommand, IZerospinErrorJson>> {
+    return runWorkerPromise(
+      Effect.gen({ self: this }, function* () {
+        const { serviceIndex } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            serviceIndex: Schema.Number.check(
+              Schema.isInt(),
+              Schema.isBetween({
+                minimum: 1,
+                maximum: Number.MAX_SAFE_INTEGER,
+              }),
+            ),
+          }),
+        )(props, { onExcessProperty: 'error' }).pipe(
+          mapParseError({
+            code: 'service-execution-index-invalid',
+            prefix: 'Invalid Service command position',
+          }),
+        );
+        yield* Effect.promise(this.activate);
+        return yield* executeCommand({
+          db: this.db,
+          key: this.key,
+          serviceIndex,
+          executeCommandOutbox: this.#executeCommandOutbox,
+        });
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: getServiceVersionChain,
+        }),
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
     );
   }
 
@@ -1312,7 +1351,12 @@ export class ServiceChain
         key: this.key,
         executeCommandOutbox: this.#executeCommandOutbox,
         readPage: page => this.#readReplayPage(page),
-      }).pipe(effect => makeWorkerRpcEnvelope(effect)),
+      }).pipe(
+        Effect.provideService(ServiceVersionChains, {
+          getRepo: getServiceVersionChain,
+        }),
+        effect => makeWorkerRpcEnvelope(effect),
+      ),
     );
   }
 

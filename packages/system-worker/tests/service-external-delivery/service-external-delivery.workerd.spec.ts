@@ -1515,14 +1515,13 @@ testPinnedReleases(
     expect(admitted.result).toMatchObject({
       success: { serviceIndex: 1, serviceVersion: 2 },
     });
+    expect((await chain.executeCommandsThrough(1)).result._tag).toBe('Success');
     expect(
-      (await newer.awaitEvaluatedCommand({ serviceIndex: 1 })).result,
+      (await newer.readEvaluatedCommand({ serviceIndex: 1 })).result,
     ).toMatchObject({
       success: { serviceVersion: 2, operations: [expect.any(Object)] },
     });
-    expect(
-      (await older.awaitEvaluatedCommand({ serviceIndex: 1 })).result,
-    ).toMatchObject({
+    expect((await older.catchupCommands(1)).result).toMatchObject({
       _tag: 'Failure',
       failure: { code: 'service-replay-adapter-source-failed' },
     });
@@ -1531,8 +1530,9 @@ testPinnedReleases(
     });
     expect(await getMaterialization(older)).toEqual(before);
     await env.PINNED_PROVIDER.delete('replay-source-unavailable');
+    expect((await older.catchupCommands(1)).result._tag).toBe('Success');
     expect(
-      (await older.awaitEvaluatedCommand({ serviceIndex: 1 })).result._tag,
+      (await older.readEvaluatedCommand({ serviceIndex: 1 })).result._tag,
     ).toBe('Success');
     // 2. Each continuation is evaluated by both pinned releases.
     const parent = await readCommand(1);
@@ -1661,7 +1661,10 @@ testPinnedReleases(
       const admission = await chain.admitDirectCommand({ command });
       expect(admission.result).toMatchObject({ success: { serviceIndex } });
       expect(
-        (await newer.awaitEvaluatedCommand({ serviceIndex })).result,
+        (await chain.executeCommandsThrough(serviceIndex)).result._tag,
+      ).toBe('Success');
+      expect(
+        (await newer.readEvaluatedCommand({ serviceIndex })).result,
       ).toMatchObject({
         success: { outcome: success },
       });

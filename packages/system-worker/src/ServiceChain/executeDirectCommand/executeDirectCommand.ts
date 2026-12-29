@@ -1,5 +1,6 @@
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import {
@@ -12,13 +13,13 @@ import {
   readAdmittedExternalContinuation,
   type IServiceContinuationHistory,
 } from '../admitExternalContinuation.js';
-import { executeCommandsThrough } from '../executeCommandsThrough/executeCommandsThrough.js';
+import { executeCommand } from '../executeCommand/executeCommand.js';
 import { serviceChainDbConfig } from '../serviceChainDbConfig.js';
 import type { IServiceCommandOccurrence } from '../types.js';
 
 type ICommandPosition = Pick<
   IServiceCommandOccurrence,
-  'serviceIndex' | 'serviceVersion'
+  'id' | 'serviceIndex' | 'serviceVersion'
 >;
 
 export const executeDirectCommand = Effect.fn(
@@ -28,26 +29,27 @@ export const executeDirectCommand = Effect.fn(
     admission: Effect.Effect<ICommandPosition, E, R>;
     callerLifetime?: ReadableStream<Uint8Array> | undefined;
     executeCommandOutbox: Parameters<
-      typeof executeCommandsThrough
+      typeof executeCommand
     >[0]['executeCommandOutbox'];
   },
 ) {
   const command = yield* props.admission;
-  const evaluate = Effect.fn(function* ({
-    serviceIndex,
-    serviceVersion,
-  }: ICommandPosition) {
-    yield* executeCommandsThrough({
+  const evaluate = Effect.fn(function* (position: ICommandPosition) {
+    const { id, serviceIndex, serviceVersion } = position;
+    const evaluated = yield* executeCommand({
       db: props.db,
+      key: props.key,
       serviceIndex,
       executeCommandOutbox: props.executeCommandOutbox,
     });
-    const repo = yield* getServiceVersionRepo({
-      key: { ...props.key, serviceVersion },
-    });
-    return yield* Effect.promise(() =>
-      repo.awaitEvaluatedCommand({ serviceIndex }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (
+      evaluated.id !== id ||
+      evaluated.serviceIndex !== serviceIndex ||
+      evaluated.serviceVersion !== serviceVersion
+    ) {
+      return yield* makeZerospinError('service-command-identity-mismatch');
+    }
+    return evaluated;
   });
   const settle = Effect.fn(function* (
     position: IExternalOperationPosition,

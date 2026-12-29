@@ -128,7 +128,9 @@ const serviceEvidence = Effect.gen(function* () {
     dispositionChainHash: '0'.repeat(64),
     operations: [],
   }));
-  const awaitEvaluatedCommand = vi.fn(
+  const executeCommandsThrough = vi.fn(async () => reply(undefined));
+  const catchupCommands = vi.fn(async () => reply(undefined));
+  const readEvaluatedCommand = vi.fn(
     async ({ serviceIndex }: { serviceIndex: number }) =>
       reply(evaluations.find(row => row.serviceIndex === serviceIndex)),
   );
@@ -136,10 +138,13 @@ const serviceEvidence = Effect.gen(function* () {
     async ({ through }: { through: number }) =>
       reply([initial, delta, later].filter(row => row.sourceIndex <= through)),
   );
-  const serviceRepo = vi.fn(() => ({ awaitEvaluatedCommand }));
+  const serviceRepo = vi.fn(() => ({ catchupCommands, readEvaluatedCommand }));
   Object.assign(env, {
     SERVICE_CHAIN: {
-      getByName: () => ({ getAggregateSelectionAssignments }),
+      getByName: () => ({
+        getAggregateSelectionAssignments,
+        executeCommandsThrough,
+      }),
     },
     SERVICE_VERSION_REPO: {
       getByName: serviceRepo,
@@ -149,7 +154,9 @@ const serviceEvidence = Effect.gen(function* () {
   return {
     binding,
     evaluations,
-    awaitEvaluatedCommand,
+    executeCommandsThrough,
+    catchupCommands,
+    readEvaluatedCommand,
     getAggregateSelectionAssignments,
     serviceRepo,
   };
@@ -185,11 +192,16 @@ const aggregateEvidence = Effect.gen(function* () {
     }),
   };
   const getServiceSelectionAssignments = vi.fn(async () => reply([assignment]));
-  const awaitEvaluatedCommand = vi.fn(async () => reply(evaluated));
-  const getByName = vi.fn(() => ({ awaitEvaluatedCommand }));
+  const executeCommandsThrough = vi.fn(async () => reply(undefined));
+  const catchupCommands = vi.fn(async () => reply(undefined));
+  const readEvaluatedCommand = vi.fn(async () => reply(evaluated));
+  const getByName = vi.fn(() => ({ catchupCommands, readEvaluatedCommand }));
   Object.assign(env, {
     AGGREGATE_CHAIN: {
-      getByName: () => ({ getServiceSelectionAssignments }),
+      getByName: () => ({
+        getServiceSelectionAssignments,
+        executeCommandsThrough,
+      }),
     },
     AGGREGATE_VERSION_REPO: { getByName },
   });
@@ -197,7 +209,9 @@ const aggregateEvidence = Effect.gen(function* () {
     request,
     evaluated,
     getServiceSelectionAssignments,
-    awaitEvaluatedCommand,
+    executeCommandsThrough,
+    catchupCommands,
+    readEvaluatedCommand,
     getByName,
   };
 });
@@ -213,7 +227,9 @@ describe('SystemRepo selection outcomes', () => {
       Effect.gen(function* () {
         const {
           binding,
-          awaitEvaluatedCommand,
+          executeCommandsThrough,
+          catchupCommands,
+          readEvaluatedCommand,
           getAggregateSelectionAssignments,
           serviceRepo,
         } = yield* serviceEvidence;
@@ -226,7 +242,13 @@ describe('SystemRepo selection outcomes', () => {
         expect(serviceRepo).toHaveBeenCalledWith(
           'svr_chatroom/users/' + serviceVersion,
         );
-        expect(awaitEvaluatedCommand.mock.calls).toEqual(
+        expect(executeCommandsThrough.mock.calls).toEqual(
+          indices.map(index => [index]),
+        );
+        expect(catchupCommands.mock.calls).toEqual(
+          indices.map(index => [index]),
+        );
+        expect(readEvaluatedCommand.mock.calls).toEqual(
           indices.map(serviceIndex => [{ serviceIndex }]),
         );
       }),
@@ -237,7 +259,7 @@ describe('SystemRepo selection outcomes', () => {
       const { binding, evaluations } = yield* serviceEvidence;
       evaluations[1] = { ...evaluations[1]!, outcome: failure };
       const result = yield* Effect.exit(
-        verifyAggregateSelection({ binding, through: 42 }),
+        verifyAggregateSelection({ binding, through: 42, serviceVersion: 2 }),
       );
       expect(Exit.findErrorOption(result)).toMatchObject({
         value: { code: 'selection-outcome-failed' },
@@ -301,9 +323,9 @@ describe('SystemRepo selection outcomes', () => {
     { name: 'Actor', patch: { actorName: 'admin' } },
   ])('refuses a Users evaluation with a different $name', ({ patch }) =>
     Effect.gen(function* () {
-      const { binding, evaluations, awaitEvaluatedCommand } =
+      const { binding, evaluations, readEvaluatedCommand } =
         yield* serviceEvidence;
-      awaitEvaluatedCommand.mockResolvedValueOnce(
+      readEvaluatedCommand.mockResolvedValueOnce(
         reply({ ...evaluations[0], ...patch }),
       );
       const result = yield* Effect.exit(
@@ -322,7 +344,7 @@ describe('SystemRepo selection outcomes', () => {
     'refuses a retained payload with a different $name',
     ({ aggregateId, sourceIndex }) =>
       Effect.gen(function* () {
-        const { binding, evaluations, awaitEvaluatedCommand } =
+        const { binding, evaluations, readEvaluatedCommand } =
           yield* serviceEvidence;
         const payload = yield* encodeSelectionPayload(
           { ...binding, aggregateId },
@@ -332,7 +354,7 @@ describe('SystemRepo selection outcomes', () => {
             changes,
           },
         );
-        awaitEvaluatedCommand.mockResolvedValueOnce(
+        readEvaluatedCommand.mockResolvedValueOnce(
           reply({ ...evaluations[0], payload }),
         );
         const result = yield* Effect.exit(
@@ -352,7 +374,9 @@ describe('SystemRepo selection outcomes', () => {
           request,
           getServiceSelectionAssignments,
           getByName,
-          awaitEvaluatedCommand,
+          executeCommandsThrough,
+          catchupCommands,
+          readEvaluatedCommand,
         } = yield* aggregateEvidence;
         yield* verifyServiceSelection(request);
         expect(getServiceSelectionAssignments).toHaveBeenCalledWith({
@@ -362,7 +386,9 @@ describe('SystemRepo selection outcomes', () => {
         expect(getByName).toHaveBeenCalledWith(
           'avr_chatroom/acme/organization/1',
         );
-        expect(awaitEvaluatedCommand).toHaveBeenCalledWith({
+        expect(executeCommandsThrough).toHaveBeenCalledWith(2);
+        expect(catchupCommands).toHaveBeenCalledWith(2);
+        expect(readEvaluatedCommand).toHaveBeenCalledWith({
           aggregateIndex: 2,
         });
       }),
@@ -387,9 +413,9 @@ describe('SystemRepo selection outcomes', () => {
     'refuses Organization evidence for $name',
     ({ patch, code = 'selection-outcome-mismatch' }) =>
       Effect.gen(function* () {
-        const { request, evaluated, awaitEvaluatedCommand } =
+        const { request, evaluated, readEvaluatedCommand } =
           yield* aggregateEvidence;
-        awaitEvaluatedCommand.mockResolvedValueOnce(
+        readEvaluatedCommand.mockResolvedValueOnce(
           reply({ ...evaluated, ...patch }),
         );
         const result = yield* Effect.exit(verifyServiceSelection(request));
@@ -409,8 +435,8 @@ describe('SystemRepo selection outcomes', () => {
     { error: 'release-unavailable', code: 'release-unavailable' },
   ])('reports $code when the Organization returns $error', ({ error, code }) =>
     Effect.gen(function* () {
-      const { request, awaitEvaluatedCommand } = yield* aggregateEvidence;
-      awaitEvaluatedCommand.mockResolvedValueOnce(reply(undefined, error));
+      const { request, readEvaluatedCommand } = yield* aggregateEvidence;
+      readEvaluatedCommand.mockResolvedValueOnce(reply(undefined, error));
       const result = yield* Effect.exit(verifyServiceSelection(request));
       expect(Exit.findErrorOption(result)).toMatchObject({ value: { code } });
     }),
@@ -420,9 +446,9 @@ describe('SystemRepo selection outcomes', () => {
     'preserves a disconnect while awaiting the Organization outcome',
     () =>
       Effect.gen(function* () {
-        const { request, awaitEvaluatedCommand } = yield* aggregateEvidence;
+        const { request, readEvaluatedCommand } = yield* aggregateEvidence;
         const disconnect = new Error('Organization disconnected');
-        awaitEvaluatedCommand.mockRejectedValueOnce(disconnect);
+        readEvaluatedCommand.mockRejectedValueOnce(disconnect);
         const result = yield* Effect.exit(verifyServiceSelection(request));
         expect(Exit.findDefect(result)).toMatchObject({ success: disconnect });
       }),

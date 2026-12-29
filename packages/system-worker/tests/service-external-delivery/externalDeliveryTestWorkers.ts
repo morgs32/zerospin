@@ -97,8 +97,8 @@ export class ExternalDeliveryRepo extends ServiceVersionRepo {
     return this.#completedEvaluations;
   }
 
-  override async awaitEvaluatedCommand(props: { serviceIndex: number }) {
-    const result = await super.awaitEvaluatedCommand(props);
+  override async readEvaluatedCommand(props: { serviceIndex: number }) {
+    const result = await super.readEvaluatedCommand(props);
     while (props.serviceIndex === 1 && this.#holdParentEvaluation) {
       await scheduler.wait(10);
     }

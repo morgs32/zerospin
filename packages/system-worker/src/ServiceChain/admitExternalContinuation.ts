@@ -199,7 +199,7 @@ export const readAdmittedExternalContinuation = Effect.fn(
     serviceIndex,
     outcome: _outcome,
     payloadFailure,
-    id: _id,
+    id,
     ...retainedCommand
   } = retained;
   if (serviceIndex <= parentServiceIndex) {
@@ -225,5 +225,5 @@ export const readAdmittedExternalContinuation = Effect.fn(
       },
     });
   }
-  return { serviceIndex, serviceVersion: retainedCommand.serviceVersion };
+  return { id, serviceIndex, serviceVersion: retainedCommand.serviceVersion };
 });

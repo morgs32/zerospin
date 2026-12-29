@@ -1,5 +1,6 @@
 import type { IExternalOperationPosition } from '@zerospin/core/contracts/CommandSchema';
 import { readRpcEnvelope } from '@zerospin/core/utils/readRpcEnvelope';
+import { makeZerospinError } from '@zerospin/error';
 import * as Effect from 'effect/Effect';
 
 import { getAggregateVersionRepo } from '../../AggregateVersionRepo/getAggregateVersionRepo.js';
@@ -13,12 +14,12 @@ import {
   type IAggregateContinuationHistory,
 } from '../admitExternalContinuation.js';
 import { aggregateChainDbConfig } from '../aggregateChainDbConfig.js';
-import { executeCommandsThrough } from '../executeCommandsThrough/executeCommandsThrough.js';
+import { executeCommand } from '../executeCommand/executeCommand.js';
 import type { IAdmittedAggregateCommand } from '../types.js';
 
 type ICommandPosition = Pick<
   IAdmittedAggregateCommand,
-  'aggregateIndex' | 'aggregateVersion'
+  'id' | 'aggregateIndex' | 'aggregateVersion'
 >;
 
 export const executeDirectCommand = Effect.fn(
@@ -28,26 +29,27 @@ export const executeDirectCommand = Effect.fn(
     admission: Effect.Effect<ICommandPosition, E, R>;
     callerLifetime?: ReadableStream<Uint8Array> | undefined;
     finalizeCommandOutbox: Parameters<
-      typeof executeCommandsThrough
+      typeof executeCommand
     >[0]['finalizeCommandOutbox'];
   },
 ) {
   const command = yield* props.admission;
-  const evaluate = Effect.fn(function* ({
-    aggregateIndex,
-    aggregateVersion,
-  }: ICommandPosition) {
-    yield* executeCommandsThrough({
+  const evaluate = Effect.fn(function* (position: ICommandPosition) {
+    const { id, aggregateIndex, aggregateVersion } = position;
+    const evaluated = yield* executeCommand({
       db: props.db,
+      key: props.key,
       aggregateIndex,
       finalizeCommandOutbox: props.finalizeCommandOutbox,
     });
-    const repo = yield* getAggregateVersionRepo({
-      key: { ...props.key, aggregateVersion },
-    });
-    return yield* Effect.promise(() =>
-      repo.awaitEvaluatedCommand({ aggregateIndex }),
-    ).pipe(Effect.flatMap(readRpcEnvelope));
+    if (
+      evaluated.id !== id ||
+      evaluated.aggregateIndex !== aggregateIndex ||
+      evaluated.aggregateVersion !== aggregateVersion
+    ) {
+      return yield* makeZerospinError('aggregate-command-identity-mismatch');
+    }
+    return evaluated;
   });
   const settle = Effect.fn(function* (
     position: IExternalOperationPosition,

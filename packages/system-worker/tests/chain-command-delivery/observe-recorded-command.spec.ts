@@ -7,18 +7,14 @@ import { beforeEach, describe, vi } from 'vitest';
 import { admitRecordedCommandFromServiceChain } from '../../src/commandOperations/admitRecordedCommand.ts';
 
 const admitFromServiceChain = vi.fn();
-const awaitEvaluatedCommand = vi.fn();
+const executeCommand = vi.fn();
 vi.mock('../../src/ServiceChain/ServiceChain.js', () => ({
-  ServiceChain: { getRepo: () => Effect.succeed({ admitFromServiceChain }) },
+  ServiceChain: {
+    getRepo: () => Effect.succeed({ admitFromServiceChain, executeCommand }),
+  },
 }));
 vi.mock('../../src/AggregateChain/AggregateChain.js', () => ({
   AggregateChain: {},
-}));
-vi.mock('../../src/AggregateVersionRepo/getAggregateVersionRepo.js', () => ({
-  getAggregateVersionRepo: vi.fn(),
-}));
-vi.mock('../../src/ServiceVersionRepo/getServiceVersionRepo.js', () => ({
-  getServiceVersionRepo: () => Effect.succeed({ awaitEvaluatedCommand }),
 }));
 
 const assignment = {
@@ -54,7 +50,7 @@ const success = (value: unknown) => ({
 
 describe('Recorded Service command acknowledgements', () => {
   beforeEach(() => {
-    awaitEvaluatedCommand.mockReset();
+    executeCommand.mockReset();
     admitFromServiceChain.mockReset().mockResolvedValue(success(assignment));
   });
 
@@ -76,25 +72,56 @@ describe('Recorded Service command acknowledgements', () => {
         expect(Exit.findError(rejected)).toMatchObject({
           success: { code: 'command-delivery-position-invalid' },
         });
-        expect(awaitEvaluatedCommand).not.toHaveBeenCalled();
+        expect(executeCommand).not.toHaveBeenCalled();
       }),
   );
 
   it.effect.each([
-    { id: 'cmd_another', code: 'command-delivery-result-conflict' },
-    { id: assignment.id, code: 'command-delivery-outcome-invalid' },
-  ])('refuses an inconsistent destination result with $code', ({ id, code }) =>
-    Effect.gen(function* () {
-      awaitEvaluatedCommand.mockResolvedValueOnce(
-        success({ id, outcome: null }),
-      );
-      const rejected = yield* Effect.exit(
-        admitRecordedCommandFromServiceChain(delivery),
-      );
-      expect(Exit.findError(rejected)).toMatchObject({ success: { code } });
-      expect(awaitEvaluatedCommand).toHaveBeenCalledExactlyOnceWith({
-        serviceIndex: 9,
-      });
-    }),
+    {
+      changed: { id: 'cmd_another' },
+      code: 'command-delivery-result-conflict',
+    },
+    { changed: { serviceIndex: 10 }, code: 'command-delivery-result-conflict' },
+    {
+      changed: { serviceVersion: 2 },
+      code: 'command-delivery-result-conflict',
+    },
+    {
+      changed: { payload: '{"changed":true}' },
+      code: 'command-delivery-result-conflict',
+    },
+    {
+      changed: { operationIndex: 1 },
+      code: 'command-delivery-result-conflict',
+    },
+    { changed: { outcome: null }, code: 'command-delivery-outcome-invalid' },
+  ])(
+    'refuses an inconsistent destination result with $code',
+    ({ changed, code }) =>
+      Effect.gen(function* () {
+        executeCommand.mockResolvedValueOnce(
+          success({
+            id: assignment.id,
+            serviceIndex: assignment.destinationIndex,
+            ...delivery.delivery.command.command,
+            kind: 'actor',
+            origin: 'recorded',
+            sourceIndex: delivery.delivery.sourceIndex,
+            operationIndex: delivery.delivery.operationIndex,
+            outcome: {
+              result: { _tag: 'Success', success: null },
+              finalizedAt: new Date(0),
+            },
+            ...changed,
+          }),
+        );
+        const rejected = yield* Effect.exit(
+          admitRecordedCommandFromServiceChain(delivery),
+        );
+        expect(Exit.findError(rejected)).toMatchObject({ success: { code } });
+        expect(executeCommand).toHaveBeenCalledExactlyOnceWith({
+          serviceIndex: 9,
+        });
+      }),
   );
 });
